@@ -1,6 +1,7 @@
 package mobi.giza.compose.managers
 
 import androidx.room3.Room
+import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
@@ -27,6 +28,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
+import mobi.giza.compose.database.model.BroadcastNostrEventRequest
+import mobi.giza.compose.database.model.BroadcastStatus
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.DkgParticipantMessage
 import mobi.giza.compose.database.model.DkgSession
@@ -34,16 +37,19 @@ import mobi.giza.compose.database.model.FrostSigningItem
 import mobi.giza.compose.database.model.FrostSigningSession
 import mobi.giza.compose.database.model.GovernanceProposal
 import mobi.giza.compose.database.model.GovernanceProposalStage
+import mobi.giza.compose.database.model.MarmotCommitResult
 import mobi.giza.compose.database.model.MarmotInnerEvent
+import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.model.types.FrostSigningSubject
 import mobi.giza.compose.database.repository.DatabaseChatRepository
+import mobi.giza.compose.database.repository.DatabaseNostrRepository
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.nostr.dkg.DkgRitualEvents
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import mobi.giza.compose.nostr.frost.GovernanceCarrierEvent
 import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
 import mobi.giza.compose.nostr.frost.PromotionEvents
 
@@ -440,7 +446,159 @@ class GovernanceSignatureEpochJvmTest {
         db.governanceProposalDao().upsert(proposal.copy(stage = GovernanceProposalStage.APPLIED))
         FrostSigningManager.broadcastCompletedSignatureIfMissing(db, sessionId)
         FrostSigningManager.broadcastCompletedSignatureIfMissing(db, sessionId)
-        FrostSigningManager.resumeAnswered(db, localRoom)
+        assertEquals(
+            1,
+            db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(FrostSigningEvents.SIGNATURE)).size,
+        )
+    }
+
+    @Test
+    fun `all-relays rejected PUBLISHED governance commit repairs deferred SIGNATURE once`() = runBlocking {
+        val alice = MarmotStandIn()
+        val bob = MarmotStandIn()
+        MarmotStandIn.seedProfile(db, alice.hex, "Alice")
+        MarmotStandIn.seedProfile(db, bob.hex, "Bob")
+        val roomId = alice.createGroup("governed")
+        val bobBundle = bob.makeBundle()
+        val group = assertNotNull(alice.manager.getGroup(roomId))
+        val priorState = group.saveState()
+        val staged = alice.manager.stageAddMember(roomId, bobBundle.keyPackage.toTlsBytes())
+
+        db.chatRoomDao().upsert(
+            ChatRoom(
+                id = roomId,
+                userPublicKey = alice.hex,
+                subject = "governed",
+                description = null,
+                mlsGroupState = priorState.encodeTls().toHex(),
+            )
+        )
+        db.participantDao().upsert(
+            listOf(
+                Participant(chatRoomId = roomId, participantPublicKey = alice.hex, relayHint = null, joinedEpoch = 0L),
+                Participant(chatRoomId = roomId, participantPublicKey = bob.hex, relayHint = null, joinedEpoch = 0L),
+            )
+        )
+
+        val relayUrl = "wss://relay.example.invalid"
+        val carrierPayload = MarmotAppEvent.build(
+            pubKey = alice.hex,
+            kind = GovernanceCarrierEvent.KIND,
+            content = "{}",
+            createdAt = 100L,
+            tags = GovernanceCarrierEvent.assembleTags(roomId),
+        ).encodeToPayload()
+
+        lateinit var carrierEventId: String
+        val sessionId = "9".repeat(64)
+        val proposalId = "8".repeat(64)
+
+        val prepared = assertNotNull(
+            db.marmotEngine.prepareEnvelopeObligation(
+                routingId = roomId,
+                staged = staged,
+                payload = carrierPayload,
+                relays = listOf(relayUrl),
+                persistInTransaction = { carrier, obligation ->
+                    carrierEventId = carrier.id
+                    db.nostrEventDao().upsert(
+                        NostrEvent(
+                            id = carrier.id,
+                            pubKey = carrier.pubKey,
+                            createdAt = Instant.fromEpochSeconds(carrier.createdAt),
+                            kind = carrier.kind,
+                            tags = carrier.tags,
+                            content = carrier.content,
+                            sig = carrier.sig,
+                        )
+                    )
+                    db.marmotCommitResultDao().upsert(
+                        MarmotCommitResult(
+                            id = carrier.id,
+                            obligationId = obligation.obligationId,
+                            chatRoomId = roomId,
+                            userPublicKey = alice.hex,
+                            peerKeyPackageEventId = MarmotCommitResult.NO_INVITEE,
+                            isOneMemberInitialGroupCreation = false,
+                            commitBytes = staged.result.commitBytes,
+                            welcomeBytes = staged.result.welcomeBytes,
+                            groupInfoBytes = staged.result.groupInfoBytes,
+                            framedCommitBytes = staged.result.framedCommitBytes,
+                            preCommitExporterSecret = staged.result.preCommitExporterSecret,
+                        )
+                    )
+                    db.broadcastNostrEventRequestDao().insert(
+                        listOf(BroadcastNostrEventRequest(nostrEventId = carrier.id, relayURL = relayUrl))
+                    )
+                },
+            )
+        )
+
+        val validSig = "11".repeat(64)
+        db.frostSigningSessionDao().upsert(
+            FrostSigningSession(
+                id = sessionId,
+                chatRoomId = roomId,
+                dkgSessionId = "d".repeat(64),
+                coordinatorPublicKey = alice.hex,
+                userPublicKey = alice.hex,
+                threshold = 2,
+                participantCount = 2,
+                signerId = 0,
+                stage = FrostSigningStage.COMPLETE,
+                subject = FrostSigningSubject.EVENTS,
+            )
+        )
+        db.frostSigningSessionDao().upsertItems(
+            listOf(
+                FrostSigningItem(
+                    sessionId = sessionId,
+                    itemIndex = 0,
+                    eventId = proposalId,
+                    unsignedEventJson = "{}",
+                    nonceRandom = "22".repeat(32),
+                    signature = validSig,
+                )
+            )
+        )
+        db.governanceProposalDao().upsert(
+            GovernanceProposal(
+                id = proposalId,
+                chatRoomId = roomId,
+                routingId = roomId,
+                epoch = group.epoch,
+                frostSigningSessionId = sessionId,
+                commitEventId = carrierEventId,
+                commitEventJson = "{}",
+                peerKeyPackageEventId = null,
+                priorStateHex = priorState.encodeTls().toHex(),
+                pendingStateHex = staged.pendingState.encodeTls().toHex(),
+                stage = GovernanceProposalStage.PUBLISHED,
+            )
+        )
+        assertEquals(prepared.first.id, carrierEventId)
+
+        // While active obligation is still pending on relay, GovernanceFollowThrough skips repair.
+        GovernanceFollowThrough.pass(db, alice.keyPair)
+        assertTrue(
+            db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(FrostSigningEvents.SIGNATURE)).isEmpty(),
+        )
+
+        // All relays reject the commit: discardCommitRejectedEverywhere frees the gate AND repairs SIGNATURE once.
+        val nostrRepo = DatabaseNostrRepository(db, CoroutineScope(Dispatchers.IO))
+        val requests = db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestsByNostrEventId(carrierEventId)
+        assertEquals(1, requests.size)
+        nostrRepo.broadcastProcessed(requests.single(), BroadcastStatus.REJECTED, reason = "relay policy rejected")
+
+        assertNotNull(db.marmotCommitResultDao().getMarmotCommitRequestById(carrierEventId)?.rejectedObligationBytes)
+        assertEquals(
+            1,
+            db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(FrostSigningEvents.SIGNATURE)).size,
+        )
+
+        // Repeated GovernanceFollowThrough and backfill passes remain idempotent (still 1 queued SIGNATURE).
+        GovernanceFollowThrough.pass(db, alice.keyPair)
+        FrostSigningManager.broadcastCompletedSignatureIfMissing(db, sessionId)
         assertEquals(
             1,
             db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(FrostSigningEvents.SIGNATURE)).size,

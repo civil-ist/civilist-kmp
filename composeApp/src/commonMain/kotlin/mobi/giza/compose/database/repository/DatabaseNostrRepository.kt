@@ -1118,6 +1118,21 @@ class DatabaseNostrRepository(
         if (!database.marmotEngine.discardRejected(obligationId, commitEventId = marmotCommitResult.id)) return
         logger.w("Commit $nostrEventId rejected by every relay in scope; its obligation is discarded (retained for exact-echo recovery): $reason")
 
+        database.governanceProposalDao()
+            .getForRoom(marmotCommitResult.chatRoomId)
+            .filter { it.commitEventId == marmotCommitResult.id }
+            .forEach { proposal ->
+                runCatching {
+                    FrostSigningManager.broadcastCompletedSignatureIfMissing(
+                        database = database,
+                        sessionId = proposal.frostSigningSessionId,
+                    )
+                }.onFailure {
+                    if (it is CancellationException) throw it
+                    logger.w("Couldn't backfill signature after rejected governance commit ${marmotCommitResult.id.take(8)}…: ${it.message}")
+                }
+            }
+
         if (marmotCommitResult.peerKeyPackageEventId != MarmotCommitResult.NO_INVITEE) {
             database.marmotOutboundDao().announceInviteFailed(
                 chatRoomId = marmotCommitResult.chatRoomId,

@@ -1194,12 +1194,27 @@ class GroupBunkerJvmTest {
             1,
             aliceDev.db.giftWrapPayloadDao().getByChatRoomAndKinds(groupSigningPubKey, listOf(FrostSigningEvents.SIGNATURE)).size,
         )
+        assertTrue(
+            aliceDev.db.frostSigningSessionDao().getMessage(sessionId, FrostSigningEvents.SIGNATURE, alice) != null,
+        )
 
-        // Post-COMPLETE crash before SIGNATURE persisted/relayed (no marker & no queued row) is also repaired idempotently.
+        // Crash-prefix regression: crash AFTER atomic SIGNATURE + marker write, BEFORE stage = COMPLETE,
+        // followed by expiry sweep removing the payload while keeping the durable marker intact.
         deleteQueuedKind(aliceDev, FrostSigningEvents.SIGNATURE)
+        aliceDev.db.frostSigningSessionDao().upsert(
+            aliceDev.db.frostSigningSessionDao().getSessionById(sessionId)!!
+                .copy(stage = FrostSigningStage.COLLECTING_PARTIAL_SIGNATURES),
+        )
+        FrostSigningManager.resumeAnswered(aliceDev.db, aliceDev.room)
+        assertEquals(FrostSigningStage.COMPLETE, aliceDev.db.frostSigningSessionDao().getSessionById(sessionId)?.stage)
+        assertTrue(
+            aliceDev.db.giftWrapPayloadDao().getByChatRoomAndKinds(groupSigningPubKey, listOf(FrostSigningEvents.SIGNATURE)).isEmpty(),
+            "Durable marker written atomically must prevent duplicate SIGNATURE after pre-COMPLETE crash + expiry",
+        )
+
+        // Restore SIGNATURE payload to finish peer delivery.
         deleteMarker(aliceDev, sessionId, FrostSigningEvents.SIGNATURE)
-        FrostSigningManager.resumeAnswered(aliceDev.db, aliceDev.room)
-        FrostSigningManager.resumeAnswered(aliceDev.db, aliceDev.room)
+        FrostSigningManager.broadcastCompletedSignatureIfMissing(aliceDev.db, sessionId)
         assertEquals(
             1,
             aliceDev.db.giftWrapPayloadDao().getByChatRoomAndKinds(groupSigningPubKey, listOf(FrostSigningEvents.SIGNATURE)).size,
@@ -1299,6 +1314,16 @@ class GroupBunkerJvmTest {
             aliceDev.db.giftWrapPayloadDao().getByChatRoomAndKinds(groupSigningPubKey, listOf(FrostSigningEvents.SIGNATURE)).isEmpty(),
             "Expired completed SIGNATURE must not be re-published on room resume",
         )
+
+        // Legacy/markerless COMPLETE session whose payload already expired must ALSO not be resurrected on room resume.
+        deleteMarker(aliceDev, sessionId, FrostSigningEvents.SIGNATURE)
+        FrostSigningManager.resumeAnswered(aliceDev.db, aliceDev.room)
+        FrostSigningManager.resumeAnswered(aliceDev.db, aliceDev.room)
+        assertTrue(
+            aliceDev.db.giftWrapPayloadDao().getByChatRoomAndKinds(groupSigningPubKey, listOf(FrostSigningEvents.SIGNATURE)).isEmpty(),
+            "Legacy markerless COMPLETE session must not resurrect expired SIGNATURE on resumeAnswered",
+        )
+
         val afterTranscriptSigs = aliceDev.db.chatMessageDao()
             .getChatMessagesByChatRoomId(groupSigningPubKey)
             .count { it.chatMessage.messageType == ChatMessage.TYPE_FROST_SIGNATURE }

@@ -1635,8 +1635,15 @@ object FrostSigningManager {
         database: GizaDatabase,
         sessionId: String,
     ): Boolean = database.frostSigningSessionDao().getItems(sessionId).any { item ->
-        val stage = database.governanceProposalDao().getById(item.eventId)?.stage
-        stage == GovernanceProposalStage.SIGNING || stage == GovernanceProposalStage.PUBLISHED
+        val proposal = database.governanceProposalDao().getById(item.eventId) ?: return@any false
+        when (proposal.stage) {
+            GovernanceProposalStage.SIGNING -> true
+            GovernanceProposalStage.PUBLISHED -> {
+                val commitRow = database.marmotCommitResultDao().getMarmotCommitRequestById(proposal.commitEventId)
+                commitRow == null || (commitRow.rejectedObligationBytes == null && commitRow.deletedAt == null)
+            }
+            else -> false
+        }
     }
 
     private suspend fun hasQueuedCoordinatorMessage(
@@ -1696,20 +1703,26 @@ object FrostSigningManager {
         payload: HexKey,
         signerIds: List<Int>? = null,
     ): Boolean {
-        if (hasPublishedCoordinatorMessage(database, localChatRoom, session, kind, payload)) {
-            return false
+        val published = database.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                if (hasPublishedCoordinatorMessage(database, localChatRoom, session, kind, payload)) {
+                    return@immediateTransaction false
+                }
+                if (!broadcast(database, localChatRoom, session, kind, payload, signerIds = signerIds)) {
+                    return@immediateTransaction false
+                }
+                database.frostSigningSessionDao().upsert(
+                    FrostSignerMessage(
+                        sessionId = session.id,
+                        signerPublicKey = session.userPublicKey,
+                        kind = kind,
+                        payload = payload,
+                    )
+                )
+                true
+            }
         }
-        if (!broadcast(database, localChatRoom, session, kind, payload, signerIds = signerIds)) {
-            return false
-        }
-        database.frostSigningSessionDao().upsert(
-            FrostSignerMessage(
-                sessionId = session.id,
-                signerPublicKey = session.userPublicKey,
-                kind = kind,
-                payload = payload,
-            )
-        )
+        if (!published) return false
         announceStep(database, session, kind, session.userPublicKey)
         return true
     }
@@ -3178,13 +3191,8 @@ object FrostSigningManager {
         sessionIds.forEach { sessionId ->
             try {
                 val session = database.frostSigningSessionDao().getSessionById(sessionId) ?: return@forEach
-                if (session.stage == FrostSigningStage.COMPLETE) {
-                    if (session.isCoordinator() && !hasOwnUnconfirmedGovernanceProposal(database, session.id)) {
-                        broadcastCompletedSignatureIfMissing(database, session.id)
-                    }
-                    return@forEach
-                }
-                val resumable = session.stage != FrostSigningStage.FAILED &&
+                val resumable = session.stage != FrostSigningStage.COMPLETE &&
+                    session.stage != FrostSigningStage.FAILED &&
                     (session.signApprovedAt != null ||
                         session.signDeclinedAt != null ||
                         isSigned(database, session) ||
