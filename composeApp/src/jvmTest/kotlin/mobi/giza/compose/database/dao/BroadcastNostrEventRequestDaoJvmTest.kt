@@ -198,4 +198,80 @@ class BroadcastNostrEventRequestDaoJvmTest {
 
         assertEquals(oldest, found.id)
     }
+
+    @Test
+    fun `observePendingBroadcastHeadPerRelay emits one oldest pending request per relay and advances after claim`() = runBlocking {
+        val relayA = "wss://a.example/"
+        val relayB = "wss://b.example/"
+        val relayC = "wss://c.example/"
+
+        // Ignored statuses on relayA & relayC
+        queue("0", status = "processing", createdAt = Instant.fromEpochSeconds(500), relayURL = relayA)
+        queue("9", status = "failed", createdAt = Instant.fromEpochSeconds(600), relayURL = relayC)
+
+        val a1 = queue("1", status = "pending", createdAt = Instant.fromEpochSeconds(1_000), relayURL = relayA)
+        val a2 = queue("2", status = "pending", createdAt = Instant.fromEpochSeconds(2_000), relayURL = relayA)
+        val b1 = queue("3", status = "pending", createdAt = Instant.fromEpochSeconds(1_500), relayURL = relayB)
+
+        val initialHeads = db.broadcastNostrEventRequestDao().observePendingBroadcastHeadPerRelay().first()
+        assertEquals(
+            listOf(a1, b1),
+            initialHeads.map { it.broadcastNostrEventRequest.id },
+            "should emit oldest pending row per distinct relayURL ordered by createdAt ASC, id ASC",
+        )
+
+        val claimed = db.broadcastNostrEventRequestDao().claimPendingBroadcastRequest(
+            id = a1,
+            updatedAt = Instant.fromEpochSeconds(2_500),
+        )
+        assertEquals(1, claimed)
+        assertEquals("processing", statusOf(a1))
+
+        val nextHeads = db.broadcastNostrEventRequestDao().observePendingBroadcastHeadPerRelay().first()
+        assertEquals(
+            listOf(b1, a2),
+            nextHeads.map { it.broadcastNostrEventRequest.id },
+            "claiming relayA head should advance to a2 while keeping b1",
+        )
+    }
+
+    @Test
+    fun `claimPendingBroadcastRequest is atomic and refuses non-pending rows`() = runBlocking {
+        val pending = queue("1", status = "pending")
+        val failed = queue("2", status = "failed")
+        val rejected = queue("3", status = "rejected")
+        val published = queue("4", status = "published")
+        val now = Instant.fromEpochSeconds(5_000)
+
+        assertEquals(1, db.broadcastNostrEventRequestDao().claimPendingBroadcastRequest(pending, now))
+        assertEquals(0, db.broadcastNostrEventRequestDao().claimPendingBroadcastRequest(pending, now))
+        assertEquals(0, db.broadcastNostrEventRequestDao().claimPendingBroadcastRequest(failed, now))
+        assertEquals(0, db.broadcastNostrEventRequestDao().claimPendingBroadcastRequest(rejected, now))
+        assertEquals(0, db.broadcastNostrEventRequestDao().claimPendingBroadcastRequest(published, now))
+        assertEquals("processing", statusOf(pending))
+        assertEquals("failed", statusOf(failed))
+        assertEquals("rejected", statusOf(rejected))
+        assertEquals("published", statusOf(published))
+    }
+
+    @Test
+    fun `bounded startup requeue keeps recovering processing rows while skipping old failed rows`() = runBlocking {
+        val oldProcessing = queue("1", status = "processing", createdAt = Instant.fromEpochSeconds(500))
+        val oldFailed = queue("2", status = "failed", createdAt = Instant.fromEpochSeconds(500))
+        val recentFailed = queue("3", status = "failed", createdAt = Instant.fromEpochSeconds(1_500))
+        val rejected = queue("4", status = "rejected", createdAt = Instant.fromEpochSeconds(1_500))
+        val published = queue("5", status = "published", createdAt = Instant.fromEpochSeconds(1_500))
+
+        val changed = db.broadcastNostrEventRequestDao().requeueStaleBroadcastNostrEventRequests(
+            staleBefore = Instant.fromEpochSeconds(2_000),
+            failedSince = Instant.fromEpochSeconds(1_000),
+        )
+
+        assertEquals(2, changed)
+        assertEquals("pending", statusOf(oldProcessing))
+        assertEquals("pending", statusOf(recentFailed))
+        assertEquals("failed", statusOf(oldFailed))
+        assertEquals("rejected", statusOf(rejected))
+        assertEquals("published", statusOf(published))
+    }
 }

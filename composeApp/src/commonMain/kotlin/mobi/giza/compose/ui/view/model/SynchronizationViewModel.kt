@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import mobi.giza.compose.database.model.BroadcastStatus
 import mobi.giza.compose.database.model.BroadcastNostrEventRequest
 import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
+import mobi.giza.compose.database.model.intermdiate.LocalBroadcastNostrEventRequest
 import mobi.giza.compose.database.model.types.SynchronizationFilter
 import mobi.giza.compose.network.dto.toRelayDTO
 import mobi.giza.compose.AppLifecycle
@@ -39,6 +40,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -48,10 +50,12 @@ import kotlinx.coroutines.withTimeout
 import mobi.giza.compose.nostr.FailedBroadcastRetryTracker
 import mobi.giza.compose.nostr.normalizedRelayComparisonKey
 import kotlin.time.Clock
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.timeout
 import kotlinx.coroutines.flow.transformWhile
@@ -83,6 +87,10 @@ class SynchronizationViewModel(
     val groupInboxRepository: GroupInboxRepository? = null,
     nostrSocketClientFactory: NostrSocketClientFactory = DefaultNostrSocketClientFactory,
     internal val failedBroadcastRetryTracker: FailedBroadcastRetryTracker = FailedBroadcastRetryTracker(),
+    internal val maxConcurrentPublishes: Int = MAX_CONCURRENT_PUBLISHES,
+    internal val reservedConnectedPublishSlots: Int = RESERVED_CONNECTED_PUBLISH_SLOTS,
+    internal val maxConcurrentPublishesPerConnectedRelay: Int = MAX_CONCURRENT_PUBLISHES_PER_CONNECTED_RELAY,
+    internal val maxConcurrentPublishesPerDisconnectedRelay: Int = MAX_CONCURRENT_PUBLISHES_PER_DISCONNECTED_RELAY,
 ): ViewModel() {
 
     val relaysSocketManager = RelaysSocketManager(
@@ -125,7 +133,13 @@ class SynchronizationViewModel(
     companion object {
         private const val TAG = "SynchronizationViewModel"
 
-        private const val MAX_CONCURRENT_PUBLISHES = 8
+        internal const val MAX_CONCURRENT_PUBLISHES = 16
+
+        internal const val RESERVED_CONNECTED_PUBLISH_SLOTS = 4
+
+        internal const val MAX_CONCURRENT_PUBLISHES_PER_CONNECTED_RELAY = 2
+
+        internal const val MAX_CONCURRENT_PUBLISHES_PER_DISCONNECTED_RELAY = 1
 
         /**
          * Well under the ~20-per-connection cap relays commonly enforce, and applied
@@ -199,9 +213,6 @@ class SynchronizationViewModel(
     /** Guards the one-shot startup requeue against a second active-wallet emission. */
     private var hasRequeuedStaleBroadcasts = false
 
-    /** Caps how many publishes may be in flight while the queue drains a backlog. */
-    private val publishSlots = Semaphore(MAX_CONCURRENT_PUBLISHES)
-
     /** Mutex serializing periodic/reconnect retry sweeps for [failedBroadcastRetryTracker]. */
     private val failedBroadcastRetryMutex = Mutex()
 
@@ -236,6 +247,17 @@ class SynchronizationViewModel(
     }
 
     init {
+        require(maxConcurrentPublishes > 0) { "maxConcurrentPublishes must be positive" }
+        require(reservedConnectedPublishSlots in 0 until maxConcurrentPublishes) {
+            "reservedConnectedPublishSlots ($reservedConnectedPublishSlots) must be in 0 until $maxConcurrentPublishes"
+        }
+        require(maxConcurrentPublishesPerConnectedRelay > 0) {
+            "maxConcurrentPublishesPerConnectedRelay must be positive"
+        }
+        require(maxConcurrentPublishesPerDisconnectedRelay > 0) {
+            "maxConcurrentPublishesPerDisconnectedRelay must be positive"
+        }
+
         // Keep failed-broadcast retry tracking synchronized with terminal outcomes from ALL paths
         // (direct publish AND relay echo reconciliation) across the entire process lifetime.
         scope.launch {
@@ -878,127 +900,255 @@ class SynchronizationViewModel(
         }
     }
 
+    private data class BroadcastDispatchSlot(
+        val requestId: Long,
+        val relayKey: String,
+        val usedDisconnectedBudget: Boolean,
+    )
+
+    private data class PendingBroadcastSnapshot(
+        val generation: Long,
+        val heads: List<LocalBroadcastNostrEventRequest>,
+    )
+
+    private fun canonicalBroadcastRelayKey(relayURL: String): String =
+        normalizedRelayComparisonKey(relayURL).ifEmpty { relayURL.trim().lowercase() }
+
+    private fun connectedNormalizedRelayKeys(): Set<String> =
+        relaysSocketManager.userRelayPoolStatus.value.entries
+            .asSequence()
+            .filter { it.value }
+            .map { canonicalBroadcastRelayKey(it.key) }
+            .filterTo(HashSet()) { it.isNotEmpty() }
+
     @OptIn(FlowPreview::class)
     private suspend fun observePendingBroadcastNostrEventRequests(
         keyPair: KeyPair
     ): Unit = coroutineScope {
         logger.i { "observePendingBroadcastNostrEventRequests" }
 
-        nostrRepository.observePendingBroadcastNostrEventRequests().distinctUntilChanged().collect { localBroadcastNostrEventRequest ->
-                logger.d("localBroadcastNostrEventRequest: $localBroadcastNostrEventRequest")
+        val dispatchMutex = Mutex()
+        var totalInFlight = 0
+        var disconnectedInFlight = 0
+        val inFlightByRelay = mutableMapOf<String, Int>()
+        val inFlightRequestIds = mutableSetOf<Long>()
+        val claimedGenerationById = mutableMapOf<Long, Long>()
 
-                if (localBroadcastNostrEventRequest != null) {
-                  guardPump("broadcast request ${localBroadcastNostrEventRequest.broadcastNostrEventRequest.id}") {
-                    nostrRepository.broadcastProcessed(
-                        localBroadcastNostrEventRequest.broadcastNostrEventRequest
+        val latestSnapshot = MutableStateFlow(PendingBroadcastSnapshot(0L, emptyList()))
+        val wakeups = Channel<Unit>(Channel.CONFLATED)
+
+        suspend fun releaseSlot(slot: BroadcastDispatchSlot) {
+            dispatchMutex.withLock {
+                if (inFlightRequestIds.remove(slot.requestId)) {
+                    totalInFlight = (totalInFlight - 1).coerceAtLeast(0)
+                    if (slot.usedDisconnectedBudget) {
+                        disconnectedInFlight = (disconnectedInFlight - 1).coerceAtLeast(0)
+                    }
+                    val remainingForRelay = (inFlightByRelay[slot.relayKey] ?: 1) - 1
+                    if (remainingForRelay <= 0) {
+                        inFlightByRelay.remove(slot.relayKey)
+                    } else {
+                        inFlightByRelay[slot.relayKey] = remainingForRelay
+                    }
+                }
+            }
+        }
+
+        val sourceJob = launch {
+            var generation = 0L
+            nostrRepository.observePendingBroadcastHeadPerRelay().collect { heads ->
+                latestSnapshot.value = PendingBroadcastSnapshot(++generation, heads)
+                wakeups.trySend(Unit)
+            }
+        }
+
+        val connectivityJob = launch {
+            relaysSocketManager.userRelayPoolStatus
+                .map { statusByUrl ->
+                    statusByUrl.entries
+                        .asSequence()
+                        .filter { it.value }
+                        .map { canonicalBroadcastRelayKey(it.key) }
+                        .filterTo(HashSet()) { it.isNotEmpty() }
+                }
+                .distinctUntilChanged()
+                .collect {
+                    wakeups.trySend(Unit)
+                }
+        }
+
+        try {
+            for (ignored in wakeups) {
+                val snapshot = latestSnapshot.value
+                dispatchMutex.withLock {
+                    val activeHeadIds = snapshot.heads.mapTo(HashSet(snapshot.heads.size)) {
+                        it.broadcastNostrEventRequest.id
+                    }
+                    claimedGenerationById.keys.retainAll(activeHeadIds)
+                }
+                if (snapshot.heads.isEmpty()) continue
+
+                val connectedKeys = connectedNormalizedRelayKeys()
+                val disconnectedCap = maxConcurrentPublishes - reservedConnectedPublishSlots
+                val orderedHeads = snapshot.heads.sortedWith(
+                    compareBy<LocalBroadcastNostrEventRequest>(
+                        { if (canonicalBroadcastRelayKey(it.broadcastNostrEventRequest.relayURL) in connectedKeys) 0 else 1 },
+                        { it.broadcastNostrEventRequest.createdAt },
+                        { it.broadcastNostrEventRequest.id },
                     )
+                )
 
-//                if (localBroadcastNostrEventRequest.nostrEvent.broadcastedAt == null) {
-//                    scope.launch(Dispatchers.IO) {
-//                        relaysSocketManager.publishEvent(
-//                            localBroadcastNostrEventRequest.nostrEvent
-//                        ).timeout(RelayPool.PUBLISH_TIMEOUT.milliseconds).catch {
-//                            // Timeout...
-//                        }.collect { nostrPublishResult ->
-//                            if (nostrPublishResult.error != null) {
-//                                logger.e("Error publishing note: $nostrPublishResult")
-//                                nostrRepository.broadcastProcessed(
-//                                    localBroadcastNostrEventRequest.broadcastNostrEventRequest,
-//                                    "failed"
-//                                )
-//                            } else {
-//                                logger.d("Nostr Publish Result: $nostrPublishResult")
-//                                nostrRepository.broadcastProcessed(
-//                                    localBroadcastNostrEventRequest.broadcastNostrEventRequest,
-//                                    "published" // TODO: Might want to pass the nostrPublishResult.result
-//                                )
-//                            }
-//                        }
-//                    }
-//                }
+                for (localRequest in orderedHeads) {
+                    val req = localRequest.broadcastNostrEventRequest
+                    val relayKey = canonicalBroadcastRelayKey(req.relayURL)
+                    val isConnected = relayKey in connectedKeys
+                    val relayLimit = if (isConnected) {
+                        maxConcurrentPublishesPerConnectedRelay
+                    } else {
+                        maxConcurrentPublishesPerDisconnectedRelay
+                    }
 
-                    // The queue advances as soon as the row leaves "pending", so a backlog would
-                    // otherwise fan out one publish coroutine (and one 30s timer) per row as fast
-                    // as SQLite can commit. Bound it.
+                    val slot = dispatchMutex.withLock {
+                        if (req.id in inFlightRequestIds) return@withLock null
+                        if (claimedGenerationById[req.id] == snapshot.generation) return@withLock null
+                        if (totalInFlight >= maxConcurrentPublishes) return@withLock null
+                        if ((inFlightByRelay[relayKey] ?: 0) >= relayLimit) return@withLock null
+                        if (!isConnected && disconnectedInFlight >= disconnectedCap) return@withLock null
+
+                        inFlightRequestIds.add(req.id)
+                        totalInFlight += 1
+                        inFlightByRelay[relayKey] = (inFlightByRelay[relayKey] ?: 0) + 1
+                        val usedDisconnectedBudget = !isConnected
+                        if (usedDisconnectedBudget) {
+                            disconnectedInFlight += 1
+                        }
+                        BroadcastDispatchSlot(
+                            requestId = req.id,
+                            relayKey = relayKey,
+                            usedDisconnectedBudget = usedDisconnectedBudget,
+                        )
+                    } ?: continue
+
+                    val claimed = try {
+                        nostrRepository.claimPendingBroadcastRequest(req)
+                    } catch (e: CancellationException) {
+                        withContext(NonCancellable) {
+                            releaseSlot(slot)
+                        }
+                        throw e
+                    } catch (e: Throwable) {
+                        logger.e("Failed to claim broadcast request ${req.id}", e)
+                        withContext(NonCancellable) {
+                            releaseSlot(slot)
+                        }
+                        continue
+                    }
+
+                    dispatchMutex.withLock {
+                        claimedGenerationById[req.id] = snapshot.generation
+                    }
+                    if (!claimed) {
+                        withContext(NonCancellable) {
+                            releaseSlot(slot)
+                        }
+                        continue
+                    }
+
+                    logger.d("localBroadcastNostrEventRequest: $localRequest")
                     launch(Dispatchers.IO) {
-                      publishSlots.withPermit {
-                      // Every publish MUST reach a terminal status. The row was flipped to
-                      // "processing" before we got here, and the navigation gate parks the user
-                      // on "announcing your profile" while a broadcast is pending/processing —
-                      // so a publish that neither completes nor throws would strand them there.
-                      // `.catch` only sees errors from the flow, not from the suspend call that
-                      // builds it, hence the outer try/catch and the outer timeout.
-                      try {
-                        withTimeout(PUBLISH_ATTEMPT_TIMEOUT) {
-                        // Broadcast to the intended relay...
-                        relaysSocketManager.publishEvent(
-                            localBroadcastNostrEventRequest.nostrEvent,
-                            setOf(
-                                localBroadcastNostrEventRequest.broadcastNostrEventRequest.relayURL.toRelayDTO()
-                            )
-                        ).timeout(RelayPool.PUBLISH_TIMEOUT.milliseconds)
-                            // We publish to exactly ONE relay per request, so exactly one result
-                            // is expected. `take(1)` completes the collection on that result —
-                            // without it the underlying MutableSharedFlow never completes, the
-                            // timeout keeps running, and 30s after a SUCCESSFUL publish the catch
-                            // below would overwrite "published" with "failed".
-                            .take(1)
-                            .catch { e ->
-                                // The request was flipped to "processing" before we got here, so
-                                // an empty catch left it stranded in that status with nothing to
-                                // observe it. Record the failure; the next launch requeues it.
-                                logger.e("Publish timed out/failed for ${localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId} @ ${localBroadcastNostrEventRequest.broadcastNostrEventRequest.relayURL}", e)
-                                nostrRepository.broadcastProcessed(
-                                    localBroadcastNostrEventRequest.broadcastNostrEventRequest,
-                                    "failed"
-                                )
-                            }.collect { nostrPublishResult ->
-                            // A relay's answer decides the status, not merely whether
-                            // there was an error: a refusal it will keep giving is
-                            // "rejected" and is not retried, a `duplicate:` is the
-                            // event being there already. See BroadcastStatus.
-                            val status = BroadcastStatus.of(nostrPublishResult.error)
-                            if (nostrPublishResult.error != null) {
-                                logger.e("Error publishing note ($status): $nostrPublishResult")
-                            } else {
-                                logger.d("Nostr Publish Result: $nostrPublishResult")
-                            }
-                            nostrRepository.broadcastProcessed(
-                                localBroadcastNostrEventRequest.broadcastNostrEventRequest,
-                                status,
-                                reason = nostrPublishResult.error?.message,
-                            )
-                            if (status == BroadcastStatus.PUBLISHED || status == BroadcastStatus.REJECTED) {
-                                failedBroadcastRetryMutex.withLock {
-                                    failedBroadcastRetryTracker.clear(localBroadcastNostrEventRequest.broadcastNostrEventRequest.id)
-                                }
+                        try {
+                            executeBroadcastPublish(localRequest)
+                        } finally {
+                            withContext(NonCancellable) {
+                                releaseSlot(slot)
+                                wakeups.trySend(Unit)
                             }
                         }
-                        }
-                      } catch (e: CancellationException) {
-                        // A withTimeout expiry is a CancellationException too, but only the
-                        // *outer* coroutine being cancelled should propagate.
-                        if (currentCoroutineContext().isActive) {
-                            logger.e("Publish did not complete for ${localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId} @ ${localBroadcastNostrEventRequest.broadcastNostrEventRequest.relayURL}", e)
-                            nostrRepository.broadcastProcessed(
-                                localBroadcastNostrEventRequest.broadcastNostrEventRequest,
-                                "failed"
-                            )
-                        } else {
-                            throw e
-                        }
-                      } catch (e: Throwable) {
-                        logger.e("Publish failed for ${localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId} @ ${localBroadcastNostrEventRequest.broadcastNostrEventRequest.relayURL}", e)
+                    }
+                }
+            }
+        } finally {
+            connectivityJob.cancel()
+            sourceJob.cancel()
+        }
+    }
+
+    @OptIn(FlowPreview::class)
+    private suspend fun executeBroadcastPublish(
+        localBroadcastNostrEventRequest: LocalBroadcastNostrEventRequest,
+    ) {
+        // Every publish MUST reach a terminal status. The row was flipped to
+        // "processing" before we got here, and the navigation gate parks the user
+        // on "announcing your profile" while a broadcast is pending/processing —
+        // so a publish that neither completes nor throws would strand them there.
+        // `.catch` only sees errors from the flow, not from the suspend call that
+        // builds it, hence the outer try/catch and the outer timeout.
+        try {
+            withTimeout(PUBLISH_ATTEMPT_TIMEOUT) {
+                // Broadcast to the intended relay...
+                relaysSocketManager.publishEvent(
+                    localBroadcastNostrEventRequest.nostrEvent,
+                    setOf(
+                        localBroadcastNostrEventRequest.broadcastNostrEventRequest.relayURL.toRelayDTO()
+                    )
+                ).timeout(RelayPool.PUBLISH_TIMEOUT.milliseconds)
+                    // We publish to exactly ONE relay per request, so exactly one result
+                    // is expected. `take(1)` completes the collection on that result —
+                    // without it the underlying MutableSharedFlow never completes, the
+                    // timeout keeps running, and 30s after a SUCCESSFUL publish the catch
+                    // below would overwrite "published" with "failed".
+                    .take(1)
+                    .catch { e ->
+                        // The request was flipped to "processing" before we got here, so
+                        // an empty catch left it stranded in that status with nothing to
+                        // observe it. Record the failure; the next sweep/launch retries it.
+                        logger.e("Publish timed out/failed for ${localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId} @ ${localBroadcastNostrEventRequest.broadcastNostrEventRequest.relayURL}", e)
                         nostrRepository.broadcastProcessed(
                             localBroadcastNostrEventRequest.broadcastNostrEventRequest,
                             "failed"
                         )
-                      }
-                      }
+                    }.collect { nostrPublishResult ->
+                        // A relay's answer decides the status, not merely whether
+                        // there was an error: a refusal it will keep giving is
+                        // "rejected" and is not retried, a `duplicate:` is the
+                        // event being there already. See BroadcastStatus.
+                        val status = BroadcastStatus.of(nostrPublishResult.error)
+                        if (nostrPublishResult.error != null) {
+                            logger.e("Error publishing note ($status): $nostrPublishResult")
+                        } else {
+                            logger.d("Nostr Publish Result: $nostrPublishResult")
+                        }
+                        nostrRepository.broadcastProcessed(
+                            localBroadcastNostrEventRequest.broadcastNostrEventRequest,
+                            status,
+                            reason = nostrPublishResult.error?.message,
+                        )
+                        if (status == BroadcastStatus.PUBLISHED || status == BroadcastStatus.REJECTED) {
+                            failedBroadcastRetryMutex.withLock {
+                                failedBroadcastRetryTracker.clear(localBroadcastNostrEventRequest.broadcastNostrEventRequest.id)
+                            }
+                        }
                     }
-                  }
-                }
             }
+        } catch (e: CancellationException) {
+            // A withTimeout expiry is a CancellationException too, but only the
+            // *outer* coroutine being cancelled should propagate.
+            if (currentCoroutineContext().isActive) {
+                logger.e("Publish did not complete for ${localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId} @ ${localBroadcastNostrEventRequest.broadcastNostrEventRequest.relayURL}", e)
+                nostrRepository.broadcastProcessed(
+                    localBroadcastNostrEventRequest.broadcastNostrEventRequest,
+                    "failed"
+                )
+            } else {
+                throw e
+            }
+        } catch (e: Throwable) {
+            logger.e("Publish failed for ${localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId} @ ${localBroadcastNostrEventRequest.broadcastNostrEventRequest.relayURL}", e)
+            nostrRepository.broadcastProcessed(
+                localBroadcastNostrEventRequest.broadcastNostrEventRequest,
+                "failed"
+            )
+        }
     }
 
     /**
