@@ -57,6 +57,7 @@ import mobi.giza.compose.database.dao.InReplyToRelationDao
 import mobi.giza.compose.database.dao.KeyShareDao
 import mobi.giza.compose.database.dao.ShareRefreshDao
 import mobi.giza.compose.database.dao.ShareRepairDao
+import mobi.giza.compose.database.dao.StoredSecretDao
 import mobi.giza.compose.database.dao.GovernanceProposalDao
 import mobi.giza.compose.database.dao.MarmotCommitResultDao
 import mobi.giza.compose.database.dao.MarmotOutboundDao
@@ -128,6 +129,10 @@ import mobi.giza.compose.database.model.ShareRefreshMessage
 import mobi.giza.compose.database.model.ShareRefreshSession
 import mobi.giza.compose.database.model.ShareRepairMessage
 import mobi.giza.compose.database.model.ShareRepairSession
+import mobi.giza.compose.database.model.StoredSecret
+import mobi.giza.compose.database.model.StoredSecretHolder
+import mobi.giza.compose.database.model.StoredSecretRecovery
+import mobi.giza.compose.database.model.StoredSecretRecoveryAnswer
 import mobi.giza.compose.database.model.GovernanceProposal
 import mobi.giza.compose.database.model.GroupSignedEvent
 import mobi.giza.compose.database.model.InReplyToRelation
@@ -233,6 +238,10 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         ShareRefreshSession::class,
         ShareRepairMessage::class,
         ShareRepairSession::class,
+        StoredSecret::class,
+        StoredSecretHolder::class,
+        StoredSecretRecovery::class,
+        StoredSecretRecoveryAnswer::class,
         GovernanceProposal::class,
         InReplyToRelation::class,
         MarmotCommitResult::class,
@@ -264,7 +273,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         UnsignedNostrEvent::class,
         Zap::class
     ],
-    version = 61,
+    version = 62,
     autoMigrations = [
         // v2 only adds the DkgSession/DkgParticipantMessage tables, so Room can
         // generate the migration itself — nothing existing changes shape.
@@ -616,6 +625,11 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         // `HOST_KEY` rumor can pin the exact `kind:30443` KeyPackage of the device holding the
         // ceremony's FROST share. Rows from before v61 read back null and fall back to newest-package lookup.
         AutoMigration(from = 60, to = 61),
+        // v62 stores secrets with the group (docs/group-stored-secrets.md, Phase 3): the
+        // StoredSecret tables, `DkgSession.origin` (CEREMONY for every row already here, so no
+        // ceremony becomes a dealt key), and `GroupSignedEvent.signerKeyId`, null for every
+        // event the room's own key signed.
+        AutoMigration(from = 61, to = 62),
     ]
 )
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -785,6 +799,7 @@ abstract class GizaDatabase: RoomDatabase() {
     fun governanceProposalDao(): GovernanceProposalDao = encryptedGovernanceProposalDao
 
     abstract fun groupSignedEventDao(): GroupSignedEventDao
+    abstract fun storedSecretDao(): StoredSecretDao
 
     internal abstract fun rawInboxKeyDao(): InboxKeyDao
     fun inboxKeyDao(): InboxKeyDao = encryptedInboxKeyDao

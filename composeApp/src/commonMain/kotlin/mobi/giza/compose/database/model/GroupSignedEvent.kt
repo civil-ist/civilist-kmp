@@ -112,6 +112,13 @@ data class GroupSignedEvent(
      */
     val frostSigningSessionId: String? = null,
 
+    /**
+     * The stored nsec that signed this, by its secret id, or null for the room's own key
+     * (docs/group-stored-secrets.md, D8). Such a row is authored by the stored key's npub,
+     * not the room, and [verifies] checks it as that key's.
+     */
+    val signerKeyId: String? = null,
+
     /** The event's own `created_at`, which is part of what was signed. */
     override val createdAt: Instant,
     override val updatedAt: Instant = createdAt,

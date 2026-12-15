@@ -1,5 +1,6 @@
 package mobi.giza.compose.database.model
 
+import androidx.room3.ColumnInfo
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
 import androidx.room3.Index
@@ -8,6 +9,7 @@ import mobi.giza.compose.database.model.traits.LocalStoreEntity
 import mobi.giza.compose.database.model.traits.TimestampedEntity
 import mobi.giza.compose.database.model.types.DkgApprovalStep
 import mobi.giza.compose.database.model.types.DkgRitualStage
+import mobi.giza.compose.database.model.types.KeyOrigin
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import fr.acinq.bitcoin.ByteVector
@@ -205,6 +207,14 @@ data class DkgSession(
      * it.
      */
     val parentChatRoomId: HexKey? = null,
+
+    /**
+     * A ceremony's key, or a secret a member dealt to the group
+     * (docs/group-stored-secrets.md, D1). Every query that looks for the room's key or a
+     * ceremony asks for [KeyOrigin.CEREMONY]: a dealt key is found by its id and nothing else.
+     */
+    @ColumnInfo(defaultValue = "CEREMONY")
+    val origin: KeyOrigin = KeyOrigin.CEREMONY,
 
     override val createdAt: Instant = Clock.System.now(),
     override val updatedAt: Instant = createdAt,

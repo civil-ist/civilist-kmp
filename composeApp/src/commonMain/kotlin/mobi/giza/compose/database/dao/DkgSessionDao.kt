@@ -21,10 +21,10 @@ interface DkgSessionDao {
      * The ritual a room is currently running, newest first. A group may have
      * abandoned earlier attempts; the live one is the most recent.
      */
-    @Query("SELECT * FROM DkgSession WHERE chatRoomId = :chatRoomId ORDER BY createdAt DESC LIMIT 1")
+    @Query("SELECT * FROM DkgSession WHERE origin = 'CEREMONY' AND chatRoomId = :chatRoomId ORDER BY createdAt DESC LIMIT 1")
     fun observeLatestSessionForChatRoom(chatRoomId: String): Flow<DkgSession?>
 
-    @Query("SELECT * FROM DkgSession WHERE chatRoomId = :chatRoomId ORDER BY createdAt DESC LIMIT 1")
+    @Query("SELECT * FROM DkgSession WHERE origin = 'CEREMONY' AND chatRoomId = :chatRoomId ORDER BY createdAt DESC LIMIT 1")
     suspend fun getLatestSessionForChatRoom(chatRoomId: String): DkgSession?
 
     /**
@@ -37,13 +37,13 @@ interface DkgSessionDao {
      * itself (docs/nip17-multiple-ceremonies.md).
      */
     @Query(
-        "SELECT * FROM DkgSession WHERE chatRoomId = :chatRoomId AND parentChatRoomId IS NULL " +
+        "SELECT * FROM DkgSession WHERE origin = 'CEREMONY' AND chatRoomId = :chatRoomId AND parentChatRoomId IS NULL " +
             "ORDER BY createdAt DESC"
     )
     suspend fun getOwnSessionsForChatRoom(chatRoomId: String): List<DkgSession>
 
     @Query(
-        "SELECT * FROM DkgSession WHERE chatRoomId = :chatRoomId AND parentChatRoomId IS NULL " +
+        "SELECT * FROM DkgSession WHERE origin = 'CEREMONY' AND chatRoomId = :chatRoomId AND parentChatRoomId IS NULL " +
             "ORDER BY createdAt DESC"
     )
     fun observeOwnSessionsForChatRoom(chatRoomId: String): Flow<List<DkgSession>>
@@ -53,7 +53,7 @@ interface DkgSessionDao {
      * what `ChillDkgRitualManager.proposeRitual` may fold a repeated ask into.
      */
     @Query(
-        "SELECT * FROM DkgSession WHERE chatRoomId = :chatRoomId AND parentChatRoomId IS NULL " +
+        "SELECT * FROM DkgSession WHERE origin = 'CEREMONY' AND chatRoomId = :chatRoomId AND parentChatRoomId IS NULL " +
             "AND stage NOT IN ('COMPLETE', 'FAILED') ORDER BY createdAt DESC"
     )
     suspend fun getRunningOwnSessionsFor(chatRoomId: String): List<DkgSession>
@@ -77,7 +77,7 @@ interface DkgSessionDao {
      * learn about the second one.
      */
     @Query(
-        "SELECT * FROM DkgSession WHERE chatRoomId = :chatRoomId AND " +
+        "SELECT * FROM DkgSession WHERE origin = 'CEREMONY' AND chatRoomId = :chatRoomId AND " +
             "(parentChatRoomId = :parentChatRoomId OR " +
             "(:parentChatRoomId IS NULL AND parentChatRoomId IS NULL)) " +
             "ORDER BY createdAt DESC LIMIT 1"
@@ -107,7 +107,7 @@ interface DkgSessionDao {
      * people.
      */
     @Query(
-        "SELECT * FROM DkgSession WHERE chatRoomId = :chatRoomId AND " +
+        "SELECT * FROM DkgSession WHERE origin = 'CEREMONY' AND chatRoomId = :chatRoomId AND " +
             "parentChatRoomId = :parentChatRoomId AND " +
             "participantPublicKeys = :participantPublicKeys " +
             "ORDER BY createdAt DESC LIMIT 1"
@@ -125,7 +125,7 @@ interface DkgSessionDao {
      * group, so the standing "this needs you" notice in the transcript cannot ask
      * about "the room's ceremony" -- it has to look at all of them and say which.
      */
-    @Query("SELECT * FROM DkgSession WHERE chatRoomId = :chatRoomId ORDER BY createdAt DESC")
+    @Query("SELECT * FROM DkgSession WHERE origin = 'CEREMONY' AND chatRoomId = :chatRoomId ORDER BY createdAt DESC")
     fun observeSessionsForChatRoom(chatRoomId: String): Flow<List<DkgSession>>
 
     /**
@@ -141,7 +141,7 @@ interface DkgSessionDao {
      * say, not this query's.
      */
     @Query(
-        "SELECT * FROM DkgSession WHERE thresholdPublicKey IS NOT NULL AND (" +
+        "SELECT * FROM DkgSession WHERE origin = 'CEREMONY' AND thresholdPublicKey IS NOT NULL AND (" +
             "secretShare IS NOT NULL OR " +
             "id IN (SELECT dkgSessionId FROM KeyShareGeneration WHERE secretShare IS NOT NULL)" +
             ") ORDER BY createdAt DESC"
@@ -161,7 +161,7 @@ interface DkgSessionDao {
      * of appearing in this list. It decides which screen to offer, not who may
      * do what.
      */
-    @Query("SELECT * FROM DkgSession WHERE parentChatRoomId = :parentChatRoomId ORDER BY createdAt DESC")
+    @Query("SELECT * FROM DkgSession WHERE origin = 'CEREMONY' AND parentChatRoomId = :parentChatRoomId ORDER BY createdAt DESC")
     suspend fun getByParentChatRoomId(parentChatRoomId: String): List<DkgSession>
 
     /**
@@ -172,7 +172,7 @@ interface DkgSessionDao {
      * device's to send. Stage by name, which is how Room stores an enum.
      */
     @Query(
-        "SELECT * FROM DkgSession WHERE userPublicKey = :userPublicKey AND " +
+        "SELECT * FROM DkgSession WHERE origin = 'CEREMONY' AND userPublicKey = :userPublicKey AND " +
             "hostKeyApprovedAt IS NOT NULL AND stage NOT IN ('COMPLETE', 'FAILED') " +
             "ORDER BY createdAt ASC"
     )
@@ -183,7 +183,7 @@ interface DkgSessionDao {
      * `CeremonyFollowThrough` takes on to a working room.
      */
     @Query(
-        "SELECT * FROM DkgSession WHERE userPublicKey = :userPublicKey AND " +
+        "SELECT * FROM DkgSession WHERE origin = 'CEREMONY' AND userPublicKey = :userPublicKey AND " +
             "coordinatorPublicKey = :userPublicKey AND stage = 'COMPLETE' AND " +
             "thresholdPublicKey IS NOT NULL ORDER BY createdAt ASC"
     )
