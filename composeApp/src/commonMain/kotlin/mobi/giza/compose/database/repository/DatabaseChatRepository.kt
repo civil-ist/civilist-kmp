@@ -485,7 +485,7 @@ class DatabaseChatRepository(
             // Ignore named group/ceremony rooms, NIP-17 rooms hosting a DKG ceremony,
             // and keyed/governed groups so a 2-person group is never mistaken for a DM.
             if (!localChatRoom.chatRoom.subject.isNullOrBlank()) continue
-            if (database.dkgSessionDao().getLatestSessionForChatRoom(localChatRoom.chatRoom.id) != null) continue
+            if (database.dkgSessionDao().getOwnSessionsForChatRoom(localChatRoom.chatRoom.id).isNotEmpty()) continue
 
             if (localChatRoom.chatRoom.mlsGroupState != null) {
                 val mlsGroup = runCatching { localChatRoom.chatRoom.toMlsGroup() }.getOrNull() ?: continue
