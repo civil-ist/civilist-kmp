@@ -42,6 +42,7 @@ import mobi.giza.compose.database.repository.DatabaseChatRepository
 import mobi.giza.compose.database.repository.DatabaseMarmotRepository
 import mobi.giza.compose.database.repository.DatabaseNostrRepository
 import mobi.giza.compose.identity.Identity
+import mobi.giza.compose.identity.IdentityKind
 import mobi.giza.compose.identity.remote.RemoteSignerConfig
 import mobi.giza.compose.identity.toWalletId
 import mobi.giza.compose.extensions.toHex
@@ -113,6 +114,22 @@ class MarmotAutoReplayJvmTest {
         sig = event.sig,
         createdAt = Instant.fromEpochSeconds(event.createdAt),
     )
+
+    private fun localSigningIdentity(): Identity {
+        val priv = PrivateKey(user.privKey!!)
+        return Identity.signing(
+            id = priv.publicKey().xOnly().toWalletId(),
+            kind = IdentityKind.NostrSecret,
+            nostrPrivateKey = priv,
+            userPrefs = UserPrefs(PreferenceDataStoreFactory.createWithPath {
+                temporaryFolder.newFolder().resolve("user.preferences_pb").path.toPath()
+            }),
+            internalPrefs = InternalPrefs(PreferenceDataStoreFactory.createWithPath {
+                temporaryFolder.newFolder().resolve("internal.preferences_pb").path.toPath()
+            }),
+            hostKeySeed = hostSeed,
+        )
+    }
 
     private suspend fun setupRoom(governed: Boolean): String {
         MarmotStandIn.seedProfile(db, userHex, "us")
@@ -339,6 +356,7 @@ class MarmotAutoReplayJvmTest {
 
     @Test
     fun `confirming own outbound commit auto-replays peer epoch N+1 message that arrived first`() = runBlocking {
+        val signedInRepo = DatabaseNostrRepository(db, scope, MutableStateFlow(localSigningIdentity()))
         val routingId = setupRoom(governed = false)
         // Promote app user to admin so it may author an Add commit.
         val (promoteResult, promoteState) = commitPromotion(routingId)
@@ -373,13 +391,13 @@ class MarmotAutoReplayJvmTest {
         // Relay echo gave Dana our commit while our own relay OK hasn't confirmed locally yet.
         dana.inbound.processGroupEvent(ourCommit)
         val lateMsg = buildChatGroupEvent(routingId, "peer sent before our OK", createdAt = 1_700_000_020)
-        nostrRepository.saveNostrEvent(asNostrEvent(lateMsg), "wss://relay.example", listOf("wss://relay.example"), 0, user)
+        signedInRepo.saveNostrEvent(asNostrEvent(lateMsg), "wss://relay.example", listOf("wss://relay.example"), 0, user)
         assertEquals(baseEpoch, db.marmotEngine.groupFor(routingId)!!.epoch)
         assertEquals(1, transcript(routingId).count { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
 
         // Now relay OK arrives for our staged commit -> must install AND auto-replay lateMsg.
         val req = db.broadcastNostrEventRequestDao().getFirstBroadcastNostrEventRequestByNostrEventId(ourCommitNostr.id)!!
-        nostrRepository.broadcastProcessed(req, BroadcastStatus.PUBLISHED)
+        signedInRepo.broadcastProcessed(req, BroadcastStatus.PUBLISHED)
 
         assertEquals(baseEpoch + 1, db.marmotEngine.groupFor(routingId)!!.epoch)
         val lines = transcript(routingId)
@@ -439,8 +457,8 @@ class MarmotAutoReplayJvmTest {
         assertEquals(0, signer.decryptions)
         assertEquals(1, transcript(routingId).count { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
 
-        // Deliver the commit directly at DAO level with forbidCalls = true:
-        // auto-replay opens MLS outer layer inside tx with 0 NIP-46 calls and defers the inner wrap.
+        // Deliver commit1 through DAO with forbidCalls = true:
+        // auto-replay opens MLS outer layer inside tx with 0 NIP-46 calls and defers inner wrap.
         val storeOutcome = db.nostrDao().storeNostrEventWithOutcome(
             nostrEvent = asNostrEvent(commitEvent),
             relayURL = "wss://relay.example",
@@ -458,10 +476,40 @@ class MarmotAutoReplayJvmTest {
         signer.forbidCalls = false
         remoteRepo.completeDirectMessageIfRemote(storeOutcome.recoveredDirectMessages.single(), publicUser, signer)
 
-        val lines = transcript(routingId)
-        assertTrue(lines.none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
-        assertTrue(lines.any { it.messageType == ChatMessage.TYPE_DIRECT_MESSAGE && it.content == "secret from N+1" })
+        val linesAfterFirstCommit = transcript(routingId)
+        assertTrue(linesAfterFirstCommit.none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+        assertTrue(linesAfterFirstCommit.any { it.messageType == ChatMessage.TYPE_DIRECT_MESSAGE && it.content == "secret from N+1" })
         assertEquals(2, signer.decryptions)
+
+        // End-to-end repository saveNostrEvent path: another out-of-order DM recovered via completeStoreOutcomeAfterUnlock.
+        val (commitResult2, pendingState2) = commitAddPeer(routingId)
+        val commitEvent2 = dana.outbound.buildCommitEvent(
+            routingId,
+            commitResult2.framedCommitBytes,
+            commitResult2.preCommitExporterSecret,
+        ).signedEvent
+        dana.manager.installState(routingId, pendingState2)
+
+        val wrap2 = MarmotDirectMessage.wrap(
+            signer = dana.signer,
+            recipientPublicKey = userHex,
+            kind = ChatMessageEvent.KIND,
+            createdAt = now + 1,
+            tags = emptyArray(),
+            content = "secret from N+2",
+        )
+        val directMsg2 = dana.outbound.buildAppEvent(
+            routingId,
+            MarmotDirectMessage.envelope(dana.hex, userHex, wrap2, now + 1),
+        ).signedEvent
+        remoteRepo.saveNostrEvent(asNostrEvent(directMsg2), "wss://relay.example", listOf("wss://relay.example"), 0, publicUser)
+        assertEquals(1, transcript(routingId).count { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+
+        remoteRepo.saveNostrEvent(asNostrEvent(commitEvent2), "wss://relay.example", listOf("wss://relay.example"), 0, publicUser)
+        val linesAfterSecondCommit = transcript(routingId)
+        assertTrue(linesAfterSecondCommit.none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+        assertTrue(linesAfterSecondCommit.any { it.messageType == ChatMessage.TYPE_DIRECT_MESSAGE && it.content == "secret from N+2" })
+        assertEquals(4, signer.decryptions)
     }
 
     @Test
@@ -580,5 +628,133 @@ class MarmotAutoReplayJvmTest {
         assertTrue(deferred.isEmpty())
         assertTrue(db.marmotEngine.inbound.openConvergencePasses().containsKey(routingId))
         assertFalse(db.marmotEngine.inbound.convergenceStatus(routingId).allowsOutboundWork)
+    }
+
+    @Test
+    fun `keyless or mismatched identity skips auto-replay and preserves deferred DMs`() = runBlocking {
+        val routingId = setupRoom(governed = false)
+        val (promoteResult, promoteState) = commitPromotion(routingId)
+        dana.manager.installState(routingId, promoteState)
+        MarmotStandIn.storeInApp(
+            db,
+            user,
+            dana.outbound.buildCommitEvent(routingId, promoteResult.framedCommitBytes, promoteResult.preCommitExporterSecret).signedEvent,
+        )
+        val baseEpoch = db.marmotEngine.groupFor(routingId)!!.epoch
+
+        val peer = KeyPair()
+        val peerHex = peer.pubKey.toHexKey()
+        MarmotStandIn.seedProfile(db, peerHex, "Peer")
+        val peerPkg = CurrentProfileGroupFactory.createKeyPackage(NostrSignerInternal(peer)).keyPackage
+        chatRepository.inviteMember(
+            db.chatRoomDao().findChatRoomById(routingId)!!,
+            peerHex,
+            MarmotKeyPackage(
+                id = peerHex,
+                publicKey = peerHex,
+                tlsEncodedMarmotKeyPackage = peerPkg.toTlsBytes(),
+                profile = MarmotProfile.CURRENT.wireName,
+            ),
+        )
+        val ourCommitNostr = db.nostrEventDao().getMLSGroupEvents(since = Instant.fromEpochSeconds(0), limit = 20)
+            .filter { it.kind == GroupEvent.KIND }
+            .last { db.marmotCommitResultDao().getMarmotCommitRequestById(it.id) != null }
+        dana.inbound.processGroupEvent(ourCommitNostr.toGroupEvent(userHex)!!)
+
+        val now = TimeUtils.now()
+        val wrap = MarmotDirectMessage.wrap(
+            signer = dana.signer,
+            recipientPublicKey = userHex,
+            kind = ChatMessageEvent.KIND,
+            createdAt = now,
+            tags = emptyArray(),
+            content = "must not become unreadable",
+        )
+        val dmEvent = dana.outbound.buildAppEvent(
+            routingId,
+            MarmotDirectMessage.envelope(dana.hex, userHex, wrap, now),
+        ).signedEvent
+        nostrRepository.saveNostrEvent(asNostrEvent(dmEvent), "wss://relay.example", listOf("wss://relay.example"), 0, publicUser)
+        assertEquals(1, transcript(routingId).count { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+
+        // Confirm own commit with activeIdentity == null (nostrRepository):
+        // commit installs epoch, but keyless auto-replay skips instead of losing the DM.
+        val req = db.broadcastNostrEventRequestDao().getFirstBroadcastNostrEventRequestByNostrEventId(ourCommitNostr.id)!!
+        nostrRepository.broadcastProcessed(req, BroadcastStatus.PUBLISHED)
+        assertEquals(baseEpoch + 1, db.marmotEngine.groupFor(routingId)!!.epoch)
+        val afterConfirm = transcript(routingId).single { it.marmotGroupEventId == dmEvent.id }
+        assertEquals(ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER, afterConfirm.messageType)
+
+        // Direct keyless store at Epoch N+1 also defers an inbound DM for userHex instead of marking Unreadable.
+        val wrap2 = MarmotDirectMessage.wrap(
+            signer = dana.signer,
+            recipientPublicKey = userHex,
+            kind = ChatMessageEvent.KIND,
+            createdAt = now + 1,
+            tags = emptyArray(),
+            content = "keyless defer stays recoverable",
+        )
+        val dmEvent2 = dana.outbound.buildAppEvent(
+            routingId,
+            MarmotDirectMessage.envelope(dana.hex, userHex, wrap2, now + 1),
+        ).signedEvent
+        MarmotStandIn.storeInApp(db, publicUser, dmEvent2)
+        val deferred2 = transcript(routingId).single { it.marmotGroupEventId == dmEvent2.id }
+        assertEquals(ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER, deferred2.messageType)
+
+        // When the real identity later runs reopenInbox (startup drain), both DMs recover cleanly.
+        val signedInRepo = DatabaseNostrRepository(db, scope, MutableStateFlow(localSigningIdentity()))
+        signedInRepo.reopenInbox(user)
+
+        val lines = transcript(routingId)
+        assertTrue(lines.none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+        assertTrue(lines.any { it.messageType == ChatMessage.TYPE_DIRECT_MESSAGE && it.content == "must not become unreadable" })
+        assertTrue(lines.any { it.messageType == ChatMessage.TYPE_DIRECT_MESSAGE && it.content == "keyless defer stays recoverable" })
+    }
+
+    @Test
+    fun `duplicate broadcastProcessed after PUBLISHED also drains unresolved outer events`() = runBlocking {
+        val routingId = setupRoom(governed = false)
+        val (promoteResult, promoteState) = commitPromotion(routingId)
+        dana.manager.installState(routingId, promoteState)
+        MarmotStandIn.storeInApp(
+            db,
+            user,
+            dana.outbound.buildCommitEvent(routingId, promoteResult.framedCommitBytes, promoteResult.preCommitExporterSecret).signedEvent,
+        )
+
+        val peer = KeyPair()
+        val peerHex = peer.pubKey.toHexKey()
+        MarmotStandIn.seedProfile(db, peerHex, "Peer")
+        val peerPkg = CurrentProfileGroupFactory.createKeyPackage(NostrSignerInternal(peer)).keyPackage
+        chatRepository.inviteMember(
+            db.chatRoomDao().findChatRoomById(routingId)!!,
+            peerHex,
+            MarmotKeyPackage(
+                id = peerHex,
+                publicKey = peerHex,
+                tlsEncodedMarmotKeyPackage = peerPkg.toTlsBytes(),
+                profile = MarmotProfile.CURRENT.wireName,
+            ),
+        )
+        val ourCommitNostr = db.nostrEventDao().getMLSGroupEvents(since = Instant.fromEpochSeconds(0), limit = 20)
+            .filter { it.kind == GroupEvent.KIND }
+            .last { db.marmotCommitResultDao().getMarmotCommitRequestById(it.id) != null }
+        dana.inbound.processGroupEvent(ourCommitNostr.toGroupEvent(userHex)!!)
+
+        val lateMsg = buildChatGroupEvent(routingId, "drained on duplicate OK", createdAt = 1_700_000_030)
+        nostrRepository.saveNostrEvent(asNostrEvent(lateMsg), "wss://relay.example", listOf("wss://relay.example"), 0, user)
+
+        // First OK arrives while activeIdentity is null -> installs commit & marks PUBLISHED without replay.
+        val req = db.broadcastNostrEventRequestDao().getFirstBroadcastNostrEventRequestByNostrEventId(ourCommitNostr.id)!!
+        nostrRepository.broadcastProcessed(req, BroadcastStatus.PUBLISHED)
+        assertEquals(ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER, transcript(routingId).single { it.marmotGroupEventId == lateMsg.id }.messageType)
+
+        // Second/duplicate OK arrives once signed-in -> must still drain lateMsg.
+        val signedInRepo = DatabaseNostrRepository(db, scope, MutableStateFlow(localSigningIdentity()))
+        signedInRepo.broadcastProcessed(req, BroadcastStatus.PUBLISHED)
+        val lines = transcript(routingId)
+        assertTrue(lines.none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+        assertTrue(lines.any { it.messageType == ChatMessage.TYPE_MESSAGE && it.content == "drained on duplicate OK" })
     }
 }

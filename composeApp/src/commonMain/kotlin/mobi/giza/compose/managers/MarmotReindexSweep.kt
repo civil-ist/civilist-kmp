@@ -69,6 +69,7 @@ object MarmotReindexSweep {
             val stillUnresolved = mutableListOf<T>()
 
             for (candidate in remaining) {
+                var threw = false
                 try {
                     replay(candidate)
                 } catch (e: CancellationException) {
@@ -76,10 +77,11 @@ object MarmotReindexSweep {
                 } catch (e: DatabaseStateRollbackException) {
                     throw e
                 } catch (e: Throwable) {
+                    threw = true
                     logger.w("Replay of $candidate failed", e)
                 }
 
-                if (isUnresolved(candidate)) {
+                if (threw || isUnresolved(candidate)) {
                     stillUnresolved.add(candidate)
                 } else {
                     recovered++

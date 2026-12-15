@@ -1884,16 +1884,6 @@ abstract class NostrDao(
         if (chatMessage != null) {
             logger.d("chatMessage: id=${chatMessage.id} type=${chatMessage.messageType}")
             persistMarmotChatMessage(chatMessage)
-        } else if (
-            groupEventResult is GroupEventResult.ApplicationMessage &&
-            database.marmotInnerEventDao().existsForMarmotGroupEventId(groupEvent.id)
-        ) {
-            // Silent decrypted application message (FROST/DKG/governance/chronicle/own DM echo):
-            // remove any stale UNRESOLVED_MARMOT_TYPES placeholder left by an earlier out-of-order arrival.
-            database.chatMessageDao().deleteUnresolvedByMarmotGroupEventId(
-                marmotGroupEventId = groupEvent.id,
-                unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
-            )
         }
 
         // A signing or ceremony message for this group. Driven
@@ -1919,156 +1909,190 @@ abstract class NostrDao(
         if (groupEventResult is GroupEventResult.ApplicationMessage) {
             mobi.giza.compose.extensions.parseEventQuietlyOrNull(groupEventResult.innerEventJson)
                 ?.let { innerEvent ->
-                    when {
-                        // The confederation signing as itself, in its own room.
-                        // docs/confederation.md, Phase 14.
-                        ConfederationSigningEvents.isSigningKind(innerEvent.kind) -> {
-                            val localSecret = activeKeyPair.privKey
-                            if (ExperimentalFeatures.confederation) {
-                                if (localSecret != null && effectiveHostSeed != null) {
-                                    // Converted remote→local profiles keep their preserved
-                                    // device-local hostKeySeed while signing locally in-process.
-                                    val localActor = ConfederationActor(
-                                        hostKeySeed = effectiveHostSeed,
-                                        signer = NostrSignerInternal(KeyPair(privKey = localSecret)),
-                                    )
-                                    ConfederationSigningManager.process(
+                    try {
+                        when {
+                            // The confederation signing as itself, in its own room.
+                            // docs/confederation.md, Phase 14.
+                            ConfederationSigningEvents.isSigningKind(innerEvent.kind) -> {
+                                val localSecret = activeKeyPair.privKey
+                                if (ExperimentalFeatures.confederation) {
+                                    if (localSecret != null && effectiveHostSeed != null) {
+                                        // Converted remote→local profiles keep their preserved
+                                        // device-local hostKeySeed while signing locally in-process.
+                                        val localActor = ConfederationActor(
+                                            hostKeySeed = effectiveHostSeed,
+                                            signer = NostrSignerInternal(KeyPair(privKey = localSecret)),
+                                        )
+                                        ConfederationSigningManager.process(
+                                            database = database,
+                                            localChatRoom = localChatRoom,
+                                            innerEvent = innerEvent,
+                                            userPublicKey = activeKeyPair.pubKey.toHex(),
+                                            actor = localActor,
+                                        )
+                                    } else if (signer != null && effectiveHostSeed != null) {
+                                        // Remote signer: record inside the transaction without any
+                                        // NIP-46 network calls; DatabaseNostrRepository drains heard
+                                        // confederation signing messages after the lock releases.
+                                        ConfederationSigningManager.recordFromRoomOnly(
+                                            database = database,
+                                            localChatRoom = localChatRoom,
+                                            innerEvent = innerEvent,
+                                            userPublicKey = activeKeyPair.pubKey.toHex(),
+                                        )
+                                    }
+                                }
+                            }
+
+                            // A confederation's key ceremony, written into a seat group's room or
+                            // carried in by its admin. docs/confederation-dkg-inboxes.md, Phase 4.
+                            ConfederationRitualEvents.isRitualKind(innerEvent.kind) -> {
+                                val localSecret = activeKeyPair.privKey
+                                if (ExperimentalFeatures.confederation) {
+                                    if (localSecret != null && effectiveHostSeed != null) {
+                                        val localActor = ConfederationActor(
+                                            hostKeySeed = effectiveHostSeed,
+                                            signer = NostrSignerInternal(KeyPair(privKey = localSecret)),
+                                        )
+                                        ConfederationRitualManager.processFromRoom(
+                                            database = database,
+                                            groupRoom = localChatRoom,
+                                            envelope = innerEvent,
+                                            userPublicKey = activeKeyPair.pubKey.toHex(),
+                                            actor = localActor,
+                                        )
+                                    } else if (signer != null && effectiveHostSeed != null) {
+                                        ConfederationRitualManager.recordFromRoomOnly(
+                                            database = database,
+                                            groupRoom = localChatRoom,
+                                            envelope = innerEvent,
+                                            userPublicKey = activeKeyPair.pubKey.toHex(),
+                                        )
+                                    }
+                                }
+                            }
+
+                            FrostSigningEvents.isFrostSigningKind(innerEvent.kind) ->
+                                FrostSigningManager.processSigningPayload(
+                                    database = database,
+                                    localChatRoom = localChatRoom,
+                                    innerEvent = innerEvent,
+                                    userPublicKey = activeKeyPair.pubKey.toHex(),
+                                    nostrPrivateKey = effectiveHostSeed,
+                                )
+
+                            DkgRitualEvents.isDkgRitualKind(innerEvent.kind) ->
+                                effectiveHostSeed?.let { seed ->
+                                    ChillDkgRitualManager.processRitualPayload(
                                         database = database,
                                         localChatRoom = localChatRoom,
                                         innerEvent = innerEvent,
                                         userPublicKey = activeKeyPair.pubKey.toHex(),
-                                        actor = localActor,
+                                        nostrPrivateKey = seed
                                     )
-                                } else if (signer != null && effectiveHostSeed != null) {
-                                    // Remote signer: record inside the transaction without any
-                                    // NIP-46 network calls; DatabaseNostrRepository drains heard
-                                    // confederation signing messages after the lock releases.
-                                    ConfederationSigningManager.recordFromRoomOnly(
+                                }
+
+                            // A share refresh runs in the room its key derives, and
+                            // nowhere else (docs/frost-share-refresh.md, D7).
+                            ShareRefreshEvents.isShareRefreshKind(innerEvent.kind) ->
+                                effectiveHostSeed?.let { seed ->
+                                    ShareRefreshManager.processRefreshPayload(
                                         database = database,
                                         localChatRoom = localChatRoom,
                                         innerEvent = innerEvent,
                                         userPublicKey = activeKeyPair.pubKey.toHex(),
+                                        nostrPrivateKey = seed
+                                    )
+                                }
+
+                            // The group's inbox key, made by its admins in the group's own
+                            // room (docs/group-inbox.md, D3). Off with the feature: a release
+                            // build takes no part in a ceremony for a key it would not use.
+                            InboxKeyRitualEvents.isInboxKeyKind(innerEvent.kind) -> {
+                                if (ExperimentalFeatures.groupInbox && effectiveHostSeed != null) {
+                                    InboxKeyRitualManager.process(
+                                        database = database,
+                                        localChatRoom = localChatRoom,
+                                        innerEvent = innerEvent,
+                                        userPublicKey = activeKeyPair.pubKey.toHex(),
+                                        nostrPrivateKey = effectiveHostSeed
                                     )
                                 }
                             }
-                        }
 
-                        // A confederation's key ceremony, written into a seat group's room or
-                        // carried in by its admin. docs/confederation-dkg-inboxes.md, Phase 4.
-                        ConfederationRitualEvents.isRitualKind(innerEvent.kind) -> {
-                            val localSecret = activeKeyPair.privKey
-                            if (ExperimentalFeatures.confederation) {
-                                if (localSecret != null && effectiveHostSeed != null) {
-                                    val localActor = ConfederationActor(
-                                        hostKeySeed = effectiveHostSeed,
-                                        signer = NostrSignerInternal(KeyPair(privKey = localSecret)),
-                                    )
-                                    ConfederationRitualManager.processFromRoom(
+                            // And a repair, in the same room (Phase 10).
+                            ShareRepairEvents.isShareRepairKind(innerEvent.kind) ->
+                                effectiveHostSeed?.let { seed ->
+                                    ShareRepairManager.processRepairPayload(
                                         database = database,
-                                        groupRoom = localChatRoom,
-                                        envelope = innerEvent,
+                                        localChatRoom = localChatRoom,
+                                        innerEvent = innerEvent,
                                         userPublicKey = activeKeyPair.pubKey.toHex(),
-                                        actor = localActor,
-                                    )
-                                } else if (signer != null && effectiveHostSeed != null) {
-                                    ConfederationRitualManager.recordFromRoomOnly(
-                                        database = database,
-                                        groupRoom = localChatRoom,
-                                        envelope = innerEvent,
-                                        userPublicKey = activeKeyPair.pubKey.toHex(),
+                                        nostrPrivateKey = seed
                                     )
                                 }
-                            }
-                        }
 
-                        FrostSigningEvents.isFrostSigningKind(innerEvent.kind) ->
-                            FrostSigningManager.processSigningPayload(
-                                database = database,
-                                localChatRoom = localChatRoom,
-                                innerEvent = innerEvent,
-                                userPublicKey = activeKeyPair.pubKey.toHex(),
-                                nostrPrivateKey = effectiveHostSeed,
+                            // The admins opening the group's direct messages together, in the
+                            // room the key derives (docs/group-threshold-ecdh.md, Phase 5).
+                            // Answered unasked, and only while the feature is on.
+                            innerEvent.kind in GroupEcdhEvents.ALL && ExperimentalFeatures.groupDirectMessages ->
+                                effectiveHostSeed?.let { seed ->
+                                    GroupEcdhManager.process(
+                                        database = database,
+                                        localChatRoom = localChatRoom,
+                                        innerEvent = innerEvent,
+                                        userPublicKey = activeKeyPair.pubKey.toHex(),
+                                        nostrPrivateKey = seed
+                                    )
+                                }
+
+                            // A change to a governed room, inside the group's signature or,
+                            // for a member's own leave, its committer's. Checked, and its
+                            // commit applied, only here (docs/member-admin-promotion.md).
+                            innerEvent.kind == OwnCommitEvent.KIND ->
+                                admitEnvelopedCommit(localChatRoom, innerEvent, activeKeyPair, hostKeySeed = hostKeySeed, signer = signer)
+                            innerEvent.kind == GovernanceCarrierEvent.KIND ->
+                                GovernanceCarrierEvent.statementOf(innerEvent)
+                                    ?.let { admitEnvelopedCommit(localChatRoom, it, activeKeyPair, hostKeySeed = hostKeySeed, signer = signer) }
+
+                            // Nothing for the group Lightning wallet's kinds: Giza takes no
+                            // part in it, so a Bennu member's ceremony, co-signing and node
+                            // traffic are filed and ignored. docs/giza-wallet-removal.md.
+                        }
+                    } catch (t: Throwable) {
+                        if (t !is CancellationException &&
+                            t !is mobi.giza.compose.security.DatabaseStateRollbackException &&
+                            chatMessage == null &&
+                            database.chatMessageDao().getChatMessagesByMarmotGroupEventId(groupEvent.id) == null
+                        ) {
+                            persistMarmotChatMessage(
+                                ChatMessage(
+                                    content = "Undecryptable Message",
+                                    messageType = ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+                                    chatRoomId = groupEventResult.groupId,
+                                    senderPublicKey = senderIdentity ?: groupEvent.pubKey,
+                                    isUserMessage = senderIdentity == activeKeyPair.pubKey.toHex(),
+                                    giftWrapPayloadId = null,
+                                    marmotGroupEventId = groupEvent.id,
+                                    marmotInnerEventId = innerEvent.id,
+                                    createdAt = Instant.fromEpochSeconds(groupEvent.createdAt),
+                                )
                             )
-
-                        DkgRitualEvents.isDkgRitualKind(innerEvent.kind) ->
-                            effectiveHostSeed?.let { seed ->
-                                ChillDkgRitualManager.processRitualPayload(
-                                    database = database,
-                                    localChatRoom = localChatRoom,
-                                    innerEvent = innerEvent,
-                                    userPublicKey = activeKeyPair.pubKey.toHex(),
-                                    nostrPrivateKey = seed
-                                )
-                            }
-
-                        // A share refresh runs in the room its key derives, and
-                        // nowhere else (docs/frost-share-refresh.md, D7).
-                        ShareRefreshEvents.isShareRefreshKind(innerEvent.kind) ->
-                            effectiveHostSeed?.let { seed ->
-                                ShareRefreshManager.processRefreshPayload(
-                                    database = database,
-                                    localChatRoom = localChatRoom,
-                                    innerEvent = innerEvent,
-                                    userPublicKey = activeKeyPair.pubKey.toHex(),
-                                    nostrPrivateKey = seed
-                                )
-                            }
-
-                        // The group's inbox key, made by its admins in the group's own
-                        // room (docs/group-inbox.md, D3). Off with the feature: a release
-                        // build takes no part in a ceremony for a key it would not use.
-                        InboxKeyRitualEvents.isInboxKeyKind(innerEvent.kind) -> {
-                            if (ExperimentalFeatures.groupInbox && effectiveHostSeed != null) {
-                                InboxKeyRitualManager.process(
-                                    database = database,
-                                    localChatRoom = localChatRoom,
-                                    innerEvent = innerEvent,
-                                    userPublicKey = activeKeyPair.pubKey.toHex(),
-                                    nostrPrivateKey = effectiveHostSeed
-                                )
-                            }
                         }
-
-                        // And a repair, in the same room (Phase 10).
-                        ShareRepairEvents.isShareRepairKind(innerEvent.kind) ->
-                            effectiveHostSeed?.let { seed ->
-                                ShareRepairManager.processRepairPayload(
-                                    database = database,
-                                    localChatRoom = localChatRoom,
-                                    innerEvent = innerEvent,
-                                    userPublicKey = activeKeyPair.pubKey.toHex(),
-                                    nostrPrivateKey = seed
-                                )
-                            }
-
-                        // The admins opening the group's direct messages together, in the
-                        // room the key derives (docs/group-threshold-ecdh.md, Phase 5).
-                        // Answered unasked, and only while the feature is on.
-                        innerEvent.kind in GroupEcdhEvents.ALL && ExperimentalFeatures.groupDirectMessages ->
-                            effectiveHostSeed?.let { seed ->
-                                GroupEcdhManager.process(
-                                    database = database,
-                                    localChatRoom = localChatRoom,
-                                    innerEvent = innerEvent,
-                                    userPublicKey = activeKeyPair.pubKey.toHex(),
-                                    nostrPrivateKey = seed
-                                )
-                            }
-
-                        // A change to a governed room, inside the group's signature or,
-                        // for a member's own leave, its committer's. Checked, and its
-                        // commit applied, only here (docs/member-admin-promotion.md).
-                        innerEvent.kind == OwnCommitEvent.KIND ->
-                            admitEnvelopedCommit(localChatRoom, innerEvent, activeKeyPair, hostKeySeed = hostKeySeed, signer = signer)
-                        innerEvent.kind == GovernanceCarrierEvent.KIND ->
-                            GovernanceCarrierEvent.statementOf(innerEvent)
-                                ?.let { admitEnvelopedCommit(localChatRoom, it, activeKeyPair, hostKeySeed = hostKeySeed, signer = signer) }
-
-                        // Nothing for the group Lightning wallet's kinds: Giza takes no
-                        // part in it, so a Bennu member's ceremony, co-signing and node
-                        // traffic are filed and ignored. docs/giza-wallet-removal.md.
+                        throw t
                     }
                 }
+            if (
+                chatMessage == null &&
+                database.marmotInnerEventDao().existsForMarmotGroupEventId(groupEvent.id)
+            ) {
+                // Silent decrypted application message (FROST/DKG/governance/chronicle/own DM echo):
+                // remove any stale UNRESOLVED_MARMOT_TYPES placeholder only after handler dispatch completes.
+                database.chatMessageDao().deleteUnresolvedByMarmotGroupEventId(
+                    marmotGroupEventId = groupEvent.id,
+                    unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+                )
+            }
         }
         return pendingDirectMessage
     }

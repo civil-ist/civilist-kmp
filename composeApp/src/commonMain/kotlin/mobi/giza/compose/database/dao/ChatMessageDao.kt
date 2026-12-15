@@ -103,6 +103,19 @@ interface ChatMessageDao {
     ): List<HexKey>
 
     @Query(
+        "SELECT DISTINCT cm.chatRoomId FROM ChatMessage cm " +
+            "INNER JOIN ChatRoom cr ON cr.id = cm.chatRoomId " +
+            "WHERE cr.userPublicKey = :userPublicKey " +
+            "AND cm.marmotGroupEventId IS NOT NULL " +
+            "AND cm.messageType IN (:unresolvedTypes) " +
+            "AND NOT (cm.marmotInnerEventId IS NOT NULL AND cm.directMessageRecipientPublicKey IS NOT NULL)"
+    )
+    suspend fun getChatRoomIdsWithUnresolvedOuterMarmotEvents(
+        userPublicKey: HexKey,
+        unresolvedTypes: Collection<String>,
+    ): List<String>
+
+    @Query(
         "DELETE FROM ChatMessage WHERE marmotGroupEventId = :marmotGroupEventId " +
             "AND messageType IN (:unresolvedTypes)"
     )
