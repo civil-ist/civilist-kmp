@@ -17,7 +17,26 @@ Both rest on one ceremony: the dealer splits a scalar with `Frost.trustedDealerK
 group signs a record of what it now holds. They differ only in what the scalar is and what
 the group may do with it afterwards.
 
-**Being built**, phase by phase; *What the plan said, and what it turned out to be* records where the build chose differently. Written against `1888f0b1` on 2026-12-15. Paths
+**Built, Phases 0 to 11, behind `ExperimentalFeatures.storedSecrets`**, but for rotating a stored key
+on an admin change (D13) and the device run (Phase 12). *What the plan said, and what it turned
+out to be* records where the build chose differently. Written against `1888f0b1` on 2026-12-15.
+
+## Where it stands
+
+| phase | commit | checked |
+|---|---|---|
+| 0 | `28f632b1`, `be9fb85b` | `StoredSecretPremiseJvmTest` 6/6: BIP 445's dealer is deterministic and independent of `n`, a dealt nsec signs as its npub in both parities with the empty path, a dealt key refreshes, the capsule opens through proved partials from every 3-subset, kinds 30420–30428 free, a 20-holder deal with an 8 KiB secret fits 64 KB |
+| 1 | `c0028386` | `StoredSecretTodayJvmTest` 2/2 |
+| 2 | `6f0c30f4` | `StoredSecretEventsTest` 7/7, `RetiredKindsTest`, `DisappearingMessagesTest` |
+| 3 | `6749e10b` | schema 62; `StoredSecretKeyGuardJvmTest` (twelve ceremony lookups and `completedKey`, each with a newer dealt key beside the ceremony); `ShippedProfileUpgradeJvmTest` at 62; the v59 upgrade test strips v62's additions |
+| 4 | `b79604f0` | `StoredSecretDealJvmTest` 6/6: four devices with real host keys, an nsec and another secret dealt and checked, the blinded shares sign as the npub and are not BIP 445's, a swapped share declined and every share wiped, a holder on a build without the flag declines, the dealer's own refusals, a member without a share cannot deal |
+| 5 | `1e1778ea` | `StoredSecretRecordJvmTest` 2/2: the dealer proposes the record once, the room's key signs it, every holder holds; a record with another deal's hash is declined |
+| 6 | folded into 4 | the blinded deal |
+| 7 | `f1298044` | `StoredSecretSignJvmTest` 5/5: a kind 1 signed as the stored npub that quartz verifies and the room's `verifies()` does not; a non-holder hears nothing; the proposer is refused another kind or a secret that is not an nsec; a signer declines a reaction from a peer that did not check |
+| 8, 9 | `73f6cace` | `StoredSecretScreensJvmTest` on real devices' databases: a stored key's proposal is on its page, on the room's list marked "Signs as", on the key-scoped list and on no other key's page; the list counts it. M3 audit at every budget. **Not seen on a device or a desktop window** |
+| 10 | `e3e0e455` | `StoredSecretRecoveryJvmTest` 5/5: a holder asks, another approves, only the requester opens it and `forget` makes it unopenable; a forged partial opens nothing; enough declines and it never can; an nsec is never opened; a non-holder cannot ask. `StoredSecretSourceJvmTest` 2/2 |
+| 11 | `3fc72788` | `StoredSecretRetireJvmTest` 2/2. **Rotation and enrollment on an admin change not built** (D13) |
+| 12 | this commit | `compileDebugKotlinAndroid`, the whole `jvmTest` (2531/2531), the M3, brand and wallet audits. **No device run**: Android, desktop and iOS are not checked | Paths
 starting `K/` are under `composeApp/src/commonMain/kotlin/mobi/giza/compose/`. Paths starting
 `B/` are under bitcoin-kmp, at
 `lightning-kmp-app/experimental/lightning-kmp/experimental/bitcoin-kmp/src/commonMain/kotlin/fr/acinq/bitcoin/`.
