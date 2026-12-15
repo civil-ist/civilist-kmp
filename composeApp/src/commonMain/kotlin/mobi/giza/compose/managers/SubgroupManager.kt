@@ -136,8 +136,10 @@ object SubgroupManager {
         }
 
         if (admins.size < MINIMUM_ADMINS) {
+            val more = MINIMUM_ADMINS - 1
+            val noun = if (more == 1) "person" else "people"
             return "A subgroup needs at least $MINIMUM_ADMINS admins. Pick at least " +
-                "${MINIMUM_ADMINS - 1} more people."
+                "$more more $noun."
         }
 
         val members = ChillDkgRitualManager.memberPublicKeys(parentRoom)

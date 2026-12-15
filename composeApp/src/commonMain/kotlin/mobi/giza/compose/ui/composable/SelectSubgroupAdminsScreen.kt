@@ -38,7 +38,7 @@ import mobi.giza.compose.identity.Identity
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.a_subgroup_needs_at_least_three_admins
+import mobi.giza.compose.resources.a_subgroup_needs_at_least_two_admins
 import mobi.giza.compose.resources.admin_of_this_group
 import mobi.giza.compose.resources.fewer_approvals
 import mobi.giza.compose.resources.more_approvals
@@ -183,11 +183,11 @@ fun SelectSubgroupAdminsScreen(
 
                     item {
                         // Stated rather than discovered by tapping a disabled
-                        // button. Three is the floor a quorum stops being a check
-                        // below, and the coordinator is one of the three whether
+                        // button. Two is the floor a quorum stops being a check
+                        // below, and the coordinator is one of the two whether
                         // or not anybody ticks them.
                         Text(
-                            text = stringResource(Res.string.a_subgroup_needs_at_least_three_admins),
+                            text = stringResource(Res.string.a_subgroup_needs_at_least_two_admins),
                             style = MaterialTheme.typography.bodySmall
                         )
                     }

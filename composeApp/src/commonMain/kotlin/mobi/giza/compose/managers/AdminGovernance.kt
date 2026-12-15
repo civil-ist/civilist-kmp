@@ -39,10 +39,13 @@ object AdminGovernance {
 
     /**
      * The fewest admins [chatRoomId] may be left with: one in a convenient room,
-     * where the library's depletion guard is the whole rule, and
-     * [Quorum.minimumAdmins] of the room's quorum in a keyed one (R3). The
-     * quorum is the completed ceremony's; a device that holds none -- a member
-     * welcomed after the founding -- applies the size floor alone.
+     * where the library's depletion guard is the whole rule, and the higher of
+     * the room's own governance marker floor and [Quorum.minimumAdmins] of the
+     * room's quorum in a keyed one (R3). Respecting the marker floor keeps
+     * existing rooms created with a higher floor (such as 3) aligned with
+     * [GovernanceGate] and older peers. The quorum is the completed ceremony's;
+     * a device that holds none -- a member welcomed after the founding -- applies
+     * the size floor alone.
      */
     suspend fun adminFloor(database: GizaDatabase, chatRoomId: String, group: MlsGroup): Int {
         if (!isKeyedRoom(group)) return 1
@@ -50,7 +53,7 @@ object AdminGovernance {
             ?.let { database.dkgSessionDao().getSessionById(it) }
             ?.takeIf { it.stage == DkgRitualStage.COMPLETE }
             ?: FrostSigningManager.completedKey(database, chatRoomId)
-        return Quorum.minimumAdmins(key?.threshold)
+        return maxOf(GovernanceGate.minimumAdmins(group) ?: 0, Quorum.minimumAdmins(key?.threshold))
     }
 
     /**

@@ -54,6 +54,25 @@ abstract class NostrNip17Dao(
 
         database.chatRoomDao().findChatRoomById(chatRoomId)?.let { existingChatRoom ->
             logger.i("Chat room $chatRoomId already exists; reusing it")
+            val newSubject = if (existingChatRoom.chatRoom.subject.isNullOrBlank() && !subject.isNullOrBlank()) {
+                subject
+            } else {
+                existingChatRoom.chatRoom.subject
+            }
+            val newDescription = if (existingChatRoom.chatRoom.description.isNullOrBlank() && !description.isNullOrBlank()) {
+                description
+            } else {
+                existingChatRoom.chatRoom.description
+            }
+            if (newSubject != existingChatRoom.chatRoom.subject || newDescription != existingChatRoom.chatRoom.description) {
+                database.chatRoomDao().upsert(
+                    existingChatRoom.chatRoom.copy(
+                        subject = newSubject,
+                        description = newDescription,
+                    )
+                )
+                return database.chatRoomDao().findChatRoomById(chatRoomId)
+            }
             return existingChatRoom
         }
 

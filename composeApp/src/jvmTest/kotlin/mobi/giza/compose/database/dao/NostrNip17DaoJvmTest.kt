@@ -175,6 +175,22 @@ class NostrNip17DaoJvmTest {
         assertEquals(3, db.participantDao().findParticipantsByChatRoomId(first.chatRoom.id).size)
     }
 
+    @Test
+    fun `reusing an unnamed room with a group subject applies the subject`() = runBlocking {
+        seedMembers(user, alice)
+
+        val unnamed = assertNotNull(
+            db.nostrNip17Dao().createNip17ChatRoom(user, listOf(alice), subject = null)
+        )
+        assertNull(unnamed.chatRoom.subject)
+
+        val named = assertNotNull(
+            db.nostrNip17Dao().createNip17ChatRoom(user, listOf(alice), subject = "Civilist")
+        )
+        assertEquals(unnamed.chatRoom.id, named.chatRoom.id)
+        assertEquals("Civilist", named.chatRoom.subject)
+    }
+
     /** A different member set is a different conversation. */
     @Test
     fun `a different member set derives a different room`() = runBlocking {

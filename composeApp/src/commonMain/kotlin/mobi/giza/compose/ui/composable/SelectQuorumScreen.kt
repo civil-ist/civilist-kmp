@@ -63,6 +63,7 @@ import mobi.giza.compose.resources.open_chat
 import mobi.giza.compose.resources.start_the_key_ceremony
 import mobi.giza.compose.resources.was_created_but_its_shared_key_ceremony
 import mobi.giza.compose.resources.a_group_needs_at_least_people
+import mobi.giza.compose.resources.you_and_one_other
 import mobi.giza.compose.resources.you_and_others
 import mobi.giza.compose.ui.composable.navigation.routes.CreateSharedKeyRoute
 import mobi.giza.compose.ui.composable.navigation.routes.Route
@@ -178,7 +179,11 @@ fun SelectQuorumScreen(
                             actions = {
                                 Text(
                                     modifier = Modifier.padding(start = MaterialTheme.spacing.space200),
-                                    text = stringResource(Res.string.you_and_others, selectQuorumViewModel.memberPublicKeys.size),
+                                    text = if (selectQuorumViewModel.memberPublicKeys.size == 1) {
+                                        stringResource(Res.string.you_and_one_other)
+                                    } else {
+                                        stringResource(Res.string.you_and_others, selectQuorumViewModel.memberPublicKeys.size)
+                                    },
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             }
