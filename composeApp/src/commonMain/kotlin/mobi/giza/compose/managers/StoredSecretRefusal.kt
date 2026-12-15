@@ -17,11 +17,16 @@ import mobi.giza.compose.nostr.storedsecret.StoredSecretStatement
  * - **A record or a retirement, signed by the room's key.** Does it name a secret this device
  *   holds, and the very deal this device opened? A record for a deal that failed, or one that
  *   names another deal's hash, is declined.
- * - **Anything signed by a stored key** (Phase 7).
+ * - **Anything signed by a stored key.** Only an nsec, only once the group holds it, and only a
+ *   profile or a post, which every signer can be shown before signing (D8). The refusals every
+ *   signature passes -- a wallet's kinds first -- run before this one, as for any key.
  */
 object StoredSecretRefusal {
+    /** The kinds a stored nsec signs: what a signer can be shown before signing (D8). */
+    val SIGNABLE_KINDS: Set<Int> = mobi.giza.compose.nostr.GroupEventProposal.ACCEPTED_KINDS
+
     suspend fun of(database: GizaDatabase, key: DkgSession, events: List<Event>): String? {
-        if (key.origin == KeyOrigin.DEALT) return null
+        if (key.origin == KeyOrigin.DEALT) return storedKeyRefusal(database, key, events)
         events.forEach { event ->
             when (event.kind) {
                 StoredSecretEvents.RECORD -> recordRefusal(database, event)?.let { return it }
@@ -29,6 +34,18 @@ object StoredSecretRefusal {
             }
         }
         return null
+    }
+
+    /** Whether a stored key may sign [events] at all, before anybody is asked. */
+    private suspend fun storedKeyRefusal(database: GizaDatabase, key: DkgSession, events: List<Event>): String? {
+        val secret = database.storedSecretDao().getById(key.id) ?: return "A stored key this device has no record of"
+        return when {
+            secret.type != mobi.giza.compose.nostr.storedsecret.StoredSecretType.NSEC -> "A stored secret doesn't sign"
+            secret.state != StoredSecretState.HELD -> "This key is still being stored"
+            events.any { it.kind !in SIGNABLE_KINDS } -> "A stored key signs a profile or a post, and nothing else"
+            events.any { it.pubKey != secret.npub } -> "An event that isn't authored by the stored key"
+            else -> null
+        }
     }
 
     private suspend fun recordRefusal(database: GizaDatabase, event: Event): String? {

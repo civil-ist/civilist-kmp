@@ -1,5 +1,7 @@
 package mobi.giza.compose.database.model
 
+import com.vitorpamplona.quartz.nip01Core.crypto.verify
+
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
 import androidx.room3.Index
@@ -168,6 +170,14 @@ data class GroupSignedEvent(
      */
     fun verifies(): Boolean = GroupKeyStateEvent.isSignedByRoom(toEvent(), chatRoomId)
 
+    /**
+     * Whether the stored nsec [npub] signed what the row holds (docs/group-stored-secrets.md,
+     * D8). Never true of a row the room's key signed, and [verifies] never true of one of
+     * these: a stored key's post is not the group's.
+     */
+    fun verifiesAsStoredKey(npub: HexKey): Boolean =
+        signerKeyId != null && publicKey == npub && toEvent().verify()
+
     companion object {
         /**
          * The row for a signed [event], as the group made it.
@@ -182,6 +192,7 @@ data class GroupSignedEvent(
             chatRoomId: String,
             derivationPath: String? = null,
             frostSigningSessionId: String? = null,
+            signerKeyId: String? = null,
         ): GroupSignedEvent = GroupSignedEvent(
             id = event.id,
             chatRoomId = chatRoomId,
@@ -192,6 +203,7 @@ data class GroupSignedEvent(
             signature = event.sig,
             derivationPath = derivationPath,
             frostSigningSessionId = frostSigningSessionId,
+            signerKeyId = signerKeyId,
             createdAt = Instant.fromEpochSeconds(event.createdAt),
         )
     }
@@ -211,6 +223,7 @@ data class GroupSignedEvent(
         if (signature != other.signature) return false
         if (derivationPath != other.derivationPath) return false
         if (frostSigningSessionId != other.frostSigningSessionId) return false
+        if (signerKeyId != other.signerKeyId) return false
         if (createdAt != other.createdAt) return false
         if (updatedAt != other.updatedAt) return false
         if (savedAt != other.savedAt) return false
@@ -228,6 +241,7 @@ data class GroupSignedEvent(
         result = 31 * result + signature.hashCode()
         result = 31 * result + (derivationPath?.hashCode() ?: 0)
         result = 31 * result + (frostSigningSessionId?.hashCode() ?: 0)
+        result = 31 * result + (signerKeyId?.hashCode() ?: 0)
         result = 31 * result + createdAt.hashCode()
         result = 31 * result + updatedAt.hashCode()
         result = 31 * result + savedAt.hashCode()

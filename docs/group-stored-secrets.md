@@ -659,6 +659,10 @@ second record for the same deal, which hands back the first.
 
 ### Phase 6: refreshing a stored nsec (D4)
 
+**Folded into Phase 4.** The dealer blinds the deal itself (see *What the plan said*), so there
+is no refresh after it and nothing below was built. Kept as written for the record.
+
+
 - `ShareRefreshManager` is run over the dealt key. Its `paramsFor` already reads host keys and
   public shares through `ShareGenerations`, so the change is confined to who proposes and
   when.
@@ -743,6 +747,8 @@ extended with the new row.
 | D5: the share is sealed to the host key | as planned, and the plaintext is `share:secretId`, so a share sealed for one deal opens as nothing in another |
 | Phase 3: `label` and `ciphertext` encrypted at rest | not encrypted: the ciphertext only opens under a point `t` holders compute together, and the label is no more secret than the room's own transcript, which is not encrypted at rest either. The share is, on the `DkgSession`, as every share is |
 | D7: every signer checks the record against the deal, and that every holder has acknowledged | the deal and its hash, yes; the acknowledgements, no. The dealer proposes only once it has every one, but the others' acknowledgements can reach a signer after the proposal does, and a decline on arrival is final. A signer declines a record for a deal it never checked, one whose hash differs, one that failed or one already retired (`StoredSecretRefusal`), on arrival and again on approval |
+| Phase 7: `verifies()` checks a stored key's row against its npub | a second method, `verifiesAsStoredKey(npub)`. `verifies()` keeps meaning "the room signed this", which `GroupPost.of` and `GroupNostrProfile.of` rely on, so a stored key's post can never be read as the group's. A stored key's signed event is also never applied to the transcript: the signing session's own "signed" line is all the room sees |
+| D8: `signAs` on `proposeSigning` and `proposeSigningBatch` | on `FrostSigningRepository.proposeSigning`, which every composer uses. The manager already took a `key`; it now refuses to fall back to the room's key when a stored key is named, and runs the signers' refusals on the proposer's device before anybody is asked |
 | Phase 3: `ProtocolRetention` keeps a deal's payloads | it reads NIP-17 payloads only, and a deal travels as Marmot inner events, which it never sweeps. Nothing to add |
 
 ## Risks

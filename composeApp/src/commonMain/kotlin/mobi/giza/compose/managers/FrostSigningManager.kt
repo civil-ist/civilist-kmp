@@ -48,6 +48,7 @@ import mobi.giza.compose.database.model.GroupSignedEvent
 import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.DkgRitualStage
+import mobi.giza.compose.database.model.types.KeyOrigin
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.model.types.FrostSigningSubject
 import mobi.giza.compose.database.model.types.ShareGenerationState
@@ -364,6 +365,11 @@ object FrostSigningManager {
          */
         proposalTags: Array<Array<String>> = emptyArray()
     ): FrostSigningSession {
+        // A stored key is named or nothing: falling back to the room's key would sign as the
+        // group what the proposer meant to sign as the stored npub.
+        if (key?.origin == KeyOrigin.DEALT && !(key.stage == DkgRitualStage.COMPLETE && ShareGenerations.canSign(database, key))) {
+            throw IllegalStateException("This device holds no share of the stored key ${key.id}")
+        }
         val ceremony = key?.takeIf { it.stage == DkgRitualStage.COMPLETE && ShareGenerations.canSign(database, it) }
             ?: completedKey(database, localChatRoom.chatRoom.id)
             ?: throw IllegalStateException("This group has no shared key to sign with")
@@ -393,6 +399,10 @@ object FrostSigningManager {
 
         require(unsignedEvents.size <= MAX_BATCH_SIZE) {
             "A signing session will sign at most $MAX_BATCH_SIZE events, not ${unsignedEvents.size}"
+        }
+        // What every signer would decline, refused before anybody is asked.
+        if (ceremony.origin == KeyOrigin.DEALT) {
+            StoredSecretRefusal.of(database, ceremony, unsignedEvents)?.let { throw IllegalStateException(it) }
         }
 
         val sessionId = RandomInstance.bytes(32).toHex()
@@ -1698,7 +1708,11 @@ object FrostSigningManager {
         // and the reading is the part that can be wrong or, for a kind this
         // build has no arm for, missing entirely. So the events are kept as
         // signed, and the rows made from them point back at these.
-        val recorded = recordSignedEvents(database, session, signedEvents)
+        // A stored nsec's signature is that key's, not the room's: filed under its secret id
+        // and never read as something the room said (docs/group-stored-secrets.md, D8).
+        val storedKey = database.dkgSessionDao().getSessionById(session.dkgSessionId)
+            ?.takeIf { it.origin == KeyOrigin.DEALT }?.id
+        val recorded = recordSignedEvents(database, session, signedEvents, storedKey)
 
         // A signature exists to be used. Every device has the event and the
         // signature by now, so each applies the result itself rather than
@@ -1708,7 +1722,7 @@ object FrostSigningManager {
         // travel as an inner event anyway, because the outbound pipeline
         // re-authors rumors as their sender and would strip the group's
         // signature off.
-        signedEvents.forEach { applySignedEvent(database, session, it, recorded) }
+        if (storedKey == null) signedEvents.forEach { applySignedEvent(database, session, it, recorded) }
 
         // A change to a governed room this device proposed: now it can be sent.
         // Swallowed like the rest -- the signature is made either way.
@@ -1799,7 +1813,8 @@ object FrostSigningManager {
     private suspend fun recordSignedEvents(
         database: GizaDatabase,
         session: FrostSigningSession,
-        signedEvents: List<Event>
+        signedEvents: List<Event>,
+        signerKeyId: String? = null,
     ): Boolean = try {
         database.groupSignedEventDao().recordAll(
             signedEvents.map { signedEvent ->
@@ -1808,6 +1823,7 @@ object FrostSigningManager {
                     chatRoomId = session.chatRoomId,
                     derivationPath = session.derivationPath,
                     frostSigningSessionId = session.id,
+                    signerKeyId = signerKeyId,
                 )
             }
         )
@@ -2312,6 +2328,9 @@ object FrostSigningManager {
         localChatRoom: LocalChatRoom,
         key: DkgSession
     ): List<Long>? {
+        // A stored nsec signs as itself: its npub is what the world follows, and a tweak would
+        // be a key nobody knows (docs/group-stored-secrets.md, D8).
+        if (key.origin == KeyOrigin.DEALT) return null
         val thresholdPublicKey = key.thresholdPublicKey ?: return null
         val chatRoomId = localChatRoom.chatRoom.id
 

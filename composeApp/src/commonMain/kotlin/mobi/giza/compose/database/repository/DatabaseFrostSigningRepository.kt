@@ -113,15 +113,22 @@ class DatabaseFrostSigningRepository(
         userPublicKey: HexKey,
         kind: Kind,
         tags: Array<Array<String>>,
-        content: String
+        content: String,
+        signAs: String?,
     ): FrostSigningSession? = proposing(localChatRoom) {
+        val key = signAs?.let { id ->
+            database.dkgSessionDao().getSessionById(id)
+                ?.takeIf { it.origin == mobi.giza.compose.database.model.types.KeyOrigin.DEALT && it.chatRoomId == localChatRoom.chatRoom.id }
+                ?: throw IllegalStateException("This group holds no stored key $id")
+        }
         FrostSigningManager.proposeSigning(
             database = database,
             localChatRoom = localChatRoom,
             userPublicKey = userPublicKey,
             kind = kind,
             tags = tags,
-            content = content
+            content = content,
+            key = key,
         )
     }
 

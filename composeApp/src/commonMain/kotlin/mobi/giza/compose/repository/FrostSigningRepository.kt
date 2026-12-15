@@ -93,13 +93,17 @@ interface FrostSigningRepository {
      * Opens a session asking the group to sign an event with these fields. The
      * author is the room's own key, not the proposer's, and is filled in here --
      * the room's id, since signing runs at the path the room was derived at.
+     *
+     * [signAs] names a stored nsec instead, by its secret id: the event is then authored by
+     * that key's npub and signed by its holders (docs/group-stored-secrets.md, D8).
      */
     suspend fun proposeSigning(
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         kind: Kind,
         tags: Array<Array<String>>,
-        content: String
+        content: String,
+        signAs: String? = null,
     ): FrostSigningSession?
 
     /**
@@ -263,7 +267,8 @@ interface FrostSigningRepository {
                 userPublicKey: HexKey,
                 kind: Kind,
                 tags: Array<Array<String>>,
-                content: String
+                content: String,
+                signAs: String?,
             ): FrostSigningSession? = null
 
             override suspend fun proposeSigningBatch(
