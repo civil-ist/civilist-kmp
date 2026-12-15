@@ -45,6 +45,8 @@ class AddGroupPostViewModel(
      * once enough of its groups have endorsed it.
      */
     val confederationId: HexKey? = null,
+    /** A stored nsec the post is signed as, by its secret id; null for the group itself. */
+    val signAs: String? = null,
     initialAddGroupPostUIState: AddGroupPostUIState,
     val chatRepository: ChatRepository,
     val frostSigningRepository: FrostSigningRepository,
@@ -68,14 +70,22 @@ class AddGroupPostViewModel(
                 AddGroupPostUIState.Error("Couldn't find the chat room")
             } else {
                 val byline = confederationId?.let { chatRepository.confederationByline(it) }
+                val storedLabel = signAs?.let { frostSigningRepository.storedKeyLabels(chatRoomId)[it] }
                 AddGroupPostUIState.Loaded(
                     localChatRoom = localChatRoom,
-                    groupNostrProfile = if (confederationId != null) byline?.first else chatRepository.groupNostrProfile(chatRoomId),
-                    // The same condition the group detail screen, or the confederation's, gates
-                    // the entry point on.
-                    canSign = GroupStatementCapability.roomIsOpen(localChatRoom) &&
-                        if (confederationId != null) chatRepository.canSignAsConfederation(chatRoomId, confederationId) else frostSigningRepository.canSign(chatRoomId),
-                    postingAs = byline?.second,
+                    groupNostrProfile = when {
+                        signAs != null -> null
+                        confederationId != null -> byline?.first
+                        else -> chatRepository.groupNostrProfile(chatRoomId)
+                    },
+                    // The same condition the group detail screen, the confederation's or the
+                    // stored key's page gates the entry point on.
+                    canSign = GroupStatementCapability.roomIsOpen(localChatRoom) && when {
+                        signAs != null -> frostSigningRepository.canSignAs(chatRoomId, signAs)
+                        confederationId != null -> chatRepository.canSignAsConfederation(chatRoomId, confederationId)
+                        else -> frostSigningRepository.canSign(chatRoomId)
+                    },
+                    postingAs = storedLabel ?: byline?.second,
                 )
             }
         }
@@ -129,6 +139,7 @@ class AddGroupPostViewModel(
                         kind = template.kind,
                         tags = template.tags,
                         content = template.content,
+                        signAs = signAs,
                     )?.id
                 }
             }.onFailure { error ->
@@ -155,6 +166,7 @@ class AddGroupPostViewModel(
             chatRoomId: String,
             relayHint: String?,
             confederationId: HexKey? = null,
+            signAs: String? = null,
             initialAddGroupPostUIState: AddGroupPostUIState = AddGroupPostUIState.Loading,
             chatRepository: ChatRepository,
             frostSigningRepository: FrostSigningRepository
@@ -165,6 +177,7 @@ class AddGroupPostViewModel(
                     chatRoomId = chatRoomId,
                     relayHint = relayHint,
                     confederationId = confederationId,
+                    signAs = signAs,
                     initialAddGroupPostUIState = initialAddGroupPostUIState,
                     chatRepository = chatRepository,
                     frostSigningRepository = frostSigningRepository

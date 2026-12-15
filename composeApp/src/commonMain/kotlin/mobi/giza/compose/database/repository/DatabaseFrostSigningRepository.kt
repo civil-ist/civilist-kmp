@@ -108,6 +108,16 @@ class DatabaseFrostSigningRepository(
     override suspend fun canSign(chatRoomId: String): Boolean =
         FrostSigningManager.canSign(database, chatRoomId)
 
+    override suspend fun storedKeyLabels(chatRoomId: String): Map<String, String> =
+        database.storedSecretDao().getForChatRoom(chatRoomId).associate { it.id to it.label }
+
+    override suspend fun canSignAs(chatRoomId: String, keyId: String): Boolean {
+        val secret = database.storedSecretDao().getById(keyId) ?: return false
+        if (secret.chatRoomId != chatRoomId || !secret.isHeld || secret.type != mobi.giza.compose.nostr.storedsecret.StoredSecretType.NSEC) return false
+        val key = database.dkgSessionDao().getSessionById(keyId) ?: return false
+        return mobi.giza.compose.managers.ShareGenerations.canSign(database, key)
+    }
+
     override suspend fun proposeSigning(
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,

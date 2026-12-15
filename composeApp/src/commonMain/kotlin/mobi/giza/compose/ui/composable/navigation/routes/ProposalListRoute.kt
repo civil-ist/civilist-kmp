@@ -28,4 +28,10 @@ data class ProposalListRoute(
      * transcript lines that cannot say which proposal they are about.
      */
     val filter: ProposalFilter = ProposalFilter.ALL,
+
+    /**
+     * Only the proposals made with one stored key, by its secret id, or null for the room's
+     * whole list (docs/group-stored-secrets.md, Phase 9).
+     */
+    val keyId: String? = null,
 ): Route()

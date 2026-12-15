@@ -127,6 +127,13 @@ class GizaRuntime(
         )
     }
 
+    val storedSecretRepository: mobi.giza.compose.database.repository.DatabaseStoredSecretRepository by lazy {
+        mobi.giza.compose.database.repository.DatabaseStoredSecretRepository(
+            database = auxDatabaseManager.auxDatabase,
+            activeIdentity = activeIdentity,
+        )
+    }
+
     val groupInboxRepository: DatabaseGroupInboxRepository by lazy {
         DatabaseGroupInboxRepository(database = auxDatabaseManager.auxDatabase, ioScope, activeIdentity = activeIdentity)
     }

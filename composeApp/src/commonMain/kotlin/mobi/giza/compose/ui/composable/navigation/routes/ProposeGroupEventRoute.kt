@@ -7,5 +7,7 @@ import kotlinx.serialization.Serializable
 data class ProposeGroupEventRoute(
     val activeUserPublicKey: String,
     val chatRoomId: String, // TODO: have this as a publicKey
-    val relayHint: String?
+    val relayHint: String?,
+    /** A stored nsec to sign as, by its secret id (docs/group-stored-secrets.md, D8). */
+    val signAs: String? = null,
 ): Route()

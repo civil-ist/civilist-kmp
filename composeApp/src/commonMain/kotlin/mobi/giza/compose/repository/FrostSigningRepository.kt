@@ -89,6 +89,12 @@ interface FrostSigningRepository {
      */
     suspend fun proposalNotes(chatRoomId: String, sessionId: String, events: List<Event>): List<String> = emptyList()
 
+    /** The stored keys a room's sessions may sign as, by secret id, with their labels. */
+    suspend fun storedKeyLabels(chatRoomId: String): Map<String, String> = emptyMap()
+
+    /** Whether this device can propose as the stored nsec [keyId]: held, an nsec, and a share of it here. */
+    suspend fun canSignAs(chatRoomId: String, keyId: String): Boolean = false
+
     /**
      * Opens a session asking the group to sign an event with these fields. The
      * author is the room's own key, not the proposer's, and is filled in here --

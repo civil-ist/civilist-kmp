@@ -123,6 +123,12 @@ sealed interface ProposalListUIState {
         val awaitsYou: Boolean = false,
 
         /**
+         * The label of the stored nsec it signs as, or null for the room's own key: a post in a
+         * stored key's name must never be mistaken for the group's (docs/group-stored-secrets.md).
+         */
+        val signsAs: String? = null,
+
+        /**
          * How many share-holding members have offered a nonce, and how many
          * have published their part of the signature.
          *

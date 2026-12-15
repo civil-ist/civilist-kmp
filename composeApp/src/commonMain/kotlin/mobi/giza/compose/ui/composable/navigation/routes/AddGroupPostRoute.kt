@@ -13,4 +13,6 @@ data class AddGroupPostRoute(
     val chatRoomId: String, // TODO: have this as a publicKey
     val relayHint: String?,
     val confederationId: String? = null,
+    /** A stored nsec to post as, by its secret id (docs/group-stored-secrets.md, D8). */
+    val signAs: String? = null,
 ): Route()
