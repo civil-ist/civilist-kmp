@@ -1192,7 +1192,7 @@
     <string name="stored_secret_hide">Hide</string>
     <string name="stored_secret_copy">Copy</string>
     <string name="stored_secret_copied">Copied. The clipboard clears in a minute</string>
-    <string name="stored_secret_reveal_note">Leaving this screen forgets it. Seeing it again takes a new request.</string>
+    <string name="stored_secret_reveal_note">Hiding it or leaving this screen forgets it. Seeing it again takes a new request.</string>
     <string name="stored_secret_history">History</string>
     <string name="stored_secret_requested_by">%1$s asked: %2$s</string>
     <string name="stored_secret_request_needs_you">%1$s asks to open this: %2$s</string>

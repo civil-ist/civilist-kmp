@@ -96,6 +96,8 @@ abstract class GroupSignedEventDao {
             derivationPath = groupSignedEvent.derivationPath ?: known?.derivationPath,
             frostSigningSessionId = groupSignedEvent.frostSigningSessionId
                 ?: known?.frostSigningSessionId,
+            // A stored key's signature stays filed under it, whichever copy arrives second.
+            signerKeyId = groupSignedEvent.signerKeyId ?: known?.signerKeyId,
             // The event cannot change, so only a re-record moves this; savedAt
             // stays at the moment this device first held the group's work.
             updatedAt = if (known == null) groupSignedEvent.updatedAt else Clock.System.now(),

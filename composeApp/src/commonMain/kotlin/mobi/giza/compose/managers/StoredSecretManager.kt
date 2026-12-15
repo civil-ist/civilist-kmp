@@ -1,5 +1,6 @@
 package mobi.giza.compose.managers
 
+import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -111,7 +112,7 @@ object StoredSecretManager {
                 val key = (credential as? SignInCredential.NostrSecret)?.privateKey
                     ?: throw DealRefused("That isn't a nostr secret key")
                 val npub = key.publicKey().xOnly().value.toHex()
-                if (npub == userPublicKey) throw DealRefused("This is your own key. Storing your own identity is not supported")
+                if (npub == userPublicKey || npub in localProfileKeys(database)) throw DealRefused("This is your own key. Storing your own identity is not supported")
                 if (npub == room.id) throw DealRefused("This is the group's own key")
                 if (heldNpubs(database, room.id).contains(npub)) throw DealRefused("The group already holds this key")
                 scalar = key
@@ -175,6 +176,10 @@ object StoredSecretManager {
             .map { StoredSecretDeal.Holder(it.memberPublicKey, it.hostPublicKey.lowercase()) }
             .sortedBy { it.host }
 
+    /** The npubs of every profile on this device: storing one of those is out of scope (D6, check 4). */
+    private suspend fun localProfileKeys(database: GizaDatabase): Set<HexKey> =
+        database.unsignedNostrEventDao().getLocalAccounts().mapNotNull { it.unsignedNostrEvent?.pubKey }.toSet()
+
     private suspend fun heldNpubs(database: GizaDatabase, chatRoomId: String): Set<HexKey> =
         database.storedSecretDao().getForChatRoom(chatRoomId)
             .filter { it.state != StoredSecretState.FAILED && it.state != StoredSecretState.RETIRED }
@@ -194,7 +199,7 @@ object StoredSecretManager {
         when (innerEvent.kind) {
             StoredSecretEvents.DEAL -> acceptDeal(database, localChatRoom, innerEvent, userPublicKey, nostrPrivateKey)
             StoredSecretEvents.ACK -> recordAck(database, localChatRoom, innerEvent, userPublicKey)
-            StoredSecretEvents.DECLINE -> recordDecline(database, innerEvent)
+            StoredSecretEvents.DECLINE -> recordDecline(database, localChatRoom, innerEvent)
             StoredSecretEvents.RECOVERY_REQUEST, StoredSecretEvents.RECOVERY_PARTIAL, StoredSecretEvents.RECOVERY_DECLINE ->
                 StoredSecretRecoveryManager.process(database, localChatRoom, innerEvent, userPublicKey, nostrPrivateKey)
             else -> Unit
@@ -257,6 +262,8 @@ object StoredSecretManager {
             !SecretDealer.checks(thresholdPublicKey, publicShares, deal.threshold, myId, share) -> "The share sent to $myName didn't match"
             type == StoredSecretType.NSEC && thresholdPublicKey.xOnly().value.toHex() == localChatRoom.chatRoom.id -> "This is the group's own key"
             type == StoredSecretType.NSEC && heldNpubs(database, localChatRoom.chatRoom.id).contains(thresholdPublicKey.xOnly().value.toHex()) -> "The group already holds this key"
+            type == StoredSecretType.NSEC && thresholdPublicKey.xOnly().value.toHex().let { it == userPublicKey || it in localProfileKeys(database) } ->
+                "This is the key of a profile on this device"
             type == StoredSecretType.OPAQUE && (deal.capsule == null || deal.ciphertext == null) -> "The sealed secret is missing"
             type == StoredSecretType.OPAQUE && runCatching { PublicKey(ByteVector(deal.capsule!!.hexToByteArray())).isValid() }.getOrDefault(false).not() -> "The sealed secret can't be read"
             type == StoredSecretType.OPAQUE && deal.ciphertext!!.length > MAX_CIPHERTEXT_LENGTH -> "The sealed secret is too large"
@@ -291,54 +298,58 @@ object StoredSecretManager {
         publicShares!!
 
         val now = Clock.System.now()
-        database.dkgSessionDao().upsert(
-            DkgSession(
-                id = secretId,
-                chatRoomId = localChatRoom.chatRoom.id,
-                coordinatorPublicKey = event.pubKey,
-                userPublicKey = userPublicKey,
-                threshold = deal.threshold,
-                participantCount = deal.holders.size,
-                participantPublicKeys = DkgSession.formatParticipants(deal.holders.map { it.member }.toSet()),
-                stage = DkgRitualStage.COMPLETE,
-                hostPublicKey = hostPublic,
-                round1Random = "",
-                round2AuxRandom = "",
-                thresholdPublicKey = deal.thresholdPublicKey,
-                secretShare = share.value.toHex(),
-                publicShares = deal.publicShares.joinToString(","),
-                hostKeyApprovedAt = now,
-                origin = KeyOrigin.DEALT,
-                createdAt = now,
-            )
-        )
-        // Generation 0's ids are read the way a ceremony's are: from each holder's host key.
-        deal.holders.forEach { holder ->
+        // The share, its key and the secret's row land together, or a crash between them leaves a
+        // share this device would not know to wipe.
+        database.withWriteTransaction {
             database.dkgSessionDao().upsert(
-                DkgParticipantMessage(sessionId = secretId, participantPublicKey = holder.member, kind = DkgRitualEvents.HOST_KEY, payload = holder.host)
+                DkgSession(
+                    id = secretId,
+                    chatRoomId = localChatRoom.chatRoom.id,
+                    coordinatorPublicKey = event.pubKey,
+                    userPublicKey = userPublicKey,
+                    threshold = deal.threshold,
+                    participantCount = deal.holders.size,
+                    participantPublicKeys = DkgSession.formatParticipants(deal.holders.map { it.member }.toSet()),
+                    stage = DkgRitualStage.COMPLETE,
+                    hostPublicKey = hostPublic,
+                    round1Random = "",
+                    round2AuxRandom = "",
+                    thresholdPublicKey = deal.thresholdPublicKey,
+                    secretShare = share.value.toHex(),
+                    publicShares = deal.publicShares.joinToString(","),
+                    hostKeyApprovedAt = now,
+                    origin = KeyOrigin.DEALT,
+                    createdAt = now,
+                )
+            )
+            // Generation 0's ids are read the way a ceremony's are: from each holder's host key.
+            deal.holders.forEach { holder ->
+                database.dkgSessionDao().upsert(
+                    DkgParticipantMessage(sessionId = secretId, participantPublicKey = holder.member, kind = DkgRitualEvents.HOST_KEY, payload = holder.host)
+                )
+            }
+            database.storedSecretDao().upsert(
+                StoredSecret(
+                    id = secretId,
+                    chatRoomId = localChatRoom.chatRoom.id,
+                    userPublicKey = userPublicKey,
+                    type = type,
+                    label = deal.label,
+                    thresholdPublicKey = deal.thresholdPublicKey,
+                    npub = if (type == StoredSecretType.NSEC) thresholdPublicKey!!.xOnly().value.toHex() else null,
+                    capsule = deal.capsule,
+                    ciphertext = deal.ciphertext,
+                    threshold = deal.threshold,
+                    dealerPublicKey = event.pubKey,
+                    dealEventId = event.id,
+                    dealHash = StoredSecretDeal.hashOf(plaintext),
+                    createdAt = now,
+                )
+            )
+            database.storedSecretDao().upsertHolders(
+                deal.holders.mapIndexed { id, holder -> StoredSecretHolder(secretId, id, holder.member, holder.host) }
             )
         }
-        database.storedSecretDao().upsert(
-            StoredSecret(
-                id = secretId,
-                chatRoomId = localChatRoom.chatRoom.id,
-                userPublicKey = userPublicKey,
-                type = type,
-                label = deal.label,
-                thresholdPublicKey = deal.thresholdPublicKey,
-                npub = if (type == StoredSecretType.NSEC) thresholdPublicKey!!.xOnly().value.toHex() else null,
-                capsule = deal.capsule,
-                ciphertext = deal.ciphertext,
-                threshold = deal.threshold,
-                dealerPublicKey = event.pubKey,
-                dealEventId = event.id,
-                dealHash = StoredSecretDeal.hashOf(plaintext),
-                createdAt = now,
-            )
-        )
-        database.storedSecretDao().upsertHolders(
-            deal.holders.mapIndexed { id, holder -> StoredSecretHolder(secretId, id, holder.member, holder.host) }
-        )
         announceOnce(database, localChatRoom.chatRoom.id, ChatMessage.TYPE_STORED_SECRET_DEALT, "stored “${deal.label}” with the group's admins.", event.pubKey, userPublicKey)
 
         val proof = Crypto.signSchnorr(ByteVector32(secretId), share, null)
@@ -360,7 +371,7 @@ object StoredSecretManager {
 
     private suspend fun recordAck(database: GizaDatabase, localChatRoom: LocalChatRoom, event: Event, userPublicKey: HexKey) {
         val secretId = StoredSecretEvents.parseSecretId(event.tags) ?: return
-        val secret = database.storedSecretDao().getById(secretId) ?: return
+        val secret = inRoom(database, secretId, localChatRoom) ?: return
         if (secret.state != StoredSecretState.DEALING) return
         val holder = database.storedSecretDao().getHolders(secretId).firstOrNull { it.memberPublicKey == event.pubKey } ?: return
         if (holder.ackedAt != null) return
@@ -406,6 +417,7 @@ object StoredSecretManager {
 
     /** The record, proposed for the room's key to sign. Idempotent on the secret's row. */
     suspend fun proposeRecord(database: GizaDatabase, localChatRoom: LocalChatRoom, secret: StoredSecret, userPublicKey: HexKey): String? {
+        check(secret.chatRoomId == localChatRoom.chatRoom.id) { "Another group holds this secret" }
         val session = FrostSigningManager.proposeSigning(
             database = database,
             localChatRoom = localChatRoom,
@@ -427,7 +439,7 @@ object StoredSecretManager {
             when (event.kind) {
                 StoredSecretEvents.RECORD -> {
                     val statement = StoredSecretStatement.decode(event.content) ?: return@forEach
-                    val secret = database.storedSecretDao().getById(statement.secret) ?: return@forEach
+                    val secret = signedFor(database, statement.secret, session) ?: return@forEach
                     if (statement.deal != secret.dealHash) return@forEach
                     if (secret.state != StoredSecretState.DEALING && secret.state != StoredSecretState.AWAITING_RECORD) return@forEach
                     update(database, secret) { it.copy(state = StoredSecretState.HELD, recordSessionId = it.recordSessionId ?: session.id) }
@@ -447,6 +459,7 @@ object StoredSecretManager {
      */
     suspend fun proposeRetire(database: GizaDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey, secretId: HexKey): String {
         val secret = database.storedSecretDao().getById(secretId) ?: throw IllegalStateException("This device holds no such secret")
+        check(secret.chatRoomId == localChatRoom.chatRoom.id) { "Another group holds this secret" }
         check(secret.state == StoredSecretState.HELD) { "The group doesn't hold this secret" }
         return FrostSigningManager.proposeSigning(
             database = database,
@@ -461,7 +474,7 @@ object StoredSecretManager {
     /** The group no longer holds it: this device's share goes, and the row stays to say so. */
     private suspend fun onRetired(database: GizaDatabase, event: Event, session: mobi.giza.compose.database.model.FrostSigningSession) {
         val statement = StoredSecretStatement.decode(event.content) ?: return
-        val secret = database.storedSecretDao().getById(statement.secret) ?: return
+        val secret = signedFor(database, statement.secret, session) ?: return
         if (secret.state != StoredSecretState.HELD) return
         update(database, secret) { it.copy(state = StoredSecretState.RETIRED) }
         wipeShare(database, secret.id)
@@ -471,9 +484,9 @@ object StoredSecretManager {
         )
     }
 
-    private suspend fun recordDecline(database: GizaDatabase, event: Event) {
+    private suspend fun recordDecline(database: GizaDatabase, localChatRoom: LocalChatRoom, event: Event) {
         val secretId = StoredSecretEvents.parseSecretId(event.tags) ?: return
-        val secret = database.storedSecretDao().getById(secretId) ?: return
+        val secret = inRoom(database, secretId, localChatRoom) ?: return
         val holders = database.storedSecretDao().getHolders(secretId)
         val holder = holders.firstOrNull { it.memberPublicKey == event.pubKey } ?: return
         if (holder.declinedAt == null) {
@@ -495,6 +508,30 @@ object StoredSecretManager {
         database.storedSecretDao().getById(secretId)?.let { fail(database, it, reason, userPublicKey) }
     }
 
+    /**
+     * [secretId], if it is [localChatRoom]'s: a message about a secret counts only in the room
+     * that holds it. Admins of two groups overlap, and a holder's ack, decline or request in one
+     * room must not move a secret the other room holds.
+     */
+    internal suspend fun inRoom(database: GizaDatabase, secretId: HexKey, localChatRoom: LocalChatRoom): StoredSecret? =
+        database.storedSecretDao().getById(secretId)?.takeIf { it.chatRoomId == localChatRoom.chatRoom.id }
+
+    /**
+     * [secretId], if [session] was signed by its own room's key: a record or a retirement is
+     * the decision of the group that holds the secret, and of no other. [StoredSecretRefusal]
+     * declines the rest before signing; this is the same rule on the way out, for a device
+     * that signed before it held the secret, or a session it did not check.
+     */
+    private suspend fun signedFor(database: GizaDatabase, secretId: HexKey, session: mobi.giza.compose.database.model.FrostSigningSession): StoredSecret? {
+        val secret = database.storedSecretDao().getById(secretId) ?: return null
+        val key = database.dkgSessionDao().getSessionById(session.dkgSessionId) ?: return null
+        if (key.origin != KeyOrigin.CEREMONY || key.chatRoomId != secret.chatRoomId || session.chatRoomId != secret.chatRoomId) {
+            logger.w("A signature about ${secretId.take(8)} from another group's key; ignoring")
+            return null
+        }
+        return secret
+    }
+
     /** The deal is over: nothing is held, and this device's share of it is wiped. */
     private suspend fun fail(database: GizaDatabase, secret: StoredSecret, reason: String, actor: HexKey) {
         if (secret.state == StoredSecretState.FAILED || secret.state == StoredSecretState.HELD || secret.state == StoredSecretState.RETIRED) return
@@ -510,18 +547,6 @@ object StoredSecretManager {
             database.dkgSessionDao().upsert(key.copy(secretShare = null))
         }
         ShareGenerations.wipeBefore(database, key, Int.MAX_VALUE)
-    }
-
-    /** Replays every deal this device has stored and not settled, as after a restart. */
-    suspend fun resume(database: GizaDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray) {
-        database.marmotInnerEventDao().getByKinds(listOf(StoredSecretEvents.DEAL)).forEach { stored ->
-            val secretId = StoredSecretEvents.parseSecretId(stored.tags) ?: return@forEach
-            val room = database.chatRoomDao().findChatRoomById(stored.chatRoomId) ?: return@forEach
-            if (room.chatRoom.userPublicKey != userPublicKey) return@forEach
-            if (database.storedSecretDao().getById(secretId) == null) {
-                process(database, room, stored.toEvent(), userPublicKey, nostrPrivateKey)
-            }
-        }
     }
 
     // ---- storage, transport and transcript ------------------------------------------------------------------------

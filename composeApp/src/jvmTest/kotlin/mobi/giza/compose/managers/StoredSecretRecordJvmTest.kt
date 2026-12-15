@@ -65,6 +65,9 @@ class StoredSecretRecordJvmTest {
         val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, StoredSecretType.OPAQUE, "Wifi", "hunter2")
         // The dealer's record is held back; Bob proposes one with the wrong hash.
         network.pump(hold = { event, _ -> event.kind == mobi.giza.compose.nostr.frost.FrostSigningEvents.PROPOSAL })
+        // An honest device refuses to propose a record it would itself decline, so Bob's is a
+        // modified one: it believes in a deal nobody else was sent.
+        bob.db.storedSecretDao().upsert(bob.secret(dealt.id)!!.copy(dealHash = "0".repeat(64)))
         val forged = FrostSigningManager.proposeSigning(
             bob.db, bob.room, bob.publicKey, kind = StoredSecretEvents.RECORD,
             tags = arrayOf(arrayOf(StoredSecretEvents.SECRET_TAG, dealt.id)),

@@ -15,7 +15,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.extensions.shortened
 import mobi.giza.compose.managers.FrostSigningManager
@@ -155,9 +154,13 @@ class GroupSecretViewModel(
         }
     }
 
+    /**
+     * Opens [requestId], once. The partials that open it are deleted as it is read, so this
+     * view model holds the only copy, and a hide or a back is the end of it (D11).
+     */
     fun reveal(requestId: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val plaintext = storedSecretRepository.open(requestId) ?: return@launch
+            val plaintext = storedSecretRepository.reveal(requestId) ?: return@launch
             revealed = requestId to plaintext
         }
     }
@@ -166,11 +169,8 @@ class GroupSecretViewModel(
         revealed = null
     }
 
-    /** Leaving the screen: the plaintext goes, and so do the partials that opened it (D11). */
     override fun onCleared() {
-        val opened = revealed?.first
         revealed = null
-        if (opened != null) runBlocking(Dispatchers.IO) { storedSecretRepository.forget(opened) }
         super.onCleared()
     }
 

@@ -401,9 +401,7 @@ object FrostSigningManager {
             "A signing session will sign at most $MAX_BATCH_SIZE events, not ${unsignedEvents.size}"
         }
         // What every signer would decline, refused before anybody is asked.
-        if (ceremony.origin == KeyOrigin.DEALT) {
-            StoredSecretRefusal.of(database, ceremony, unsignedEvents)?.let { throw IllegalStateException(it) }
-        }
+        StoredSecretRefusal.of(database, ceremony, unsignedEvents)?.let { throw IllegalStateException(it) }
 
         val sessionId = RandomInstance.bytes(32).toHex()
 

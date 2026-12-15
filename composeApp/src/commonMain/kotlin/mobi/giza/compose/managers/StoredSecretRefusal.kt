@@ -15,8 +15,10 @@ import mobi.giza.compose.nostr.storedsecret.StoredSecretStatement
  *
  * Two questions:
  * - **A record or a retirement, signed by the room's key.** Does it name a secret this device
- *   holds, and the very deal this device opened? A record for a deal that failed, or one that
- *   names another deal's hash, is declined.
+ *   holds, in this key's own room, and the very deal this device opened? A record for a deal
+ *   that failed, one that names another deal's hash, or one about a secret another group holds
+ *   is declined. Admins of two groups overlap, so the same signers could otherwise put one
+ *   room's key behind retiring the other room's secret.
  * - **Anything signed by a stored key.** Only an nsec, only once the group holds it, and only a
  *   profile or a post, which every signer can be shown before signing (D8). The refusals every
  *   signature passes -- a wallet's kinds first -- run before this one, as for any key.
@@ -29,8 +31,8 @@ object StoredSecretRefusal {
         if (key.origin == KeyOrigin.DEALT) return storedKeyRefusal(database, key, events)
         events.forEach { event ->
             when (event.kind) {
-                StoredSecretEvents.RECORD -> recordRefusal(database, event)?.let { return it }
-                StoredSecretEvents.RETIRE -> retireRefusal(database, event)?.let { return it }
+                StoredSecretEvents.RECORD -> recordRefusal(database, key, event)?.let { return it }
+                StoredSecretEvents.RETIRE -> retireRefusal(database, key, event)?.let { return it }
             }
         }
         return null
@@ -48,10 +50,11 @@ object StoredSecretRefusal {
         }
     }
 
-    private suspend fun recordRefusal(database: GizaDatabase, event: Event): String? {
+    private suspend fun recordRefusal(database: GizaDatabase, key: DkgSession, event: Event): String? {
         val statement = StoredSecretStatement.decode(event.content) ?: return "A record that can't be read"
         val secret = database.storedSecretDao().getById(statement.secret) ?: return "A record for a secret this device doesn't hold"
         return when {
+            secret.chatRoomId != key.chatRoomId -> "A record for a secret another group holds"
             statement.deal != secret.dealHash -> "A record for another deal than the one this device checked"
             secret.state == StoredSecretState.FAILED -> "A record for a secret that couldn't be stored"
             secret.state == StoredSecretState.RETIRED -> "A record for a secret the group no longer holds"
@@ -59,9 +62,13 @@ object StoredSecretRefusal {
         }
     }
 
-    private suspend fun retireRefusal(database: GizaDatabase, event: Event): String? {
+    private suspend fun retireRefusal(database: GizaDatabase, key: DkgSession, event: Event): String? {
         val statement = StoredSecretStatement.decode(event.content) ?: return "A retirement that can't be read"
         val secret = database.storedSecretDao().getById(statement.secret) ?: return "A retirement for a secret this device doesn't hold"
-        return if (secret.state != StoredSecretState.HELD) "A retirement for a secret the group doesn't hold" else null
+        return when {
+            secret.chatRoomId != key.chatRoomId -> "A retirement for a secret another group holds"
+            secret.state != StoredSecretState.HELD -> "A retirement for a secret the group doesn't hold"
+            else -> null
+        }
     }
 }

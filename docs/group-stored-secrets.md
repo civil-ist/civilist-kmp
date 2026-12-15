@@ -320,6 +320,10 @@ There are two signatures, and they mean different things:
   checks the record against the deal it holds before signing, and declines one that does not
   match, through the refusal chain in `acceptProposal`. The dealer's device proposes the
   record once every recipient has sent `ACK`. Nobody else has to remember to.
+- **Both are bound to the room that holds the secret.** The same admins sit in more than one
+  group, so a record or retirement signed by another room's key is refused before signing and
+  ignored if it is signed anyway. The same goes for an ack, a decline or a recovery message
+  that arrives in another room. `StoredSecretCrossRoomJvmTest` pins it.
 - **The key state** (one per generation) is signed by **the dealt key itself**, for `NSEC`
   only. It is the proof that `t` holders can sign with the new shares, which is
   [frost-share-refresh.md](./frost-share-refresh.md) D6's rule for wiping the previous

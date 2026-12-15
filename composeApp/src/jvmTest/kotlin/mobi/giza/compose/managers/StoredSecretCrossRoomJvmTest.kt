@@ -1,0 +1,172 @@
+package mobi.giza.compose.managers
+
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import fr.acinq.bitcoin.ByteVector32
+import fr.acinq.bitcoin.PrivateKey
+import fr.acinq.bitcoin.crypto.frost.Frost
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlinx.coroutines.runBlocking
+import mobi.giza.compose.ExperimentalFeatures
+import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.DkgParticipantMessage
+import mobi.giza.compose.database.model.DkgSession
+import mobi.giza.compose.database.model.FrostSigningSession
+import mobi.giza.compose.database.model.StoredSecret
+import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
+import mobi.giza.compose.database.model.types.DkgRitualStage
+import mobi.giza.compose.database.model.types.StoredSecretState
+import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.nostr.dkg.DkgRitualEvents
+import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
+import mobi.giza.compose.nostr.storedsecret.StoredSecretStatement
+import mobi.giza.compose.nostr.storedsecret.StoredSecretType
+
+/**
+ * A secret belongs to the room that holds it. The same admins sit in more than one group, so
+ * without the room bound to every check, a second group's key -- signed by the very same
+ * people -- could retire, record, fail or open a secret the first group holds.
+ */
+class StoredSecretCrossRoomJvmTest {
+    private val network = StoredSecretNetwork(n = 3, t = 2)
+
+    /** A second group with the same three admins, and its own key. */
+    private val otherRoomId = "0ther".padEnd(64, 'b')
+    private val otherKeyId = "other-ceremony".padEnd(64, '0')
+    private val otherMaterial = Frost.trustedDealerKeygen(PrivateKey(ByteVector32("0".repeat(63) + "7")), 3, 2)
+
+    @AfterTest
+    fun close() {
+        network.close()
+        ExperimentalFeatures.storedSecretsOverride = null
+    }
+
+    private suspend fun held(type: StoredSecretType): StoredSecret {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val alice = network.all().first()
+        val secret = if (type == StoredSecretType.NSEC) KeyPair().privKey!!.toHex() else "the wifi password"
+        val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, type, "Treasury", secret)
+        network.pump()
+        network.approveAllSigning()
+        network.devices.forEach { assertEquals(StoredSecretState.HELD, it.secret(dealt.id)!!.state) }
+        return dealt
+    }
+
+    /** The second group, on [device]: its room, and its completed key. */
+    private suspend fun otherRoom(device: StoredSecretNetwork.Device): Pair<LocalChatRoom, DkgSession> {
+        val room = ChatRoom(id = otherRoomId, userPublicKey = device.publicKey, subject = "Other", description = SharedKeyDerivation.describe("Admins."), mlsGroupState = "00")
+        device.db.chatRoomDao().upsert(room)
+        val key = DkgSession(
+            id = otherKeyId,
+            chatRoomId = otherRoomId,
+            coordinatorPublicKey = network.members.first(),
+            userPublicKey = device.publicKey,
+            threshold = 2,
+            participantCount = 3,
+            stage = DkgRitualStage.COMPLETE,
+            hostPublicKey = network.hostKeys[device.index],
+            round1Random = "1".repeat(64),
+            round2AuxRandom = "2".repeat(64),
+            thresholdPublicKey = otherMaterial.thresholdPublicKey.value.toHex(),
+            secretShare = otherMaterial.secretShares[network.idOf[device.index]].value.toHex(),
+            publicShares = otherMaterial.publicShares.joinToString(",") { it.value.toHex() },
+            participantPublicKeys = DkgSession.formatParticipants(network.holders.toSet()),
+        )
+        device.db.dkgSessionDao().upsert(key)
+        network.holders.forEachIndexed { i, member ->
+            device.db.dkgSessionDao().upsert(DkgParticipantMessage(sessionId = otherKeyId, participantPublicKey = member, kind = DkgRitualEvents.HOST_KEY, payload = network.hostKeys[i]))
+        }
+        return LocalChatRoom(chatRoom = room) to key
+    }
+
+    private fun event(kind: Int, author: String, content: String, tags: Array<Array<String>> = emptyArray()) =
+        Event(KeyPair().pubKey.toHexKey(), author, 1_700_000_000, kind, tags, content, "")
+
+    private suspend fun assertStillHeld(secret: StoredSecret) = network.devices.forEach { device ->
+        assertEquals(StoredSecretState.HELD, device.secret(secret.id)!!.state, "device ${device.index}")
+        assertNotNull(device.db.dkgSessionDao().getSessionById(secret.id)!!.secretShare, "device ${device.index} kept its share")
+    }
+
+    @Test
+    fun `another group's key is refused a retirement of this group's secret, and its signature retires nothing`() = runBlocking<Unit> {
+        val secret = held(StoredSecretType.NSEC)
+        val (alice, bob) = network.devices
+        val retire = StoredSecretStatement(secret = secret.id).encode()
+
+        // Proposing it: refused on the proposer's own device, through either door.
+        val (bobsOther, _) = otherRoom(bob)
+        assertFailsWith<IllegalStateException> { StoredSecretManager.proposeRetire(bob.db, bobsOther, bob.publicKey, secret.id) }
+        assertFailsWith<IllegalStateException> {
+            FrostSigningManager.proposeSigning(bob.db, bobsOther, bob.publicKey, StoredSecretEvents.RETIRE, arrayOf(arrayOf(StoredSecretEvents.SECRET_TAG, secret.id)), retire)
+        }
+
+        // Signing it: every signer declines what names a secret its room's key doesn't decide.
+        network.devices.forEach { device ->
+            val (_, key) = otherRoom(device)
+            val unsigned = event(StoredSecretEvents.RETIRE, otherMaterial.thresholdPublicKey.xOnly().value.toHex(), retire)
+            assertEquals("A retirement for a secret another group holds", StoredSecretRefusal.of(device.db, key, listOf(unsigned)))
+        }
+
+        // And a signature that got made anyway -- on a device that checked nothing -- retires nothing.
+        network.devices.forEach { device ->
+            val session = FrostSigningSession(
+                id = "cross-room-${device.index}", chatRoomId = otherRoomId, coordinatorPublicKey = alice.publicKey,
+                userPublicKey = device.publicKey, dkgSessionId = otherKeyId, threshold = 2, participantCount = 3, signerId = network.idOf[device.index],
+            )
+            StoredSecretManager.onSigned(device.db, session, listOf(event(StoredSecretEvents.RETIRE, otherMaterial.thresholdPublicKey.xOnly().value.toHex(), retire)))
+        }
+        assertStillHeld(secret)
+
+        // The secret's own room can still retire it.
+        StoredSecretManager.proposeRetire(bob.db, bob.room, bob.publicKey, secret.id)
+        network.pump()
+        network.approveAllSigning()
+        network.devices.forEach { assertEquals(StoredSecretState.RETIRED, it.secret(secret.id)!!.state) }
+    }
+
+    @Test
+    fun `another group's key is refused a record of this group's secret`() = runBlocking<Unit> {
+        val secret = held(StoredSecretType.OPAQUE)
+        val record = StoredSecretStatement(secret = secret.id, deal = secret.dealHash).encode()
+        network.devices.forEach { device ->
+            val (_, key) = otherRoom(device)
+            val unsigned = event(StoredSecretEvents.RECORD, otherMaterial.thresholdPublicKey.xOnly().value.toHex(), record)
+            assertEquals("A record for a secret another group holds", StoredSecretRefusal.of(device.db, key, listOf(unsigned)))
+        }
+    }
+
+    @Test
+    fun `a decline or a recovery request in another group's room moves nothing here`() = runBlocking<Unit> {
+        val secret = held(StoredSecretType.OPAQUE)
+        val (alice, bob) = network.devices
+        val (alicesOther, _) = otherRoom(alice)
+
+        // Bob holds a share of it, so his decline would count -- in its own room.
+        val decline = event(StoredSecretEvents.DECLINE, bob.publicKey, "no", arrayOf(arrayOf(StoredSecretEvents.SECRET_TAG, secret.id)))
+        StoredSecretManager.process(alice.db, alicesOther, decline, alice.publicKey, alice.privateKey)
+        assertEquals(StoredSecretState.HELD, alice.secret(secret.id)!!.state)
+
+        val requestId = "fe".repeat(32)
+        val request = event(
+            StoredSecretEvents.RECOVERY_REQUEST, bob.publicKey, "",
+            arrayOf(
+                arrayOf(StoredSecretEvents.SECRET_TAG, secret.id),
+                arrayOf(StoredSecretEvents.REQUEST_TAG, requestId),
+                arrayOf(StoredSecretEvents.HOST_KEY_TAG, network.hostKeys[bob.index]),
+            ),
+        )
+        StoredSecretManager.process(alice.db, alicesOther, request, alice.publicKey, alice.privateKey)
+        assertNull(alice.db.storedSecretDao().getRecovery(requestId))
+
+        // Nor can a holder ask through the wrong room.
+        assertFailsWith<IllegalStateException> {
+            StoredSecretRecoveryManager.request(bob.db, otherRoom(bob).first, bob.publicKey, bob.privateKey, secret.id, "")
+        }
+    }
+}

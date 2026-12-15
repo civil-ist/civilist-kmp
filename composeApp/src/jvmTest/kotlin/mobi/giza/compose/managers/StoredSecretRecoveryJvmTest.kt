@@ -78,6 +78,45 @@ class StoredSecretRecoveryJvmTest {
         assertNull(StoredSecretRecoveryManager.open(bob.db, request.id, bob.publicKey, bob.privateKey), "forgotten means gone")
     }
 
+    /** What the requester's device still has sealed to it for [requestId]. */
+    private suspend fun partialsAt(device: StoredSecretNetwork.Device, requestId: String) =
+        device.db.marmotInnerEventDao()
+            .getByChatRoomAndKinds(network.roomId, listOf(StoredSecretEvents.RECOVERY_PARTIAL))
+            .filter { StoredSecretEvents.parseRequestId(it.tags) == requestId && StoredSecretEvents.value(it.tags, StoredSecretEvents.TO_TAG) == device.publicKey }
+
+    @Test
+    fun `a request is shown once, and nothing left behind opens it again`() = runBlocking<Unit> {
+        val secret = held()
+        val (alice, bob, carol) = holders
+        val request = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "")
+        network.pump(between = holders)
+        StoredSecretRecoveryManager.approve(carol.db, carol.room, carol.publicKey, carol.privateKey, request.id)
+        network.pump(between = holders)
+
+        // Approved and not yet looked at: leaving the screen before then costs nothing.
+        assertEquals(StoredSecretRecoveryState.OPENED, bob.db.storedSecretDao().getRecovery(request.id)!!.state)
+        assertEquals(1, partialsAt(bob, request.id).size)
+
+        // Shown: the partials go as it is read, whatever the screen does next -- hide, back, or killed.
+        assertEquals(plaintext, StoredSecretRecoveryManager.reveal(bob.db, request.id, bob.publicKey, bob.privateKey))
+        assertEquals(StoredSecretRecoveryState.CLOSED, bob.db.storedSecretDao().getRecovery(request.id)!!.state)
+        assertTrue(partialsAt(bob, request.id).isEmpty())
+        assertNull(StoredSecretRecoveryManager.reveal(bob.db, request.id, bob.publicKey, bob.privateKey), "a second look takes a new request")
+
+        // A holder who approves late adds one more partial; it is deleted on arrival, not kept toward a second opening.
+        StoredSecretRecoveryManager.approve(alice.db, alice.room, alice.publicKey, alice.privateKey, request.id)
+        network.pump(between = holders)
+        assertTrue(partialsAt(bob, request.id).isEmpty())
+        assertNull(StoredSecretRecoveryManager.open(bob.db, request.id, bob.publicKey, bob.privateKey))
+
+        // A new request, answered again, opens it again.
+        val again = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "")
+        network.pump(between = holders)
+        StoredSecretRecoveryManager.approve(carol.db, carol.room, carol.publicKey, carol.privateKey, again.id)
+        network.pump(between = holders)
+        assertEquals(plaintext, StoredSecretRecoveryManager.reveal(bob.db, again.id, bob.publicKey, bob.privateKey))
+    }
+
     @Test
     fun `a partial that fails its proof opens nothing`() = runBlocking<Unit> {
         val secret = held()

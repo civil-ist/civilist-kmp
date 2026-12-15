@@ -57,6 +57,7 @@ object StoredSecretRecoveryManager {
         reason: String,
     ): StoredSecretRecovery {
         val secret = database.storedSecretDao().getById(secretId) ?: throw IllegalStateException("This device holds no such secret")
+        check(secret.chatRoomId == localChatRoom.chatRoom.id) { "Another group holds this secret" }
         check(secret.type == StoredSecretType.OPAQUE) { "A stored nsec signs; it is not opened" }
         check(secret.state == StoredSecretState.HELD) { "The group doesn't hold this secret" }
         val words = reason.trim().take(MAX_REASON_LENGTH)
@@ -93,7 +94,7 @@ object StoredSecretRecoveryManager {
         val recovery = database.storedSecretDao().getRecovery(requestId) ?: return
         if (recovery.state != StoredSecretRecoveryState.REQUESTED || recovery.requesterPublicKey == userPublicKey) return
         if (answered(database, requestId, userPublicKey)) return
-        val secret = heldOpaque(database, recovery.secretId) ?: return
+        val secret = heldOpaque(database, recovery.secretId)?.takeIf { it.chatRoomId == localChatRoom.chatRoom.id } ?: return
         val key = database.dkgSessionDao().getSessionById(secret.id) ?: return
         val shares = ShareGenerations.active(database, key)
         val share = shares.secretShare ?: throw IllegalStateException("This device holds no share of “${secret.label}”")
@@ -122,6 +123,7 @@ object StoredSecretRecoveryManager {
     suspend fun decline(database: GizaDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey, requestId: HexKey, reason: String = "") {
         val recovery = database.storedSecretDao().getRecovery(requestId) ?: return
         if (recovery.state != StoredSecretRecoveryState.REQUESTED || answered(database, requestId, userPublicKey)) return
+        StoredSecretManager.inRoom(database, recovery.secretId, localChatRoom) ?: return
         val words = reason.trim().take(MAX_REASON_LENGTH)
         StoredSecretManager.broadcast(
             database, localChatRoom, userPublicKey, StoredSecretEvents.RECOVERY_DECLINE, words,
@@ -141,17 +143,24 @@ object StoredSecretRecoveryManager {
 
     suspend fun process(database: GizaDatabase, localChatRoom: LocalChatRoom, event: Event, userPublicKey: HexKey, nostrPrivateKey: ByteArray) {
         when (event.kind) {
-            StoredSecretEvents.RECOVERY_REQUEST -> acceptRequest(database, event, userPublicKey)
-            StoredSecretEvents.RECOVERY_PARTIAL -> recordPartial(database, event, userPublicKey, nostrPrivateKey)
-            StoredSecretEvents.RECOVERY_DECLINE -> recordDecline(database, event)
+            StoredSecretEvents.RECOVERY_REQUEST -> acceptRequest(database, localChatRoom, event, userPublicKey)
+            StoredSecretEvents.RECOVERY_PARTIAL -> if (requestInRoom(database, event, localChatRoom)) recordPartial(database, event, userPublicKey, nostrPrivateKey)
+            StoredSecretEvents.RECOVERY_DECLINE -> if (requestInRoom(database, event, localChatRoom)) recordDecline(database, event)
         }
     }
 
-    private suspend fun acceptRequest(database: GizaDatabase, event: Event, userPublicKey: HexKey) {
+    /** Whether the request [event] answers is about a secret [localChatRoom] holds. */
+    private suspend fun requestInRoom(database: GizaDatabase, event: Event, localChatRoom: LocalChatRoom): Boolean {
+        val requestId = StoredSecretEvents.parseRequestId(event.tags) ?: return false
+        val recovery = database.storedSecretDao().getRecovery(requestId) ?: return false
+        return StoredSecretManager.inRoom(database, recovery.secretId, localChatRoom) != null
+    }
+
+    private suspend fun acceptRequest(database: GizaDatabase, localChatRoom: LocalChatRoom, event: Event, userPublicKey: HexKey) {
         val secretId = StoredSecretEvents.parseSecretId(event.tags) ?: return
         val requestId = StoredSecretEvents.parseRequestId(event.tags) ?: return
         if (database.storedSecretDao().getRecovery(requestId) != null) return
-        val secret = heldOpaque(database, secretId) ?: return
+        val secret = heldOpaque(database, secretId)?.takeIf { it.chatRoomId == localChatRoom.chatRoom.id } ?: return
         val requesterHost = StoredSecretEvents.value(event.tags, StoredSecretEvents.HOST_KEY_TAG)?.lowercase()?.takeIf { it.length == 66 } ?: return
         // Only a holder may ask, under the host key the deal knew them by.
         val holder = database.storedSecretDao().getHolders(secretId).firstOrNull { it.memberPublicKey == event.pubKey } ?: return
@@ -194,7 +203,11 @@ object StoredSecretRecoveryManager {
         val holders = database.storedSecretDao().getHolders(recovery.secretId)
         if (holders.none { it.memberPublicKey == event.pubKey }) return
         database.storedSecretDao().upsert(StoredSecretRecoveryAnswer(requestId, event.pubKey, approved = true, answeredAt = Instant.fromEpochSeconds(event.createdAt)))
-        if (recovery.requesterPublicKey != userPublicKey || recovery.state != StoredSecretRecoveryState.REQUESTED) return
+        if (recovery.requesterPublicKey != userPublicKey) return
+        // A partial that arrives after the secret was shown is one more than it took; it goes
+        // the way the others went, or it and one more late one would open it again.
+        if (recovery.state == StoredSecretRecoveryState.CLOSED) return forget(database, requestId, userPublicKey)
+        if (recovery.state != StoredSecretRecoveryState.REQUESTED) return
         // The requester: once t partials check out, the secret can be opened.
         if (open(database, requestId, userPublicKey, nostrPrivateKey) != null) {
             val secret = database.storedSecretDao().getById(recovery.secretId) ?: return
@@ -238,6 +251,7 @@ object StoredSecretRecoveryManager {
     suspend fun open(database: GizaDatabase, requestId: HexKey, userPublicKey: HexKey, nostrPrivateKey: ByteArray): String? {
         val recovery = database.storedSecretDao().getRecovery(requestId) ?: return null
         if (recovery.requesterPublicKey != userPublicKey) return null
+        if (recovery.state != StoredSecretRecoveryState.REQUESTED && recovery.state != StoredSecretRecoveryState.OPENED) return null
         val secret = database.storedSecretDao().getById(recovery.secretId)?.takeIf { it.type == StoredSecretType.OPAQUE } ?: return null
         val key = database.dkgSessionDao().getSessionById(secret.id) ?: return null
         val shares = ShareGenerations.active(database, key)
@@ -274,6 +288,20 @@ object StoredSecretRecoveryManager {
         val chosen = partials.entries.take(secret.threshold).associate { it.key to it.value }
         val z = ThresholdEcdh.combine(chosen, NpubTweak.of(PublicKey(ByteVector(secret.thresholdPublicKey.hexToByteArray())), emptyList()), capsule)
         return SecretCapsule.open(secret.ciphertext ?: return null, z)
+    }
+
+    /**
+     * The plaintext of [requestId], once: the partials that open it are deleted as it is read,
+     * and the request is [StoredSecretRecoveryState.CLOSED]. What the screen holds in memory is
+     * then the only copy, and goes with it -- a hide, a back, or the process being killed. Seeing
+     * it again takes a new request, which the holders answer again (D9, D11).
+     */
+    suspend fun reveal(database: GizaDatabase, requestId: HexKey, userPublicKey: HexKey, nostrPrivateKey: ByteArray): String? {
+        val plaintext = open(database, requestId, userPublicKey, nostrPrivateKey) ?: return null
+        val recovery = database.storedSecretDao().getRecovery(requestId) ?: return null
+        database.storedSecretDao().upsert(recovery.copy(state = StoredSecretRecoveryState.CLOSED, updatedAt = Clock.System.now()))
+        forget(database, requestId, userPublicKey)
+        return plaintext
     }
 
     /**

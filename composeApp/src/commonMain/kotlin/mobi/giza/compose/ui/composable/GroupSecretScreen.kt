@@ -454,7 +454,8 @@ private fun RecoverSection(state: GroupSecretUIState.Loaded, viewModel: GroupSec
                     Text(
                         when (entry.recovery.state) {
                             StoredSecretRecoveryState.DECLINED -> stringResource(Res.string.stored_secret_recover_declined)
-                            StoredSecretRecoveryState.OPENED -> stringResource(Res.string.stored_secret_recovered_note, entry.requesterName)
+                            StoredSecretRecoveryState.OPENED, StoredSecretRecoveryState.CLOSED ->
+                                stringResource(Res.string.stored_secret_recovered_note, entry.requesterName)
                             StoredSecretRecoveryState.REQUESTED ->
                                 stringResource(Res.string.stored_secret_recover_progress, entry.approvals, state.secret.threshold)
                         },
@@ -473,8 +474,8 @@ private fun RecoverSection(state: GroupSecretUIState.Loaded, viewModel: GroupSec
                             ) { Text(stringResource(Res.string.stored_secret_decline_request)) }
                         }
                     }
-                    if (entry.isMine && entry.recovery.state == StoredSecretRecoveryState.OPENED) {
-                        val shown = viewModel.revealed?.takeIf { it.first == entry.recovery.id }?.second
+                    val shown = viewModel.revealed?.takeIf { it.first == entry.recovery.id }?.second
+                    if (entry.isMine && (entry.recovery.state == StoredSecretRecoveryState.OPENED || shown != null)) {
                         if (shown == null) {
                             Button(onClick = { viewModel.reveal(entry.recovery.id) }) { Text(stringResource(Res.string.stored_secret_reveal)) }
                         } else {

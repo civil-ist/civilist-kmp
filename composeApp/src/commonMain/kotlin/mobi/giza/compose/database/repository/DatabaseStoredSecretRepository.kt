@@ -83,13 +83,8 @@ class DatabaseStoredSecretRepository(
         return StoredSecretRecoveryManager.isAwaitingAnswer(database, recovery, me)
     }
 
-    override suspend fun open(requestId: String): String? = runCatching {
+    override suspend fun reveal(requestId: String): String? = runCatching {
         val (me, seed) = signer()
-        StoredSecretRecoveryManager.open(database, requestId, me, seed)
+        StoredSecretRecoveryManager.reveal(database, requestId, me, seed)
     }.getOrNull()
-
-    override suspend fun forget(requestId: String) {
-        val me = activeUserPublicKey ?: return
-        StoredSecretRecoveryManager.forget(database, requestId, me)
-    }
 }
