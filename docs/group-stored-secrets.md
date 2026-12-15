@@ -132,8 +132,8 @@ dealer:    k  ← random scalar,  K = k·G
            KeyMaterial(K, [sⱼ], [Pⱼ], t) = Frost.trustedDealerKeygen(k, n, t)
            r  ← random scalar,  R = r·G
            Z  = r·K                                  ( = k·R )
-           dataKey    = HKDF(salt = "giza/stored-secret/v1", IKM = x(Z), info = secretId)
-           ciphertext = XChaCha20-Poly1305(dataKey, plaintext, aad = secretId ‖ R)
+           dataKey    = HKDF-extract(salt = "nip44-v2", IKM = x(Z))    ThresholdEcdh.conversationKey
+           ciphertext = NIP-44 v2 (plaintext, dataKey)
            erase k, r, Z, dataKey and the plaintext
 
 recover:   each approving holder i:   Dᵢ = sᵢ·R,   πᵢ = DLEQ(Pᵢ = sᵢ·G, Dᵢ = sᵢ·R)
@@ -544,7 +544,23 @@ One commit per phase, in the repository's style (`feat: … (group-stored-secret
 Every phase leaves `./gradlew :composeApp:jvmTest` and `:composeApp:m3Audit` green, and
 `check`'s brand and wallet audits at budget.
 
-### Phase 0: this document, and seven checks
+### Phase 0: this document, and seven checks (done)
+
+`StoredSecretPremiseJvmTest` keeps them, 6/6. Check 3 is carried by Phase 4's deal test,
+which signs through the real `FrostSigningManager`.
+
+| check | result |
+|---|---|
+| 1. determinism | **holds, and is wider than the plan said.** The same nsec, `n` and `t` give identical shares, and so does the same nsec at another `n`: the coefficients do not depend on `n`. Shares at ids 0, 1 of one group and 4 of another sign as the nsec. D4 stands |
+| 2. parity | holds. Forty nsecs, both parities of `X` met: `X` is the nsec's own point, `derive(X, emptyList())` is the npub, and a 2-of-3 signature verifies under it |
+| 3. `ShareGenerations` | moved to Phase 4 |
+| 4. refresh | holds. A dealt 3-of-4 refreshes through `FrostRefresh` and signs at generation 1 as the nsec; every share moved, and a generation-0 share mixed with generation 1 is refused by the library before a nonce is made |
+| 5. encapsulation | **holds, with a simplification.** Every 3-subset of a 3-of-5 dealt `k` gives `x(r·K)` through `EcdhPartial`, `Dleq` and `ThresholdEcdh.combine` with `NpubTweak.of(K, emptyList())`, which is the identity. A forged partial fails its proof. The data key is `ThresholdEcdh.conversationKey(Z)` and the cipher NIP-44 v2, so the capsule reuses quartz rather than adding an AEAD: `R` is fresh per secret, so the key is too |
+| 6. kinds | 30420–30428 are in neither retired range, nor used anywhere in the tree (the explorer's grep found no 3042x) |
+| 7. size | a `DEAL` for 20 holders with an 8 KiB secret is a 32 KB rumor, about 44 KB as a 445: under 64 KB. D11's cap stands |
+
+The original text of the checks:
+
 
 This document and its row in [README.md](./README.md). Then, as scratch jvmTests, before any
 code:
