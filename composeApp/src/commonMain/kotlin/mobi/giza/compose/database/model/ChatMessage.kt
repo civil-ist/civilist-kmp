@@ -1209,6 +1209,7 @@ data class ChatMessage(
                             event.kind in FrostSigningEvents.ALL ||
                             event.kind in ShareRefreshEvents.ALL ||
                             event.kind in ShareRepairEvents.ALL ||
+                            event.kind in mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES ||
                             event.kind in GroupEcdhEvents.ALL ||
                             event.kind in GovernanceEvents.ALL ||
                             event.kind in ConfederationSigningEvents.ALL
@@ -1493,6 +1494,10 @@ data class ChatMessage(
                 // applies them and writes the lines that report them.
                 in ShareRefreshEvents.ALL -> null
                 in ShareRepairEvents.ALL -> null
+
+                // A stored secret's deal and recoveries. `StoredSecretManager` writes
+                // the lines, and only holders read the deal (docs/group-stored-secrets.md).
+                in mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES -> null
 
                 // The admins' partials for the group's mail: one message per pass, and
                 // a line each would bury the room (docs/group-threshold-ecdh.md, D11).

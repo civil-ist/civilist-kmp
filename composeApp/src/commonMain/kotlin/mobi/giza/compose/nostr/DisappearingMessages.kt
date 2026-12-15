@@ -14,6 +14,7 @@ import mobi.giza.compose.nostr.dkg.DkgRitualEvents
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.nostr.frost.ShareRefreshEvents
 import mobi.giza.compose.nostr.frost.ShareRepairEvents
+import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
 import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
 import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
 
@@ -82,7 +83,10 @@ object DisappearingMessages {
 
     private val CEREMONY_KINDS: Set<Kind> =
         DkgRitualEvents.ALL + InboxKeyRitualEvents.ALL + ShareRefreshEvents.ALL +
-            ShareRepairEvents.ALL + ConfederationRitualEvents.ALL + setOf(WelcomeEvent.KIND)
+            ShareRepairEvents.ALL + ConfederationRitualEvents.ALL + setOf(WelcomeEvent.KIND) +
+            // A stored secret's deal waits on every holder, as a ceremony does, and a recovery
+            // on t of them: neither has a resend (docs/group-stored-secrets.md, D12).
+            StoredSecretEvents.MESSAGES
 
     /** Confederation statements carry their own expiry, the proposal's; this is only its ceiling. */
     private val STATEMENT_KINDS: Set<Kind> = ConfederationKinds.ALL
