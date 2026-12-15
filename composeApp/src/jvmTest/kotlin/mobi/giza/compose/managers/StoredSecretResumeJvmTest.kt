@@ -1,0 +1,149 @@
+package mobi.giza.compose.managers
+
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip44Encryption.Nip44
+import fr.acinq.bitcoin.ByteVector32
+import fr.acinq.bitcoin.PrivateKey
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
+import mobi.giza.compose.ExperimentalFeatures
+import mobi.giza.compose.cryptography.storedsecret.SecretDealer
+import mobi.giza.compose.database.model.types.DkgRitualStage
+import mobi.giza.compose.database.model.types.FrostSigningStage
+import mobi.giza.compose.database.model.types.KeyOrigin
+import mobi.giza.compose.database.model.types.StoredSecretState
+import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.nostr.dkg.DkgRitualEvents
+import mobi.giza.compose.nostr.groupdm.AdminSeal
+import mobi.giza.compose.nostr.storedsecret.StoredSecretDeal
+import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
+import mobi.giza.compose.nostr.storedsecret.StoredSecretType
+
+/**
+ * What a dealt key must never be mistaken for, and what a restart must finish: a deal that
+ * names a key this device already holds, a ritual message that names a dealt key, and the
+ * steps a crash can cut short between a deal and the group holding it.
+ */
+class StoredSecretResumeJvmTest {
+    private val network = StoredSecretNetwork(n = 3, t = 2)
+
+    @AfterTest
+    fun close() {
+        network.close()
+        ExperimentalFeatures.storedSecretsOverride = null
+    }
+
+    private suspend fun held(type: StoredSecretType = StoredSecretType.NSEC): mobi.giza.compose.database.model.StoredSecret {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val alice = network.all().first()
+        val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, type, "Treasury", KeyPair().privKey!!.toHex())
+        network.pump()
+        network.approveAllSigning()
+        network.devices.forEach { assertEquals(StoredSecretState.HELD, it.secret(dealt.id)!!.state) }
+        return dealt
+    }
+
+    @Test
+    fun `a deal that names the room's own key is ignored, and the room's share is untouched`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val (alice, bob) = network.all()
+        val roomKey = bob.db.dkgSessionDao().getSessionById(network.ceremonyId)!!
+
+        // A well-formed deal in every other respect, whose secret id is the room key's id.
+        val secretId = network.ceremonyId
+        val holders = StoredSecretManager.holdersOf(alice.db, alice.db.dkgSessionDao().getSessionById(network.ceremonyId)!!)
+        val material = SecretDealer.deal(PrivateKey(ByteVector32("4".repeat(64))), holders.size, network.t, ByteArray(32) { 9 })
+        val host = ChillDkgRitualManager.deriveHostSecretKey(alice.privateKey)
+        val body = StoredSecretDeal(
+            secret = secretId, type = StoredSecretType.NSEC.wire, label = "Hijack",
+            thresholdPublicKey = material.thresholdPublicKey.value.toHex(),
+            publicShares = material.publicShares.map { it.value.toHex() },
+            threshold = network.t, holders = holders, dealerHostKey = host.publicKey().value.toHex(),
+        ).encode()
+        val sealed = AdminSeal.seal(body, host, holders.map { it.host })
+        val shares = holders.mapIndexed { id, holder ->
+            holder.host to Nip44.encrypt("${material.secretShares[id].value.toHex()}:$secretId", host.value.toByteArray(), holder.host.hexToByteArray().copyOfRange(1, 33)).encodePayload()
+        }.toMap()
+        val tags = arrayOf(
+            arrayOf(StoredSecretEvents.SECRET_TAG, secretId),
+            arrayOf(StoredSecretEvents.HOST_KEY_TAG, host.publicKey().value.toHex()),
+        ) + AdminSeal.slotTags(sealed.slots) + StoredSecretEvents.shareTags(shares)
+        val deal = Event("d".repeat(64), alice.publicKey, 1_700_000_000, StoredSecretEvents.DEAL, tags, sealed.content, "")
+
+        StoredSecretManager.process(bob.db, bob.room, deal, bob.publicKey, bob.privateKey)
+
+        val after = bob.db.dkgSessionDao().getSessionById(network.ceremonyId)!!
+        assertEquals(roomKey.secretShare, after.secretShare, "the room's share is the room's")
+        assertEquals(KeyOrigin.CEREMONY, after.origin)
+        assertNull(bob.secret(secretId))
+    }
+
+    @Test
+    fun `a ritual FAILURE that names a dealt key fails nothing`() = runBlocking<Unit> {
+        val secret = held()
+        val (alice, bob) = network.devices
+        val failure = Event(
+            "f".repeat(64), alice.publicKey, 1_700_000_000, DkgRitualEvents.FAILURE,
+            arrayOf(arrayOf("dkg_session", secret.id)), "walking away", "",
+        )
+        ChillDkgRitualManager.processRitualPayload(bob.db, bob.room, failure, bob.publicKey, bob.privateKey)
+        val key = bob.db.dkgSessionDao().getSessionById(secret.id)!!
+        assertEquals(DkgRitualStage.COMPLETE, key.stage)
+        assertNotNull(key.secretShare)
+        assertEquals(StoredSecretState.HELD, bob.secret(secret.id)!!.state)
+    }
+
+    @Test
+    fun `a record signed before a crash takes effect on restart`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val (alice, bob, carol) = network.all()
+        val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, StoredSecretType.OPAQUE, "Wifi", "hunter2")
+        network.pump()
+        network.approveAllSigning()
+        // Carol's device died between COMPLETE and the record's effect: put it back as it was.
+        val session = carol.db.frostSigningSessionDao().getSessionsForChatRoom(network.roomId).single()
+        assertEquals(FrostSigningStage.COMPLETE, session.stage)
+        carol.db.storedSecretDao().upsert(carol.secret(dealt.id)!!.copy(state = StoredSecretState.AWAITING_RECORD))
+
+        assertTrue(StoredSecretManager.resume(carol.db, carol.publicKey, carol.privateKey) >= 1)
+        assertEquals(StoredSecretState.HELD, carol.secret(dealt.id)!!.state)
+        // And a second sweep finds nothing to do.
+        assertEquals(0, StoredSecretManager.resume(carol.db, carol.publicKey, carol.privateKey))
+        listOf(alice, bob).forEach { assertEquals(StoredSecretState.HELD, it.secret(dealt.id)!!.state) }
+    }
+
+    @Test
+    fun `a holder that died before acking acks on restart, and the dealer proposes the record it missed`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val (alice, bob, carol) = network.all()
+        val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, StoredSecretType.NSEC, "Treasury", KeyPair().privKey!!.toHex())
+        // Carol keeps the deal and dies before her ACK leaves: nothing of hers is carried.
+        network.pump(hold = { event, _ -> event.publicKey == carol.publicKey })
+        val mine = carol.db.marmotInnerEventDao().getByChatRoomAndKinds(network.roomId, listOf(StoredSecretEvents.ACK))
+            .filter { it.publicKey == carol.publicKey }
+        mine.forEach { carol.db.marmotInnerEventDao().deleteById(it.id) }
+        val row = carol.db.storedSecretDao().getHolders(dealt.id).single { it.memberPublicKey == carol.publicKey }
+        carol.db.storedSecretDao().upsertHolders(listOf(row.copy(ackedAt = null)))
+        carol.db.storedSecretDao().upsert(carol.secret(dealt.id)!!.copy(state = StoredSecretState.DEALING))
+        assertEquals(StoredSecretState.DEALING, alice.secret(dealt.id)!!.state)
+
+        StoredSecretManager.resume(carol.db, carol.publicKey, carol.privateKey)
+        assertEquals(1, network.outbox(carol).count { it.kind == StoredSecretEvents.ACK }, "Carol's ACK, sent once")
+        StoredSecretManager.resume(carol.db, carol.publicKey, carol.privateKey)
+        assertEquals(1, network.outbox(carol).count { it.kind == StoredSecretEvents.ACK }, "and not again")
+        network.pump()
+        assertNotNull(alice.secret(dealt.id)!!.recordSessionId, "every holder acked, so the dealer proposed the record")
+
+        // Had the dealer died between the last ACK and proposing it, its restart proposes it.
+        alice.db.storedSecretDao().upsert(alice.secret(dealt.id)!!.copy(recordSessionId = null))
+        StoredSecretManager.resume(alice.db, alice.publicKey, alice.privateKey)
+        assertNotNull(alice.secret(dealt.id)!!.recordSessionId)
+    }
+}

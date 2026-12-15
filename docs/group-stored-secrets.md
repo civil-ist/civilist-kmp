@@ -220,6 +220,11 @@ it is named.
 writes one test per lookup, and it fails if a dealt key is ever returned where the room's key
 was asked for.
 
+The guard runs the other way too. The dealer chooses the id, so a deal that names a key this
+device already holds, above all the room's own, is ignored before anything is written.
+Otherwise the upsert would replace that key's share. And a ChillDKG message that names a dealt
+key, a `FAILURE` above all, applies to nothing. `StoredSecretResumeJvmTest` pins both.
+
 *If decided otherwise:* a `StoredSecretKey` table, plus a `ThresholdKey` interface that
 `ShareGenerations`, `FrostSigningManager`, `ShareRefreshManager` and `ShareRepairManager` are
 rewritten against. That is cleaner to read, but roughly twice the work, and it touches every
@@ -320,6 +325,11 @@ There are two signatures, and they mean different things:
   checks the record against the deal it holds before signing, and declines one that does not
   match, through the refusal chain in `acceptProposal`. The dealer's device proposes the
   record once every recipient has sent `ACK`. Nobody else has to remember to.
+- **A restart finishes what a crash cut short.** `StoredSecretManager.resume` runs with the
+  other ceremony resumes. It processes a deal on file with no row, sends this holder's own
+  `ACK` if it never went out, counts answers on file, has the dealer propose a record it
+  missed, and applies a record or retirement whose session completed but whose effect never
+  landed. Every step is idempotent.
 - **Both are bound to the room that holds the secret.** The same admins sit in more than one
   group, so a record or retirement signed by another room's key is refused before signing and
   ignored if it is signed anyway. The same goes for an ack, a decline or a recovery message
@@ -408,6 +418,10 @@ share is forbidden too.
   - Screenshots are blocked on Android (`FLAG_SECURE`) and the content is hidden in the iOS
     app switcher.
   - Navigating away drops the plaintext. Seeing it again means a new request.
+  - As built: showing it deletes the partials that opened it and closes the request
+    (`CLOSED`). A partial that arrives later is deleted on arrival. Hiding it, leaving or a
+    killed process leaves nothing on disk that opens it again. The clipboard is cleared in a
+    scope of its own, so leaving the screen doesn't cancel the clear.
   - Every one of these is a `m3-string`-clean sentence-case string, and every icon has a
     decided `contentDescription`.
 

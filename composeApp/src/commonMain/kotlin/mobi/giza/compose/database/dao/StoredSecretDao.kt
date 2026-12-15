@@ -27,6 +27,10 @@ interface StoredSecretDao {
     @Query("SELECT * FROM StoredSecret WHERE chatRoomId = :chatRoomId ORDER BY createdAt DESC")
     fun observeForChatRoom(chatRoomId: String): Flow<List<StoredSecret>>
 
+    /** Every secret on this device for [userPublicKey], for the resume sweep. */
+    @Query("SELECT * FROM StoredSecret WHERE userPublicKey = :userPublicKey ORDER BY createdAt ASC")
+    suspend fun getForUser(userPublicKey: String): List<StoredSecret>
+
     @Upsert
     suspend fun upsertHolders(holders: List<StoredSecretHolder>)
 

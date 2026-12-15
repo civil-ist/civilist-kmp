@@ -59,8 +59,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
 import mobi.giza.compose.database.model.types.StoredSecretState
 import mobi.giza.compose.extensions.toFormattedTimeAndDateString
@@ -420,7 +418,6 @@ private fun RecoverSection(state: GroupSecretUIState.Loaded, viewModel: GroupSec
     val failed = stringResource(Res.string.something_went_wrong)
     val copiedText = stringResource(Res.string.stored_secret_copied)
     val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
     var reason by remember { mutableStateOf("") }
     val pendingMine = state.recoveries.any { it.isMine && it.recovery.state == StoredSecretRecoveryState.REQUESTED }
 
@@ -491,11 +488,8 @@ private fun RecoverSection(state: GroupSecretUIState.Loaded, viewModel: GroupSec
                                 FilledTonalButton(onClick = {
                                     clipboard.setText(AnnotatedString(shown))
                                     notify(copiedText)
-                                    // The clipboard is cleared after a minute, if it still holds the secret.
-                                    scope.launch {
-                                        delay(60_000)
-                                        if (clipboard.getText()?.text == shown) clipboard.setText(AnnotatedString(""))
-                                    }
+                                    // Cleared after a minute, if it still holds the secret -- even once this screen is gone.
+                                    ClipboardExpiry.clearLater(clipboard, shown)
                                 }) {
                                     Icon(Icons.Default.ContentCopy, contentDescription = Decorative)
                                     Text(stringResource(Res.string.stored_secret_copy), modifier = Modifier.padding(start = MaterialTheme.spacing.space100))

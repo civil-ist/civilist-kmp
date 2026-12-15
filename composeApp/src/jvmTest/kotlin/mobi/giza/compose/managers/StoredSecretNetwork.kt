@@ -44,7 +44,7 @@ class StoredSecretNetwork(n: Int = 3, val t: Int = 2, val extraMembers: Int = 0)
     val keyMaterial: KeyMaterial = Frost.trustedDealerKeygen(PrivateKey(ByteVector32("5ec2e75".padEnd(64, '3'))), n, t)
     val thresholdPublicKey: HexKey = keyMaterial.thresholdPublicKey.value.toHex()
     val roomId: HexKey = SharedKeyDerivation.marmotGroupId(thresholdPublicKey)
-    val ceremonyId: HexKey = "ceremony".padEnd(64, '0')
+    val ceremonyId: HexKey = "ce".repeat(32)
 
     inner class Device(val index: Int, val db: GizaDatabase, val room: LocalChatRoom) {
         val keyPair: KeyPair get() = keyPairs[index]

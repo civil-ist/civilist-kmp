@@ -34,6 +34,7 @@ import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.DkgApprovalStep
 import mobi.giza.compose.database.model.types.DkgRitualStage
+import mobi.giza.compose.database.model.types.KeyOrigin
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.nostr.KeyPackageByIdSync
 import mobi.giza.compose.nostr.MarmotProfile
@@ -432,6 +433,13 @@ object ChillDkgRitualManager {
 
         if (session == null) {
             logger.i("No DKG session $sessionId for kind ${innerEvent.kind}; leaving it stored")
+            return
+        }
+
+        // A key dealt to the group shares the table, not the ritual: nothing a ritual message
+        // says -- a FAILURE above all -- applies to it (docs/group-stored-secrets.md, D1).
+        if (session.origin != KeyOrigin.CEREMONY) {
+            logger.w("Ritual message kind ${innerEvent.kind} names ${sessionId.take(8)}, which no ceremony made; ignoring")
             return
         }
 
@@ -849,7 +857,7 @@ object ChillDkgRitualManager {
         sessionId: String,
         nostrPrivateKey: ByteArray
     ) {
-        var session = database.dkgSessionDao().getSessionById(sessionId) ?: return
+        var session = database.dkgSessionDao().getSessionById(sessionId)?.takeIf { it.origin == KeyOrigin.CEREMONY } ?: return
         if (session.stage == DkgRitualStage.COMPLETE || session.stage == DkgRitualStage.FAILED) return
 
         val hostSeckey = deriveHostSecretKey(nostrPrivateKey)
@@ -1192,6 +1200,7 @@ object ChillDkgRitualManager {
         // locally -- and the group does not need to be told twice.
         val current = database.dkgSessionDao().getSessionById(session.id) ?: session
         if (current.stage == DkgRitualStage.FAILED) return
+        if (current.origin != KeyOrigin.CEREMONY) return
 
         update(database, current) {
             it.copy(stage = DkgRitualStage.FAILED, failureReason = reason)
@@ -1283,7 +1292,7 @@ object ChillDkgRitualManager {
         localChatRoom: LocalChatRoom,
         sessionId: String,
     ): Boolean {
-        val session = database.dkgSessionDao().getSessionById(sessionId) ?: return false
+        val session = database.dkgSessionDao().getSessionById(sessionId)?.takeIf { it.origin == KeyOrigin.CEREMONY } ?: return false
 
         if (session.stage == DkgRitualStage.COMPLETE || session.stage == DkgRitualStage.FAILED) {
             logger.i("Ritual $sessionId is already over; nothing to abandon")
@@ -1328,7 +1337,7 @@ object ChillDkgRitualManager {
         step: DkgApprovalStep,
         nostrPrivateKey: ByteArray
     ) {
-        val session = database.dkgSessionDao().getSessionById(sessionId) ?: return
+        val session = database.dkgSessionDao().getSessionById(sessionId)?.takeIf { it.origin == KeyOrigin.CEREMONY } ?: return
 
         if (pendingApproval(database, session) != step) {
             logger.i("Ritual $sessionId is not waiting on $step; ignoring the approval")

@@ -71,6 +71,7 @@ import mobi.giza.compose.managers.ConfederationRitualManager
 import mobi.giza.compose.managers.ConfederationSigningManager
 import mobi.giza.compose.managers.FrostSigningManager
 import mobi.giza.compose.managers.ShareRefreshManager
+import mobi.giza.compose.managers.StoredSecretManager
 import mobi.giza.compose.managers.InboxKeyRitualManager
 import mobi.giza.compose.managers.InboxRotation
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -326,6 +327,10 @@ class DatabaseNostrRepository(
             ) + FrostSigningManager.resumeVouched(
                 database = database,
                 userPublicKey = userPublicKey,
+            ) + StoredSecretManager.resume(
+                database = database,
+                userPublicKey = userPublicKey,
+                nostrPrivateKey = privateKey
             ) + InboxKeyRitualManager.resumeRunning(
                 database = database,
                 userPublicKey = userPublicKey,

@@ -30,6 +30,7 @@ import mobi.giza.compose.database.model.StoredSecretHolder
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.database.model.types.KeyOrigin
+import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.model.types.ShareStanding
 import mobi.giza.compose.database.model.types.StoredSecretState
 import mobi.giza.compose.extensions.toHex
@@ -215,6 +216,13 @@ object StoredSecretManager {
     ) {
         val secretId = StoredSecretEvents.parseSecretId(event.tags) ?: return
         if (database.storedSecretDao().getById(secretId) != null) return
+        // The id is the dealer's to choose, and a dealt key is filed under it beside the room's
+        // own: one that names a key this device already holds -- the room's, above all -- is
+        // refused before anything is written, or the upsert below would replace that key's share.
+        if (database.dkgSessionDao().getSessionById(secretId) != null) {
+            logger.w("A deal names ${secretId.take(8)}, a key this device already holds; ignoring")
+            return
+        }
         val dealerHost = StoredSecretEvents.value(event.tags, StoredSecretEvents.HOST_KEY_TAG)?.lowercase()?.takeIf { it.length == 66 } ?: return
 
         val hostSecret = ChillDkgRitualManager.deriveHostSecretKey(nostrPrivateKey)
@@ -352,12 +360,7 @@ object StoredSecretManager {
         }
         announceOnce(database, localChatRoom.chatRoom.id, ChatMessage.TYPE_STORED_SECRET_DEALT, "stored “${deal.label}” with the group's admins.", event.pubKey, userPublicKey)
 
-        val proof = Crypto.signSchnorr(ByteVector32(secretId), share, null)
-        broadcast(
-            database, localChatRoom, userPublicKey, StoredSecretEvents.ACK, "",
-            arrayOf(arrayOf(StoredSecretEvents.SECRET_TAG, secretId), arrayOf(StoredSecretEvents.PROOF_TAG, proof.toHex())),
-        )
-        markAcked(database, secretId, userPublicKey, now)
+        sendAck(database, localChatRoom, secretId, share, userPublicKey)
 
         // Answers that arrived before the deal did.
         database.marmotInnerEventDao()
@@ -367,6 +370,21 @@ object StoredSecretManager {
                 process(database, localChatRoom, stored.toEvent(), userPublicKey, ByteArray(0))
             }
         settleIfAllAcked(database, localChatRoom, secretId, userPublicKey)
+    }
+
+    /** This holder's `ACK`, with the share's proof of possession; sent once, and marked here. */
+    private suspend fun sendAck(database: GizaDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, share: PrivateKey, userPublicKey: HexKey) {
+        val sent = database.marmotInnerEventDao()
+            .getByChatRoomAndKinds(localChatRoom.chatRoom.id, listOf(StoredSecretEvents.ACK))
+            .any { it.publicKey == userPublicKey && StoredSecretEvents.parseSecretId(it.tags) == secretId }
+        if (!sent) {
+            val proof = Crypto.signSchnorr(ByteVector32(secretId), share, null)
+            broadcast(
+                database, localChatRoom, userPublicKey, StoredSecretEvents.ACK, "",
+                arrayOf(arrayOf(StoredSecretEvents.SECRET_TAG, secretId), arrayOf(StoredSecretEvents.PROOF_TAG, proof.toHex())),
+            )
+        }
+        markAcked(database, secretId, userPublicKey, Clock.System.now())
     }
 
     private suspend fun recordAck(database: GizaDatabase, localChatRoom: LocalChatRoom, event: Event, userPublicKey: HexKey) {
@@ -547,6 +565,83 @@ object StoredSecretManager {
             database.dkgSessionDao().upsert(key.copy(secretShare = null))
         }
         ShareGenerations.wipeBefore(database, key, Int.MAX_VALUE)
+    }
+
+    // ---- after a restart -----------------------------------------------------------------------------------------
+
+    /**
+     * Picks up whatever a crash or a kill cut short, for [userPublicKey]'s rooms. Each step is
+     * one this device would have taken anyway, and each is idempotent, so the sweep can run on
+     * every start; returns how many secrets it moved.
+     *
+     * - A deal on file with no row: it arrived and was never processed.
+     * - A deal still `DEALING`: this device's own `ACK` may never have gone out, and answers
+     *   on file may never have been counted.
+     * - The dealer's secret, every holder acked and no record proposed.
+     * - A record or retirement the room's key finished signing, whose effect here -- held,
+     *   or retired and wiped -- never landed. The session reads `COMPLETE` before the effect
+     *   is applied, so nothing else would ever apply it.
+     */
+    suspend fun resume(database: GizaDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray): Int {
+        var moved = 0
+        database.marmotInnerEventDao().getByKinds(listOf(StoredSecretEvents.DEAL)).forEach { stored ->
+            val secretId = StoredSecretEvents.parseSecretId(stored.tags) ?: return@forEach
+            if (database.storedSecretDao().getById(secretId) != null) return@forEach
+            val room = database.chatRoomDao().findChatRoomById(stored.chatRoomId) ?: return@forEach
+            if (room.chatRoom.userPublicKey != userPublicKey) return@forEach
+            runCatching { process(database, room, stored.toEvent(), userPublicKey, nostrPrivateKey) }
+                .onFailure { logger.e("Could not resume the deal of ${secretId.take(8)}", it) }
+            moved++
+        }
+
+        val rooms = database.storedSecretDao().getForUser(userPublicKey).groupBy { it.chatRoomId }
+        rooms.forEach { (chatRoomId, secrets) ->
+            val room = database.chatRoomDao().findChatRoomById(chatRoomId) ?: return@forEach
+            secrets.forEach { secret ->
+                runCatching { if (resumeSecret(database, room, secret, userPublicKey)) moved++ }
+                    .onFailure { logger.e("Could not resume stored secret ${secret.id.take(8)}", it) }
+            }
+            // Signatures the room's key finished about any of them.
+            database.frostSigningSessionDao().getSessionsForChatRoom(chatRoomId)
+                .filter { it.stage == FrostSigningStage.COMPLETE && it.userPublicKey == userPublicKey }
+                .forEach { session ->
+                    val statements = database.frostSigningSessionDao().getItems(session.id).mapNotNull { item ->
+                        val unsigned = Event.fromJsonOrNull(item.unsignedEventJson) ?: return@mapNotNull null
+                        if (unsigned.kind !in StoredSecretEvents.STATEMENTS || item.signature == null) return@mapNotNull null
+                        Event(item.eventId, unsigned.pubKey, unsigned.createdAt, unsigned.kind, unsigned.tags, unsigned.content, item.signature)
+                    }
+                    if (statements.isEmpty()) return@forEach
+                    val before = statements.mapNotNull { StoredSecretStatement.decode(it.content)?.secret }
+                        .associateWith { database.storedSecretDao().getById(it)?.state }
+                    runCatching { onSigned(database, session, statements) }
+                        .onFailure { logger.e("Could not resume signed session ${session.id.take(8)}", it) }
+                    moved += before.count { (id, state) -> database.storedSecretDao().getById(id)?.state != state }
+                }
+        }
+        return moved
+    }
+
+    /** One secret's unfinished deal, moved on as far as this device can; true if it moved. */
+    private suspend fun resumeSecret(database: GizaDatabase, room: LocalChatRoom, secret: StoredSecret, userPublicKey: HexKey): Boolean {
+        val before = database.storedSecretDao().getById(secret.id) ?: return false
+        if (before.state == StoredSecretState.DEALING) {
+            val mine = database.storedSecretDao().getHolders(secret.id).firstOrNull { it.memberPublicKey == userPublicKey }
+            val share = database.dkgSessionDao().getSessionById(secret.id)?.secretShare
+            if (mine != null && mine.ackedAt == null && mine.declinedAt == null && share != null) {
+                sendAck(database, room, secret.id, PrivateKey(ByteVector32(share)), userPublicKey)
+            }
+            database.marmotInnerEventDao()
+                .getByChatRoomAndKinds(room.chatRoom.id, listOf(StoredSecretEvents.ACK, StoredSecretEvents.DECLINE))
+                .filter { StoredSecretEvents.parseSecretId(it.tags) == secret.id && it.publicKey != userPublicKey }
+                .forEach { process(database, room, it.toEvent(), userPublicKey, ByteArray(0)) }
+            settleIfAllAcked(database, room, secret.id, userPublicKey)
+        }
+        val now = database.storedSecretDao().getById(secret.id) ?: return false
+        if (now.state == StoredSecretState.AWAITING_RECORD && now.dealerPublicKey == userPublicKey && now.recordSessionId == null) {
+            proposeRecord(database, room, now, userPublicKey)
+        }
+        val after = database.storedSecretDao().getById(secret.id)
+        return after?.state != before.state || after?.recordSessionId != before.recordSessionId
     }
 
     // ---- storage, transport and transcript ------------------------------------------------------------------------
