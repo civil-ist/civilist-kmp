@@ -482,15 +482,14 @@ class DatabaseChatRepository(
             val members = localChatRoom.localParticipants.map { it.participant.participantPublicKey }.toSet()
             if (members != theTwoOfUs) continue
 
-            // Ignore named group/ceremony rooms and keyed/governed groups so a 2-person
-            // governed group is never mistaken for a 1-on-1 direct message.
+            // Ignore named group/ceremony rooms, NIP-17 rooms hosting a DKG ceremony,
+            // and keyed/governed groups so a 2-person group is never mistaken for a DM.
             if (!localChatRoom.chatRoom.subject.isNullOrBlank()) continue
-            val isKeyed = runCatching {
-                localChatRoom.chatRoom.toMlsGroup()?.let(AdminGovernance::isKeyedRoom) == true
-            }.getOrDefault(false)
-            if (isKeyed) continue
+            if (database.dkgSessionDao().getLatestSessionForChatRoom(localChatRoom.chatRoom.id) != null) continue
 
             if (localChatRoom.chatRoom.mlsGroupState != null) {
+                val mlsGroup = runCatching { localChatRoom.chatRoom.toMlsGroup() }.getOrNull() ?: continue
+                if (AdminGovernance.isKeyedRoom(mlsGroup)) continue
                 return localChatRoom
             }
             if (fallbackNip17Room == null) {

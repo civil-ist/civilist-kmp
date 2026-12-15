@@ -14,9 +14,11 @@ import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.DkgSession
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Participant
 import mobi.giza.compose.database.model.Profile
+import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.managers.SharedKeyDerivation
 import mobi.giza.compose.nostr.Relays
@@ -114,6 +116,61 @@ class FindDirectMessageRoomJvmTest {
 
         seedRoom("dm", me, alice)
         assertEquals("dm", repository.findDirectMessageRoom(me, alice)?.chatRoom?.id)
+    }
+
+    @Test
+    fun `reusing a 2-person legacy NIP-17 DM to create a named group prevents it from matching as a DM`() = runBlocking {
+        seedPeople(me, alice)
+        val dmRoom = db.nostrNip17Dao().createNip17ChatRoom(me, listOf(alice), subject = null)!!
+        assertEquals(dmRoom.chatRoom.id, repository.findDirectMessageRoom(me, alice)?.chatRoom?.id)
+
+        db.nostrNip17Dao().createNip17ChatRoom(me, listOf(alice), subject = "Civilist")
+        assertNull(repository.findDirectMessageRoom(me, alice))
+    }
+
+    @Test
+    fun `an unnamed 2-person NIP-17 room hosting a DKG ceremony is not mistaken for a DM`() = runBlocking {
+        seedPeople(me, alice)
+        val ceremonyRoom = db.nostrNip17Dao().createNip17ChatRoom(me, listOf(alice), subject = null)!!
+        db.dkgSessionDao().upsert(
+            DkgSession(
+                id = "dkg-1",
+                chatRoomId = ceremonyRoom.chatRoom.id,
+                coordinatorPublicKey = me,
+                userPublicKey = me,
+                threshold = 2,
+                participantCount = 2,
+                subject = null,
+                hostPublicKey = "02" + "11".repeat(32),
+                round1Random = "22".repeat(32),
+                round2AuxRandom = "33".repeat(32),
+                stage = DkgRitualStage.COMPLETE,
+            )
+        )
+
+        assertNull(repository.findDirectMessageRoom(me, alice))
+    }
+
+    @Test
+    fun `unreadable MLS state fails closed and does not hide a valid NIP-17 DM`() = runBlocking {
+        seedPeople(me, alice)
+        val badRoomId = "02".repeat(32)
+        db.chatRoomDao().upsert(
+            ChatRoom(
+                id = badRoomId,
+                userPublicKey = me,
+                subject = null,
+                description = null,
+                mlsGroupState = "deadbeef",
+            )
+        )
+        db.participantDao().upsert(
+            listOf(me, alice).map { Participant(participantPublicKey = it, chatRoomId = badRoomId, relayHint = null) }
+        )
+        assertNull(repository.findDirectMessageRoom(me, alice))
+
+        seedRoom("nip17-dm", me, alice)
+        assertEquals("nip17-dm", repository.findDirectMessageRoom(me, alice)?.chatRoom?.id)
     }
 
     // --- fixtures -----------------------------------------------------------------------
