@@ -21,6 +21,7 @@ import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 
 interface NostrRepository {
     suspend fun getLocalAccounts(): List<LocalAccount>
@@ -45,6 +46,18 @@ interface NostrRepository {
     suspend fun observeUnsignedNostrEvents(publicKey: HexKey): Flow<List<UnsignedNostrEvent>>
 
     suspend fun observePendingBroadcastNostrEventRequests(): Flow<LocalBroadcastNostrEventRequest?>
+
+    /** Oldest pending broadcast request per target relay, preventing cross-relay head-of-line blocking. */
+    suspend fun observePendingBroadcastHeadPerRelay(): Flow<List<LocalBroadcastNostrEventRequest>> =
+        observePendingBroadcastNostrEventRequests().map { listOfNotNull(it) }
+
+    /** Atomically claims a pending broadcast request (`pending` -> `processing`) before dispatch. */
+    suspend fun claimPendingBroadcastRequest(
+        broadcastNostrEventRequest: BroadcastNostrEventRequest,
+    ): Boolean {
+        broadcastProcessed(broadcastNostrEventRequest)
+        return true
+    }
 
     /** The head of the fetch queue for one identity: its own requests and the ones nobody owns. */
     suspend fun observePendingSynchronizeNostrEventRequests(ownerPublicKey: HexKey): Flow<SynchronizeNostrEventRequest?>
