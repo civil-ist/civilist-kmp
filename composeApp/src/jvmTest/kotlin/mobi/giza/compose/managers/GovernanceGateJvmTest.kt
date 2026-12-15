@@ -488,10 +488,10 @@ class GovernanceGateJvmTest {
             danaSays(PromotionEvents.STEP_DOWN, "", PromotionEvents.stepDownTags(roomId))
 
             // Dana's request reaches `demote` on this device, which is the one to
-            // propose it. This room has two admins under a floor of three, so the
+            // propose it. This room has two admins under a floor of two, so the
             // demotion is refused there and the room says why; the request is used.
             assertEquals(0, PromotionManager.followStepDowns(db, userHex))
-            assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).any { "as they asked" in it.content && "at least 3 admins" in it.content })
+            assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).any { "as they asked" in it.content && "at least 2 admins" in it.content })
             assertTrue(db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.STEP_DOWN)).isEmpty(), "the request was kept")
         } finally {
             mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = null

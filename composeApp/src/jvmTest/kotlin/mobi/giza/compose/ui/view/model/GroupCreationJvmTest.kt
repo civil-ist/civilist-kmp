@@ -274,9 +274,27 @@ class GroupCreationJvmTest {
     )
 
     @Test
-    fun `a group below the floor is never created`(): Unit = runBlocking {
+    fun `creating a 2-of-2 group opens a NIP-17 room and a 2-of-2 ceremony`(): Unit = runBlocking {
         val recorder = Recorder()
         val viewModel = viewModel(recorder, listOf(bob))
+
+        assertEquals(2, viewModel.adminCount)
+        assertTrue(viewModel.isPossible)
+        assertEquals(2..2, viewModel.quorumRange)
+        assertEquals(2, viewModel.quorum.value)
+        assertTrue("Every admin has to agree" in viewModel.quorumExplanation(), viewModel.quorumExplanation())
+
+        viewModel.createGroup(onNavigateToRoute = {})
+        viewModel.awaitSettled()
+
+        assertEquals(listOf(listOf(bob)), recorder.nip17Rooms)
+        assertEquals(listOf(2), recorder.thresholds)
+    }
+
+    @Test
+    fun `a group below the floor is never created`(): Unit = runBlocking {
+        val recorder = Recorder()
+        val viewModel = viewModel(recorder, emptyList())
 
         viewModel.initiate()
         withTimeout(5_000) {

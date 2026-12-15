@@ -180,7 +180,7 @@ data class LocalChatRoom(
                 nameFor(lastChatMessage.directMessageRecipientPublicKey)
         }
 
-        val isGroup = localParticipants.count {
+        val isGroup = chatRoom.title != null || localParticipants.count {
             it.participant.participantPublicKey != chatRoom.userPublicKey
         } > 1
 

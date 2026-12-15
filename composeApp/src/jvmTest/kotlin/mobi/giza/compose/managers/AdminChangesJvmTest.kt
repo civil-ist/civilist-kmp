@@ -322,19 +322,35 @@ class AdminChangesJvmTest {
     }
 
     @Test
-    fun `a robust group keeps at least three admins, and never fewer than its quorum`() {
-        assertEquals(3, Quorum.minimumAdmins(threshold = null))
-        assertEquals(3, Quorum.minimumAdmins(threshold = 2))
+    fun `a robust group keeps at least two admins, and never fewer than its quorum`() {
+        assertEquals(2, Quorum.minimumAdmins(threshold = null))
+        assertEquals(2, Quorum.minimumAdmins(threshold = 2))
+        assertEquals(3, Quorum.minimumAdmins(threshold = 3))
         assertEquals(4, Quorum.minimumAdmins(threshold = 4))
     }
 
     @Test
     fun `a keyed room's floor comes from its own ceremony, a convenient room's is one`() = runBlocking {
         val keyed = GroupFixtures.signingRoom(db, GroupFixtures.keyMaterial("f1001" + "0".repeat(57) + "f6"), members = listOf("a1".repeat(32), "b2".repeat(32)))
-        assertEquals(3, AdminGovernance.adminFloor(db, keyed.chatRoom.id, keyed.chatRoom.toMlsGroup()!!))
+        assertEquals(2, AdminGovernance.adminFloor(db, keyed.chatRoom.id, keyed.chatRoom.toMlsGroup()!!))
 
         convenientRoomWithMember()
         assertEquals(1, AdminGovernance.adminFloor(db, roomId, appGroup()))
+    }
+
+    @Test
+    fun `an existing governed room with a higher recorded floor keeps that floor`() = runBlocking {
+        seedProfile(user, "us")
+        val keyedRoomId = SharedKeyDerivation.marmotGroupId("02" + KeyPair().pubKey.toHexKey())
+        assertIs<MarmotGroupCreation.Outcome.Created>(
+            MarmotGroupCreation.create(
+                database = db, chatRepository = chatRepository, groupId = keyedRoomId, name = "legacy-3-floor",
+                purpose = "Admins.", adminPublicKeys = setOf(user), minimumAdmins = 3,
+                userPublicKey = user, keyPair = keyPair, profile = MarmotProfile.CURRENT,
+            )
+        )
+        val keyedRoom = db.chatRoomDao().findChatRoomById(keyedRoomId)!!
+        assertEquals(3, AdminGovernance.adminFloor(db, keyedRoomId, keyedRoom.chatRoom.toMlsGroup()!!))
     }
 
     @Test
@@ -367,7 +383,7 @@ class AdminChangesJvmTest {
         // Born needing the group's signature. Its only admin stepping down would take
         // it under its floor, so it is refused before anything is asked or committed.
         val refusal = assertFailsWith<IllegalStateException> { chatRepository.demoteMember(keyedRoom, user) }
-        assertTrue("at least 3 admins" in refusal.message.orEmpty(), refusal.message)
+        assertTrue("at least 2 admins" in refusal.message.orEmpty(), refusal.message)
         assertTrue(db.marmotInnerEventDao().getByKinds(listOf(mobi.giza.compose.nostr.frost.PromotionEvents.STEP_DOWN)).isEmpty())
         assertTrue(db.marmotPublishObligationDao().getAll().isEmpty())
         val keyedGroup = db.marmotEngine.groupFor(keyedRoom.routingId)!!

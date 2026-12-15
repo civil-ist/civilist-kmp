@@ -1,7 +1,12 @@
 package mobi.giza.compose.database.repository
 
 import androidx.room3.Room
+import com.vitorpamplona.crypto.curve25519.Ed25519
+import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
+import com.vitorpamplona.marmot.mip01Groups.MarmotGroupData
+import com.vitorpamplona.mls.group.MlsGroup
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -12,6 +17,9 @@ import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Participant
 import mobi.giza.compose.database.model.Profile
+import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.managers.SharedKeyDerivation
+import mobi.giza.compose.nostr.Relays
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -86,6 +94,28 @@ class FindDirectMessageRoomJvmTest {
         assertNull(repository.findDirectMessageRoom(me, alice))
     }
 
+    @Test
+    fun `a named 2-person NIP-17 ceremony room is not mistaken for a direct message`() = runBlocking {
+        seedPeople(me, alice)
+        seedRoom("ceremony", me, alice, subject = "Civilist")
+
+        assertNull(repository.findDirectMessageRoom(me, alice))
+
+        seedRoom("dm", me, alice)
+        assertEquals("dm", repository.findDirectMessageRoom(me, alice)?.chatRoom?.id)
+    }
+
+    @Test
+    fun `a 2-person keyed governed group is not mistaken for a direct message`() = runBlocking {
+        seedPeople(me, alice)
+        seedKeyedRoom("01".repeat(32), me, alice)
+
+        assertNull(repository.findDirectMessageRoom(me, alice))
+
+        seedRoom("dm", me, alice)
+        assertEquals("dm", repository.findDirectMessageRoom(me, alice)?.chatRoom?.id)
+    }
+
     // --- fixtures -----------------------------------------------------------------------
 
     /** A participant row needs a profile, and a profile needs the event it was read off. */
@@ -106,14 +136,49 @@ class FindDirectMessageRoomJvmTest {
         }
     }
 
-    private suspend fun seedRoom(id: String, vararg members: HexKey) {
+    private suspend fun seedRoom(id: String, vararg members: HexKey, subject: String? = null) {
+        db.chatRoomDao().upsert(
+            ChatRoom(
+                id = id,
+                userPublicKey = me,
+                subject = subject,
+                description = null,
+                mlsGroupState = null,
+            )
+        )
+        db.participantDao().upsert(
+            members.map { publicKey ->
+                Participant(
+                    participantPublicKey = publicKey,
+                    chatRoomId = id,
+                    relayHint = null,
+                )
+            }
+        )
+    }
+
+    private suspend fun seedKeyedRoom(id: String, vararg members: HexKey) {
+        val description = SharedKeyDerivation.describe("Governed 2-of-2")
+        val metadata = MarmotGroupData(
+            nostrGroupId = id,
+            name = "Civilist",
+            description = description,
+            adminPubkeys = members.toList(),
+            relays = Relays.DefaultDMRelayList.map { it.url },
+        )
+        val mlsGroup = MlsGroup.create(
+            KeyPair().pubKey,
+            Ed25519.generateKeyPair().privateKey,
+            listOf(metadata.toExtension()),
+            policy = MarmotGroupPolicy,
+        )
         db.chatRoomDao().upsert(
             ChatRoom(
                 id = id,
                 userPublicKey = me,
                 subject = null,
-                description = null,
-                mlsGroupState = null,
+                description = description,
+                mlsGroupState = mlsGroup.saveState().encodeTls().toHex(),
             )
         )
         db.participantDao().upsert(

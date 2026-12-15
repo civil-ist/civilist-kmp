@@ -25,6 +25,7 @@ class QuorumTest {
 
     @Test
     fun `a quorum runs from two to everybody`() {
+        assertEquals(2..2, Quorum.range(2))
         assertEquals(2..3, Quorum.range(3))
         assertEquals(2..7, Quorum.range(7))
     }
@@ -37,9 +38,10 @@ class QuorumTest {
     }
 
     @Test
-    fun `a group needs three people its creator included`() {
+    fun `a group needs two people its creator included`() {
+        assertFalse(Quorum.isPossible(0))
         assertFalse(Quorum.isPossible(1))
-        assertFalse(Quorum.isPossible(2))
+        assertTrue(Quorum.isPossible(2))
         assertTrue(Quorum.isPossible(3))
     }
 }

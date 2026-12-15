@@ -45,6 +45,23 @@ class CeremonyAcrossDevicesJvmTest {
         }
     }
 
+    /** A 2-of-2 ChillDKG ceremony completes across two devices with the same threshold key and distinct shares. */
+    @Test
+    fun `a 2-of-2 ceremony completes across two devices`(): Unit = runBlocking {
+        CeremonyNetwork.nip17(size = 2).use { network ->
+            val session = network.propose(threshold = 2)
+            network.deliverUntilQuiet()
+
+            joinAll(network, session.id, network.devices)
+            network.deliverUntilQuiet()
+
+            network.devices.forEach { device ->
+                assertNull(network.pendingApproval(device, session.id), "$device is asked nothing more")
+            }
+            assertOneKey(network, session.id, network.devices)
+        }
+    }
+
     /** Opening a ceremony is joining it, and the coordinator is never asked a thing. */
     @Test
     fun `the coordinator is never asked`(): Unit = runBlocking {

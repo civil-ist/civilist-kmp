@@ -387,11 +387,11 @@ class SubgroupManagerJvmTest {
     }
 
     @Test
-    fun `a subgroup of fewer than three admins is refused`(): Unit = runBlocking {
+    fun `a subgroup of fewer than two admins is refused`(): Unit = runBlocking {
         val parent = parentWith(listOf(alice, bob, carol))
 
-        assertNotNull(refusal(parent, setOf(alice)))
-        assertNull(refusal(parent, setOf(alice, bob)), "the coordinator is the third")
+        assertNotNull(refusal(parent, emptySet()))
+        assertNull(refusal(parent, setOf(alice)), "the coordinator is the second")
     }
 
     @Test

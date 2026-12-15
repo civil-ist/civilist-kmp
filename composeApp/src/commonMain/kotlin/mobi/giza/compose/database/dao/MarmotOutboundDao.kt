@@ -1025,7 +1025,7 @@ abstract class MarmotOutboundDao(
             ?.first
             ?: throw IllegalArgumentException("$memberPublicKey is not in the group")
 
-        // A robust group keeps at least three admins, and never fewer than its
+        // A robust group keeps at least two admins, and never fewer than its
         // quorum: they are its share holders. docs/member-admin-promotion.md, R3.
         val floor = AdminGovernance.adminFloor(database, localChatRoom.chatRoom.id, group)
         if (!AdminGovernance.keepsFloor(group, memberPublicKey, floor)) {
