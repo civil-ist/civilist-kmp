@@ -6,6 +6,7 @@ import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.phoenix.utils.preferences.InternalPrefs
 import fr.acinq.phoenix.utils.preferences.UserPrefs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
@@ -41,11 +43,13 @@ import mobi.giza.compose.network.sockets.SocketConnectionClosedCallback
 import mobi.giza.compose.network.sockets.SocketConnectionOpenedCallback
 import mobi.giza.compose.network.sockets.SocketConnectionReopenedCallback
 import mobi.giza.compose.nostr.normalizedRelayComparisonKey
+import mobi.giza.compose.repository.NostrRepository
 import mobi.giza.compose.repository.RelayRepository
 import okio.Path.Companion.toPath
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -98,6 +102,7 @@ class SynchronizationBroadcastSchedulingJvmTest {
         private val onConnectEntered: ((String) -> Unit)? = null,
         private val onConnectExited: ((String) -> Unit)? = null,
         private val onEventSent: ((String, String) -> Unit)? = null,
+        private val onEventGate: (suspend (String) -> Unit)? = null,
     ) : NostrSocketClient {
         private val _incomingMessages = MutableSharedFlow<NostrIncomingMessage>(extraBufferCapacity = 16)
         override val incomingMessages: SharedFlow<NostrIncomingMessage> = _incomingMessages.asSharedFlow()
@@ -126,6 +131,7 @@ class SynchronizationBroadcastSchedulingJvmTest {
         override suspend fun sendEVENT(signedEvent: JsonObject) {
             val id = signedEvent["id"]?.jsonPrimitive?.content ?: return
             onEventSent?.invoke(socketUrl, id)
+            onEventGate?.invoke(id)
             _incomingMessages.emit(NostrIncomingMessage.OkMessage(eventId = id, success = true, message = ""))
         }
     }
@@ -482,5 +488,198 @@ class SynchronizationBroadcastSchedulingJvmTest {
             BroadcastStatus.PENDING,
             db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(recentFailed)?.status,
         )
+    }
+
+    @Test
+    fun `identity switch cancelling mid-claim handoff restores pending status so replacement pump still publishes`(): Unit = runBlocking {
+        val user1 = identity("1a".repeat(32), "switch-user-1")
+        val user2 = identity("1b".repeat(32), "switch-user-2")
+        val healthyRelay = "wss://handoff-healthy.example/"
+        val activeIdentity = MutableStateFlow<Identity?>(null)
+
+        val relayObservations = Channel<String>(Channel.UNLIMITED)
+        val relayRepository = object : RelayRepository {
+            override suspend fun observePublicKeyRelays(publicKey: String): Flow<List<Relay>> = flow {
+                emit(listOf(Relay(publicKey = publicKey, type = "user", url = healthyRelay, read = true, write = true)))
+                relayObservations.send(publicKey)
+            }
+        }
+
+        val socketFactory = object : NostrSocketClientFactory {
+            override fun create(
+                wssUrl: String,
+                incomingCompressionEnabled: Boolean,
+                onSocketConnectionOpened: SocketConnectionOpenedCallback?,
+                onSocketConnectionClosed: SocketConnectionClosedCallback?,
+                onSocketConnectionReopened: SocketConnectionReopenedCallback?,
+            ): NostrSocketClient = TestSocketClient(
+                socketUrl = wssUrl,
+                connectGate = null,
+                onOpened = onSocketConnectionOpened,
+            ).also {
+                onSocketConnectionOpened?.invoke(wssUrl)
+            }
+        }
+
+        val delegateRepo = DatabaseNostrRepository(db, repoScope, activeIdentity)
+        val chatRepository = DatabaseChatRepository(db, repoScope, activeIdentity)
+        val firstClaimLatched = AtomicBoolean(false)
+        val claimCommitted = CompletableDeferred<Unit>()
+        val user1PumpCancelled = CompletableDeferred<Unit>()
+        val releaseClaimHandoff = CompletableDeferred<Unit>()
+
+        val wrappedRepo = object : NostrRepository by delegateRepo {
+            override suspend fun observePendingSynchronizeNostrEventRequests(
+                ownerPublicKey: String,
+            ) = delegateRepo.observePendingSynchronizeNostrEventRequests(ownerPublicKey).onCompletion { cause ->
+                if (ownerPublicKey == user1.nostrPublicKey && cause is CancellationException) {
+                    user1PumpCancelled.complete(Unit)
+                }
+            }
+
+            override suspend fun claimPendingBroadcastRequest(
+                broadcastNostrEventRequest: BroadcastNostrEventRequest,
+            ): Boolean {
+                val claimed = delegateRepo.claimPendingBroadcastRequest(broadcastNostrEventRequest)
+                if (claimed && firstClaimLatched.compareAndSet(false, true)) {
+                    claimCommitted.complete(Unit)
+                    releaseClaimHandoff.await()
+                }
+                return claimed
+            }
+        }
+
+        SynchronizationViewModel(
+            activeIdentityStateFlow = activeIdentity,
+            nostrRepository = wrappedRepo,
+            chatRepository = chatRepository,
+            relayRepository = relayRepository,
+            scope = vmScope,
+            nostrSocketClientFactory = socketFactory,
+        )
+
+        val reqId = seedBroadcast(
+            eventHex = "9".repeat(64),
+            authorPubKey = user1.nostrPublicKey,
+            relayUrl = healthyRelay,
+            createdAt = Clock.System.now(),
+        )
+
+        activeIdentity.value = user1
+        withTimeout(10_000) {
+            assertEquals(user1.nostrPublicKey, relayObservations.receive())
+            claimCommitted.await()
+        }
+        assertEquals(
+            BroadcastStatus.PROCESSING,
+            db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(reqId)?.status,
+        )
+
+        // Cancel user1's pump during claim-to-worker handoff by switching active identity.
+        activeIdentity.value = user2
+        withTimeout(10_000) {
+            user1PumpCancelled.await()
+        }
+        releaseClaimHandoff.complete(Unit)
+
+        // Replacement pump for user2 must still see and publish the request (one-shot startup requeue is already spent).
+        awaitStatus(reqId, BroadcastStatus.PUBLISHED)
+    }
+
+    @Test
+    fun `production defaults claim same-relay requests in createdAt ASC order and cap at 2 in flight`(): Unit = runBlocking {
+        val user = identity("1c".repeat(32), "prod-defaults-test")
+        val healthyRelay = "wss://prod-defaults.example/"
+        val activeIdentity = MutableStateFlow<Identity?>(null)
+        val claimedOrder = Collections.synchronizedList(mutableListOf<String>())
+        val activeEvents = AtomicInteger(0)
+        val maxActiveEvents = AtomicInteger(0)
+        val firstTwoEntered = CompletableDeferred<Unit>()
+        val releaseFirstTwo = CompletableDeferred<Unit>()
+
+        val observations = Channel<String>(Channel.UNLIMITED)
+        val relayRepository = object : RelayRepository {
+            override suspend fun observePublicKeyRelays(publicKey: String): Flow<List<Relay>> = flow {
+                emit(listOf(Relay(publicKey = publicKey, type = "user", url = healthyRelay, read = true, write = true)))
+                observations.send(publicKey)
+            }
+        }
+
+        val socketFactory = object : NostrSocketClientFactory {
+            override fun create(
+                wssUrl: String,
+                incomingCompressionEnabled: Boolean,
+                onSocketConnectionOpened: SocketConnectionOpenedCallback?,
+                onSocketConnectionClosed: SocketConnectionClosedCallback?,
+                onSocketConnectionReopened: SocketConnectionReopenedCallback?,
+            ): NostrSocketClient = TestSocketClient(
+                socketUrl = wssUrl,
+                connectGate = null,
+                onOpened = onSocketConnectionOpened,
+                onEventGate = { id ->
+                    val current = activeEvents.incrementAndGet()
+                    maxActiveEvents.updateAndGet { prev -> maxOf(prev, current) }
+                    if (current == 2) {
+                        firstTwoEntered.complete(Unit)
+                    }
+                    try {
+                        if (id != "3".repeat(64)) {
+                            releaseFirstTwo.await()
+                        }
+                    } finally {
+                        activeEvents.decrementAndGet()
+                    }
+                },
+            ).also {
+                onSocketConnectionOpened?.invoke(wssUrl)
+            }
+        }
+
+        val delegateRepo = DatabaseNostrRepository(db, repoScope, activeIdentity)
+        val wrappedRepo = object : NostrRepository by delegateRepo {
+            override suspend fun claimPendingBroadcastRequest(
+                broadcastNostrEventRequest: BroadcastNostrEventRequest,
+            ): Boolean {
+                val claimed = delegateRepo.claimPendingBroadcastRequest(broadcastNostrEventRequest)
+                if (claimed) {
+                    claimedOrder += broadcastNostrEventRequest.nostrEventId
+                }
+                return claimed
+            }
+        }
+        val chatRepository = DatabaseChatRepository(db, repoScope, activeIdentity)
+
+        SynchronizationViewModel(
+            activeIdentityStateFlow = activeIdentity,
+            nostrRepository = wrappedRepo,
+            chatRepository = chatRepository,
+            relayRepository = relayRepository,
+            scope = vmScope,
+            nostrSocketClientFactory = socketFactory,
+        )
+
+        val t0 = Clock.System.now() - 10.hours
+        val id1 = "1".repeat(64)
+        val id2 = "2".repeat(64)
+        val id3 = "3".repeat(64)
+        val req1 = seedBroadcast(id1, user.nostrPublicKey, healthyRelay, createdAt = t0)
+        val req2 = seedBroadcast(id2, user.nostrPublicKey, healthyRelay, createdAt = t0 + 1.hours)
+        val req3 = seedBroadcast(id3, user.nostrPublicKey, healthyRelay, createdAt = t0 + 2.hours)
+
+        activeIdentity.value = user
+        withTimeout(10_000) {
+            assertEquals(user.nostrPublicKey, observations.receive())
+            firstTwoEntered.await()
+        }
+        delay(100)
+        assertEquals(listOf(id1, id2), claimedOrder.toList())
+        assertEquals(2, maxActiveEvents.get(), "production default allows at most 2 concurrent connected publishes per relay")
+        assertEquals(BroadcastStatus.PENDING, db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(req3)?.status)
+
+        releaseFirstTwo.complete(Unit)
+        awaitStatus(req1, BroadcastStatus.PUBLISHED)
+        awaitStatus(req2, BroadcastStatus.PUBLISHED)
+        awaitStatus(req3, BroadcastStatus.PUBLISHED)
+        assertEquals(listOf(id1, id2, id3), claimedOrder.toList())
     }
 }

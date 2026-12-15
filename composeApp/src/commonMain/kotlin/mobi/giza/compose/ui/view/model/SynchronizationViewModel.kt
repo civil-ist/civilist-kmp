@@ -37,6 +37,7 @@ import mobi.giza.compose.identity.Identity
 import mobi.giza.compose.identity.toKeyPair
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.IO
@@ -926,6 +927,7 @@ class SynchronizationViewModel(
         keyPair: KeyPair
     ): Unit = coroutineScope {
         logger.i { "observePendingBroadcastNostrEventRequests" }
+        val pumpScope = this
 
         val dispatchMutex = Mutex()
         var totalInFlight = 0
@@ -1029,11 +1031,51 @@ class SynchronizationViewModel(
                         )
                     } ?: continue
 
-                    val claimed = try {
-                        nostrRepository.claimPendingBroadcastRequest(req)
-                    } catch (e: CancellationException) {
+                    var workerLaunched = false
+                    val claimOutcome = try {
                         withContext(NonCancellable) {
-                            releaseSlot(slot)
+                            if (!pumpScope.isActive) {
+                                releaseSlot(slot)
+                                return@withContext null
+                            }
+                            val claimed = nostrRepository.claimPendingBroadcastRequest(req)
+                            dispatchMutex.withLock {
+                                claimedGenerationById[req.id] = snapshot.generation
+                            }
+                            if (!claimed) {
+                                releaseSlot(slot)
+                                return@withContext false
+                            }
+                            if (!pumpScope.isActive) {
+                                // Claim committed before pump cancellation; revert to pending so a
+                                // replacement identity pump can send it without awaiting process restart.
+                                runCatching {
+                                    nostrRepository.broadcastProcessed(req, BroadcastStatus.PENDING)
+                                }.onFailure { restoreError ->
+                                    logger.e("Failed to restore cancelled broadcast request ${req.id} to pending", restoreError)
+                                }
+                                releaseSlot(slot)
+                                return@withContext null
+                            }
+                            logger.d("localBroadcastNostrEventRequest: $localRequest")
+                            workerLaunched = true
+                            pumpScope.launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) {
+                                try {
+                                    executeBroadcastPublish(localRequest)
+                                } finally {
+                                    withContext(NonCancellable) {
+                                        releaseSlot(slot)
+                                        wakeups.trySend(Unit)
+                                    }
+                                }
+                            }
+                            true
+                        }
+                    } catch (e: CancellationException) {
+                        if (!workerLaunched) {
+                            withContext(NonCancellable) {
+                                releaseSlot(slot)
+                            }
                         }
                         throw e
                     } catch (e: Throwable) {
@@ -1041,29 +1083,18 @@ class SynchronizationViewModel(
                         withContext(NonCancellable) {
                             releaseSlot(slot)
                         }
-                        continue
-                    }
-
-                    dispatchMutex.withLock {
-                        claimedGenerationById[req.id] = snapshot.generation
-                    }
-                    if (!claimed) {
-                        withContext(NonCancellable) {
-                            releaseSlot(slot)
+                        launch {
+                            delay(250)
+                            wakeups.trySend(Unit)
                         }
                         continue
                     }
 
-                    logger.d("localBroadcastNostrEventRequest: $localRequest")
-                    launch(Dispatchers.IO) {
-                        try {
-                            executeBroadcastPublish(localRequest)
-                        } finally {
-                            withContext(NonCancellable) {
-                                releaseSlot(slot)
-                                wakeups.trySend(Unit)
-                            }
-                        }
+                    if (claimOutcome == null) {
+                        throw CancellationException("Broadcast pump cancelled during claim handoff")
+                    }
+                    if (!claimOutcome) {
+                        continue
                     }
                 }
             }
@@ -1140,6 +1171,22 @@ class SynchronizationViewModel(
                     "failed"
                 )
             } else {
+                // Worker was cancelled (e.g. identity switch) before publish finished; restore
+                // `'processing'` -> `'pending'` so the replacement pump picks it up instead of
+                // leaving it stranded until process restart.
+                withContext(NonCancellable) {
+                    runCatching {
+                        nostrRepository.broadcastProcessed(
+                            localBroadcastNostrEventRequest.broadcastNostrEventRequest,
+                            BroadcastStatus.PENDING,
+                        )
+                    }.onFailure { restoreError ->
+                        logger.e(
+                            "Failed to restore cancelled broadcast request ${localBroadcastNostrEventRequest.broadcastNostrEventRequest.id} to pending",
+                            restoreError,
+                        )
+                    }
+                }
                 throw e
             }
         } catch (e: Throwable) {
