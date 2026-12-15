@@ -236,6 +236,44 @@ class AppRelaySecurityJvmTest {
     }
 
     @Test
+    fun `resolveDefaultDmRelays always includes ephemeral unless strictly loopback-only`() {
+        assertEquals(
+            listOf("wss://ephemeral.mantra.press/"),
+            Relays.resolveDefaultDmRelays(emptyList()).map { it.url },
+        )
+
+        val publicOverride = Relays.parseDmRelayOverrides("wss://relay.twentyone.ist", allowLoopbackCleartext = false)
+        assertEquals(
+            listOf("wss://relay.twentyone.ist/", "wss://ephemeral.mantra.press/"),
+            Relays.resolveDefaultDmRelays(publicOverride).map { it.url },
+        )
+
+        val alreadyIncluded = Relays.parseDmRelayOverrides(
+            "wss://ephemeral.mantra.press, wss://relay.twentyone.ist",
+            allowLoopbackCleartext = false,
+        )
+        assertEquals(
+            listOf("wss://ephemeral.mantra.press/", "wss://relay.twentyone.ist/"),
+            Relays.resolveDefaultDmRelays(alreadyIncluded).map { it.url },
+        )
+
+        val mixedPublicAndLoopback = Relays.parseDmRelayOverrides(
+            "wss://relay.twentyone.ist, ws://127.0.0.1:7777",
+            allowLoopbackCleartext = true,
+        )
+        assertEquals(
+            listOf("wss://relay.twentyone.ist/", "ws://127.0.0.1:7777/", "wss://ephemeral.mantra.press/"),
+            Relays.resolveDefaultDmRelays(mixedPublicAndLoopback).map { it.url },
+        )
+
+        val loopbackOnly = Relays.parseDmRelayOverrides("ws://127.0.0.1:7777", allowLoopbackCleartext = true)
+        assertEquals(
+            listOf("ws://127.0.0.1:7777/"),
+            Relays.resolveDefaultDmRelays(loopbackOnly).map { it.url },
+        )
+    }
+
+    @Test
     fun `M9 - NostrSocketClientImpl does not rewrite http to ws and rejects cleartext ws connections`() = runTest {
         RelayUrlSecurity.allowLoopbackCleartextOverride = false
 
