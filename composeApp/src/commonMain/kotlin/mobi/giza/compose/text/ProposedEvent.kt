@@ -7,6 +7,7 @@ import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import mobi.giza.compose.nostr.confederation.ConfederationCharterEvent
 import mobi.giza.compose.nostr.confederation.ConfederationKinds
 import mobi.giza.compose.nostr.confederation.ConfederationStatements
+import mobi.giza.compose.bunker.BunkerSanitizer
 import mobi.giza.compose.managers.SharedKeyDerivation
 import mobi.giza.compose.managers.WalletRefusal
 import mobi.giza.compose.nostr.RetiredKinds
@@ -34,6 +35,50 @@ object ProposedEvent {
      * together, so neither repeats the other.
      */
     data class Summary(val label: String, val detail: String)
+
+    /**
+     * Full sanitized inspection payload of an [Event] so approvers can verify
+     * complete content, kind, timestamp, and every tag before signing (even for
+     * up to 64 KiB external NIP-46 payloads).
+     */
+    data class Inspection(
+        val kind: Int,
+        val createdAt: Long,
+        val sanitizedContent: String,
+        val sanitizedTags: List<List<String>>,
+    )
+
+    fun inspect(event: Event): Inspection = Inspection(
+        kind = event.kind,
+        createdAt = event.createdAt,
+        sanitizedContent = BunkerSanitizer.clean(event.content),
+        sanitizedTags = event.tags.map { row -> row.map(BunkerSanitizer::clean) },
+    )
+
+    /**
+     * Whether [summarize] omits tags or truncates/summarizes fields of [event] so the
+     * approval screen should show full sanitized inspection details upfront.
+     */
+    fun hasHiddenDetails(event: Event): Boolean {
+        val cleanedContent = BunkerSanitizer.clean(event.content)
+        return when (event.kind) {
+            GroupKeyStateEvent.KIND,
+            SubgroupBirthCertificateEvent.KIND,
+            GovernanceStatementEvent.KIND,
+            InboxAnnouncement.KEY_KIND,
+            InboxAnnouncement.RELAYS_KIND,
+            InboxSeal.KIND,
+            in ConfederationKinds.ALL,
+            ConfederationKinds.VOUCHER -> false
+
+            TextNoteEvent.KIND ->
+                event.tags.isNotEmpty() ||
+                    cleanedContent.length > 240 ||
+                    event.content.any { it == '\n' || it == '\r' }
+
+            else -> true
+        }
+    }
 
     /**
      * [nameOf] names a member by public key, for the one summary that is about a
@@ -138,15 +183,15 @@ object ProposedEvent {
                 event.id, event.pubKey, event.createdAt, event.tags, event.content, event.sig
             ).contactMetaData()?.let { metadata ->
                 listOfNotNull(
-                    metadata.anyName()?.takeIf { it.isNotBlank() },
-                    metadata.about?.takeIf { it.isNotBlank() }
+                    safeExternal(metadata.anyName(), 96),
+                    safeExternal(metadata.about, 240),
                 ).joinToString(" · ").ifEmpty { "An empty profile" }
             } ?: "Unreadable profile"
         )
 
         // A post in the group's name. The words are what is being decided, so
         // they are the detail rather than a count of them.
-        TextNoteEvent.KIND -> Summary(label = "Post", detail = event.content)
+        TextNoteEvent.KIND -> Summary(label = "Post", detail = safeExternal(event.content, 240).orEmpty())
 
         // The confederation's (docs/confederation.md): what the group would be joining,
         // with whom and on what terms, rather than a number. Giza says these to the other
@@ -186,6 +231,107 @@ object ProposedEvent {
         // as a number. docs/giza-wallet-removal.md.
         in RetiredKinds.WALLET, in RetiredKinds.GROUP_LIGHTNING -> WALLET
 
-        else -> Summary(label = "Event of kind ${event.kind}", detail = event.content)
+        // External org-signing workflows (reactions, favorite relays, NIP-34 Git,
+        // NIP-98 HTTP auth, Blossom, Zapstore/NIP-82, NIP-58 badges).
+        // Client-supplied fields are sanitized against control characters and Unicode
+        // bidi overrides (Regent `sanitize.rs` pattern) before reaching admin prompts.
+        // Note: kind 10002 (NIP-65) and kind 30023 are intentionally left as generic
+        // "Event of kind N" to honor upstream ProposedEventTest invariants.
+        7 -> Summary(
+            label = "Reaction",
+            detail = listOfNotNull(
+                safeExternal(event.content, 16) ?: "+",
+                safeExternal(tagValue(event.tags, "a")?.substringAfterLast(':'), 96),
+            ).joinToString(" · "),
+        )
+        10012 -> Summary(
+            label = "Favorite relays",
+            detail = event.tags
+                .filter { it.size >= 2 && it[0] == "relay" }
+                .mapNotNull { safeExternal(it[1].removePrefix("wss://").trimEnd('/'), 96) }
+                .take(8)
+                .joinToString(", ")
+                .ifEmpty { "No relays" },
+        )
+        30617 -> Summary(
+            label = "Git repository announcement (NIP-34)",
+            detail = listOfNotNull(
+                safeExternal(tagValue(event.tags, "name") ?: tagValue(event.tags, "d"), 96),
+                safeExternal(tagValue(event.tags, "description"), 160),
+            ).joinToString(" · ").ifEmpty { safeExternal(event.content, 160).orEmpty() },
+        )
+        30618 -> Summary(
+            label = "Git repository state (NIP-34)",
+            detail = safeExternal(tagValue(event.tags, "d") ?: event.content, 160).orEmpty(),
+        )
+        1617, 1618, 1619 -> Summary(
+            label = when (event.kind) {
+                1617 -> "Git patch (NIP-34)"
+                1618 -> "Git pull request (NIP-34)"
+                else -> "Git pull request update (NIP-34)"
+            },
+            detail = safeExternal(
+                tagValue(event.tags, "subject") ?: event.content.lineSequence().firstOrNull(),
+                160,
+            ).orEmpty(),
+        )
+        1621 -> Summary(
+            label = "Git issue (NIP-34)",
+            detail = safeExternal(
+                tagValue(event.tags, "subject") ?: event.content.lineSequence().firstOrNull(),
+                160,
+            ).orEmpty(),
+        )
+        in 1630..1633 -> Summary(
+            label = "Git status (NIP-34)",
+            detail = safeExternal(event.content.lineSequence().firstOrNull(), 160).orEmpty(),
+        )
+        27235 -> Summary(
+            label = "HTTP authorization (NIP-98)",
+            detail = listOfNotNull(
+                safeExternal(tagValue(event.tags, "method"), 16),
+                safeExternal(tagValue(event.tags, "u"), 160),
+            ).joinToString(" ").ifEmpty { safeExternal(event.content, 160).orEmpty() },
+        )
+        24242 -> Summary(
+            label = "Blossom media authorization",
+            detail = listOfNotNull(
+                safeExternal(tagValue(event.tags, "t"), 32),
+                safeExternal(event.content, 160),
+            ).joinToString(" · "),
+        )
+        32267, 30063, 30509 -> Summary(
+            label = when (event.kind) {
+                32267 -> "App metadata (Zapstore)"
+                30063 -> "App release (Zapstore)"
+                else -> "Signing certificate link (NIP-82)"
+            },
+            detail = listOfNotNull(
+                safeExternal(tagValue(event.tags, "name") ?: tagValue(event.tags, "d"), 96),
+                safeExternal(tagValue(event.tags, "version"), 48),
+            ).joinToString(" · ").ifEmpty { safeExternal(event.content, 160).orEmpty() },
+        )
+        30009, 8, 30008 -> Summary(
+            label = when (event.kind) {
+                30009 -> "Badge definition (NIP-58)"
+                8 -> "Badge award (NIP-58)"
+                else -> "Profile badges (NIP-58)"
+            },
+            detail = safeExternal(
+                tagValue(event.tags, "name") ?: tagValue(event.tags, "d") ?: event.content,
+                160,
+            ).orEmpty(),
+        )
+
+        else -> Summary(
+            label = "Event of kind ${event.kind}",
+            detail = safeExternal(event.content, 240).orEmpty(),
+        )
     }
+
+    private fun safeExternal(value: String?, maxChars: Int): String? =
+        BunkerSanitizer.cleanOpt(value, maxChars)
+
+    private fun tagValue(tags: Array<Array<String>>, name: String): String? =
+        tags.firstOrNull { it.size >= 2 && it[0] == name }?.get(1)?.takeIf { it.isNotBlank() }
 }

@@ -61,13 +61,16 @@ object GovernanceFollowThrough {
     suspend fun pass(database: GizaDatabase, keyPair: KeyPair, hostKeySeed: ByteArray? = keyPair.privKey) = mutex.withLock {
         // Retry any signed governance proposal whose initial publish failed after FROST completion.
         GovernanceManager.retryPendingSigned(database)
-        // Crash recovery: if a governance commit confirmed but the deferred 30324 signature was
-        // interrupted before queueing, broadcast it now in the post-commit epoch.
+        // Crash recovery: if a governance commit confirmed (or was terminally rejected) but the
+        // deferred 30324 signature was interrupted before queueing, broadcast it now.
         database.governanceProposalDao().getAll().filter { proposal ->
             proposal.stage == GovernanceProposalStage.APPLIED ||
                 proposal.stage == GovernanceProposalStage.DONE ||
                 (proposal.stage == GovernanceProposalStage.PUBLISHED &&
-                    (database.marmotEngine.groupFor(proposal.routingId)?.epoch ?: 0) > proposal.epoch)
+                    ((database.marmotEngine.groupFor(proposal.routingId)?.epoch ?: 0) > proposal.epoch ||
+                        database.marmotCommitResultDao().getMarmotCommitRequestById(proposal.commitEventId)?.let { row ->
+                            row.rejectedObligationBytes != null || row.deletedAt != null
+                        } == true))
         }.forEach { proposal ->
             runCatching {
                 FrostSigningManager.broadcastCompletedSignatureIfMissing(database, proposal.frostSigningSessionId)
