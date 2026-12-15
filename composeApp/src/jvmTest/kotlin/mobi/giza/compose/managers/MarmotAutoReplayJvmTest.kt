@@ -1,0 +1,584 @@
+package mobi.giza.compose.managers
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.room3.Room
+import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
+import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
+import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
+import com.vitorpamplona.mls.messages.CommitResult
+import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import com.vitorpamplona.quartz.nip17Dm.messages.ChatMessageEvent
+import com.vitorpamplona.quartz.nip57Zaps.PrivateZapEvent
+import com.vitorpamplona.quartz.nip57Zaps.ZapRequestEvent
+import com.vitorpamplona.quartz.utils.TimeUtils
+import fr.acinq.bitcoin.PrivateKey
+import fr.acinq.phoenix.utils.preferences.InternalPrefs
+import fr.acinq.phoenix.utils.preferences.UserPrefs
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import mobi.giza.compose.database.GizaDatabase
+import mobi.giza.compose.database.builder.getRoomDatabase
+import mobi.giza.compose.database.model.BroadcastStatus
+import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.MarmotKeyPackage
+import mobi.giza.compose.database.model.NostrEvent
+import mobi.giza.compose.database.repository.DatabaseChatRepository
+import mobi.giza.compose.database.repository.DatabaseMarmotRepository
+import mobi.giza.compose.database.repository.DatabaseNostrRepository
+import mobi.giza.compose.identity.Identity
+import mobi.giza.compose.identity.remote.RemoteSignerConfig
+import mobi.giza.compose.identity.toWalletId
+import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.nostr.MarmotDirectMessage
+import mobi.giza.compose.nostr.MarmotProfile
+import mobi.giza.compose.nostr.frost.AddedMember
+import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import mobi.giza.compose.nostr.frost.GovernanceCarrierEvent
+import mobi.giza.compose.nostr.frost.GovernanceChange
+import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
+import okio.Path.Companion.toPath
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+
+/**
+ * Verifies automatic replay of out-of-order Marmot events when an epoch advances,
+ * including clearing stale undecryptable placeholders for silent protocol payloads.
+ */
+class MarmotAutoReplayJvmTest {
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
+
+    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val scope = CoroutineScope(Dispatchers.Default)
+    private val marmotRepository = DatabaseMarmotRepository(db, scope)
+    private val chatRepository = DatabaseChatRepository(db, scope)
+    private val nostrRepository = DatabaseNostrRepository(db, scope)
+
+    private val user = KeyPair()
+    private val userHex = user.pubKey.toHexKey()
+    private val publicUser = KeyPair(pubKey = user.pubKey)
+    private val hostSeed = ByteArray(32) { 9 }
+    private val dana = MarmotStandIn()
+    private val roomKey = KeyPair()
+    private val roomId = roomKey.pubKey.toHexKey()
+
+    @AfterTest
+    fun closeDb() = db.close()
+
+    private class RecordingRemoteSigner(
+        private val delegate: NostrSignerInternal,
+    ) : NostrSigner(delegate.pubKey) {
+        var forbidCalls = true
+        var decryptions = 0
+
+        override fun isWriteable(): Boolean = true
+        override suspend fun <T : Event> sign(createdAt: Long, kind: Int, tags: Array<Array<String>>, content: String): T =
+            delegate.sign(createdAt, kind, tags, content)
+        override suspend fun nip04Encrypt(plaintext: String, toPublicKey: HexKey): String = delegate.nip04Encrypt(plaintext, toPublicKey)
+        override suspend fun nip04Decrypt(ciphertext: String, fromPublicKey: HexKey): String = delegate.nip04Decrypt(ciphertext, fromPublicKey)
+        override suspend fun nip44Encrypt(plaintext: String, toPublicKey: HexKey): String = delegate.nip44Encrypt(plaintext, toPublicKey)
+        override suspend fun nip44Decrypt(ciphertext: String, fromPublicKey: HexKey): String {
+            check(!forbidCalls) { "NIP-46 decrypt ran inside transactional indexing" }
+            decryptions++
+            return delegate.nip44Decrypt(ciphertext, fromPublicKey)
+        }
+        override suspend fun decryptZapEvent(event: ZapRequestEvent): PrivateZapEvent = delegate.decryptZapEvent(event)
+        override suspend fun deriveKey(nonce: HexKey): HexKey = delegate.deriveKey(nonce)
+        override suspend fun signPsbt(psbtHex: String): String = delegate.signPsbt(psbtHex)
+        override fun hasForegroundSupport(): Boolean = true
+    }
+
+    private fun asNostrEvent(event: Event) = NostrEvent(
+        id = event.id,
+        pubKey = event.pubKey,
+        kind = event.kind,
+        tags = event.tags,
+        content = event.content,
+        sig = event.sig,
+        createdAt = Instant.fromEpochSeconds(event.createdAt),
+    )
+
+    private suspend fun setupRoom(governed: Boolean): String {
+        MarmotStandIn.seedProfile(db, userHex, "us")
+        MarmotStandIn.seedProfile(db, dana.hex, "Dana")
+        val targetRoomId = if (governed) roomId else ""
+        val routingId = if (governed) {
+            val keyed = MarmotRoomIdentity.describe(SharedKeyDerivation.describe("Admins."), roomId)
+            dana.createGroup("governed", GovernanceMarker.describe(keyed, minimumAdmins = 1))
+        } else {
+            dana.createGroup("ungoverned")
+        }
+        val appRoomId = if (governed) roomId else routingId
+        dana.inviteApp(db, marmotRepository, user, routingId, roomId = appRoomId)
+        assertEquals(governed, GovernanceGate.isGoverned(db.marmotEngine.groupFor(routingId)!!))
+        return if (targetRoomId.isNotEmpty()) appRoomId else routingId
+    }
+
+    private suspend fun commitAddPeer(routingId: String): Pair<CommitResult, com.vitorpamplona.mls.group.MlsGroupState> {
+        val peerKeyPackage = CurrentProfileGroupFactory.createKeyPackage(NostrSignerInternal(KeyPair())).keyPackage
+        val staged = dana.manager.stageAddMember(routingId, peerKeyPackage.toTlsBytes())
+        return staged.result to staged.pendingState
+    }
+
+    private suspend fun commitPromotion(routingId: String): Pair<CommitResult, com.vitorpamplona.mls.group.MlsGroupState> {
+        val staged = dana.manager.stageAppDataUpdate(
+            routingId,
+            AdminPolicyV1.COMPONENT_ID,
+            AdminPolicyV1.ofHex(listOf(dana.hex, userHex)).encode(),
+        )
+        return staged.result to staged.pendingState
+    }
+
+    private fun statement(
+        commit: GroupEvent,
+        change: GovernanceChange,
+        epoch: Long,
+        createdAt: Long = 1_700_000_000,
+    ): Event = NostrSignerSync(roomKey).signNormal<Event>(
+        createdAt = createdAt,
+        kind = GovernanceStatementEvent.KIND,
+        tags = GovernanceStatementEvent.assembleTags(roomId, epoch, change, proposer = dana.hex),
+        content = commit.toJson(),
+    )
+
+    private suspend fun wrapCarrier(routingId: String, statement: Event, createdAt: Long): GroupEvent {
+        val payload = MarmotAppEvent.build(
+            pubKey = dana.hex,
+            kind = GovernanceCarrierEvent.KIND,
+            content = statement.toJson(),
+            createdAt = createdAt,
+            tags = GovernanceCarrierEvent.assembleTags(roomId),
+        ).encodeToPayload()
+        return dana.outbound.buildGroupEventFromBytes(routingId, payload).signedEvent
+    }
+
+    private suspend fun buildChatGroupEvent(routingId: String, text: String, createdAt: Long): GroupEvent {
+        val payload = MarmotAppEvent.build(
+            pubKey = dana.hex,
+            kind = 9,
+            content = text,
+            createdAt = createdAt,
+            tags = emptyArray(),
+        ).encodeToPayload()
+        return dana.outbound.buildGroupEventFromBytes(routingId, payload).signedEvent
+    }
+
+    private suspend fun buildFrostSignatureGroupEvent(routingId: String, createdAt: Long): GroupEvent {
+        val payload = MarmotAppEvent.build(
+            pubKey = dana.hex,
+            kind = FrostSigningEvents.SIGNATURE,
+            content = "00".repeat(64),
+            createdAt = createdAt,
+            tags = arrayOf(arrayOf("session", "a".repeat(64)), arrayOf("e", "b".repeat(64))),
+        ).encodeToPayload()
+        return dana.outbound.buildGroupEventFromBytes(routingId, payload).signedEvent
+    }
+
+    private suspend fun transcript(chatRoomId: String) =
+        db.chatMessageDao().getChatMessagesByChatRoomId(chatRoomId).map { it.chatMessage }
+
+    @Test
+    fun `out-of-order epoch N+1 chat message auto-recovers when ungoverned commit arrives`() = runBlocking {
+        val routingId = setupRoom(governed = false)
+        val initialEpoch = db.marmotEngine.groupFor(routingId)!!.epoch
+
+        val (commitResult, pendingState) = commitAddPeer(routingId)
+        val commitEvent = dana.outbound.buildCommitEvent(
+            routingId,
+            commitResult.framedCommitBytes,
+            commitResult.preCommitExporterSecret,
+        ).signedEvent
+        dana.manager.installState(routingId, pendingState)
+
+        // Epoch N+1 message arrives BEFORE the N -> N+1 commit.
+        val lateMsg = buildChatGroupEvent(routingId, "arrived before commit", createdAt = 1_700_000_010)
+        MarmotStandIn.storeInApp(db, user, lateMsg)
+        assertEquals(initialEpoch, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(1, transcript(routingId).count { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+
+        // Now the commit arrives; auto-replay must decrypt lateMsg without manual reindex.
+        MarmotStandIn.storeInApp(db, user, commitEvent)
+
+        assertEquals(initialEpoch + 1, db.marmotEngine.groupFor(routingId)!!.epoch)
+        val lines = transcript(routingId)
+        assertTrue(lines.none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+        assertTrue(lines.any { it.messageType == ChatMessage.TYPE_MESSAGE && it.content == "arrived before commit" })
+    }
+
+    @Test
+    fun `out-of-order silent FROST protocol message placeholder is cleared on governed commit arrival`() = runBlocking {
+        val routingId = dana.createGroup(
+            "governed",
+            GovernanceMarker.describe(
+                MarmotRoomIdentity.describe(SharedKeyDerivation.describe("Admins."), roomId),
+                minimumAdmins = 1,
+            ),
+        )
+        MarmotStandIn.seedProfile(db, userHex, "us")
+        MarmotStandIn.seedProfile(db, dana.hex, "Dana")
+        dana.inviteApp(db, marmotRepository, user, routingId, roomId = roomId)
+
+        val epoch = db.marmotEngine.groupFor(routingId)!!.epoch
+        val (commitResult, pendingState) = commitPromotion(routingId)
+        val commitEvent = dana.outbound.buildCommitEvent(
+            routingId,
+            commitResult.framedCommitBytes,
+            commitResult.preCommitExporterSecret,
+        ).signedEvent
+        val carrierEvent = wrapCarrier(
+            routingId,
+            statement(commitEvent, GovernanceChange(admins = setOf(dana.hex, userHex)), epoch),
+            createdAt = 1_700_000_001,
+        )
+        dana.manager.installState(routingId, pendingState)
+
+        // Epoch N+1 silent FROST signature arrives before the governed carrier.
+        val frostSig = buildFrostSignatureGroupEvent(routingId, createdAt = 1_700_000_002)
+        MarmotStandIn.storeInApp(db, user, frostSig)
+        assertEquals(1, transcript(roomId).count { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+
+        // Governed carrier arrives -> applies commit AND replays frostSig AND clears placeholder.
+        MarmotStandIn.storeInApp(db, user, carrierEvent)
+
+        assertEquals(epoch + 1, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertTrue(transcript(roomId).none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+        assertNotNull(db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(FrostSigningEvents.SIGNATURE)).singleOrNull())
+
+        val report = db.nostrDao().reindexMarmotGroupEvents(roomId, user)
+        assertEquals(0, report.failed)
+    }
+
+    @Test
+    fun `multi-hop out-of-order governed chain recovers across epochs automatically`() = runBlocking {
+        val routingId = dana.createGroup(
+            "governed",
+            GovernanceMarker.describe(
+                MarmotRoomIdentity.describe(SharedKeyDerivation.describe("Admins."), roomId),
+                minimumAdmins = 1,
+            ),
+        )
+        MarmotStandIn.seedProfile(db, userHex, "us")
+        MarmotStandIn.seedProfile(db, dana.hex, "Dana")
+        dana.inviteApp(db, marmotRepository, user, routingId, roomId = roomId)
+        val epochN = db.marmotEngine.groupFor(routingId)!!.epoch
+
+        // Build N -> N+1 governed carrier (admin promotion).
+        val (commit1Result, state1) = commitPromotion(routingId)
+        val commit1 = dana.outbound.buildCommitEvent(
+            routingId,
+            commit1Result.framedCommitBytes,
+            commit1Result.preCommitExporterSecret,
+        ).signedEvent
+        val carrier1 = wrapCarrier(
+            routingId,
+            statement(commit1, GovernanceChange(admins = setOf(dana.hex, userHex)), epochN, createdAt = 1_700_000_001),
+            createdAt = 1_700_000_002,
+        )
+        dana.manager.installState(routingId, state1)
+
+        // Build (N+1) -> (N+2) governed carrier (member addition) + Epoch N+2 chat & FROST signature.
+        val addedPeer = KeyPair()
+        val addedPeerHex = addedPeer.pubKey.toHexKey()
+        val addedPeerPkg = CurrentProfileGroupFactory.createKeyPackage(NostrSignerInternal(addedPeer)).keyPackage
+        val staged2 = dana.manager.stageAddMember(routingId, addedPeerPkg.toTlsBytes())
+        val commit2 = dana.outbound.buildCommitEvent(
+            routingId,
+            staged2.result.framedCommitBytes,
+            staged2.result.preCommitExporterSecret,
+        ).signedEvent
+        val carrier2 = wrapCarrier(
+            routingId,
+            statement(
+                commit2,
+                GovernanceChange(adds = setOf(AddedMember(addedPeerHex, addedPeerPkg.reference().toHex()))),
+                epochN + 1,
+                createdAt = 1_700_000_003,
+            ),
+            createdAt = 1_700_000_004,
+        )
+        dana.manager.installState(routingId, staged2.pendingState)
+
+        val msgEpoch2 = buildChatGroupEvent(routingId, "multi-hop chat", createdAt = 1_700_000_005)
+        val frostEpoch2 = buildFrostSignatureGroupEvent(routingId, createdAt = 1_700_000_006)
+
+        // Deliver Epoch N+2 messages and (N+1)->(N+2) carrier BEFORE N->(N+1) carrier.
+        MarmotStandIn.storeInApp(db, user, msgEpoch2)
+        MarmotStandIn.storeInApp(db, user, frostEpoch2)
+        MarmotStandIn.storeInApp(db, user, carrier2)
+        assertEquals(epochN, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(3, transcript(roomId).count { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+
+        // Deliver N->(N+1) carrier: must cascade to Epoch N+2 and recover all 3 out-of-order events.
+        MarmotStandIn.storeInApp(db, user, carrier1)
+
+        assertEquals(epochN + 2, db.marmotEngine.groupFor(routingId)!!.epoch)
+        val lines = transcript(roomId)
+        assertTrue(lines.none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+        assertTrue(lines.any { it.messageType == ChatMessage.TYPE_MESSAGE && it.content == "multi-hop chat" })
+        assertEquals(
+            1,
+            db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(FrostSigningEvents.SIGNATURE)).size,
+        )
+    }
+
+    @Test
+    fun `confirming own outbound commit auto-replays peer epoch N+1 message that arrived first`() = runBlocking {
+        val routingId = setupRoom(governed = false)
+        // Promote app user to admin so it may author an Add commit.
+        val (promoteResult, promoteState) = commitPromotion(routingId)
+        dana.manager.installState(routingId, promoteState)
+        MarmotStandIn.storeInApp(
+            db,
+            user,
+            dana.outbound.buildCommitEvent(routingId, promoteResult.framedCommitBytes, promoteResult.preCommitExporterSecret).signedEvent,
+        )
+        val baseEpoch = db.marmotEngine.groupFor(routingId)!!.epoch
+
+        val peer = KeyPair()
+        val peerHex = peer.pubKey.toHexKey()
+        MarmotStandIn.seedProfile(db, peerHex, "Peer")
+        val peerPkg = CurrentProfileGroupFactory.createKeyPackage(NostrSignerInternal(peer)).keyPackage
+        val room = db.chatRoomDao().findChatRoomById(routingId)!!
+        chatRepository.inviteMember(
+            room,
+            peerHex,
+            MarmotKeyPackage(
+                id = peerHex,
+                publicKey = peerHex,
+                tlsEncodedMarmotKeyPackage = peerPkg.toTlsBytes(),
+                profile = MarmotProfile.CURRENT.wireName,
+            ),
+        )
+        val ourCommitNostr = db.nostrEventDao().getMLSGroupEvents(since = Instant.fromEpochSeconds(0), limit = 20)
+            .filter { it.kind == GroupEvent.KIND }
+            .last { db.marmotCommitResultDao().getMarmotCommitRequestById(it.id) != null }
+        val ourCommit = ourCommitNostr.toGroupEvent(userHex)!!
+
+        // Relay echo gave Dana our commit while our own relay OK hasn't confirmed locally yet.
+        dana.inbound.processGroupEvent(ourCommit)
+        val lateMsg = buildChatGroupEvent(routingId, "peer sent before our OK", createdAt = 1_700_000_020)
+        nostrRepository.saveNostrEvent(asNostrEvent(lateMsg), "wss://relay.example", listOf("wss://relay.example"), 0, user)
+        assertEquals(baseEpoch, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(1, transcript(routingId).count { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+
+        // Now relay OK arrives for our staged commit -> must install AND auto-replay lateMsg.
+        val req = db.broadcastNostrEventRequestDao().getFirstBroadcastNostrEventRequestByNostrEventId(ourCommitNostr.id)!!
+        nostrRepository.broadcastProcessed(req, BroadcastStatus.PUBLISHED)
+
+        assertEquals(baseEpoch + 1, db.marmotEngine.groupFor(routingId)!!.epoch)
+        val lines = transcript(routingId)
+        assertTrue(lines.none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+        assertTrue(lines.any { it.messageType == ChatMessage.TYPE_MESSAGE && it.content == "peer sent before our OK" })
+    }
+
+    @Test
+    fun `remote signer auto-replays out-of-order direct message without NIP-46 calls inside transaction`() = runBlocking {
+        val routingId = setupRoom(governed = false)
+        val signer = RecordingRemoteSigner(NostrSignerInternal(user))
+        val id = PrivateKey(user.privKey!!).publicKey().xOnly().toWalletId()
+        val identity = Identity.remoteSigner(
+            id = id,
+            config = RemoteSignerConfig(
+                userPublicKey = userHex,
+                remoteSignerPublicKey = userHex,
+                relays = listOf("wss://relay.example"),
+                clientPrivateKey = PrivateKey(user.privKey!!),
+                hostKeySeed = hostSeed,
+            ),
+            signer = signer,
+            userPrefs = UserPrefs(PreferenceDataStoreFactory.createWithPath {
+                temporaryFolder.newFolder().resolve("user.preferences_pb").path.toPath()
+            }),
+            internalPrefs = InternalPrefs(PreferenceDataStoreFactory.createWithPath {
+                temporaryFolder.newFolder().resolve("internal.preferences_pb").path.toPath()
+            }),
+        )
+        val remoteRepo = DatabaseNostrRepository(db, scope, MutableStateFlow(identity))
+
+        val (commitResult, pendingState) = commitAddPeer(routingId)
+        val commitEvent = dana.outbound.buildCommitEvent(
+            routingId,
+            commitResult.framedCommitBytes,
+            commitResult.preCommitExporterSecret,
+        ).signedEvent
+        dana.manager.installState(routingId, pendingState)
+
+        val now = TimeUtils.now()
+        val wrap = MarmotDirectMessage.wrap(
+            signer = dana.signer,
+            recipientPublicKey = userHex,
+            kind = ChatMessageEvent.KIND,
+            createdAt = now,
+            tags = emptyArray(),
+            content = "secret from N+1",
+        )
+        val directMsg = dana.outbound.buildAppEvent(
+            routingId,
+            MarmotDirectMessage.envelope(dana.hex, userHex, wrap, now),
+        ).signedEvent
+
+        // Deliver directMsg before commit while NIP-46 calls are forbidden inside transaction.
+        signer.forbidCalls = true
+        remoteRepo.saveNostrEvent(asNostrEvent(directMsg), "wss://relay.example", listOf("wss://relay.example"), 0, publicUser)
+        assertEquals(0, signer.decryptions)
+        assertEquals(1, transcript(routingId).count { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+
+        // Deliver the commit directly at DAO level with forbidCalls = true:
+        // auto-replay opens MLS outer layer inside tx with 0 NIP-46 calls and defers the inner wrap.
+        val storeOutcome = db.nostrDao().storeNostrEventWithOutcome(
+            nostrEvent = asNostrEvent(commitEvent),
+            relayURL = "wss://relay.example",
+            synchronizationRelayURLs = listOf("wss://relay.example"),
+            level = 0,
+            activeKeyPair = publicUser,
+            preOpened = null,
+            hostKeySeed = hostSeed,
+            signer = signer,
+        )
+        assertEquals(0, signer.decryptions)
+        assertEquals(1, storeOutcome.recoveredDirectMessages.size)
+
+        // Complete outside transaction and mutex once NIP-46 calls are permitted.
+        signer.forbidCalls = false
+        remoteRepo.completeDirectMessageIfRemote(storeOutcome.recoveredDirectMessages.single(), publicUser, signer)
+
+        val lines = transcript(routingId)
+        assertTrue(lines.none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+        assertTrue(lines.any { it.messageType == ChatMessage.TYPE_DIRECT_MESSAGE && it.content == "secret from N+1" })
+        assertEquals(2, signer.decryptions)
+    }
+
+    @Test
+    fun `pre-join events and permanently undecryptable noise stay bounded`() = runBlocking {
+        val bob = MarmotStandIn()
+        val alice = MarmotStandIn()
+        MarmotStandIn.seedProfile(db, userHex, "us")
+        MarmotStandIn.seedProfile(db, alice.hex, "Alice")
+        val routingId = alice.createGroup("guarded")
+        val bobPkg = bob.makeBundle().keyPackage.toTlsBytes()
+        alice.commitLocally(routingId) { alice.manager.addMember(routingId, bobPkg) }
+        alice.inviteApp(db, marmotRepository, user, routingId)
+        val joinedAt = db.chatRoomDao().findChatRoomById(routingId)!!.chatRoom.joinedGroupAt!!
+
+        // Pre-join placeholder manually present before joinedAt must stay untouched.
+        val preJoinId = "1".repeat(64)
+        db.nostrEventDao().upsert(
+            NostrEvent(
+                id = preJoinId,
+                pubKey = alice.hex,
+                kind = GroupEvent.KIND,
+                tags = arrayOf(arrayOf("h", routingId)),
+                content = "bad",
+                sig = "0".repeat(128),
+                createdAt = Instant.fromEpochSeconds(joinedAt.epochSeconds - 60),
+            )
+        )
+        db.marmotGroupEventDao().upsert(
+            mobi.giza.compose.database.model.MarmotGroupEvent(
+                id = preJoinId,
+                userPublicKey = userHex,
+                publicKey = alice.hex,
+                chatRoomId = routingId,
+                signature = "0".repeat(128),
+                encryptedContent = "bad",
+                createdAt = Instant.fromEpochSeconds(joinedAt.epochSeconds - 60),
+                expiresAt = null,
+            )
+        )
+        db.chatMessageDao().upsert(
+            ChatMessage(
+                content = "Undecryptable Message",
+                messageType = ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+                chatRoomId = routingId,
+                senderPublicKey = alice.hex,
+                isUserMessage = false,
+                giftWrapPayloadId = null,
+                marmotGroupEventId = preJoinId,
+                marmotInnerEventId = null,
+                createdAt = Instant.fromEpochSeconds(joinedAt.epochSeconds - 60),
+            )
+        )
+
+        // Permanently unreadable event from after join stays undecryptable cleanly without looping.
+        val garbageId = "2".repeat(64)
+        MarmotStandIn.storeInApp(
+            db,
+            user,
+            GroupEvent(garbageId, alice.hex, joinedAt.epochSeconds + 10, arrayOf(arrayOf("h", routingId)), "not-valid-ciphertext", "0".repeat(128)),
+        )
+
+        // Trigger an ordinary epoch advance from Alice and confirm pre-join + garbage stay bounded.
+        val aliceAdded = alice.commitLocally(routingId) {
+            alice.manager.addMember(
+                routingId,
+                CurrentProfileGroupFactory.createKeyPackage(NostrSignerInternal(KeyPair())).keyPackage.toTlsBytes(),
+            )
+        }
+        val alicesCommit = alice.outbound.buildCommitEvent(
+            routingId,
+            aliceAdded.framedCommitBytes,
+            aliceAdded.preCommitExporterSecret,
+        ).signedEvent
+        MarmotStandIn.storeInApp(db, user, alicesCommit)
+
+        assertEquals(ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER, db.chatMessageDao().getChatMessagesByMarmotGroupEventId(preJoinId)!!.messageType)
+        assertEquals(ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER, db.chatMessageDao().getChatMessagesByMarmotGroupEventId(garbageId)!!.messageType)
+    }
+
+    @Test
+    fun `auto-replay does not run or close an open convergence pass`() = runBlocking {
+        val alice = MarmotStandIn()
+        val bob = MarmotStandIn()
+        MarmotStandIn.seedProfile(db, userHex, "us")
+        val routingId = alice.createGroup("forked")
+        val bobPkg = bob.makeBundle()
+        val addBob = alice.commitLocally(routingId) { alice.manager.addMember(routingId, bobPkg.keyPackage.toTlsBytes()) }
+        bob.manager.processWelcome(assertNotNull(addBob.welcomeBytes), bobPkg).also { (_, id) -> bob.inbound.trackGroup(id) }
+        alice.commitLocally(routingId) {
+            val staged = alice.manager.stageAppDataUpdate(
+                routingId,
+                AdminPolicyV1.COMPONENT_ID,
+                AdminPolicyV1.of(listOf(alice.keyPair.pubKey, bob.keyPair.pubKey)).encode(),
+            )
+            alice.manager.installState(routingId, staged.pendingState)
+            staged.result
+        }
+        bob.inbound.processGroupEvent(alice.lastCommitEvent(routingId))
+        alice.inviteApp(db, marmotRepository, user, routingId)
+        bob.inbound.processGroupEvent(alice.lastCommitEvent(routingId))
+
+        // Fork at the shared epoch: Alice and Bob each add a peer.
+        val peerX = CurrentProfileGroupFactory.createKeyPackage(NostrSignerInternal(KeyPair())).keyPackage
+        val peerY = CurrentProfileGroupFactory.createKeyPackage(NostrSignerInternal(KeyPair())).keyPackage
+        alice.commitLocally(routingId) { alice.manager.addMember(routingId, peerX.toTlsBytes()) }
+        bob.commitLocally(routingId) { bob.manager.addMember(routingId, peerY.toTlsBytes()) }
+
+        // Deliver Alice's commit, Bob's conflicting commit (opens convergence pass), and a message on Alice's fork.
+        MarmotStandIn.storeInApp(db, user, alice.lastCommitEvent(routingId))
+        MarmotStandIn.storeInApp(db, user, bob.lastCommitEvent(routingId))
+        assertTrue(db.marmotEngine.inbound.openConvergencePasses().containsKey(routingId))
+        assertFalse(db.marmotEngine.inbound.convergenceStatus(routingId).allowsOutboundWork)
+
+        // Calling autoReplayUnresolvedMarmotGroupEvents directly while forked must leave pass open.
+        val deferred = db.nostrDao().autoReplayUnresolvedMarmotGroupEvents(routingId, user)
+        assertTrue(deferred.isEmpty())
+        assertTrue(db.marmotEngine.inbound.openConvergencePasses().containsKey(routingId))
+        assertFalse(db.marmotEngine.inbound.convergenceStatus(routingId).allowsOutboundWork)
+    }
+}

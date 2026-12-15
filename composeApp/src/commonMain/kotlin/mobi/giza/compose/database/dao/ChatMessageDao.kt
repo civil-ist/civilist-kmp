@@ -79,6 +79,38 @@ interface ChatMessageDao {
         unresolvedTypes: Collection<String>
     ): List<HexKey>
 
+    @Query(
+        "SELECT DISTINCT marmotGroupEventId FROM ChatMessage " +
+            "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
+            "AND messageType IN (:unresolvedTypes)"
+    )
+    suspend fun getUnresolvedMarmotGroupEventIds(
+        chatRoomId: String,
+        unresolvedTypes: Collection<String>,
+    ): List<HexKey>
+
+    @Query(
+        "SELECT DISTINCT marmotGroupEventId FROM ChatMessage " +
+            "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
+            "AND messageType IN (:unresolvedTypes) " +
+            "AND NOT (marmotInnerEventId IS NOT NULL AND directMessageRecipientPublicKey IS NOT NULL) " +
+            "ORDER BY createdAt DESC, id DESC LIMIT :limit"
+    )
+    suspend fun getUnresolvedOuterMarmotGroupEventIds(
+        chatRoomId: String,
+        unresolvedTypes: Collection<String>,
+        limit: Int,
+    ): List<HexKey>
+
+    @Query(
+        "DELETE FROM ChatMessage WHERE marmotGroupEventId = :marmotGroupEventId " +
+            "AND messageType IN (:unresolvedTypes)"
+    )
+    suspend fun deleteUnresolvedByMarmotGroupEventId(
+        marmotGroupEventId: HexKey,
+        unresolvedTypes: Collection<String>,
+    ): Int
+
     @Upsert
     suspend fun upsert(chatMessage: mobi.giza.compose.database.model.ChatMessage): Long
 }

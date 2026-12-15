@@ -3,6 +3,7 @@ package mobi.giza.compose.managers
 import co.touchlab.kermit.Logger
 import kotlinx.coroutines.CancellationException
 import mobi.giza.compose.database.model.types.MarmotReindexReport
+import mobi.giza.compose.security.DatabaseStateRollbackException
 
 /**
  * Reads a backlog of group events again, repeatedly, until repeating stops helping.
@@ -71,6 +72,8 @@ object MarmotReindexSweep {
                 try {
                     replay(candidate)
                 } catch (e: CancellationException) {
+                    throw e
+                } catch (e: DatabaseStateRollbackException) {
                     throw e
                 } catch (e: Throwable) {
                     logger.w("Replay of $candidate failed", e)
