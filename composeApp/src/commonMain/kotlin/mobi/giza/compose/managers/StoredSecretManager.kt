@@ -441,8 +441,35 @@ object StoredSecretManager {
         }
     }
 
-    /** A retirement the room's key signed. Phase 11. */
-    private suspend fun onRetired(database: GizaDatabase, event: Event, session: mobi.giza.compose.database.model.FrostSigningSession) = Unit
+    /**
+     * Asks the group to stop holding [secretId]: a retirement the room's key signs, after which
+     * every holder wipes its share (docs/group-stored-secrets.md, Phase 11).
+     */
+    suspend fun proposeRetire(database: GizaDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey, secretId: HexKey): String {
+        val secret = database.storedSecretDao().getById(secretId) ?: throw IllegalStateException("This device holds no such secret")
+        check(secret.state == StoredSecretState.HELD) { "The group doesn't hold this secret" }
+        return FrostSigningManager.proposeSigning(
+            database = database,
+            localChatRoom = localChatRoom,
+            userPublicKey = userPublicKey,
+            kind = StoredSecretEvents.RETIRE,
+            tags = arrayOf(arrayOf(StoredSecretEvents.SECRET_TAG, secretId)),
+            content = StoredSecretStatement(secret = secretId).encode(),
+        ).id
+    }
+
+    /** The group no longer holds it: this device's share goes, and the row stays to say so. */
+    private suspend fun onRetired(database: GizaDatabase, event: Event, session: mobi.giza.compose.database.model.FrostSigningSession) {
+        val statement = StoredSecretStatement.decode(event.content) ?: return
+        val secret = database.storedSecretDao().getById(statement.secret) ?: return
+        if (secret.state != StoredSecretState.HELD) return
+        update(database, secret) { it.copy(state = StoredSecretState.RETIRED) }
+        wipeShare(database, secret.id)
+        announceOnce(
+            database, secret.chatRoomId, ChatMessage.TYPE_STORED_SECRET_RETIRED,
+            "The group no longer holds \u201c${secret.label}\u201d. Every admin's share of it is deleted.", session.coordinatorPublicKey, secret.userPublicKey,
+        )
+    }
 
     private suspend fun recordDecline(database: GizaDatabase, event: Event) {
         val secretId = StoredSecretEvents.parseSecretId(event.tags) ?: return

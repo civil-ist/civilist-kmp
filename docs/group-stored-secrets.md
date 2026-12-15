@@ -759,9 +759,14 @@ extended with the new row.
 | *The screens*: the detail page has two panes from `Breakpoint.Expanded` up | one column under `readableContent()`, as `GroupSharesScreen` is |
 | D11: screenshots blocked on Android and the content hidden in the iOS app switcher | not built: the app has no secure-window hook anywhere yet, the nsec screen included. The plaintext is masked until asked for, held only in the view model, dropped on *Hide* and forgotten (partials deleted, log scrubbed) when the screen goes; the clipboard is cleared after a minute if it still holds it |
 | Phase 9: `ProposalListViewModel` takes a scope, the room or a key | the same view model with an optional `keyId` filter, and `ProposalListRoute.keyId`; every row signed by a stored key carries "Signs as …" in the room's list |
+| D13: a promotion enrolls the new admin into every stored key, and a removal rotates every stored key | **not built.** `ShareRefreshManager` and the repair beside it are bound to the room's own key throughout: `isKeysRoom`, the rotation holds, and the generation's key state (30326) the room signs before old shares are wiped. A stored key has none of those, and generalising them is a plan of its own. What is built: the secret's page compares its holders with the room key's live holders and says who is no longer an admin but still holds a share, and who is an admin without one, with the advice to retire it and store it again. Until rotation is built, **a removed admin keeps a share of every secret stored before the removal**, which with `t − 1` others still signs or opens it |
+| Phase 11: retiring | as planned: any holder proposes `RETIRE`, the room's key signs it, signers decline one for a secret they do not hold as held, and on the signature every holder wipes its share (`wipeShare`, then `scrubFreedPages`) and keeps the row as `RETIRED` |
 | Phase 3: `ProtocolRetention` keeps a deal's payloads | it reads NIP-17 payloads only, and a deal travels as Marmot inner events, which it never sweeps. Nothing to add |
 
 ## Risks
+
+- **Admin changes do not carry stored secrets yet** (D13, as built). A removed admin keeps their
+  share of every stored secret until it is retired; the secret's page says so.
 
 - **The dealer keeps a copy.** This is inherent, and named in the UI (*The headline*).
 - **D1's guard misses a lookup,** and a stored key is used as the room's key. Phase 3's test

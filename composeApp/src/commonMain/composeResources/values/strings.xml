@@ -1203,4 +1203,12 @@
     <string name="stored_secret_signs_as">Signs as %1$s</string>
     <string name="stored_secret_holds_size">%1$d bytes</string>
     <string name="posting_as_stored_key">Posting as %1$s</string>
+    <string name="stored_secret_retire">Stop holding this</string>
+    <string name="stored_secret_retire_question">Stop holding “%1$s”?</string>
+    <string name="stored_secret_retire_body">If the group agrees, every admin's share is deleted, and nobody can sign with it or open it again.</string>
+    <string name="stored_secret_retire_asked">Asked the group to stop holding it</string>
+    <string name="stored_secret_holders_changed">The group's admins have changed since this was stored.</string>
+    <string name="stored_secret_former_admins">No longer admins, and still holding a share: %1$s.</string>
+    <string name="stored_secret_new_admins">Admins without a share of it: %1$s.</string>
+    <string name="stored_secret_holders_changed_advice">Moving a stored secret's shares to new admins isn't built yet. To move it, stop holding it and store it again.</string>
 </resources>

@@ -19,6 +19,17 @@ import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material3.Button
+import mobi.giza.compose.resources.stored_secret_holders_changed_advice
+import mobi.giza.compose.resources.stored_secret_new_admins
+import mobi.giza.compose.resources.stored_secret_former_admins
+import mobi.giza.compose.resources.stored_secret_holders_changed
+import mobi.giza.compose.resources.stored_secret_retire_asked
+import mobi.giza.compose.resources.stored_secret_retire_body
+import mobi.giza.compose.resources.stored_secret_retire_question
+import mobi.giza.compose.resources.stored_secret_retire
+import mobi.giza.compose.resources.not_now
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -235,6 +246,10 @@ fun GroupSecretScreen(
                         item(key = "recover") { RecoverSection(state, viewModel) }
                     }
 
+                    if (state.secret.state == StoredSecretState.HELD && (state.formerAdmins.isNotEmpty() || state.adminsWithoutShare.isNotEmpty())) {
+                        item(key = "holders-changed") { HoldersChanged(state) }
+                    }
+
                     item(key = "holders-title") { SectionTitle(stringResource(Res.string.stored_secret_holders)) }
                     items(state.holders, key = { "holder-${it.row.participantId}" }) { holder ->
                         ListItem(
@@ -250,8 +265,67 @@ fun GroupSecretScreen(
                             },
                         )
                     }
+
+                    if (state.secret.state == StoredSecretState.HELD) {
+                        item(key = "retire") {
+                            var asking by remember { mutableStateOf(false) }
+                            val notify = rememberNotifier(rememberCoroutineScope())
+                            val asked = stringResource(Res.string.stored_secret_retire_asked)
+                            val failed = stringResource(Res.string.something_went_wrong)
+                            if (asking) {
+                                AlertDialog(
+                                    onDismissRequest = { asking = false },
+                                    title = { Text(stringResource(Res.string.stored_secret_retire_question, state.secret.label)) },
+                                    text = { Text(stringResource(Res.string.stored_secret_retire_body)) },
+                                    confirmButton = {
+                                        TextButton(
+                                            onClick = {
+                                                asking = false
+                                                viewModel.retire { session ->
+                                                    notify(if (session != null) asked else failed)
+                                                    session?.let { onNavigateToRoute(FrostSigningRoute(activeUserPublicKey, chatRoomId, it)) }
+                                                }
+                                            },
+                                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                        ) { Text(stringResource(Res.string.stored_secret_retire)) }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { asking = false }) { Text(stringResource(Res.string.not_now)) }
+                                    },
+                                )
+                            }
+                            OutlinedButton(
+                                enabled = !viewModel.isActionPending.value,
+                                onClick = { asking = true },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            ) { Text(stringResource(Res.string.stored_secret_retire)) }
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HoldersChanged(state: GroupSecretUIState.Loaded) {
+    Card {
+        Column(
+            modifier = Modifier.padding(MaterialTheme.spacing.containerPadding),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap),
+        ) {
+            Text(stringResource(Res.string.stored_secret_holders_changed), style = MaterialTheme.typography.titleSmall)
+            if (state.formerAdmins.isNotEmpty()) {
+                Text(stringResource(Res.string.stored_secret_former_admins, state.formerAdmins.joinToString(", ")))
+            }
+            if (state.adminsWithoutShare.isNotEmpty()) {
+                Text(stringResource(Res.string.stored_secret_new_admins, state.adminsWithoutShare.joinToString(", ")))
+            }
+            Text(
+                stringResource(Res.string.stored_secret_holders_changed_advice),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

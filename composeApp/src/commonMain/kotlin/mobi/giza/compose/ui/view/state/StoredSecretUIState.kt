@@ -52,6 +52,10 @@ sealed interface GroupSecretUIState {
         val canPropose: Boolean = false,
         val isDealer: Boolean = false,
         val me: HexKey? = null,
+        /** Holders of it who no longer hold the group's key, by name (Phase 11). */
+        val formerAdmins: List<String> = emptyList(),
+        /** Holders of the group's key who hold no share of it, by name (Phase 11). */
+        val adminsWithoutShare: List<String> = emptyList(),
     ) : GroupSecretUIState
 
     data class Holder(val row: StoredSecretHolder, val name: String)

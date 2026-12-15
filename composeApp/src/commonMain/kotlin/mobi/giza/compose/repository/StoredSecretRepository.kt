@@ -35,6 +35,9 @@ interface StoredSecretRepository {
     suspend fun declineRecovery(localChatRoom: LocalChatRoom, requestId: String): Result<Unit>
     suspend fun isAwaitingAnswer(recovery: StoredSecretRecovery): Boolean
 
+    /** Asks the group to stop holding [secretId]. Success is the signing session's id. */
+    suspend fun retire(localChatRoom: LocalChatRoom, secretId: String): Result<String>
+
     /** The plaintext, recomputed; never stored. Null until `t` holders have answered. */
     suspend fun open(requestId: String): String?
 
@@ -60,6 +63,8 @@ interface StoredSecretRepository {
             override suspend fun approveRecovery(localChatRoom: LocalChatRoom, requestId: String): Result<Unit> = Result.success(Unit)
             override suspend fun declineRecovery(localChatRoom: LocalChatRoom, requestId: String): Result<Unit> = Result.success(Unit)
             override suspend fun isAwaitingAnswer(recovery: StoredSecretRecovery): Boolean = false
+            override suspend fun retire(localChatRoom: LocalChatRoom, secretId: String): Result<String> =
+                Result.failure(IllegalStateException("Nothing can be retired here"))
             override suspend fun open(requestId: String): String? = null
             override suspend fun forget(requestId: String) = Unit
             override val activeUserPublicKey: HexKey? = null

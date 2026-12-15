@@ -73,6 +73,11 @@ class DatabaseStoredSecretRepository(
         StoredSecretRecoveryManager.decline(database, localChatRoom, me, requestId)
     }
 
+    override suspend fun retire(localChatRoom: LocalChatRoom, secretId: String): Result<String> = runCatching {
+        val (me, _) = signer()
+        StoredSecretManager.proposeRetire(database, localChatRoom, me, secretId)
+    }
+
     override suspend fun isAwaitingAnswer(recovery: StoredSecretRecovery): Boolean {
         val me = activeUserPublicKey ?: return false
         return StoredSecretRecoveryManager.isAwaitingAnswer(database, recovery, me)

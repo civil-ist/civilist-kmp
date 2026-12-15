@@ -79,6 +79,10 @@ class GroupSecretViewModel(
                 frostSigningRepository.observeSessionsForChatRoom(chatRoomId),
             ) { (secret, holders), (recoveries, answers), signed, sessions ->
                 if (secret == null) return@combine GroupSecretUIState.Error("This device holds no such secret")
+                // Who holds it against who holds the group's key now: an admin change does not
+                // carry a stored secret with it yet, so the page says when they differ.
+                val roomHolders = storedSecretRepository.holdersNow(chatRoomId)?.first?.map { it.member }?.toSet()
+                val secretHolders = holders.map { it.memberPublicKey }.toSet()
                 GroupSecretUIState.Loaded(
                     localChatRoom = localChatRoom,
                     secret = secret,
@@ -112,6 +116,8 @@ class GroupSecretViewModel(
                     canPropose = frostSigningRepository.canSignAs(chatRoomId, secretId),
                     isDealer = secret.dealerPublicKey == me,
                     me = me,
+                    formerAdmins = roomHolders?.let { (secretHolders - it).map { key -> nameOf(key) } }.orEmpty(),
+                    adminsWithoutShare = roomHolders?.let { (it - secretHolders).map { key -> nameOf(key) } }.orEmpty(),
                 )
             }.collect { uiState = it }
         }
@@ -136,6 +142,18 @@ class GroupSecretViewModel(
 
     fun decline(requestId: String, onDone: (Boolean) -> Unit) =
         act({ storedSecretRepository.declineRecovery(it.localChatRoom, requestId) }, onDone)
+
+    /** Asks the group to stop holding it; [onDone] gets the signing session, or null. */
+    fun retire(onDone: (String?) -> Unit) {
+        val loaded = uiState as? GroupSecretUIState.Loaded ?: return
+        if (isActionPending.value) return
+        isActionPending.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val session = storedSecretRepository.retire(loaded.localChatRoom, secretId).getOrNull()
+            viewModelScope.launch(Dispatchers.Main) { onDone(session) }
+            isActionPending.value = false
+        }
+    }
 
     fun reveal(requestId: String) {
         viewModelScope.launch(Dispatchers.IO) {
