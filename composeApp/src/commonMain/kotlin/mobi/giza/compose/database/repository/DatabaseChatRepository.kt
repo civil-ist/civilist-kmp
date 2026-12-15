@@ -475,14 +475,29 @@ class DatabaseChatRepository(
 
     override suspend fun findDirectMessageRoom(userPublicKey: HexKey, peerPublicKey: HexKey): LocalChatRoom? {
         val theTwoOfUs = setOf(userPublicKey, peerPublicKey)
+        var fallbackNip17Room: LocalChatRoom? = null
 
         for (participant in database.participantDao().findParticipantByPublicKey(peerPublicKey)) {
             val localChatRoom = database.chatRoomDao().findChatRoomById(participant.chatRoomId) ?: continue
             val members = localChatRoom.localParticipants.map { it.participant.participantPublicKey }.toSet()
-            if (members == theTwoOfUs) return localChatRoom
+            if (members != theTwoOfUs) continue
+
+            // Ignore named group/ceremony rooms, NIP-17 rooms hosting a DKG ceremony,
+            // and keyed/governed groups so a 2-person group is never mistaken for a DM.
+            if (!localChatRoom.chatRoom.subject.isNullOrBlank()) continue
+            if (database.dkgSessionDao().getOwnSessionsForChatRoom(localChatRoom.chatRoom.id).isNotEmpty()) continue
+
+            if (localChatRoom.chatRoom.mlsGroupState != null) {
+                val mlsGroup = runCatching { localChatRoom.chatRoom.toMlsGroup() }.getOrNull() ?: continue
+                if (AdminGovernance.isKeyedRoom(mlsGroup)) continue
+                return localChatRoom
+            }
+            if (fallbackNip17Room == null) {
+                fallbackNip17Room = localChatRoom
+            }
         }
 
-        return null
+        return fallbackNip17Room
     }
     override suspend fun getChatMessageListByChatRoomId(chatRoomId: String): List<LocalChatMessage> {
         return database.chatMessageDao().getChatMessagesByChatRoomId(chatRoomId)

@@ -3,6 +3,7 @@ package mobi.giza.compose.database.dao
 import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.Query
+import androidx.room3.Transaction
 import androidx.room3.Upsert
 import mobi.giza.compose.database.model.BroadcastNostrEventRequest
 import mobi.giza.compose.database.model.intermdiate.LocalBroadcastNostrEventRequest
@@ -42,19 +43,57 @@ interface BroadcastNostrEventRequestDao {
     @Query("SELECT * FROM BroadcastNostrEventRequest WHERE status = :status ORDER BY createdAt ASC, id ASC LIMIT 1")
     fun observeBroadcastNostrEventRequestsByStatus(status: String): Flow<LocalBroadcastNostrEventRequest?>
 
+    /**
+     * Oldest `pending` request per `relayURL` so broadcasts to one stalled/dead relay never
+     * head-of-line block sends queued for live relays while preserving per-relay FIFO order.
+     */
+    @Transaction
+    @Query(
+        "SELECT id, nostrEventId, unsignedNostrEventId, status, relayURL, createdAt, updatedAt " +
+            "FROM (" +
+            "  SELECT id, nostrEventId, unsignedNostrEventId, status, relayURL, createdAt, updatedAt, " +
+            "    ROW_NUMBER() OVER (PARTITION BY relayURL ORDER BY createdAt ASC, id ASC) AS rn " +
+            "  FROM BroadcastNostrEventRequest " +
+            "  WHERE status = 'pending'" +
+            ") " +
+            "WHERE rn = 1 " +
+            "ORDER BY createdAt ASC, id ASC"
+    )
+    fun observePendingBroadcastHeadPerRelay(): Flow<List<LocalBroadcastNostrEventRequest>>
+
+    /**
+     * Atomically claims a single `pending` broadcast row for in-flight execution. Returns `1` if
+     * transitioned from `pending` -> `processing`, or `0` if already claimed/terminal.
+     */
+    @Query(
+        "UPDATE BroadcastNostrEventRequest " +
+            "SET status = 'processing', updatedAt = :updatedAt " +
+            "WHERE id = :id AND status = 'pending'"
+    )
+    suspend fun claimPendingBroadcastRequest(
+        id: Long,
+        updatedAt: Instant,
+    ): Int
+
     @Query("SELECT * FROM BroadcastNostrEventRequest WHERE nostrEventId = :nostrEventId")
     fun observeBroadcastNostrEventRequestByNostrEventId(nostrEventId: String): Flow<BroadcastNostrEventRequest?>
 
     /**
-     * A request is flipped to "processing" before the publish is attempted, and the publish can
-     * end in a timeout or a socket error that leaves it there. Nothing observes "processing" or
-     * "failed", so those rows are dead weight. Requeue everything a previous process left behind
-     * when we start up, so an interrupted publish is retried instead of lost. Not "rejected":
-     * that is a relay's answer to these exact bytes, and it does not change on a retry -- see
-     * [mobi.giza.compose.database.model.BroadcastStatus].
+     * A request is flipped to "processing" before the publish is attempted, and an abrupt exit
+     * leaves it there; those interrupted "processing" rows are always recovered on startup.
+     * In-session retries handle "failed" rows whenever their relay connects, so startup only
+     * resurrects recent "failed" rows (`createdAt >= :failedSince`) instead of re-flooding ancient
+     * dead-relay failures across the queue on every launch. Never touches "rejected".
      */
-    @Query("UPDATE BroadcastNostrEventRequest SET status = 'pending' WHERE status IN ('processing', 'failed') AND createdAt <= :staleBefore")
-    suspend fun requeueStaleBroadcastNostrEventRequests(staleBefore: Instant): Int
+    @Query(
+        "UPDATE BroadcastNostrEventRequest SET status = 'pending' " +
+            "WHERE (status = 'processing' AND createdAt <= :staleBefore) " +
+            "OR (status = 'failed' AND createdAt <= :staleBefore AND createdAt >= :failedSince)"
+    )
+    suspend fun requeueStaleBroadcastNostrEventRequests(
+        staleBefore: Instant,
+        failedSince: Instant = Instant.fromEpochSeconds(0),
+    ): Int
 
     /**
      * Requeue specific in-session retry candidates that are still in `failed`.

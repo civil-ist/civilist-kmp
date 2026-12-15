@@ -52,6 +52,7 @@ import mobi.giza.compose.nostr.Relays
 import com.vitorpamplona.quartz.nip51Lists.relayLists.tags.RelayTag
 import com.vitorpamplona.quartz.nip57Zaps.ZapReceiptEvent
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -100,6 +101,13 @@ class DatabaseNostrRepository(
 
         /** Falls back to the same window the per-shape queries this replaced hard-coded. */
         private const val DEFAULT_NEGENTROPY_LIMIT = 50
+
+        /**
+         * Bound on how old a previously `failed` broadcast request may be and still get
+         * resurrected automatically on process startup. Older failures stay `failed` unless the
+         * in-session retry sweeper sees their target relay connect (or negentropy reconciles).
+         */
+        internal val STARTUP_FAILED_REQUEUE_WINDOW = 24.hours
 
         private val storeNostrEventMutex = Mutex()
 
@@ -151,6 +159,21 @@ class DatabaseNostrRepository(
 
     override suspend fun observePendingBroadcastNostrEventRequests(): Flow<LocalBroadcastNostrEventRequest?> {
         return database.broadcastNostrEventRequestDao().observeBroadcastNostrEventRequestsByStatus("pending")
+    }
+
+    override suspend fun observePendingBroadcastHeadPerRelay(): Flow<List<LocalBroadcastNostrEventRequest>> =
+        database.broadcastNostrEventRequestDao().observePendingBroadcastHeadPerRelay()
+
+    override suspend fun claimPendingBroadcastRequest(
+        broadcastNostrEventRequest: BroadcastNostrEventRequest,
+    ): Boolean = broadcastStatusMutex.withLock {
+        if (broadcastNostrEventRequest.id == 0L) {
+            return@withLock false
+        }
+        database.broadcastNostrEventRequestDao().claimPendingBroadcastRequest(
+            id = broadcastNostrEventRequest.id,
+            updatedAt = Clock.System.now(),
+        ) > 0
     }
 
     override suspend fun observePendingSynchronizeNostrEventRequests(ownerPublicKey: HexKey): Flow<mobi.giza.compose.database.model.SynchronizeNostrEventRequest?> {
@@ -642,8 +665,10 @@ class DatabaseNostrRepository(
     }
 
     override suspend fun requeueStaleBroadcastNostrEventRequests(): Int {
+        val now = Clock.System.now()
         val requeued = database.broadcastNostrEventRequestDao().requeueStaleBroadcastNostrEventRequests(
-            staleBefore = Clock.System.now()
+            staleBefore = now,
+            failedSince = now - STARTUP_FAILED_REQUEUE_WINDOW,
         )
         if (requeued > 0) {
             logger.i("Requeued $requeued stale broadcast request(s) left over from a previous run")
@@ -1117,6 +1142,21 @@ class DatabaseNostrRepository(
         }
         if (!database.marmotEngine.discardRejected(obligationId, commitEventId = marmotCommitResult.id)) return
         logger.w("Commit $nostrEventId rejected by every relay in scope; its obligation is discarded (retained for exact-echo recovery): $reason")
+
+        database.governanceProposalDao()
+            .getForRoom(marmotCommitResult.chatRoomId)
+            .filter { it.commitEventId == marmotCommitResult.id }
+            .forEach { proposal ->
+                runCatching {
+                    FrostSigningManager.broadcastCompletedSignatureIfMissing(
+                        database = database,
+                        sessionId = proposal.frostSigningSessionId,
+                    )
+                }.onFailure {
+                    if (it is CancellationException) throw it
+                    logger.w("Couldn't backfill signature after rejected governance commit ${marmotCommitResult.id.take(8)}…: ${it.message}")
+                }
+            }
 
         if (marmotCommitResult.peerKeyPackageEventId != MarmotCommitResult.NO_INVITEE) {
             database.marmotOutboundDao().announceInviteFailed(

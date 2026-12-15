@@ -14,11 +14,11 @@ object Quorum {
     /**
      * Fewest people a group can be made with, its creator included.
      *
-     * Below three a quorum is not a check. Two means every change needs both of
-     * them, so either can freeze the group by going quiet; one means the creator
-     * is deciding alone. Two people who want to talk have a direct message.
+     * Two means 2-of-2 unanimity (both admins must agree, so either can freeze
+     * the group by going quiet, which [SelectQuorumViewModel.quorumExplanation]
+     * surfaces); one means the creator is deciding alone.
      */
-    const val MINIMUM_GROUP_SIZE = 3
+    const val MINIMUM_GROUP_SIZE = 2
 
     /**
      * Fewest approvals a change can be made on. One approval is not a quorum -- it

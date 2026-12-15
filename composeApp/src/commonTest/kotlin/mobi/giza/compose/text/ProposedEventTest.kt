@@ -11,6 +11,8 @@ import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import com.vitorpamplona.quartz.nip65RelayList.AdvertisedRelayListEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * How the events a group signs are said to the member signing them.
@@ -133,6 +135,41 @@ class ProposedEventTest {
         // group writing by threshold ECDH instead (docs/group-threshold-ecdh.md, D12).
         assertEquals("A private reply from the group's inbox", ProposedEvent.summarize(event(13, tags = arrayOf(arrayOf("n", "c".repeat(64))))).label)
         assertEquals("A private message from the group", ProposedEvent.summarize(event(13)).label)
+    }
+
+    @Test
+    fun `inspect exposes full sanitized 64 KiB content and all tags without truncation`() {
+        val largeContent = "a".repeat(65_536) + "\u0007\u202E"
+        val hiddenTagEvent = event(
+            kind = 30617,
+            tags = arrayOf(
+                arrayOf("d", "civilist-desktop"),
+                arrayOf("name", "Civilist"),
+                arrayOf("clone", "https://example.com/\u202Eevil.git"),
+            ),
+            content = largeContent,
+        )
+
+        val inspection = ProposedEvent.inspect(hiddenTagEvent)
+        assertEquals(30617, inspection.kind)
+        assertEquals(65_536, inspection.sanitizedContent.length)
+        assertFalse(inspection.sanitizedContent.contains('\u0007'))
+        assertFalse(inspection.sanitizedContent.contains('\u202E'))
+        assertEquals(
+            listOf(
+                listOf("d", "civilist-desktop"),
+                listOf("name", "Civilist"),
+                listOf("clone", "https://example.com/evil.git"),
+            ),
+            inspection.sanitizedTags,
+        )
+
+        assertTrue(ProposedEvent.hasHiddenDetails(hiddenTagEvent))
+        assertTrue(ProposedEvent.hasHiddenDetails(event(MetadataEvent.KIND, content = """{"name":"Org","nip05":"x@y"}""")))
+        assertTrue(ProposedEvent.hasHiddenDetails(event(TextNoteEvent.KIND, tags = arrayOf(arrayOf("p", "1".repeat(64))), content = "hi")))
+        assertTrue(ProposedEvent.hasHiddenDetails(event(1617, content = "Subject\n+patch line")))
+        assertFalse(ProposedEvent.hasHiddenDetails(event(TextNoteEvent.KIND, content = "Short clean post")))
+        assertFalse(ProposedEvent.hasHiddenDetails(event(GovernanceStatementEvent.KIND)))
     }
 
     private fun event(

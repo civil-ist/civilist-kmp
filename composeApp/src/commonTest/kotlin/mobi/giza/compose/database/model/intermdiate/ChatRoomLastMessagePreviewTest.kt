@@ -28,11 +28,12 @@ class ChatRoomLastMessagePreviewTest {
     private fun room(
         participants: List<String>,
         lastChatMessage: ChatRoomLastMessage?,
+        subject: String? = null,
     ) = LocalChatRoom(
         chatRoom = ChatRoom(
             id = "11".repeat(32),
             userPublicKey = user,
-            subject = null,
+            subject = subject,
             description = null,
             mlsGroupState = null,
         ),
@@ -82,6 +83,15 @@ class ChatRoomLastMessagePreviewTest {
         assertEquals(
             "hello",
             room(listOf(alice), message(content = "hello")).lastChatMessagePreviewText()
+        )
+    }
+
+    /** A named two-person group shows the group title, not the peer's name, so prefix the speaker. */
+    @Test
+    fun `a named two-person group names who spoke`() {
+        assertEquals(
+            "Alice: hello",
+            room(listOf(alice), message(content = "hello"), subject = "Civilist").lastChatMessagePreviewText()
         )
     }
 

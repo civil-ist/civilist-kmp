@@ -1074,6 +1074,7 @@ fun GizaNavHost(
                     relayHint = route.relayHint,
                     nostrRepository = databaseNostrRepository,
                     chatRepository = databaseChatRepository,
+                    groupBunkerManager = runtime.groupBunkerManager,
                     onNavigateToRoute = { actionRoute ->
                         navController.navigate(
                             route = actionRoute

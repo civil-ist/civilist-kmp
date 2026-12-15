@@ -429,6 +429,7 @@
     <string name="unsupported_event_kind_2">Unsupported event kind: %1$s</string>
     <string name="was_created_but_its_shared_key_ceremony">%1$s was created, but its shared key ceremony couldn't be started. Open the chat and start it from the group's details — until then the group has no key of its own.</string>
     <string name="word_position">#%1$s</string>
+    <string name="you_and_one_other">You and 1 other</string>
     <string name="you_and_others">You and %1$s others</string>
     <string name="not_following_anyone_yet">You aren't following anyone yet.</string>
     <string name="nobody_following_you_yet">Nobody is following you yet.</string>
@@ -451,7 +452,7 @@
     <string name="new_subgroup">New subgroup</string>
     <string name="what_is_the_subgroup_called">What is the subgroup called?</string>
     <string name="who_runs_the_subgroup">Who runs the subgroup?</string>
-    <string name="a_subgroup_needs_at_least_three_admins">A subgroup needs at least three admins, you included, so pick at least two more people.</string>
+    <string name="a_subgroup_needs_at_least_two_admins">A subgroup needs at least two admins, you included, so pick at least one more person.</string>
     <string name="anyone_in_this_group_can_run_a_subgroup">Anyone in this group can run a subgroup, whether or not they administer this one.</string>
     <string name="has_no_key_package_yet">Has no key package yet</string>
     <string name="admin_of_this_group">Admin of this group</string>
@@ -600,10 +601,11 @@
     <string name="the_new_group_and_its_room_are_called_this">The new group and its room are called this.</string>
     <string name="creating_the_group_starts_a_key_ceremony">Nothing is signed for the group without a quorum of you, and the group outlives any one of you. Creating it starts a key ceremony every member takes part in.</string>
     <string name="a_group_needs_at_least_people">A group needs at least %1$s people, you included. Go back and pick more.</string>
+    <string name="pick_at_least_one_person">Pick at least 1 person</string>
     <string name="pick_at_least_more">Pick at least %1$s people</string>
     <string name="pick_more">Pick %1$s more</string>
     <string name="not_enough_people_for_a_group_yet">Not enough people for a group yet.</string>
-    <string name="a_group_needs_at_least_two_other_people">A group needs at least two other people, and everyone in it is added when it's made. To talk with one person, start a chat with them instead.</string>
+    <string name="a_group_needs_at_least_one_other_person">A group needs at least one other person, and everyone in it is added when it's made.</string>
     <string name="run_by_alone">Run by %1$s alone. Changes to this group don't need anyone else's approval.</string>
     <!-- Why a member row's action is not open: docs/member-row-actions.md, D6. -->
     <string name="member_action_no_admins_title">This room has no admins</string>
@@ -1211,4 +1213,12 @@
     <string name="stored_secret_former_admins">No longer admins, and still holding a share: %1$s.</string>
     <string name="stored_secret_new_admins">Admins without a share of it: %1$s.</string>
     <string name="stored_secret_holders_changed_advice">Moving a stored secret's shares to new admins isn't built yet. To move it, stop holding it and store it again.</string>
+    <!-- Group NIP-46 bunker (org remote signer spike) -->
+    <string name="group_bunker_title">Org remote signer (NIP-46 bunker)</string>
+    <string name="group_bunker_description">Let external Nostr apps sign as this group through a quorum approval in Giza. Signing only; encryption is disabled.</string>
+    <string name="group_bunker_start">Start bunker</string>
+    <string name="group_bunker_stop">Stop bunker</string>
+    <string name="group_bunker_copy_uri">Copy bunker URI</string>
+    <string name="group_bunker_uri_copied">Bunker URI copied</string>
+    <string name="group_bunker_connected_apps">Connected apps: %1$d</string>
 </resources>

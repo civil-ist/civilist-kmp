@@ -70,42 +70,47 @@ class SelectChatRoomMembersViewModelJvmTest {
     }
 
     @Test
-    fun `the picker does not continue with fewer than two others`(): Unit = runBlocking {
+    fun `the picker does not continue with zero others`(): Unit = runBlocking {
         val viewModel = viewModel(bob, cleo)
         val routes = mutableListOf<Route>()
 
         viewModel.selectQuorum(routes::add)
-        viewModel.toggleMember(bob)
-        assertFalse(viewModel.canContinue())
-        viewModel.selectQuorum(routes::add)
 
+        assertFalse(viewModel.canContinue())
         assertEquals(emptyList(), routes)
         assertEquals(1, viewModel.stillToPick())
     }
 
     @Test
-    fun `two others is enough`(): Unit = runBlocking {
+    fun `one other is enough`(): Unit = runBlocking {
         val viewModel = viewModel(bob, cleo)
         val routes = mutableListOf<Route>()
 
         viewModel.toggleMember(bob)
-        viewModel.toggleMember(cleo)
         assertTrue(viewModel.canContinue())
         viewModel.selectQuorum(routes::add)
 
         val route = assertIs<SelectQuorumRoute>(routes.single())
-        assertEquals(listOf(bob, cleo), route.memberPublicKeys)
+        assertEquals(listOf(bob), route.memberPublicKeys)
     }
 
     @Test
     fun `the creator is never offered, so never counted`(): Unit = runBlocking {
-        val viewModel = viewModel(ada, bob)
-        viewModel.initiate()
-        viewModel.awaitLoaded()
+        val onlyCreator = viewModel(ada)
+        onlyCreator.initiate()
+        onlyCreator.awaitLoaded()
 
-        val loaded = viewModel.selectChatRoomMembersUIState as SelectChatRoomMembersUIState.Loaded
+        val emptyLoaded = onlyCreator.selectChatRoomMembersUIState as SelectChatRoomMembersUIState.Loaded
+        assertEquals(emptyList(), emptyLoaded.profiles.map { it.publicKey })
+        assertFalse(onlyCreator.canMakeAGroup(), "zero other people is not enough for a group")
+
+        val withPeer = viewModel(ada, bob)
+        withPeer.initiate()
+        withPeer.awaitLoaded()
+
+        val loaded = withPeer.selectChatRoomMembersUIState as SelectChatRoomMembersUIState.Loaded
         assertEquals(listOf(bob), loaded.profiles.map { it.publicKey })
-        assertFalse(viewModel.canMakeAGroup(), "one other person is not enough for a group")
+        assertTrue(withPeer.canMakeAGroup(), "one other person is enough for a 2-of-2 group")
     }
 
     @Test

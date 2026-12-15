@@ -51,8 +51,9 @@ import mobi.giza.compose.resources.next
 import mobi.giza.compose.resources.no_one_to_add_yet
 import mobi.giza.compose.resources.not_enough_people_for_a_group_yet
 import mobi.giza.compose.resources.search_for_people_and_chat_with_them_first
-import mobi.giza.compose.resources.a_group_needs_at_least_two_other_people
+import mobi.giza.compose.resources.a_group_needs_at_least_one_other_person
 import mobi.giza.compose.resources.pick_at_least_more
+import mobi.giza.compose.resources.pick_at_least_one_person
 import mobi.giza.compose.resources.pick_more
 import mobi.giza.compose.resources.add_people_to
 import mobi.giza.compose.resources.next_with
@@ -151,7 +152,11 @@ fun SelectChatRoomMembersScreen(
                                     modifier = Modifier.padding(start = MaterialTheme.spacing.space200),
                                     // What is still missing, until nothing is.
                                     text = when {
-                                        selectedCount == 0 -> stringResource(Res.string.pick_at_least_more, selectChatRoomMembersViewModel.minimumOthers)
+                                        selectedCount == 0 -> if (selectChatRoomMembersViewModel.minimumOthers == 1) {
+                                            stringResource(Res.string.pick_at_least_one_person)
+                                        } else {
+                                            stringResource(Res.string.pick_at_least_more, selectChatRoomMembersViewModel.minimumOthers)
+                                        }
                                         !selectChatRoomMembersViewModel.canContinue() -> stringResource(Res.string.pick_more, selectChatRoomMembersViewModel.stillToPick())
                                         else -> stringResource(Res.string.selected, selectedCount)
                                     },
@@ -221,7 +226,7 @@ fun SelectChatRoomMembersScreen(
                                 // ones it is made with. So say what it takes, rather
                                 // than offer a list that can never get past the button.
                                 Text(
-                                    text = stringResource(Res.string.a_group_needs_at_least_two_other_people),
+                                    text = stringResource(Res.string.a_group_needs_at_least_one_other_person),
                                     style = MaterialTheme.typography.bodySmall,
                                     textAlign = TextAlign.Center
                                 )
