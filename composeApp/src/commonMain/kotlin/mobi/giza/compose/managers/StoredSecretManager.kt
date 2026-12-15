@@ -195,6 +195,8 @@ object StoredSecretManager {
             StoredSecretEvents.DEAL -> acceptDeal(database, localChatRoom, innerEvent, userPublicKey, nostrPrivateKey)
             StoredSecretEvents.ACK -> recordAck(database, localChatRoom, innerEvent, userPublicKey)
             StoredSecretEvents.DECLINE -> recordDecline(database, innerEvent)
+            StoredSecretEvents.RECOVERY_REQUEST, StoredSecretEvents.RECOVERY_PARTIAL, StoredSecretEvents.RECOVERY_DECLINE ->
+                StoredSecretRecoveryManager.process(database, localChatRoom, innerEvent, userPublicKey, nostrPrivateKey)
             else -> Unit
         }
     }
