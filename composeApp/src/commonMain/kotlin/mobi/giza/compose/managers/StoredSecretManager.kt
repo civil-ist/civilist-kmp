@@ -1,0 +1,515 @@
+package mobi.giza.compose.managers
+
+import co.touchlab.kermit.Logger
+import com.vitorpamplona.crypto.random.RandomInstance
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.core.Kind
+import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
+import com.vitorpamplona.quartz.nip44Encryption.Nip44
+import fr.acinq.bitcoin.ByteVector
+import fr.acinq.bitcoin.ByteVector32
+import fr.acinq.bitcoin.ByteVector64
+import fr.acinq.bitcoin.Crypto
+import fr.acinq.bitcoin.PrivateKey
+import fr.acinq.bitcoin.PublicKey
+import kotlin.time.Clock
+import kotlin.time.Instant
+import mobi.giza.compose.ExperimentalFeatures
+import mobi.giza.compose.cryptography.storedsecret.SecretCapsule
+import mobi.giza.compose.cryptography.storedsecret.SecretDealer
+import mobi.giza.compose.database.GizaDatabase
+import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.DkgParticipantMessage
+import mobi.giza.compose.database.model.DkgSession
+import mobi.giza.compose.database.model.MarmotInnerEvent
+import mobi.giza.compose.database.model.StoredSecret
+import mobi.giza.compose.database.model.StoredSecretHolder
+import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
+import mobi.giza.compose.database.model.types.DkgRitualStage
+import mobi.giza.compose.database.model.types.KeyOrigin
+import mobi.giza.compose.database.model.types.ShareStanding
+import mobi.giza.compose.database.model.types.StoredSecretState
+import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.identity.CredentialParser
+import mobi.giza.compose.identity.SignInCredential
+import mobi.giza.compose.nostr.dkg.DkgRitualEvents
+import mobi.giza.compose.nostr.groupdm.AdminSeal
+import mobi.giza.compose.nostr.storedsecret.StoredSecretDeal
+import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
+import mobi.giza.compose.nostr.storedsecret.StoredSecretType
+
+/**
+ * A member storing a secret they hold with the group, by trusted dealer
+ * (docs/group-stored-secrets.md).
+ *
+ * The dealer splits the secret `t`-of-`n` over the room's live key holders, with the room's
+ * threshold ([SecretDealer.deal]), seals the deal to the holders and each share to its holder's
+ * ChillDKG host key, and sends it as one inner event in the room. Each holder checks the table
+ * and its own share, keeps the share on a dealt [DkgSession] -- which no lookup of the room's key
+ * ever returns (D1) -- and acknowledges with a Schnorr signature by the share. Any holder that
+ * finds the deal wrong declines out loud, and the deal fails for everyone.
+ *
+ * Phase 4 ends with every holder having acknowledged. What the group then decides is Phase 5's.
+ */
+object StoredSecretManager {
+    private val logger = Logger.withTag("StoredSecretManager")
+
+    /** The largest label, in characters: it is a name, not a note. */
+    const val MAX_LABEL_LENGTH = 80
+
+    /** A share sealed to a host key: `share:secretId`, so a share cannot be replayed into another deal. */
+    private fun sharePlaintext(share: PrivateKey, secretId: HexKey) = "${share.value.toHex()}:$secretId"
+
+    // ---- dealing --------------------------------------------------------------------------------------------------
+
+    /** Why a secret could not be dealt, in words a person can act on. */
+    class DealRefused(message: String) : IllegalArgumentException(message)
+
+    /**
+     * Splits [secret] over the room's live key holders and sends the deal. The plaintext and the
+     * dealt scalar live only in this call. Returns this device's row, which is [StoredSecretState.DEALING]
+     * until every holder has checked their share.
+     *
+     * @throws DealRefused when the secret cannot be stored as asked: an unreadable nsec, the
+     *   group's own key, one already held, a label or secret out of bounds.
+     */
+    suspend fun deal(
+        database: GizaDatabase,
+        localChatRoom: LocalChatRoom,
+        userPublicKey: HexKey,
+        nostrPrivateKey: ByteArray,
+        type: StoredSecretType,
+        label: String,
+        secret: String,
+    ): StoredSecret {
+        check(ExperimentalFeatures.storedSecrets) { "This build does not store secrets" }
+        val room = localChatRoom.chatRoom
+        check(room.mlsGroupState != null) { "Only a group's own room can hold a secret" }
+        val name = label.trim()
+        if (name.isEmpty()) throw DealRefused("A stored secret needs a label")
+        if (name.length > MAX_LABEL_LENGTH) throw DealRefused("A label is at most $MAX_LABEL_LENGTH characters")
+
+        val roomKey = FrostSigningManager.completedKey(database, room.id)
+            ?: throw IllegalStateException("This group has no key to hold a secret with")
+        val holders = holdersOf(database, roomKey)
+        check(holders.any { it.member == userPublicKey }) { "Only a holder of the group's key can store a secret with it" }
+        val t = roomKey.threshold
+        check(holders.size >= t) { "Only ${holders.size} members hold the group's key; it takes $t" }
+
+        val hostSecret = ChillDkgRitualManager.deriveHostSecretKey(nostrPrivateKey)
+        val hostPublic = hostSecret.publicKey().value.toHex()
+
+        val scalar: PrivateKey
+        var capsule: SecretCapsule.Sealed? = null
+        when (type) {
+            StoredSecretType.NSEC -> {
+                val credential = (CredentialParser.parse(secret) as? CredentialParser.Result.Recognised)?.credential
+                val key = (credential as? SignInCredential.NostrSecret)?.privateKey
+                    ?: throw DealRefused("That isn't a nostr secret key")
+                val npub = key.publicKey().xOnly().value.toHex()
+                if (npub == userPublicKey) throw DealRefused("This is your own key. Storing your own identity is not supported")
+                if (npub == room.id) throw DealRefused("This is the group's own key")
+                if (heldNpubs(database, room.id).contains(npub)) throw DealRefused("The group already holds this key")
+                scalar = key
+            }
+            StoredSecretType.OPAQUE -> {
+                if (secret.isBlank()) throw DealRefused("There is nothing to store")
+                if (secret.encodeToByteArray().size > SecretCapsule.MAX_PLAINTEXT_BYTES) {
+                    throw DealRefused("A stored secret is at most ${SecretCapsule.MAX_PLAINTEXT_BYTES / 1024} KB")
+                }
+                val k = randomScalar()
+                capsule = SecretCapsule.seal(secret, k.publicKey(), randomScalar())
+                // D7: the dealer opens what it sealed before anyone is sent anything.
+                check(SecretCapsule.open(capsule.ciphertext, capsule.capsule * k) == secret) { "The secret did not seal" }
+                scalar = k
+            }
+        }
+
+        val material = SecretDealer.deal(scalar, holders.size, t, randomScalar().value.toByteArray())
+        val thresholdPublicKey = material.thresholdPublicKey.value.toHex()
+        val secretId = StoredSecretEvents.secretId(room.id, thresholdPublicKey, RandomInstance.bytes(32))
+
+        val body = StoredSecretDeal(
+            secret = secretId,
+            type = type.wire,
+            label = name,
+            thresholdPublicKey = thresholdPublicKey,
+            publicShares = material.publicShares.map { it.value.toHex() },
+            threshold = t,
+            holders = holders,
+            dealerHostKey = hostPublic,
+            capsule = capsule?.capsule?.value?.toHex(),
+            ciphertext = capsule?.ciphertext,
+        ).encode()
+
+        val sealed = AdminSeal.seal(body, hostSecret, holders.map { it.host })
+        val shares = holders.mapIndexed { id, holder ->
+            holder.host to Nip44.encrypt(sharePlaintext(material.secretShares[id], secretId), hostSecret.value.toByteArray(), xOnly(holder.host)).encodePayload()
+        }.toMap()
+
+        val tags = arrayOf(
+            arrayOf(StoredSecretEvents.SECRET_TAG, secretId),
+            arrayOf("frost_key", secretId),
+            arrayOf(StoredSecretEvents.HOST_KEY_TAG, hostPublic),
+        ) + AdminSeal.slotTags(sealed.slots) + StoredSecretEvents.shareTags(shares)
+
+        val event = broadcast(database, localChatRoom, userPublicKey, StoredSecretEvents.DEAL, sealed.content, tags)
+        // The dealer is a holder like any other, and takes its share through the same checks.
+        process(database, localChatRoom, event, userPublicKey, nostrPrivateKey)
+        return database.storedSecretDao().getById(secretId)
+            ?: throw IllegalStateException("The deal was sent and this device did not keep its own share")
+    }
+
+    /**
+     * The room key's live holders, in participant order for a dealt key: the bytewise order of
+     * their host keys, as a ceremony orders its participants and as [ShareGenerations] reads them
+     * back.
+     */
+    suspend fun holdersOf(database: GizaDatabase, roomKey: DkgSession): List<StoredSecretDeal.Holder> =
+        ShareGenerations.active(database, roomKey).roster
+            .filter { it.standing == ShareStanding.LIVE }
+            .map { StoredSecretDeal.Holder(it.memberPublicKey, it.hostPublicKey.lowercase()) }
+            .sortedBy { it.host }
+
+    private suspend fun heldNpubs(database: GizaDatabase, chatRoomId: String): Set<HexKey> =
+        database.storedSecretDao().getForChatRoom(chatRoomId)
+            .filter { it.state != StoredSecretState.FAILED && it.state != StoredSecretState.RETIRED }
+            .mapNotNull { it.npub }
+            .toSet()
+
+    // ---- inbound --------------------------------------------------------------------------------------------------
+
+    /** One inbound stored-secret message. Safe to call twice. */
+    suspend fun process(
+        database: GizaDatabase,
+        localChatRoom: LocalChatRoom,
+        innerEvent: Event,
+        userPublicKey: HexKey,
+        nostrPrivateKey: ByteArray,
+    ) {
+        when (innerEvent.kind) {
+            StoredSecretEvents.DEAL -> acceptDeal(database, localChatRoom, innerEvent, userPublicKey, nostrPrivateKey)
+            StoredSecretEvents.ACK -> recordAck(database, localChatRoom, innerEvent, userPublicKey)
+            StoredSecretEvents.DECLINE -> recordDecline(database, innerEvent)
+            else -> Unit
+        }
+    }
+
+    private suspend fun acceptDeal(
+        database: GizaDatabase,
+        localChatRoom: LocalChatRoom,
+        event: Event,
+        userPublicKey: HexKey,
+        nostrPrivateKey: ByteArray,
+    ) {
+        val secretId = StoredSecretEvents.parseSecretId(event.tags) ?: return
+        if (database.storedSecretDao().getById(secretId) != null) return
+        val dealerHost = StoredSecretEvents.value(event.tags, StoredSecretEvents.HOST_KEY_TAG)?.lowercase()?.takeIf { it.length == 66 } ?: return
+
+        val hostSecret = ChillDkgRitualManager.deriveHostSecretKey(nostrPrivateKey)
+        val hostPublic = hostSecret.publicKey().value.toHex()
+        val slots = AdminSeal.parseSlots(event.tags)
+
+        // A member who is not a holder learns that a secret was stored, and nothing about it.
+        if (hostPublic !in slots) {
+            announceOnce(database, localChatRoom.chatRoom.id, ChatMessage.TYPE_STORED_SECRET_DEALT, "stored a secret with the group's admins.", event.pubKey, userPublicKey)
+            return
+        }
+
+        val refuse: suspend (String) -> Unit = { reason -> decline(database, localChatRoom, secretId, userPublicKey, reason) }
+
+        if (!ExperimentalFeatures.storedSecrets) return refuse("This version of Giza can't hold stored secrets")
+
+        val plaintext = AdminSeal.open(AdminSeal.Sealed(event.content, slots), hostSecret, hostPublic, dealerHost)
+            ?: return refuse("The deal doesn't open")
+        val deal = StoredSecretDeal.decode(plaintext) ?: return refuse("The deal can't be read")
+        val type = deal.secretType()!!
+
+        val myId = deal.holders.indexOfFirst { it.host == hostPublic && it.member == userPublicKey }
+        val sealedShare = StoredSecretEvents.parseShares(event.tags)[hostPublic]
+        val share = runCatching {
+            Nip44.decrypt(sealedShare!!, hostSecret.value.toByteArray(), xOnly(dealerHost))
+        }.getOrNull()?.split(":")?.takeIf { it.size == 2 && it[1] == secretId }
+            ?.let { runCatching { PrivateKey(ByteVector32(it[0])) }.getOrNull() }
+
+        val roomKey = FrostSigningManager.completedKey(database, localChatRoom.chatRoom.id)
+        val expected = roomKey?.let { holdersOf(database, it) }
+        val thresholdPublicKey = runCatching { PublicKey(ByteVector(deal.thresholdPublicKey.hexToByteArray())) }.getOrNull()
+        val publicShares = runCatching { deal.publicShares.map { PublicKey(ByteVector(it.hexToByteArray())) } }.getOrNull()
+        val myName = "this device"
+
+        val reason = when {
+            deal.secret != secretId -> "The deal names another secret"
+            deal.dealerHostKey != dealerHost -> "The deal names another dealer"
+            deal.holders.none { it.member == event.pubKey && it.host == dealerHost } -> "Whoever stored it isn't one of its holders"
+            roomKey == null || expected == null -> "This device doesn't hold the group's key"
+            deal.holders != expected -> "The holders aren't the group's key holders"
+            deal.threshold != roomKey.threshold -> "It takes ${deal.threshold} to open, and the group's threshold is ${roomKey.threshold}"
+            myId < 0 -> "This device isn't one of its holders"
+            thresholdPublicKey == null || publicShares == null || publicShares.size != deal.holders.size -> "The deal's key can't be read"
+            share == null -> "The share sent to $myName doesn't open"
+            !SecretDealer.checks(thresholdPublicKey, publicShares, deal.threshold, myId, share) -> "The share sent to $myName didn't match"
+            type == StoredSecretType.NSEC && thresholdPublicKey.xOnly().value.toHex() == localChatRoom.chatRoom.id -> "This is the group's own key"
+            type == StoredSecretType.NSEC && heldNpubs(database, localChatRoom.chatRoom.id).contains(thresholdPublicKey.xOnly().value.toHex()) -> "The group already holds this key"
+            type == StoredSecretType.OPAQUE && (deal.capsule == null || deal.ciphertext == null) -> "The sealed secret is missing"
+            type == StoredSecretType.OPAQUE && runCatching { PublicKey(ByteVector(deal.capsule!!.hexToByteArray())).isValid() }.getOrDefault(false).not() -> "The sealed secret can't be read"
+            type == StoredSecretType.OPAQUE && deal.ciphertext!!.length > MAX_CIPHERTEXT_LENGTH -> "The sealed secret is too large"
+            deal.label.isBlank() || deal.label.length > MAX_LABEL_LENGTH -> "The label is empty or too long"
+            else -> null
+        }
+        if (reason != null) {
+            logger.w("Declining stored secret ${secretId.take(8)}: $reason")
+            // A holder that read the deal keeps a record of declining it, so its page can say why.
+            if (myId >= 0 && deal.secret == secretId) {
+                database.storedSecretDao().upsert(
+                    StoredSecret(
+                        id = secretId,
+                        chatRoomId = localChatRoom.chatRoom.id,
+                        userPublicKey = userPublicKey,
+                        type = type,
+                        label = deal.label.take(MAX_LABEL_LENGTH),
+                        thresholdPublicKey = deal.thresholdPublicKey,
+                        threshold = deal.threshold,
+                        dealerPublicKey = event.pubKey,
+                        dealEventId = event.id,
+                        dealHash = StoredSecretDeal.hashOf(plaintext),
+                    )
+                )
+                database.storedSecretDao().upsertHolders(
+                    deal.holders.mapIndexed { id, holder -> StoredSecretHolder(secretId, id, holder.member, holder.host) }
+                )
+            }
+            return refuse(reason)
+        }
+        share!!
+        publicShares!!
+
+        val now = Clock.System.now()
+        database.dkgSessionDao().upsert(
+            DkgSession(
+                id = secretId,
+                chatRoomId = localChatRoom.chatRoom.id,
+                coordinatorPublicKey = event.pubKey,
+                userPublicKey = userPublicKey,
+                threshold = deal.threshold,
+                participantCount = deal.holders.size,
+                participantPublicKeys = DkgSession.formatParticipants(deal.holders.map { it.member }.toSet()),
+                stage = DkgRitualStage.COMPLETE,
+                hostPublicKey = hostPublic,
+                round1Random = "",
+                round2AuxRandom = "",
+                thresholdPublicKey = deal.thresholdPublicKey,
+                secretShare = share.value.toHex(),
+                publicShares = deal.publicShares.joinToString(","),
+                hostKeyApprovedAt = now,
+                origin = KeyOrigin.DEALT,
+                createdAt = now,
+            )
+        )
+        // Generation 0's ids are read the way a ceremony's are: from each holder's host key.
+        deal.holders.forEach { holder ->
+            database.dkgSessionDao().upsert(
+                DkgParticipantMessage(sessionId = secretId, participantPublicKey = holder.member, kind = DkgRitualEvents.HOST_KEY, payload = holder.host)
+            )
+        }
+        database.storedSecretDao().upsert(
+            StoredSecret(
+                id = secretId,
+                chatRoomId = localChatRoom.chatRoom.id,
+                userPublicKey = userPublicKey,
+                type = type,
+                label = deal.label,
+                thresholdPublicKey = deal.thresholdPublicKey,
+                npub = if (type == StoredSecretType.NSEC) thresholdPublicKey!!.xOnly().value.toHex() else null,
+                capsule = deal.capsule,
+                ciphertext = deal.ciphertext,
+                threshold = deal.threshold,
+                dealerPublicKey = event.pubKey,
+                dealEventId = event.id,
+                dealHash = StoredSecretDeal.hashOf(plaintext),
+                createdAt = now,
+            )
+        )
+        database.storedSecretDao().upsertHolders(
+            deal.holders.mapIndexed { id, holder -> StoredSecretHolder(secretId, id, holder.member, holder.host) }
+        )
+        announceOnce(database, localChatRoom.chatRoom.id, ChatMessage.TYPE_STORED_SECRET_DEALT, "stored “${deal.label}” with the group's admins.", event.pubKey, userPublicKey)
+
+        val proof = Crypto.signSchnorr(ByteVector32(secretId), share, null)
+        broadcast(
+            database, localChatRoom, userPublicKey, StoredSecretEvents.ACK, "",
+            arrayOf(arrayOf(StoredSecretEvents.SECRET_TAG, secretId), arrayOf(StoredSecretEvents.PROOF_TAG, proof.toHex())),
+        )
+        markAcked(database, secretId, userPublicKey, now)
+
+        // Answers that arrived before the deal did.
+        database.marmotInnerEventDao()
+            .getByChatRoomAndKinds(localChatRoom.chatRoom.id, listOf(StoredSecretEvents.ACK, StoredSecretEvents.DECLINE))
+            .filter { StoredSecretEvents.parseSecretId(it.tags) == secretId && it.publicKey != userPublicKey }
+            .forEach { stored ->
+                process(database, localChatRoom, stored.toEvent(), userPublicKey, ByteArray(0))
+            }
+        settleIfAllAcked(database, localChatRoom, secretId, userPublicKey)
+    }
+
+    private suspend fun recordAck(database: GizaDatabase, localChatRoom: LocalChatRoom, event: Event, userPublicKey: HexKey) {
+        val secretId = StoredSecretEvents.parseSecretId(event.tags) ?: return
+        val secret = database.storedSecretDao().getById(secretId) ?: return
+        if (secret.state != StoredSecretState.DEALING) return
+        val holder = database.storedSecretDao().getHolders(secretId).firstOrNull { it.memberPublicKey == event.pubKey } ?: return
+        if (holder.ackedAt != null) return
+        val key = database.dkgSessionDao().getSessionById(secretId) ?: return
+        val expected = key.publicShareList()?.getOrNull(holder.participantId) ?: return
+        val proof = StoredSecretEvents.value(event.tags, StoredSecretEvents.PROOF_TAG)
+            ?.let { runCatching { ByteVector64(it) }.getOrNull() }
+        if (proof == null || !Crypto.verifySignatureSchnorr(ByteVector32(secretId), proof, expected.xOnly())) {
+            logger.w("An acknowledgement for ${secretId.take(8)} carries no proof of its share")
+            return
+        }
+        markAcked(database, secretId, event.pubKey, Instant.fromEpochSeconds(event.createdAt))
+        settleIfAllAcked(database, localChatRoom, secretId, userPublicKey)
+    }
+
+    private suspend fun markAcked(database: GizaDatabase, secretId: HexKey, member: HexKey, at: Instant) {
+        val holders = database.storedSecretDao().getHolders(secretId)
+        holders.firstOrNull { it.memberPublicKey == member && it.ackedAt == null }?.let {
+            database.storedSecretDao().upsertHolders(listOf(it.copy(ackedAt = at)))
+        }
+    }
+
+    /** Every holder has its share: the deal is done, and the group is asked to hold it (Phase 5). */
+    private suspend fun settleIfAllAcked(database: GizaDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, userPublicKey: HexKey) {
+        val secret = database.storedSecretDao().getById(secretId) ?: return
+        if (secret.state != StoredSecretState.DEALING) return
+        val holders = database.storedSecretDao().getHolders(secretId)
+        if (holders.isEmpty() || holders.any { it.ackedAt == null }) return
+        update(database, secret) { it.copy(state = StoredSecretState.AWAITING_RECORD) }
+        onAllAcked(database, localChatRoom, secretId, userPublicKey)
+    }
+
+    /** What happens once every holder has acknowledged. The record is Phase 5's. */
+    private suspend fun onAllAcked(database: GizaDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, userPublicKey: HexKey) = Unit
+
+    private suspend fun recordDecline(database: GizaDatabase, event: Event) {
+        val secretId = StoredSecretEvents.parseSecretId(event.tags) ?: return
+        val secret = database.storedSecretDao().getById(secretId) ?: return
+        val holders = database.storedSecretDao().getHolders(secretId)
+        val holder = holders.firstOrNull { it.memberPublicKey == event.pubKey } ?: return
+        if (holder.declinedAt == null) {
+            database.storedSecretDao().upsertHolders(
+                listOf(holder.copy(declinedAt = Instant.fromEpochSeconds(event.createdAt), declineReason = event.content.take(280)))
+            )
+        }
+        fail(database, secret, event.content.take(280), event.pubKey)
+    }
+
+    /** Declines a deal out loud, and fails it here too if this device had kept anything of it. */
+    private suspend fun decline(database: GizaDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, userPublicKey: HexKey, reason: String) {
+        val already = database.marmotInnerEventDao()
+            .getByChatRoomAndKinds(localChatRoom.chatRoom.id, listOf(StoredSecretEvents.DECLINE))
+            .any { it.publicKey == userPublicKey && StoredSecretEvents.parseSecretId(it.tags) == secretId }
+        if (!already) {
+            broadcast(database, localChatRoom, userPublicKey, StoredSecretEvents.DECLINE, reason, arrayOf(arrayOf(StoredSecretEvents.SECRET_TAG, secretId)))
+        }
+        database.storedSecretDao().getById(secretId)?.let { fail(database, it, reason, userPublicKey) }
+    }
+
+    /** The deal is over: nothing is held, and this device's share of it is wiped. */
+    private suspend fun fail(database: GizaDatabase, secret: StoredSecret, reason: String, actor: HexKey) {
+        if (secret.state == StoredSecretState.FAILED || secret.state == StoredSecretState.HELD || secret.state == StoredSecretState.RETIRED) return
+        update(database, secret) { it.copy(state = StoredSecretState.FAILED, failureReason = reason) }
+        wipeShare(database, secret.id)
+        announceOnce(database, secret.chatRoomId, ChatMessage.TYPE_STORED_SECRET_FAILED, "“${secret.label}” couldn't be stored: $reason", actor, secret.userPublicKey)
+    }
+
+    /** This device's share of a dealt key, gone, with the write-ahead log scrubbed behind it. */
+    internal suspend fun wipeShare(database: GizaDatabase, secretId: HexKey) {
+        val key = database.dkgSessionDao().getSessionById(secretId)?.takeIf { it.origin == KeyOrigin.DEALT } ?: return
+        if (key.secretShare != null) {
+            database.dkgSessionDao().upsert(key.copy(secretShare = null))
+        }
+        ShareGenerations.wipeBefore(database, key, Int.MAX_VALUE)
+    }
+
+    /** Replays every deal this device has stored and not settled, as after a restart. */
+    suspend fun resume(database: GizaDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray) {
+        database.marmotInnerEventDao().getByKinds(listOf(StoredSecretEvents.DEAL)).forEach { stored ->
+            val secretId = StoredSecretEvents.parseSecretId(stored.tags) ?: return@forEach
+            val room = database.chatRoomDao().findChatRoomById(stored.chatRoomId) ?: return@forEach
+            if (room.chatRoom.userPublicKey != userPublicKey) return@forEach
+            if (database.storedSecretDao().getById(secretId) == null) {
+                process(database, room, stored.toEvent(), userPublicKey, nostrPrivateKey)
+            }
+        }
+    }
+
+    // ---- storage, transport and transcript ------------------------------------------------------------------------
+
+    /** Upper bound on a deal's ciphertext: an 8 KiB plaintext, NIP-44's padding and base64. */
+    private const val MAX_CIPHERTEXT_LENGTH = 12_000
+
+    private suspend fun update(database: GizaDatabase, secret: StoredSecret, change: (StoredSecret) -> StoredSecret): StoredSecret {
+        val current = database.storedSecretDao().getById(secret.id) ?: secret
+        val now = Clock.System.now()
+        val updated = change(current).copy(updatedAt = now, savedAt = now)
+        database.storedSecretDao().upsert(updated)
+        return updated
+    }
+
+    private fun randomScalar(): PrivateKey {
+        while (true) {
+            val candidate = PrivateKey(ByteVector32(RandomInstance.bytes(32)))
+            if (candidate.isValid()) return candidate
+        }
+    }
+
+    private fun xOnly(hostPublicKey: HexKey): ByteArray = hostPublicKey.hexToByteArray().copyOfRange(1, 33)
+
+    private fun MarmotInnerEvent.toEvent(): Event =
+        Event(id = id, pubKey = publicKey, createdAt = createdAt.epochSeconds, kind = kind, tags = tags, content = content, sig = "")
+
+    internal suspend fun broadcast(
+        database: GizaDatabase,
+        localChatRoom: LocalChatRoom,
+        author: HexKey,
+        kind: Kind,
+        content: String,
+        tags: Array<Array<String>>,
+    ): Event {
+        var createdAt = Clock.System.now().epochSeconds
+        var id = EventHasher.hashId(pubKey = author, createdAt = createdAt, kind = kind, tags = tags, content = content)
+        var attempts = 0
+        while (attempts < 16 && database.marmotInnerEventDao().getById(id) != null) {
+            createdAt += 1
+            id = EventHasher.hashId(pubKey = author, createdAt = createdAt, kind = kind, tags = tags, content = content)
+            attempts += 1
+        }
+        database.marmotInnerEventDao().upsert(
+            MarmotInnerEvent(id = id, publicKey = author, kind = kind, createdAt = Instant.fromEpochSeconds(createdAt), tags = tags, content = content, chatRoomId = localChatRoom.chatRoom.id)
+        )
+        return Event(id = id, pubKey = author, createdAt = createdAt, kind = kind, tags = tags, content = content, sig = "")
+    }
+
+    internal suspend fun announce(database: GizaDatabase, chatRoomId: String, messageType: String, content: String, actor: HexKey, userPublicKey: HexKey) {
+        database.chatMessageDao().upsert(
+            ChatMessage(
+                senderPublicKey = actor,
+                isUserMessage = actor == userPublicKey,
+                giftWrapPayloadId = null,
+                marmotGroupEventId = null,
+                marmotInnerEventId = null,
+                chatRoomId = chatRoomId,
+                content = content,
+                messageType = messageType,
+            )
+        )
+    }
+
+    /** [announce], once: a redelivered message writes no second line. */
+    internal suspend fun announceOnce(database: GizaDatabase, chatRoomId: String, messageType: String, content: String, actor: HexKey, userPublicKey: HexKey) {
+        if (database.chatMessageDao().countLines(chatRoomId, messageType, actor, content) > 0) return
+        announce(database, chatRoomId, messageType, content, actor, userPublicKey)
+    }
+}

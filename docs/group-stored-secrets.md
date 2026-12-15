@@ -17,7 +17,7 @@ Both rest on one ceremony: the dealer splits a scalar with `Frost.trustedDealerK
 group signs a record of what it now holds. They differ only in what the scalar is and what
 the group may do with it afterwards.
 
-**Not built.** This is a phased plan, written against `1888f0b1` on 2026-12-15. Paths
+**Being built**, phase by phase; *What the plan said, and what it turned out to be* records where the build chose differently. Written against `1888f0b1` on 2026-12-15. Paths
 starting `K/` are under `composeApp/src/commonMain/kotlin/mobi/giza/compose/`. Paths starting
 `B/` are under bitcoin-kmp, at
 `lightning-kmp-app/experimental/lightning-kmp/experimental/bitcoin-kmp/src/commonMain/kotlin/fr/acinq/bitcoin/`.
@@ -731,6 +731,18 @@ extended with the new row.
   remove an admin, and repeat.
 
 ---
+
+## What the plan said, and what it turned out to be
+
+| what the plan said | what it turned out to be |
+|---|---|
+| D4: a share refresh right after an nsec is dealt, and the stored key signing its own key state (kind 30424) | **the dealer blinds the deal instead** (`SecretDealer.deal`). It deals the secret, a random `z` and `−z` with BIP 445's dealer and adds the three: the constant terms cancel to the secret, the other coefficients are hashes of a `z` nobody else ever holds. Same effect as the refresh, with no extra round, no key state for a key that is not the room's, and nothing new in the refresh manager. 30424 is left free. `StoredSecretDealJvmTest` checks that the shares are not BIP 445's bare ones and still sign as the npub |
+| D3: the dealer may withhold an absent admin | not built: every live holder of the room's key is a recipient, and any one of them can fail the deal. A deal that waits on an absent admin is dealt again later |
+| D6: a holder checks the public table with `KeyMaterial.isValid()` | `Secp256k1.frostThresholdInfoValidate` directly, since `KeyMaterial` insists on every secret share beside the table and a holder has one |
+| D6: a deal that fails a check stores nothing | a holder that could read the deal keeps a `FAILED` row with the reason, so its page says why. It never keeps the share |
+| D5: the share is sealed to the host key | as planned, and the plaintext is `share:secretId`, so a share sealed for one deal opens as nothing in another |
+| Phase 3: `label` and `ciphertext` encrypted at rest | not encrypted: the ciphertext only opens under a point `t` holders compute together, and the label is no more secret than the room's own transcript, which is not encrypted at rest either. The share is, on the `DkgSession`, as every share is |
+| Phase 3: `ProtocolRetention` keeps a deal's payloads | it reads NIP-17 payloads only, and a deal travels as Marmot inner events, which it never sweeps. Nothing to add |
 
 ## Risks
 

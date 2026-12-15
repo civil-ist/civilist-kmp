@@ -977,6 +977,13 @@ class SecurityValidationWave3JvmTest {
                 // Strip schema additions introduced after v59 so AutoMigration(59->60->latest) can run cleanly.
                 raw.execSQL("DROP TABLE `FrostSigningSessionLedger`")
                 raw.execSQL("ALTER TABLE `DkgParticipantMessage` DROP COLUMN `keyPackageEventId`")
+                // v62's stored secrets (docs/group-stored-secrets.md, Phase 3).
+                raw.execSQL("DROP TABLE `StoredSecretRecoveryAnswer`")
+                raw.execSQL("DROP TABLE `StoredSecretRecovery`")
+                raw.execSQL("DROP TABLE `StoredSecretHolder`")
+                raw.execSQL("DROP TABLE `StoredSecret`")
+                raw.execSQL("ALTER TABLE `DkgSession` DROP COLUMN `origin`")
+                raw.execSQL("ALTER TABLE `GroupSignedEvent` DROP COLUMN `signerKeyId`")
                 DatabaseStateEpochAuth.writeRow(raw, currentEpoch, legacyV1StateMac)
                 raw.execSQL("PRAGMA user_version = 59")
             }

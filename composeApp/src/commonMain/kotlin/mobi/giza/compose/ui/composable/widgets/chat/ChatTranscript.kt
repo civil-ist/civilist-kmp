@@ -482,7 +482,9 @@ fun ChatTranscript(
                                 // a system line, never a bubble. Its request line
                                 // leads nowhere yet -- the refresh screen is
                                 // docs/frost-share-refresh.md, Phase 11.
-                                if (localChatMessage.chatMessage.messageType in ChatMessage.SHARE_REFRESH_TYPES) {
+                                if (localChatMessage.chatMessage.messageType in ChatMessage.SHARE_REFRESH_TYPES ||
+                                    localChatMessage.chatMessage.messageType in ChatMessage.STORED_SECRET_TYPES
+                                ) {
                                     RitualNotice(
                                         localChatMessage = localChatMessage,
                                         isAnswered = true,
@@ -1364,6 +1366,7 @@ internal fun RitualNotice(
                     // placeholder a member is given the moment they are first seen.
                     if (chatMessage.messageType in ChatMessage.DKG_AUTHORED_TYPES ||
                         chatMessage.messageType in ChatMessage.FROST_AUTHORED_TYPES ||
+                        chatMessage.messageType in ChatMessage.STORED_SECRET_AUTHORED_TYPES ||
                         chatMessage.messageType in ChatMessage.AGENT_NOTICE_TYPES ||
                         chatMessage.messageType == ChatMessage.TYPE_AGENT_APPROVAL_REPLY
                     ) {

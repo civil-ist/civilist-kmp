@@ -324,6 +324,32 @@ data class ChatMessage(
         const val TYPE_SHARE_REPAIRED = "shareRepaired"
         const val TYPE_SHARE_REPAIR_FAILED = "shareRepairFailed"
 
+        /** A secret stored with the group, as lines in the chat (docs/group-stored-secrets.md). */
+        const val TYPE_STORED_SECRET_DEALT = "storedSecretDealt"
+        const val TYPE_STORED_SECRET_HELD = "storedSecretHeld"
+        const val TYPE_STORED_SECRET_FAILED = "storedSecretFailed"
+        const val TYPE_STORED_SECRET_RETIRED = "storedSecretRetired"
+        const val TYPE_STORED_SECRET_RECOVERY_REQUESTED = "storedSecretRecoveryRequested"
+        const val TYPE_STORED_SECRET_RECOVERY_APPROVAL_NEEDED = "storedSecretRecoveryApprovalNeeded"
+        const val TYPE_STORED_SECRET_RECOVERED = "storedSecretRecovered"
+
+        val STORED_SECRET_TYPES = setOf(
+            TYPE_STORED_SECRET_DEALT,
+            TYPE_STORED_SECRET_HELD,
+            TYPE_STORED_SECRET_FAILED,
+            TYPE_STORED_SECRET_RETIRED,
+            TYPE_STORED_SECRET_RECOVERY_REQUESTED,
+            TYPE_STORED_SECRET_RECOVERY_APPROVAL_NEEDED,
+            TYPE_STORED_SECRET_RECOVERED,
+        )
+
+        /** The stored-secret lines a named member's device did, which read after their name. */
+        val STORED_SECRET_AUTHORED_TYPES = setOf(
+            TYPE_STORED_SECRET_DEALT,
+            TYPE_STORED_SECRET_RECOVERY_REQUESTED,
+            TYPE_STORED_SECRET_RECOVERED,
+        )
+
         val SHARE_REFRESH_TYPES = setOf(
             TYPE_SHARE_REFRESH_STARTED,
             TYPE_SHARE_REFRESH_DEALT,
