@@ -1307,7 +1307,16 @@ object FrostSigningManager {
             // can no longer change anything, and would let a late "don't sign"
             // abandon a signature that exists.
             if (isSigned(database, session)) {
-                complete(database, session)
+                val sendSignature = coordinatorSignatureBroadcastIfMissing(database, localChatRoom, session)
+                var deferredBroadcast: (suspend () -> Unit)? = null
+                if (sendSignature != null) {
+                    if (hasOwnPendingGovernanceProposal(database, session.id)) {
+                        deferredBroadcast = sendSignature
+                    } else {
+                        sendSignature()
+                    }
+                }
+                complete(database, session, deferredBroadcast)
                 return
             }
 
@@ -1427,14 +1436,23 @@ object FrostSigningManager {
 
                 if (!applyAggregate(database, session, chosenIds, aggregated)) return
                 session = current(database, session)
+            }
 
+            val signerIds = session.signerIdList() ?: return
+            // Re-read, because the aggregate above is written to the item rows.
+            val aggregated = database.frostSigningSessionDao().getItems(sessionId).sortedBy { it.itemIndex }
+            if (session.isCoordinator() &&
+                aggregated.isNotEmpty() &&
+                aggregated.all { it.aggregatedNonce != null } &&
+                !hasQueuedCoordinatorMessage(database, localChatRoom, session, FrostSigningEvents.SIGNER_SET)
+            ) {
                 broadcast(
                     database = database,
                     localChatRoom = localChatRoom,
                     session = session,
                     kind = FrostSigningEvents.SIGNER_SET,
-                    content = joinPayload(aggregated),
-                    signerIds = chosenIds
+                    content = joinPayload(aggregated.map { it.aggregatedNonce!! }),
+                    signerIds = signerIds
                 )
                 announceStep(
                     database,
@@ -1443,10 +1461,6 @@ object FrostSigningManager {
                     session.userPublicKey
                 )
             }
-
-            val signerIds = session.signerIdList() ?: return
-            // Re-read, because the aggregate above is written to the item rows.
-            val aggregated = database.frostSigningSessionDao().getItems(sessionId)
             session = moveTo(database, session, FrostSigningStage.COLLECTING_PARTIAL_SIGNATURES)
 
             // Fail closed if this device's authenticated monotonic latch says we already produced
@@ -1572,21 +1586,12 @@ object FrostSigningManager {
                 if (!applySignatures(database, session, signatures)) return
                 session = current(database, session)
 
-                val sendSignature: suspend () -> Unit = {
-                    broadcast(
-                        database = database,
-                        localChatRoom = localChatRoom,
-                        session = session,
-                        kind = FrostSigningEvents.SIGNATURE,
-                        content = joinPayload(signatures)
-                    )
-                    announceStep(database, session, FrostSigningEvents.SIGNATURE, session.userPublicKey)
-                }
-
-                if (hasOwnPendingGovernanceProposal(database, session.id)) {
-                    pendingSignatureBroadcast = sendSignature
-                } else {
-                    sendSignature()
+                coordinatorSignatureBroadcastIfMissing(database, localChatRoom, session)?.let { sendSignature ->
+                    if (hasOwnPendingGovernanceProposal(database, session.id)) {
+                        pendingSignatureBroadcast = sendSignature
+                    } else {
+                        sendSignature()
+                    }
                 }
             }
 
@@ -1633,11 +1638,60 @@ object FrostSigningManager {
         database.governanceProposalDao().getById(item.eventId)?.stage == GovernanceProposalStage.SIGNING
     }
 
+    private suspend fun hasQueuedCoordinatorMessage(
+        database: GizaDatabase,
+        localChatRoom: LocalChatRoom,
+        session: FrostSigningSession,
+        kind: Kind,
+    ): Boolean {
+        val isMarmotRoom = localChatRoom.chatRoom.mlsGroupState != null
+        return if (isMarmotRoom) {
+            database.marmotInnerEventDao()
+                .getByChatRoomAndKinds(session.chatRoomId, listOf(kind))
+                .any {
+                    it.publicKey == session.userPublicKey &&
+                        FrostSigningEvents.parseSessionId(it.tags) == session.id
+                }
+        } else {
+            database.giftWrapPayloadDao()
+                .getByChatRoomAndKinds(session.chatRoomId, listOf(kind))
+                .any {
+                    it.publicKey == session.userPublicKey &&
+                        FrostSigningEvents.parseSessionId(it.tags) == session.id
+                }
+        }
+    }
+
+    private suspend fun coordinatorSignatureBroadcastIfMissing(
+        database: GizaDatabase,
+        localChatRoom: LocalChatRoom,
+        session: FrostSigningSession,
+    ): (suspend () -> Unit)? {
+        if (!session.isCoordinator()) return null
+        val items = database.frostSigningSessionDao().getItems(session.id).sortedBy { it.itemIndex }
+        if (items.isEmpty() || items.any { !it.isSigned() }) return null
+        if (hasQueuedCoordinatorMessage(database, localChatRoom, session, FrostSigningEvents.SIGNATURE)) {
+            return null
+        }
+        return {
+            if (!hasQueuedCoordinatorMessage(database, localChatRoom, session, FrostSigningEvents.SIGNATURE)) {
+                broadcast(
+                    database = database,
+                    localChatRoom = localChatRoom,
+                    session = session,
+                    kind = FrostSigningEvents.SIGNATURE,
+                    content = joinPayload(items.map { it.signature!! }),
+                )
+                announceStep(database, session, FrostSigningEvents.SIGNATURE, session.userPublicKey)
+            }
+        }
+    }
+
     /**
      * Broadcasts the completed FROST [FrostSigningEvents.SIGNATURE] for [sessionId] if this
-     * device coordinated it, all items are signed, and no outbound `SIGNATURE` inner event
-     * has been queued yet (e.g. after a crash between governance commit confirmation and the
-     * deferred signature broadcast).
+     * device coordinated it, all items are signed, and no outbound `SIGNATURE` event
+     * has been queued yet (e.g. after a crash between governance commit confirmation or
+     * signature aggregation and the outbound broadcast).
      */
     suspend fun broadcastCompletedSignatureIfMissing(
         database: GizaDatabase,
@@ -1645,24 +1699,8 @@ object FrostSigningManager {
     ) {
         val session = database.frostSigningSessionDao().getSessionById(sessionId) ?: return
         if (session.stage != FrostSigningStage.COMPLETE || !session.isCoordinator()) return
-        val items = database.frostSigningSessionDao().getItems(sessionId).sortedBy { it.itemIndex }
-        if (items.isEmpty() || items.any { !it.isSigned() }) return
-        val alreadySent = database.marmotInnerEventDao()
-            .getByChatRoomAndKinds(session.chatRoomId, listOf(FrostSigningEvents.SIGNATURE))
-            .any {
-                it.publicKey == session.userPublicKey &&
-                    FrostSigningEvents.parseSessionId(it.tags) == sessionId
-            }
-        if (alreadySent) return
         val localChatRoom = database.chatRoomDao().findChatRoomById(session.chatRoomId) ?: return
-        broadcast(
-            database = database,
-            localChatRoom = localChatRoom,
-            session = session,
-            kind = FrostSigningEvents.SIGNATURE,
-            content = joinPayload(items.map { it.signature!! }),
-        )
-        announceStep(database, session, FrostSigningEvents.SIGNATURE, session.userPublicKey)
+        coordinatorSignatureBroadcastIfMissing(database, localChatRoom, session)?.invoke()
     }
 
     private suspend fun complete(
@@ -3088,11 +3126,17 @@ object FrostSigningManager {
         sessionIds.forEach { sessionId ->
             try {
                 val session = database.frostSigningSessionDao().getSessionById(sessionId) ?: return@forEach
-                val resumable = session.stage != FrostSigningStage.COMPLETE &&
-                    session.stage != FrostSigningStage.FAILED &&
+                if (session.stage == FrostSigningStage.COMPLETE) {
+                    if (session.isCoordinator() && !hasOwnPendingGovernanceProposal(database, session.id)) {
+                        broadcastCompletedSignatureIfMissing(database, session.id)
+                    }
+                    return@forEach
+                }
+                val resumable = session.stage != FrostSigningStage.FAILED &&
                     (session.signApprovedAt != null ||
                         session.signDeclinedAt != null ||
-                        isSigned(database, session))
+                        isSigned(database, session) ||
+                        session.isCoordinator())
                 if (resumable) {
                     advance(database, localChatRoom, session.id)
                 }
