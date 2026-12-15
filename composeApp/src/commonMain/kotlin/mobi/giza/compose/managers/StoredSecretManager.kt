@@ -38,6 +38,7 @@ import mobi.giza.compose.nostr.dkg.DkgRitualEvents
 import mobi.giza.compose.nostr.groupdm.AdminSeal
 import mobi.giza.compose.nostr.storedsecret.StoredSecretDeal
 import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
+import mobi.giza.compose.nostr.storedsecret.StoredSecretStatement
 import mobi.giza.compose.nostr.storedsecret.StoredSecretType
 
 /**
@@ -51,7 +52,8 @@ import mobi.giza.compose.nostr.storedsecret.StoredSecretType
  * ever returns (D1) -- and acknowledges with a Schnorr signature by the share. Any holder that
  * finds the deal wrong declines out loud, and the deal fails for everyone.
  *
- * Phase 4 ends with every holder having acknowledged. What the group then decides is Phase 5's.
+ * Once every holder has acknowledged, the dealer's device proposes a record for the room's key
+ * to sign, and the group's signature on it is the decision to hold the secret (D7).
  */
 object StoredSecretManager {
     private val logger = Logger.withTag("StoredSecretManager")
@@ -389,8 +391,56 @@ object StoredSecretManager {
         onAllAcked(database, localChatRoom, secretId, userPublicKey)
     }
 
-    /** What happens once every holder has acknowledged. The record is Phase 5's. */
-    private suspend fun onAllAcked(database: GizaDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, userPublicKey: HexKey) = Unit
+    /**
+     * Every holder has its share: the dealer's device asks the group to hold it, with a record
+     * the room's key signs (D7). Nobody else has to remember to; a holder's device that sees
+     * the deal settle does nothing but wait for the signature.
+     */
+    private suspend fun onAllAcked(database: GizaDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, userPublicKey: HexKey) {
+        val secret = database.storedSecretDao().getById(secretId) ?: return
+        if (secret.dealerPublicKey != userPublicKey || secret.recordSessionId != null) return
+        proposeRecord(database, localChatRoom, secret, userPublicKey)
+    }
+
+    /** The record, proposed for the room's key to sign. Idempotent on the secret's row. */
+    suspend fun proposeRecord(database: GizaDatabase, localChatRoom: LocalChatRoom, secret: StoredSecret, userPublicKey: HexKey): String? {
+        val session = FrostSigningManager.proposeSigning(
+            database = database,
+            localChatRoom = localChatRoom,
+            userPublicKey = userPublicKey,
+            kind = StoredSecretEvents.RECORD,
+            tags = arrayOf(arrayOf(StoredSecretEvents.SECRET_TAG, secret.id)),
+            content = StoredSecretStatement(secret = secret.id, deal = secret.dealHash).encode(),
+        )
+        update(database, secret) { it.copy(recordSessionId = session.id) }
+        return session.id
+    }
+
+    /**
+     * A signature the room's key made: a record moves the secret to held, on every holder's
+     * device that ran the session. Called from `FrostSigningManager.complete`.
+     */
+    suspend fun onSigned(database: GizaDatabase, session: mobi.giza.compose.database.model.FrostSigningSession, signedEvents: List<Event>) {
+        signedEvents.forEach { event ->
+            when (event.kind) {
+                StoredSecretEvents.RECORD -> {
+                    val statement = StoredSecretStatement.decode(event.content) ?: return@forEach
+                    val secret = database.storedSecretDao().getById(statement.secret) ?: return@forEach
+                    if (statement.deal != secret.dealHash) return@forEach
+                    if (secret.state != StoredSecretState.DEALING && secret.state != StoredSecretState.AWAITING_RECORD) return@forEach
+                    update(database, secret) { it.copy(state = StoredSecretState.HELD, recordSessionId = it.recordSessionId ?: session.id) }
+                    announceOnce(
+                        database, secret.chatRoomId, ChatMessage.TYPE_STORED_SECRET_HELD,
+                        "The group now holds \u201c${secret.label}\u201d.", session.coordinatorPublicKey, secret.userPublicKey,
+                    )
+                }
+                StoredSecretEvents.RETIRE -> onRetired(database, event, session)
+            }
+        }
+    }
+
+    /** A retirement the room's key signed. Phase 11. */
+    private suspend fun onRetired(database: GizaDatabase, event: Event, session: mobi.giza.compose.database.model.FrostSigningSession) = Unit
 
     private suspend fun recordDecline(database: GizaDatabase, event: Event) {
         val secretId = StoredSecretEvents.parseSecretId(event.tags) ?: return

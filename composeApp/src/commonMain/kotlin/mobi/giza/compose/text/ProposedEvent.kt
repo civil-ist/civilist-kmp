@@ -184,6 +184,16 @@ object ProposedEvent {
 
         // A Bennu wallet's: declined on arrival, and said as what it is rather than
         // as a number. docs/giza-wallet-removal.md.
+        mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.RECORD -> Summary(
+            label = "Hold a stored secret",
+            detail = "Every admin has its share. Approving records that the group holds it",
+        )
+
+        mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.RETIRE -> Summary(
+            label = "Stop holding a stored secret",
+            detail = "Every admin's share of it will be deleted, and nobody can open it again",
+        )
+
         in RetiredKinds.WALLET, in RetiredKinds.GROUP_LIGHTNING -> WALLET
 
         else -> Summary(label = "Event of kind ${event.kind}", detail = event.content)

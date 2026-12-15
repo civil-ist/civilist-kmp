@@ -729,6 +729,18 @@ object FrostSigningManager {
             return declined
         }
 
+        // A secret stored with the group: a record or retirement that names the deal this
+        // device checked, and nothing else. docs/group-stored-secrets.md, D7.
+        StoredSecretRefusal.of(database, key, unsignedEvents)?.let { why ->
+            logger.w("Signing proposal $sessionId $why; declining")
+            val declined = newSession(sessionId, localChatRoom, innerEvent, userPublicKey, key, signerId, path, generation ?: 0, participantCount = n)
+                .copy(signDeclinedAt = Clock.System.now())
+            database.frostSigningSessionDao().upsert(declined)
+            database.frostSigningSessionDao().upsertItems(itemsOver(sessionId, unsignedEvents))
+            announceStarted(database, declined)
+            return declined
+        }
+
         // A message the group would send: every signer reads it first, and declines one
         // it cannot read or that says different things to different people. One still
         // waiting on a recipient's key is held, stored, and asked once the key is made.
@@ -1739,6 +1751,15 @@ object FrostSigningManager {
             logger.e("Signed session ${session.id} but could not file its confederation event", e)
         }
 
+        // A stored secret the group now holds, or no longer does.
+        // docs/group-stored-secrets.md, D7.
+        try {
+            StoredSecretManager.onSigned(database, session, signedEvents)
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+            logger.e("Signed session ${session.id} but could not file its stored secret", e)
+        }
+
         // A message from the group: wrapped for each recipient by the device that
         // proposed it, and owed to their relays. docs/group-threshold-ecdh.md, D10.
         try {
@@ -2670,6 +2691,19 @@ object FrostSigningManager {
             update(database, session) { it.copy(signDeclinedAt = Clock.System.now()) }
             advance(database, localChatRoom, sessionId)
             return
+        }
+
+        // And a stored secret's, checked again: a holder can decline the deal, or the
+        // group retire the secret, while a member decides. docs/group-stored-secrets.md.
+        val storedSecretKey = database.dkgSessionDao().getSessionById(session.dkgSessionId)
+        val storedSecretEvents = items.mapNotNull { Event.fromJsonOrNull(it.unsignedEventJson) }
+        if (storedSecretKey != null) {
+            StoredSecretRefusal.of(database, storedSecretKey, storedSecretEvents)?.let { why ->
+                logger.w("Session $sessionId: $why")
+                update(database, session) { it.copy(signDeclinedAt = Clock.System.now()) }
+                advance(database, localChatRoom, sessionId)
+                return
+            }
         }
 
         update(database, session) { it.copy(signApprovedAt = Clock.System.now()) }

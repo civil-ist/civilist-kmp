@@ -742,6 +742,7 @@ extended with the new row.
 | D6: a deal that fails a check stores nothing | a holder that could read the deal keeps a `FAILED` row with the reason, so its page says why. It never keeps the share |
 | D5: the share is sealed to the host key | as planned, and the plaintext is `share:secretId`, so a share sealed for one deal opens as nothing in another |
 | Phase 3: `label` and `ciphertext` encrypted at rest | not encrypted: the ciphertext only opens under a point `t` holders compute together, and the label is no more secret than the room's own transcript, which is not encrypted at rest either. The share is, on the `DkgSession`, as every share is |
+| D7: every signer checks the record against the deal, and that every holder has acknowledged | the deal and its hash, yes; the acknowledgements, no. The dealer proposes only once it has every one, but the others' acknowledgements can reach a signer after the proposal does, and a decline on arrival is final. A signer declines a record for a deal it never checked, one whose hash differs, one that failed or one already retired (`StoredSecretRefusal`), on arrival and again on approval |
 | Phase 3: `ProtocolRetention` keeps a deal's payloads | it reads NIP-17 payloads only, and a deal travels as Marmot inner events, which it never sweeps. Nothing to add |
 
 ## Risks
