@@ -14,6 +14,7 @@ import com.vitorpamplona.quartz.nip01Core.crypto.Nip01Crypto
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip01Core.tags.people.PTag
+import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import fr.acinq.bitcoin.ByteVector
 import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.PrivateKey
@@ -1329,11 +1330,16 @@ object FrostSigningManager {
                     announceApprovalNeeded(database, session)
                 } else if (ownMessage(database, session, FrostSigningEvents.DECLINE) == null) {
                     publishDecline(database, localChatRoom, session)
+                    session = current(database, session)
+                    if (session.stage == FrostSigningStage.FAILED) return
                 }
-                return
+                // A coordinator must still aggregate other peers' nonces and partial signatures
+                // even before it decides or after it declines, so t-of-n tolerates host refusal.
+                if (!session.isCoordinator()) return
             }
 
-            val secretShare = shares?.secretShare ?: return
+            val secretShare = shares?.secretShare
+            if (session.signApprovedAt != null && secretShare == null) return
 
             // The room's key rather than the group's root key. A signature
             // aggregates against whatever the cache carries, so the cache and the
@@ -1375,6 +1381,7 @@ object FrostSigningManager {
             // whether this device turns out to be a signer, which it cannot -- the
             // coordinator settles the signer set further down this same pass.
             val nonces by lazy {
+                val activeShare = requireNotNull(secretShare)
                 items.mapIndexed { index, item ->
                     if (item.nonceRandom.isEmpty()) {
                         throw DatabaseSecretDecryptionException(
@@ -1383,7 +1390,7 @@ object FrostSigningManager {
                     }
                     SecretNonce.generate(
                         sessionRandom = ByteVector32(item.nonceRandom),
-                        secretShare = secretShare,
+                        secretShare = activeShare,
                         publicShare = publicShares?.getOrNull(session.signerId),
                         tweakedThresholdPublicKey = tweakCaches[index].tweakedPublicKey,
                         message = messages[index],
@@ -1392,7 +1399,7 @@ object FrostSigningManager {
                 }
             }
 
-            if (ownNonces == null) {
+            if (session.signApprovedAt != null && ownNonces == null) {
                 publishOwn(
                     database,
                     localChatRoom,
@@ -1455,7 +1462,11 @@ object FrostSigningManager {
             // signatures like everybody else -- and leaving here rather than
             // building k FROST sessions to do nothing with is the same saving the
             // nonce short-circuit above makes.
-            val signing = session.isSigner() && ownPartials == null && session.ownPartialSignedAt == null
+            val signing = session.signApprovedAt != null &&
+                secretShare != null &&
+                session.isSigner() &&
+                ownPartials == null &&
+                session.ownPartialSignedAt == null
             val aggregating = session.isCoordinator() && !isSigned(database, session)
             if (!signing && !aggregating) {
                 complete(database, session)
@@ -1823,6 +1834,7 @@ object FrostSigningManager {
         signedEvent: Event,
         recorded: Boolean
     ) {
+        if (signedEvent.kind == ChatEvent.KIND) return
         try {
             ChatMessage.applyInnerEvent(
                 database = database,

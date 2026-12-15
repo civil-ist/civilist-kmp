@@ -1,10 +1,13 @@
 package mobi.giza.compose.bunker
 
+import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
+import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip46RemoteSigner.NostrConnectEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import kotlin.time.Clock
 import mobi.giza.compose.managers.GroupStatementRefusal
 import mobi.giza.compose.nostr.RetiredKinds
@@ -13,7 +16,9 @@ import mobi.giza.compose.nostr.dkg.DkgRitualEvents
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
 import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
+import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
 import mobi.giza.compose.nostr.inbox.InboxAnnouncement
+import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
 import mobi.giza.compose.nostr.inbox.InboxSeal
 import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
 
@@ -43,6 +48,8 @@ object GroupBunkerPolicy {
     private const val MLS_KEY_PACKAGE_KIND = 443
     private const val MLS_WELCOME_KIND = 444
     private const val MLS_GROUP_EVENT_KIND = 445
+    private const val PR_QUORUM_ATTESTATION_KIND = 31980
+    private const val PR_REVIEW_ATTESTATION_KIND = 31981
 
     private val INTERNAL_PROTOCOL_RANGE: IntRange = 30300..30399
 
@@ -55,14 +62,22 @@ object GroupBunkerPolicy {
         addAll(ConfederationKinds.ALL)
         addAll(ConfederationKinds.CHANGE_KINDS)
         add(ConfederationKinds.VOUCHER)
+        addAll(GroupEcdhEvents.ALL)
+        addAll(InboxKeyRitualEvents.ALL)
         add(InboxAnnouncement.KEY_KIND)
         add(InboxAnnouncement.RELAYS_KIND)
         add(InboxSeal.KIND)
+        add(ChatEvent.KIND)
+        add(KeyPackageEvent.KIND)
+        add(MarmotAppEvent.KIND_SYSTEM)
+        add(MarmotAppEvent.KIND_EDIT)
         add(GiftWrapEvent.KIND)
         add(NostrConnectEvent.KIND)
         add(MLS_KEY_PACKAGE_KIND)
         add(MLS_WELCOME_KIND)
         add(MLS_GROUP_EVENT_KIND)
+        add(PR_QUORUM_ATTESTATION_KIND)
+        add(PR_REVIEW_ATTESTATION_KIND)
     }
 
     sealed interface Decision {

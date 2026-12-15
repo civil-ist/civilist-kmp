@@ -37,6 +37,50 @@ object ProposedEvent {
     data class Summary(val label: String, val detail: String)
 
     /**
+     * Full sanitized inspection payload of an [Event] so approvers can verify
+     * complete content, kind, timestamp, and every tag before signing (even for
+     * up to 64 KiB external NIP-46 payloads).
+     */
+    data class Inspection(
+        val kind: Int,
+        val createdAt: Long,
+        val sanitizedContent: String,
+        val sanitizedTags: List<List<String>>,
+    )
+
+    fun inspect(event: Event): Inspection = Inspection(
+        kind = event.kind,
+        createdAt = event.createdAt,
+        sanitizedContent = BunkerSanitizer.clean(event.content),
+        sanitizedTags = event.tags.map { row -> row.map(BunkerSanitizer::clean) },
+    )
+
+    /**
+     * Whether [summarize] omits tags or truncates/summarizes fields of [event] so the
+     * approval screen should show full sanitized inspection details upfront.
+     */
+    fun hasHiddenDetails(event: Event): Boolean {
+        val cleanedContent = BunkerSanitizer.clean(event.content)
+        return when (event.kind) {
+            GroupKeyStateEvent.KIND,
+            SubgroupBirthCertificateEvent.KIND,
+            GovernanceStatementEvent.KIND,
+            InboxAnnouncement.KEY_KIND,
+            InboxAnnouncement.RELAYS_KIND,
+            InboxSeal.KIND,
+            in ConfederationKinds.ALL,
+            ConfederationKinds.VOUCHER -> false
+
+            TextNoteEvent.KIND ->
+                event.tags.isNotEmpty() ||
+                    cleanedContent.length > 240 ||
+                    event.content.any { it == '\n' || it == '\r' }
+
+            else -> true
+        }
+    }
+
+    /**
      * [nameOf] names a member by public key, for the one summary that is about a
      * person: a caller with profiles to hand passes them, and one without gets
      * the summary without a name rather than a wrong one.

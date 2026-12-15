@@ -1,9 +1,12 @@
 package mobi.giza.compose.bunker
 
 import androidx.room3.Room
+import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
+import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
@@ -55,6 +58,7 @@ import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Profile
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.DkgRitualStage
+import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.repository.DatabaseFrostSigningRepository
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.managers.FrostSigningManager
@@ -65,7 +69,9 @@ import mobi.giza.compose.nostr.dkg.DkgRitualEvents
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
 import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
+import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
 import mobi.giza.compose.nostr.inbox.InboxAnnouncement
+import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
 import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
 import mobi.giza.compose.text.ProposedEvent
 
@@ -96,6 +102,7 @@ class GroupBunkerJvmTest {
 
     private val alice = members[0]
     private val bob = members[1]
+    private val carol = members[2]
 
     private val openDbs = mutableListOf<GizaDatabase>()
 
@@ -429,11 +436,22 @@ class GroupBunkerJvmTest {
             ConfederationKinds.PROPOSAL,
             ConfederationKinds.CHARTER,
             InboxAnnouncement.KEY_KIND,
+            InboxAnnouncement.RELAYS_KIND,
+            InboxKeyRitualEvents.PROPOSAL,
+            InboxKeyRitualEvents.CERTIFICATE,
+            GroupEcdhEvents.PARTIALS,
+            GroupEcdhEvents.FAILURE,
+            ChatEvent.KIND,
+            KeyPackageEvent.KIND,
+            MarmotAppEvent.KIND_SYSTEM,
+            MarmotAppEvent.KIND_EDIT,
             RetiredKinds.WALLET.first,
             DkgRitualEvents.PROPOSAL,
             FrostSigningEvents.PROPOSAL,
             NostrConnectEvent.KIND,
             445,
+            31980,
+            31981,
         )
         for (kind in forbiddenKinds) {
             val resp = processor.process(
@@ -449,6 +467,17 @@ class GroupBunkerJvmTest {
                 ),
             )
             assertIs<BunkerResponseError>(resp, "Expected kind $kind to be rejected by GroupBunkerPolicy")
+            assertNull(
+                frostRepo.proposeExternalSigning(
+                    localChatRoom = aliceDev.room,
+                    userPublicKey = alice,
+                    kind = kind,
+                    tags = emptyArray(),
+                    content = "malicious",
+                    createdAt = Clock.System.now().epochSeconds,
+                ),
+                "proposeExternalSigning must fail closed on blocked kind $kind",
+            )
         }
 
         // Confirm zero FROST sessions were ever created for any blocked kind.
@@ -878,5 +907,82 @@ class GroupBunkerJvmTest {
             processor.process(clientB, BunkerRequestGetPublicKey(id = "pk-b")),
         )
         assertEquals(groupSigningPubKey, pkB.pubkey)
+    }
+
+    @Test
+    fun `bunker host declining in a 2-of-3 group does not wedge completion by the other two admins`() = runBlocking {
+        val aliceDev = createDevice(alice)
+        val bobDev = createDevice(bob)
+        val carolDev = createDevice(carol)
+        val frostRepo = DatabaseFrostSigningRepository(aliceDev.db, this)
+
+        val secret = "host-decline-secret"
+        val authorizer = GroupBunkerAuthorizer(initialSecret = secret)
+        val sessionCreated = CompletableDeferred<String>()
+        val groupSigner = FrostGroupNostrSigner(
+            groupSigningPubKey = groupSigningPubKey,
+            proposeExternalSigning = { createdAt, kind, tags, content ->
+                frostRepo.proposeExternalSigning(aliceDev.room, alice, kind, tags, content, createdAt)
+            },
+            observeSession = { id -> frostRepo.observeSessionById(id) },
+            loadSignedEvent = { id -> frostRepo.signedEvents(frostRepo.getItems(id)).firstOrNull() },
+            signingTimeout = 30.seconds,
+            onSessionCreated = { id, _ -> sessionCreated.complete(id) },
+        )
+        val processor = BunkerRequestProcessor(
+            signer = groupSigner,
+            relays = { emptySet() },
+            authorizer = authorizer,
+        )
+        val externalAppPubKey = KeyPair().pubKey.toHexKey()
+        assertEquals(
+            BunkerRequestProcessor.ACK,
+            processor.process(
+                externalAppPubKey,
+                BunkerRequestConnect(id = "conn-hd", remoteKey = groupSigningPubKey, secret = secret),
+            ).result,
+        )
+
+        val responseDeferred = async(Dispatchers.IO) {
+            processor.process(
+                externalAppPubKey,
+                BunkerRequestSign(
+                    id = "req-host-decline",
+                    event = EventTemplate<Event>(
+                        createdAt = Clock.System.now().epochSeconds,
+                        kind = 30617,
+                        tags = arrayOf(arrayOf("d", "civilist-core"), arrayOf("name", "Civilist Core")),
+                        content = "Signed without host contribution",
+                    ),
+                ),
+            )
+        }
+
+        val sessionId = withTimeout(10.seconds) { sessionCreated.await() }
+
+        // Deliver the proposal to Bob and Carol, then have the host (Alice) explicitly decline.
+        pumpFrostPayloads(aliceDev, bobDev, carolDev)
+        FrostSigningManager.decline(aliceDev.db, aliceDev.room, sessionId)
+        pumpFrostPayloads(aliceDev, bobDev, carolDev)
+
+        // Bob and Carol approve; coordinator Alice must still aggregate nonces and partials.
+        FrostSigningManager.approve(bobDev.db, bobDev.room, sessionId)
+        FrostSigningManager.approve(carolDev.db, carolDev.room, sessionId)
+        pumpFrostPayloads(aliceDev, bobDev, carolDev)
+
+        val signResp = assertIs<BunkerResponseEvent>(withTimeout(10.seconds) { responseDeferred.await() })
+        assertEquals(groupSigningPubKey, signResp.event.pubKey)
+        assertTrue(signResp.event.verify(), "Signed event must verify when non-host 2-of-3 quorum completes")
+
+        val aliceSession = aliceDev.db.frostSigningSessionDao().getSessionById(sessionId)
+        assertEquals(FrostSigningStage.COMPLETE, aliceSession?.stage)
+        assertNull(aliceSession?.signApprovedAt)
+        assertTrue(aliceSession?.signDeclinedAt != null)
+        assertNull(aliceSession?.ownPartialSignedAt)
+
+        val sessionDao = aliceDev.db.frostSigningSessionDao()
+        assertTrue(sessionDao.getMessage(sessionId, FrostSigningEvents.DECLINE, alice) != null)
+        assertNull(sessionDao.getMessage(sessionId, FrostSigningEvents.NONCE, alice))
+        assertNull(sessionDao.getMessage(sessionId, FrostSigningEvents.PARTIAL_SIGNATURE, alice))
     }
 }

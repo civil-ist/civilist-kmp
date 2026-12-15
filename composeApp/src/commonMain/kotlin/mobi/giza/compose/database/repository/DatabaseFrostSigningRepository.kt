@@ -8,6 +8,7 @@ import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import mobi.giza.compose.bunker.GroupBunkerPolicy
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.FrostSignerMessage
 import mobi.giza.compose.database.model.FrostSigningItem
@@ -132,17 +133,20 @@ class DatabaseFrostSigningRepository(
         tags: Array<Array<String>>,
         content: String,
         createdAt: Long,
-    ): FrostSigningSession? = proposing(localChatRoom) {
-        FrostSigningManager.proposeSigning(
-            database = database,
-            localChatRoom = localChatRoom,
-            userPublicKey = userPublicKey,
-            kind = kind,
-            tags = tags,
-            content = content,
-            createdAt = createdAt,
-            autoApproveCoordinator = false,
-        )
+    ): FrostSigningSession? {
+        if (GroupBunkerPolicy.isBlockedKind(kind)) return null
+        return proposing(localChatRoom) {
+            FrostSigningManager.proposeSigning(
+                database = database,
+                localChatRoom = localChatRoom,
+                userPublicKey = userPublicKey,
+                kind = kind,
+                tags = tags,
+                content = content,
+                createdAt = createdAt,
+                autoApproveCoordinator = false,
+            )
+        }
     }
 
     override suspend fun proposeSigningBatch(

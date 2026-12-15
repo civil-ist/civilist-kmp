@@ -37,7 +37,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -393,14 +397,12 @@ fun FrostSigningScreen(
                             style = MaterialTheme.typography.bodySmall
                         )
 
-                        // A batch can hide an event below the fold in a way one
-                        // event cannot: what is off-screen is not further detail
-                        // about the thing on screen, it is a different thing the
-                        // member would also be signing. So a batch's Sign button
-                        // waits until the list has been read to the end. maxValue
-                        // is Int.MAX_VALUE until the first layout, and 0 when
-                        // everything already fits.
-                        val seenEverything = listed <= 1 ||
+                        // A batch (or an event whose summary truncates or omits fields)
+                        // can hide content below the fold: the Sign button waits until
+                        // the full event inspection has been scrolled to the end.
+                        val requiresScrollInspection =
+                            listed > 1 || proposed.any(ProposedEvent::hasHiddenDetails)
+                        val seenEverything = !requiresScrollInspection ||
                             (scrollState.maxValue != Int.MAX_VALUE && scrollState.value >= scrollState.maxValue)
 
                         if (readable && !seenEverything) {
@@ -508,15 +510,65 @@ private fun WhatIsBeingSigned(events: List<Event>, expected: Int) {
     }
 }
 
-/** One event of the batch, described as the thing it is. */
+/** One event of the batch, described as the thing it is plus full sanitized event inspection. */
 @Composable
 private fun OneThingBeingSigned(event: Event) {
     val summary = ProposedEvent.summarize(event)
+    val inspection = remember(event.id) { ProposedEvent.inspect(event) }
+    val autoExpand = remember(event.id) { ProposedEvent.hasHiddenDetails(event) }
+    var showFullEvent by remember(event.id) { mutableStateOf(autoExpand) }
 
     Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space50)) {
         Text(text = summary.label, style = MaterialTheme.typography.labelMedium)
 
         Text(text = summary.detail, style = MaterialTheme.typography.titleMedium)
+
+        if (!autoExpand) {
+            TextButton(onClick = { showFullEvent = !showFullEvent }) {
+                Text(if (showFullEvent) "Hide full event" else "Inspect full event")
+            }
+        }
+
+        if (autoExpand || showFullEvent) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Column(
+                    modifier = Modifier.padding(MaterialTheme.spacing.space150),
+                    verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space50),
+                ) {
+                    Text(
+                        text = "Full event · kind ${inspection.kind} · created_at ${inspection.createdAt}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (inspection.sanitizedTags.isNotEmpty()) {
+                        Text(
+                            text = "Tags (${inspection.sanitizedTags.size}):",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        inspection.sanitizedTags.forEach { tag ->
+                            Text(
+                                text = tag.joinToString(", ", prefix = "[", postfix = "]"),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Content:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = inspection.sanitizedContent.ifEmpty { "(empty)" },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
     }
 }
 
