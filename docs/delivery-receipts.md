@@ -77,7 +77,7 @@ All paths below are under `composeApp/src/commonMain/kotlin/mobi/giza/compose/`.
     member sends in a shared group shows up in Giza as JSON.
 - **Few messages point at other messages.**
   - Thread replies carry a NIP-10 root `e` tag, which is kept as `threadRootEventId`.
-  - `replyToMessageId` and `quotedMessageId` exist but are never set.
+  - Inline quoted replies carry a NIP-10 `"reply"` `e` tag parsed into `replyToEventId` (with optional `replyToMessageId` link); `quotedMessageId` remains unused.
 - **Read state is local** (`ChatRoom.lastReadMessageId`) and stays local.
 - **Group-as-sender conversations have their own states.** Group DMs (`GroupDmOutgoingState`) and
   group inbox replies are signed by a quorum, and they show their status as text.

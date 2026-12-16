@@ -3022,7 +3022,7 @@ abstract class NostrDao(
      * messages sent from the first; that needs the inbound payload keyed on the rumor
      * it came from, which is a change to identity for every kind, not just this one.
      */
-    private suspend fun persistInboundChatMessage(
+    internal suspend fun persistInboundChatMessage(
         decryptedGiftWrapPayload: GiftWrapPayload,
         activeKeyPair: KeyPair
     ) {

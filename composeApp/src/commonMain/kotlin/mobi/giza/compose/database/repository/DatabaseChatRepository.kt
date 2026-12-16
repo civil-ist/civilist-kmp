@@ -1220,9 +1220,18 @@ class DatabaseChatRepository(
                     localParticipant.participant.relayHint?.let { NormalizedRelayUrl(it) }
                 )
             }
-            val canonicalReplyToEventId = replyToEventId?.let { id ->
-                database.giftWrapPayloadDao().getById(id)?.rumorEventId()
-                    ?: mobi.giza.compose.nostr.ChatReplies.normalizeEventIdOrNull(id)
+            val canonicalReplyToEventId = if (directMessageRecipientPublicKey == null) {
+                replyToEventId?.let { id ->
+                    database.giftWrapPayloadDao().getById(id)?.rumorEventId()
+                        ?: mobi.giza.compose.nostr.ChatReplies.normalizeEventIdOrNull(id)
+                }
+            } else {
+                null
+            }
+            val effectiveReplyToMessageId = if (directMessageRecipientPublicKey == null) {
+                replyToMessageId
+            } else {
+                null
             }
             val baseTags = (
                 receiverTags + mobi.giza.compose.nostr.ChatReplies.assembleReplyTags(canonicalReplyToEventId)
@@ -1266,7 +1275,7 @@ class DatabaseChatRepository(
                     giftWrapPayloadId = giftWrapPayloadId,
                     marmotGroupEventId = null,
                     marmotInnerEventId = null,
-                    replyToMessageId = replyToMessageId,
+                    replyToMessageId = effectiveReplyToMessageId,
                     replyToEventId = canonicalReplyToEventId,
                     expiresAt = payload.expiresAt,
                 )
