@@ -536,10 +536,7 @@ expiry, and the unlinked-wrap rule deletes it then. While the row is there, a re
 event already stored and opens nothing. The tombstone lasts two days longer still, for a relay
 that serves the wrap after it should have dropped it.
 
-Not needed: the "This message has disappeared" placeholder for a quoted line. In NIP-17 rooms
-nothing sets or reads `ChatMessage.replyToMessageId` or `quotedMessageId` outside the model, so
-no NIP-17 line quotes another. A group's direct messages do have replies, and Phase 7 deals with
-those.
+Note: inline quoted replies carry `replyToEventId` / `replyToMessageId` across both Marmot and NIP-17 rooms; when the original target message has expired and is no longer stored locally, the quote block falls back to the `"Original message unavailable"` label. A group's direct messages do not quote public group lines, and Phase 7 deals with those.
 
 ### Phase 5: protocol payloads, released when their session is done
 
