@@ -13,8 +13,10 @@ import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.extensions.shortened
 import mobi.giza.compose.managers.FrostSigningManager
@@ -46,6 +48,9 @@ class GroupSecretViewModel(
     /** The opened plaintext, by request id. Never written anywhere else. */
     var revealed: Pair<String, String>? by mutableStateOf(null)
         private set
+
+    private var revealJob: Job? = null
+    private var revealGeneration: Long = 0L
 
     val isActionPending: MutableState<Boolean> = mutableStateOf(false)
 
@@ -159,18 +164,27 @@ class GroupSecretViewModel(
      * view model holds the only copy, and a hide or a back is the end of it (D11).
      */
     fun reveal(requestId: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        revealJob?.cancel()
+        val generation = ++revealGeneration
+        revealJob = viewModelScope.launch(Dispatchers.IO) {
             val plaintext = storedSecretRepository.reveal(requestId) ?: return@launch
-            viewModelScope.launch(Dispatchers.Main) { revealed = requestId to plaintext }
+            withContext(Dispatchers.Main) {
+                if (revealGeneration == generation) {
+                    revealed = requestId to plaintext
+                }
+            }
         }
     }
 
     fun hide() {
+        revealGeneration++
+        revealJob?.cancel()
+        revealJob = null
         revealed = null
     }
 
     override fun onCleared() {
-        revealed = null
+        hide()
         super.onCleared()
     }
 

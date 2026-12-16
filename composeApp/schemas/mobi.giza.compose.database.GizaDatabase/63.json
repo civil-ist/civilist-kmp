@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 63,
-    "identityHash": "f3acc2b8e0294ebc2128a11499a1dbdb",
+    "identityHash": "1fc1ff5736b2cbe6729d4c731e5ceaa2",
     "entities": [
       {
         "tableName": "BroadcastNostrEventReceipt",
@@ -5021,7 +5021,7 @@
       },
       {
         "tableName": "StoredSecret",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `userPublicKey` TEXT NOT NULL, `type` TEXT NOT NULL, `label` TEXT NOT NULL, `thresholdPublicKey` TEXT NOT NULL, `npub` TEXT, `capsule` TEXT, `ciphertext` TEXT, `threshold` INTEGER NOT NULL, `dealerPublicKey` TEXT NOT NULL, `dealEventId` TEXT NOT NULL, `dealHash` TEXT NOT NULL, `state` TEXT NOT NULL, `recordSessionId` TEXT, `failureReason` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `savedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `userPublicKey` TEXT NOT NULL, `type` TEXT NOT NULL, `label` TEXT NOT NULL, `thresholdPublicKey` TEXT NOT NULL, `npub` TEXT, `capsule` TEXT, `ciphertext` TEXT, `threshold` INTEGER NOT NULL, `dealerPublicKey` TEXT NOT NULL, `dealEventId` TEXT NOT NULL, `dealHash` TEXT NOT NULL, `state` TEXT NOT NULL, `recordSessionId` TEXT, `failureReason` TEXT, `walScrubPending` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `savedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -5113,6 +5113,12 @@
             "fieldPath": "failureReason",
             "columnName": "failureReason",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "walScrubPending",
+            "columnName": "walScrubPending",
+            "affinity": "INTEGER",
+            "notNull": true
           },
           {
             "fieldPath": "createdAt",
@@ -5242,7 +5248,7 @@
       },
       {
         "tableName": "StoredSecretRecovery",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `secretId` TEXT NOT NULL, `requesterPublicKey` TEXT NOT NULL, `requesterHostKey` TEXT NOT NULL, `reason` TEXT NOT NULL, `state` TEXT NOT NULL, `openedAt` INTEGER, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`secretId`) REFERENCES `StoredSecret`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `secretId` TEXT NOT NULL, `requesterPublicKey` TEXT NOT NULL, `requesterHostKey` TEXT NOT NULL, `reason` TEXT NOT NULL, `state` TEXT NOT NULL, `openedAt` INTEGER, `walScrubPending` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`secretId`) REFERENCES `StoredSecret`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -5284,6 +5290,12 @@
             "fieldPath": "openedAt",
             "columnName": "openedAt",
             "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "walScrubPending",
+            "columnName": "walScrubPending",
+            "affinity": "INTEGER",
+            "notNull": true
           },
           {
             "fieldPath": "createdAt",
@@ -8264,7 +8276,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'f3acc2b8e0294ebc2128a11499a1dbdb')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1fc1ff5736b2cbe6729d4c731e5ceaa2')"
     ]
   }
 }

@@ -407,7 +407,7 @@ object FrostSigningManager {
             "A signing session will sign at most $MAX_BATCH_SIZE events, not ${unsignedEvents.size}"
         }
         // What every signer would decline, refused before anybody is asked.
-        StoredSecretRefusal.of(database, ceremony, unsignedEvents)?.let { throw IllegalStateException(it) }
+        StoredSecretRefusal.of(database, ceremony, unsignedEvents, localChatRoom.chatRoom.id)?.let { throw IllegalStateException(it) }
 
         val sessionId = RandomInstance.bytes(32).toHex()
 
@@ -650,6 +650,10 @@ object FrostSigningManager {
             logger.w("Signing proposal $sessionId names key $dkgSessionId, which this device does not hold; dropping")
             return null
         }
+        if (key.origin == KeyOrigin.DEALT && key.chatRoomId != localChatRoom.chatRoom.id) {
+            logger.w("Signing proposal $sessionId names dealt key $dkgSessionId belonging to another group; dropping")
+            return null
+        }
 
         val signerId = signerIdOf(database, key, userPublicKey)
         if (signerId == null) {
@@ -746,7 +750,7 @@ object FrostSigningManager {
 
         // A secret stored with the group: a record or retirement that names the deal this
         // device checked, and nothing else. docs/group-stored-secrets.md, D7.
-        StoredSecretRefusal.of(database, key, unsignedEvents)?.let { why ->
+        StoredSecretRefusal.of(database, key, unsignedEvents, localChatRoom.chatRoom.id)?.let { why ->
             logger.w("Signing proposal $sessionId $why; declining")
             val declined = newSession(sessionId, localChatRoom, innerEvent, userPublicKey, key, signerId, path, generation ?: 0, participantCount = n)
                 .copy(signDeclinedAt = Clock.System.now())
@@ -2836,7 +2840,7 @@ object FrostSigningManager {
         val storedSecretKey = database.dkgSessionDao().getSessionById(session.dkgSessionId)
         val storedSecretEvents = items.mapNotNull { Event.fromJsonOrNull(it.unsignedEventJson) }
         if (storedSecretKey != null) {
-            StoredSecretRefusal.of(database, storedSecretKey, storedSecretEvents)?.let { why ->
+            StoredSecretRefusal.of(database, storedSecretKey, storedSecretEvents, session.chatRoomId)?.let { why ->
                 logger.w("Session $sessionId: $why")
                 update(database, session) { it.copy(signDeclinedAt = Clock.System.now()) }
                 advance(database, localChatRoom, sessionId)

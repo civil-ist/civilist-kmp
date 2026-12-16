@@ -74,6 +74,9 @@ data class StoredSecret(
 
     val failureReason: String? = null,
 
+    /** True after terminal share erasure until [GizaDatabase.scrubFreedPagesVerified] confirms WAL truncation. */
+    val walScrubPending: Boolean = false,
+
     override val createdAt: Instant = Clock.System.now(),
     override val updatedAt: Instant = createdAt,
     override val savedAt: Instant = createdAt,
@@ -131,6 +134,8 @@ data class StoredSecretRecovery(
     val state: mobi.giza.compose.database.model.types.StoredSecretRecoveryState =
         mobi.giza.compose.database.model.types.StoredSecretRecoveryState.REQUESTED,
     val openedAt: Instant? = null,
+    /** True after partial deletion until [GizaDatabase.scrubFreedPagesVerified] confirms WAL truncation. */
+    val walScrubPending: Boolean = false,
     val createdAt: Instant = Clock.System.now(),
     val updatedAt: Instant = createdAt,
 )

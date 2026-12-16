@@ -2,6 +2,7 @@ package mobi.giza.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.PrivateKey
@@ -24,6 +25,9 @@ import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.database.model.types.StoredSecretState
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.nostr.dkg.DkgRitualEvents
+import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import mobi.giza.compose.nostr.frost.tags.FrostKeyTag
+import mobi.giza.compose.nostr.frost.tags.FrostSessionIdTag
 import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
 import mobi.giza.compose.nostr.storedsecret.StoredSecretStatement
 import mobi.giza.compose.nostr.storedsecret.StoredSecretType
@@ -168,5 +172,29 @@ class StoredSecretCrossRoomJvmTest {
         assertFailsWith<IllegalStateException> {
             StoredSecretRecoveryManager.request(bob.db, otherRoom(bob).first, bob.publicKey, bob.privateKey, secret.id, "")
         }
+    }
+
+    @Test
+    fun `another group's proposal cannot sign as this group's stored nsec`() = runBlocking<Unit> {
+        val secret = held(StoredSecretType.NSEC)
+        val (alice, bob) = network.devices
+        val (bobsOther, _) = otherRoom(bob)
+        val author = assertNotNull(secret.npub)
+        val createdAt = 1_700_000_000L
+        val postId = EventHasher.hashId(pubKey = author, createdAt = createdAt, kind = 1, tags = emptyArray(), content = "spoof")
+        val post = Event(postId, author, createdAt, 1, emptyArray(), "spoof", "")
+
+        val dealtKey = assertNotNull(bob.db.dkgSessionDao().getSessionById(secret.id))
+        assertEquals("A stored key belonging to another group", StoredSecretRefusal.of(bob.db, dealtKey, listOf(post), otherRoomId))
+
+        val crossSessionId = "ff".repeat(32)
+        val proposal = event(
+            kind = FrostSigningEvents.PROPOSAL,
+            author = alice.publicKey,
+            content = FrostSigningEvents.encodeProposal(listOf(post)),
+            tags = arrayOf(FrostKeyTag.assemble(secret.id), FrostSessionIdTag.assemble(crossSessionId)),
+        )
+        FrostSigningManager.processSigningPayload(bob.db, bobsOther, proposal, bob.publicKey, bob.privateKey)
+        assertNull(bob.db.frostSigningSessionDao().getSessionById(crossSessionId))
     }
 }

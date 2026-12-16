@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +58,9 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
@@ -162,6 +166,19 @@ fun GroupSecretScreen(
 
     LaunchedEffect(true) {
         if (initialUIState == GroupSecretUIState.Loading) viewModel.initiate()
+    }
+
+    // Forget any revealed plaintext as soon as navigation covers or leaves this screen, or the app backgrounds.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) viewModel.hide()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.hide()
+        }
     }
 
     val title = (viewModel.uiState as? GroupSecretUIState.Loaded)?.secret?.label ?: stringResource(Res.string.stored_secret_title)
@@ -472,13 +489,12 @@ private fun RecoverSection(state: GroupSecretUIState.Loaded, viewModel: GroupSec
                         }
                     }
                     val shown = viewModel.revealed?.takeIf { it.first == entry.recovery.id }?.second
-                    if (entry.isMine && (entry.recovery.state == StoredSecretRecoveryState.OPENED || shown != null)) {
+                    if (state.secret.state == StoredSecretState.HELD && entry.isMine && (entry.recovery.state == StoredSecretRecoveryState.OPENED || shown != null)) {
                         if (shown == null) {
                             Button(onClick = { viewModel.reveal(entry.recovery.id) }) { Text(stringResource(Res.string.stored_secret_reveal)) }
                         } else {
-                            SelectionContainer {
-                                Text(shown, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace))
-                            }
+                            // No SelectionContainer: selection/keyboard copy would bypass ClipboardExpiry.clearLater.
+                            Text(shown, style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace))
                             Text(
                                 stringResource(Res.string.stored_secret_reveal_note),
                                 style = MaterialTheme.typography.bodySmall,

@@ -6,11 +6,14 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.StoredSecret
+import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
 import mobi.giza.compose.database.model.types.StoredSecretState
 import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
 import mobi.giza.compose.nostr.storedsecret.StoredSecretType
 
 /**
@@ -66,5 +69,30 @@ class StoredSecretRetireJvmTest {
         }
         // And it cannot be retired twice.
         assertFailsWith<IllegalStateException> { StoredSecretManager.proposeRetire(bob.db, bob.room, bob.publicKey, secret.id) }
+    }
+
+    @Test
+    fun `retiring a secret closes an already OPENED recovery and prevents opening`() = runBlocking<Unit> {
+        val secret = held(StoredSecretType.OPAQUE)
+        val (alice, bob) = network.devices
+        val req = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "Before retire")
+        network.pump()
+        StoredSecretRecoveryManager.approve(alice.db, alice.room, alice.publicKey, alice.privateKey, req.id)
+        network.pump()
+        assertEquals("the wifi password", StoredSecretRecoveryManager.open(bob.db, req.id, bob.publicKey, bob.privateKey))
+        assertEquals(StoredSecretRecoveryState.OPENED, bob.db.storedSecretDao().getRecovery(req.id)!!.state)
+
+        StoredSecretManager.proposeRetire(alice.db, alice.room, alice.publicKey, secret.id)
+        network.pump()
+        network.approveAllSigning()
+
+        assertNull(StoredSecretRecoveryManager.open(bob.db, req.id, bob.publicKey, bob.privateKey))
+        assertNull(StoredSecretRecoveryManager.reveal(bob.db, req.id, bob.publicKey, bob.privateKey))
+        assertEquals(StoredSecretRecoveryState.CLOSED, bob.db.storedSecretDao().getRecovery(req.id)!!.state)
+        assertTrue(
+            bob.db.marmotInnerEventDao()
+                .getByChatRoomAndKinds(network.roomId, listOf(StoredSecretEvents.RECOVERY_PARTIAL))
+                .isEmpty()
+        )
     }
 }

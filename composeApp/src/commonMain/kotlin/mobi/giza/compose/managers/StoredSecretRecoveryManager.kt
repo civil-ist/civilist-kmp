@@ -1,5 +1,6 @@
 package mobi.giza.compose.managers
 
+import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -252,7 +253,9 @@ object StoredSecretRecoveryManager {
         val recovery = database.storedSecretDao().getRecovery(requestId) ?: return null
         if (recovery.requesterPublicKey != userPublicKey) return null
         if (recovery.state != StoredSecretRecoveryState.REQUESTED && recovery.state != StoredSecretRecoveryState.OPENED) return null
-        val secret = database.storedSecretDao().getById(recovery.secretId)?.takeIf { it.type == StoredSecretType.OPAQUE } ?: return null
+        val secret = database.storedSecretDao().getById(recovery.secretId)
+            ?.takeIf { it.type == StoredSecretType.OPAQUE && it.state == StoredSecretState.HELD }
+            ?: return null
         val key = database.dkgSessionDao().getSessionById(secret.id) ?: return null
         val shares = ShareGenerations.active(database, key)
         val capsule = pointOf(secret.capsule) ?: return null
@@ -291,16 +294,35 @@ object StoredSecretRecoveryManager {
     }
 
     /**
-     * The plaintext of [requestId], once: the partials that open it are deleted as it is read,
-     * and the request is [StoredSecretRecoveryState.CLOSED]. What the screen holds in memory is
+     * The plaintext of [requestId], once: the partials that open it are deleted atomically with
+     * marking the request [StoredSecretRecoveryState.CLOSED] and recording [walScrubPending], and
+     * the WAL is truncated and verified afterward (D9, D11). What the screen holds in memory is
      * then the only copy, and goes with it -- a hide, a back, or the process being killed. Seeing
-     * it again takes a new request, which the holders answer again (D9, D11).
+     * it again takes a new request, which the holders answer again.
      */
     suspend fun reveal(database: GizaDatabase, requestId: HexKey, userPublicKey: HexKey, nostrPrivateKey: ByteArray): String? {
         val plaintext = open(database, requestId, userPublicKey, nostrPrivateKey) ?: return null
-        val recovery = database.storedSecretDao().getRecovery(requestId) ?: return null
-        database.storedSecretDao().upsert(recovery.copy(state = StoredSecretRecoveryState.CLOSED, updatedAt = Clock.System.now()))
-        forget(database, requestId, userPublicKey)
+        val closed = database.withWriteTransaction {
+            val recovery = database.storedSecretDao().getRecovery(requestId) ?: return@withWriteTransaction false
+            if (recovery.state == StoredSecretRecoveryState.CLOSED || recovery.requesterPublicKey != userPublicKey) {
+                return@withWriteTransaction false
+            }
+            val secret = database.storedSecretDao().getById(recovery.secretId) ?: return@withWriteTransaction false
+            if (secret.type != StoredSecretType.OPAQUE || secret.state != StoredSecretState.HELD) {
+                return@withWriteTransaction false
+            }
+            deletePartialsForRequest(database, secret.chatRoomId, requestId, userPublicKey)
+            database.storedSecretDao().upsert(
+                recovery.copy(
+                    state = StoredSecretRecoveryState.CLOSED,
+                    walScrubPending = true,
+                    updatedAt = Clock.System.now(),
+                )
+            )
+            true
+        }
+        if (!closed) return null
+        scrubRecoveryIfVerified(database, requestId)
         return plaintext
     }
 
@@ -309,14 +331,82 @@ object StoredSecretRecoveryManager {
      * them: after this the secret cannot be opened again from this request (D11).
      */
     suspend fun forget(database: GizaDatabase, requestId: HexKey, userPublicKey: HexKey) {
-        val recovery = database.storedSecretDao().getRecovery(requestId) ?: return
-        if (recovery.requesterPublicKey != userPublicKey) return
-        val secret = database.storedSecretDao().getById(recovery.secretId) ?: return
+        val needsScrub = database.withWriteTransaction {
+            val recovery = database.storedSecretDao().getRecovery(requestId) ?: return@withWriteTransaction false
+            if (recovery.requesterPublicKey != userPublicKey) return@withWriteTransaction false
+            val secret = database.storedSecretDao().getById(recovery.secretId) ?: return@withWriteTransaction false
+            val deleted = deletePartialsForRequest(database, secret.chatRoomId, requestId, userPublicKey)
+            if (deleted && !recovery.walScrubPending) {
+                database.storedSecretDao().upsert(
+                    recovery.copy(walScrubPending = true, updatedAt = Clock.System.now())
+                )
+            }
+            deleted || recovery.walScrubPending
+        }
+        if (needsScrub) scrubRecoveryIfVerified(database, requestId)
+    }
+
+    /** Finishes any partial deletion or WAL scrub left incomplete by a crash before restart. */
+    internal suspend fun resumeCleanup(database: GizaDatabase, secretId: HexKey, userPublicKey: HexKey): Boolean {
+        val secret = database.storedSecretDao().getById(secretId) ?: return false
+        val isTerminalSecret = secret.state == StoredSecretState.RETIRED || secret.state == StoredSecretState.FAILED
+        var moved = false
+        for (recovery in database.storedSecretDao().getRecoveries(secretId)) {
+            if (recovery.state != StoredSecretRecoveryState.CLOSED && !isTerminalSecret) continue
+            val (changedInTx, needsScrub) = database.withWriteTransaction {
+                val current = database.storedSecretDao().getRecovery(recovery.id) ?: return@withWriteTransaction false to false
+                val targetUser = if (isTerminalSecret) null else userPublicKey
+                val deleted = deletePartialsForRequest(database, secret.chatRoomId, current.id, targetUser)
+                val closeState = if (isTerminalSecret && current.state != StoredSecretRecoveryState.CLOSED && current.state != StoredSecretRecoveryState.DECLINED) {
+                    StoredSecretRecoveryState.CLOSED
+                } else {
+                    current.state
+                }
+                val stateChanged = closeState != current.state
+                val scrubFlag = current.walScrubPending || deleted || stateChanged
+                if (stateChanged || deleted && !current.walScrubPending) {
+                    database.storedSecretDao().upsert(
+                        current.copy(
+                            state = closeState,
+                            walScrubPending = scrubFlag,
+                            updatedAt = Clock.System.now(),
+                        )
+                    )
+                }
+                (stateChanged || deleted) to scrubFlag
+            }
+            val scrubbed = if (needsScrub) scrubRecoveryIfVerified(database, recovery.id) else false
+            if (changedInTx || scrubbed) moved = true
+        }
+        return moved
+    }
+
+    internal suspend fun deletePartialsForRequest(
+        database: GizaDatabase,
+        chatRoomId: String,
+        requestId: HexKey,
+        toPublicKey: HexKey?,
+    ): Boolean {
+        var deleted = false
         database.marmotInnerEventDao()
-            .getByChatRoomAndKinds(secret.chatRoomId, listOf(StoredSecretEvents.RECOVERY_PARTIAL))
-            .filter { StoredSecretEvents.parseRequestId(it.tags) == requestId && StoredSecretEvents.value(it.tags, StoredSecretEvents.TO_TAG) == userPublicKey }
-            .forEach { database.marmotInnerEventDao().deleteById(it.id) }
-        database.scrubFreedPages()
+            .getByChatRoomAndKinds(chatRoomId, listOf(StoredSecretEvents.RECOVERY_PARTIAL))
+            .filter {
+                StoredSecretEvents.parseRequestId(it.tags) == requestId &&
+                    (toPublicKey == null || StoredSecretEvents.value(it.tags, StoredSecretEvents.TO_TAG) == toPublicKey)
+            }
+            .forEach { row ->
+                database.marmotInnerEventDao().deleteById(row.id)
+                deleted = true
+            }
+        return deleted
+    }
+
+    private suspend fun scrubRecoveryIfVerified(database: GizaDatabase, requestId: HexKey): Boolean {
+        if (!database.scrubFreedPagesVerified()) return false
+        val current = database.storedSecretDao().getRecovery(requestId) ?: return false
+        if (!current.walScrubPending) return true
+        database.storedSecretDao().upsert(current.copy(walScrubPending = false))
+        return true
     }
 
     // ---- helpers -------------------------------------------------------------------------------------------------

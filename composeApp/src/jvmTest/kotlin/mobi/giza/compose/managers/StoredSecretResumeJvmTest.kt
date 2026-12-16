@@ -19,6 +19,7 @@ import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.model.types.KeyOrigin
 import mobi.giza.compose.database.model.types.ShareGenerationState
+import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
 import mobi.giza.compose.database.model.types.StoredSecretState
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.nostr.dkg.DkgRitualEvents
@@ -194,6 +195,56 @@ class StoredSecretResumeJvmTest {
             bob.db.keyShareDao().getGenerations(dealt.id)
                 .all { it.secretShare == null && it.state == ShareGenerationState.WIPED }
         )
+        assertEquals(0, StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey))
+    }
+
+    @Test
+    fun `a retired secret with cleared share rows and pending WAL scrub finishes scrubbing on restart`() = runBlocking<Unit> {
+        val secret = held()
+        val (_, bob) = network.devices
+
+        // Simulate crash after commit (rows cleared and RETIRED) but before WAL truncation verified.
+        val key = bob.db.dkgSessionDao().getSessionById(secret.id)!!
+        bob.db.dkgSessionDao().upsert(key.copy(secretShare = null, round1Random = "", round2AuxRandom = ""))
+        bob.db.keyShareDao().getGenerations(secret.id).forEach { row ->
+            bob.db.keyShareDao().upsert(row.copy(secretShare = null, state = ShareGenerationState.WIPED))
+        }
+        bob.db.storedSecretDao().upsert(bob.secret(secret.id)!!.copy(state = StoredSecretState.RETIRED, walScrubPending = true))
+
+        assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
+        assertEquals(false, bob.secret(secret.id)!!.walScrubPending)
+        assertEquals(0, StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey))
+    }
+
+    @Test
+    fun `a closed recovery left with partials and pending WAL scrub before a crash is cleaned on restart`() = runBlocking<Unit> {
+        val secret = held(StoredSecretType.OPAQUE)
+        val (alice, bob) = network.devices
+        val req = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "")
+        network.pump()
+        StoredSecretRecoveryManager.approve(alice.db, alice.room, alice.publicKey, alice.privateKey, req.id)
+        network.pump()
+
+        // Simulate crash after marking CLOSED with walScrubPending = true before partial deletion/scrub completed.
+        val closed = bob.db.storedSecretDao().getRecovery(req.id)!!.copy(
+            state = StoredSecretRecoveryState.CLOSED,
+            walScrubPending = true,
+        )
+        bob.db.storedSecretDao().upsert(closed)
+        assertTrue(
+            bob.db.marmotInnerEventDao()
+                .getByChatRoomAndKinds(network.roomId, listOf(StoredSecretEvents.RECOVERY_PARTIAL))
+                .any { StoredSecretEvents.parseRequestId(it.tags) == req.id }
+        )
+
+        assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
+        assertTrue(
+            bob.db.marmotInnerEventDao()
+                .getByChatRoomAndKinds(network.roomId, listOf(StoredSecretEvents.RECOVERY_PARTIAL))
+                .none { StoredSecretEvents.parseRequestId(it.tags) == req.id }
+        )
+        assertEquals(false, bob.db.storedSecretDao().getRecovery(req.id)!!.walScrubPending)
+        assertNull(StoredSecretRecoveryManager.open(bob.db, req.id, bob.publicKey, bob.privateKey))
         assertEquals(0, StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey))
     }
 }

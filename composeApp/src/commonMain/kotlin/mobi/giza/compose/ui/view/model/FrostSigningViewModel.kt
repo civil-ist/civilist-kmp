@@ -83,6 +83,9 @@ class FrostSigningViewModel(
                     if (notes == null && items.isNotEmpty()) {
                         notes = frostSigningRepository.proposalNotes(chatRoomId, sessionId, proposedEvents(items))
                     }
+                    val signsAs = session?.dkgSessionId?.let {
+                        frostSigningRepository.storedKeyLabels(chatRoomId)[it]
+                    }
                     // Read per emission rather than derived from `messages`: who
                     // the session is waiting on is the manager's rule, and it is
                     // not the same rule at every stage. See
@@ -108,6 +111,7 @@ class FrostSigningViewModel(
                             .toSet(),
                         silent = owed,
                         proposalNotes = notes.orEmpty(),
+                        signsAs = signsAs,
                     )
                 }
         }

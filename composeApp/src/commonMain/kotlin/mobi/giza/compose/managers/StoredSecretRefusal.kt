@@ -27,21 +27,23 @@ object StoredSecretRefusal {
     /** The kinds a stored nsec signs: what a signer can be shown before signing (D8). */
     val SIGNABLE_KINDS: Set<Int> = mobi.giza.compose.nostr.GroupEventProposal.ACCEPTED_KINDS
 
-    suspend fun of(database: GizaDatabase, key: DkgSession, events: List<Event>): String? {
-        if (key.origin == KeyOrigin.DEALT) return storedKeyRefusal(database, key, events)
+    suspend fun of(database: GizaDatabase, key: DkgSession, events: List<Event>, chatRoomId: String? = null): String? {
+        if (key.origin == KeyOrigin.DEALT) return storedKeyRefusal(database, key, events, chatRoomId)
         events.forEach { event ->
             when (event.kind) {
-                StoredSecretEvents.RECORD -> recordRefusal(database, key, event)?.let { return it }
-                StoredSecretEvents.RETIRE -> retireRefusal(database, key, event)?.let { return it }
+                StoredSecretEvents.RECORD -> recordRefusal(database, key, event, chatRoomId)?.let { return it }
+                StoredSecretEvents.RETIRE -> retireRefusal(database, key, event, chatRoomId)?.let { return it }
             }
         }
         return null
     }
 
     /** Whether a stored key may sign [events] at all, before anybody is asked. */
-    private suspend fun storedKeyRefusal(database: GizaDatabase, key: DkgSession, events: List<Event>): String? {
+    private suspend fun storedKeyRefusal(database: GizaDatabase, key: DkgSession, events: List<Event>, chatRoomId: String?): String? {
         val secret = database.storedSecretDao().getById(key.id) ?: return "A stored key this device has no record of"
         return when {
+            secret.chatRoomId != key.chatRoomId || (chatRoomId != null && (secret.chatRoomId != chatRoomId || key.chatRoomId != chatRoomId)) ->
+                "A stored key belonging to another group"
             secret.type != mobi.giza.compose.nostr.storedsecret.StoredSecretType.NSEC -> "A stored secret doesn't sign"
             secret.state != StoredSecretState.HELD -> "This key is still being stored"
             events.any { it.kind !in SIGNABLE_KINDS } -> "A stored key signs a profile or a post, and nothing else"
@@ -50,11 +52,12 @@ object StoredSecretRefusal {
         }
     }
 
-    private suspend fun recordRefusal(database: GizaDatabase, key: DkgSession, event: Event): String? {
+    private suspend fun recordRefusal(database: GizaDatabase, key: DkgSession, event: Event, chatRoomId: String?): String? {
         val statement = StoredSecretStatement.decode(event.content) ?: return "A record that can't be read"
         val secret = database.storedSecretDao().getById(statement.secret) ?: return "A record for a secret this device doesn't hold"
         return when {
-            secret.chatRoomId != key.chatRoomId -> "A record for a secret another group holds"
+            secret.chatRoomId != key.chatRoomId || (chatRoomId != null && secret.chatRoomId != chatRoomId) ->
+                "A record for a secret another group holds"
             statement.deal != secret.dealHash -> "A record for another deal than the one this device checked"
             secret.state == StoredSecretState.FAILED -> "A record for a secret that couldn't be stored"
             secret.state == StoredSecretState.RETIRED -> "A record for a secret the group no longer holds"
@@ -62,11 +65,12 @@ object StoredSecretRefusal {
         }
     }
 
-    private suspend fun retireRefusal(database: GizaDatabase, key: DkgSession, event: Event): String? {
+    private suspend fun retireRefusal(database: GizaDatabase, key: DkgSession, event: Event, chatRoomId: String?): String? {
         val statement = StoredSecretStatement.decode(event.content) ?: return "A retirement that can't be read"
         val secret = database.storedSecretDao().getById(statement.secret) ?: return "A retirement for a secret this device doesn't hold"
         return when {
-            secret.chatRoomId != key.chatRoomId -> "A retirement for a secret another group holds"
+            secret.chatRoomId != key.chatRoomId || (chatRoomId != null && secret.chatRoomId != chatRoomId) ->
+                "A retirement for a secret another group holds"
             secret.state != StoredSecretState.HELD -> "A retirement for a secret the group doesn't hold"
             else -> null
         }

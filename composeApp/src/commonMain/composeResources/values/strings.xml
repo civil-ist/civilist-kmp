@@ -1201,6 +1201,8 @@
     <string name="stored_secret_answer_sent">Answer sent</string>
     <string name="stored_secret_recovered_note">Opened by %1$s. They now hold it in full; store a new version if that matters.</string>
     <string name="stored_secret_signs_as">Signs as %1$s</string>
+    <string name="stored_secret_signing_footer_one">Signed by the group's holders, not by you. Once enough holders sign, this is published as %1$s, not the group's own key.</string>
+    <string name="stored_secret_signing_footer_many">Signed by the group's holders, not by you. Once enough holders sign, these are published as %1$s, not the group's own key.</string>
     <string name="stored_secret_holds_size">%1$d bytes</string>
     <string name="posting_as_stored_key">Posting as %1$s</string>
     <string name="stored_secret_retire">Stop holding this</string>

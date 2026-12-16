@@ -68,6 +68,9 @@ import mobi.giza.compose.resources.sign
 import mobi.giza.compose.resources.sign_with_the_group_s_key
 import mobi.giza.compose.resources.signed_their_part
 import mobi.giza.compose.resources.signers_have_not_signed
+import mobi.giza.compose.resources.stored_secret_signing_footer_many
+import mobi.giza.compose.resources.stored_secret_signing_footer_one
+import mobi.giza.compose.resources.stored_secret_signs_as
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.FrostSigningSession
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
@@ -209,7 +212,7 @@ fun FrostSigningScreen(
                 ) {
                     when {
                         isWallet -> Text(text = WalletRefusal.REASON, color = MaterialTheme.colorScheme.error)
-                        else -> WhatIsBeingSigned(proposed, state.items.size)
+                        else -> WhatIsBeingSigned(proposed, state.items.size, signsAs = state.signsAs)
                     }
 
                     // A confederation event's terms and what this device could not check
@@ -471,7 +474,7 @@ private fun Loading(padding: androidx.compose.foundation.layout.PaddingValues) {
  * sign something they cannot check.
  */
 @Composable
-private fun WhatIsBeingSigned(events: List<Event>, expected: Int) {
+private fun WhatIsBeingSigned(events: List<Event>, expected: Int, signsAs: String? = null) {
     if (expected == 0 || events.size != expected) {
         Text(
             text = if (expected <= 1) {
@@ -487,6 +490,13 @@ private fun WhatIsBeingSigned(events: List<Event>, expected: Int) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space200)) {
+        if (signsAs != null) {
+            Text(
+                text = stringResource(Res.string.stored_secret_signs_as, signsAs),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         if (events.size > 1) {
             Text(
                 text = stringResource(Res.string.events_signed_together, events.size),
@@ -501,9 +511,17 @@ private fun WhatIsBeingSigned(events: List<Event>, expected: Int) {
         }
 
         Text(
-            text = "Signed by the group, not by you. Once enough members sign, " +
-                (if (events.size > 1) "these are" else "this is") +
-                " published under the group's shared key.",
+            text = if (signsAs != null) {
+                stringResource(
+                    if (events.size > 1) Res.string.stored_secret_signing_footer_many
+                    else Res.string.stored_secret_signing_footer_one,
+                    signsAs,
+                )
+            } else {
+                "Signed by the group, not by you. Once enough members sign, " +
+                    (if (events.size > 1) "these are" else "this is") +
+                    " published under the group's shared key."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

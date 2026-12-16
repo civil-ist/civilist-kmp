@@ -6,7 +6,9 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -29,6 +31,8 @@ import mobi.giza.compose.managers.StoredSecretNetwork
 import mobi.giza.compose.nostr.storedsecret.StoredSecretType
 import mobi.giza.compose.repository.ChatRepository
 import mobi.giza.compose.repository.NostrRepository
+import mobi.giza.compose.repository.StoredSecretRepository
+import mobi.giza.compose.ui.view.state.FrostSigningUIState
 import mobi.giza.compose.ui.view.state.GroupSecretUIState
 import mobi.giza.compose.ui.view.state.GroupSecretsUIState
 import mobi.giza.compose.ui.view.state.ProposalListUIState
@@ -117,5 +121,42 @@ class StoredSecretScreensJvmTest {
         val rows = eventually({ list.uiState as? GroupSecretsUIState.Loaded }) { it.secrets.size == 2 }
         assertEquals(1, rows.secrets.single { it.secret.id == treasury.id }.openProposals)
         assertEquals(0, rows.secrets.single { it.secret.id == archive.id }.openProposals)
+
+        // Direct detail screen discloses the stored key identity (`signsAs`), while a room-key session keeps it null.
+        val storedSigning = FrostSigningViewModel(network.roomId, session.id, bob.publicKey, FrostSigningUIState.Loading, chat, frost).also { it.initiate() }
+        val storedLoaded = eventually({ storedSigning.frostSigningUIState as? FrostSigningUIState.Loaded }) { it.session != null && it.items.isNotEmpty() }
+        assertEquals("Treasury", storedLoaded.signsAs)
+
+        val roomSession = FrostSigningManager.proposeSigning(bob.db, bob.room, bob.publicKey, kind = 1, tags = arrayOf(), content = "Room post")
+        val roomSigning = FrostSigningViewModel(network.roomId, roomSession.id, bob.publicKey, FrostSigningUIState.Loading, chat, frost).also { it.initiate() }
+        val roomLoaded = eventually({ roomSigning.frostSigningUIState as? FrostSigningUIState.Loaded }) { it.session != null && it.items.isNotEmpty() }
+        assertNull(roomLoaded.signsAs)
+    }
+
+    @Test
+    fun `hiding clears revealed state and invalidates an in-flight reveal`() = runBlocking<Unit> {
+        val all = network.all()
+        val bob = all[1]
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<String?>()
+        val repo = object : StoredSecretRepository by DatabaseStoredSecretRepository(bob.db, MutableStateFlow(null)) {
+            override suspend fun reveal(requestId: HexKey): String? {
+                started.complete(Unit)
+                return gate.await()
+            }
+        }
+        val chat = chatRepository(bob.room)
+        val nostr = object : NostrRepository by NostrRepository.NO_OP_NOSTR_REPOSITORY {
+            override suspend fun getProfileWithPublicKey(publicKey: HexKey): mobi.giza.compose.database.model.Profile? = null
+        }
+        val frost = DatabaseFrostSigningRepository(bob.db, scope)
+        val vm = GroupSecretViewModel(network.roomId, "secret-1", GroupSecretUIState.Loading, chat, nostr, frost, repo)
+
+        vm.reveal("req-1")
+        withTimeout(2_000) { started.await() }
+        vm.hide()
+        gate.complete("late-secret-plaintext")
+        delay(100)
+        assertNull(vm.revealed)
     }
 }
