@@ -4,6 +4,7 @@ import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
+import androidx.room3.Transaction
 import androidx.room3.Upsert
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
@@ -81,6 +82,21 @@ interface InboxKeyDao {
     @Upsert
     suspend fun upsertKey(key: InboxKey)
 
+    @Query(
+        "UPDATE InboxKeyCeremony SET round1Random = NULL, round2AuxRandom = NULL, " +
+            "stage = CASE WHEN stage NOT IN ('COMPLETE', 'FAILED') THEN 'FAILED' ELSE stage END, " +
+            "failureReason = CASE WHEN stage NOT IN ('COMPLETE', 'FAILED') THEN 'The inbox key was wiped' ELSE failureReason END, " +
+            "updatedAt = :at WHERE chatRoomId = :chatRoomId AND userPublicKey = :userPublicKey"
+    )
+    suspend fun purgeCeremonyInputs(chatRoomId: String, userPublicKey: HexKey, at: Instant)
+
     @Query("UPDATE InboxKey SET secretKey = NULL, recoveryData = NULL, state = 'WIPED', wipedAt = :at WHERE chatRoomId = :chatRoomId AND userPublicKey = :userPublicKey")
-    suspend fun wipeKeys(chatRoomId: String, userPublicKey: HexKey, at: Instant)
+    suspend fun wipeKeyRows(chatRoomId: String, userPublicKey: HexKey, at: Instant)
+
+    /** Removes every deterministic input as well as the resulting key; safe to repeat after a crash. */
+    @Transaction
+    suspend fun wipeKeys(chatRoomId: String, userPublicKey: HexKey, at: Instant) {
+        purgeCeremonyInputs(chatRoomId, userPublicKey, at)
+        wipeKeyRows(chatRoomId, userPublicKey, at)
+    }
 }
