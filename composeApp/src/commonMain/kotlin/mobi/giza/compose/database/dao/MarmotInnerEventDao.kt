@@ -84,4 +84,15 @@ interface MarmotInnerEventDao {
     @Query("DELETE FROM MarmotInnerEvent WHERE id = :id")
     suspend fun deleteById(id: String)
 
+    /** Irreversibly removes purged inner payloads without breaking replay foreign keys. */
+    @Query("UPDATE MarmotInnerEvent SET content = '', tags = '[]' WHERE id IN (:ids)")
+    suspend fun sanitizePayloadsByIds(ids: List<String>): Int
+
+    /** Removes duplicate encrypted outer copies while retaining ids for sync bookkeeping. */
+    @Query("UPDATE NostrEvent SET content = '' WHERE id IN (:ids)")
+    suspend fun sanitizeOuterNostrEventsByIds(ids: List<String>): Int
+
+    @Query("UPDATE MarmotGroupEvent SET encryptedContent = '' WHERE id IN (:ids)")
+    suspend fun sanitizeOuterGroupEventsByIds(ids: List<String>): Int
+
 }
