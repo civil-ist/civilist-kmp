@@ -41,6 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -617,6 +618,15 @@ private fun ProposalCard(
 
                     proposal.signsAs?.let { label ->
                         Text(text = stringResource(Res.string.stored_secret_signs_as, label), color = cardContentColor)
+                        proposal.signsAsPubKey?.let { key ->
+                            Text(
+                                text = key,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = cardContentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
 
                     Text(text = statusOf(proposal), color = cardContentColor)

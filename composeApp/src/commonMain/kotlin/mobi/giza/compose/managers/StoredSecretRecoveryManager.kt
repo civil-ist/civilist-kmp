@@ -302,14 +302,14 @@ object StoredSecretRecoveryManager {
      */
     suspend fun reveal(database: GizaDatabase, requestId: HexKey, userPublicKey: HexKey, nostrPrivateKey: ByteArray): String? {
         val plaintext = open(database, requestId, userPublicKey, nostrPrivateKey) ?: return null
-        val closed = database.withWriteTransaction {
-            val recovery = database.storedSecretDao().getRecovery(requestId) ?: return@withWriteTransaction false
+        val scrubToken = database.withWriteTransaction<Long?> {
+            val recovery = database.storedSecretDao().getRecovery(requestId) ?: return@withWriteTransaction null
             if (recovery.state == StoredSecretRecoveryState.CLOSED || recovery.requesterPublicKey != userPublicKey) {
-                return@withWriteTransaction false
+                return@withWriteTransaction null
             }
-            val secret = database.storedSecretDao().getById(recovery.secretId) ?: return@withWriteTransaction false
+            val secret = database.storedSecretDao().getById(recovery.secretId) ?: return@withWriteTransaction null
             if (secret.type != StoredSecretType.OPAQUE || secret.state != StoredSecretState.HELD) {
-                return@withWriteTransaction false
+                return@withWriteTransaction null
             }
             deletePartialsForRequest(database, secret.chatRoomId, requestId, userPublicKey)
             database.storedSecretDao().upsert(
@@ -319,10 +319,9 @@ object StoredSecretRecoveryManager {
                     updatedAt = Clock.System.now(),
                 )
             )
-            true
-        }
-        if (!closed) return null
-        scrubRecoveryIfVerified(database, requestId)
+            StoredSecretWalScrub.markDirty(StoredSecretWalScrub.recoveryKey(requestId))
+        } ?: return null
+        scrubRecoveryIfVerified(database, requestId, scrubToken)
         return plaintext
     }
 
@@ -331,19 +330,26 @@ object StoredSecretRecoveryManager {
      * them: after this the secret cannot be opened again from this request (D11).
      */
     suspend fun forget(database: GizaDatabase, requestId: HexKey, userPublicKey: HexKey) {
-        val needsScrub = database.withWriteTransaction {
-            val recovery = database.storedSecretDao().getRecovery(requestId) ?: return@withWriteTransaction false
-            if (recovery.requesterPublicKey != userPublicKey) return@withWriteTransaction false
-            val secret = database.storedSecretDao().getById(recovery.secretId) ?: return@withWriteTransaction false
+        val scrubToken = database.withWriteTransaction<Long?> {
+            val recovery = database.storedSecretDao().getRecovery(requestId) ?: return@withWriteTransaction null
+            if (recovery.requesterPublicKey != userPublicKey) return@withWriteTransaction null
+            val secret = database.storedSecretDao().getById(recovery.secretId) ?: return@withWriteTransaction null
             val deleted = deletePartialsForRequest(database, secret.chatRoomId, requestId, userPublicKey)
-            if (deleted && !recovery.walScrubPending) {
-                database.storedSecretDao().upsert(
-                    recovery.copy(walScrubPending = true, updatedAt = Clock.System.now())
-                )
+            val key = StoredSecretWalScrub.recoveryKey(requestId)
+            when {
+                deleted -> {
+                    if (!recovery.walScrubPending) {
+                        database.storedSecretDao().upsert(
+                            recovery.copy(walScrubPending = true, updatedAt = Clock.System.now())
+                        )
+                    }
+                    StoredSecretWalScrub.markDirty(key)
+                }
+                recovery.walScrubPending -> StoredSecretWalScrub.currentGeneration(key)
+                else -> null
             }
-            deleted || recovery.walScrubPending
         }
-        if (needsScrub) scrubRecoveryIfVerified(database, requestId)
+        if (scrubToken != null) scrubRecoveryIfVerified(database, requestId, scrubToken)
     }
 
     /** Finishes any partial deletion or WAL scrub left incomplete by a crash before restart. */
@@ -353,8 +359,8 @@ object StoredSecretRecoveryManager {
         var moved = false
         for (recovery in database.storedSecretDao().getRecoveries(secretId)) {
             if (recovery.state != StoredSecretRecoveryState.CLOSED && !isTerminalSecret) continue
-            val (changedInTx, needsScrub) = database.withWriteTransaction {
-                val current = database.storedSecretDao().getRecovery(recovery.id) ?: return@withWriteTransaction false to false
+            val (changedInTx, scrubToken) = database.withWriteTransaction {
+                val current = database.storedSecretDao().getRecovery(recovery.id) ?: return@withWriteTransaction false to null
                 val targetUser = if (isTerminalSecret) null else userPublicKey
                 val deleted = deletePartialsForRequest(database, secret.chatRoomId, current.id, targetUser)
                 val closeState = if (isTerminalSecret && current.state != StoredSecretRecoveryState.CLOSED && current.state != StoredSecretRecoveryState.DECLINED) {
@@ -364,7 +370,7 @@ object StoredSecretRecoveryManager {
                 }
                 val stateChanged = closeState != current.state
                 val scrubFlag = current.walScrubPending || deleted || stateChanged
-                if (stateChanged || deleted && !current.walScrubPending) {
+                if (stateChanged || (deleted && !current.walScrubPending)) {
                     database.storedSecretDao().upsert(
                         current.copy(
                             state = closeState,
@@ -373,9 +379,15 @@ object StoredSecretRecoveryManager {
                         )
                     )
                 }
-                (stateChanged || deleted) to scrubFlag
+                val key = StoredSecretWalScrub.recoveryKey(current.id)
+                val token = when {
+                    deleted -> StoredSecretWalScrub.markDirty(key)
+                    scrubFlag -> StoredSecretWalScrub.currentGeneration(key)
+                    else -> null
+                }
+                (stateChanged || deleted) to token
             }
-            val scrubbed = if (needsScrub) scrubRecoveryIfVerified(database, recovery.id) else false
+            val scrubbed = if (scrubToken != null) scrubRecoveryIfVerified(database, recovery.id, scrubToken) else false
             if (changedInTx || scrubbed) moved = true
         }
         return moved
@@ -401,12 +413,19 @@ object StoredSecretRecoveryManager {
         return deleted
     }
 
-    private suspend fun scrubRecoveryIfVerified(database: GizaDatabase, requestId: HexKey): Boolean {
-        if (!database.scrubFreedPagesVerified()) return false
-        val current = database.storedSecretDao().getRecovery(requestId) ?: return false
-        if (!current.walScrubPending) return true
+    private suspend fun scrubRecoveryIfVerified(
+        database: GizaDatabase,
+        requestId: HexKey,
+        expectedGeneration: Long,
+    ): Boolean = StoredSecretWalScrub.verifyAndClear(
+        database = database,
+        key = StoredSecretWalScrub.recoveryKey(requestId),
+        expectedGeneration = expectedGeneration,
+    ) {
+        val current = database.storedSecretDao().getRecovery(requestId) ?: return@verifyAndClear false
+        if (!current.walScrubPending) return@verifyAndClear true
         database.storedSecretDao().upsert(current.copy(walScrubPending = false))
-        return true
+        true
     }
 
     // ---- helpers -------------------------------------------------------------------------------------------------

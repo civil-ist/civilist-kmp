@@ -46,6 +46,7 @@ object ProposedEvent {
         val createdAt: Long,
         val sanitizedContent: String,
         val sanitizedTags: List<List<String>>,
+        val pubKey: HexKey = "",
     )
 
     fun inspect(event: Event): Inspection = Inspection(
@@ -53,6 +54,7 @@ object ProposedEvent {
         createdAt = event.createdAt,
         sanitizedContent = BunkerSanitizer.clean(event.content),
         sanitizedTags = event.tags.map { row -> row.map(BunkerSanitizer::clean) },
+        pubKey = event.pubKey,
     )
 
     /**

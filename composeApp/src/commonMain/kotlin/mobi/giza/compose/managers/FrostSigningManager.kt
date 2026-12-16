@@ -506,6 +506,12 @@ object FrostSigningManager {
             return
         }
 
+        val sessionKey = database.dkgSessionDao().getSessionById(session.dkgSessionId)
+        if (sessionKey != null && isCrossRoomDealtKey(sessionKey, session.chatRoomId, localChatRoom.chatRoom.id)) {
+            failCrossRoomDealtSession(database, session)
+            return
+        }
+
         // A transaction or a sweep is a wallet's to sign, and Giza declines every one
         // (docs/giza-wallet-removal.md, Phase 1). Filed first, by the code that has
         // always filed them, so the decline goes out through [advance] like any other.
@@ -606,6 +612,27 @@ object FrostSigningManager {
         generation = generation
     )
 
+    private fun isCrossRoomDealtKey(
+        key: DkgSession,
+        sessionChatRoomId: String,
+        localChatRoomId: String,
+    ): Boolean =
+        key.origin == KeyOrigin.DEALT && (key.chatRoomId != sessionChatRoomId || key.chatRoomId != localChatRoomId)
+
+    private suspend fun failCrossRoomDealtSession(
+        database: GizaDatabase,
+        session: FrostSigningSession,
+    ) {
+        if (session.stage == FrostSigningStage.COMPLETE || session.stage == FrostSigningStage.FAILED) return
+        logger.w("Signing session ${session.id} references dealt key ${session.dkgSessionId} belonging to another group; failing locally")
+        update(database, session) {
+            it.copy(
+                stage = FrostSigningStage.FAILED,
+                failureReason = "A stored key belonging to another group",
+            )
+        }
+    }
+
     /**
      * Records a proposal. Returns the session, whether it was just created or
      * already known.
@@ -623,6 +650,11 @@ object FrostSigningManager {
         nostrPrivateKey: ByteArray? = null,
     ): FrostSigningSession? {
         database.frostSigningSessionDao().getSessionById(sessionId)?.let { existing ->
+            val existingKey = database.dkgSessionDao().getSessionById(existing.dkgSessionId)
+            if (existingKey != null && isCrossRoomDealtKey(existingKey, existing.chatRoomId, localChatRoom.chatRoom.id)) {
+                failCrossRoomDealtSession(database, existing)
+                return null
+            }
             // The events a session signs are fixed at creation. A second proposal
             // under the same id carrying different ones is either a mistake or an
             // attempt to get two signatures out of one secret nonce, which is how
@@ -1315,6 +1347,10 @@ object FrostSigningManager {
         if (session.stage == FrostSigningStage.COMPLETE || session.stage == FrostSigningStage.FAILED) return
 
         val key = database.dkgSessionDao().getSessionById(session.dkgSessionId) ?: return
+        if (isCrossRoomDealtKey(key, session.chatRoomId, localChatRoom.chatRoom.id)) {
+            failCrossRoomDealtSession(database, session)
+            return
+        }
         val thresholdPublicKey = key.thresholdPublicKey ?: return
         // The generation the session was opened at, never whichever is newest:
         // see FrostSigningSession.generation. Null when this device holds nothing
@@ -2838,6 +2874,10 @@ object FrostSigningManager {
         // And a stored secret's, checked again: a holder can decline the deal, or the
         // group retire the secret, while a member decides. docs/group-stored-secrets.md.
         val storedSecretKey = database.dkgSessionDao().getSessionById(session.dkgSessionId)
+        if (storedSecretKey != null && isCrossRoomDealtKey(storedSecretKey, session.chatRoomId, localChatRoom.chatRoom.id)) {
+            failCrossRoomDealtSession(database, session)
+            return
+        }
         val storedSecretEvents = items.mapNotNull { Event.fromJsonOrNull(it.unsignedEventJson) }
         if (storedSecretKey != null) {
             StoredSecretRefusal.of(database, storedSecretKey, storedSecretEvents, session.chatRoomId)?.let { why ->

@@ -9,10 +9,14 @@ import fr.acinq.bitcoin.PrivateKey
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.cryptography.storedsecret.SecretDealer
 import mobi.giza.compose.database.model.types.DkgRitualStage
@@ -38,6 +42,7 @@ class StoredSecretResumeJvmTest {
 
     @AfterTest
     fun close() {
+        StoredSecretWalScrub.verifyScrub = { it.scrubFreedPagesVerified() }
         network.close()
         ExperimentalFeatures.storedSecretsOverride = null
     }
@@ -246,5 +251,68 @@ class StoredSecretResumeJvmTest {
         assertEquals(false, bob.db.storedSecretDao().getRecovery(req.id)!!.walScrubPending)
         assertNull(StoredSecretRecoveryManager.open(bob.db, req.id, bob.publicKey, bob.privateKey))
         assertEquals(0, StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey))
+    }
+
+    @Test
+    fun `concurrent partial deletion preserves walScrubPending when an earlier scrub finishes`() = runBlocking<Unit> {
+        val secret = held(StoredSecretType.OPAQUE)
+        val (alice, bob, carol) = network.devices
+        val req = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "")
+        network.pump()
+        StoredSecretRecoveryManager.approve(alice.db, alice.room, alice.publicKey, alice.privateKey, req.id)
+        network.pump()
+
+        val firstScrubStarted = CompletableDeferred<Unit>()
+        val releaseFirstScrub = CompletableDeferred<Unit>()
+        var scrubCalls = 0
+        StoredSecretWalScrub.verifyScrub = { db ->
+            scrubCalls++
+            when (scrubCalls) {
+                1 -> {
+                    firstScrubStarted.complete(Unit)
+                    releaseFirstScrub.await()
+                    true
+                }
+                2 -> false
+                else -> db.scrubFreedPagesVerified()
+            }
+        }
+
+        val revealJob = launch {
+            assertNotNull(StoredSecretRecoveryManager.reveal(bob.db, req.id, bob.publicKey, bob.privateKey))
+        }
+        withTimeout(2_000) { firstScrubStarted.await() }
+
+        // A late partial arrives for the now-CLOSED request and is deleted while scrub #1 is still in flight.
+        StoredSecretRecoveryManager.approve(carol.db, carol.room, carol.publicKey, carol.privateKey, req.id)
+        val latePartial = carol.db.marmotInnerEventDao()
+            .getByChatRoomAndKinds(network.roomId, listOf(StoredSecretEvents.RECOVERY_PARTIAL))
+            .single { StoredSecretEvents.parseRequestId(it.tags) == req.id && it.publicKey == carol.publicKey }
+        bob.db.marmotInnerEventDao().upsert(latePartial)
+        val latePartialEvent = Event(
+            id = latePartial.id,
+            pubKey = latePartial.publicKey,
+            createdAt = latePartial.createdAt.epochSeconds,
+            kind = latePartial.kind,
+            tags = latePartial.tags,
+            content = latePartial.content,
+            sig = "",
+        )
+        StoredSecretRecoveryManager.process(bob.db, bob.room, latePartialEvent, bob.publicKey, bob.privateKey)
+
+        // Release scrub #1: it must NOT clear walScrubPending because scrub #2 failed after a newer deletion.
+        releaseFirstScrub.complete(Unit)
+        revealJob.join()
+
+        assertTrue(
+            bob.db.marmotInnerEventDao()
+                .getByChatRoomAndKinds(network.roomId, listOf(StoredSecretEvents.RECOVERY_PARTIAL))
+                .none { StoredSecretEvents.parseRequestId(it.tags) == req.id }
+        )
+        assertTrue(bob.db.storedSecretDao().getRecovery(req.id)!!.walScrubPending)
+
+        // Restart recovery scrub retries and clears walScrubPending once verified.
+        assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
+        assertFalse(bob.db.storedSecretDao().getRecovery(req.id)!!.walScrubPending)
     }
 }

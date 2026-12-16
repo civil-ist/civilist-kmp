@@ -13,21 +13,26 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.DkgParticipantMessage
 import mobi.giza.compose.database.model.DkgSession
+import mobi.giza.compose.database.model.FrostSigningItem
 import mobi.giza.compose.database.model.FrostSigningSession
 import mobi.giza.compose.database.model.StoredSecret
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.DkgRitualStage
+import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.model.types.StoredSecretState
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.nostr.dkg.DkgRitualEvents
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.nostr.frost.tags.FrostKeyTag
 import mobi.giza.compose.nostr.frost.tags.FrostSessionIdTag
+import mobi.giza.compose.nostr.frost.tags.FrostSilentMembersTag
 import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
 import mobi.giza.compose.nostr.storedsecret.StoredSecretStatement
 import mobi.giza.compose.nostr.storedsecret.StoredSecretType
@@ -196,5 +201,89 @@ class StoredSecretCrossRoomJvmTest {
         )
         FrostSigningManager.processSigningPayload(bob.db, bobsOther, proposal, bob.publicKey, bob.privateKey)
         assertNull(bob.db.frostSigningSessionDao().getSessionById(crossSessionId))
+    }
+
+    @Test
+    fun `pre-approved stale cross-room session for a dealt key fails locally on replay and resume without publishing`() = runBlocking<Unit> {
+        val secret = held(StoredSecretType.NSEC)
+        val (alice, bob) = network.devices
+        val (bobsOther, _) = otherRoom(bob)
+        val author = assertNotNull(secret.npub)
+        val createdAt = 1_700_000_000L
+        val postId = EventHasher.hashId(pubKey = author, createdAt = createdAt, kind = 1, tags = emptyArray(), content = "stale-spoof")
+        val post = Event(postId, author, createdAt, 1, emptyArray(), "stale-spoof", "")
+
+        suspend fun seedStaleApprovedSession(sessionId: String) {
+            bob.db.frostSigningSessionDao().upsert(
+                FrostSigningSession(
+                    id = sessionId,
+                    chatRoomId = otherRoomId,
+                    coordinatorPublicKey = alice.publicKey,
+                    userPublicKey = bob.publicKey,
+                    dkgSessionId = secret.id,
+                    threshold = 2,
+                    participantCount = 3,
+                    signerId = network.idOf[bob.index],
+                    stage = FrostSigningStage.COLLECTING_NONCES,
+                    signApprovedAt = Clock.System.now(),
+                )
+            )
+            bob.db.frostSigningSessionDao().upsertItems(
+                listOf(
+                    FrostSigningItem(
+                        sessionId = sessionId,
+                        itemIndex = 0,
+                        unsignedEventJson = post.toJson(),
+                        eventId = post.id,
+                        nonceRandom = "f".repeat(64),
+                    )
+                )
+            )
+        }
+
+        // 1. Replaying a proposal (even with silent tag naming Bob) or nonce must fail without publishing.
+        val replaySessionId = "ee".repeat(32)
+        seedStaleApprovedSession(replaySessionId)
+        val resentProposal = event(
+            kind = FrostSigningEvents.PROPOSAL,
+            author = alice.publicKey,
+            content = FrostSigningEvents.encodeProposal(listOf(post)),
+            tags = arrayOf(
+                FrostKeyTag.assemble(secret.id),
+                FrostSessionIdTag.assemble(replaySessionId),
+                FrostSilentMembersTag.assemble(listOf(bob.publicKey)),
+            ),
+        )
+        FrostSigningManager.processSigningPayload(bob.db, bobsOther, resentProposal, bob.publicKey, bob.privateKey)
+        assertEquals(FrostSigningStage.FAILED, bob.db.frostSigningSessionDao().getSessionById(replaySessionId)!!.stage)
+        assertTrue(bob.db.frostSigningSessionDao().getMessagesForSession(replaySessionId).isEmpty())
+
+        val lateNonce = event(
+            kind = FrostSigningEvents.NONCE,
+            author = alice.publicKey,
+            content = "nonce",
+            tags = arrayOf(FrostSessionIdTag.assemble(replaySessionId)),
+        )
+        FrostSigningManager.processSigningPayload(bob.db, bobsOther, lateNonce, bob.publicKey, bob.privateKey)
+        assertEquals(FrostSigningStage.FAILED, bob.db.frostSigningSessionDao().getSessionById(replaySessionId)!!.stage)
+
+        // 2. Startup resumeAnswered / resumeAt must fail stale sessions locally without publishing.
+        val resumeAnsweredId = "dd".repeat(32)
+        seedStaleApprovedSession(resumeAnsweredId)
+        FrostSigningManager.resumeAnswered(bob.db, bobsOther)
+        assertEquals(FrostSigningStage.FAILED, bob.db.frostSigningSessionDao().getSessionById(resumeAnsweredId)!!.stage)
+        assertTrue(bob.db.frostSigningSessionDao().getMessagesForSession(resumeAnsweredId).isEmpty())
+
+        val resumeAtId = "cc".repeat(32)
+        seedStaleApprovedSession(resumeAtId)
+        FrostSigningManager.resumeAt(bob.db, bobsOther, secret.id, 0)
+        assertEquals(FrostSigningStage.FAILED, bob.db.frostSigningSessionDao().getSessionById(resumeAtId)!!.stage)
+        assertTrue(bob.db.frostSigningSessionDao().getMessagesForSession(resumeAtId).isEmpty())
+
+        assertTrue(
+            bob.db.marmotInnerEventDao()
+                .getByChatRoomAndKinds(otherRoomId, FrostSigningEvents.ALL.toList())
+                .isEmpty()
+        )
     }
 }

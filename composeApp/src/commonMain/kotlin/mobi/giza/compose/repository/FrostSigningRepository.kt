@@ -13,6 +13,11 @@ import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.intermdiate.FrostSignerTally
 import mobi.giza.compose.database.model.intermdiate.LocalFrostSigningSession
 
+data class StoredSigningIdentity(
+    val label: String,
+    val npub: HexKey,
+)
+
 /**
  * Reads, opens and answers FROST signing sessions.
  *
@@ -91,6 +96,9 @@ interface FrostSigningRepository {
 
     /** The stored keys a room's sessions may sign as, by secret id, with their labels. */
     suspend fun storedKeyLabels(chatRoomId: String): Map<String, String> = emptyMap()
+
+    /** The stored nsecs a room's sessions may sign as, by secret id, with label and npub. */
+    suspend fun storedKeyIdentities(chatRoomId: String): Map<String, StoredSigningIdentity> = emptyMap()
 
     /** Whether this device can propose as the stored nsec [keyId]: held, an nsec, and a share of it here. */
     suspend fun canSignAs(chatRoomId: String, keyId: String): Boolean = false

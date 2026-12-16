@@ -44,6 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -212,7 +213,7 @@ fun FrostSigningScreen(
                 ) {
                     when {
                         isWallet -> Text(text = WalletRefusal.REASON, color = MaterialTheme.colorScheme.error)
-                        else -> WhatIsBeingSigned(proposed, state.items.size, signsAs = state.signsAs)
+                        else -> WhatIsBeingSigned(proposed, state.items.size, signsAs = state.signsAs, signsAsPubKey = state.signsAsPubKey)
                     }
 
                     // A confederation event's terms and what this device could not check
@@ -474,7 +475,12 @@ private fun Loading(padding: androidx.compose.foundation.layout.PaddingValues) {
  * sign something they cannot check.
  */
 @Composable
-private fun WhatIsBeingSigned(events: List<Event>, expected: Int, signsAs: String? = null) {
+private fun WhatIsBeingSigned(
+    events: List<Event>,
+    expected: Int,
+    signsAs: String? = null,
+    signsAsPubKey: HexKey? = null,
+) {
     if (expected == 0 || events.size != expected) {
         Text(
             text = if (expected <= 1) {
@@ -491,11 +497,21 @@ private fun WhatIsBeingSigned(events: List<Event>, expected: Int, signsAs: Strin
 
     Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space200)) {
         if (signsAs != null) {
-            Text(
-                text = stringResource(Res.string.stored_secret_signs_as, signsAs),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space25)) {
+                Text(
+                    text = stringResource(Res.string.stored_secret_signs_as, signsAs),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                val signerKey = signsAsPubKey ?: events.map { it.pubKey }.distinct().singleOrNull()
+                if (!signerKey.isNullOrEmpty()) {
+                    Text(
+                        text = signerKey,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
         if (events.size > 1) {
             Text(
@@ -562,6 +578,13 @@ private fun OneThingBeingSigned(event: Event) {
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (inspection.pubKey.isNotEmpty()) {
+                        Text(
+                            text = "Author: ${inspection.pubKey}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (inspection.sanitizedTags.isNotEmpty()) {
                         Text(
                             text = "Tags (${inspection.sanitizedTags.size}):",

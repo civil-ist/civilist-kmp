@@ -83,8 +83,21 @@ class FrostSigningViewModel(
                     if (notes == null && items.isNotEmpty()) {
                         notes = frostSigningRepository.proposalNotes(chatRoomId, sessionId, proposedEvents(items))
                     }
-                    val signsAs = session?.dkgSessionId?.let {
+                    val storedIdentity = session?.dkgSessionId?.let {
+                        frostSigningRepository.storedKeyIdentities(chatRoomId)[it]
+                    }
+                    val signsAs = storedIdentity?.label ?: session?.dkgSessionId?.let {
                         frostSigningRepository.storedKeyLabels(chatRoomId)[it]
+                    }
+                    val proposedPubKeys = proposedEvents(items).map { it.pubKey }.distinct()
+                    val signsAsPubKey = if (signsAs != null) {
+                        when {
+                            storedIdentity != null && (proposedPubKeys.isEmpty() || proposedPubKeys == listOf(storedIdentity.npub)) ->
+                                storedIdentity.npub
+                            else -> proposedPubKeys.singleOrNull() ?: storedIdentity?.npub
+                        }
+                    } else {
+                        null
                     }
                     // Read per emission rather than derived from `messages`: who
                     // the session is waiting on is the manager's rule, and it is
@@ -112,6 +125,7 @@ class FrostSigningViewModel(
                         silent = owed,
                         proposalNotes = notes.orEmpty(),
                         signsAs = signsAs,
+                        signsAsPubKey = signsAsPubKey,
                     )
                 }
         }

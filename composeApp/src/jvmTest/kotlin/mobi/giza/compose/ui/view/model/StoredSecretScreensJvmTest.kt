@@ -6,6 +6,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
@@ -32,6 +33,7 @@ import mobi.giza.compose.nostr.storedsecret.StoredSecretType
 import mobi.giza.compose.repository.ChatRepository
 import mobi.giza.compose.repository.NostrRepository
 import mobi.giza.compose.repository.StoredSecretRepository
+import mobi.giza.compose.text.ProposedEvent
 import mobi.giza.compose.ui.view.state.FrostSigningUIState
 import mobi.giza.compose.ui.view.state.GroupSecretUIState
 import mobi.giza.compose.ui.view.state.GroupSecretsUIState
@@ -158,5 +160,51 @@ class StoredSecretScreensJvmTest {
         gate.complete("late-secret-plaintext")
         delay(100)
         assertNull(vm.revealed)
+    }
+
+    @Test
+    fun `two stored nsecs with the same label are distinguished by pubkey on direct signing and list routes`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val (alice, bob) = network.all()
+        val treasury1 = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, StoredSecretType.NSEC, "Treasury", KeyPair().privKey!!.toHex())
+        network.pump()
+        network.approveAllSigning()
+        val treasury2 = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, StoredSecretType.NSEC, "Treasury", KeyPair().privKey!!.toHex())
+        network.pump()
+        network.approveAllSigning()
+        assertNotEquals(treasury1.npub, treasury2.npub)
+
+        val session1 = FrostSigningManager.proposeSigning(
+            bob.db, bob.room, bob.publicKey, kind = 1, tags = arrayOf(), content = "Post from treasury 1",
+            key = bob.db.dkgSessionDao().getSessionById(treasury1.id)!!,
+        )
+        val session2 = FrostSigningManager.proposeSigning(
+            bob.db, bob.room, bob.publicKey, kind = 1, tags = arrayOf(), content = "Post from treasury 2",
+            key = bob.db.dkgSessionDao().getSessionById(treasury2.id)!!,
+        )
+
+        val frost = DatabaseFrostSigningRepository(bob.db, scope)
+        val chat = chatRepository(bob.room)
+
+        val vm1 = FrostSigningViewModel(network.roomId, session1.id, bob.publicKey, FrostSigningUIState.Loading, chat, frost).also { it.initiate() }
+        val loaded1 = eventually({ vm1.frostSigningUIState as? FrostSigningUIState.Loaded }) { it.session != null && it.items.isNotEmpty() }
+        val vm2 = FrostSigningViewModel(network.roomId, session2.id, bob.publicKey, FrostSigningUIState.Loading, chat, frost).also { it.initiate() }
+        val loaded2 = eventually({ vm2.frostSigningUIState as? FrostSigningUIState.Loaded }) { it.session != null && it.items.isNotEmpty() }
+
+        assertEquals("Treasury", loaded1.signsAs)
+        assertEquals("Treasury", loaded2.signsAs)
+        assertEquals(treasury1.npub, loaded1.signsAsPubKey)
+        assertEquals(treasury2.npub, loaded2.signsAsPubKey)
+        assertNotEquals(loaded1.signsAsPubKey, loaded2.signsAsPubKey)
+
+        assertEquals(treasury1.npub, ProposedEvent.inspect(vm1.proposedEvents(loaded1.items).single()).pubKey)
+        assertEquals(treasury2.npub, ProposedEvent.inspect(vm2.proposedEvents(loaded2.items).single()).pubKey)
+
+        val listVm = ProposalListViewModel(network.roomId, ProposalListUIState.Loading, chat, frost).also { it.initiate() }
+        val listLoaded = eventually({ listVm.proposalListUIState as? ProposalListUIState.Loaded }) { loaded ->
+            loaded.proposals.any { it.session.id == session1.id } && loaded.proposals.any { it.session.id == session2.id }
+        }
+        assertEquals(treasury1.npub, listLoaded.proposals.single { it.session.id == session1.id }.signsAsPubKey)
+        assertEquals(treasury2.npub, listLoaded.proposals.single { it.session.id == session2.id }.signsAsPubKey)
     }
 }

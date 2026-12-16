@@ -109,6 +109,7 @@ class ProposalListViewModel(
                 sessions to tallies.groupBy { it.sessionId }
             }.collect { (sessions, talliesBySession) ->
                 logger.d("${sessions.size} proposals in $chatRoomId")
+                val identities = frostSigningRepository.storedKeyIdentities(chatRoomId)
                 val labels = frostSigningRepository.storedKeyLabels(chatRoomId)
 
                 proposalListUIState = ProposalListUIState.Loaded(
@@ -116,8 +117,12 @@ class ProposalListViewModel(
                     proposals = sessions
                         .filter { keyId == null || it.session.dkgSessionId == keyId }
                         .map {
+                            val identity = identities[it.session.dkgSessionId]
                             asProposal(it, talliesBySession[it.session.id].orEmpty())
-                                .copy(signsAs = labels[it.session.dkgSessionId])
+                                .copy(
+                                    signsAs = identity?.label ?: labels[it.session.dkgSessionId],
+                                    signsAsPubKey = identity?.npub,
+                                )
                         },
                     filter = filter
                 )
