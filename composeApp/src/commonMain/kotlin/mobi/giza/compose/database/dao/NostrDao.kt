@@ -14,6 +14,7 @@ import mobi.giza.compose.managers.GovernanceGate
 import mobi.giza.compose.managers.MarmotGroupName
 import mobi.giza.compose.nostr.frost.GovernanceEvents
 import mobi.giza.compose.nostr.frost.GovernanceCarrierEvent
+import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
 import mobi.giza.compose.nostr.frost.OwnCommitEvent
 import com.vitorpamplona.marmot.groups.currentGroupState
 import com.vitorpamplona.marmot.groups.currentMarmotData
@@ -135,6 +136,7 @@ abstract class NostrDao(
     val logger = Logger.withTag("NostrDao")
     internal var beforeProtocolDispatchForTest: ((Event) -> Unit)? = null
     internal var afterProtocolDispatchForTest: ((Event) -> Unit)? = null
+    internal var beforeAutoReplaySweepForTest: ((String) -> Unit)? = null
 
     val profileEventKinds = arrayOf(
         MetadataEvent.KIND,
@@ -1682,6 +1684,13 @@ abstract class NostrDao(
         val groupEventResult = engine.processGroupEvent(groupEvent).inRoom(chatRoomId)
         logger.d("groupEventResult: ${summarizeGroupEventResult(groupEventResult)}")
 
+        // A commit that forked or disbanded the group opened a convergence pass, and a quiet
+        // group has nothing else to drive it to its cutoff. Arm settleLater() before filing
+        // membership/protocol effects so a throw downstream cannot strand an open pass.
+        if (engine.inbound.openConvergencePasses().isNotEmpty()) {
+            engine.settleLater()
+        }
+
         val commitMembershipDelta = if (groupEventResult is GroupEventResult.CommitProcessed) {
             GovernanceGate.commitMembershipDelta(priorState, groupEvent, priorOuterKeys)
         } else {
@@ -1706,11 +1715,6 @@ abstract class NostrDao(
         val liveGroupAfter = engine.groupManager.getGroup(routingId) ?: postEventGroup
         val epochAdvanced = liveGroupAfter.epoch > epochBefore
 
-        // A commit that forked the group opened a pass, and a quiet group has
-        // nothing else to drive it to its cutoff.
-        if (engine.inbound.openConvergencePasses().isNotEmpty()) {
-            engine.settleLater()
-        }
         return IndexGroupEventOutcome(
             pendingDirectMessage = pending,
             epochAdvanced = epochAdvanced,
@@ -2363,6 +2367,7 @@ abstract class NostrDao(
             limit = MAX_AUTO_REPLAY_EVENTS,
         )
         if (unresolvedIds.isEmpty()) return emptyList()
+        beforeAutoReplaySweepForTest?.invoke(chatRoomId)
 
         val userPublicKey = activeKeyPair.pubKey.toHex()
         val chatRoom = database.chatRoomDao().findChatRoomById(chatRoomId)?.chatRoom ?: return emptyList()
@@ -2375,14 +2380,18 @@ abstract class NostrDao(
                 if (routingIds.any { !engine.inbound.convergenceStatus(it).allowsOutboundWork }) {
                     return emptyList()
                 }
-                val liveGroups = routingIds.mapNotNull { engine.groupManager.getGroup(it) }
-                if (liveGroups.isNotEmpty() && liveGroups.none { userPublicKey in it.currentMemberIdentities() }) {
-                    return emptyList()
-                }
+                // Reconcile historical governance failure markers (including Remove-local / Disband commits)
+                // before gating ordinary event replay on active local membership.
                 replayStoredGovernanceEnvelopes(
                     chatRoomId = chatRoomId,
                     activeKeyPair = activeKeyPair,
                 )
+                val liveGroups = routingIds.mapNotNull { engine.groupManager.getGroup(it) }
+                if (liveGroups.isNotEmpty() &&
+                    liveGroups.none { userPublicKey in it.currentMemberIdentities() && !it.currentGroupState().isDisbanded }
+                ) {
+                    return emptyList()
+                }
             }
             else -> MarmotInboundManager.forgetPendingCommits(chatRoomId)
         }
@@ -2649,7 +2658,12 @@ abstract class NostrDao(
                     else -> null
                 } ?: continue
                 val envelopeEpoch = GovernanceEvents.epochOf(envelope)
-                if (envelopeEpoch != null && envelopeEpoch < liveGroup.epoch) {
+                val isHistoricalOrTerminalCommit = envelopeEpoch != null && (
+                    envelopeEpoch < liveGroup.epoch ||
+                        (envelopeEpoch == liveGroup.epoch &&
+                            (!liveGroup.isLocalMember() || liveGroup.currentGroupState().isDisbanded))
+                    )
+                if (isHistoricalOrTerminalCommit) {
                     val innerGroupEventId = innerRow.marmotGroupEventId
                     val innerCommit = GovernanceEvents.innerCommitOf(envelope)
                     if (innerGroupEventId != null && innerCommit != null) {
@@ -2668,38 +2682,103 @@ abstract class NostrDao(
                                 ) ||
                                 database.marmotCommitResultDao().getMarmotCommitRequestById(innerCommit.id)?.confirmedAt != null
                             if (innerCommitStoredAndApplied) {
-                                if ((!liveGroup.currentGroupState().isDisbanded && liveGroup.isLocalMember()) ||
-                                    liveRoom.chatRoom.leftGroupAt == null
-                                ) {
-                                    MarmotInboundManager.processGroupMembershipChanges(
-                                        database = database,
-                                        mlsGroup = liveGroup,
-                                        localChatRoom = liveRoom,
-                                        announceAdditions = false,
+                                try {
+                                    if ((!liveGroup.currentGroupState().isDisbanded && liveGroup.isLocalMember()) ||
+                                        liveRoom.chatRoom.leftGroupAt == null
+                                    ) {
+                                        val priorAdmins = liveRoom.localParticipants
+                                            .mapNotNull { lp ->
+                                                lp.participant.participantPublicKey.takeIf {
+                                                    lp.participant.deletedAt == null && lp.participant.adminAt != null
+                                                }
+                                            }
+                                            .toSet()
+                                        val commitMembershipDelta = when (innerRow.kind) {
+                                            GovernanceCarrierEvent.KIND ->
+                                                GovernanceStatementEvent.parse(envelope)?.change?.let { change ->
+                                                    change.adds.map { it.account.lowercase() }.toSet() +
+                                                        change.removes.map { it.lowercase() }.toSet()
+                                                }.orEmpty()
+                                            OwnCommitEvent.KIND -> {
+                                                val liveMembersLower = liveGroup.currentMemberIdentities().map { it.lowercase() }.toSet()
+                                                if (envelope.pubKey.lowercase() !in liveMembersLower) {
+                                                    setOf(envelope.pubKey.lowercase())
+                                                } else {
+                                                    emptySet()
+                                                }
+                                            }
+                                            else -> emptySet()
+                                        }
+                                        MarmotInboundManager.processGroupMembershipChanges(
+                                            database = database,
+                                            mlsGroup = liveGroup,
+                                            localChatRoom = liveRoom,
+                                            announceAdditions = true,
+                                            priorAdmins = priorAdmins,
+                                            commitMembershipDelta = commitMembershipDelta,
+                                        )
+                                    }
+                                    if (database.marmotGroupEventDao().getMarmotGroupEventById(innerCommit.id) != null &&
+                                        database.chatMessageDao().getChatMessagesByMarmotGroupEventId(innerCommit.id) == null
+                                    ) {
+                                        persistMarmotChatMessage(
+                                            ChatMessage(
+                                                giftWrapPayloadId = null,
+                                                marmotGroupEventId = innerCommit.id,
+                                                marmotInnerEventId = null,
+                                                messageType = "processedCommit",
+                                                senderPublicKey = innerCommit.pubKey,
+                                                isUserMessage = false,
+                                                chatRoomId = chatRoomId,
+                                                createdAt = Instant.fromEpochSeconds(innerCommit.createdAt),
+                                                content = "Processed Commit in epoch ${liveGroup.epoch}",
+                                            )
+                                        )
+                                    }
+                                    database.chatMessageDao().deleteProtocolFailureMarkerByMarmotGroupEventId(
+                                        marmotGroupEventId = innerGroupEventId,
+                                        marmotInnerEventId = innerRow.id,
+                                        unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
                                     )
+                                    database.chatMessageDao().deleteUnresolvedByMarmotGroupEventId(
+                                        marmotGroupEventId = innerGroupEventId,
+                                        unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+                                    )
+                                } catch (t: Throwable) {
+                                    if (t is CancellationException ||
+                                        t is mobi.giza.compose.security.DatabaseStateRollbackException
+                                    ) {
+                                        throw t
+                                    }
+                                    logger.w("Governance recovery failed for ${innerRow.id.take(8)}…: ${t.message}", t)
                                 }
-                                database.chatMessageDao().deleteProtocolFailureMarkerByMarmotGroupEventId(
-                                    marmotGroupEventId = innerGroupEventId,
-                                    marmotInnerEventId = innerRow.id,
-                                    unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
-                                )
-                                database.chatMessageDao().deleteUnresolvedByMarmotGroupEventId(
-                                    marmotGroupEventId = innerGroupEventId,
-                                    unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
-                                )
                             }
                         }
                     }
                     continue
                 }
                 if (envelopeEpoch != liveGroup.epoch) continue
+                if (activeKeyPair.pubKey.toHex() !in liveGroup.currentMemberIdentities() ||
+                    liveGroup.currentGroupState().isDisbanded
+                ) {
+                    continue
+                }
 
                 val epochBeforeEnvelope = liveGroup.epoch
-                admitEnvelopedCommit(
-                    localChatRoom = liveRoom,
-                    envelope = envelope,
-                    activeKeyPair = activeKeyPair,
-                )
+                try {
+                    admitEnvelopedCommit(
+                        localChatRoom = liveRoom,
+                        envelope = envelope,
+                        activeKeyPair = activeKeyPair,
+                    )
+                } catch (t: Throwable) {
+                    if (t is CancellationException ||
+                        t is mobi.giza.compose.security.DatabaseStateRollbackException
+                    ) {
+                        throw t
+                    }
+                    logger.w("Governance replay failed for ${innerRow.id.take(8)}…: ${t.message}", t)
+                }
                 val epochAfterEnvelope = database.marmotEngine.groupFor(liveRoom.routingId)?.epoch ?: continue
                 if (epochAfterEnvelope > epochBeforeEnvelope) {
                     innerRow.marmotGroupEventId?.let { gid ->

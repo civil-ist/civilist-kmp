@@ -47,6 +47,7 @@ object MarmotInboundManager {
     private const val TAG = "MarmotInboundManager"
 
     private val logger = Logger.withTag(TAG)
+    internal var beforeMembershipChangesForTest: ((String) -> Unit)? = null
 
 
     /**
@@ -138,6 +139,7 @@ object MarmotInboundManager {
         commitMembershipDelta: Set<HexKey> = emptySet(),
     ) {
         logger.d("processGroupMembershipChanges")
+        beforeMembershipChangesForTest?.invoke(localChatRoom.chatRoom.id)
 
         val commitedGroupMembers = Participant.fromMlsGroup(
             mlsGroup = mlsGroup,

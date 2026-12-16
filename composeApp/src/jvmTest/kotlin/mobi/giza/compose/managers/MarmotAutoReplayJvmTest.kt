@@ -58,6 +58,9 @@ import mobi.giza.compose.nostr.frost.GovernanceCarrierEvent
 import mobi.giza.compose.nostr.frost.GovernanceChange
 import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
 import mobi.giza.compose.nostr.frost.OwnCommitEvent
+import mobi.giza.compose.nostr.frost.PromotionEvents
+import com.vitorpamplona.marmot.groups.currentGroupState
+import com.vitorpamplona.mls.tree.Credential
 import okio.Path.Companion.toPath
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
@@ -88,6 +91,8 @@ class MarmotAutoReplayJvmTest {
     fun closeDb() {
         db.nostrDao().beforeProtocolDispatchForTest = null
         db.nostrDao().afterProtocolDispatchForTest = null
+        db.nostrDao().beforeAutoReplaySweepForTest = null
+        MarmotInboundManager.beforeMembershipChangesForTest = null
         db.close()
     }
 
@@ -178,20 +183,26 @@ class MarmotAutoReplayJvmTest {
         change: GovernanceChange,
         epoch: Long,
         createdAt: Long = 1_700_000_000,
-    ): Event = NostrSignerSync(roomKey).signNormal<Event>(
+        targetRoomKey: KeyPair = roomKey,
+    ): Event = NostrSignerSync(targetRoomKey).signNormal<Event>(
         createdAt = createdAt,
         kind = GovernanceStatementEvent.KIND,
-        tags = GovernanceStatementEvent.assembleTags(roomId, epoch, change, proposer = dana.hex),
+        tags = GovernanceStatementEvent.assembleTags(targetRoomKey.pubKey.toHexKey(), epoch, change, proposer = dana.hex),
         content = commit.toJson(),
     )
 
-    private suspend fun wrapCarrier(routingId: String, statement: Event, createdAt: Long): GroupEvent {
+    private suspend fun wrapCarrier(
+        routingId: String,
+        statement: Event,
+        createdAt: Long,
+        targetRoomId: HexKey = roomId,
+    ): GroupEvent {
         val payload = MarmotAppEvent.build(
             pubKey = dana.hex,
             kind = GovernanceCarrierEvent.KIND,
             content = statement.toJson(),
             createdAt = createdAt,
-            tags = GovernanceCarrierEvent.assembleTags(roomId),
+            tags = GovernanceCarrierEvent.assembleTags(targetRoomId),
         ).encodeToPayload()
         return dana.outbound.buildGroupEventFromBytes(routingId, payload).signedEvent
     }
@@ -1216,11 +1227,12 @@ class MarmotAutoReplayJvmTest {
         signedInRepo.saveNostrEvent(asNostrEvent(frostSig), "wss://relay.example", listOf("wss://relay.example"), 0, user)
         assertEquals(1, transcript(routingId).count { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
 
-        // Force replay to throw during post-unlock auto-replay: broadcast row must STILL become PUBLISHED.
-        var failReplay = true
-        db.nostrDao().beforeProtocolDispatchForTest = { event ->
-            if (failReplay && event.kind == FrostSigningEvents.SIGNATURE) {
-                throw IllegalStateException("transient post-unlock replay error")
+        // Force outer autoReplayUnresolvedMarmotGroupEvents to throw during post-unlock replay:
+        // broadcast row must STILL become PUBLISHED (never left in processing).
+        var failOuterReplay = true
+        db.nostrDao().beforeAutoReplaySweepForTest = { targetRoomId ->
+            if (failOuterReplay && targetRoomId == routingId) {
+                throw IllegalStateException("transient outer auto-replay error")
             }
         }
         val req = db.broadcastNostrEventRequestDao().getFirstBroadcastNostrEventRequestByNostrEventId(ourCommitNostr.id)!!
@@ -1232,9 +1244,287 @@ class MarmotAutoReplayJvmTest {
         )
         assertEquals(1, transcript(routingId).count { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
 
-        // Once fault clears, startup reopenInbox drains the remaining protocol failure marker.
-        failReplay = false
+        // Once fault clears, startup reopenInbox drains the remaining protocol marker.
+        failOuterReplay = false
         signedInRepo.reopenInbox(user)
         assertTrue(transcript(routingId).none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+    }
+
+    @Test
+    fun `same-commit remove-and-readd throwing during processGroupMembershipChanges recovers joinedEpoch and invalidates promotion consent`(): Unit = runBlocking {
+        val routingId = dana.createGroup(
+            "governed",
+            GovernanceMarker.describe(
+                MarmotRoomIdentity.describe(SharedKeyDerivation.describe("Admins."), roomId),
+                minimumAdmins = 1,
+            ),
+        )
+        MarmotStandIn.seedProfile(db, userHex, "us")
+        MarmotStandIn.seedProfile(db, dana.hex, "Dana")
+        dana.inviteApp(db, marmotRepository, user, routingId, roomId = roomId)
+
+        // Promote userHex so it may author promotion offers, then add Erin.
+        val epoch0 = db.marmotEngine.groupFor(routingId)!!.epoch
+        val (promoResult, promoState) = commitPromotion(routingId)
+        val promoCommit = dana.outbound.buildCommitEvent(
+            routingId,
+            promoResult.framedCommitBytes,
+            promoResult.preCommitExporterSecret,
+        ).signedEvent
+        MarmotStandIn.storeInApp(
+            db,
+            user,
+            wrapCarrier(
+                routingId,
+                statement(promoCommit, GovernanceChange(admins = setOf(dana.hex, userHex)), epoch0, createdAt = 1_700_000_080),
+                createdAt = 1_700_000_081,
+            ),
+        )
+        dana.manager.installState(routingId, promoState)
+
+        val erin = MarmotStandIn()
+        MarmotStandIn.seedProfile(db, erin.hex, "Erin")
+        val erinBundle = erin.makeBundle()
+        val addEpoch = db.marmotEngine.groupFor(routingId)!!.epoch
+        val preparedAdd = GovernanceManager.prepare(dana.manager.getGroup(routingId)!!, routingId) { copy ->
+            copy.proposeAdd(erinBundle.keyPackage.toTlsBytes())
+        }
+        MarmotStandIn.storeInApp(
+            db,
+            user,
+            wrapCarrier(
+                routingId,
+                statement(preparedAdd.commitEvent, preparedAdd.change, addEpoch, createdAt = 1_700_000_082),
+                createdAt = 1_700_000_083,
+            ),
+        )
+        dana.manager.installState(routingId, preparedAdd.staged.pendingState)
+
+        val erinBeforeEpoch = db.marmotEngine.groupFor(routingId)!!.epoch
+        val erinJoinedBefore = db.chatRoomDao().findChatRoomById(roomId)!!.localParticipants
+            .single { it.participant.participantPublicKey == erin.hex }.participant.joinedEpoch!!
+        val initialIncarnation = assertNotNull(
+            PromotionManager.memberIncarnation(db.marmotEngine.groupFor(routingId)!!, erin.hex, erinJoinedBefore),
+        )
+        val offerId = "c0".repeat(32)
+        val offer = MarmotInnerEvent(
+            id = offerId,
+            publicKey = userHex,
+            kind = PromotionEvents.OFFER,
+            createdAt = Instant.fromEpochSeconds(1_700_000_084),
+            tags = PromotionEvents.offerTags(
+                roomId,
+                erin.hex,
+                memberIncarnation = initialIncarnation,
+                offerEpoch = erinBeforeEpoch,
+            ),
+            content = "",
+            chatRoomId = roomId,
+        )
+        db.marmotInnerEventDao().upsert(offer)
+        val erinHost = "02" + KeyPair().pubKey.toHexKey()
+        val accept = MarmotInnerEvent(
+            id = "c1".repeat(32),
+            publicKey = erin.hex,
+            kind = PromotionEvents.ACCEPT,
+            createdAt = Instant.fromEpochSeconds(1_700_000_084),
+            tags = PromotionEvents.acceptTags(
+                roomId,
+                offerId,
+                erinHost,
+                memberIncarnation = initialIncarnation,
+                offerEpoch = erinBeforeEpoch,
+            ),
+            content = "",
+            chatRoomId = roomId,
+        )
+        db.marmotInnerEventDao().upsert(accept)
+        assertEquals(1, PromotionManager.acceptedOffers(db, userHex).size)
+
+        // Stage same-commit Remove(Erin) + Add(Erin) using a fresh KeyPackage.
+        val erinLeaf = dana.manager.getGroup(routingId)!!.members().first { (_, leaf) ->
+            (leaf.credential as Credential.Basic).identity.toHexKey() == erin.hex
+        }.first
+        val erinReaddBundle = erin.makeBundle()
+        val readdPrepared = GovernanceManager.prepare(dana.manager.getGroup(routingId)!!, routingId) { copy ->
+            copy.proposeRemove(erinLeaf)
+            copy.proposeAdd(erinReaddBundle.keyPackage.toTlsBytes())
+        }
+        val readdCarrier = wrapCarrier(
+            routingId,
+            statement(readdPrepared.commitEvent, readdPrepared.change, erinBeforeEpoch, createdAt = 1_700_000_085),
+            createdAt = 1_700_000_086,
+        )
+        dana.manager.installState(routingId, readdPrepared.staged.pendingState)
+
+        // Throw inside MarmotInboundManager.processGroupMembershipChanges before joinedEpoch/consent updates run.
+        var failMembership = true
+        MarmotInboundManager.beforeMembershipChangesForTest = { targetRoomId ->
+            if (failMembership && targetRoomId == roomId) {
+                throw IllegalStateException("simulated mid-membership throw")
+            }
+        }
+        db.nostrDao().storeNostrEventWithOutcome(
+            nostrEvent = asNostrEvent(readdCarrier),
+            relayURL = "wss://relay.example",
+            synchronizationRelayURLs = listOf("wss://relay.example"),
+            level = 0,
+            activeKeyPair = user,
+            preOpened = null,
+            hostKeySeed = null,
+            signer = null,
+        )
+        db.flushPendingStateEpochCommit()
+        db.flushPendingWalScrubIfNeeded()
+
+        // Epoch advanced, marker persisted, and Erin's joinedEpoch/promotion consent stayed stale while fault active.
+        assertEquals(erinBeforeEpoch + 1, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER, transcript(roomId).single { it.marmotGroupEventId == readdCarrier.id }.messageType)
+        val erinJoinedWhileFailed = db.chatRoomDao().findChatRoomById(roomId)!!.localParticipants
+            .single { it.participant.participantPublicKey == erin.hex }.participant.joinedEpoch
+        assertEquals(erinJoinedBefore, erinJoinedWhileFailed)
+        assertNotNull(db.marmotInnerEventDao().getById(offer.id))
+        assertNotNull(db.marmotInnerEventDao().getById(accept.id))
+
+        // Clear fault and recover: historical governance context reconstructs commitMembershipDelta,
+        // updates Erin's joinedEpoch to the new epoch, invalidates stale OFFER/ACCEPT consent, and clears marker.
+        failMembership = false
+        val report = db.nostrDao().reindexMarmotGroupEvents(roomId, user)
+        assertEquals(0, report.failed)
+        assertEquals(0, report.unresolved)
+        assertTrue(transcript(roomId).none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+        assertTrue(transcript(roomId).none { it.messageType == ChatMessage.TYPE_CHANGE_NOT_APPLIED })
+        val erinJoinedAfter = db.chatRoomDao().findChatRoomById(roomId)!!.localParticipants
+            .single { it.participant.participantPublicKey == erin.hex }.participant.joinedEpoch
+        assertEquals(erinBeforeEpoch + 1, erinJoinedAfter)
+        assertEquals(null, db.marmotInnerEventDao().getById(offer.id))
+        assertEquals(null, db.marmotInnerEventDao().getById(accept.id))
+        assertTrue(PromotionManager.acceptedOffers(db, userHex).isEmpty())
+    }
+
+    @Test
+    fun `remove-local commit throwing during processGroupMembershipChanges recovers via reopenInbox`(): Unit = runBlocking {
+        val signedInRepo = DatabaseNostrRepository(db, scope, MutableStateFlow(localSigningIdentity()))
+        val routingA = dana.createGroup(
+            "governed-remove",
+            GovernanceMarker.describe(
+                MarmotRoomIdentity.describe(SharedKeyDerivation.describe("Admins."), roomId),
+                minimumAdmins = 1,
+            ),
+        )
+        MarmotStandIn.seedProfile(db, userHex, "us")
+        MarmotStandIn.seedProfile(db, dana.hex, "Dana")
+        dana.inviteApp(db, marmotRepository, user, routingA, roomId = roomId)
+        val epochA = db.marmotEngine.groupFor(routingA)!!.epoch
+        val userLeafA = dana.manager.getGroup(routingA)!!.members().first { (_, leaf) ->
+            (leaf.credential as Credential.Basic).identity.toHexKey() == userHex
+        }.first
+        val removeLocal = GovernanceManager.prepare(dana.manager.getGroup(routingA)!!, routingA) { copy ->
+            copy.proposeRemove(userLeafA)
+        }
+        val removeCarrier = wrapCarrier(
+            routingA,
+            statement(removeLocal.commitEvent, removeLocal.change, epochA, createdAt = 1_700_000_090),
+            createdAt = 1_700_000_091,
+        )
+        dana.manager.installState(routingA, removeLocal.staged.pendingState)
+
+        var failRoomId: String? = roomId
+        MarmotInboundManager.beforeMembershipChangesForTest = { targetRoomId ->
+            if (failRoomId == targetRoomId) {
+                throw IllegalStateException("simulated throw during remove-local membership")
+            }
+        }
+        db.nostrDao().storeNostrEventWithOutcome(
+            nostrEvent = asNostrEvent(removeCarrier),
+            relayURL = "wss://relay.example",
+            synchronizationRelayURLs = listOf("wss://relay.example"),
+            level = 0,
+            activeKeyPair = user,
+            preOpened = null,
+            hostKeySeed = null,
+            signer = null,
+        )
+        db.flushPendingStateEpochCommit()
+        db.flushPendingWalScrubIfNeeded()
+
+        assertFalse(db.marmotEngine.groupFor(routingA)!!.isLocalMember())
+        assertEquals(null, db.chatRoomDao().findChatRoomById(roomId)!!.chatRoom.leftGroupAt)
+        assertEquals(ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER, transcript(roomId).single { it.marmotGroupEventId == removeCarrier.id }.messageType)
+
+        failRoomId = null
+        signedInRepo.reopenInbox(user)
+        assertNotNull(db.chatRoomDao().findChatRoomById(roomId)!!.chatRoom.leftGroupAt)
+        assertTrue(transcript(roomId).none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+    }
+
+    @Test
+    fun `disband commit throwing during processGroupMembershipChanges recovers via reopenInbox`(): Unit = runBlocking {
+        val signedInRepo = DatabaseNostrRepository(db, scope, MutableStateFlow(localSigningIdentity()))
+        val roomKeyB = KeyPair()
+        val roomIdB = roomKeyB.pubKey.toHexKey()
+        val routingB = dana.createGroup(
+            "governed-disband",
+            GovernanceMarker.describe(
+                MarmotRoomIdentity.describe(SharedKeyDerivation.describe("Admins."), roomIdB),
+                minimumAdmins = 1,
+            ),
+        )
+        MarmotStandIn.seedProfile(db, userHex, "us")
+        MarmotStandIn.seedProfile(db, dana.hex, "Dana")
+        dana.inviteApp(db, marmotRepository, user, routingB, roomId = roomIdB)
+        val enableEpoch = db.marmotEngine.groupFor(routingB)!!.epoch
+        val enablePrepared = GovernanceManager.prepare(dana.manager.getGroup(routingB)!!, routingB, GovernanceManager.enablingDisbanding)
+        val enableCarrier = wrapCarrier(
+            routingB,
+            statement(enablePrepared.commitEvent, enablePrepared.change, enableEpoch, createdAt = 1_700_000_092, targetRoomKey = roomKeyB),
+            createdAt = 1_700_000_093,
+            targetRoomId = roomIdB,
+        )
+        MarmotStandIn.storeInApp(db, user, enableCarrier)
+        dana.manager.installState(routingB, enablePrepared.staged.pendingState)
+
+        val disbandEpoch = db.marmotEngine.groupFor(routingB)!!.epoch
+        val disbandPrepared = GovernanceManager.prepare(dana.manager.getGroup(routingB)!!, routingB, GovernanceManager.disbanding)
+        val disbandCarrier = wrapCarrier(
+            routingB,
+            statement(disbandPrepared.commitEvent, disbandPrepared.change, disbandEpoch, createdAt = 1_700_000_094, targetRoomKey = roomKeyB),
+            createdAt = 1_700_000_095,
+            targetRoomId = roomIdB,
+        )
+        dana.manager.installState(routingB, disbandPrepared.staged.pendingState)
+
+        var failRoomId: String? = roomIdB
+        MarmotInboundManager.beforeMembershipChangesForTest = { targetRoomId ->
+            if (failRoomId == targetRoomId) {
+                throw IllegalStateException("simulated throw during disband membership")
+            }
+        }
+        db.nostrDao().storeNostrEventWithOutcome(
+            nostrEvent = asNostrEvent(disbandCarrier),
+            relayURL = "wss://relay.example",
+            synchronizationRelayURLs = listOf("wss://relay.example"),
+            level = 0,
+            activeKeyPair = user,
+            preOpened = null,
+            hostKeySeed = null,
+            signer = null,
+        )
+        db.flushPendingStateEpochCommit()
+        db.flushPendingWalScrubIfNeeded()
+
+        assertTrue(db.marmotEngine.groupFor(routingB)!!.currentGroupState().isDisbanded)
+        assertEquals(null, db.chatRoomDao().findChatRoomById(roomIdB)!!.chatRoom.leftGroupAt)
+        assertEquals(ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER, transcript(roomIdB).single { it.marmotGroupEventId == disbandCarrier.id }.messageType)
+
+        failRoomId = null
+        assertFalse(db.marmotEngine.inbound.convergenceStatus(routingB).allowsOutboundWork)
+        db.marmotEngine.inbound.resolveConvergence(routingB)
+        assertTrue(db.marmotEngine.inbound.convergenceStatus(routingB).allowsOutboundWork)
+        signedInRepo.reopenInbox(user)
+        assertNotNull(db.chatRoomDao().findChatRoomById(roomIdB)!!.chatRoom.leftGroupAt)
+        assertTrue(transcript(roomIdB).any { it.messageType == ChatMessage.TYPE_GROUP_DISBANDED })
+        assertTrue(transcript(roomIdB).none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+        assertTrue(transcript(roomIdB).none { it.messageType == ChatMessage.TYPE_CHANGE_NOT_APPLIED })
     }
 }
