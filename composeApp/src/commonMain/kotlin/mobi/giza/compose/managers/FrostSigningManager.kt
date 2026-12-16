@@ -1834,6 +1834,11 @@ object FrostSigningManager {
     ) {
         val session = database.frostSigningSessionDao().getSessionById(sessionId) ?: return
         if (session.stage != FrostSigningStage.COMPLETE || !session.isCoordinator()) return
+        val key = database.dkgSessionDao().getSessionById(session.dkgSessionId)
+        if (key != null && isCrossRoomDealtKey(key, session.chatRoomId)) {
+            logger.w("Completed session $sessionId references dealt key ${session.dkgSessionId} from another group; not broadcasting")
+            return
+        }
         val localChatRoom = database.chatRoomDao().findChatRoomById(session.chatRoomId) ?: return
         coordinatorSignatureBroadcastIfMissing(database, localChatRoom, session)?.invoke()
     }
@@ -3077,6 +3082,15 @@ object FrostSigningManager {
         sessionId: String
     ): Boolean {
         val session = database.frostSigningSessionDao().getSessionById(sessionId) ?: return false
+        if (session.chatRoomId != localChatRoom.chatRoom.id) {
+            logger.w("Signing session $sessionId belongs to room ${session.chatRoomId}, not ${localChatRoom.chatRoom.id}; not resending")
+            return false
+        }
+        val sessionKey = database.dkgSessionDao().getSessionById(session.dkgSessionId)
+        if (sessionKey != null && isCrossRoomDealtKey(sessionKey, session.chatRoomId)) {
+            failCrossRoomDealtSession(database, session)
+            return false
+        }
 
         if (!session.isCoordinator()) {
             logger.i("Session $sessionId was not proposed by this device; it is not ours to resend")
@@ -3240,6 +3254,7 @@ object FrostSigningManager {
         session: FrostSigningSession
     ): Set<HexKey> {
         val key = database.dkgSessionDao().getSessionById(session.dkgSessionId) ?: return emptySet()
+        if (isCrossRoomDealtKey(key, session.chatRoomId)) return emptySet()
         val holders = signerIds(database, key, session)
 
         val collectingPartials = session.stage == FrostSigningStage.COLLECTING_PARTIAL_SIGNATURES
@@ -3358,6 +3373,10 @@ object FrostSigningManager {
         localChatRoom: LocalChatRoom,
         session: FrostSigningSession
     ) {
+        if (session.chatRoomId != localChatRoom.chatRoom.id) {
+            logger.w("Signing session ${session.id} belongs to room ${session.chatRoomId}, not ${localChatRoom.chatRoom.id}; not republishing")
+            return
+        }
         val own = OWN_KINDS.mapNotNull { kind -> ownMessage(database, session, kind) }
         if (own.isEmpty()) return
 

@@ -347,4 +347,73 @@ class StoredSecretCrossRoomJvmTest {
         network.approveAllSigning()
         assertEquals(FrostSigningStage.COMPLETE, bob.db.frostSigningSessionDao().getSessionById(legitSession.id)!!.stage)
     }
+
+    @Test
+    fun `resend and resendAll drop wrong-room sessions without mutation and fail stale cross-room dealt sessions`() = runBlocking<Unit> {
+        val secret = held(StoredSecretType.NSEC)
+        val (alice, bob) = network.devices
+        val (bobsOther, _) = otherRoom(bob)
+
+        val bobDealtKey = assertNotNull(bob.db.dkgSessionDao().getSessionById(secret.id))
+        val legitSession = FrostSigningManager.proposeSigning(
+            bob.db, bob.room, bob.publicKey, kind = 1, tags = arrayOf(), content = "Legit resend test",
+            key = bobDealtKey,
+        )
+        network.pump()
+        FrostSigningManager.approve(bob.db, bob.room, legitSession.id)
+
+        val beforeSession = assertNotNull(bob.db.frostSigningSessionDao().getSessionById(legitSession.id))
+        val beforeNonce = bob.db.frostSigningSessionDao().getItems(legitSession.id).single().nonceRandom
+        assertTrue(beforeNonce.isNotEmpty())
+
+        // 1. Passing Room A's session with Room B's LocalChatRoom must return false / 0 without mutation or publishing.
+        assertEquals(false, FrostSigningManager.resend(bob.db, bobsOther, legitSession.id))
+        assertEquals(0, FrostSigningManager.resendAll(bob.db, bobsOther, listOf(legitSession.id)))
+        val afterWrongRoom = assertNotNull(bob.db.frostSigningSessionDao().getSessionById(legitSession.id))
+        assertEquals(beforeSession.stage, afterWrongRoom.stage)
+        assertNull(afterWrongRoom.resentAt)
+        assertEquals(beforeNonce, bob.db.frostSigningSessionDao().getItems(legitSession.id).single().nonceRandom)
+
+        // 2. Stale cross-room dealt session persisted in otherRoomId with Bob as coordinator fails locally before broadcast.
+        val staleSessionId = "ba".repeat(32)
+        val author = assertNotNull(secret.npub)
+        val postId = EventHasher.hashId(pubKey = author, createdAt = 1_700_000_002L, kind = 1, tags = emptyArray(), content = "stale-resend")
+        val post = Event(postId, author, 1_700_000_002L, 1, emptyArray(), "stale-resend", "")
+        val staleSession = FrostSigningSession(
+            id = staleSessionId,
+            chatRoomId = otherRoomId,
+            coordinatorPublicKey = bob.publicKey,
+            userPublicKey = bob.publicKey,
+            dkgSessionId = secret.id,
+            threshold = 2,
+            participantCount = 3,
+            signerId = network.idOf[bob.index],
+            stage = FrostSigningStage.COLLECTING_NONCES,
+            signApprovedAt = Clock.System.now(),
+        )
+        bob.db.frostSigningSessionDao().upsert(staleSession)
+        bob.db.frostSigningSessionDao().upsertItems(
+            listOf(
+                FrostSigningItem(
+                    sessionId = staleSessionId,
+                    itemIndex = 0,
+                    unsignedEventJson = post.toJson(),
+                    eventId = post.id,
+                    nonceRandom = "f".repeat(64),
+                )
+            )
+        )
+        assertTrue(FrostSigningManager.membersOwing(bob.db, staleSession).isEmpty())
+        assertEquals(false, FrostSigningManager.resend(bob.db, bobsOther, staleSessionId))
+        val failedStale = assertNotNull(bob.db.frostSigningSessionDao().getSessionById(staleSessionId))
+        assertEquals(FrostSigningStage.FAILED, failedStale.stage)
+        assertNull(failedStale.resentAt)
+        assertEquals(0, FrostSigningManager.resendAll(bob.db, bobsOther, listOf(staleSessionId)))
+
+        assertTrue(
+            bob.db.marmotInnerEventDao()
+                .getByChatRoomAndKinds(otherRoomId, FrostSigningEvents.ALL.toList())
+                .isEmpty()
+        )
+    }
 }

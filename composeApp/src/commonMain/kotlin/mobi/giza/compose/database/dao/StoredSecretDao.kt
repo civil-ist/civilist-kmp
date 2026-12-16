@@ -3,11 +3,14 @@ package mobi.giza.compose.database.dao
 import androidx.room3.Dao
 import androidx.room3.Query
 import androidx.room3.Upsert
+import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import mobi.giza.compose.database.model.StoredSecret
 import mobi.giza.compose.database.model.StoredSecretHolder
 import mobi.giza.compose.database.model.StoredSecretRecovery
 import mobi.giza.compose.database.model.StoredSecretRecoveryAnswer
+import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
+import mobi.giza.compose.database.model.types.StoredSecretState
 
 /** The secrets stored with a group, as this device holds them (docs/group-stored-secrets.md). */
 @Dao
@@ -81,4 +84,75 @@ interface StoredSecretDao {
             "WHERE id = :id AND walScrubPending = 1"
     )
     suspend fun bumpPendingRecoveryWalScrubGeneration(id: String): Int
+
+    @Query(
+        "UPDATE StoredSecret SET state = :awaitingRecordState, updatedAt = :now, savedAt = :now " +
+            "WHERE id = :id AND state = :dealingState"
+    )
+    suspend fun markAwaitingRecordIfDealing(
+        id: String,
+        now: Instant,
+        awaitingRecordState: StoredSecretState = StoredSecretState.AWAITING_RECORD,
+        dealingState: StoredSecretState = StoredSecretState.DEALING,
+    ): Int
+
+    @Query(
+        "UPDATE StoredSecret SET recordSessionId = :sessionId, updatedAt = :now, savedAt = :now " +
+            "WHERE id = :id AND recordSessionId IS NULL AND state IN (:dealingState, :awaitingRecordState)"
+    )
+    suspend fun setRecordSessionIfUnset(
+        id: String,
+        sessionId: String,
+        now: Instant,
+        dealingState: StoredSecretState = StoredSecretState.DEALING,
+        awaitingRecordState: StoredSecretState = StoredSecretState.AWAITING_RECORD,
+    ): Int
+
+    @Query(
+        "UPDATE StoredSecret SET state = :heldState, recordSessionId = COALESCE(recordSessionId, :sessionId), " +
+            "updatedAt = :now, savedAt = :now " +
+            "WHERE id = :id AND dealHash = :dealHash AND state IN (:dealingState, :awaitingRecordState)"
+    )
+    suspend fun markHeldIfDealing(
+        id: String,
+        dealHash: String,
+        sessionId: String,
+        now: Instant,
+        heldState: StoredSecretState = StoredSecretState.HELD,
+        dealingState: StoredSecretState = StoredSecretState.DEALING,
+        awaitingRecordState: StoredSecretState = StoredSecretState.AWAITING_RECORD,
+    ): Int
+
+    @Query(
+        "UPDATE StoredSecretRecovery SET state = :openedState, openedAt = :now, updatedAt = :now " +
+            "WHERE id = :id AND state = :requestedState"
+    )
+    suspend fun markRecoveryOpenedIfRequested(
+        id: String,
+        now: Instant,
+        openedState: StoredSecretRecoveryState = StoredSecretRecoveryState.OPENED,
+        requestedState: StoredSecretRecoveryState = StoredSecretRecoveryState.REQUESTED,
+    ): Int
+
+    @Query(
+        "UPDATE StoredSecretRecovery SET state = :declinedState, updatedAt = :now " +
+            "WHERE id = :id AND state = :requestedState"
+    )
+    suspend fun markRecoveryDeclinedIfRequested(
+        id: String,
+        now: Instant,
+        declinedState: StoredSecretRecoveryState = StoredSecretRecoveryState.DECLINED,
+        requestedState: StoredSecretRecoveryState = StoredSecretRecoveryState.REQUESTED,
+    ): Int
+
+    @Query(
+        "UPDATE StoredSecretRecovery SET state = :closedState, updatedAt = :now " +
+            "WHERE secretId = :secretId AND state NOT IN (:closedState, :declinedState)"
+    )
+    suspend fun closeOpenRecoveriesForSecret(
+        secretId: String,
+        now: Instant,
+        closedState: StoredSecretRecoveryState = StoredSecretRecoveryState.CLOSED,
+        declinedState: StoredSecretRecoveryState = StoredSecretRecoveryState.DECLINED,
+    ): Int
 }

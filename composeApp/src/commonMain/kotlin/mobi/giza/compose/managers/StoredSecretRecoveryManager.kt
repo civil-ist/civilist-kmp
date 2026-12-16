@@ -211,12 +211,17 @@ object StoredSecretRecoveryManager {
         if (recovery.state != StoredSecretRecoveryState.REQUESTED) return
         // The requester: once t partials check out, the secret can be opened.
         if (open(database, requestId, userPublicKey, nostrPrivateKey) != null) {
-            val secret = database.storedSecretDao().getById(recovery.secretId) ?: return
-            database.storedSecretDao().upsert(recovery.copy(state = StoredSecretRecoveryState.OPENED, openedAt = Clock.System.now(), updatedAt = Clock.System.now()))
-            StoredSecretManager.announceOnce(
-                database, secret.chatRoomId, ChatMessage.TYPE_STORED_SECRET_RECOVERED,
-                "opened “${secret.label}”.", userPublicKey, userPublicKey,
-            )
+            val opened = database.storedSecretDao().markRecoveryOpenedIfRequested(
+                id = requestId,
+                now = Clock.System.now(),
+            ) > 0
+            if (opened) {
+                val secret = database.storedSecretDao().getById(recovery.secretId) ?: return
+                StoredSecretManager.announceOnce(
+                    database, secret.chatRoomId, ChatMessage.TYPE_STORED_SECRET_RECOVERED,
+                    "opened “${secret.label}”.", userPublicKey, userPublicKey,
+                )
+            }
         }
     }
 
@@ -238,7 +243,10 @@ object StoredSecretRecoveryManager {
         val holders = database.storedSecretDao().getHolders(secret.id).size
         val declines = database.storedSecretDao().getAnswers(current.id).count { !it.approved }
         if (holders - declines < secret.threshold) {
-            database.storedSecretDao().upsert(current.copy(state = StoredSecretRecoveryState.DECLINED, updatedAt = Clock.System.now()))
+            database.storedSecretDao().markRecoveryDeclinedIfRequested(
+                id = current.id,
+                now = Clock.System.now(),
+            )
         }
     }
 

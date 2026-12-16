@@ -425,8 +425,9 @@ object StoredSecretManager {
         if (secret.state != StoredSecretState.DEALING) return
         val holders = database.storedSecretDao().getHolders(secretId)
         if (holders.isEmpty() || holders.any { it.ackedAt == null }) return
-        update(database, secret) { it.copy(state = StoredSecretState.AWAITING_RECORD) }
-        onAllAcked(database, localChatRoom, secretId, userPublicKey)
+        if (database.storedSecretDao().markAwaitingRecordIfDealing(secretId, Clock.System.now()) > 0) {
+            onAllAcked(database, localChatRoom, secretId, userPublicKey)
+        }
     }
 
     /**
@@ -451,7 +452,7 @@ object StoredSecretManager {
             tags = arrayOf(arrayOf(StoredSecretEvents.SECRET_TAG, secret.id)),
             content = StoredSecretStatement(secret = secret.id, deal = secret.dealHash).encode(),
         )
-        update(database, secret) { it.copy(recordSessionId = session.id) }
+        database.storedSecretDao().setRecordSessionIfUnset(secret.id, session.id, Clock.System.now())
         return session.id
     }
 
@@ -466,12 +467,18 @@ object StoredSecretManager {
                     val statement = StoredSecretStatement.decode(event.content) ?: return@forEach
                     val secret = signedFor(database, statement.secret, session) ?: return@forEach
                     if (statement.deal != secret.dealHash) return@forEach
-                    if (secret.state != StoredSecretState.DEALING && secret.state != StoredSecretState.AWAITING_RECORD) return@forEach
-                    update(database, secret) { it.copy(state = StoredSecretState.HELD, recordSessionId = it.recordSessionId ?: session.id) }
-                    announceOnce(
-                        database, secret.chatRoomId, ChatMessage.TYPE_STORED_SECRET_HELD,
-                        "The group now holds \u201c${secret.label}\u201d.", session.coordinatorPublicKey, secret.userPublicKey,
-                    )
+                    val movedToHeld = database.storedSecretDao().markHeldIfDealing(
+                        id = secret.id,
+                        dealHash = statement.deal,
+                        sessionId = session.id,
+                        now = Clock.System.now(),
+                    ) > 0
+                    if (movedToHeld) {
+                        announceOnce(
+                            database, secret.chatRoomId, ChatMessage.TYPE_STORED_SECRET_HELD,
+                            "The group now holds \u201c${secret.label}\u201d.", session.coordinatorPublicKey, secret.userPublicKey,
+                        )
+                    }
                 }
                 StoredSecretEvents.RETIRE -> onRetired(database, event, session)
             }
@@ -677,13 +684,8 @@ object StoredSecretManager {
                         modified = true
                     }
             }
-            recoveries.forEach { recovery ->
-                if (recovery.state != StoredSecretRecoveryState.CLOSED && recovery.state != StoredSecretRecoveryState.DECLINED) {
-                    database.storedSecretDao().upsert(
-                        recovery.copy(state = StoredSecretRecoveryState.CLOSED, updatedAt = now)
-                    )
-                    modified = true
-                }
+            if (database.storedSecretDao().closeOpenRecoveriesForSecret(secretId, now) > 0) {
+                modified = true
             }
         }
         return modified

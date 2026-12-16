@@ -2,6 +2,7 @@ package mobi.giza.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip44Encryption.Nip44
 import fr.acinq.bitcoin.ByteVector32
@@ -29,6 +30,7 @@ import mobi.giza.compose.cryptography.storedsecret.SecretDealer
 import mobi.giza.compose.database.builder.PlatformDatabaseBuilder
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.FrostSigningSession
 import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Profile
@@ -45,6 +47,7 @@ import mobi.giza.compose.nostr.dkg.DkgRitualEvents
 import mobi.giza.compose.nostr.groupdm.AdminSeal
 import mobi.giza.compose.nostr.storedsecret.StoredSecretDeal
 import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
+import mobi.giza.compose.nostr.storedsecret.StoredSecretStatement
 import mobi.giza.compose.nostr.storedsecret.StoredSecretType
 import mobi.giza.compose.security.DatabaseSecretKeySource
 
@@ -479,6 +482,148 @@ class StoredSecretResumeJvmTest {
             JvmKeyStore.lock()
             appDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `conditional recovery state updates never overwrite a CLOSED row or its pending WAL scrub state`() = runBlocking<Unit> {
+        val secret = held(StoredSecretType.OPAQUE)
+        val (alice, bob, carol) = network.devices
+        val req = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "")
+        network.pump()
+        StoredSecretRecoveryManager.approve(alice.db, alice.room, alice.publicKey, alice.privateKey, req.id)
+        network.pump()
+
+        StoredSecretWalScrub.verifyScrub = { false }
+        assertNotNull(StoredSecretRecoveryManager.reveal(bob.db, req.id, bob.publicKey, bob.privateKey))
+        val afterReveal = bob.db.storedSecretDao().getRecovery(req.id)!!
+        assertEquals(StoredSecretRecoveryState.CLOSED, afterReveal.state)
+        assertTrue(afterReveal.walScrubPending)
+        assertEquals(1L, afterReveal.walScrubGeneration)
+
+        // Direct conditional transitions and a late decline event must not overwrite CLOSED or scrub metadata.
+        assertEquals(0, bob.db.storedSecretDao().markRecoveryOpenedIfRequested(req.id, Clock.System.now()))
+        assertEquals(0, bob.db.storedSecretDao().markRecoveryDeclinedIfRequested(req.id, Clock.System.now()))
+        val lateDecline = Event(
+            id = "de".repeat(32),
+            pubKey = carol.publicKey,
+            createdAt = 1_700_000_100L,
+            kind = StoredSecretEvents.RECOVERY_DECLINE,
+            tags = arrayOf(arrayOf(StoredSecretEvents.SECRET_TAG, secret.id), arrayOf(StoredSecretEvents.REQUEST_TAG, req.id)),
+            content = "too late",
+            sig = "",
+        )
+        StoredSecretRecoveryManager.process(bob.db, bob.room, lateDecline, bob.publicKey, bob.privateKey)
+
+        val stillClosed = bob.db.storedSecretDao().getRecovery(req.id)!!
+        assertEquals(StoredSecretRecoveryState.CLOSED, stillClosed.state)
+        assertTrue(stillClosed.walScrubPending)
+        assertEquals(1L, stillClosed.walScrubGeneration)
+
+        StoredSecretWalScrub.verifyScrub = { it.scrubFreedPagesVerified() }
+        assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
+        assertFalse(bob.db.storedSecretDao().getRecovery(req.id)!!.walScrubPending)
+    }
+
+    @Test
+    fun `record completion cannot overwrite FAILED terminal erasure state`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val (alice, bob, carol) = network.all()
+
+        val failing = StoredSecretManager.deal(
+            alice.db, alice.room, alice.publicKey, alice.privateKey,
+            StoredSecretType.NSEC, "FailingRace", KeyPair().privKey!!.toHex(),
+        )
+        network.pump()
+        StoredSecretWalScrub.verifyScrub = { false }
+        val decline = Event(
+            id = "fa".repeat(32),
+            pubKey = carol.publicKey,
+            createdAt = 1_700_000_200L,
+            kind = StoredSecretEvents.DECLINE,
+            tags = arrayOf(arrayOf(StoredSecretEvents.SECRET_TAG, failing.id)),
+            content = "bad share",
+            sig = "",
+        )
+        StoredSecretManager.process(bob.db, bob.room, decline, bob.publicKey, bob.privateKey)
+        val failedRow = bob.secret(failing.id)!!
+        assertEquals(StoredSecretState.FAILED, failedRow.state)
+        assertTrue(failedRow.walScrubPending)
+        val failedGen = failedRow.walScrubGeneration
+        assertTrue(failedGen >= 1L)
+        assertNull(bob.db.dkgSessionDao().getSessionById(failing.id)!!.secretShare)
+
+        val roomSessionA = FrostSigningSession(
+            id = "f1".repeat(32),
+            chatRoomId = network.roomId,
+            coordinatorPublicKey = alice.publicKey,
+            userPublicKey = bob.publicKey,
+            dkgSessionId = network.ceremonyId,
+            threshold = network.t,
+            participantCount = 3,
+            signerId = network.idOf[bob.index],
+            stage = FrostSigningStage.COMPLETE,
+        )
+        val recordContentA = StoredSecretStatement(secret = failing.id, deal = failing.dealHash).encode()
+        val recordAuthor = network.keyMaterial.thresholdPublicKey.xOnly().value.toHex()
+        val recordIdA = EventHasher.hashId(pubKey = recordAuthor, createdAt = 1_700_000_201L, kind = StoredSecretEvents.RECORD, tags = emptyArray(), content = recordContentA)
+        val recordEventA = Event(recordIdA, recordAuthor, 1_700_000_201L, StoredSecretEvents.RECORD, emptyArray(), recordContentA, "")
+
+        StoredSecretManager.onSigned(bob.db, roomSessionA, listOf(recordEventA))
+        assertEquals(0, bob.db.storedSecretDao().markAwaitingRecordIfDealing(failing.id, Clock.System.now()))
+        assertEquals(0, bob.db.storedSecretDao().setRecordSessionIfUnset(failing.id, roomSessionA.id, Clock.System.now()))
+
+        val afterRaceA = bob.secret(failing.id)!!
+        assertEquals(StoredSecretState.FAILED, afterRaceA.state)
+        assertTrue(afterRaceA.walScrubPending)
+        assertEquals(failedGen, afterRaceA.walScrubGeneration)
+        assertNull(bob.db.dkgSessionDao().getSessionById(failing.id)!!.secretShare)
+
+        StoredSecretWalScrub.verifyScrub = { it.scrubFreedPagesVerified() }
+        assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
+        assertFalse(bob.secret(failing.id)!!.walScrubPending)
+    }
+
+    @Test
+    fun `record completion cannot overwrite RETIRED terminal erasure state`() = runBlocking<Unit> {
+        val retiredSecret = held(StoredSecretType.NSEC)
+        val (alice, bob) = network.devices
+        StoredSecretWalScrub.verifyScrub = { false }
+        StoredSecretManager.proposeRetire(bob.db, bob.room, bob.publicKey, retiredSecret.id)
+        network.pump()
+        network.approveAllSigning()
+        val retiredRow = bob.secret(retiredSecret.id)!!
+        assertEquals(StoredSecretState.RETIRED, retiredRow.state)
+        assertTrue(retiredRow.walScrubPending)
+        val retiredGen = retiredRow.walScrubGeneration
+        assertTrue(retiredGen >= 1L)
+        assertNull(bob.db.dkgSessionDao().getSessionById(retiredSecret.id)!!.secretShare)
+
+        val recordAuthor = network.keyMaterial.thresholdPublicKey.xOnly().value.toHex()
+        val roomSessionB = FrostSigningSession(
+            id = "f2".repeat(32),
+            chatRoomId = network.roomId,
+            coordinatorPublicKey = alice.publicKey,
+            userPublicKey = bob.publicKey,
+            dkgSessionId = network.ceremonyId,
+            threshold = network.t,
+            participantCount = 3,
+            signerId = network.idOf[bob.index],
+            stage = FrostSigningStage.COMPLETE,
+        )
+        val recordContentB = StoredSecretStatement(secret = retiredSecret.id, deal = retiredSecret.dealHash).encode()
+        val recordIdB = EventHasher.hashId(pubKey = recordAuthor, createdAt = 1_700_000_202L, kind = StoredSecretEvents.RECORD, tags = emptyArray(), content = recordContentB)
+        val recordEventB = Event(recordIdB, recordAuthor, 1_700_000_202L, StoredSecretEvents.RECORD, emptyArray(), recordContentB, "")
+
+        StoredSecretManager.onSigned(bob.db, roomSessionB, listOf(recordEventB))
+        val afterRaceB = bob.secret(retiredSecret.id)!!
+        assertEquals(StoredSecretState.RETIRED, afterRaceB.state)
+        assertTrue(afterRaceB.walScrubPending)
+        assertEquals(retiredGen, afterRaceB.walScrubGeneration)
+        assertNull(bob.db.dkgSessionDao().getSessionById(retiredSecret.id)!!.secretShare)
+
+        StoredSecretWalScrub.verifyScrub = { it.scrubFreedPagesVerified() }
+        assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
+        assertFalse(bob.secret(retiredSecret.id)!!.walScrubPending)
     }
 }
 
