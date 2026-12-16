@@ -186,7 +186,7 @@ fun StoreGroupSecretScreen(
                             )
                             if (npub != null) {
                                 Text(
-                                    text = stringResource(Res.string.store_secret_npub_preview, npub),
+                                    text = stringResource(Res.string.store_secret_npub_preview, formatStoredSecretNpub(npub)),
                                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
