@@ -78,8 +78,8 @@ object GroupEcdhManager {
 
         internal fun partial(point: PublicKey): PublicKey = EcdhPartial.compute(secretShare, point)
 
-        internal fun proof(point: PublicKey, partial: PublicKey): Dleq.Proof =
-            Dleq.prove(secretShare, publicShares[myId], point, partial, Dleq.context(roomId, generation, myId), RandomInstance.bytes(32))
+        internal fun proof(point: PublicKey, partial: PublicKey, purpose: EcdhPurpose): Dleq.Proof =
+            Dleq.prove(secretShare, publicShares[myId], point, partial, Dleq.context(roomId, generation, myId, purpose), RandomInstance.bytes(32))
 
         internal fun seal(plaintext: String): AdminSeal.Sealed =
             AdminSeal.seal(plaintext, hostSecret, admins.filterKeys { it != userPublicKey }.values.map { it.second })
@@ -165,6 +165,7 @@ object GroupEcdhManager {
         ref: HexKey? = null,
         evidence: Event? = null,
     ): GroupEcdhRound {
+        requireNotNull(ThresholdEcdh.pointOf(point)) { "Invalid ECDH peer point" }
         val id = GroupEcdhPayload.roundId(context.roomId, context.generation, point)
         database.groupDmDao().insertRound(
             GroupEcdhRound(
@@ -236,6 +237,7 @@ object GroupEcdhManager {
         item: GroupEcdhPayload.Item,
     ): GroupEcdhRound? {
         val dao = database.groupDmDao()
+        val point = ThresholdEcdh.pointOf(item.point) ?: return null
         val roundId = GroupEcdhPayload.roundId(context.roomId, context.generation, item.point)
         dao.insertRound(
             GroupEcdhRound(
@@ -244,10 +246,10 @@ object GroupEcdhManager {
             )
         )
         val round = dao.getRound(roundId) ?: return null
+        if (round.purpose != item.purpose || round.ref != item.ref) return null
         if (round.evidenceJson == null && item.evidence != null) dao.upsertRound(round.copy(evidenceJson = item.evidence.toJson()))
 
-        val point = ThresholdEcdh.pointOf(item.point) ?: return null
-        val verified = Dleq.verify(publicShare, point, item.partial, Dleq.context(context.roomId, context.generation, senderId), item.proof)
+        val verified = Dleq.verify(publicShare, point, item.partial, Dleq.context(context.roomId, context.generation, senderId, item.purpose), item.proof)
         val inserted = dao.insertPartial(
             GroupEcdhPartial(
                 roundId = roundId, participantId = senderId, senderPublicKey = sender,
@@ -304,7 +306,7 @@ object GroupEcdhManager {
         val dao = database.groupDmDao()
         dao.getOpenRounds(context.roomId).filter { it.generation != context.generation }.forEach { stale ->
             dao.upsertRound(stale.copy(state = GroupEcdhRoundState.FAILED))
-            if (stale.generation < context.generation) {
+            if (stale.generation < context.generation && ThresholdEcdh.pointOf(stale.point) != null) {
                 dao.insertRound(
                     stale.copy(
                         id = GroupEcdhPayload.roundId(context.roomId, context.generation, stale.point),
@@ -352,7 +354,7 @@ object GroupEcdhManager {
         val items = rounds.mapNotNull { (round, evidence) ->
             val point = ThresholdEcdh.pointOf(round.point) ?: return@mapNotNull null
             val partial = context.partial(point)
-            val proof = context.proof(point, partial)
+            val proof = context.proof(point, partial, round.purpose)
             val have = (dao.getPartials(round.id).filter { it.verified }.map { it.participantId } + context.myId).distinct().sorted()
             round to GroupEcdhPayload.Item(
                 point = round.point, purpose = round.purpose,

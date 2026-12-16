@@ -14,7 +14,6 @@ import fr.acinq.bitcoin.crypto.frost.Frost
 import fr.acinq.bitcoin.crypto.frost.KeyMaterial
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -85,7 +84,7 @@ class GroupEcdhAdversarialJvmTest {
             net.keyMaterial.publicShares[id],
             p,
             partial,
-            Dleq.context(net.roomId, generation, proofId),
+            Dleq.context(net.roomId, generation, proofId, EcdhPurpose.RECIPIENT),
             aux,
         )
         return GroupEcdhPayload.Item(
@@ -143,7 +142,7 @@ class GroupEcdhAdversarialJvmTest {
         val id = net.idOf[0]
         val share = net.keyMaterial.secretShares[id]
         val partial = EcdhPartial.compute(share, p)
-        val context = Dleq.context(net.roomId, 0, id)
+        val context = Dleq.context(net.roomId, 0, id, EcdhPurpose.RECIPIENT)
         val proof = Dleq.prove(share, net.keyMaterial.publicShares[id], p, partial, context, aux)
         val y = net.keyMaterial.publicShares[id]
 
@@ -153,18 +152,19 @@ class GroupEcdhAdversarialJvmTest {
     }
 
     @Test
-    fun `a proof replayed against another peer room or generation is rejected`() {
+    fun `a proof replayed against another peer room generation or purpose is rejected`() {
         val p = point(peer("replay-original"))
         val id = net.idOf[0]
         val share = net.keyMaterial.secretShares[id]
         val partial = EcdhPartial.compute(share, p)
-        val context = Dleq.context(net.roomId, 0, id)
+        val context = Dleq.context(net.roomId, 0, id, EcdhPurpose.RECIPIENT)
         val proof = Dleq.prove(share, net.keyMaterial.publicShares[id], p, partial, context, aux)
         val y = net.keyMaterial.publicShares[id]
 
         assertFalse(Dleq.verify(y, point(peer("replay-other")), partial, context, proof), "another peer")
         assertFalse(Dleq.verify(y, p, partial, Dleq.context("b".repeat(64), 0, id), proof), "another room")
-        assertFalse(Dleq.verify(y, p, partial, Dleq.context(net.roomId, 1, id), proof), "another generation")
+        assertFalse(Dleq.verify(y, p, partial, Dleq.context(net.roomId, 1, id, EcdhPurpose.RECIPIENT), proof), "another generation")
+        assertFalse(Dleq.verify(y, p, partial, Dleq.context(net.roomId, 0, id, EcdhPurpose.WRAP), proof), "another purpose")
     }
 
     private fun dealer(seed: Int): Pair<PrivateKey, KeyMaterial> {
@@ -235,7 +235,6 @@ class GroupEcdhAdversarialJvmTest {
         ).forEach { assertNull(ThresholdEcdh.pointOf(it), it) }
     }
 
-    @Ignore("POTENTIAL BUG: receive inserts persistent ECDH rounds before rejecting invalid peer points")
     @Test
     fun `invalid peer points neither store rounds nor emit partials`(): Unit = runBlocking {
         val template = recipientItem(a, peer("invalid-template"))
@@ -291,7 +290,6 @@ class GroupEcdhAdversarialJvmTest {
         assertTrue(net.outbox(a, listOf(GroupEcdhEvents.PARTIALS)).isEmpty())
     }
 
-    @Ignore("POTENTIAL BUG: receive stores and combines a proof-valid partial relabelled with another purpose")
     @Test
     fun `a partial replayed under another purpose cannot complete an existing round`(): Unit = runBlocking {
         val peer = peer("purpose-replay")
