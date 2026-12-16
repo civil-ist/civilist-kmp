@@ -1,0 +1,42 @@
+package mobi.giza.compose.ui.composable.widgets.chat
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import mobi.giza.compose.nostr.DeliveryStatus
+import mobi.giza.compose.resources.Res
+import mobi.giza.compose.resources.message_delivered
+import mobi.giza.compose.resources.message_not_sent
+import mobi.giza.compose.resources.message_sending
+import mobi.giza.compose.resources.message_sent
+import org.jetbrains.compose.resources.stringResource
+
+/**
+ * The mark beside the time of a message this device sent (docs/delivery-receipts.md, D1). The
+ * text beside it is only the time, so each mark carries its state as its description.
+ */
+@Composable
+fun DeliveryStatusIcon(status: DeliveryStatus, modifier: Modifier = Modifier) {
+    val (icon, description) = when (status) {
+        DeliveryStatus.Sending -> Icons.Default.Schedule to stringResource(Res.string.message_sending)
+        is DeliveryStatus.Sent -> Icons.Default.Done to stringResource(Res.string.message_sent)
+        DeliveryStatus.Delivered -> Icons.Default.DoneAll to stringResource(Res.string.message_delivered)
+        DeliveryStatus.NotSent -> Icons.Default.ErrorOutline to stringResource(Res.string.message_not_sent)
+    }
+    Icon(
+        icon,
+        contentDescription = description,
+        // The size of the hourglass beside it, which follows the time's text size.
+        modifier = modifier.size(MaterialTheme.typography.labelSmall.lineHeight.value.dp),
+        tint = if (status == DeliveryStatus.NotSent) MaterialTheme.colorScheme.error else LocalContentColor.current,
+    )
+}

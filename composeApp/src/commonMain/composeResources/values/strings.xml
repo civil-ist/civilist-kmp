@@ -1147,4 +1147,9 @@
     <string name="group_bunker_copy_uri">Copy bunker URI</string>
     <string name="group_bunker_uri_copied">Bunker URI copied</string>
     <string name="group_bunker_connected_apps">Connected apps: %1$d</string>
+    <!-- Delivery status under a message this device sent (docs/delivery-receipts.md, D1). -->
+    <string name="message_sending">Sending</string>
+    <string name="message_sent">Sent</string>
+    <string name="message_delivered">Delivered</string>
+    <string name="message_not_sent">Not sent</string>
 </resources>

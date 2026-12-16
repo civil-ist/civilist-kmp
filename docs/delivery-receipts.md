@@ -317,6 +317,23 @@ the phase it affects.
 **Done when:** the bubble reads its icon from `DeliveryStatus`, `m3Audit` counts no new
 literals, and every existing test passes.
 
+**Built.** `nostr/DeliveryStatus.kt` holds the four states and `DeliveryStatus.of`, with a
+`legOf` per recipient that Phase 5's sheet reads too. `LocalChatMessage.deliveryStatus` feeds it,
+and `widgets/chat/DeliveryStatusIcon.kt` draws it beside the time, sized like the hourglass.
+Where it differs from the plan:
+
+- **The receipts list landed here, not in Phase 2.** `LocalChatMessage.broadcastNostrEventReceipts`
+  uses the existing receipt junction, and adds no schema. The pure function needs the ids of
+  acknowledged events. The legacy rule reads "any acknowledged copy" from the same list.
+- **The final icons landed here, not in Phase 5:** `Schedule`, `Done`, `DoneAll`, `ErrorOutline`.
+  Phase 5 adds the transition.
+- **No failing test was committed.** `./gradlew check` stays green at every commit. The
+  self-copy case is pinned in `DeliveryStatusTest` against the pure function, which already
+  decides per recipient. The jvm case that shows the bug through the database lands with
+  Phase 2's storage.
+
+`DeliveryStatusTest` has 15 cases.
+
 ### Phase 2: storage, and an honest ✓
 
 - Add the `ChatMessageRecipient` entity and DAO. The database goes from version 61 to 62 as an

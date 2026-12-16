@@ -35,7 +35,6 @@ import mobi.giza.compose.database.model.types.DkgApprovalStep
 import mobi.giza.compose.resources.open_the_shared_key_ceremony
 import mobi.giza.compose.resources.open_the_proposal
 import mobi.giza.compose.resources.you_approved_this
-import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -63,9 +62,7 @@ import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.KeyOff
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Pending
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.WarningAmber
@@ -767,34 +764,7 @@ fun ChatTranscript(
                                                         )
                                                         localChatMessage.chatMessage.expiresAt?.let { DisappearsIcon(it) }
                                                         if (localChatMessage.chatMessage.isUserMessage) {
-                                                            if (localChatMessage.chatMessageBroadcastNostrEventReceiptRelation != null) {
-                                                                Icon(
-                                                                    Icons.Default.Check,
-                                                                    contentDescription = "Message sent"
-                                                                )
-                                                            } else if (localChatMessage.isBroadcastRejectedEverywhere) {
-                                                                Icon(
-                                                                    Icons.Default.ErrorOutline,
-                                                                    contentDescription = "Message rejected by relays",
-                                                                    tint = MaterialTheme.colorScheme.error,
-                                                                )
-                                                            } else if (localChatMessage.chatMessageBroadcastNostrEventRequestRelation != null) {
-                                                                Icon(
-                                                                    Icons.Default.AccessTime,
-                                                                    contentDescription = "Sending message"
-                                                                )
-                                                            } else if (localChatMessage.chatMessageNostrEventRelation != null) {
-                                                                Icon(
-                                                                    Icons.Default.Pending,
-                                                                    contentDescription = "Message signed and sealed status"
-                                                                )
-                                                            } else {
-                                                                Icon(
-                                                                    Icons.Default.KeyOff,
-                                                                    contentDescription = "Unsealed message status"
-                                                                )
-                                                            }
-
+                                                            DeliveryStatusIcon(localChatMessage.deliveryStatus)
                                                         }
 
                                                     }

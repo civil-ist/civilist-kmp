@@ -4,6 +4,7 @@ import androidx.room3.Embedded
 import androidx.room3.Junction
 import androidx.room3.Relation
 import mobi.giza.compose.database.model.BroadcastStatus
+import mobi.giza.compose.nostr.DeliveryStatus
 
 data class LocalChatMessage(
     @Embedded val chatMessage: mobi.giza.compose.database.model.ChatMessage,
@@ -19,6 +20,18 @@ data class LocalChatMessage(
         entityColumns = ["chatMessageId"]
     )
     val chatMessageBroadcastNostrEventReceiptRelation: mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation? = null,
+
+    /** Every relay acknowledgement of this message's events, one per event and relay. */
+    @Relation(
+        parentColumns = ["id"],
+        entityColumns = ["id"],
+        associateBy = Junction(
+            value = mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation::class,
+            parentColumns = ["chatMessageId"],
+            entityColumns = ["broadcastNostrEventReceiptId"],
+        )
+    )
+    val broadcastNostrEventReceipts: List<mobi.giza.compose.database.model.BroadcastNostrEventReceipt> = emptyList(),
 
 
     @Relation(
@@ -52,4 +65,15 @@ data class LocalChatMessage(
         get() = chatMessageBroadcastNostrEventReceiptRelation == null &&
             broadcastNostrEventRequests.isNotEmpty() &&
             broadcastNostrEventRequests.all { it.status == BroadcastStatus.REJECTED }
+
+    /** What the bubble shows under a message this device sent (docs/delivery-receipts.md, D1). */
+    val deliveryStatus: DeliveryStatus
+        get() = DeliveryStatus.of(
+            recipients = emptyList(),
+            sharedEventId = chatMessage.marmotGroupEventId,
+            acceptedEventIds = broadcastNostrEventReceipts
+                .filter { it.isAccepted }
+                .mapTo(HashSet()) { it.nostrEventId },
+            attempts = broadcastNostrEventRequests.map { DeliveryStatus.Attempt(it.nostrEventId, it.status) },
+        )
 }
