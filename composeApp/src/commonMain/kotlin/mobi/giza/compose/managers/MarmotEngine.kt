@@ -276,6 +276,8 @@ class MarmotEngine(
     }
     private var restored = false
 
+    internal var beforeEnvelopePreparationRecheckForTest: (suspend () -> Unit)? = null
+
     internal fun cancelForWipe() {
         scope.cancel()
     }
@@ -540,6 +542,9 @@ class MarmotEngine(
             var preparedObligationId: HexKey? = null
             val prepared = try {
                 database.withMonotonicStateAdvance(shouldAdvance = { it != null }) {
+                    if (shouldPrepare != null) {
+                        beforeEnvelopePreparationRecheckForTest?.invoke()
+                    }
                     if (shouldPrepare != null && !shouldPrepare()) {
                         return@withMonotonicStateAdvance null
                     }
