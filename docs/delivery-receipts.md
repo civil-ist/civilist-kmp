@@ -7,10 +7,13 @@ Development Kit). It goes one step further than White Noise: a message a peer is
 gets a second mark. Like White Noise, it adds **no new event**. "Delivered" is worked out from
 evidence peers already send. An explicit receipt event is left as a decision for later (D9).
 
-Written against `a40851be` on 2026-12-16. Built phase by phase on
-`claude/whitenoise-android-recipients-f3de2b`, one commit per phase; each phase says what was
-built and where it differs from the plan. Not behind a flag: nothing here changes what goes on
-the wire.
+Written against `a40851be` on 2026-12-16. **Built, Phases 0 to 5**, on
+`claude/whitenoise-android-recipients-f3de2b`, one commit per phase. Each phase says what was built
+and where it differs from the plan. The device run (Phase 6) has not been done, and Phase 7 waits
+on a decision. It is **not behind a flag**, and nothing here changes what goes on the wire. What
+changes for an existing install:
+- a NIP-17 message whose only accepted copy is the sender's own now shows as sending;
+- a White Noise member's reactions stop appearing as JSON.
 
 Read [marmot-direct-messages.md](./marmot-direct-messages.md) and
 [disappearing-messages.md](./disappearing-messages.md) before changing the send path, and
@@ -527,8 +530,11 @@ Where it differs from the plan:
 
 Run these on two phones and the desktop build:
 
-- 1:1 NIP-17 and 1:1 Marmot: Sending, then ✓, then ✓✓ after a thread reply.
-- A group of three: "Delivered to 1 of 2", then ✓✓.
+- 1:1 Marmot: Sending, then ✓, then ✓✓ after a thread reply.
+- 1:1 NIP-17: Sending, then ✓, and never ✓✓ between two Giza devices. Giza sends nothing in
+  NIP-17 that cites a message (Phase 0, check 5). Check that the sheet's wording makes that read
+  as expected rather than as a fault.
+- A Marmot group of three: "Delivered to 1 of 2", then ✓✓.
 - Airplane mode on send, staying 🕓 and then becoming ✓ on reconnect.
 - A recipient whose only relay blocks us, giving ⚠, then Send again after they add a relay.
 - A shared group with White Noise Android: their reaction gives ✓✓, and no JSON bubble.
@@ -537,6 +543,15 @@ Then:
 
 - Write each phase's "built" notes into this document.
 - Add the `DeliveryRecipientsMigration` case to the release checks.
+
+**Partly built.** The notes are written, phase by phase. `./gradlew check` ran over the finished
+branch: 4,037 tests, the M3, brand and wallet audits, and lint. Everything passed except
+`SynchronizationRetryBudgetJvmTest`, which failed in both full runs and passes on its own (see
+Phase 2).
+
+Not done:
+- **The device run.** It needs two phones and live relays.
+- **The release-checks entry.** Giza has no release checklist in this repository to add it to.
 
 ### Phase 7 (decision first): an explicit receipt
 
