@@ -91,11 +91,16 @@ object DisappearingMessageSweeper {
         // when this device holds none for them (docs/confederation-room-removal.md, Phase 1).
         val heard = database.confederationCeremonyDao().sweepHeard(now - DisappearingMessages.SIGNING_FLOOR.seconds)
         if (heard > 0) logger.i { "Forgot $heard confederation signing message(s)" }
-        database.confederationCeremonyDao().sweepCarries(now - DisappearingMessages.SIGNING_FLOOR.seconds)
+        database.confederationCeremonyDao().sweepCarries(
+            now - DisappearingMessages.SIGNING_FLOOR.seconds,
+            now - DisappearingMessages.CEREMONY_FLOOR.seconds,
+        )
         // A confederation's key ceremony rounds, kept while their ceremony runs and for the ceremony
         // floor when this device holds none for them (docs/confederation-dkg-inboxes.md, Phase 2).
         val ceremonyHeard = database.confederationCeremonyDao().sweepCeremonyHeard(now - DisappearingMessages.CEREMONY_FLOOR.seconds)
+        val pruned = database.confederationCeremonyDao().pruneCeremonyHeard() + database.confederationCeremonyDao().pruneCarries()
         if (ceremonyHeard > 0) logger.i { "Forgot $ceremonyHeard confederation key ceremony message(s)" }
+        if (pruned > 0) logger.i { "Evicted $pruned confederation key ceremony row(s) over the storage budget" }
         val swept = Swept(
             payloads = payloads + groupMessages + expiredReactions,
             wraps = dao.deleteDueUnlinkedWraps(now),

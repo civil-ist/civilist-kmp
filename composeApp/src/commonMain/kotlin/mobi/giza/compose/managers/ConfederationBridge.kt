@@ -129,14 +129,15 @@ object ConfederationBridge {
      */
     suspend fun heardInRoom(database: GizaDatabase, groupRoomId: String, scope: CarryScope, events: List<Event>, userPublicKey: HexKey, now: Instant = Clock.System.now()) {
         val dao = database.confederationCeremonyDao()
-        events.forEach { markCarried(database, it.id, groupRoomId, ConfederationCarry.IN, now) }
+        events.forEach { markCarried(database, it.id, groupRoomId, scope, ConfederationCarry.IN, now) }
         val place = placeOf(database, groupRoomId, userPublicKey) ?: return
         if (ConfederationManager.announcedInboxKey(database, groupRoomId, userPublicKey) == null) return
         // Only the group's own word goes out from its room: its seated people's messages and its
         // voucher. What an admin carried in from the other groups is already where it needs to be.
-        val plan = planOf(database, scope) ?: return
-        val seated = plan.seats.filter { it.group == groupRoomId }.map { it.admin }.toSet()
-        events.filter { it.pubKey in seated || it.pubKey == groupRoomId }.forEach { event ->
+        val plan = planOf(database, scope)
+        if (plan == null && scope is CarryScope.Signing) return
+        val seated = plan?.seats?.filter { it.group == groupRoomId }?.map { it.admin }?.toSet()
+        events.filter { seated == null || it.pubKey in seated || it.pubKey == groupRoomId }.forEach { event ->
             dao.insertCarry(
                 ConfederationCarry(
                     eventId = event.id, groupRoomId = groupRoomId, direction = ConfederationCarry.OUT,
@@ -153,7 +154,7 @@ object ConfederationBridge {
      */
     suspend fun heardInInbox(database: GizaDatabase, groupRoomId: String, scope: CarryScope, events: List<Event>, userPublicKey: HexKey, now: Instant = Clock.System.now()) {
         val dao = database.confederationCeremonyDao()
-        events.forEach { markCarried(database, it.id, groupRoomId, ConfederationCarry.OUT, now) }
+        events.forEach { markCarried(database, it.id, groupRoomId, scope, ConfederationCarry.OUT, now) }
         val place = placeOf(database, groupRoomId, userPublicKey) ?: return
         val plan = planOf(database, scope) ?: return
         val admins = RoomAdmins.of(database, groupRoomId)?.admins ?: return
@@ -173,10 +174,10 @@ object ConfederationBridge {
      * [eventId] carried for [groupRoomId] in [direction], whether by this device or by somebody it saw:
      * a done row where there was none, so this device never takes a turn at it later.
      */
-    private suspend fun markCarried(database: GizaDatabase, eventId: HexKey, groupRoomId: String, direction: String, at: Instant) {
+    private suspend fun markCarried(database: GizaDatabase, eventId: HexKey, groupRoomId: String, scope: CarryScope, direction: String, at: Instant) {
         val dao = database.confederationCeremonyDao()
         if (dao.finishCarry(eventId, groupRoomId, direction, at) > 0) return
-        dao.insertCarry(ConfederationCarry(eventId, groupRoomId, direction, confederationId = "", eventJson = "", dueAt = at, doneAt = at))
+        dao.insertCarry(ConfederationCarry(eventId, groupRoomId, direction, confederationId = scope.id, eventJson = "", dueAt = at, doneAt = at, scope = scope.name))
     }
 
     /** This person's place among [groupRoomId]'s current admins, or null when they are not one. */
@@ -197,14 +198,22 @@ object ConfederationBridge {
         var sent = 0
         due.groupBy { Triple(it.groupRoomId, CarryScope.of(it.scope, it.confederationId), it.direction) }.forEach { (key, rows) ->
             val (groupRoomId, scope, direction) = key
-            envelopes(rows.mapNotNull { Event.fromJsonOrNull(it.eventJson) }).forEach { events ->
+            val parsed = rows.mapNotNull { row -> Event.fromJsonOrNull(row.eventJson)?.let { row to it } }
+            val eligible = if (direction == ConfederationCarry.OUT) {
+                val plan = planOf(database, scope) ?: return@forEach
+                val seated = plan.seats.filter { it.group == groupRoomId }.map { it.admin }.toSet()
+                parsed.filter { (_, event) -> event.pubKey in seated || event.pubKey == groupRoomId }.also { allowed ->
+                    (parsed - allowed).forEach { (row, _) -> dao.deletePendingCarry(row.eventId, row.groupRoomId, row.direction) }
+                }
+            } else parsed
+            envelopes(eligible.map { it.second }).forEach { events ->
                 val carried = runCatching {
                     if (direction == ConfederationCarry.OUT) carryOut(database, groupRoomId, scope, events, userPublicKey, signer, now)
                     else carryIn(database, groupRoomId, scope, events, userPublicKey)
                 }.onFailure { if (it is CancellationException) throw it; logger.w(throwable = it) { "Could not carry ${events.size} event(s) for ${groupRoomId.take(8)}" } }
                     .getOrDefault(false)
                 if (carried) {
-                    if (direction != ConfederationCarry.OUT) events.forEach { markCarried(database, it.id, groupRoomId, direction, now) }
+                    if (direction != ConfederationCarry.OUT) events.forEach { markCarried(database, it.id, groupRoomId, scope, direction, now) }
                     sent++
                 }
             }
@@ -214,7 +223,7 @@ object ConfederationBridge {
 
     /**
      * [events] in envelopes, in order, each at most [ConfederationKinds.MAX_CARRIED_BYTES] of content and
-     * [ConfederationSigningEvents.MAX_CARRIED] events. An event over the budget on its own goes alone:
+     * [ConfederationSigningEvents.MAX_CARRIED] events. An event over the budget on its own is not sent:
      * a roster that makes one is refused before anyone deals, and signing never makes one.
      */
     internal fun envelopes(events: List<Event>): List<List<Event>> {
@@ -223,12 +232,15 @@ object ConfederationBridge {
         var bytes = 2
         events.forEach { event ->
             val size = event.toJson().encodeToByteArray().size + 1
+            if (size + 2 > ConfederationKinds.MAX_CARRIED_BYTES) {
+                logger.w("A carried event ${event.id.take(8)} is $size bytes, over the budget on its own; leaving it unsent")
+                return@forEach
+            }
             if (current.isNotEmpty() && (bytes + size > ConfederationKinds.MAX_CARRIED_BYTES || current.size >= ConfederationSigningEvents.MAX_CARRIED)) {
                 out += current
                 current = mutableListOf()
                 bytes = 2
             }
-            if (size + 2 > ConfederationKinds.MAX_CARRIED_BYTES) logger.w("A carried event ${event.id.take(8)} is ${size} bytes, over the budget on its own; it goes alone")
             current += event
             bytes += size
         }
@@ -254,11 +266,13 @@ object ConfederationBridge {
         val rumor = Event(id, userPublicKey, createdAt, scope.envelopeKind, tags, content, "")
         val rumorExpiry = DisappearingMessages.expirationOf(tags, createdAt)
         val rumorJson = InboxSeal.rumorJson(rumor)
-        val publications = plan.groups.mapNotNull { group ->
-            val key = inboxKeyOf(database, group) ?: run {
-                logger.w("${group.take(8)} has announced no inbox here; its admins will not hear this envelope from ${groupRoomId.take(8)}")
-                return@mapNotNull null
-            }
+        val recipients = plan.groups.map { group -> group to inboxKeyOf(database, group) }
+        recipients.filter { it.second == null }.forEach { (group, _) ->
+            logger.w("${group.take(8)} has announced no inbox here; deferring the envelope from ${groupRoomId.take(8)} to every inbox")
+        }
+        if (recipients.any { it.second == null }) return false
+        val publications = recipients.map { (group, announcedKey) ->
+            val key = announcedKey!!
             val encrypted = signer.nip44Encrypt(rumorJson, key)
             val seal = signer.sign<SealEvent>(
                 TimeUtils.randomWithTwoDays(), InboxSeal.KIND, emptyArray(),
@@ -281,7 +295,7 @@ object ConfederationBridge {
         if (publications.isEmpty()) return false
         database.withWriteTransaction {
             publications.forEach { database.groupInboxDao().upsertPublication(it) }
-            events.forEach { markCarried(database, it.id, groupRoomId, ConfederationCarry.OUT, completedAt) }
+            events.forEach { markCarried(database, it.id, groupRoomId, scope, ConfederationCarry.OUT, completedAt) }
         }
         logger.i("Carried ${events.size} event(s) of ${scope.name.lowercase()} ${scope.id.take(8)} out of ${groupRoomId.take(8)} to ${publications.size} inbox(es)")
         return true

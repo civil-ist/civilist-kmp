@@ -564,6 +564,9 @@ object ConfederationRitualManager {
      */
     private suspend fun hear(database: GizaDatabase, sessionId: String, event: Event) {
         val proposalId = ConfederationRitualEvents.parseProposalId(event.tags) ?: return
+        database.confederationCeremonyDao().getCeremony(sessionId)?.let { ceremony ->
+            if (planOf(ceremony)?.people?.contains(event.pubKey) == false) return
+        }
         database.confederationCeremonyDao().insertCeremonyHeard(
             ConfederationCeremonyHeard(event.id, proposalId, sessionId, event.kind, event.pubKey, event.toJson())
         )
@@ -990,6 +993,8 @@ object ConfederationRitualManager {
      * again (docs/confederation-dkg-inboxes.md, Phase 2).
      */
     private suspend fun replayStoredMessages(database: GizaDatabase, ceremony: ConfederationCeremony, actor: ConfederationActor) {
+        val plan = planOf(ceremony) ?: return
+        database.confederationCeremonyDao().deleteCeremonyHeardOutsideRoster(ceremony.proposalId, plan.people.toList())
         database.confederationCeremonyDao().getCeremonyHeardForSession(ceremony.id)
             .mapNotNull { Event.fromJsonOrNull(it.eventJson) }
             .distinctBy { it.id }

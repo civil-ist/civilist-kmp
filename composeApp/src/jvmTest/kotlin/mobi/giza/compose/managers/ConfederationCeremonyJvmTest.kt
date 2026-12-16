@@ -44,6 +44,7 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import mobi.giza.compose.ConfederationFixture
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
+import mobi.giza.compose.database.model.ConfederationCarry
 import mobi.giza.compose.database.model.ConfederationCeremony
 import mobi.giza.compose.database.model.ConfederationCeremonyStage
 import mobi.giza.compose.database.model.NostrEvent
@@ -81,9 +82,10 @@ class ConfederationCeremonyJvmTest {
     private fun setUp(
         adminsByGroup: List<List<Int>> = listOf(listOf(11, 12, 13), listOf(21, 22, 23), listOf(31, 32, 33)),
         statementsFor: ((ConfederationPeople.Device) -> List<Pair<PrivateKey, Event>>)? = null,
+        withoutInbox: Set<Int> = emptySet(),
     ) = runBlocking {
         people = ConfederationPeople(adminsByGroup)
-        if (statementsFor == null) network.setUp() else network.setUp(statementsFor)
+        if (statementsFor == null) network.setUp(withoutInbox = withoutInbox) else network.setUp(statementsFor, withoutInbox)
     }
 
     /** The groups' rooms, the admins' turns at carrying at [at], and the inboxes, until nothing moves. */
@@ -526,6 +528,77 @@ class ConfederationCeremonyJvmTest {
             assertEquals(groups.toSet(), wraps.map { it.recipientPublicKey }.toSet())
             assertTrue(wraps.all { network.carriedIn(Event.fromJson(it.eventJson)).single().id == signed.id })
             assertNull(ceremonies().getValue(admin.person), "nobody joined: the carrier needs only the statements")
+        }
+    }
+
+    @Test
+    fun `a pre-basis room message is heard and carried after the last acceptance, but an early outsider is not`() {
+        setUp(statementsFor = { device ->
+            if (device.person == network.npub(12)) network.everyStatement().dropLast(1) else network.everyStatement()
+        })
+        val carrier = network.device(12)
+        val author = network.device(11)
+        runBlocking { network.join(author) }
+        val early = own(author, ConfederationRitualEvents.HOST_KEYS)
+        val outsiderKey = ConfederationStatementFixture.key(99)
+        val outsider = NostrSignerSync(KeyPair(outsiderKey.value.toByteArray())).sign<Event>(
+            early.createdAt, ConfederationRitualEvents.FAILURE, early.tags, "an early stranger",
+        )
+        runBlocking {
+            val room = assertNotNull(carrier.db.chatRoomDao().findChatRoomById(groups[0]))
+            ConfederationRitualManager.processFromRoom(carrier.db, room, envelope(listOf(early, outsider)), carrier.person, carrier.nsec)
+            val dao = carrier.db.confederationCeremonyDao()
+            assertTrue(dao.getCeremonyHeardForProposal(network.proposalId).map { it.id }.containsAll(listOf(early.id, outsider.id)))
+            listOf(early, outsider).forEach { event ->
+                val pending = assertNotNull(dao.getCarry(event.id, groups[0], ConfederationCarry.OUT))
+                assertNull(pending.doneAt)
+                assertEquals(ConfederationCarry.CEREMONY, pending.scope)
+                assertEquals(network.proposalId, pending.confederationId)
+            }
+            assertEquals(0, ConfederationBridge.sweep(carrier.db, carrier.person, carrier.nsec, Clock.System.now() + 10.minutes))
+            assertEquals(emptyList(), carrier.db.groupInboxDao().getPublicationsForRoom(groups[0]))
+
+            ConfederationStatementFixture.file(carrier.db, network.groupKeys[2], network.acceptances[1])
+            network.join(carrier)
+            assertNull(dao.getCeremonyHeard(outsider.id), "replaying with a roster forgets the early outsider")
+            assertNotNull(dao.getCeremonyHeard(early.id))
+            assertEquals(1, ConfederationBridge.sweep(carrier.db, carrier.person, carrier.nsec, Clock.System.now() + 10.minutes))
+            val publications = carrier.db.groupInboxDao().getPublicationsForRoom(groups[0])
+            assertEquals(groups.size, publications.size)
+            val crossed = publications.flatMap { network.carriedIn(Event.fromJson(it.eventJson)) }
+            assertTrue(crossed.any { it.id == early.id })
+            assertTrue(crossed.none { it.id == outsider.id })
+            assertNull(dao.getCarry(outsider.id, groups[0], ConfederationCarry.OUT))
+            assertNotNull(dao.getCarry(early.id, groups[0], ConfederationCarry.OUT)?.doneAt)
+        }
+        joinAll()
+        pump()
+        ceremonies().values.forEach { assertEquals(ConfederationCeremonyStage.COMPLETE, it?.stage, it?.failureReason) }
+    }
+
+    @Test
+    fun `a missing recipient defers the whole carry and retry queues every inbox once`() {
+        setUp(withoutInbox = setOf(1))
+        val admin = network.device(11)
+        val signed = NostrSignerSync(KeyPair(admin.nsec)).sign<Event>(
+            Clock.System.now().epochSeconds, ConfederationRitualEvents.HOST_KEYS,
+            arrayOf(arrayOf(ConfederationRitualEvents.PROPOSAL_TAG, network.proposalId)), "{}",
+        )
+        runBlocking {
+            ConfederationBridge.heardInRoom(admin.db, groups[0], ConfederationBridge.CarryScope.Ceremony(network.proposalId), listOf(signed), admin.person)
+            val later = Clock.System.now() + 10.minutes
+            assertEquals(0, ConfederationBridge.sweep(admin.db, admin.person, admin.nsec, later))
+            assertEquals(emptyList(), admin.db.groupInboxDao().getPublicationsForRoom(groups[0]))
+            assertNull(admin.db.confederationCeremonyDao().getCarry(signed.id, groups[0], ConfederationCarry.OUT)?.doneAt)
+
+            network.withGroupRooms()
+            assertEquals(1, ConfederationBridge.sweep(admin.db, admin.person, admin.nsec, later))
+            val publications = admin.db.groupInboxDao().getPublicationsForRoom(groups[0])
+            assertEquals(groups.toSet(), publications.map { it.recipientPublicKey }.toSet())
+            assertEquals(groups.size, publications.size)
+            assertNotNull(admin.db.confederationCeremonyDao().getCarry(signed.id, groups[0], ConfederationCarry.OUT)?.doneAt)
+            assertEquals(0, ConfederationBridge.sweep(admin.db, admin.person, admin.nsec, later))
+            assertEquals(publications.map { it.eventId }.toSet(), admin.db.groupInboxDao().getPublicationsForRoom(groups[0]).map { it.eventId }.toSet())
         }
     }
 

@@ -1,18 +1,31 @@
 package mobi.giza.compose.managers
 
+import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import java.io.File
+import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
+import mobi.giza.compose.database.GizaDatabase
+import mobi.giza.compose.database.builder.getRoomDatabase
+import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.ConfederationCarry
+import mobi.giza.compose.database.model.InboxKey
+import mobi.giza.compose.database.model.InboxKeyState
 import mobi.giza.compose.database.model.NostrEvent
+import mobi.giza.compose.database.model.Profile
+import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.nostr.Relays
 import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
 import mobi.giza.compose.nostr.inbox.InboxAnnouncement
@@ -23,12 +36,21 @@ class ConfederationBridgeHardeningJvmTest {
         tag = 0x91,
     )
     private val target = 1
+    private val directory: File = Files.createTempDirectory("giza-confederation-bridge").toFile()
+    private val file = File(directory, "bridge.db")
 
     @BeforeTest
     fun setUp() = runBlocking { network.setUp() }
 
     @AfterTest
-    fun tearDown() = network.close()
+    fun tearDown() {
+        network.close()
+        RoomAdmins.override = null
+        RoomMembers.override = null
+        directory.deleteRecursively()
+    }
+
+    private fun open() = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
 
     private fun relayList(relay: String, createdAt: Long): NostrEvent {
         val template = InboxAnnouncement.relaysTemplate(listOf(NormalizedRelayUrl(relay)), createdAt)
@@ -95,5 +117,89 @@ class ConfederationBridgeHardeningJvmTest {
         store(relayList("wss://future.example", now + InboxAnnouncement.MAX_FUTURE_SKEW_SECONDS + 60))
 
         assertEquals(listOf("wss://older.example/"), deliveryRelays())
+    }
+
+    @Test
+    fun `an early carry and its committed publications survive cold reopen without duplication`() = runBlocking {
+        val groupKeys = (1..3).map(ConfederationStatementFixture::key)
+        val groups = groupKeys.map(ConfederationStatementFixture::npub)
+        val admins = (21..23).map(ConfederationStatementFixture::npub)
+        val userKey = ConfederationStatementFixture.key(21)
+        val user = ConfederationStatementFixture.npub(userKey)
+        val now = Clock.System.now().epochSeconds
+        val proposal = ConfederationStatementFixture.proposal(
+            groupKeys[0], groups, admins, createdAt = now - 10, expiresAt = now + 1_000,
+        )
+        val acceptances = groupKeys.drop(1).map { ConfederationStatementFixture.acceptance(it, proposal, admins) }
+        val signed = NostrSignerSync(KeyPair(userKey.value.toByteArray())).sign<Event>(
+            now, ConfederationRitualEvents.HOST_KEYS,
+            arrayOf(arrayOf(ConfederationRitualEvents.PROPOSAL_TAG, proposal.id)), "{}",
+        )
+        RoomAdmins.override = { id -> if (id == groups[0]) RoomAdmins(admins.toSet(), governed = false) else null }
+
+        open().let { db ->
+            try {
+                val profileEvent = "f".repeat(64)
+                db.nostrEventDao().upsert(NostrEvent(id = profileEvent, pubKey = user, kind = 0, tags = emptyArray(), content = "{}", sig = ""))
+                db.profileDao().upsert(Profile(publicKey = user, nostrEventId = profileEvent))
+                db.chatRoomDao().upsert(ChatRoom(id = groups[0], userPublicKey = user, subject = "Agora", description = null, mlsGroupState = "00"))
+                val ownInboxSecret = ConfederationStatementFixture.key(90)
+                db.inboxKeyDao().upsertKey(
+                    InboxKey(
+                        chatRoomId = groups[0], userPublicKey = user, generation = 1,
+                        publicKey = ConfederationStatementFixture.npub(ownInboxSecret),
+                        secretKey = ownInboxSecret.value.toByteArray().toHex(), recoveryData = null,
+                        ceremonyId = "restart", state = InboxKeyState.ANNOUNCED,
+                    )
+                )
+                groupKeys.forEachIndexed { index, groupKey ->
+                    val inboxSecret = ConfederationStatementFixture.key(100 + index)
+                    val template = InboxAnnouncement.keyTemplate(ConfederationStatementFixture.npub(inboxSecret), now)
+                    val announcement = NostrSignerSync(KeyPair(groupKey.value.toByteArray())).sign<Event>(
+                        template.createdAt, template.kind, template.tags, template.content,
+                    )
+                    db.nostrEventDao().upsert(NostrEvent.fromEvent(announcement)!!)
+                }
+                ConfederationStatementFixture.file(db, groupKeys[0], proposal)
+                ConfederationBridge.heardInRoom(
+                    db, groups[0], ConfederationBridge.CarryScope.Ceremony(proposal.id), listOf(signed), user,
+                )
+                val pending = assertNotNull(db.confederationCeremonyDao().getCarry(signed.id, groups[0], ConfederationCarry.OUT))
+                assertNull(pending.doneAt)
+                assertEquals(proposal.id, pending.confederationId)
+                assertEquals(ConfederationCarry.CEREMONY, pending.scope)
+            } finally {
+                db.close()
+            }
+        }
+
+        open().let { db ->
+            try {
+                val pending = assertNotNull(db.confederationCeremonyDao().getCarry(signed.id, groups[0], ConfederationCarry.OUT))
+                assertNull(pending.doneAt)
+                assertEquals(signed.toJson(), pending.eventJson)
+                acceptances.forEachIndexed { index, acceptance ->
+                    ConfederationStatementFixture.file(db, groupKeys[index + 1], acceptance)
+                }
+                assertEquals(1, ConfederationBridge.sweep(db, user, userKey.value.toByteArray(), Clock.System.now() + 10.minutes))
+                val publications = db.groupInboxDao().getPublicationsForRoom(groups[0])
+                assertEquals(groups.size, publications.size)
+                assertEquals(groups.toSet(), publications.map { it.recipientPublicKey }.toSet())
+                assertNotNull(db.confederationCeremonyDao().getCarry(signed.id, groups[0], ConfederationCarry.OUT)?.doneAt)
+            } finally {
+                db.close()
+            }
+        }
+
+        open().let { db ->
+            try {
+                val before = db.groupInboxDao().getPublicationsForRoom(groups[0]).map { it.eventId }.toSet()
+                assertEquals(groups.size, before.size)
+                assertEquals(0, ConfederationBridge.sweep(db, user, userKey.value.toByteArray(), Clock.System.now() + 20.minutes))
+                assertEquals(before, db.groupInboxDao().getPublicationsForRoom(groups[0]).map { it.eventId }.toSet())
+            } finally {
+                db.close()
+            }
+        }
     }
 }
