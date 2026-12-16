@@ -869,6 +869,18 @@ abstract class NostrDao(
                             // The wrap is deleted with what it carried, and not before (Phase 4).
                             database.disappearingDao().linkWrap(giftWrapMessage.id, decryptedGiftWrapPayload.id, rumorExpiry)
 
+                            // A message from the seal's author that cites one of ours shows they
+                            // have it (docs/delivery-receipts.md, D4). The seal check above is what
+                            // makes `publicKey` theirs.
+                            mobi.giza.compose.managers.DeliveryEvidence.record(
+                                database = database,
+                                chatRoomId = decryptedGiftWrapPayload.chatRoomId,
+                                senderPublicKey = decryptedGiftWrapPayload.publicKey,
+                                tags = decryptedGiftWrapPayload.tags,
+                                evidenceEventId = decryptedGiftWrapPayload.id,
+                                kind = decryptedGiftWrapPayload.kind,
+                            )
+
                             if (decryptedGiftWrapPayload.kind == ChatMessageEvent.KIND) {
                                 logger.d("chatMessageEvent: id=${decryptedGiftWrapPayload.id.take(8)}… kind=${decryptedGiftWrapPayload.kind}")
                                 // Handle normal nip-17 messages...
@@ -1296,6 +1308,11 @@ abstract class NostrDao(
                                         nostrPrivateKey = hostKeySeed ?: activeKeyPair.privKey,
                                     )
                                 }
+                            } else if (decryptedGiftWrapPayload.kind == com.vitorpamplona.quartz.nip25Reactions.ReactionEvent.KIND) {
+                                // A reaction. Giza does not show reactions yet; it has already
+                                // confirmed the message it reacts to, above
+                                // (docs/delivery-receipts.md, Phase 4), and that is all it is for.
+                                logger.d("Reaction: id=${decryptedGiftWrapPayload.id.take(8)}… filed as delivery evidence only")
                             } else {
                                 logger.w("Unsupported event: id=${decryptedGiftWrapPayload.id.take(8)}… kind=${decryptedGiftWrapPayload.kind}")
                             }
@@ -1891,6 +1908,21 @@ abstract class NostrDao(
         if (chatMessage != null) {
             logger.d("chatMessage: id=${chatMessage.id} type=${chatMessage.messageType}")
             persistMarmotChatMessage(chatMessage)
+        }
+
+        // A member's message citing one of ours shows they have it (docs/delivery-receipts.md,
+        // D4). Who sent it is the MLS leaf, never the key the payload names.
+        if (groupEventResult is GroupEventResult.ApplicationMessage && senderIdentity != null) {
+            mobi.giza.compose.extensions.parseEventQuietlyOrNull(groupEventResult.innerEventJson)?.let { innerEvent ->
+                mobi.giza.compose.managers.DeliveryEvidence.record(
+                    database = database,
+                    chatRoomId = localChatRoom.chatRoom.id,
+                    senderPublicKey = senderIdentity,
+                    tags = innerEvent.tags,
+                    evidenceEventId = innerEvent.id,
+                    kind = innerEvent.kind,
+                )
+            }
         }
 
         // A signing or ceremony message for this group. Driven

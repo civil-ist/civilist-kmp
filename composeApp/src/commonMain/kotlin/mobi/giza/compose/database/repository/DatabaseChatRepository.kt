@@ -970,6 +970,39 @@ class DatabaseChatRepository(
         return database.giftWrapPayloadDao().observeUnsealedGiftWrapPayloads(publicKey)
     }
 
+    override suspend fun sendAgain(chatMessageId: Long): Int = database.withWriteTransaction {
+        val now = Clock.System.now()
+        val requeued = database.broadcastNostrEventRequestDao().requeueRefusedForChatMessage(chatMessageId, now)
+
+        // A NIP-17 recipient may have announced relays since: their wrap goes there too. A Marmot
+        // message's relays are the room's, and a new one is the room's business, not this message's.
+        val attempts = database.broadcastNostrEventRequestDao().getByChatMessageId(chatMessageId)
+        val added = database.chatMessageRecipientDao().getByChatMessageId(chatMessageId)
+            .mapNotNull { recipient -> recipient.wrapNostrEventId?.let { recipient.recipientPublicKey to it } }
+            .sumOf { (recipient, wrapId) ->
+                val tried = attempts.filter { it.nostrEventId == wrapId }.mapTo(HashSet()) { it.relayURL }
+                val announced = DmRelayRouting.extractVerifiedAnnouncedRelays(
+                    database.nostrEventDao().getNostrEventsByPublicKeyAndKind(recipient, DmRelayListEvent.KIND),
+                    recipient,
+                )
+                val fresh = DmRelayRouting.unionWithDefaults(announced).map { it.url }.filter { it !in tried }
+                if (fresh.isEmpty()) return@sumOf 0
+                val ids = database.broadcastNostrEventRequestDao().insert(
+                    fresh.map { mobi.giza.compose.database.model.BroadcastNostrEventRequest(nostrEventId = wrapId, relayURL = it, createdAt = now, updatedAt = now) }
+                )
+                ids.forEach { id ->
+                    database.chatMessageBroadcastNostrEventRequestRelationDao().upsert(
+                        mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation(
+                            chatMessageId = chatMessageId,
+                            broadcastNostrEventRequestId = id,
+                        )
+                    )
+                }
+                ids.size
+            }
+        requeued + added
+    }
+
     override suspend fun sealGiftWrapPayload(
         giftWrapPayload: GiftWrapPayload,
         nostrSignerSync: NostrSignerSync

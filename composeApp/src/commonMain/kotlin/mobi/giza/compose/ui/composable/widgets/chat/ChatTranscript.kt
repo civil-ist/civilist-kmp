@@ -35,7 +35,6 @@ import mobi.giza.compose.database.model.types.DkgApprovalStep
 import mobi.giza.compose.resources.open_the_shared_key_ceremony
 import mobi.giza.compose.resources.open_the_proposal
 import mobi.giza.compose.resources.you_approved_this
-import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -63,9 +62,7 @@ import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.KeyOff
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Pending
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.WarningAmber
@@ -106,6 +103,7 @@ import mobi.giza.compose.ui.view.model.ChatMessageListViewModel
 import mobi.giza.compose.ui.view.state.ChatMessageListUIState
 import mobi.giza.compose.ui.theme.spacing
 import mobi.giza.compose.ui.composable.widgets.Decorative
+import mobi.giza.compose.ui.composable.widgets.rememberNotifier
 import mobi.giza.compose.nostr.AgentApprovals
 import mobi.giza.compose.nostr.AgentNotices
 import mobi.giza.compose.nostr.ChatMarkdown
@@ -122,6 +120,10 @@ import mobi.giza.compose.resources.agent_notice_one_earlier_update
 import mobi.giza.compose.resources.copy_message
 import mobi.giza.compose.resources.message_copied
 import mobi.giza.compose.resources.reply_in_thread
+import mobi.giza.compose.resources.message_info
+import mobi.giza.compose.resources.could_not_send_again
+import mobi.giza.compose.resources.nothing_to_send_again
+import mobi.giza.compose.resources.sending_again
 import mobi.giza.compose.resources.the_key_ceremony_for_needs_you
 import mobi.giza.compose.resources.thread_n_replies
 import mobi.giza.compose.resources.thread_n_status_updates
@@ -184,6 +186,11 @@ fun ChatTranscript(
     val snackbarHostState = LocalSnackbarHostState.current
     val coroutineScope = rememberCoroutineScope()
     val copiedMessageNotice = stringResource(Res.string.message_copied)
+    // Read up here: both are composable, and the send-again handler is not.
+    val notify = rememberNotifier(coroutineScope)
+    val sendingAgainNotice = stringResource(Res.string.sending_again)
+    val nothingToSendAgainNotice = stringResource(Res.string.nothing_to_send_again)
+    val couldNotSendAgainNotice = stringResource(Res.string.could_not_send_again)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -194,6 +201,29 @@ fun ChatTranscript(
                 ErrorState()
             }
             is ChatMessageListUIState.Loaded -> {
+                // The message info sheet follows the live row, so a relay answering while it is
+                // open changes what it shows (docs/delivery-receipts.md, Phase 5).
+                viewModel.deliveryInfoFor?.let { shownId ->
+                    chatRoomDetailMessageListUIState.chatMessageList
+                        .firstOrNull { it.chatMessage.id == shownId }
+                        ?.let { shown ->
+                            MessageInfoSheet(
+                                message = shown,
+                                nameFor = { viewModel.nameFor(it) },
+                                onSendAgain = {
+                                    viewModel.sendAgain(shownId) { result ->
+                                        val notice = result.fold(
+                                            onSuccess = { queued -> if (queued > 0) sendingAgainNotice else nothingToSendAgainNotice },
+                                            onFailure = { couldNotSendAgainNotice },
+                                        )
+                                        notify(notice)
+                                    }
+                                },
+                                onDismiss = { viewModel.openDeliveryInfo(null) },
+                            )
+                        }
+                }
+
                 Spacer(
                     modifier = Modifier.weight(1f)
                 )
@@ -640,7 +670,8 @@ fun ChatTranscript(
                                     val threadData = threadRootId?.let { partitioned.threadsByRootId[it] }
                                     val canReplyInThread = threadRootId != null
                                     val canCopy = localChatMessage.chatMessage.content.isNotBlank()
-                                    val canOpenActions = canCopy || canReplyPrivately || canReplyInThread
+                                    val canShowMessageInfo = localChatMessage.chatMessage.isUserMessage
+                                    val canOpenActions = canCopy || canShowMessageInfo || canReplyPrivately || canReplyInThread
                                     val copyMessage: () -> Unit = {
                                         val plain = formatChatMessageForClipboard(
                                             content = localChatMessage.chatMessage.content,
@@ -767,34 +798,7 @@ fun ChatTranscript(
                                                         )
                                                         localChatMessage.chatMessage.expiresAt?.let { DisappearsIcon(it) }
                                                         if (localChatMessage.chatMessage.isUserMessage) {
-                                                            if (localChatMessage.chatMessageBroadcastNostrEventReceiptRelation != null) {
-                                                                Icon(
-                                                                    Icons.Default.Check,
-                                                                    contentDescription = "Message sent"
-                                                                )
-                                                            } else if (localChatMessage.isBroadcastRejectedEverywhere) {
-                                                                Icon(
-                                                                    Icons.Default.ErrorOutline,
-                                                                    contentDescription = "Message rejected by relays",
-                                                                    tint = MaterialTheme.colorScheme.error,
-                                                                )
-                                                            } else if (localChatMessage.chatMessageBroadcastNostrEventRequestRelation != null) {
-                                                                Icon(
-                                                                    Icons.Default.AccessTime,
-                                                                    contentDescription = "Sending message"
-                                                                )
-                                                            } else if (localChatMessage.chatMessageNostrEventRelation != null) {
-                                                                Icon(
-                                                                    Icons.Default.Pending,
-                                                                    contentDescription = "Message signed and sealed status"
-                                                                )
-                                                            } else {
-                                                                Icon(
-                                                                    Icons.Default.KeyOff,
-                                                                    contentDescription = "Unsealed message status"
-                                                                )
-                                                            }
-
+                                                            DeliveryStatusIcon(localChatMessage.deliveryStatus)
                                                         }
 
                                                     }
@@ -840,6 +844,17 @@ fun ChatTranscript(
                                                             Icon(Icons.Default.ContentCopy, contentDescription = Decorative)
                                                         },
                                                         onClick = copyMessage,
+                                                    )
+                                                }
+                                                if (localChatMessage.chatMessage.isUserMessage) {
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(stringResource(Res.string.message_info))
+                                                        },
+                                                        leadingIcon = {
+                                                            Icon(Icons.Default.Info, contentDescription = Decorative)
+                                                        },
+                                                        onClick = { viewModel.openDeliveryInfo(localChatMessage.chatMessage.id) },
                                                     )
                                                 }
                                                 if (canReplyPrivately) {

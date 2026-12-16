@@ -1742,6 +1742,13 @@ data class ChatMessage(
                 // which is the only trace an unrecognised payload leaves.
                 MarmotAppEvent.KIND_SYSTEM, MarmotAppEvent.KIND_EDIT -> null
 
+                // A member's reaction to a message. Giza does not show reactions yet, and a
+                // White Noise member sends one for every tap, so it is not a raw-JSON bubble
+                // either. What it does do is confirm the message it reacts to, which
+                // `DeliveryEvidence` takes from the same event before this runs
+                // (docs/delivery-receipts.md, Phase 4).
+                com.vitorpamplona.quartz.nip25Reactions.ReactionEvent.KIND -> null
+
                 // A confederation event the group signed. Its lines are written from the
                 // confederation's own table, which hears the same events from relays as
                 // well as from a session here, so this arm writes nothing rather than a
