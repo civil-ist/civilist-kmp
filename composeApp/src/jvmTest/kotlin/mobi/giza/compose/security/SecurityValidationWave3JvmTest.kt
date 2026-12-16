@@ -986,6 +986,9 @@ class SecurityValidationWave3JvmTest {
                 raw.execSQL("DROP TABLE `StoredSecret`")
                 raw.execSQL("ALTER TABLE `DkgSession` DROP COLUMN `origin`")
                 raw.execSQL("ALTER TABLE `GroupSignedEvent` DROP COLUMN `signerKeyId`")
+                // v64's reactions and v65's inline quoted replies.
+                raw.execSQL("DROP TABLE IF EXISTS `ChatReaction`")
+                raw.execSQL("ALTER TABLE `ChatMessage` DROP COLUMN `replyToEventId`")
                 DatabaseStateEpochAuth.writeRow(raw, currentEpoch, legacyV1StateMac)
                 raw.execSQL("PRAGMA user_version = 59")
             }

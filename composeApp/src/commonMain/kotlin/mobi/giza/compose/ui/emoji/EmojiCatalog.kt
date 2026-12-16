@@ -495,10 +495,61 @@ object EmojiCatalog {
                 entry.matchRank(normalizedQuery)?.let { rank -> Triple(rank, index, entry) }
             }
             .sortedWith(compareBy({ it.first }, { it.second }))
-            .take(limit)
             .map { it.third }
             .distinctBy { ChatReactions.emojiKey(it.emoji) }
+            .take(limit)
             .toList()
+    }
+
+    /** Active `:shortcode` token right before [cursor], or null if none (avoids matching `https://` URLs). */
+    data class ShortcodeQuery(
+        val startIndex: Int,
+        val endIndexExclusive: Int,
+        val query: String,
+    )
+
+    fun activeShortcodeQuery(
+        text: CharSequence,
+        cursor: Int,
+    ): ShortcodeQuery? {
+        if (cursor < 3 || cursor > text.length) return null
+        var i = cursor - 1
+        while (i >= 0) {
+            val ch = text[i]
+            if (ch == ':') {
+                val len = cursor - i - 1
+                if (len !in 2..32) return null
+                val beforeOk = i == 0 || text[i - 1].isWhitespace()
+                if (!beforeOk) return null
+                val query = text.subSequence(i + 1, cursor).toString()
+                return ShortcodeQuery(
+                    startIndex = i,
+                    endIndexExclusive = cursor,
+                    query = query,
+                )
+            }
+            val validChar = ch.isLetterOrDigit() || ch == '_' || ch == '+' || ch == '-'
+            if (!validChar) return null
+            i--
+        }
+        return null
+    }
+
+    /** Matches `:shortcode` queries in the composer, preferring exact keyword/slug matches. */
+    fun searchShortcodes(
+        query: String,
+        limit: Int = 8,
+    ): List<EmojiEntry> {
+        val normalized = query.trim().lowercase()
+        if (normalized.length < 2 || limit <= 0) return emptyList()
+        val spaced = normalized.replace('_', ' ').replace('-', ' ')
+        return if (spaced == normalized) {
+            search(normalized, limit)
+        } else {
+            (search(normalized, limit) + search(spaced, limit))
+                .distinctBy { ChatReactions.emojiKey(it.emoji) }
+                .take(limit)
+        }
     }
 
     /** Groups ranked search results into their category sections. */

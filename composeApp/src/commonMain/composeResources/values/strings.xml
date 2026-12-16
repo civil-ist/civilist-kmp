@@ -1264,4 +1264,16 @@
     <string name="reaction_count_description">%1$s, %2$d</string>
     <string name="more_reactions_description">%1$d more reactions</string>
     <string name="filter_all_count">All · %1$d</string>
+    <!-- Inline quoted replies, in-room search, and scroll UX -->
+    <string name="reply">Reply</string>
+    <string name="cancel_reply">Cancel reply</string>
+    <string name="original_message_unavailable">Original message unavailable</string>
+    <string name="scroll_to_bottom">Scroll to bottom</string>
+    <string name="search_messages">Search messages</string>
+    <string name="search_in_room">Search in conversation…</string>
+    <string name="previous_match">Previous match</string>
+    <string name="next_match">Next match</string>
+    <string name="close_search">Close search</string>
+    <string name="search_match_counter">%1$d of %2$d</string>
+    <string name="no_matches">No matches</string>
 </resources>

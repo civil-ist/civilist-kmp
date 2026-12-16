@@ -431,6 +431,26 @@ interface ChatRepository {
         threadRootEventId: HexKey? = null,
     )
 
+    suspend fun sendChatMessage(
+        text: String,
+        localChatRoom: LocalChatRoom,
+        messageType: Kind = ChatMessageEvent.KIND,
+        directMessageRecipientPublicKey: HexKey? = null,
+        threadRootEventId: HexKey? = null,
+        replyToEventId: HexKey?,
+        replyToMessageId: Long?,
+    ) = sendChatMessage(
+        text = text,
+        localChatRoom = localChatRoom,
+        messageType = messageType,
+        directMessageRecipientPublicKey = directMessageRecipientPublicKey,
+        threadRootEventId = threadRootEventId,
+    )
+
+    /** Maps canonical NIP-59 rumor IDs -> local stored `GiftWrapPayload.id` for inbound NIP-17 chat lines. */
+    fun observeNip17RumorAliasesByChatRoomId(chatRoomId: String): Flow<Map<HexKey, HexKey>> =
+        kotlinx.coroutines.flow.flowOf(emptyMap())
+
     /**
      * Sends an unambiguous, agent-addressed decision (`once`, `session`, `always`, or `deny`) in
      * response to a structured [mobi.giza.compose.nostr.AgentApprovals.ApprovalRequest].

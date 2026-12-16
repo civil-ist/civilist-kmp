@@ -36,6 +36,7 @@ import mobi.giza.compose.database.model.types.SynchronizationFilter
 import mobi.giza.compose.extensions.shortened
 import mobi.giza.compose.managers.FrostSigningManager
 import mobi.giza.compose.nostr.ChatReactions
+import mobi.giza.compose.nostr.ChatReplies
 import mobi.giza.compose.nostr.ChatThreads
 import mobi.giza.compose.nostr.MemberProfileSync
 import mobi.giza.compose.nostr.Nip17Filters
@@ -96,8 +97,22 @@ class ChatMessageListViewModel(
     var emojiPickerTargetMessage: ChatMessage? by mutableStateOf(null)
         private set
 
+    /** Message for which the inline quoted-reply composer banner is active, or null. */
+    var replyingToMessage: LocalChatMessage? by mutableStateOf(null)
+        private set
+
     /** Session-recent emojis picked in this conversation, newest first. */
     var recentEmojis: List<String> by mutableStateOf(emptyList())
+        private set
+
+    /** Maps canonical NIP-59 rumor IDs -> local `GiftWrapPayload.id` for inbound NIP-17 chat lines. */
+    var nip17RumorToPayloadId: Map<HexKey, HexKey> by mutableStateOf(emptyMap())
+        private set
+
+    /** In-room message search panel open state and current query. */
+    var isSearchOpen: Boolean by mutableStateOf(false)
+        private set
+    var searchQuery: String by mutableStateOf("")
         private set
 
     /**
@@ -206,11 +221,59 @@ class ChatMessageListViewModel(
     fun startDirectMessage(participant: Participant) {
         logger.d("Arming a direct message to ${participant.participantPublicKey}")
         directMessageRecipient = participant
+        replyingToMessage = null
         openMessageActionsFor = null
     }
 
     fun cancelDirectMessage() {
         directMessageRecipient = null
+    }
+
+    fun startReply(message: LocalChatMessage) {
+        if (!ChatReplies.canReplyInline(message.chatMessage)) return
+        replyingToMessage = message
+        directMessageRecipient = null
+        openMessageActionsFor = null
+    }
+
+    fun cancelReply() {
+        replyingToMessage = null
+    }
+
+    fun openSearch() {
+        isSearchOpen = true
+        openMessageActionsFor = null
+    }
+
+    fun closeSearch() {
+        isSearchOpen = false
+        searchQuery = ""
+    }
+
+    fun updateSearchQuery(query: String) {
+        searchQuery = query
+    }
+
+    /**
+     * Resolves the original [LocalChatMessage] quoted by [message] via `replyToMessageId`,
+     * direct protocol event ID (`marmotInnerEventId` / `giftWrapPayloadId`), or NIP-17 rumor alias.
+     */
+    fun resolveQuotedMessage(
+        message: ChatMessage,
+        allMessages: List<LocalChatMessage>,
+    ): LocalChatMessage? {
+        message.replyToMessageId?.let { rowId ->
+            allMessages.firstOrNull { it.chatMessage.id == rowId }?.let { return it }
+        }
+        val targetEventId = ChatReplies.normalizeEventIdOrNull(message.replyToEventId) ?: return null
+        val aliasPayloadId = nip17RumorToPayloadId[targetEventId]
+        return allMessages.firstOrNull { candidate ->
+            val innerId = ChatReplies.normalizeEventIdOrNull(candidate.chatMessage.marmotInnerEventId)
+            val payloadId = ChatReplies.normalizeEventIdOrNull(candidate.chatMessage.giftWrapPayloadId)
+            innerId == targetEventId ||
+                payloadId == targetEventId ||
+                (aliasPayloadId != null && payloadId == aliasPayloadId)
+        }
     }
 
     fun openMessageActions(chatMessageId: Long?) {
@@ -271,6 +334,7 @@ class ChatMessageListViewModel(
     private var participantsObserver: Job? = null
     private var feedObserver: Job? = null
     private var reactionsObserver: Job? = null
+    private var nip17AliasesObserver: Job? = null
     private var proposalsObserver: Job? = null
     private var ceremoniesObserver: Job? = null
 
@@ -307,6 +371,7 @@ class ChatMessageListViewModel(
         observeParticipants()
         observeChatRoomFeed()
         observeReactions()
+        observeNip17RumorAliases()
         observeProposalsAwaitingYou()
         observeCeremoniesAwaitingYou()
         askForGroupHistory()
@@ -539,6 +604,18 @@ class ChatMessageListViewModel(
         }
     }
 
+    private fun observeNip17RumorAliases() {
+        if (nip17AliasesObserver != null) return
+        if (localChatRoom.chatRoom.mlsGroupState != null) return
+        nip17AliasesObserver = viewModelScope.launch(Dispatchers.IO) {
+            chatRepository.observeNip17RumorAliasesByChatRoomId(localChatRoom.chatRoom.id)
+                .distinctUntilChanged()
+                .collect { aliases ->
+                    nip17RumorToPayloadId = aliases
+                }
+        }
+    }
+
     fun observeChatRoomFeed() {
         if (feedObserver != null) return
         logger.d("observeChatRoomFeed")
@@ -644,17 +721,29 @@ class ChatMessageListViewModel(
         if (textFieldState.text.isNotBlank()) {
             val text = textFieldState.text.toString()
             // Read and cleared together with the text, before the send suspends, so a
-            // second message cannot inherit the first one's audience.
+            // second message cannot inherit the first one's audience or quoted reply.
             val recipient = directMessageRecipient
+            val replyTarget = if (recipient == null) replyingToMessage else null
             textFieldState.clearText()
             directMessageRecipient = null
+            replyingToMessage = null
 
             viewModelScope.launch(Dispatchers.IO) {
-                chatRepository.sendChatMessage(
-                    text = text,
-                    localChatRoom = localChatRoom,
-                    directMessageRecipientPublicKey = recipient?.participantPublicKey
-                )
+                if (replyTarget != null) {
+                    chatRepository.sendChatMessage(
+                        text = text,
+                        localChatRoom = localChatRoom,
+                        directMessageRecipientPublicKey = recipient?.participantPublicKey,
+                        replyToEventId = ChatReactions.targetEventIdFor(replyTarget.chatMessage),
+                        replyToMessageId = replyTarget.chatMessage.id,
+                    )
+                } else {
+                    chatRepository.sendChatMessage(
+                        text = text,
+                        localChatRoom = localChatRoom,
+                        directMessageRecipientPublicKey = recipient?.participantPublicKey,
+                    )
+                }
             }
         }
     }

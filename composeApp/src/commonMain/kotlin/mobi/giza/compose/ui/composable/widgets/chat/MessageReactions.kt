@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -52,6 +53,7 @@ import mobi.giza.compose.resources.reaction_count_description
 import mobi.giza.compose.resources.reactions
 import mobi.giza.compose.resources.tap_to_remove
 import mobi.giza.compose.resources.you
+import mobi.giza.compose.ui.composable.widgets.Decorative
 import mobi.giza.compose.ui.composable.widgets.dialogs.ModalBottomSheet
 import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
 import mobi.giza.compose.ui.emoji.EmojiCatalog
@@ -128,9 +130,11 @@ internal fun ReactionPillsRow(
     tallies: List<ChatReactions.ReactionTally>,
     onPillClick: (String?) -> Unit,
     modifier: Modifier = Modifier,
+    onAddReaction: (() -> Unit)? = null,
 ) {
     if (tallies.isEmpty()) return
     val pills = remember(tallies) { ChatReactions.buildPills(tallies) }
+    val addReactionLabel = stringResource(Res.string.add_reaction)
     FlowRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space50),
@@ -199,6 +203,33 @@ internal fun ReactionPillsRow(
                             color = contentColor,
                         )
                     }
+                }
+            }
+        }
+        if (onAddReaction != null) {
+            Surface(
+                onClick = onAddReaction,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 28.dp)
+                    .semantics { contentDescription = addReactionLabel },
+            ) {
+                Box(
+                    modifier = Modifier.padding(
+                        horizontal = MaterialTheme.spacing.space75,
+                        vertical = MaterialTheme.spacing.space25,
+                    ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AddReaction,
+                        contentDescription = Decorative,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
             }
         }
