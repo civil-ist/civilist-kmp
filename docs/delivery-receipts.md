@@ -440,6 +440,23 @@ Phases 1–3. If it does, the evidence call is added when Phase 3 lands.
 **Done when:** a White Noise member's reaction in a shared group writes no bubble, and confirms
 the message it reacts to.
 
+**Built.** There is a kind 7 arm in `ChatMessage.applyInnerEvent` that writes no line, and a
+kind 7 branch in `NostrDao`'s NIP-17 dispatch that replaces the "Unsupported event" warning.
+Both depend on Phase 3's hook, which has already recorded the reaction as evidence by the time
+either arm runs. Where it differs from the plan:
+
+- **No `ChatReaction` table.** Nothing would read it until reactions are shown, and storing
+  emoji from disappearing conversations would need its own sweep. Showing reactions is its own
+  feature, and brings its own table. A kind 5 that retracts a reaction therefore has nothing to
+  undo here. Under D4 the confirmation stays anyway: the reactor had the message.
+- **`MarmotAppEvent.NON_TIMELINE_KINDS` was not adopted.** It would also silence kinds 5, 4891,
+  1018, 1200–1202, 1984 and 1985, which today show as raw-JSON bubbles. That is the same bug for
+  other kinds, but it is a separate change with its own review.
+- **The tests are in `DeliveryEvidenceJvmTest`**, which already has a real peer:
+  - an MDK-shaped reaction (`["e", <inner id>]`, emoji as content) from `MarmotStandIn`, which
+    writes no line and gives `Delivered`;
+  - a NIP-17 kind 7 from alice, through the real wrap path.
+
 ### Phase 5: the screens
 
 - **Bubble.**

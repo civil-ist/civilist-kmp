@@ -1231,6 +1231,11 @@ abstract class NostrDao(
                                         nostrPrivateKey = hostKeySeed ?: activeKeyPair.privKey,
                                     )
                                 }
+                            } else if (decryptedGiftWrapPayload.kind == com.vitorpamplona.quartz.nip25Reactions.ReactionEvent.KIND) {
+                                // A reaction. Giza does not show reactions yet; it has already
+                                // confirmed the message it reacts to, above
+                                // (docs/delivery-receipts.md, Phase 4), and that is all it is for.
+                                logger.d("Reaction: id=${decryptedGiftWrapPayload.id.take(8)}… filed as delivery evidence only")
                             } else {
                                 logger.w("Unsupported event: id=${decryptedGiftWrapPayload.id.take(8)}… kind=${decryptedGiftWrapPayload.kind}")
                             }

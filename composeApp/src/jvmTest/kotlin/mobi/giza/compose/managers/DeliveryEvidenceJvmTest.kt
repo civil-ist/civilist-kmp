@@ -88,11 +88,11 @@ class DeliveryEvidenceJvmTest {
         assertNotNull(recipients.single { it.recipientPublicKey == publicKey }.wrapNostrEventId)
 
     /** A kind 14 from alice to [to], as her client would wrap it for the user. */
-    private fun wrapFromAlice(to: List<String>, tags: List<Array<String>>, content: String = "got it"): NostrEvent {
+    private fun wrapFromAlice(to: List<String>, tags: List<Array<String>>, content: String = "got it", kind: Int = 14): NostrEvent {
         val createdAt = TimeUtils.now()
         val rumor = RumorAssembler.assembleRumor(
             alice,
-            EventTemplate(createdAt, 14, (to.map { arrayOf("p", it) } + tags).toTypedArray(), content),
+            EventTemplate(createdAt, kind, (to.map { arrayOf("p", it) } + tags).toTypedArray(), content),
         )
         val signer = NostrSignerSync(aliceKeys)
         val seal = signer.signNormal<SealEvent>(
@@ -227,29 +227,69 @@ class DeliveryEvidenceJvmTest {
 
     private val amethyst = MarmotStandIn()
 
-    @Test
-    fun `a member's thread reply in a marmot group confirms the root`(): Unit = runBlocking {
+    /** A two-member group with the stand-in, and the root message this device sent into it. */
+    private suspend fun marmotRootSent(): Pair<String, String> {
         MarmotStandIn.seedProfile(db, user, "us")
         val roomId = amethyst.inviteApp(db, marmot, userKeys, amethyst.createGroup("evidence"))
         val room = assertNotNull(db.chatRoomDao().findChatRoomById(roomId))
         chats.sendChatMessage(text = "root", localChatRoom = room)
         val rootId = assertNotNull(line(roomId).chatMessage.marmotInnerEventId)
         marmot.encryptAndSendMarmotInnerEvent(assertNotNull(db.marmotInnerEventDao().getById(rootId)), NostrSignerSync(userKeys))
+        return roomId to rootId
+    }
 
-        val reply = amethyst.outbound.buildAppEvent(
-            roomId,
-            MarmotAppEvent.build(
-                pubKey = amethyst.hex,
-                kind = ChatEvent.KIND,
-                content = "in the thread",
-                createdAt = TimeUtils.now(),
-                tags = arrayOf(arrayOf("e", rootId, "", "root")),
-            ),
-        ).signedEvent
-        MarmotStandIn.storeInApp(db, userKeys, reply, relay)
+    private suspend fun fromAmethyst(roomId: String, kind: Int, content: String, tags: Array<Array<String>>) =
+        MarmotStandIn.storeInApp(
+            db,
+            userKeys,
+            amethyst.outbound.buildAppEvent(
+                roomId,
+                MarmotAppEvent.build(pubKey = amethyst.hex, kind = kind, content = content, createdAt = TimeUtils.now(), tags = tags),
+            ).signedEvent,
+            relay,
+        )
 
-        val root = db.chatMessageDao().getChatMessagesByChatRoomId(roomId).single { it.chatMessage.marmotInnerEventId == rootId }
+    private suspend fun root(roomId: String, rootId: String) =
+        db.chatMessageDao().getChatMessagesByChatRoomId(roomId).single { it.chatMessage.marmotInnerEventId == rootId }
+
+    @Test
+    fun `a member's thread reply in a marmot group confirms the root`(): Unit = runBlocking {
+        val (roomId, rootId) = marmotRootSent()
+
+        fromAmethyst(roomId, ChatEvent.KIND, "in the thread", arrayOf(arrayOf("e", rootId, "", "root")))
+
+        val root = root(roomId, rootId)
         assertNotNull(root.recipients.single().confirmedAt, "the member's thread reply did not confirm the root")
         assertEquals(DeliveryStatus.Delivered, root.deliveryStatus)
+    }
+
+    // -- Phase 4: reactions ------------------------------------------------------------------
+
+    /** The shape MDK sends: kind 7, the emoji as content, one `e` tag naming the inner id. */
+    @Test
+    fun `a white noise member's reaction confirms the message and writes no line`(): Unit = runBlocking {
+        val (roomId, rootId) = marmotRootSent()
+        val linesBefore = db.chatMessageDao().getChatMessagesByChatRoomId(roomId).size
+
+        fromAmethyst(roomId, 7, "\uD83D\uDC4D", arrayOf(arrayOf("e", rootId)))
+
+        val lines = db.chatMessageDao().getChatMessagesByChatRoomId(roomId)
+        assertEquals(linesBefore, lines.size, "the reaction became a line: ${lines.map { it.chatMessage.messageType }}")
+        val root = root(roomId, rootId)
+        assertEquals(7, root.recipients.single().confirmedByKind)
+        assertEquals(DeliveryStatus.Delivered, root.deliveryStatus)
+    }
+
+    @Test
+    fun `a nip17 reaction from alice confirms the message`(): Unit = runBlocking {
+        val room = nip17Room(alice)
+        val sent = sendNip17(room)
+
+        receive(wrapFromAlice(to = listOf(user), tags = listOf(arrayOf("e", assertNotNull(sent.chatMessage.giftWrapPayloadId))), content = "+", kind = 7))
+
+        val after = line(room.chatRoom.id)
+        assertEquals(7, after.recipients.single().confirmedByKind)
+        assertEquals(DeliveryStatus.Delivered, after.deliveryStatus)
+        assertEquals(1, db.chatMessageDao().getChatMessagesByChatRoomId(room.chatRoom.id).size, "the reaction became a line")
     }
 }
