@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Unsubscribe
 import androidx.compose.material3.AlertDialog
@@ -214,6 +215,7 @@ import mobi.giza.compose.resources.share_standing_retired
 import mobi.giza.compose.resources.share_standing_stale
 import mobi.giza.compose.resources.shared_key
 import mobi.giza.compose.resources.shares
+import mobi.giza.compose.resources.stored_secrets
 import mobi.giza.compose.resources.shares_action_sent
 import mobi.giza.compose.resources.shares_summary_action_needed
 import mobi.giza.compose.resources.shares_summary_live
@@ -245,6 +247,7 @@ import mobi.giza.compose.ui.composable.navigation.routes.GroupInboxSettingsRoute
 import mobi.giza.compose.ui.composable.navigation.routes.GroupNostrProfileRoute
 import mobi.giza.compose.ui.composable.navigation.routes.GroupPostsRoute
 import mobi.giza.compose.ui.composable.navigation.routes.GroupSharesRoute
+import mobi.giza.compose.ui.composable.navigation.routes.GroupSecretsRoute
 import mobi.giza.compose.ui.composable.navigation.routes.HermesProfilesRoute
 import mobi.giza.compose.ui.composable.navigation.routes.MemberActionUnavailableRoute
 import mobi.giza.compose.ui.composable.navigation.routes.NostrEventDetailRoute
@@ -1221,6 +1224,25 @@ private fun LazyListScope.hubSections(
                                     activeUserPublicKey = activeUserPublicKey,
                                     chatRoomId = chatRoomId,
                                     relayHint = relayHint,
+                                )
+                            )
+                        },
+                    )
+                    needsDivider = true
+                }
+
+                // Secrets stored with the group, for the holders of its key
+                // (docs/group-stored-secrets.md, Phase 8).
+                if (ExperimentalFeatures.storedSecrets && isMarmot && LocalCanSign.current) {
+                    if (needsDivider) SectionDivider()
+                    DetailNavRow(
+                        icon = Icons.Default.Lock,
+                        headline = stringResource(Res.string.stored_secrets),
+                        onClick = {
+                            onNavigateToRoute.invoke(
+                                GroupSecretsRoute(
+                                    activeUserPublicKey = activeUserPublicKey,
+                                    chatRoomId = chatRoomId,
                                 )
                             )
                         },

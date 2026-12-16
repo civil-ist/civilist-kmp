@@ -50,6 +50,7 @@ class AddGroupPostViewModelJvmTest {
             kind: Kind,
             tags: Array<Array<String>>,
             content: String,
+            signAs: String?,
         ): FrostSigningSession {
             asked += kind to content
             return FrostSigningSession(

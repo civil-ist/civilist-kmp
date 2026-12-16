@@ -44,6 +44,8 @@ class ProposalListViewModel(
     val chatRepository: ChatRepository,
     val frostSigningRepository: FrostSigningRepository,
     initialFilter: ProposalFilter = ProposalFilter.ALL,
+    /** One stored key's proposals only, by its secret id; null for the whole room. */
+    val keyId: String? = null,
 ): ViewModel() {
 
     var proposalListUIState: ProposalListUIState by mutableStateOf(initialProposalListUIState)
@@ -107,12 +109,21 @@ class ProposalListViewModel(
                 sessions to tallies.groupBy { it.sessionId }
             }.collect { (sessions, talliesBySession) ->
                 logger.d("${sessions.size} proposals in $chatRoomId")
+                val identities = frostSigningRepository.storedKeyIdentities(chatRoomId)
+                val labels = frostSigningRepository.storedKeyLabels(chatRoomId)
 
                 proposalListUIState = ProposalListUIState.Loaded(
                     localChatRoom = localChatRoom,
-                    proposals = sessions.map {
-                        asProposal(it, talliesBySession[it.session.id].orEmpty())
-                    },
+                    proposals = sessions
+                        .filter { keyId == null || it.session.dkgSessionId == keyId }
+                        .map {
+                            val identity = identities[it.session.dkgSessionId]
+                            asProposal(it, talliesBySession[it.session.id].orEmpty())
+                                .copy(
+                                    signsAs = identity?.label ?: labels[it.session.dkgSessionId],
+                                    signsAsPubKey = identity?.npub,
+                                )
+                        },
                     filter = filter
                 )
             }
@@ -291,6 +302,7 @@ class ProposalListViewModel(
             chatRepository: ChatRepository,
             frostSigningRepository: FrostSigningRepository,
             initialFilter: ProposalFilter = ProposalFilter.ALL,
+            keyId: String? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ProposalListViewModel(
@@ -298,7 +310,8 @@ class ProposalListViewModel(
                     initialProposalListUIState = initialProposalListUIState,
                     chatRepository = chatRepository,
                     frostSigningRepository = frostSigningRepository,
-                    initialFilter = initialFilter
+                    initialFilter = initialFilter,
+                    keyId = keyId,
                 )
             }
         }

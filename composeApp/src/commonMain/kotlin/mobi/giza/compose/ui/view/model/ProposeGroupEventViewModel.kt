@@ -44,6 +44,8 @@ class ProposeGroupEventViewModel(
     initialProposeGroupEventUIState: ProposeGroupEventUIState,
     val chatRepository: ChatRepository,
     val frostSigningRepository: FrostSigningRepository,
+    /** A stored nsec the event is signed as, by its secret id; null for the group itself. */
+    val signAs: String? = null,
 ): ViewModel() {
 
     var proposeGroupEventUIState: ProposeGroupEventUIState by mutableStateOf(
@@ -64,11 +66,11 @@ class ProposeGroupEventViewModel(
             } else {
                 ProposeGroupEventUIState.Loaded(
                     localChatRoom = localChatRoom,
-                    groupNostrProfile = chatRepository.groupNostrProfile(chatRoomId),
-                    // The same condition the group detail screen gates the entry
-                    // point on.
+                    groupNostrProfile = if (signAs != null) null else chatRepository.groupNostrProfile(chatRoomId),
+                    // The same condition the group detail screen, or the stored key's page,
+                    // gates the entry point on.
                     canSign = GroupStatementCapability.roomIsOpen(localChatRoom) &&
-                        frostSigningRepository.canSign(chatRoomId),
+                        if (signAs != null) frostSigningRepository.canSignAs(chatRoomId, signAs) else frostSigningRepository.canSign(chatRoomId),
                 )
             }
         }
@@ -113,6 +115,7 @@ class ProposeGroupEventViewModel(
                     kind = ready.kind,
                     tags = ready.tags,
                     content = ready.content,
+                    signAs = signAs,
                 )
             }.onFailure { error ->
                 logger.e("Failed to propose a pasted kind ${ready.kind} event for $chatRoomId", error)
@@ -140,10 +143,12 @@ class ProposeGroupEventViewModel(
             initialProposeGroupEventUIState: ProposeGroupEventUIState =
                 ProposeGroupEventUIState.Loading,
             chatRepository: ChatRepository,
-            frostSigningRepository: FrostSigningRepository
+            frostSigningRepository: FrostSigningRepository,
+            signAs: String? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ProposeGroupEventViewModel(
+                    signAs = signAs,
                     activeUserPublicKey = activeUserPublicKey,
                     chatRoomId = chatRoomId,
                     relayHint = relayHint,

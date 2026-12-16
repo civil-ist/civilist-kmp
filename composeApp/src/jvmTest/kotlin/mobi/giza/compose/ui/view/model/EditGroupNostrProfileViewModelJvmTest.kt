@@ -57,6 +57,7 @@ class EditGroupNostrProfileViewModelJvmTest {
                 kind: Kind,
                 tags: Array<Array<String>>,
                 content: String,
+            signAs: String?,
             ): FrostSigningSession {
                 proposed.complete(Proposed(kind, content))
                 return FrostSigningSession(

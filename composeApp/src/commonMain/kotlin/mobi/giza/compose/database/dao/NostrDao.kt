@@ -2136,6 +2136,20 @@ abstract class NostrDao(
                     )
                 }
 
+            // A secret stored with the group: its deal, the holders' answers and
+            // its recoveries (docs/group-stored-secrets.md). Not gated here: a
+            // holder on a build without the feature declines out loud (D14).
+            mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.isMessageKind(innerEvent.kind) ->
+                effectiveHostSeed?.let { seed ->
+                    mobi.giza.compose.managers.StoredSecretManager.process(
+                        database = database,
+                        localChatRoom = localChatRoom,
+                        innerEvent = innerEvent,
+                        userPublicKey = activeKeyPair.pubKey.toHex(),
+                        nostrPrivateKey = seed
+                    )
+                }
+
             // The admins opening the group's direct messages together, in the
             // room the key derives (docs/group-threshold-ecdh.md, Phase 5).
             // Answered unasked, and only while the feature is on.
@@ -2887,7 +2901,8 @@ abstract class NostrDao(
                 (effectiveHostSeed != null && (activeKeyPair.privKey != null || signer != null))
         DkgRitualEvents.isDkgRitualKind(kind) ||
             ShareRefreshEvents.isShareRefreshKind(kind) ||
-            ShareRepairEvents.isShareRepairKind(kind) ->
+            ShareRepairEvents.isShareRepairKind(kind) ||
+            mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.isMessageKind(kind) ->
             effectiveHostSeed != null
         InboxKeyRitualEvents.isInboxKeyKind(kind) ->
             !ExperimentalFeatures.groupInbox || effectiveHostSeed != null

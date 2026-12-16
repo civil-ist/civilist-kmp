@@ -587,6 +587,17 @@ class GroupBunkerJvmTest {
     }
 
     @Test
+    fun `a stored secret's kinds are never signed for an outside app`() {
+        val now = 1_765_000_000L
+        mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.ALL.forEach { kind ->
+            assertIs<GroupBunkerPolicy.Decision.Refused>(
+                GroupBunkerPolicy.validate(kind = kind, tags = emptyArray(), content = "{}", createdAt = now, nowEpochSeconds = now),
+                "kind $kind",
+            )
+        }
+    }
+
+    @Test
     fun `created_at drift bounds reject far-future and far-past signing templates`() {
         val now = 1_765_000_000L
         assertIs<GroupBunkerPolicy.Decision.Allowed>(

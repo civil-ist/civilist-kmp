@@ -1,5 +1,6 @@
 package mobi.giza.compose.ui.view.state
 
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Clock
 import kotlin.time.Instant
 import mobi.giza.compose.database.model.FrostSigningSession
@@ -121,6 +122,15 @@ sealed interface ProposalListUIState {
 
         /** Whether the session is still waiting on this device's owner. */
         val awaitsYou: Boolean = false,
+
+        /**
+         * The label of the stored nsec it signs as, or null for the room's own key: a post in a
+         * stored key's name must never be mistaken for the group's (docs/group-stored-secrets.md).
+         */
+        val signsAs: String? = null,
+
+        /** Validated stored key public key (x-only hex) for [signsAs]. */
+        val signsAsPubKey: HexKey? = null,
 
         /**
          * How many share-holding members have offered a nonce, and how many

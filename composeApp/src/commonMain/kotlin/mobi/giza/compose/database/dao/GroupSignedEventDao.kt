@@ -58,6 +58,10 @@ abstract class GroupSignedEventDao {
     abstract fun observeByKind(kind: Kind): Flow<List<GroupSignedEvent>>
 
     /** Everything one session signed, in the order the batch was proposed in. */
+    /** What a stored nsec has signed, newest first (docs/group-stored-secrets.md, D8). */
+    @Query("SELECT * FROM GroupSignedEvent WHERE signerKeyId = :signerKeyId ORDER BY createdAt DESC, id ASC")
+    abstract fun observeBySignerKeyId(signerKeyId: String): Flow<List<GroupSignedEvent>>
+
     @Query("SELECT * FROM GroupSignedEvent WHERE frostSigningSessionId = :sessionId ORDER BY createdAt ASC, id ASC")
     abstract suspend fun getByFrostSigningSessionId(sessionId: String): List<GroupSignedEvent>
 
@@ -92,6 +96,8 @@ abstract class GroupSignedEventDao {
             derivationPath = groupSignedEvent.derivationPath ?: known?.derivationPath,
             frostSigningSessionId = groupSignedEvent.frostSigningSessionId
                 ?: known?.frostSigningSessionId,
+            // A stored key's signature stays filed under it, whichever copy arrives second.
+            signerKeyId = groupSignedEvent.signerKeyId ?: known?.signerKeyId,
             // The event cannot change, so only a re-record moves this; savedAt
             // stays at the moment this device first held the group's work.
             updatedAt = if (known == null) groupSignedEvent.updatedAt else Clock.System.now(),

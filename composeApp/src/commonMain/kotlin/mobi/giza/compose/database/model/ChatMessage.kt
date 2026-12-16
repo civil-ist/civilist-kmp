@@ -324,6 +324,32 @@ data class ChatMessage(
         const val TYPE_SHARE_REPAIRED = "shareRepaired"
         const val TYPE_SHARE_REPAIR_FAILED = "shareRepairFailed"
 
+        /** A secret stored with the group, as lines in the chat (docs/group-stored-secrets.md). */
+        const val TYPE_STORED_SECRET_DEALT = "storedSecretDealt"
+        const val TYPE_STORED_SECRET_HELD = "storedSecretHeld"
+        const val TYPE_STORED_SECRET_FAILED = "storedSecretFailed"
+        const val TYPE_STORED_SECRET_RETIRED = "storedSecretRetired"
+        const val TYPE_STORED_SECRET_RECOVERY_REQUESTED = "storedSecretRecoveryRequested"
+        const val TYPE_STORED_SECRET_RECOVERY_APPROVAL_NEEDED = "storedSecretRecoveryApprovalNeeded"
+        const val TYPE_STORED_SECRET_RECOVERED = "storedSecretRecovered"
+
+        val STORED_SECRET_TYPES = setOf(
+            TYPE_STORED_SECRET_DEALT,
+            TYPE_STORED_SECRET_HELD,
+            TYPE_STORED_SECRET_FAILED,
+            TYPE_STORED_SECRET_RETIRED,
+            TYPE_STORED_SECRET_RECOVERY_REQUESTED,
+            TYPE_STORED_SECRET_RECOVERY_APPROVAL_NEEDED,
+            TYPE_STORED_SECRET_RECOVERED,
+        )
+
+        /** The stored-secret lines a named member's device did, which read after their name. */
+        val STORED_SECRET_AUTHORED_TYPES = setOf(
+            TYPE_STORED_SECRET_DEALT,
+            TYPE_STORED_SECRET_RECOVERY_REQUESTED,
+            TYPE_STORED_SECRET_RECOVERED,
+        )
+
         val SHARE_REFRESH_TYPES = setOf(
             TYPE_SHARE_REFRESH_STARTED,
             TYPE_SHARE_REFRESH_DEALT,
@@ -1220,6 +1246,7 @@ data class ChatMessage(
                             event.kind in FrostSigningEvents.ALL ||
                             event.kind in ShareRefreshEvents.ALL ||
                             event.kind in ShareRepairEvents.ALL ||
+                            event.kind in mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES ||
                             event.kind in GroupEcdhEvents.ALL ||
                             event.kind in GovernanceEvents.ALL ||
                             event.kind in ConfederationSigningEvents.ALL
@@ -1504,6 +1531,10 @@ data class ChatMessage(
                 // applies them and writes the lines that report them.
                 in ShareRefreshEvents.ALL -> null
                 in ShareRepairEvents.ALL -> null
+
+                // A stored secret's deal and recoveries. `StoredSecretManager` writes
+                // the lines, and only holders read the deal (docs/group-stored-secrets.md).
+                in mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES -> null
 
                 // The admins' partials for the group's mail: one message per pass, and
                 // a line each would bury the room (docs/group-threshold-ecdh.md, D11).

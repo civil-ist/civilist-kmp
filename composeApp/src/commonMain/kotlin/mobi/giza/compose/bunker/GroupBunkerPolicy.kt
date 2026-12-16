@@ -11,6 +11,7 @@ import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import kotlin.time.Clock
 import mobi.giza.compose.managers.GroupStatementRefusal
 import mobi.giza.compose.nostr.RetiredKinds
+import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
 import mobi.giza.compose.nostr.confederation.ConfederationKinds
 import mobi.giza.compose.nostr.dkg.DkgRitualEvents
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
@@ -59,6 +60,9 @@ object GroupBunkerPolicy {
         add(SubgroupBirthCertificateEvent.KIND)
         addAll(DkgRitualEvents.ALL)
         addAll(FrostSigningEvents.ALL)
+        // A stored secret's deal, answers, record and retirement: the group decides those in its
+        // own room, and an outside app asking it to sign one is never the group deciding.
+        addAll(StoredSecretEvents.ALL)
         addAll(ConfederationKinds.ALL)
         addAll(ConfederationKinds.CHANGE_KINDS)
         add(ConfederationKinds.VOUCHER)

@@ -1,0 +1,176 @@
+package mobi.giza.compose.managers
+
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip44Encryption.Nip44
+import fr.acinq.bitcoin.ByteVector32
+import fr.acinq.bitcoin.PrivateKey
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
+import mobi.giza.compose.ExperimentalFeatures
+import mobi.giza.compose.database.model.StoredSecret
+import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
+import mobi.giza.compose.database.model.types.StoredSecretState
+import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
+import mobi.giza.compose.nostr.storedsecret.StoredSecretType
+
+/**
+ * Phase 10 of docs/group-stored-secrets.md: opening a stored secret for one holder once `t`
+ * holders agree, with no share leaving any device (D9, D11).
+ */
+class StoredSecretRecoveryJvmTest {
+    private val network = StoredSecretNetwork(n = 3, t = 2, extraMembers = 1)
+    private val plaintext = "correct horse battery staple"
+
+    @AfterTest
+    fun close() {
+        network.close()
+        ExperimentalFeatures.storedSecretsOverride = null
+    }
+
+    private val holders get() = network.devices.take(3)
+
+    private suspend fun held(type: StoredSecretType = StoredSecretType.OPAQUE): StoredSecret {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val alice = network.all().first()
+        val secret = if (type == StoredSecretType.OPAQUE) plaintext else KeyPair().privKey!!.toHex()
+        val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, type, "Office wifi", secret)
+        network.pump(between = holders)
+        network.approveAllSigning(holders)
+        assertEquals(StoredSecretState.HELD, alice.secret(dealt.id)!!.state)
+        return dealt
+    }
+
+    @Test
+    fun `a holder asks, another approves, and the requester alone opens it`() = runBlocking<Unit> {
+        val secret = held()
+        val (alice, bob, carol) = holders
+        val request = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "New router")
+        network.pump(between = holders)
+
+        // Everybody else is asked, and nobody has opened anything yet.
+        assertTrue(StoredSecretRecoveryManager.isAwaitingAnswer(carol.db, carol.db.storedSecretDao().getRecovery(request.id)!!, carol.publicKey))
+        assertNull(StoredSecretRecoveryManager.open(bob.db, request.id, bob.publicKey, bob.privateKey), "one share of two is not enough")
+
+        StoredSecretRecoveryManager.approve(carol.db, carol.room, carol.publicKey, carol.privateKey, request.id)
+        network.pump(between = holders)
+
+        assertEquals(plaintext, StoredSecretRecoveryManager.open(bob.db, request.id, bob.publicKey, bob.privateKey))
+        assertEquals(StoredSecretRecoveryState.OPENED, bob.db.storedSecretDao().getRecovery(request.id)!!.state)
+        // Nobody else can: the partials are sealed to Bob.
+        assertNull(StoredSecretRecoveryManager.open(carol.db, request.id, carol.publicKey, carol.privateKey))
+        assertNull(StoredSecretRecoveryManager.open(alice.db, request.id, alice.publicKey, alice.privateKey))
+        // Every holder's history says who answered.
+        holders.forEach { device ->
+            val answers = device.db.storedSecretDao().getAnswers(request.id)
+            assertEquals(setOf(bob.publicKey, carol.publicKey), answers.filter { it.approved }.map { it.holderPublicKey }.toSet(), "device ${device.index}")
+        }
+        // And no share moved: Carol's is still hers alone and unchanged.
+        assertTrue(carol.db.dkgSessionDao().getSessionById(secret.id)!!.secretShare != null)
+
+        StoredSecretRecoveryManager.forget(bob.db, request.id, bob.publicKey)
+        assertNull(StoredSecretRecoveryManager.open(bob.db, request.id, bob.publicKey, bob.privateKey), "forgotten means gone")
+    }
+
+    /** What the requester's device still has sealed to it for [requestId]. */
+    private suspend fun partialsAt(device: StoredSecretNetwork.Device, requestId: String) =
+        device.db.marmotInnerEventDao()
+            .getByChatRoomAndKinds(network.roomId, listOf(StoredSecretEvents.RECOVERY_PARTIAL))
+            .filter { StoredSecretEvents.parseRequestId(it.tags) == requestId && StoredSecretEvents.value(it.tags, StoredSecretEvents.TO_TAG) == device.publicKey }
+
+    @Test
+    fun `a request is shown once, and nothing left behind opens it again`() = runBlocking<Unit> {
+        val secret = held()
+        val (alice, bob, carol) = holders
+        val request = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "")
+        network.pump(between = holders)
+        StoredSecretRecoveryManager.approve(carol.db, carol.room, carol.publicKey, carol.privateKey, request.id)
+        network.pump(between = holders)
+
+        // Approved and not yet looked at: leaving the screen before then costs nothing.
+        assertEquals(StoredSecretRecoveryState.OPENED, bob.db.storedSecretDao().getRecovery(request.id)!!.state)
+        assertEquals(1, partialsAt(bob, request.id).size)
+
+        // Shown: the partials go as it is read, whatever the screen does next -- hide, back, or killed.
+        assertEquals(plaintext, StoredSecretRecoveryManager.reveal(bob.db, request.id, bob.publicKey, bob.privateKey))
+        assertEquals(StoredSecretRecoveryState.CLOSED, bob.db.storedSecretDao().getRecovery(request.id)!!.state)
+        assertTrue(partialsAt(bob, request.id).isEmpty())
+        assertNull(StoredSecretRecoveryManager.reveal(bob.db, request.id, bob.publicKey, bob.privateKey), "a second look takes a new request")
+
+        // A holder who approves late adds one more partial; it is deleted on arrival, not kept toward a second opening.
+        StoredSecretRecoveryManager.approve(alice.db, alice.room, alice.publicKey, alice.privateKey, request.id)
+        network.pump(between = holders)
+        assertTrue(partialsAt(bob, request.id).isEmpty())
+        assertNull(StoredSecretRecoveryManager.open(bob.db, request.id, bob.publicKey, bob.privateKey))
+
+        // A new request, answered again, opens it again.
+        val again = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "")
+        network.pump(between = holders)
+        StoredSecretRecoveryManager.approve(carol.db, carol.room, carol.publicKey, carol.privateKey, again.id)
+        network.pump(between = holders)
+        assertEquals(plaintext, StoredSecretRecoveryManager.reveal(bob.db, again.id, bob.publicKey, bob.privateKey))
+    }
+
+    @Test
+    fun `a partial that fails its proof opens nothing`() = runBlocking<Unit> {
+        val secret = held()
+        val (_, bob, carol) = holders
+        val request = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "")
+        network.pump(between = holders)
+        StoredSecretRecoveryManager.approve(carol.db, carol.room, carol.publicKey, carol.privateKey, request.id)
+        // Carol's partial is replaced, under her own seal, by one made with another scalar.
+        network.pump(between = holders, tamper = { event, _ ->
+            if (event.kind != StoredSecretEvents.RECOVERY_PARTIAL) event
+            else {
+                val carolHost = ChillDkgRitualManager.deriveHostSecretKey(carol.privateKey)
+                val bobHost = network.hostKeys[bob.index].chunked(2).map { it.toInt(16).toByte() }.toByteArray().copyOfRange(1, 33)
+                val plain = Nip44.decrypt(event.content, carolHost.value.toByteArray(), bobHost)
+                val parts = plain.split(":")
+                val forged = PrivateKey(ByteVector32("7".repeat(64))).publicKey().value.toHex()
+                val resealed = Nip44.encrypt(listOf(forged, parts[1], parts[2], parts[3]).joinToString(":"), carolHost.value.toByteArray(), bobHost).encodePayload()
+                event.copy(content = resealed)
+            }
+        })
+        assertNull(StoredSecretRecoveryManager.open(bob.db, request.id, bob.publicKey, bob.privateKey))
+        assertEquals(StoredSecretRecoveryState.REQUESTED, bob.db.storedSecretDao().getRecovery(request.id)!!.state)
+    }
+
+    @Test
+    fun `enough declines and the request can never open`() = runBlocking<Unit> {
+        val secret = held()
+        val (alice, bob, carol) = holders
+        val request = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "Please")
+        network.pump(between = holders)
+        StoredSecretRecoveryManager.decline(alice.db, alice.room, alice.publicKey, request.id, "Not now")
+        StoredSecretRecoveryManager.decline(carol.db, carol.room, carol.publicKey, request.id)
+        network.pump(between = holders)
+        holders.forEach { device ->
+            assertEquals(StoredSecretRecoveryState.DECLINED, device.db.storedSecretDao().getRecovery(request.id)!!.state, "device ${device.index}")
+        }
+        assertFalse(StoredSecretRecoveryManager.isAwaitingAnswer(alice.db, alice.db.storedSecretDao().getRecovery(request.id)!!, alice.publicKey))
+    }
+
+    @Test
+    fun `a stored nsec is never opened`() = runBlocking<Unit> {
+        val secret = held(StoredSecretType.NSEC)
+        val (_, bob) = holders
+        assertFailsWith<IllegalStateException> {
+            StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "")
+        }
+    }
+
+    @Test
+    fun `a member who holds nothing cannot ask`() = runBlocking<Unit> {
+        val secret = held()
+        val dave = network.devices.last()
+        assertFailsWith<IllegalStateException> {
+            StoredSecretRecoveryManager.request(dave.db, dave.room, dave.publicKey, dave.privateKey, secret.id, "")
+        }
+    }
+}

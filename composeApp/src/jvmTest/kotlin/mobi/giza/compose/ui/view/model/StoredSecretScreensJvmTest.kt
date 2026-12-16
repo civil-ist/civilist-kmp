@@ -1,0 +1,210 @@
+package mobi.giza.compose.ui.view.model
+
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import mobi.giza.compose.ExperimentalFeatures
+import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
+import mobi.giza.compose.database.repository.DatabaseFrostSigningRepository
+import mobi.giza.compose.database.repository.DatabaseStoredSecretRepository
+import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.managers.FrostSigningManager
+import mobi.giza.compose.managers.StoredSecretManager
+import mobi.giza.compose.managers.StoredSecretNetwork
+import mobi.giza.compose.nostr.storedsecret.StoredSecretType
+import mobi.giza.compose.repository.ChatRepository
+import mobi.giza.compose.repository.NostrRepository
+import mobi.giza.compose.repository.StoredSecretRepository
+import mobi.giza.compose.text.ProposedEvent
+import mobi.giza.compose.ui.view.state.FrostSigningUIState
+import mobi.giza.compose.ui.view.state.GroupSecretUIState
+import mobi.giza.compose.ui.view.state.GroupSecretsUIState
+import mobi.giza.compose.ui.view.state.ProposalListUIState
+
+/**
+ * Phase 9 of docs/group-stored-secrets.md, on real devices' databases: a proposal made as a
+ * stored nsec shows on that key's page and on the room's list, marked as the key's, and on no
+ * other key's page.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class StoredSecretScreensJvmTest {
+    private val network = StoredSecretNetwork(n = 3, t = 2)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        ExperimentalFeatures.storedSecretsOverride = true
+    }
+
+    @AfterTest
+    fun tearDown() {
+        Dispatchers.resetMain()
+        network.close()
+        ExperimentalFeatures.storedSecretsOverride = null
+    }
+
+    private fun chatRepository(room: LocalChatRoom) = object : ChatRepository by ChatRepository.NO_OP_CHAT_REPOSITORY {
+        override suspend fun getChatRoomByIdentifier(id: HexKey): LocalChatRoom? = room.takeIf { id == room.chatRoom.id }
+    }
+
+    private suspend fun <T> eventually(read: () -> T?, done: (T) -> Boolean): T {
+        repeat(500) {
+            read()?.takeIf(done)?.let { return it }
+            delay(20)
+        }
+        error("never settled; last seen: ${read()}")
+    }
+
+    @Test
+    fun `a stored key's proposals are on its page and the room's, and on no other key's`() = runBlocking<Unit> {
+        val all = network.all()
+        val (alice, bob) = all
+        val treasury = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, StoredSecretType.NSEC, "Treasury", KeyPair().privKey!!.toHex())
+        network.pump()
+        network.approveAllSigning()
+        val archive = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, StoredSecretType.NSEC, "Archive", KeyPair().privKey!!.toHex())
+        network.pump()
+        network.approveAllSigning()
+
+        val session = FrostSigningManager.proposeSigning(
+            bob.db, bob.room, bob.publicKey, kind = 1, tags = arrayOf(), content = "From the treasury",
+            key = bob.db.dkgSessionDao().getSessionById(treasury.id)!!,
+        )
+
+        val frost = DatabaseFrostSigningRepository(bob.db, scope)
+        val secrets = DatabaseStoredSecretRepository(bob.db, MutableStateFlow(null))
+        val chat = chatRepository(bob.room)
+        val nostr = object : NostrRepository by NostrRepository.NO_OP_NOSTR_REPOSITORY {
+            override suspend fun getProfileWithPublicKey(publicKey: HexKey): mobi.giza.compose.database.model.Profile? = null
+        }
+
+        val page = { id: String ->
+            GroupSecretViewModel(network.roomId, id, GroupSecretUIState.Loading, chat, nostr, frost, secrets).also { it.initiate() }
+        }
+        val treasuryPage = page(treasury.id)
+        val archivePage = page(archive.id)
+        val onTreasury = eventually({ treasuryPage.uiState as? GroupSecretUIState.Loaded }) { it.proposals.isNotEmpty() }
+        assertEquals(listOf(session.id), onTreasury.proposals.map { it.sessionId })
+        assertTrue(onTreasury.canPropose)
+        val onArchive = eventually({ archivePage.uiState as? GroupSecretUIState.Loaded }) { true }
+        assertTrue(onArchive.proposals.isEmpty(), "another key's page shows none of it")
+
+        // The room's list has it, marked as the key's; the key's own list has only its own.
+        val room = ProposalListViewModel(network.roomId, ProposalListUIState.Loading, chat, frost).also { it.initiate() }
+        val roomList = eventually({ room.proposalListUIState as? ProposalListUIState.Loaded }) { loaded -> loaded.proposals.any { it.session.id == session.id } }
+        assertEquals("Treasury", roomList.proposals.single { it.session.id == session.id }.signsAs)
+        assertTrue(roomList.proposals.filter { it.session.id != session.id }.all { it.signsAs == null }, "the records the room's key signed are the room's")
+
+        val scoped = ProposalListViewModel(network.roomId, ProposalListUIState.Loading, chat, frost, keyId = treasury.id).also { it.initiate() }
+        val keyList = eventually({ scoped.proposalListUIState as? ProposalListUIState.Loaded }) { it.proposals.isNotEmpty() }
+        assertEquals(listOf(session.id), keyList.proposals.map { it.session.id })
+
+        // And the list of secrets counts its open proposal.
+        val list = GroupSecretsViewModel(network.roomId, GroupSecretsUIState.Loading, chat, frost, secrets).also { it.initiate() }
+        val rows = eventually({ list.uiState as? GroupSecretsUIState.Loaded }) { it.secrets.size == 2 }
+        assertEquals(1, rows.secrets.single { it.secret.id == treasury.id }.openProposals)
+        assertEquals(0, rows.secrets.single { it.secret.id == archive.id }.openProposals)
+
+        // Direct detail screen discloses the stored key identity (`signsAs`), while a room-key session keeps it null.
+        val storedSigning = FrostSigningViewModel(network.roomId, session.id, bob.publicKey, FrostSigningUIState.Loading, chat, frost).also { it.initiate() }
+        val storedLoaded = eventually({ storedSigning.frostSigningUIState as? FrostSigningUIState.Loaded }) { it.session != null && it.items.isNotEmpty() }
+        assertEquals("Treasury", storedLoaded.signsAs)
+
+        val roomSession = FrostSigningManager.proposeSigning(bob.db, bob.room, bob.publicKey, kind = 1, tags = arrayOf(), content = "Room post")
+        val roomSigning = FrostSigningViewModel(network.roomId, roomSession.id, bob.publicKey, FrostSigningUIState.Loading, chat, frost).also { it.initiate() }
+        val roomLoaded = eventually({ roomSigning.frostSigningUIState as? FrostSigningUIState.Loaded }) { it.session != null && it.items.isNotEmpty() }
+        assertNull(roomLoaded.signsAs)
+    }
+
+    @Test
+    fun `hiding clears revealed state and invalidates an in-flight reveal`() = runBlocking<Unit> {
+        val all = network.all()
+        val bob = all[1]
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<String?>()
+        val repo = object : StoredSecretRepository by DatabaseStoredSecretRepository(bob.db, MutableStateFlow(null)) {
+            override suspend fun reveal(requestId: HexKey): String? {
+                started.complete(Unit)
+                return gate.await()
+            }
+        }
+        val chat = chatRepository(bob.room)
+        val nostr = object : NostrRepository by NostrRepository.NO_OP_NOSTR_REPOSITORY {
+            override suspend fun getProfileWithPublicKey(publicKey: HexKey): mobi.giza.compose.database.model.Profile? = null
+        }
+        val frost = DatabaseFrostSigningRepository(bob.db, scope)
+        val vm = GroupSecretViewModel(network.roomId, "secret-1", GroupSecretUIState.Loading, chat, nostr, frost, repo)
+
+        vm.reveal("req-1")
+        withTimeout(2_000) { started.await() }
+        vm.hide()
+        gate.complete("late-secret-plaintext")
+        delay(100)
+        assertNull(vm.revealed)
+    }
+
+    @Test
+    fun `two stored nsecs with the same label are distinguished by pubkey on direct signing and list routes`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val (alice, bob) = network.all()
+        val treasury1 = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, StoredSecretType.NSEC, "Treasury", KeyPair().privKey!!.toHex())
+        network.pump()
+        network.approveAllSigning()
+        val treasury2 = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, StoredSecretType.NSEC, "Treasury", KeyPair().privKey!!.toHex())
+        network.pump()
+        network.approveAllSigning()
+        assertNotEquals(treasury1.npub, treasury2.npub)
+
+        val session1 = FrostSigningManager.proposeSigning(
+            bob.db, bob.room, bob.publicKey, kind = 1, tags = arrayOf(), content = "Post from treasury 1",
+            key = bob.db.dkgSessionDao().getSessionById(treasury1.id)!!,
+        )
+        val session2 = FrostSigningManager.proposeSigning(
+            bob.db, bob.room, bob.publicKey, kind = 1, tags = arrayOf(), content = "Post from treasury 2",
+            key = bob.db.dkgSessionDao().getSessionById(treasury2.id)!!,
+        )
+
+        val frost = DatabaseFrostSigningRepository(bob.db, scope)
+        val chat = chatRepository(bob.room)
+
+        val vm1 = FrostSigningViewModel(network.roomId, session1.id, bob.publicKey, FrostSigningUIState.Loading, chat, frost).also { it.initiate() }
+        val loaded1 = eventually({ vm1.frostSigningUIState as? FrostSigningUIState.Loaded }) { it.session != null && it.items.isNotEmpty() }
+        val vm2 = FrostSigningViewModel(network.roomId, session2.id, bob.publicKey, FrostSigningUIState.Loading, chat, frost).also { it.initiate() }
+        val loaded2 = eventually({ vm2.frostSigningUIState as? FrostSigningUIState.Loaded }) { it.session != null && it.items.isNotEmpty() }
+
+        assertEquals("Treasury", loaded1.signsAs)
+        assertEquals("Treasury", loaded2.signsAs)
+        assertEquals(treasury1.npub, loaded1.signsAsPubKey)
+        assertEquals(treasury2.npub, loaded2.signsAsPubKey)
+        assertNotEquals(loaded1.signsAsPubKey, loaded2.signsAsPubKey)
+
+        assertEquals(treasury1.npub, ProposedEvent.inspect(vm1.proposedEvents(loaded1.items).single()).pubKey)
+        assertEquals(treasury2.npub, ProposedEvent.inspect(vm2.proposedEvents(loaded2.items).single()).pubKey)
+
+        val listVm = ProposalListViewModel(network.roomId, ProposalListUIState.Loading, chat, frost).also { it.initiate() }
+        val listLoaded = eventually({ listVm.proposalListUIState as? ProposalListUIState.Loaded }) { loaded ->
+            loaded.proposals.any { it.session.id == session1.id } && loaded.proposals.any { it.session.id == session2.id }
+        }
+        assertEquals(treasury1.npub, listLoaded.proposals.single { it.session.id == session1.id }.signsAsPubKey)
+        assertEquals(treasury2.npub, listLoaded.proposals.single { it.session.id == session2.id }.signsAsPubKey)
+    }
+}

@@ -18,6 +18,18 @@ object ExperimentalFeatures {
         get() = shareRefreshOverride ?: isDevelopmentBuild()
 
     /** Set by a test that has to see the build a release would be. */
+    var storedSecretsOverride: Boolean? = null
+
+    /**
+     * A member storing a secret they hold with the group, by trusted dealer
+     * (docs/group-stored-secrets.md, D14). Off in a release while the FROST module beneath it is
+     * experimental: off, the app offers nothing and deals nothing, and a holder asked to take a
+     * share declines out loud rather than dropping the deal.
+     */
+    val storedSecrets: Boolean
+        get() = storedSecretsOverride ?: isDevelopmentBuild()
+
+    /** Set by a test that has to see the build a release would be. */
     var confederationOverride: Boolean? = null
 
     /**

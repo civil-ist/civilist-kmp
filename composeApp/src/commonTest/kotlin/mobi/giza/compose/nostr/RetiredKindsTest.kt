@@ -26,6 +26,7 @@ class RetiredKindsTest {
         "a birth certificate" to setOf(SubgroupBirthCertificateEvent.KIND),
         "a direct message's envelope" to setOf(MarmotDirectMessage.ENVELOPE_KIND),
         "a confederation" to ConfederationKinds.ALL,
+        "a stored secret" to mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.ALL,
     )
 
     @Test

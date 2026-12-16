@@ -13,6 +13,11 @@ import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.intermdiate.FrostSignerTally
 import mobi.giza.compose.database.model.intermdiate.LocalFrostSigningSession
 
+data class StoredSigningIdentity(
+    val label: String,
+    val npub: HexKey,
+)
+
 /**
  * Reads, opens and answers FROST signing sessions.
  *
@@ -89,17 +94,30 @@ interface FrostSigningRepository {
      */
     suspend fun proposalNotes(chatRoomId: String, sessionId: String, events: List<Event>): List<String> = emptyList()
 
+    /** The stored keys a room's sessions may sign as, by secret id, with their labels. */
+    suspend fun storedKeyLabels(chatRoomId: String): Map<String, String> = emptyMap()
+
+    /** The stored nsecs a room's sessions may sign as, by secret id, with label and npub. */
+    suspend fun storedKeyIdentities(chatRoomId: String): Map<String, StoredSigningIdentity> = emptyMap()
+
+    /** Whether this device can propose as the stored nsec [keyId]: held, an nsec, and a share of it here. */
+    suspend fun canSignAs(chatRoomId: String, keyId: String): Boolean = false
+
     /**
      * Opens a session asking the group to sign an event with these fields. The
      * author is the room's own key, not the proposer's, and is filled in here --
      * the room's id, since signing runs at the path the room was derived at.
+     *
+     * [signAs] names a stored nsec instead, by its secret id: the event is then authored by
+     * that key's npub and signed by its holders (docs/group-stored-secrets.md, D8).
      */
     suspend fun proposeSigning(
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         kind: Kind,
         tags: Array<Array<String>>,
-        content: String
+        content: String,
+        signAs: String? = null,
     ): FrostSigningSession?
 
     /**
@@ -276,7 +294,8 @@ interface FrostSigningRepository {
                 userPublicKey: HexKey,
                 kind: Kind,
                 tags: Array<Array<String>>,
-                content: String
+                content: String,
+                signAs: String?,
             ): FrostSigningSession? = null
 
             override suspend fun proposeSigningBatch(

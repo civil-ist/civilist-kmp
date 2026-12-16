@@ -41,6 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -96,6 +97,7 @@ import mobi.giza.compose.resources.this_group_has_not_signed_anything_yet
 import mobi.giza.compose.resources.waiting_on_members
 import mobi.giza.compose.resources.proposals
 import mobi.giza.compose.resources.review
+import mobi.giza.compose.resources.stored_secret_signs_as
 import mobi.giza.compose.resources.this_group_has_not_been_asked_to_sign
 import mobi.giza.compose.resources.waiting_for_you
 import mobi.giza.compose.resources.of_them_could_not_be_read
@@ -137,6 +139,7 @@ fun ProposalListScreen(
     onNavigateBack: () -> Unit,
     onNavigateToRoute: (Route) -> Unit,
     initialFilter: ProposalFilter = ProposalFilter.ALL,
+    keyId: String? = null,
 ) {
     val proposalListViewModel: ProposalListViewModel = viewModel(
         factory = ProposalListViewModel.factory(
@@ -144,7 +147,8 @@ fun ProposalListScreen(
             initialProposalListUIState = initialProposalListUIState,
             chatRepository = chatRepository,
             frostSigningRepository = frostSigningRepository,
-            initialFilter = initialFilter
+            initialFilter = initialFilter,
+            keyId = keyId,
         )
     )
 
@@ -610,6 +614,19 @@ private fun ProposalCard(
                                 MaterialTheme.colorScheme.error
                             }
                         )
+                    }
+
+                    proposal.signsAs?.let { label ->
+                        Text(text = stringResource(Res.string.stored_secret_signs_as, label), color = cardContentColor)
+                        proposal.signsAsPubKey?.let { key ->
+                            Text(
+                                text = key,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = cardContentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
 
                     Text(text = statusOf(proposal), color = cardContentColor)

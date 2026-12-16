@@ -67,6 +67,13 @@ interface ChatMessageDao {
     )
     suspend fun getUnresolvedDirectMessages(unresolvedTypes: Collection<String>): List<ChatMessage>
 
+    /** How many times one system line has been written, so a redelivery does not write it again. */
+    @Query(
+        "SELECT COUNT(*) FROM ChatMessage WHERE chatRoomId = :chatRoomId AND messageType = :messageType " +
+            "AND senderPublicKey = :senderPublicKey AND content = :content"
+    )
+    suspend fun countLines(chatRoomId: String, messageType: String, senderPublicKey: HexKey, content: String): Int
+
     @Query("SELECT COUNT(*) FROM ChatMessage WHERE chatRoomId = :chatRoomId AND senderPublicKey = :senderPublicKey")
     suspend fun countChatMessagesBySenderPublicKey(chatRoomId: HexKey, senderPublicKey: HexKey): Int
 

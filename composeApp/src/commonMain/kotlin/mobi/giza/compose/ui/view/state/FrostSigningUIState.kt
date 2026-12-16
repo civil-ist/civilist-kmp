@@ -31,6 +31,12 @@ sealed interface FrostSigningUIState {
          */
         val proposalNotes: List<String> = emptyList(),
 
+        /** Non-null when this session signs as a stored nsec rather than the group's own key. */
+        val signsAs: String? = null,
+
+        /** Validated signer public key (x-only hex) for [signsAs], distinguishing duplicate labels. */
+        val signsAsPubKey: HexKey? = null,
+
         /** Who has offered a nonce, so the screen can name who it is waiting on. */
         val offeredNonce: Set<HexKey> = emptySet(),
 

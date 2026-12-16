@@ -109,20 +109,46 @@ class DatabaseFrostSigningRepository(
     override suspend fun canSign(chatRoomId: String): Boolean =
         FrostSigningManager.canSign(database, chatRoomId)
 
+    override suspend fun storedKeyLabels(chatRoomId: String): Map<String, String> =
+        database.storedSecretDao().getForChatRoom(chatRoomId).associate { it.id to it.label }
+
+    override suspend fun storedKeyIdentities(chatRoomId: String): Map<String, mobi.giza.compose.repository.StoredSigningIdentity> =
+        database.storedSecretDao().getForChatRoom(chatRoomId)
+            .mapNotNull { secret ->
+                secret.npub?.let { npub ->
+                    secret.id to mobi.giza.compose.repository.StoredSigningIdentity(label = secret.label, npub = npub)
+                }
+            }
+            .toMap()
+
+    override suspend fun canSignAs(chatRoomId: String, keyId: String): Boolean {
+        val secret = database.storedSecretDao().getById(keyId) ?: return false
+        if (secret.chatRoomId != chatRoomId || !secret.isHeld || secret.type != mobi.giza.compose.nostr.storedsecret.StoredSecretType.NSEC) return false
+        val key = database.dkgSessionDao().getSessionById(keyId) ?: return false
+        return mobi.giza.compose.managers.ShareGenerations.canSign(database, key)
+    }
+
     override suspend fun proposeSigning(
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         kind: Kind,
         tags: Array<Array<String>>,
-        content: String
+        content: String,
+        signAs: String?,
     ): FrostSigningSession? = proposing(localChatRoom) {
+        val key = signAs?.let { id ->
+            database.dkgSessionDao().getSessionById(id)
+                ?.takeIf { it.origin == mobi.giza.compose.database.model.types.KeyOrigin.DEALT && it.chatRoomId == localChatRoom.chatRoom.id }
+                ?: throw IllegalStateException("This group holds no stored key $id")
+        }
         FrostSigningManager.proposeSigning(
             database = database,
             localChatRoom = localChatRoom,
             userPublicKey = userPublicKey,
             kind = kind,
             tags = tags,
-            content = content
+            content = content,
+            key = key,
         )
     }
 

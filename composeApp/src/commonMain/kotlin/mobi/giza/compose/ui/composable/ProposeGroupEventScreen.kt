@@ -113,6 +113,7 @@ fun ProposeGroupEventScreen(
     frostSigningRepository: FrostSigningRepository,
     onNavigateToRouteAndPopUpInclusive: (Route) -> Unit,
     onNavigateBack: () -> Unit,
+    signAs: String? = null,
 ) {
     val proposeGroupEventViewModel: ProposeGroupEventViewModel = viewModel(
         factory = ProposeGroupEventViewModel.factory(
@@ -121,7 +122,8 @@ fun ProposeGroupEventScreen(
             initialProposeGroupEventUIState = initialProposeGroupEventUIState,
             activeUserPublicKey = activeUserPublicKey,
             chatRepository = chatRepository,
-            frostSigningRepository = frostSigningRepository
+            frostSigningRepository = frostSigningRepository,
+            signAs = signAs,
         )
     )
 

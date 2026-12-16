@@ -46,6 +46,7 @@ object ProposedEvent {
         val createdAt: Long,
         val sanitizedContent: String,
         val sanitizedTags: List<List<String>>,
+        val pubKey: HexKey = "",
     )
 
     fun inspect(event: Event): Inspection = Inspection(
@@ -53,6 +54,7 @@ object ProposedEvent {
         createdAt = event.createdAt,
         sanitizedContent = BunkerSanitizer.clean(event.content),
         sanitizedTags = event.tags.map { row -> row.map(BunkerSanitizer::clean) },
+        pubKey = event.pubKey,
     )
 
     /**
@@ -229,6 +231,16 @@ object ProposedEvent {
 
         // A Bennu wallet's: declined on arrival, and said as what it is rather than
         // as a number. docs/giza-wallet-removal.md.
+        mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.RECORD -> Summary(
+            label = "Hold a stored secret",
+            detail = "Every admin has its share. Approving records that the group holds it",
+        )
+
+        mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.RETIRE -> Summary(
+            label = "Stop holding a stored secret",
+            detail = "Every admin's share of it will be deleted, and nobody can open it again",
+        )
+
         in RetiredKinds.WALLET, in RetiredKinds.GROUP_LIGHTNING -> WALLET
 
         // External org-signing workflows (reactions, favorite relays, NIP-34 Git,

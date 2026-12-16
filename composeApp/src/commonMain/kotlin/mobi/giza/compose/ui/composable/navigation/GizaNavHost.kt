@@ -115,6 +115,12 @@ import mobi.giza.compose.ui.composable.navigation.routes.BlankRoute
 import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomCreationRoute
 import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomDetailRoute
 import mobi.giza.compose.ui.composable.navigation.routes.GroupSharesRoute
+import mobi.giza.compose.ui.composable.navigation.routes.GroupSecretsRoute
+import mobi.giza.compose.ui.composable.navigation.routes.GroupSecretRoute
+import mobi.giza.compose.ui.composable.navigation.routes.StoreGroupSecretRoute
+import mobi.giza.compose.ui.composable.GroupSecretsScreen
+import mobi.giza.compose.ui.composable.GroupSecretScreen
+import mobi.giza.compose.ui.composable.StoreGroupSecretScreen
 import mobi.giza.compose.ui.composable.GroupSharesScreen
 import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
 import mobi.giza.compose.ui.composable.navigation.routes.CreateProfileRoute
@@ -1085,6 +1091,54 @@ fun GizaNavHost(
                     }
                 )
             }
+            // Secrets stored with the group: docs/group-stored-secrets.md, Phases 8 and 9.
+            composable<GroupSecretsRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<GroupSecretsRoute>()
+
+                GroupSecretsScreen(
+                    activeUserPublicKey = route.activeUserPublicKey,
+                    chatRoomId = route.chatRoomId,
+                    chatRepository = databaseChatRepository,
+                    frostSigningRepository = databaseFrostSigningRepository,
+                    storedSecretRepository = runtime.storedSecretRepository,
+                    onNavigateToRoute = { next -> navController.navigate(route = next) },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<StoreGroupSecretRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<StoreGroupSecretRoute>()
+
+                StoreGroupSecretScreen(
+                    activeUserPublicKey = route.activeUserPublicKey,
+                    chatRoomId = route.chatRoomId,
+                    chatRepository = databaseChatRepository,
+                    nostrRepository = databaseNostrRepository,
+                    storedSecretRepository = runtime.storedSecretRepository,
+                    onNavigateToRouteAndPopUpInclusive = { next ->
+                        // Replace the composer, so back returns to the list rather than to a
+                        // secret already sent.
+                        navController.navigate(route = next) {
+                            popUpTo<StoreGroupSecretRoute> { inclusive = true }
+                        }
+                    },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<GroupSecretRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<GroupSecretRoute>()
+
+                GroupSecretScreen(
+                    activeUserPublicKey = route.activeUserPublicKey,
+                    chatRoomId = route.chatRoomId,
+                    secretId = route.secretId,
+                    chatRepository = databaseChatRepository,
+                    nostrRepository = databaseNostrRepository,
+                    frostSigningRepository = databaseFrostSigningRepository,
+                    storedSecretRepository = runtime.storedSecretRepository,
+                    onNavigateToRoute = { next -> navController.navigate(route = next) },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
             composable<GroupSharesRoute> { backStackEntry ->
                 val route = backStackEntry.toRoute<GroupSharesRoute>()
 
@@ -1178,7 +1232,8 @@ fun GizaNavHost(
                     onNavigateToRoute = { signingRoute ->
                         navController.navigate(route = signingRoute)
                     },
-                    initialFilter = route.filter
+                    initialFilter = route.filter,
+                    keyId = route.keyId,
                 )
             }
             composable<SearchRoute> { backStackEntry ->
@@ -1558,6 +1613,7 @@ fun GizaNavHost(
                     chatRoomId = route.chatRoomId,
                     relayHint = route.relayHint,
                     confederationId = route.confederationId,
+                    signAs = route.signAs,
                     chatRepository = databaseChatRepository,
                     frostSigningRepository = databaseFrostSigningRepository,
                     onNavigateToRouteAndPopUpInclusive = { signingRoute ->
@@ -1603,6 +1659,7 @@ fun GizaNavHost(
                     activeUserPublicKey = route.activeUserPublicKey,
                     chatRoomId = route.chatRoomId,
                     relayHint = route.relayHint,
+                    signAs = route.signAs,
                     chatRepository = databaseChatRepository,
                     frostSigningRepository = databaseFrostSigningRepository,
                     onNavigateToRouteAndPopUpInclusive = { signingRoute ->
