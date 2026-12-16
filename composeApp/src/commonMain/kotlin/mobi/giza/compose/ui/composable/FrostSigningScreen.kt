@@ -80,6 +80,8 @@ import mobi.giza.compose.database.model.types.FrostSigningSubject
 import mobi.giza.compose.managers.FrostSigningManager
 import mobi.giza.compose.repository.ChatRepository
 import mobi.giza.compose.repository.FrostSigningRepository
+import mobi.giza.compose.bunker.BunkerSanitizer
+import mobi.giza.compose.bunker.GroupBunkerPolicy
 import mobi.giza.compose.text.ProposedEvent
 import mobi.giza.compose.ui.composable.widgets.Decorative
 import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
@@ -593,7 +595,9 @@ private fun OneThingBeingSigned(event: Event) {
                         )
                         inspection.sanitizedTags.forEach { tag ->
                             Text(
-                                text = tag.joinToString(", ", prefix = "[", postfix = "]"),
+                                text = tag.joinToString(", ", prefix = "[", postfix = "]") { element ->
+                                    BunkerSanitizer.cleanBound(element, GroupBunkerPolicy.MAX_TAG_ELEMENT_BYTES)
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }

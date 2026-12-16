@@ -1,0 +1,256 @@
+package mobi.giza.compose.bunker
+
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.relay.client.EmptyNostrClient
+import com.vitorpamplona.quartz.nip01Core.relay.client.INostrClient
+import com.vitorpamplona.quartz.nip01Core.relay.client.reqs.SubscriptionListener
+import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
+import com.vitorpamplona.quartz.nip01Core.relay.sockets.WebSocketListener
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
+import com.vitorpamplona.quartz.nip46RemoteSigner.BunkerRequestConnect
+import com.vitorpamplona.quartz.nip46RemoteSigner.BunkerRequestLogout
+import com.vitorpamplona.quartz.nip46RemoteSigner.NostrConnectEvent
+import com.vitorpamplona.quartz.nip46RemoteSigner.NostrConnectURI
+import io.ktor.websocket.CloseReason
+import io.ktor.websocket.DefaultWebSocketSession
+import io.ktor.websocket.Frame
+import io.ktor.websocket.WebSocketExtension
+import io.ktor.websocket.readText
+import kotlin.coroutines.CoroutineContext
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.channels.SendChannel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import mobi.giza.compose.repository.ChatRepository
+import mobi.giza.compose.repository.FrostSigningRepository
+
+class GroupBunkerResourceBoundsJvmTest {
+    @Test
+    fun `blocked relay writer bounds the application queue and recovers in FIFO order`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val session = BlockedSocketSession()
+        val listener = RecordingSocketListener()
+        val socket = GroupBunkerWebsocketBuilder(
+            scope = scope,
+            outgoingCapacity = 2,
+            openSession = { session },
+        ).build(NormalizedRelayUrl("wss://relay.example"), listener)
+
+        try {
+            assertFalse(socket.send("before-open"))
+            socket.connect()
+            withTimeout(10_000) { listener.opened.await() }
+            assertTrue(socket.send("first"))
+            withTimeout(10_000) { session.firstWriteStarted.await() }
+            assertTrue(socket.send("second"))
+            assertTrue(socket.send("third"))
+            assertFalse(socket.send("overflow"), "The full application queue must reject rather than retain")
+
+            session.writeGate.complete(Unit)
+            assertEquals("first", withTimeout(10_000) { session.written.receive() })
+            assertEquals("second", withTimeout(10_000) { session.written.receive() })
+            assertEquals("third", withTimeout(10_000) { session.written.receive() })
+            assertNull(session.written.tryReceive().getOrNull())
+
+            assertTrue(socket.send("fourth"), "Capacity must be reusable after the writer drains")
+            assertEquals("fourth", withTimeout(10_000) { session.written.receive() })
+        } finally {
+            socket.disconnect()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `disconnect cancels a writer parked on socket backpressure and rejects later sends`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val session = BlockedSocketSession()
+        val listener = RecordingSocketListener()
+        val socket = GroupBunkerWebsocketBuilder(
+            scope = scope,
+            outgoingCapacity = 1,
+            openSession = { session },
+        ).build(NormalizedRelayUrl("wss://relay.example"), listener)
+
+        try {
+            socket.connect()
+            withTimeout(10_000) { listener.opened.await() }
+            assertTrue(socket.send("blocked"))
+            withTimeout(10_000) { session.firstWriteStarted.await() }
+            assertTrue(socket.send("queued"))
+            assertFalse(socket.send("overflow"))
+
+            withTimeout(10_000) { socket.disconnect() }
+            assertFalse(socket.send("after-disconnect"))
+            assertTrue(socket.needsReconnect())
+            assertFalse(session.writeGate.isCompleted)
+        } finally {
+            socket.disconnect()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `logout and revoke all immediately restore Quartz unpaired intake limits`() = runBlocking {
+        assertRevokedClientLosesPrivilegedIntake(logout = false)
+        assertRevokedClientLosesPrivilegedIntake(logout = true)
+    }
+
+    private suspend fun assertRevokedClientLosesPrivilegedIntake(logout: Boolean) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val client = LoopbackNostrClient()
+        val frostRepository = object : FrostSigningRepository by FrostSigningRepository.NO_OP_FROST_SIGNING_REPOSITORY {
+            override suspend fun canSign(chatRoomId: String): Boolean = true
+        }
+        val manager = GroupBunkerManager(
+            chatRepository = ChatRepository.NO_OP_CHAT_REPOSITORY,
+            frostSigningRepository = frostRepository,
+            activeUserPublicKeyProvider = { "a".repeat(64) },
+            scope = scope,
+            clientFactory = { client },
+        )
+        val roomId = "b".repeat(64)
+        val relay = NormalizedRelayUrl("wss://relay.twentyone.ist")
+        val externalSigner = NostrSignerInternal(KeyPair())
+
+        try {
+            val active = manager.startBunker(roomId, listOf(relay.url)).getOrThrow()
+            withTimeout(10_000) { client.subscribed.await() }
+            val parsed = checkNotNull(NostrConnectURI.parseBunker(active.bunkerUri))
+            suspend fun deliver(request: com.vitorpamplona.quartz.nip46RemoteSigner.BunkerRequest) {
+                val envelope = NostrConnectEvent.create(request, active.transportPublicKey, externalSigner)
+                client.deliver(envelope, relay)
+            }
+
+            deliver(BunkerRequestConnect(id = "pair", remoteKey = active.transportPublicKey, secret = parsed.secret))
+            withTimeout(10_000) {
+                manager.activeBunkers.first { it[roomId]?.pairedClientCount == 1 }
+            }
+            if (logout) {
+                deliver(BunkerRequestLogout(id = "logout"))
+            } else {
+                manager.revokeAllClients(roomId)
+            }
+            withTimeout(10_000) {
+                manager.activeBunkers.first { it[roomId]?.pairedClientCount == 0 }
+            }
+            while (client.published.tryReceive().isSuccess) {
+                // Drain the connect/logout response before counting the adversarial burst.
+            }
+
+            repeat(11) { index ->
+                deliver(
+                    BunkerRequestConnect(
+                        id = "bad-connect-$index",
+                        remoteKey = active.transportPublicKey,
+                        secret = "bad-secret-$index",
+                    ),
+                )
+            }
+            val responses = mutableListOf<Event>()
+            while (true) {
+                val response = withTimeoutOrNull(250) { client.published.receive() } ?: break
+                responses += response
+            }
+            assertTrue(responses.isNotEmpty(), "Some unpaired requests should be serviced")
+            assertTrue(
+                responses.size <= 10,
+                "Revoked author bypassed per-author intake: ${responses.size}/11 responses (logout=$logout)",
+            )
+        } finally {
+            manager.stopAll()
+            scope.cancel()
+        }
+    }
+
+    internal class LoopbackNostrClient : INostrClient by EmptyNostrClient() {
+        val subscribed = CompletableDeferred<Unit>()
+        val published = Channel<Event>(Channel.UNLIMITED)
+        private val listeners = mutableMapOf<String, SubscriptionListener>()
+
+        override fun subscribe(
+            subId: String,
+            filters: Map<NormalizedRelayUrl, List<Filter>>,
+            listener: SubscriptionListener?,
+        ) {
+            if (listener != null) listeners[subId] = listener
+            subscribed.complete(Unit)
+        }
+
+        override fun unsubscribe(subId: String) {
+            listeners.remove(subId)
+        }
+
+        override fun publish(event: Event, relayList: Set<NormalizedRelayUrl>) {
+            published.trySend(event)
+        }
+
+        suspend fun deliver(event: Event, relay: NormalizedRelayUrl) {
+            listeners.values.toList().forEach { listener ->
+                listener.onEvent(event, true, relay, null)
+            }
+        }
+    }
+
+    private class RecordingSocketListener : WebSocketListener {
+        val opened = CompletableDeferred<Unit>()
+
+        override fun onOpen(pingMillis: Int, compression: Boolean) {
+            opened.complete(Unit)
+        }
+
+        override suspend fun onMessage(text: String) = Unit
+
+        override fun onClosed(code: Int, reason: String) = Unit
+
+        override fun onFailure(t: Throwable, code: Int?, response: String?) = Unit
+    }
+
+    private class BlockedSocketSession : DefaultWebSocketSession {
+        val firstWriteStarted = CompletableDeferred<Unit>()
+        val writeGate = CompletableDeferred<Unit>()
+        val written = Channel<String>(Channel.UNLIMITED)
+
+        override val coroutineContext: CoroutineContext = SupervisorJob() + Dispatchers.IO
+        override var masking: Boolean = false
+        override var maxFrameSize: Long = Long.MAX_VALUE
+        override var pingIntervalMillis: Long = 0L
+        override var timeoutMillis: Long = Long.MAX_VALUE
+        override val incoming: ReceiveChannel<Frame> = Channel()
+        override val outgoing: SendChannel<Frame> = Channel()
+        override val extensions: List<WebSocketExtension<*>> = emptyList()
+        override val closeReason: Deferred<CloseReason?> = CompletableDeferred()
+
+        @OptIn(io.ktor.utils.io.InternalAPI::class)
+        override fun start(negotiatedExtensions: List<WebSocketExtension<*>>) = Unit
+
+        override suspend fun send(frame: Frame) {
+            written.trySend((frame as Frame.Text).readText())
+            firstWriteStarted.complete(Unit)
+            writeGate.await()
+        }
+
+        override suspend fun flush() = Unit
+
+        @Suppress("OVERRIDE_DEPRECATION")
+        override fun terminate() {
+            coroutineContext[Job]?.cancel()
+        }
+    }
+}

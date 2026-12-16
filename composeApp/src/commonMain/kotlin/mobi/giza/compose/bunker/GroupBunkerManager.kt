@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.identity.remote.KtorWebsocketBuilder
 import mobi.giza.compose.network.RemoteMediaPolicy
 import mobi.giza.compose.nostr.Relays
 import mobi.giza.compose.repository.ChatRepository
@@ -74,7 +73,7 @@ class GroupBunkerManager(
     private val allowInsecureRelaysForTest: Boolean = false,
     private val clientFactory: () -> INostrClient = {
         NostrClient(
-            KtorWebsocketBuilder(scope),
+            GroupBunkerWebsocketBuilder(scope),
             scope,
         )
     },
@@ -131,8 +130,12 @@ class GroupBunkerManager(
         )
 
         lateinit var authorizer: GroupBunkerAuthorizer
+        lateinit var groupSigner: FrostGroupNostrSigner
         authorizer = GroupBunkerAuthorizer(
             initialSecret = initialSecret,
+            onClientRevoked = { revokedClient ->
+                if (revokedClient == null) groupSigner.abortAll() else groupSigner.abortClient(revokedClient)
+            },
             onSecretRotated = { freshSecret ->
                 val rotatedUri = buildBunkerUri(
                     transportPubKey = transportPubKey,
@@ -144,7 +147,7 @@ class GroupBunkerManager(
                 }
             },
         )
-        val groupSigner = FrostGroupNostrSigner(
+        groupSigner = FrostGroupNostrSigner(
             groupSigningPubKey = chatRoomId,
             proposeExternalSigning = { createdAt, kind, tags, content ->
                 val latestRoom = chatRepository.getChatRoomByIdentifier(chatRoomId)
@@ -162,6 +165,11 @@ class GroupBunkerManager(
             loadSignedEvent = { sessionId ->
                 val items = frostSigningRepository.getItems(sessionId)
                 frostSigningRepository.signedEvents(items).firstOrNull()
+            },
+            abortExternalSigning = { sessionId, reason ->
+                chatRepository.getChatRoomByIdentifier(chatRoomId)?.let { latestRoom ->
+                    frostSigningRepository.abortExternalSigning(latestRoom, sessionId, reason)
+                }
             },
             resolveRequester = { createdAt, kind, tags, content ->
                 authorizer.consumePendingSignClient(
@@ -208,6 +216,8 @@ class GroupBunkerManager(
             maxQueue = MAX_QUEUE,
             maxRequestAgeSeconds = MAX_REQUEST_AGE_SECONDS,
             maxConcurrentHandles = MAX_CONCURRENT_HANDLES,
+            // Revalidate every author so logout/revocation immediately restores unpaired intake limits.
+            maxKnownPairedAuthors = 0,
             onServiced = { request, clientPubKey, _ ->
                 val safeMethod = BunkerSanitizer.cleanBound(request.method, 32).ifEmpty { "request" }
                 val safeClient = BunkerSanitizer.cleanBound(clientPubKey, 12)

@@ -10,12 +10,14 @@ import com.vitorpamplona.quartz.nip57Zaps.ZapRequestEvent
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import mobi.giza.compose.database.model.FrostSigningSession
 import mobi.giza.compose.database.model.types.FrostSigningStage
@@ -28,8 +30,9 @@ import mobi.giza.compose.exceptions.SigningRejectedException
  *
  * Security controls:
  * - Enforces [GroupBunkerPolicy.validate] including `created_at` drift bounds.
- * - Caps concurrent in-flight external FROST sessions ([maxConcurrentSessions]) so a
- *   paired client cannot flood the group's approval queue.
+ * - Caps concurrent in-flight external FROST sessions globally ([maxConcurrentSessions])
+ *   and per normalized requester ([maxConcurrentSessionsPerClient]) so one paired client
+ *   cannot monopolize the group's approval queue.
  * - Re-checks [isStillAuthorized] both before opening a ceremony and after quorum
  *   completion so revoking clients or stopping the bunker mid-ceremony fails closed
  *   instead of returning a signed event over NIP-46.
@@ -48,9 +51,11 @@ class FrostGroupNostrSigner(
     private val loadSignedEvent: suspend (sessionId: String) -> Event?,
     private val signingTimeout: Duration = 5.minutes,
     private val maxConcurrentSessions: Int = DEFAULT_MAX_CONCURRENT_SESSIONS,
+    private val maxConcurrentSessionsPerClient: Int = DEFAULT_MAX_CONCURRENT_SESSIONS_PER_CLIENT,
     private val resolveRequester: (suspend (createdAt: Long, kind: Int, tags: Array<Array<String>>, content: String) -> HexKey?)? = null,
     private val isStillAuthorized: suspend (requesterPubKey: HexKey?) -> Boolean = { true },
     private val nowEpochSeconds: () -> Long = { Clock.System.now().epochSeconds },
+    private val abortExternalSigning: suspend (sessionId: String, reason: String) -> Unit = { _, _ -> },
     private val onSessionCreated: ((sessionId: String, kind: Int) -> Unit)? = null,
     private val onSessionFinished: ((sessionId: String, succeeded: Boolean) -> Unit)? = null,
 ) : NostrSigner(groupSigningPubKey) {
@@ -58,6 +63,8 @@ class FrostGroupNostrSigner(
     private val logger = Logger.withTag(TAG)
     private val slotMutex = Mutex()
     private var inFlightSessions = 0
+    private val inFlightSessionsByClient = mutableMapOf<HexKey, Int>()
+    private val activeSessionRequesters = mutableMapOf<String, HexKey?>()
 
     override fun isWriteable(): Boolean = true
 
@@ -91,11 +98,21 @@ class FrostGroupNostrSigner(
             is GroupBunkerPolicy.Decision.Refused -> throw SigningRejectedException(decision.reason)
         }
 
+        val normalizedRequester = requesterPubKey?.lowercase()
         val acquired = slotMutex.withLock {
+            val clientInFlight = normalizedRequester?.let { inFlightSessionsByClient[it] } ?: 0
             if (inFlightSessions >= maxConcurrentSessions) {
                 false
+            } else if (normalizedRequester != null && clientInFlight >= maxConcurrentSessionsPerClient) {
+                throw SigningRejectedException(
+                    "Too many concurrent signing requests pending for this client " +
+                        "(limit $maxConcurrentSessionsPerClient)",
+                )
             } else {
                 inFlightSessions++
+                if (normalizedRequester != null) {
+                    inFlightSessionsByClient[normalizedRequester] = clientInFlight + 1
+                }
                 true
             }
         }
@@ -106,10 +123,28 @@ class FrostGroupNostrSigner(
         }
 
         var sessionId: String? = null
+        var abortReason = "External bunker request ended before signing completed"
+        var returnedSignedEvent = false
+        var finishNotified = false
+        fun finish(succeeded: Boolean) {
+            val id = sessionId ?: return
+            if (!finishNotified) {
+                finishNotified = true
+                onSessionFinished?.invoke(id, succeeded)
+            }
+        }
         try {
-            val session = proposeExternalSigning(createdAt, kind, tags, content)
-                ?: throw SigningRejectedException("Could not open FROST signing session for this group")
+            // Proposal persists the random session id before returning it. Do not let stop/revoke
+            // strand an actionable row in that gap; register the id, then fail it below.
+            val session = withContext(NonCancellable) {
+                proposeExternalSigning(createdAt, kind, tags, content)
+            } ?: throw SigningRejectedException("Could not open FROST signing session for this group")
             sessionId = session.id
+            slotMutex.withLock { activeSessionRequesters[session.id] = normalizedRequester }
+            if (!isStillAuthorized(requesterPubKey)) {
+                abortReason = "Group bunker authorization was revoked before signing"
+                throw SigningRejectedException(abortReason)
+            }
 
             onSessionCreated?.invoke(session.id, kind)
             logger.i("Group bunker opened FROST session ${session.id.take(12)} for kind $kind")
@@ -123,12 +158,11 @@ class FrostGroupNostrSigner(
                         }
                 }
             } catch (_: TimeoutCancellationException) {
-                onSessionFinished?.invoke(session.id, false)
-                throw SigningRejectedException("Timed out waiting for group quorum to approve kind $kind")
+                abortReason = "Timed out waiting for group quorum to approve kind $kind"
+                throw SigningRejectedException(abortReason)
             }
 
             if (terminal.stage != FrostSigningStage.COMPLETE) {
-                onSessionFinished?.invoke(session.id, false)
                 throw SigningRejectedException(terminal.failureReason ?: "Group declined signing request")
             }
 
@@ -136,29 +170,70 @@ class FrostGroupNostrSigner(
             // client was revoked or the bunker was stopped while admins were deciding, do not
             // release the signed event back over NIP-46.
             if (!isStillAuthorized(requesterPubKey)) {
-                onSessionFinished?.invoke(session.id, false)
-                throw SigningRejectedException("Group bunker authorization was revoked during signing")
+                abortReason = "Group bunker authorization was revoked during signing"
+                throw SigningRejectedException(abortReason)
             }
 
             val signed = loadSignedEvent(session.id)
-                ?: run {
-                    onSessionFinished?.invoke(session.id, false)
-                    throw SigningRejectedException("Completed FROST session produced no signed event")
-                }
+                ?: throw SigningRejectedException("Completed FROST session produced no signed event")
 
             if (!signed.pubKey.equals(pubKey, ignoreCase = true) || !signed.verify()) {
-                onSessionFinished?.invoke(session.id, false)
                 throw SigningRejectedException("Signed event failed group key or signature verification")
             }
 
-            onSessionFinished?.invoke(session.id, true)
+            returnedSignedEvent = true
+            finish(true)
             return signed as T
         } finally {
-            slotMutex.withLock {
-                if (inFlightSessions > 0) inFlightSessions--
+            withContext(NonCancellable) {
+                val id = sessionId
+                if (id != null && !returnedSignedEvent) {
+                    try {
+                        abortExternalSigning(id, abortReason)
+                    } catch (e: Throwable) {
+                        logger.e("Failed to abort external FROST session ${id.take(12)}", e)
+                    }
+                }
+                finish(false)
+                slotMutex.withLock {
+                    if (id != null) activeSessionRequesters.remove(id)
+                    if (inFlightSessions > 0) inFlightSessions--
+                    if (normalizedRequester != null) {
+                        val remaining = (inFlightSessionsByClient[normalizedRequester] ?: 1) - 1
+                        if (remaining > 0) {
+                            inFlightSessionsByClient[normalizedRequester] = remaining
+                        } else {
+                            inFlightSessionsByClient.remove(normalizedRequester)
+                        }
+                    }
+                }
             }
             if (sessionId == null) {
                 logger.d("Released concurrency slot before FROST session opened")
+            }
+        }
+    }
+
+    suspend fun abortClient(requesterPubKey: HexKey) {
+        abortMatching(requesterPubKey.lowercase(), "NIP-46 client authorization was revoked")
+    }
+
+    suspend fun abortAll() {
+        abortMatching(null, "Group bunker stopped or revoked all clients")
+    }
+
+    private suspend fun abortMatching(requesterPubKey: HexKey?, reason: String) = withContext(NonCancellable) {
+        val ids = slotMutex.withLock {
+            activeSessionRequesters
+                .filterValues { requesterPubKey == null || it == requesterPubKey }
+                .keys
+                .toList()
+        }
+        for (id in ids) {
+            try {
+                abortExternalSigning(id, reason)
+            } catch (e: Throwable) {
+                logger.e("Failed to abort external FROST session ${id.take(12)}", e)
             }
         }
     }
@@ -187,6 +262,7 @@ class FrostGroupNostrSigner(
     companion object {
         private const val TAG = "FrostGroupNostrSigner"
         const val DEFAULT_MAX_CONCURRENT_SESSIONS = 4
+        const val DEFAULT_MAX_CONCURRENT_SESSIONS_PER_CLIENT = 2
         private const val UNSUPPORTED_ECDH =
             "Threshold group bunker is signing-only; ECDH encryption/decryption is intentionally disabled"
     }

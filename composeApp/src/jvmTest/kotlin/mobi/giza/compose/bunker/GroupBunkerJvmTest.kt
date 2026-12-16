@@ -11,7 +11,9 @@ import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
+import com.vitorpamplona.quartz.nip46RemoteSigner.BunkerRequest
 import com.vitorpamplona.quartz.nip46RemoteSigner.BunkerRequestConnect
 import com.vitorpamplona.quartz.nip46RemoteSigner.BunkerRequestGetPublicKey
 import com.vitorpamplona.quartz.nip46RemoteSigner.BunkerRequestLogout
@@ -43,11 +45,17 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mobi.giza.compose.database.GizaDatabase
@@ -76,6 +84,7 @@ import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
 import mobi.giza.compose.nostr.inbox.InboxAnnouncement
 import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
 import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import mobi.giza.compose.repository.ChatRepository
 import mobi.giza.compose.text.ProposedEvent
 
 /**
@@ -378,6 +387,16 @@ class GroupBunkerJvmTest {
         assertEquals(30617, signedEvent.kind)
         assertEquals(groupSigningPubKey, signedEvent.pubKey)
         assertTrue(signedEvent.verify(), "Returned FROST threshold signature must verify as valid BIP-340 Schnorr")
+
+        val wrongRoom = LocalChatRoom(aliceDev.room.chatRoom.copy(id = "f".repeat(64)))
+        assertFalse(frostRepo.abortExternalSigning(wrongRoom, sessionId, "cross-room abort"))
+        assertFalse(frostRepo.abortExternalSigning(aliceDev.room, sessionId, "late client timeout"))
+        assertEquals(FrostSigningStage.COMPLETE, aliceDev.db.frostSigningSessionDao().getSessionById(sessionId)?.stage)
+        assertTrue(aliceDev.db.giftWrapPayloadDao().getByChatRoomAndKinds(
+            groupSigningPubKey,
+            listOf(FrostSigningEvents.FAILURE),
+        ).isEmpty())
+        assertEquals(signedEvent.id, frostRepo.signedEvents(frostRepo.getItems(sessionId)).single().id)
     }
 
     @Test
@@ -639,6 +658,55 @@ class GroupBunkerJvmTest {
     }
 
     @Test
+    fun `invalid kinds and oversized tags are refused before any FROST state is persisted`() = runBlocking {
+        val aliceDev = createDevice(alice)
+        val frostRepo = DatabaseFrostSigningRepository(aliceDev.db, this)
+        val authorizer = GroupBunkerAuthorizer(initialSecret = "s", rotateSecretOnPair = false)
+        val groupSigner = FrostGroupNostrSigner(
+            groupSigningPubKey = groupSigningPubKey,
+            proposeExternalSigning = { createdAt, kind, tags, content ->
+                frostRepo.proposeExternalSigning(aliceDev.room, alice, kind, tags, content, createdAt)
+            },
+            observeSession = { id -> frostRepo.observeSessionById(id) },
+            loadSignedEvent = { null },
+        )
+        val processor = BunkerRequestProcessor(signer = groupSigner, relays = { emptySet() }, authorizer = authorizer)
+        val client = KeyPair().pubKey.toHexKey()
+        processor.process(client, BunkerRequestConnect(id = "connect", remoteKey = groupSigningPubKey, secret = "s"))
+
+        val now = Clock.System.now().epochSeconds
+        val oversizedElement = "é".repeat(GroupBunkerPolicy.MAX_TAG_ELEMENT_BYTES / 2) + "x"
+        val maxElement = "x".repeat(GroupBunkerPolicy.MAX_TAG_ELEMENT_BYTES)
+        val exactTotal = Array(GroupBunkerPolicy.MAX_TOTAL_TAG_BYTES / GroupBunkerPolicy.MAX_TAG_ELEMENT_BYTES) {
+            arrayOf(maxElement)
+        }
+        val rejectedTemplates = listOf(-1, 65_536, Int.MAX_VALUE).map { kind ->
+            EventTemplate<Event>(createdAt = now, kind = kind, tags = emptyArray(), content = "bad kind")
+        } + listOf(
+            EventTemplate<Event>(
+                createdAt = now,
+                kind = 30_023,
+                tags = arrayOf(arrayOf(oversizedElement)),
+                content = "oversized element",
+            ),
+            EventTemplate<Event>(
+                createdAt = now,
+                kind = 30_023,
+                tags = exactTotal + arrayOf("x"),
+                content = "oversized aggregate",
+            ),
+        )
+
+        rejectedTemplates.forEachIndexed { index, template ->
+            assertIs<BunkerResponseError>(
+                processor.process(client, BunkerRequestSign(id = "rejected-$index", event = template)),
+                "request $index must be rejected",
+            )
+        }
+        assertEquals(0, aliceDev.db.frostSigningSessionDao().getSessionsForChatRoom(groupSigningPubKey).size)
+    }
+
+    @Test
     fun `per-client sign rate limiter bounds proposals and resets after window`() = runBlocking {
         var fakeNowMs = 1_765_000_000_000L
         val authorizer = GroupBunkerAuthorizer(
@@ -674,6 +742,155 @@ class GroupBunkerJvmTest {
         // Advance past window -> client A budget recovers.
         fakeNowMs += 61_000L
         assertTrue(authorizer.authorize(clientA, signReq("s4")))
+    }
+
+    @Test
+    fun `repeated bunker timeouts terminally fail ceremonies and late approvals cannot sign`() = runBlocking {
+        val aliceDev = createDevice(alice)
+        val bobDev = createDevice(bob)
+        val frostRepo = DatabaseFrostSigningRepository(aliceDev.db, this)
+        val createdSessions = Channel<String>(Channel.UNLIMITED)
+        val authorizer = GroupBunkerAuthorizer(initialSecret = "s", rotateSecretOnPair = false)
+        val groupSigner = FrostGroupNostrSigner(
+            groupSigningPubKey = groupSigningPubKey,
+            proposeExternalSigning = { createdAt, kind, tags, content ->
+                frostRepo.proposeExternalSigning(aliceDev.room, alice, kind, tags, content, createdAt)
+            },
+            observeSession = { id -> frostRepo.observeSessionById(id) },
+            loadSignedEvent = { id -> frostRepo.signedEvents(frostRepo.getItems(id)).firstOrNull() },
+            signingTimeout = 200.milliseconds,
+            abortExternalSigning = { id, reason -> frostRepo.abortExternalSigning(aliceDev.room, id, reason) },
+            onSessionCreated = { id, _ -> createdSessions.trySend(id) },
+        )
+        val processor = BunkerRequestProcessor(signer = groupSigner, relays = { emptySet() }, authorizer = authorizer)
+        val client = KeyPair().pubKey.toHexKey()
+        processor.process(client, BunkerRequestConnect(id = "connect", remoteKey = groupSigningPubKey, secret = "s"))
+        val sessionIds = mutableListOf<String>()
+
+        repeat(3) { index ->
+            val response = async(Dispatchers.IO) {
+                processor.process(
+                    client,
+                    BunkerRequestSign(
+                        id = "timeout-$index",
+                        event = EventTemplate<Event>(
+                            createdAt = Clock.System.now().epochSeconds,
+                            kind = 30_023,
+                            tags = emptyArray(),
+                            content = "request left unanswered $index",
+                        ),
+                    ),
+                )
+            }
+            val sessionId = withTimeout(10.seconds) { createdSessions.receive() }
+            sessionIds += sessionId
+            if (index == 0) {
+                val wrongRoom = LocalChatRoom(aliceDev.room.chatRoom.copy(id = "f".repeat(64)))
+                assertFalse(frostRepo.abortExternalSigning(wrongRoom, sessionId, "cross-room abort"))
+                assertTrue(aliceDev.db.frostSigningSessionDao().getSessionById(sessionId)?.stage != FrostSigningStage.FAILED)
+            }
+            pumpFrostPayloads(aliceDev, bobDev)
+            val error = assertIs<BunkerResponseError>(withTimeout(10.seconds) { response.await() })
+            assertTrue(error.error?.contains("Timed out", ignoreCase = true) == true)
+            val session = aliceDev.db.frostSigningSessionDao().getSessionById(sessionId)!!
+            val items = frostRepo.getItems(sessionId)
+            assertEquals(FrostSigningStage.FAILED, session.stage)
+            assertFalse(FrostSigningManager.isAwaitingApproval(session, items))
+            assertTrue(frostRepo.signedEvents(items).isEmpty())
+        }
+
+        val failures = aliceDev.db.giftWrapPayloadDao()
+            .getByChatRoomAndKinds(groupSigningPubKey, listOf(FrostSigningEvents.FAILURE))
+        assertEquals(3, failures.size)
+        sessionIds.forEach { id ->
+            assertEquals(1, aliceDev.db.frostSigningSessionDao().countMessagesByKind(id, FrostSigningEvents.FAILURE))
+            assertFalse(frostRepo.abortExternalSigning(aliceDev.room, id, "duplicate timeout cleanup"))
+        }
+        FrostSigningManager.resumeAnswered(aliceDev.db, aliceDev.room)
+        assertEquals(3, aliceDev.db.giftWrapPayloadDao().getByChatRoomAndKinds(
+            groupSigningPubKey,
+            listOf(FrostSigningEvents.FAILURE),
+        ).size)
+
+        pumpFrostPayloads(aliceDev, bobDev)
+        sessionIds.forEach { id ->
+            FrostSigningManager.approve(aliceDev.db, aliceDev.room, id)
+            FrostSigningManager.approve(bobDev.db, bobDev.room, id)
+        }
+        pumpFrostPayloads(aliceDev, bobDev)
+        sessionIds.forEach { id ->
+            assertEquals(FrostSigningStage.FAILED, aliceDev.db.frostSigningSessionDao().getSessionById(id)?.stage)
+            assertEquals(FrostSigningStage.FAILED, bobDev.db.frostSigningSessionDao().getSessionById(id)?.stage)
+            assertTrue(frostRepo.signedEvents(frostRepo.getItems(id)).isEmpty())
+        }
+        assertTrue(aliceDev.db.frostSigningSessionDao().getOpenUnansweredSessionsFor(alice).isEmpty())
+        assertTrue(bobDev.db.frostSigningSessionDao().getOpenUnansweredSessionsFor(bob).isEmpty())
+        createdSessions.close()
+        Unit
+    }
+
+    @Test
+    fun `stopping a running bunker aborts its in-flight external ceremony`() = runBlocking {
+        val aliceDev = createDevice(alice)
+        val frostRepo = DatabaseFrostSigningRepository(aliceDev.db, this)
+        val chatRepository = object : ChatRepository by ChatRepository.NO_OP_CHAT_REPOSITORY {
+            override suspend fun getChatRoomByIdentifier(id: HexKey): LocalChatRoom? =
+                aliceDev.room.takeIf { id == groupSigningPubKey }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val client = GroupBunkerResourceBoundsJvmTest.LoopbackNostrClient()
+        val manager = GroupBunkerManager(
+            chatRepository = chatRepository,
+            frostSigningRepository = frostRepo,
+            activeUserPublicKeyProvider = { alice },
+            scope = scope,
+            clientFactory = { client },
+        )
+        val relay = NormalizedRelayUrl("wss://relay.twentyone.ist")
+        val externalSigner = NostrSignerInternal(KeyPair())
+
+        try {
+            val active = manager.startBunker(groupSigningPubKey, listOf(relay.url)).getOrThrow()
+            withTimeout(10.seconds) { client.subscribed.await() }
+            val parsed = checkNotNull(NostrConnectURI.parseBunker(active.bunkerUri))
+            suspend fun deliver(request: BunkerRequest) {
+                client.deliver(NostrConnectEvent.create(request, active.transportPublicKey, externalSigner), relay)
+            }
+            deliver(BunkerRequestConnect(id = "pair", remoteKey = active.transportPublicKey, secret = parsed.secret))
+            withTimeout(10.seconds) {
+                manager.activeBunkers.first { it[groupSigningPubKey]?.pairedClientCount == 1 }
+            }
+            deliver(
+                BunkerRequestSign(
+                    id = "stop-sign",
+                    event = EventTemplate<Event>(
+                        createdAt = Clock.System.now().epochSeconds,
+                        kind = 30_023,
+                        tags = emptyArray(),
+                        content = "stop before quorum",
+                    ),
+                ),
+            )
+            val sessionId = withTimeout(10.seconds) {
+                frostRepo.observeSessionsForChatRoom(groupSigningPubKey).first { it.isNotEmpty() }
+                    .single().session.id
+            }
+
+            manager.stopBunker(groupSigningPubKey)
+            val failed = withTimeout(10.seconds) {
+                frostRepo.observeSessionById(sessionId).first { it?.stage == FrostSigningStage.FAILED }
+            }
+            assertEquals(FrostSigningStage.FAILED, failed?.stage)
+            assertTrue(frostRepo.signedEvents(frostRepo.getItems(sessionId)).isEmpty())
+            assertEquals(
+                1,
+                aliceDev.db.giftWrapPayloadDao()
+                    .getByChatRoomAndKinds(groupSigningPubKey, listOf(FrostSigningEvents.FAILURE)).size,
+            )
+        } finally {
+            manager.stopAll()
+            scope.cancel()
+        }
     }
 
     @Test
@@ -734,6 +951,84 @@ class GroupBunkerJvmTest {
 
         val revokedResp = assertIs<BunkerResponseError>(firstDeferred.await())
         assertTrue(revokedResp.error?.contains("revoked", ignoreCase = true) == true)
+    }
+
+    @Test
+    fun `per-client ceremony slots prevent starvation and cancellation releases only that client's allocation`() = runBlocking {
+        val aliceDev = createDevice(alice)
+        val bobDev = createDevice(bob)
+        val frostRepo = DatabaseFrostSigningRepository(aliceDev.db, this)
+        val createdSessions = Channel<String>(Channel.UNLIMITED)
+        val authorizer = GroupBunkerAuthorizer(initialSecret = "s", rotateSecretOnPair = false)
+        val groupSigner = FrostGroupNostrSigner(
+            groupSigningPubKey = groupSigningPubKey,
+            proposeExternalSigning = { createdAt, kind, tags, content ->
+                frostRepo.proposeExternalSigning(aliceDev.room, alice, kind, tags, content, createdAt)
+            },
+            observeSession = { id -> frostRepo.observeSessionById(id) },
+            loadSignedEvent = { id -> frostRepo.signedEvents(frostRepo.getItems(id)).firstOrNull() },
+            signingTimeout = 30.seconds,
+            maxConcurrentSessions = 4,
+            maxConcurrentSessionsPerClient = 2,
+            resolveRequester = { createdAt, kind, tags, content ->
+                authorizer.consumePendingSignClient(createdAt, kind, tags, content)
+            },
+            isStillAuthorized = { requester -> requester != null && authorizer.isPaired(requester) },
+            abortExternalSigning = { id, reason ->
+                frostRepo.abortExternalSigning(aliceDev.room, id, reason)
+            },
+            onSessionCreated = { id, _ -> createdSessions.trySend(id) },
+        )
+        val processor = BunkerRequestProcessor(signer = groupSigner, relays = { emptySet() }, authorizer = authorizer)
+        val clientA = KeyPair().pubKey.toHexKey()
+        val clientB = KeyPair().pubKey.toHexKey()
+        processor.process(clientA, BunkerRequestConnect(id = "connect-a", remoteKey = groupSigningPubKey, secret = "s"))
+        processor.process(clientB, BunkerRequestConnect(id = "connect-b", remoteKey = groupSigningPubKey, secret = "s"))
+        val now = Clock.System.now().epochSeconds
+        fun request(id: String, content: String) = BunkerRequestSign(
+            id = id,
+            event = EventTemplate<Event>(
+                createdAt = now,
+                kind = 30_023,
+                tags = emptyArray(),
+                content = content,
+            ),
+        )
+
+        val a1 = async(Dispatchers.IO) { processor.process(clientA, request("a1", "A one")) }
+        val a2 = async(Dispatchers.IO) { processor.process(clientA, request("a2", "A two")) }
+        val aSessionIds = listOf(
+            withTimeout(10.seconds) { createdSessions.receive() },
+            withTimeout(10.seconds) { createdSessions.receive() },
+        )
+        val overflow = assertIs<BunkerResponseError>(processor.process(clientA, request("a3", "A overflow")))
+        assertTrue(overflow.error?.contains("client", ignoreCase = true) == true)
+        assertEquals(2, aliceDev.db.frostSigningSessionDao().getSessionsForChatRoom(groupSigningPubKey).size)
+
+        val b1 = async(Dispatchers.IO) { processor.process(clientB, request("b1", "B must not starve")) }
+        val bSessionId = withTimeout(10.seconds) { createdSessions.receive() }
+        assertEquals(3, aliceDev.db.frostSigningSessionDao().getSessionsForChatRoom(groupSigningPubKey).size)
+        pumpFrostPayloads(aliceDev, bobDev)
+        FrostSigningManager.approve(aliceDev.db, aliceDev.room, bSessionId)
+        FrostSigningManager.approve(bobDev.db, bobDev.room, bSessionId)
+        pumpFrostPayloads(aliceDev, bobDev)
+        assertTrue(assertIs<BunkerResponseEvent>(b1.await()).event.verify())
+
+        a1.cancel()
+        a2.cancel()
+        a1.join()
+        a2.join()
+        aSessionIds.forEach { id ->
+            assertEquals(FrostSigningStage.FAILED, aliceDev.db.frostSigningSessionDao().getSessionById(id)?.stage)
+        }
+
+        val a4 = async(Dispatchers.IO) { processor.process(clientA, request("a4", "A after cleanup")) }
+        withTimeout(10.seconds) { createdSessions.receive() }
+        assertEquals(4, aliceDev.db.frostSigningSessionDao().getSessionsForChatRoom(groupSigningPubKey).size)
+        a4.cancel()
+        a4.join()
+        createdSessions.close()
+        Unit
     }
 
     @Test
@@ -883,8 +1178,15 @@ class GroupBunkerJvmTest {
         val frostRepo = DatabaseFrostSigningRepository(aliceDev.db, this)
         val sessionCreated = CompletableDeferred<String>()
 
-        val authorizer = GroupBunkerAuthorizer(initialSecret = "s", rotateSecretOnPair = false)
-        val groupSigner = FrostGroupNostrSigner(
+        lateinit var groupSigner: FrostGroupNostrSigner
+        val authorizer = GroupBunkerAuthorizer(
+            initialSecret = "s",
+            rotateSecretOnPair = false,
+            onClientRevoked = { revoked ->
+                if (revoked == null) groupSigner.abortAll() else groupSigner.abortClient(revoked)
+            },
+        )
+        groupSigner = FrostGroupNostrSigner(
             groupSigningPubKey = groupSigningPubKey,
             proposeExternalSigning = { createdAt, kind, tags, content ->
                 frostRepo.proposeExternalSigning(aliceDev.room, alice, kind, tags, content, createdAt)
@@ -892,6 +1194,7 @@ class GroupBunkerJvmTest {
             observeSession = { id -> frostRepo.observeSessionById(id) },
             loadSignedEvent = { id -> frostRepo.signedEvents(frostRepo.getItems(id)).firstOrNull() },
             signingTimeout = 30.seconds,
+            abortExternalSigning = { id, reason -> frostRepo.abortExternalSigning(aliceDev.room, id, reason) },
             resolveRequester = { createdAt, kind, tags, content ->
                 authorizer.consumePendingSignClient(
                     createdAt = createdAt,
@@ -947,14 +1250,22 @@ class GroupBunkerJvmTest {
         assertTrue(authorizer.isPaired(clientB))
         assertTrue(authorizer.hasPairedClients())
 
-        // Quorum approves and completes; client A must NOT receive the signed event.
+        val respA = assertIs<BunkerResponseError>(deferredA.await())
+        assertTrue(respA.error?.contains("revoked", ignoreCase = true) == true)
+        assertEquals(FrostSigningStage.FAILED, aliceDev.db.frostSigningSessionDao().getSessionById(sessionId)?.stage)
+        assertEquals(
+            1,
+            aliceDev.db.giftWrapPayloadDao()
+                .getByChatRoomAndKinds(groupSigningPubKey, listOf(FrostSigningEvents.FAILURE)).size,
+        )
+
+        // Late quorum attempts cannot approve or sign the revoked request.
         pumpFrostPayloads(aliceDev, bobDev)
         FrostSigningManager.approve(aliceDev.db, aliceDev.room, sessionId)
         FrostSigningManager.approve(bobDev.db, bobDev.room, sessionId)
         pumpFrostPayloads(aliceDev, bobDev)
-
-        val respA = assertIs<BunkerResponseError>(deferredA.await())
-        assertTrue(respA.error?.contains("revoked", ignoreCase = true) == true)
+        assertTrue(frostRepo.signedEvents(frostRepo.getItems(sessionId)).isEmpty())
+        assertEquals(FrostSigningStage.FAILED, bobDev.db.frostSigningSessionDao().getSessionById(sessionId)?.stage)
 
         // Client B stays paired and functional.
         assertIs<BunkerResponsePong>(processor.process(clientB, BunkerRequestPing(id = "ping-b")))

@@ -2824,6 +2824,47 @@ object FrostSigningManager {
         )
     }
 
+    /**
+     * Terminally aborts an external signing request in its own room. A completed or already
+     * signed session wins the race; otherwise the group receives one FAILURE and late approvals
+     * are no longer actionable.
+     */
+    suspend fun abortExternal(
+        database: GizaDatabase,
+        localChatRoom: LocalChatRoom,
+        sessionId: String,
+        reason: String,
+    ): Boolean = withSessionLock(sessionId) {
+        val session = database.frostSigningSessionDao().getSessionById(sessionId)
+            ?: return@withSessionLock false
+        if (session.chatRoomId != localChatRoom.chatRoom.id) return@withSessionLock false
+        if (session.stage == FrostSigningStage.COMPLETE) return@withSessionLock false
+        if (database.frostSigningSessionDao().getMessagesByKind(sessionId, FrostSigningEvents.FAILURE).isNotEmpty()) {
+            fail(database, session, reason)
+            return@withSessionLock false
+        }
+
+        fail(database, session, reason)
+        val failed = current(database, session)
+        if (failed.stage != FrostSigningStage.FAILED) return@withSessionLock false
+        database.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                if (!broadcast(database, localChatRoom, failed, FrostSigningEvents.FAILURE, reason)) {
+                    return@immediateTransaction false
+                }
+                database.frostSigningSessionDao().upsert(
+                    FrostSignerMessage(
+                        sessionId = sessionId,
+                        signerPublicKey = failed.userPublicKey,
+                        kind = FrostSigningEvents.FAILURE,
+                        payload = reason,
+                    )
+                )
+                true
+            }
+        }
+    }
+
     /** The stored session, for reading a column back before overwriting it. */
     private suspend fun current(
         database: GizaDatabase,

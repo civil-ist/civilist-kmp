@@ -2222,6 +2222,7 @@ private fun GroupBunkerCard(
                     OutlinedButton(
                         onClick = {
                             clipboard.setText(AnnotatedString(activeBunker.bunkerUri))
+                            ClipboardExpiry.clearLater(clipboard, activeBunker.bunkerUri)
                             bunkerNotifier(copiedMsg)
                         },
                     ) {

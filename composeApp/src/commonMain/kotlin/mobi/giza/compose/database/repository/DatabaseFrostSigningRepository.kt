@@ -175,6 +175,17 @@ class DatabaseFrostSigningRepository(
         }
     }
 
+    override suspend fun abortExternalSigning(
+        localChatRoom: LocalChatRoom,
+        sessionId: String,
+        reason: String,
+    ): Boolean = FrostSigningManager.abortExternal(
+        database = database,
+        localChatRoom = localChatRoom,
+        sessionId = sessionId,
+        reason = reason,
+    )
+
     override suspend fun proposeSigningBatch(
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,

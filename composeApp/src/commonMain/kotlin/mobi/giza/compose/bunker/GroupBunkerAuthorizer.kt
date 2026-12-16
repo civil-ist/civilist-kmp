@@ -54,6 +54,7 @@ class GroupBunkerAuthorizer(
     private val maxSignRequestsPerWindow: Int = DEFAULT_MAX_SIGN_REQUESTS_PER_WINDOW,
     private val rateLimitWindowMs: Long = DEFAULT_RATE_LIMIT_WINDOW_MS,
     private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val onClientRevoked: suspend (clientPubKey: HexKey?) -> Unit = {},
 ) : Nip46RequestAuthorizer {
 
     private val mutex = Mutex()
@@ -252,6 +253,7 @@ class GroupBunkerAuthorizer(
                 if (queue.isEmpty()) mapIter.remove()
             }
         }
+        onClientRevoked(normalized)
     }
 
     suspend fun revokeAll() {
@@ -260,6 +262,7 @@ class GroupBunkerAuthorizer(
             signTimestamps.clear()
             pendingSignRequesters.clear()
         }
+        onClientRevoked(null)
     }
 
     private fun constantTimeEquals(a: String, b: String): Boolean {

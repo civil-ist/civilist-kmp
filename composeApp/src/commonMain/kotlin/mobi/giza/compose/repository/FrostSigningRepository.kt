@@ -133,6 +133,13 @@ interface FrostSigningRepository {
         createdAt: Long,
     ): FrostSigningSession? = null
 
+    /** Terminally aborts a pending external request, preserving any completed valid signature. */
+    suspend fun abortExternalSigning(
+        localChatRoom: LocalChatRoom,
+        sessionId: String,
+        reason: String,
+    ): Boolean = false
+
     /**
      * Opens one session over several events, so a group answers once instead of
      * once per event.
