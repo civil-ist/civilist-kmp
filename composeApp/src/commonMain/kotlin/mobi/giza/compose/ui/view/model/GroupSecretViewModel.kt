@@ -161,7 +161,7 @@ class GroupSecretViewModel(
     fun reveal(requestId: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val plaintext = storedSecretRepository.reveal(requestId) ?: return@launch
-            revealed = requestId to plaintext
+            viewModelScope.launch(Dispatchers.Main) { revealed = requestId to plaintext }
         }
     }
 

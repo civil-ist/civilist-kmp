@@ -31,6 +31,7 @@ import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.database.model.types.KeyOrigin
 import mobi.giza.compose.database.model.types.FrostSigningStage
+import mobi.giza.compose.database.model.types.ShareGenerationState
 import mobi.giza.compose.database.model.types.ShareStanding
 import mobi.giza.compose.database.model.types.StoredSecretState
 import mobi.giza.compose.extensions.toHex
@@ -489,17 +490,28 @@ object StoredSecretManager {
         ).id
     }
 
-    /** The group no longer holds it: this device's share goes, and the row stays to say so. */
+    /** The group no longer holds it: this device's share goes atomically with the transition, and the row stays to say so. */
     private suspend fun onRetired(database: GizaDatabase, event: Event, session: mobi.giza.compose.database.model.FrostSigningSession) {
         val statement = StoredSecretStatement.decode(event.content) ?: return
         val secret = signedFor(database, statement.secret, session) ?: return
-        if (secret.state != StoredSecretState.HELD) return
-        update(database, secret) { it.copy(state = StoredSecretState.RETIRED) }
-        wipeShare(database, secret.id)
-        announceOnce(
-            database, secret.chatRoomId, ChatMessage.TYPE_STORED_SECRET_RETIRED,
-            "The group no longer holds \u201c${secret.label}\u201d. Every admin's share of it is deleted.", session.coordinatorPublicKey, secret.userPublicKey,
-        )
+        val (transitioned, cleared) = database.withWriteTransaction {
+            val current = database.storedSecretDao().getById(secret.id) ?: return@withWriteTransaction false to false
+            when (current.state) {
+                StoredSecretState.HELD -> {
+                    update(database, current) { it.copy(state = StoredSecretState.RETIRED) }
+                    true to clearShareRows(database, current.id)
+                }
+                StoredSecretState.RETIRED -> false to clearShareRows(database, current.id)
+                else -> false to false
+            }
+        }
+        if (cleared) database.scrubFreedPages()
+        if (transitioned || cleared) {
+            announceOnce(
+                database, secret.chatRoomId, ChatMessage.TYPE_STORED_SECRET_RETIRED,
+                "The group no longer holds \u201c${secret.label}\u201d. Every admin's share of it is deleted.", session.coordinatorPublicKey, secret.userPublicKey,
+            )
+        }
     }
 
     private suspend fun recordDecline(database: GizaDatabase, localChatRoom: LocalChatRoom, event: Event) {
@@ -550,21 +562,53 @@ object StoredSecretManager {
         return secret
     }
 
-    /** The deal is over: nothing is held, and this device's share of it is wiped. */
+    /** The deal is over: nothing is held, and this device's share of it is wiped atomically with the transition. */
     private suspend fun fail(database: GizaDatabase, secret: StoredSecret, reason: String, actor: HexKey) {
-        if (secret.state == StoredSecretState.FAILED || secret.state == StoredSecretState.HELD || secret.state == StoredSecretState.RETIRED) return
-        update(database, secret) { it.copy(state = StoredSecretState.FAILED, failureReason = reason) }
-        wipeShare(database, secret.id)
-        announceOnce(database, secret.chatRoomId, ChatMessage.TYPE_STORED_SECRET_FAILED, "“${secret.label}” couldn't be stored: $reason", actor, secret.userPublicKey)
+        val (transitioned, cleared) = database.withWriteTransaction {
+            val current = database.storedSecretDao().getById(secret.id) ?: return@withWriteTransaction false to false
+            when (current.state) {
+                StoredSecretState.HELD, StoredSecretState.RETIRED -> false to false
+                StoredSecretState.FAILED -> false to clearShareRows(database, current.id)
+                else -> {
+                    update(database, current) { it.copy(state = StoredSecretState.FAILED, failureReason = reason) }
+                    true to clearShareRows(database, current.id)
+                }
+            }
+        }
+        if (cleared) database.scrubFreedPages()
+        if (transitioned) {
+            announceOnce(database, secret.chatRoomId, ChatMessage.TYPE_STORED_SECRET_FAILED, "“${secret.label}” couldn't be stored: $reason", actor, secret.userPublicKey)
+        }
+    }
+
+    private suspend fun hasUnwipedShare(database: GizaDatabase, secretId: HexKey): Boolean {
+        val key = database.dkgSessionDao().getSessionById(secretId)?.takeIf { it.origin == KeyOrigin.DEALT } ?: return false
+        if (key.secretShare != null || key.round1Random.isNotEmpty() || key.round2AuxRandom.isNotEmpty()) return true
+        return database.keyShareDao().getGenerations(key.id).any { it.secretShare != null || it.state != ShareGenerationState.WIPED }
+    }
+
+    private suspend fun clearShareRows(database: GizaDatabase, secretId: HexKey): Boolean {
+        val key = database.dkgSessionDao().getSessionById(secretId)?.takeIf { it.origin == KeyOrigin.DEALT } ?: return false
+        var modified = false
+        val now = Clock.System.now()
+        database.keyShareDao().getGenerations(key.id)
+            .filter { it.secretShare != null || it.state != ShareGenerationState.WIPED }
+            .forEach { row ->
+                database.keyShareDao().upsert(row.copy(secretShare = null, state = ShareGenerationState.WIPED, wipedAt = now, updatedAt = now))
+                modified = true
+            }
+        if (key.secretShare != null || key.round1Random.isNotEmpty() || key.round2AuxRandom.isNotEmpty()) {
+            database.dkgSessionDao().upsert(key.copy(secretShare = null, round1Random = "", round2AuxRandom = ""))
+            modified = true
+        }
+        return modified
     }
 
     /** This device's share of a dealt key, gone, with the write-ahead log scrubbed behind it. */
-    internal suspend fun wipeShare(database: GizaDatabase, secretId: HexKey) {
-        val key = database.dkgSessionDao().getSessionById(secretId)?.takeIf { it.origin == KeyOrigin.DEALT } ?: return
-        if (key.secretShare != null) {
-            database.dkgSessionDao().upsert(key.copy(secretShare = null))
-        }
-        ShareGenerations.wipeBefore(database, key, Int.MAX_VALUE)
+    internal suspend fun wipeShare(database: GizaDatabase, secretId: HexKey): Boolean {
+        val cleared = database.withWriteTransaction { clearShareRows(database, secretId) }
+        if (cleared) database.scrubFreedPages()
+        return cleared
     }
 
     // ---- after a restart -----------------------------------------------------------------------------------------
@@ -612,10 +656,12 @@ object StoredSecretManager {
                     }
                     if (statements.isEmpty()) return@forEach
                     val before = statements.mapNotNull { StoredSecretStatement.decode(it.content)?.secret }
-                        .associateWith { database.storedSecretDao().getById(it)?.state }
+                        .associateWith { id -> database.storedSecretDao().getById(id)?.state to hasUnwipedShare(database, id) }
                     runCatching { onSigned(database, session, statements) }
                         .onFailure { logger.e("Could not resume signed session ${session.id.take(8)}", it) }
-                    moved += before.count { (id, state) -> database.storedSecretDao().getById(id)?.state != state }
+                    moved += before.count { (id, prev) ->
+                        (database.storedSecretDao().getById(id)?.state to hasUnwipedShare(database, id)) != prev
+                    }
                 }
         }
         return moved
@@ -624,6 +670,9 @@ object StoredSecretManager {
     /** One secret's unfinished deal, moved on as far as this device can; true if it moved. */
     private suspend fun resumeSecret(database: GizaDatabase, room: LocalChatRoom, secret: StoredSecret, userPublicKey: HexKey): Boolean {
         val before = database.storedSecretDao().getById(secret.id) ?: return false
+        if (before.state == StoredSecretState.RETIRED || before.state == StoredSecretState.FAILED) {
+            return if (hasUnwipedShare(database, secret.id)) wipeShare(database, secret.id) else false
+        }
         if (before.state == StoredSecretState.DEALING) {
             val mine = database.storedSecretDao().getHolders(secret.id).firstOrNull { it.memberPublicKey == userPublicKey }
             val share = database.dkgSessionDao().getSessionById(secret.id)?.secretShare

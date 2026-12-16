@@ -18,6 +18,7 @@ import mobi.giza.compose.cryptography.storedsecret.SecretDealer
 import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.model.types.KeyOrigin
+import mobi.giza.compose.database.model.types.ShareGenerationState
 import mobi.giza.compose.database.model.types.StoredSecretState
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.nostr.dkg.DkgRitualEvents
@@ -145,5 +146,54 @@ class StoredSecretResumeJvmTest {
         alice.db.storedSecretDao().upsert(alice.secret(dealt.id)!!.copy(recordSessionId = null))
         StoredSecretManager.resume(alice.db, alice.publicKey, alice.privateKey)
         assertNotNull(alice.secret(dealt.id)!!.recordSessionId)
+    }
+
+    @Test
+    fun `a secret left RETIRED with an unwiped share before a crash is wiped on restart`() = runBlocking<Unit> {
+        val secret = held()
+        val (_, bob) = network.devices
+        assertNotNull(bob.db.dkgSessionDao().getSessionById(secret.id)!!.secretShare)
+
+        // Simulate a crash after marking the row RETIRED but before wiping the share.
+        bob.db.storedSecretDao().upsert(bob.secret(secret.id)!!.copy(state = StoredSecretState.RETIRED))
+
+        assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
+        val wiped = bob.db.dkgSessionDao().getSessionById(secret.id)!!
+        assertNull(wiped.secretShare)
+        assertEquals("", wiped.round1Random)
+        assertEquals("", wiped.round2AuxRandom)
+        assertTrue(
+            bob.db.keyShareDao().getGenerations(secret.id)
+                .all { it.secretShare == null && it.state == ShareGenerationState.WIPED }
+        )
+        assertEquals(0, StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey))
+    }
+
+    @Test
+    fun `a secret left FAILED with an unwiped share before a crash is wiped on restart`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val (alice, bob) = network.all()
+        val dealt = StoredSecretManager.deal(
+            alice.db, alice.room, alice.publicKey, alice.privateKey,
+            StoredSecretType.NSEC, "Failing", KeyPair().privKey!!.toHex(),
+        )
+        network.pump()
+        assertNotNull(bob.db.dkgSessionDao().getSessionById(dealt.id)!!.secretShare)
+
+        // Simulate a crash after marking the row FAILED but before wiping the share.
+        bob.db.storedSecretDao().upsert(
+            bob.secret(dealt.id)!!.copy(state = StoredSecretState.FAILED, failureReason = "declined")
+        )
+
+        assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
+        val wiped = bob.db.dkgSessionDao().getSessionById(dealt.id)!!
+        assertNull(wiped.secretShare)
+        assertEquals("", wiped.round1Random)
+        assertEquals("", wiped.round2AuxRandom)
+        assertTrue(
+            bob.db.keyShareDao().getGenerations(dealt.id)
+                .all { it.secretShare == null && it.state == ShareGenerationState.WIPED }
+        )
+        assertEquals(0, StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey))
     }
 }
