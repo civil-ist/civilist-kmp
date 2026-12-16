@@ -12,6 +12,7 @@ import kotlin.time.Instant
 import mobi.giza.compose.database.model.BroadcastNostrEventRequest
 import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
 import mobi.giza.compose.database.model.ChatMessageNostrEventRelation
+import mobi.giza.compose.database.model.ChatMessageRecipient
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.GiftWrapMessage
 import mobi.giza.compose.database.model.GiftWrapPayload
@@ -185,6 +186,21 @@ abstract class NostrNip17Dao(
                     nostrEventId = nostrEvent.id
                 )
             )
+            // Who this wrap is for, unless it is the sender's own copy: that one is sent so other
+            // devices have the message, and never counts towards it being sent
+            // (docs/delivery-receipts.md, D2).
+            val recipient = receiverPublicKey.pubKey.lowercase()
+            if (it.isUserMessage && recipient != it.senderPublicKey.lowercase()) {
+                database.chatMessageRecipientDao().insertAll(
+                    listOf(
+                        ChatMessageRecipient(
+                            chatMessageId = it.id,
+                            recipientPublicKey = recipient,
+                            wrapNostrEventId = nostrEvent.id,
+                        )
+                    )
+                )
+            }
         }
 
         // Broadcast to union(DefaultDMRelayList, verified recipient kind:10050).

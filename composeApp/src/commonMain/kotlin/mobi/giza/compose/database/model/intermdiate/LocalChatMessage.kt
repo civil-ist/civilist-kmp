@@ -56,6 +56,13 @@ data class LocalChatMessage(
         entityColumns = ["chatMessageId"]
     )
     val chatMessageNostrEventRelation: mobi.giza.compose.database.model.ChatMessageNostrEventRelation? = null,
+
+    /** Who a message this device sent was for, never the sender (docs/delivery-receipts.md, D3). */
+    @Relation(
+        parentColumns = ["id"],
+        entityColumns = ["chatMessageId"]
+    )
+    val recipients: List<mobi.giza.compose.database.model.ChatMessageRecipient> = emptyList(),
 ) {
     /**
      * True when no relay accepted this message and every queued broadcast request ended in a
@@ -69,7 +76,9 @@ data class LocalChatMessage(
     /** What the bubble shows under a message this device sent (docs/delivery-receipts.md, D1). */
     val deliveryStatus: DeliveryStatus
         get() = DeliveryStatus.of(
-            recipients = emptyList(),
+            recipients = recipients.map {
+                DeliveryStatus.Recipient(it.recipientPublicKey, it.wrapNostrEventId, confirmed = it.confirmedAt != null)
+            },
             sharedEventId = chatMessage.marmotGroupEventId,
             acceptedEventIds = broadcastNostrEventReceipts
                 .filter { it.isAccepted }

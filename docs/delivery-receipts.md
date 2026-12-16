@@ -356,6 +356,23 @@ Where it differs from the plan:
 **Done when:** a NIP-17 message whose recipient wraps are all refused shows Sending, then Not
 sent, even though its self-copy was accepted.
 
+**Built.** `ChatMessageRecipient` and its DAO, at database version 62, with
+`DeliveryRecipientsMigrationSpec` doing the backfill in one `INSERT … SELECT` over `json_each`
+of each wrap's tags. Rows are written in `NostrNip17Dao.persistAndBroadcastGiftWrap` (a
+payload is sealed once, in one transaction, so each recipient has one wrap) and in
+`MarmotOutboundDao.encryptAndSendMarmotInnerEventTx`. `LocalChatMessage.recipients` feeds
+`deliveryStatus`. Where it differs from the plan:
+
+- **No terminal state was added**, because check 1 changed D7 instead.
+- **The tests are one new file each,** `DeliveryRecipientsJvmTest` (6 cases over the real send
+  path, with `MarmotStandIn` as the Marmot peer) and `DeliveryRecipientsMigrationJvmTest`
+  (2 cases from the exported v61 schema). The existing DAO tests were left alone.
+- `ShippedProfileUpgradeJvmTest` pins the current version, and moves to 62, as it did for 61.
+
+`SynchronizationRetryBudgetJvmTest` failed once in the full run and passes on its own. It
+races the queue's claim of a row (pending to processing), and this phase does not touch the
+scheduler.
+
 ### Phase 3: Delivered, from replies and anything that cites a message
 
 - Add one function, `DeliveryEvidence.record(chatRoomId, authenticatedSender, referencedIds,
