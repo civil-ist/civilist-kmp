@@ -208,8 +208,9 @@ This is the cost of D9. It is also the main reason to revisit D9.
 
 ### D7. Not sent, and sending again
 
-A recipient is **not sent** when every one of its requests is `rejected`. A `failed` request is
-always retried, at the latest on the next start (Phase 0, check 1), so it stays **Sending**.
+A recipient is **not sent** when every one of its requests is stopped (`rejected` or `failed`, with
+none `pending` or `processing`). While a retry is queued (`pending` or `processing`), including
+immediately after **Send again**, the recipient is **Sending**.
 
 **Send again** puts the *same signed bytes* back on the queue:
 - to the relays that refused;
@@ -416,7 +417,7 @@ two places:
   (Phase 0, check 5).
 - **Only someone the message was for can confirm it.** `confirm` updates that person's
   recipient row, so a member added after M was encrypted, who has no row, confirms nothing.
-- **The test is one file, not two.** `DeliveryEvidenceJvmTest` has 8 cases: a NIP-17 reply
+- **The test is one file, not two.** `DeliveryEvidenceJvmTest` has 10 cases: a NIP-17 reply
   through the real receive path, a thread reply from `MarmotStandIn` in a real group, and
   `record` called directly for the group and refusal cases. The two-client interop test was
   folded into the stand-in case.
@@ -502,7 +503,8 @@ can be reached from a test fixture.
   their leg and what confirmed them, the relays that reach someone (`recipientAttempts`, which
   leaves out the sender's own copy), and D6's explanation.
 - **Send again** is shown when the status is Not sent. It calls `ChatRepository.sendAgain`, and
-  reports the outcome through `rememberNotifier` (`sending_again` / `nothing_to_send_again`).
+  reports the outcome through `rememberNotifier` (`sending_again` / `nothing_to_send_again` /
+  `could_not_send_again`).
   `sendAgain` puts the message's `rejected` and `failed` requests back to `pending`, and queues
   each NIP-17 wrap to any relay its recipient has announced since. The interface's default
   returns 0, so the test fakes are unchanged.
@@ -578,9 +580,9 @@ agreed. That way the first Bennu or White Noise peer to see one does not get a J
   between cannot decrypt the message and does not get a row.
 - **Page cost.** There are two more `@Relation`s for each transcript page. Check 6 measures
   this. If it matters, the recipient summary moves into one aggregated query.
-- **Backfill on large databases.** The NIP-17 backfill parses one wrap per recipient per
-  message. It runs in batches inside the migration, and its time is measured on the largest
-  test database.
+- **Backfill on large databases.** `DeliveryRecipientsMigration` performs the NIP-17 backfill
+  with a single SQL `INSERT ... SELECT` inside the Room migration rather than parsing wraps in
+  Kotlin.
 
 ## Checking the work
 

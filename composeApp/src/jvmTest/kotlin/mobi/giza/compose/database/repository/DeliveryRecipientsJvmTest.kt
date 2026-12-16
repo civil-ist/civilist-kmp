@@ -214,6 +214,34 @@ class DeliveryRecipientsJvmTest {
     }
 
     @Test
+    fun `sending again re-queues failed-only attempts with the same signed events`() = runBlocking {
+        val room = nip17Room(alice)
+        val sent = sendNip17(room)
+        val aliceWrap = sent.wrapFor(alice)
+        answer(room.chatRoom.id, aliceWrap, BroadcastStatus.FAILED)
+        val refusedNip17 = line(room.chatRoom.id)
+        assertEquals(DeliveryStatus.NotSent, refusedNip17.deliveryStatus)
+
+        val queuedNip17 = chats.sendAgain(sent.chatMessage.id)
+        val requeuedNip17 = line(room.chatRoom.id)
+        assertEquals(requeuedNip17.broadcastNostrEventRequests.count { it.nostrEventId == aliceWrap }, queuedNip17)
+        assertTrue(requeuedNip17.broadcastNostrEventRequests.filter { it.nostrEventId == aliceWrap }.all { it.status == BroadcastStatus.PENDING })
+        assertEquals(DeliveryStatus.Sending, requeuedNip17.deliveryStatus)
+
+        val groupRoomId = marmotRoom()
+        val sentGroup = sendMarmot(groupRoomId)
+        val groupEventId = assertNotNull(sentGroup.chatMessage.marmotGroupEventId)
+        answer(groupRoomId, groupEventId, BroadcastStatus.FAILED)
+        assertEquals(DeliveryStatus.NotSent, line(groupRoomId).deliveryStatus)
+
+        val queuedGroup = chats.sendAgain(sentGroup.chatMessage.id)
+        val requeuedGroup = line(groupRoomId)
+        assertEquals(requeuedGroup.broadcastNostrEventRequests.size, queuedGroup)
+        assertTrue(requeuedGroup.broadcastNostrEventRequests.all { it.nostrEventId == groupEventId && it.status == BroadcastStatus.PENDING })
+        assertEquals(DeliveryStatus.Sending, requeuedGroup.deliveryStatus)
+    }
+
+    @Test
     fun `sending again goes to relays the recipient announced since, and only once`() = runBlocking {
         val room = nip17Room(alice)
         val sent = sendNip17(room)

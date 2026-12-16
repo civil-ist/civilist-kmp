@@ -206,14 +206,13 @@ class ChatMessageListViewModel(
 
     /**
      * Sends a message's refused copies again, the same signed event (docs/delivery-receipts.md,
-     * D7), and tells [onDone] how many attempts were queued.
+     * D7), and tells [onDone] how many attempts were queued or any failure.
      */
-    fun sendAgain(chatMessageId: Long, onDone: (Int) -> Unit) {
+    fun sendAgain(chatMessageId: Long, onDone: (Result<Int>) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
-            val queued = runCatching { chatRepository.sendAgain(chatMessageId) }
+            val result = runCatching { chatRepository.sendAgain(chatMessageId) }
                 .onFailure { logger.e("Could not send message $chatMessageId again", it) }
-                .getOrDefault(0)
-            onDone(queued)
+            onDone(result)
         }
     }
 

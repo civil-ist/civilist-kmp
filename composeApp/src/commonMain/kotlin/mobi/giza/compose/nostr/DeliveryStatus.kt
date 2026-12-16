@@ -10,7 +10,7 @@ import mobi.giza.compose.database.model.BroadcastStatus
  * cannot disagree with the queue that produces those facts. See docs/delivery-receipts.md, D1.
  */
 sealed interface DeliveryStatus {
-    /** No relay has acknowledged a copy that reaches some recipient, and none has refused for good. */
+    /** No relay has acknowledged a copy that reaches some recipient, and retries are still queued. */
     data object Sending : DeliveryStatus
 
     /**
@@ -23,7 +23,11 @@ sealed interface DeliveryStatus {
     /** Every recipient is known to have it (D4, D5). */
     data object Delivered : DeliveryStatus
 
-    /** For at least one recipient that is not known to have it, every relay refused (D7). */
+    /**
+     * For at least one recipient that is not known to have it, every relay attempt is stopped
+     * (`rejected` or `failed` with none `pending` or `processing`), so the person can tap
+     * **Send again** (D7).
+     */
     data object NotSent : DeliveryStatus
 
     /** One person the message was for. [wrapEventId] is their own NIP-17 wrap; null when the event is shared. */
@@ -59,7 +63,7 @@ sealed interface DeliveryStatus {
             if (recipients.isEmpty()) {
                 return when {
                     acceptedEventIds.isNotEmpty() -> Sent(confirmed = 0, total = 0)
-                    attempts.isNotEmpty() && attempts.all { it.status == BroadcastStatus.REJECTED } -> NotSent
+                    attempts.isNotEmpty() && attempts.all { isStoppedAttempt(it.status) } -> NotSent
                     else -> Sending
                 }
             }
@@ -76,7 +80,10 @@ sealed interface DeliveryStatus {
 
         /**
          * Where [recipient]'s copy has got to. A confirmation outranks everything: a peer who
-         * has the message settles a copy that looked refused (D4).
+         * has the message settles a copy that looked refused (D4). An unconfirmed, unaccepted
+         * recipient whose attempts are all stopped (`rejected` or `failed`, with none `pending` or
+         * `processing`) is [Leg.NOT_SENT], so **Send again** stays reachable even after automatic
+         * retries stop; requeuing back to `pending` returns it to [Leg.SENDING].
          */
         fun legOf(
             recipient: Recipient,
@@ -88,11 +95,14 @@ sealed interface DeliveryStatus {
             val eventId = recipient.wrapEventId ?: sharedEventId ?: return Leg.SENDING
             if (eventId in acceptedEventIds) return Leg.SENT
             val own = attempts.filter { it.eventId == eventId }
-            return if (own.isNotEmpty() && own.all { it.status == BroadcastStatus.REJECTED }) {
+            return if (own.isNotEmpty() && own.all { isStoppedAttempt(it.status) }) {
                 Leg.NOT_SENT
             } else {
                 Leg.SENDING
             }
         }
+
+        private fun isStoppedAttempt(status: String): Boolean =
+            status == BroadcastStatus.REJECTED || status == BroadcastStatus.FAILED
     }
 }

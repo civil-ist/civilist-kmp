@@ -1162,6 +1162,7 @@
     <string name="recipient_cited_it">Mentioned it</string>
     <string name="relay_refused">Refused</string>
     <string name="nothing_to_send_again">Nothing to send again</string>
+    <string name="could_not_send_again">Couldn't send again. Please try again.</string>
     <string name="public_key">Public key</string>
     <string name="copy">Copy</string>
     <string name="copied">Copied</string>

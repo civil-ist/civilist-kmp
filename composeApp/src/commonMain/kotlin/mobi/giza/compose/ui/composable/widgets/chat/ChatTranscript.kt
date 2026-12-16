@@ -121,6 +121,7 @@ import mobi.giza.compose.resources.copy_message
 import mobi.giza.compose.resources.message_copied
 import mobi.giza.compose.resources.reply_in_thread
 import mobi.giza.compose.resources.message_info
+import mobi.giza.compose.resources.could_not_send_again
 import mobi.giza.compose.resources.nothing_to_send_again
 import mobi.giza.compose.resources.sending_again
 import mobi.giza.compose.resources.the_key_ceremony_for_needs_you
@@ -189,6 +190,7 @@ fun ChatTranscript(
     val notify = rememberNotifier(coroutineScope)
     val sendingAgainNotice = stringResource(Res.string.sending_again)
     val nothingToSendAgainNotice = stringResource(Res.string.nothing_to_send_again)
+    val couldNotSendAgainNotice = stringResource(Res.string.could_not_send_again)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -209,8 +211,12 @@ fun ChatTranscript(
                                 message = shown,
                                 nameFor = { viewModel.nameFor(it) },
                                 onSendAgain = {
-                                    viewModel.sendAgain(shownId) { queued ->
-                                        notify(if (queued > 0) sendingAgainNotice else nothingToSendAgainNotice)
+                                    viewModel.sendAgain(shownId) { result ->
+                                        val notice = result.fold(
+                                            onSuccess = { queued -> if (queued > 0) sendingAgainNotice else nothingToSendAgainNotice },
+                                            onFailure = { couldNotSendAgainNotice },
+                                        )
+                                        notify(notice)
                                     }
                                 },
                                 onDismiss = { viewModel.openDeliveryInfo(null) },
@@ -664,7 +670,8 @@ fun ChatTranscript(
                                     val threadData = threadRootId?.let { partitioned.threadsByRootId[it] }
                                     val canReplyInThread = threadRootId != null
                                     val canCopy = localChatMessage.chatMessage.content.isNotBlank()
-                                    val canOpenActions = canCopy || canReplyPrivately || canReplyInThread
+                                    val canShowMessageInfo = localChatMessage.chatMessage.isUserMessage
+                                    val canOpenActions = canCopy || canShowMessageInfo || canReplyPrivately || canReplyInThread
                                     val copyMessage: () -> Unit = {
                                         val plain = formatChatMessageForClipboard(
                                             content = localChatMessage.chatMessage.content,

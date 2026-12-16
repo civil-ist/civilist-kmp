@@ -72,7 +72,7 @@ class DeliveryStatusTest {
             sharedEventId = null,
             acceptedEventIds = setOf(selfWrap),
             attempts = attempts(selfWrap, BroadcastStatus.PUBLISHED) +
-                attempts(aliceWrap, BroadcastStatus.FAILED) +
+                attempts(aliceWrap, BroadcastStatus.FAILED, BroadcastStatus.PENDING) +
                 attempts(bobWrap, BroadcastStatus.PENDING),
         )
         assertEquals(DeliveryStatus.Sending, status)
@@ -103,14 +103,65 @@ class DeliveryStatusTest {
     }
 
     @Test
-    fun `a failed copy is retried, so it is sending rather than not sent`() {
-        val status = DeliveryStatus.of(
-            recipients = nip17(),
-            sharedEventId = null,
-            acceptedEventIds = setOf(aliceWrap),
-            attempts = attempts(bobWrap, BroadcastStatus.FAILED, BroadcastStatus.REJECTED),
+    fun `failed-only attempts make a recipient and legacy message not sent`() {
+        assertEquals(
+            DeliveryStatus.NotSent,
+            DeliveryStatus.of(
+                recipients = nip17(),
+                sharedEventId = null,
+                acceptedEventIds = setOf(aliceWrap),
+                attempts = attempts(bobWrap, BroadcastStatus.FAILED),
+            ),
         )
-        assertEquals(DeliveryStatus.Sending, status)
+        assertEquals(
+            DeliveryStatus.NotSent,
+            DeliveryStatus.of(
+                recipients = nip17(),
+                sharedEventId = null,
+                acceptedEventIds = setOf(aliceWrap),
+                attempts = attempts(bobWrap, BroadcastStatus.FAILED, BroadcastStatus.REJECTED),
+            ),
+        )
+        assertEquals(
+            DeliveryStatus.NotSent,
+            DeliveryStatus.of(
+                recipients = marmot(),
+                sharedEventId = groupEvent,
+                acceptedEventIds = emptySet(),
+                attempts = attempts(groupEvent, BroadcastStatus.FAILED),
+            ),
+        )
+        assertEquals(
+            DeliveryStatus.NotSent,
+            DeliveryStatus.of(
+                recipients = emptyList(),
+                sharedEventId = null,
+                acceptedEventIds = emptySet(),
+                attempts = attempts(aliceWrap, BroadcastStatus.FAILED),
+            ),
+        )
+    }
+
+    @Test
+    fun `a failed attempt beside a pending attempt stays sending`() {
+        assertEquals(
+            DeliveryStatus.Sending,
+            DeliveryStatus.of(
+                recipients = nip17(),
+                sharedEventId = null,
+                acceptedEventIds = setOf(aliceWrap),
+                attempts = attempts(bobWrap, BroadcastStatus.FAILED, BroadcastStatus.PENDING),
+            ),
+        )
+        assertEquals(
+            DeliveryStatus.Sending,
+            DeliveryStatus.of(
+                recipients = marmot(),
+                sharedEventId = groupEvent,
+                acceptedEventIds = emptySet(),
+                attempts = attempts(groupEvent, BroadcastStatus.FAILED, BroadcastStatus.PROCESSING),
+            ),
+        )
     }
 
     @Test
