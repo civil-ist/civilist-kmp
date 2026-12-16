@@ -211,6 +211,9 @@ interface NostrEventDao {
     @Query("SELECT * FROM NostrEvent WHERE id = :id")
     suspend fun getNostrEventById(id: String): NostrEvent?
 
+    @Query("SELECT * FROM NostrEvent WHERE id IN (:ids)")
+    suspend fun getNostrEventsByIds(ids: Collection<String>): List<NostrEvent>
+
     @Query("SELECT * FROM NostrEvent WHERE pubKey = :publicKey AND kind = :kind ORDER BY createdAt DESC, id ASC")
     suspend fun getNostrEventByPublicKeyAndKind(publicKey: HexKey, kind: Kind): NostrEvent?
 

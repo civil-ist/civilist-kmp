@@ -1022,6 +1022,17 @@ data class ChatMessage(
         ): ChatMessage? {
             val recipientPublicKey = wrap.tags.firstTagValue("p")
 
+            if (preClassified == null && activeKeyPair.privKey == null && signer == null) {
+                val activeHex = activeKeyPair.pubKey.toHex()
+                if (senderIdentity == activeHex) {
+                    logger.d("Direct message ${wrap.id} is ours; the row written on send is the only copy")
+                    return null
+                }
+                if (recipientPublicKey == null || recipientPublicKey.equals(activeHex, ignoreCase = true)) {
+                    return deferredDirectMessage(groupEventId, chatRoomId, wrap, filedAs, senderIdentity)
+                }
+            }
+
             val delivery = preClassified ?: if (activeKeyPair.privKey == null && signer != null) {
                 MarmotDirectMessage.classify(wrap, signer, senderIdentity)
             } else {

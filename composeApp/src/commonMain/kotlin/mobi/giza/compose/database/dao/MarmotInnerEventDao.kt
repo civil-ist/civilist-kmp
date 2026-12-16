@@ -75,6 +75,12 @@ interface MarmotInnerEventDao {
     @Query("SELECT COUNT(*) FROM MarmotInnerEvent WHERE kind IN (:kinds)")
     fun observeCountByKinds(kinds: List<Int>): Flow<Int>
 
+    @Query("SELECT DISTINCT marmotGroupEventId FROM MarmotInnerEvent WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL")
+    suspend fun getMarmotGroupEventIdsByChatRoomId(chatRoomId: String): List<String>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM MarmotInnerEvent WHERE marmotGroupEventId = :marmotGroupEventId)")
+    suspend fun existsForMarmotGroupEventId(marmotGroupEventId: String): Boolean
+
     @Query("DELETE FROM MarmotInnerEvent WHERE id = :id")
     suspend fun deleteById(id: String)
 
