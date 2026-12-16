@@ -44,6 +44,9 @@ import mobi.giza.compose.nostr.storedsecret.StoredSecretType
 object StoredSecretRecoveryManager {
     private val logger = Logger.withTag("StoredSecretRecoveryManager")
 
+    /** Deterministic crash/race interleaving for JVM tests, immediately before reveal commits. */
+    internal var beforeRevealCommitForTest: (suspend () -> Unit)? = null
+
     /** The longest reason, in characters. */
     const val MAX_REASON_LENGTH = 280
 
@@ -310,34 +313,29 @@ object StoredSecretRecoveryManager {
      */
     suspend fun reveal(database: GizaDatabase, requestId: HexKey, userPublicKey: HexKey, nostrPrivateKey: ByteArray): String? {
         val plaintext = open(database, requestId, userPublicKey, nostrPrivateKey) ?: return null
+        beforeRevealCommitForTest?.invoke()
         val scrubGeneration = database.withWriteTransaction<Long?> {
             val recovery = database.storedSecretDao().getRecovery(requestId) ?: return@withWriteTransaction null
-            if (recovery.state == StoredSecretRecoveryState.CLOSED || recovery.requesterPublicKey != userPublicKey) {
-                return@withWriteTransaction null
-            }
+            if (recovery.requesterPublicKey != userPublicKey) return@withWriteTransaction null
             val secret = database.storedSecretDao().getById(recovery.secretId) ?: return@withWriteTransaction null
             if (secret.type != StoredSecretType.OPAQUE || secret.state != StoredSecretState.HELD) {
                 return@withWriteTransaction null
             }
+            val now = Clock.System.now()
+            if (database.storedSecretDao().closeRecoveryForRevealIfRevealable(requestId, userPublicKey, now) != 1) {
+                return@withWriteTransaction null
+            }
             deletePartialsForRequest(database, secret.chatRoomId, requestId, userPublicKey)
-            val nextGeneration = recovery.walScrubGeneration + 1L
-            database.storedSecretDao().upsert(
-                recovery.copy(
-                    state = StoredSecretRecoveryState.CLOSED,
-                    walScrubPending = true,
-                    walScrubGeneration = nextGeneration,
-                    updatedAt = Clock.System.now(),
-                )
-            )
-            nextGeneration
+            recovery.walScrubGeneration + 1L
         } ?: return null
         scrubRecoveryIfVerified(database, requestId, scrubGeneration)
         return plaintext
     }
 
     /**
-     * Deletes the partials sealed to this device for [requestId], and scrubs the log behind
-     * them: after this the secret cannot be opened again from this request (D11).
+     * Deletes the partials sealed to this device for [requestId], closes an OPENED request that
+     * was never revealed, and scrubs the log behind them. Safe to repeat after a crash or from
+     * both ON_STOP and disposal: after this the secret cannot be opened again from this request.
      */
     suspend fun forget(database: GizaDatabase, requestId: HexKey, userPublicKey: HexKey) {
         val scrubGeneration = database.withWriteTransaction<Long?> {
@@ -345,21 +343,25 @@ object StoredSecretRecoveryManager {
             if (recovery.requesterPublicKey != userPublicKey) return@withWriteTransaction null
             val secret = database.storedSecretDao().getById(recovery.secretId) ?: return@withWriteTransaction null
             val deleted = deletePartialsForRequest(database, secret.chatRoomId, requestId, userPublicKey)
-            when {
-                deleted -> {
-                    val nextGeneration = recovery.walScrubGeneration + 1L
-                    database.storedSecretDao().upsert(
-                        recovery.copy(
-                            walScrubPending = true,
-                            walScrubGeneration = nextGeneration,
-                            updatedAt = Clock.System.now(),
-                        )
-                    )
-                    nextGeneration
-                }
-                recovery.walScrubPending -> recovery.walScrubGeneration
-                else -> null
+            val closeState = if (recovery.state == StoredSecretRecoveryState.OPENED) {
+                StoredSecretRecoveryState.CLOSED
+            } else {
+                recovery.state
             }
+            val stateChanged = closeState != recovery.state
+            val scrubFlag = recovery.walScrubPending || deleted || stateChanged
+            val nextGeneration = if (deleted) recovery.walScrubGeneration + 1L else recovery.walScrubGeneration
+            if (deleted || stateChanged) {
+                database.storedSecretDao().upsert(
+                    recovery.copy(
+                        state = closeState,
+                        walScrubPending = scrubFlag,
+                        walScrubGeneration = nextGeneration,
+                        updatedAt = Clock.System.now(),
+                    )
+                )
+            }
+            if (scrubFlag) nextGeneration else null
         }
         if (scrubGeneration != null) scrubRecoveryIfVerified(database, requestId, scrubGeneration)
     }

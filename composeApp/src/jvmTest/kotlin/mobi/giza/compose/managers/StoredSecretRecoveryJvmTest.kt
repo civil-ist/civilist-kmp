@@ -31,6 +31,7 @@ class StoredSecretRecoveryJvmTest {
     @AfterTest
     fun close() {
         network.close()
+        StoredSecretRecoveryManager.beforeRevealCommitForTest = null
         ExperimentalFeatures.storedSecretsOverride = null
     }
 
@@ -154,6 +155,53 @@ class StoredSecretRecoveryJvmTest {
             assertEquals(StoredSecretRecoveryState.DECLINED, device.db.storedSecretDao().getRecovery(request.id)!!.state, "device ${device.index}")
         }
         assertFalse(StoredSecretRecoveryManager.isAwaitingAnswer(alice.db, alice.db.storedSecretDao().getRecovery(request.id)!!, alice.publicKey))
+    }
+
+    @Test
+    fun `leaving before reveal closes an OPENED recovery and deletes what could open it`() = runBlocking<Unit> {
+        val secret = held()
+        val (_, bob, carol) = holders
+        val request = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "")
+        network.pump(between = holders)
+        StoredSecretRecoveryManager.approve(carol.db, carol.room, carol.publicKey, carol.privateKey, request.id)
+        network.pump(between = holders)
+        assertEquals(StoredSecretRecoveryState.OPENED, bob.db.storedSecretDao().getRecovery(request.id)!!.state)
+
+        // This is the repository operation invoked by ON_STOP/disposal before Reveal.
+        StoredSecretRecoveryManager.forget(bob.db, request.id, bob.publicKey)
+        StoredSecretRecoveryManager.forget(bob.db, request.id, bob.publicKey)
+
+        assertEquals(StoredSecretRecoveryState.CLOSED, bob.db.storedSecretDao().getRecovery(request.id)!!.state)
+        assertTrue(partialsAt(bob, request.id).isEmpty())
+        assertNull(StoredSecretRecoveryManager.open(bob.db, request.id, bob.publicKey, bob.privateKey))
+        assertNull(StoredSecretRecoveryManager.reveal(bob.db, request.id, bob.publicKey, bob.privateKey))
+    }
+
+    @Test
+    fun `reveal cannot overwrite a DECLINED recovery that wins before its commit`() = runBlocking<Unit> {
+        val secret = held()
+        val (_, bob, carol) = holders
+        val request = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "")
+        network.pump(between = holders)
+        StoredSecretRecoveryManager.approve(carol.db, carol.room, carol.publicKey, carol.privateKey, request.id)
+        network.pump(between = holders)
+
+        // Exercise reveal directly from REQUESTED, as an arrival/completion race can.
+        bob.db.storedSecretDao().upsert(
+            bob.db.storedSecretDao().getRecovery(request.id)!!.copy(state = StoredSecretRecoveryState.REQUESTED)
+        )
+        val before = bob.db.storedSecretDao().getRecovery(request.id)!!
+        StoredSecretRecoveryManager.beforeRevealCommitForTest = {
+            bob.db.storedSecretDao().markRecoveryDeclinedIfRequested(request.id, kotlin.time.Clock.System.now())
+        }
+
+        assertNull(StoredSecretRecoveryManager.reveal(bob.db, request.id, bob.publicKey, bob.privateKey))
+
+        val after = bob.db.storedSecretDao().getRecovery(request.id)!!
+        assertEquals(StoredSecretRecoveryState.DECLINED, after.state)
+        assertEquals(before.walScrubPending, after.walScrubPending)
+        assertEquals(before.walScrubGeneration, after.walScrubGeneration)
+        assertEquals(1, partialsAt(bob, request.id).size)
     }
 
     @Test

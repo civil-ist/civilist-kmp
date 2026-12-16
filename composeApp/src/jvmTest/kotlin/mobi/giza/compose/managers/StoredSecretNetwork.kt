@@ -36,6 +36,7 @@ class StoredSecretNetwork(
     val t: Int = 2,
     val extraMembers: Int = 0,
     val ceremonyRoomId: HexKey? = null,
+    val derivationPath: List<Long>? = null,
 ) {
     val keyPairs: List<KeyPair> = List(n + extraMembers) { KeyPair() }
     val members: List<HexKey> = keyPairs.map { it.pubKey.toHexKey() }
@@ -48,7 +49,7 @@ class StoredSecretNetwork(
 
     val keyMaterial: KeyMaterial = Frost.trustedDealerKeygen(PrivateKey(ByteVector32("5ec2e75".padEnd(64, '3'))), n, t)
     val thresholdPublicKey: HexKey = keyMaterial.thresholdPublicKey.value.toHex()
-    val roomId: HexKey = SharedKeyDerivation.marmotGroupId(thresholdPublicKey)
+    val roomId: HexKey = SharedKeyDerivation.marmotGroupId(thresholdPublicKey, derivationPath ?: SharedKeyDerivation.MARMOT_ADMIN_GROUP_PATH)
     val ceremonyId: HexKey = "ce".repeat(32)
 
     inner class Device(val index: Int, val db: GizaDatabase, val room: LocalChatRoom) {
@@ -70,7 +71,7 @@ class StoredSecretNetwork(
             db.profileDao().upsert(Profile(publicKey = member, nostrEventId = nostrEventId))
         }
         val publicKey = members[index]
-        val chatRoom = ChatRoom(id = roomId, userPublicKey = publicKey, subject = "Ekklesia", description = SharedKeyDerivation.describe("Admins."), mlsGroupState = "00")
+        val chatRoom = ChatRoom(id = roomId, userPublicKey = publicKey, subject = "Ekklesia", description = SharedKeyDerivation.describe("Admins.", derivationPath ?: SharedKeyDerivation.MARMOT_ADMIN_GROUP_PATH), mlsGroupState = "00")
         db.chatRoomDao().upsert(chatRoom)
         if (ceremonyRoomId != null && ceremonyRoomId != roomId) {
             db.chatRoomDao().upsert(ChatRoom(id = ceremonyRoomId, userPublicKey = publicKey, subject = "Pre-ceremony", description = null, mlsGroupState = null))

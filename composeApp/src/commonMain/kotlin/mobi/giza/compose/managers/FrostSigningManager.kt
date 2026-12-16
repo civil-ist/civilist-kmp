@@ -581,6 +581,10 @@ object FrostSigningManager {
             ?.let { database.dkgSessionDao().getSessionById(it) }
             ?.takeIf { it.stage == DkgRitualStage.COMPLETE }
             ?: return null
+        if (isCrossRoomDealtKey(key, localChatRoom.chatRoom.id)) {
+            logger.w("Wallet proposal $sessionId names a dealt key from another room; dropping before filing it")
+            return null
+        }
         val signerId = signerIdOf(database, key, userPublicKey) ?: return null
 
         logger.w("Signing proposal $sessionId is a wallet's ($subject); declining")
@@ -2428,11 +2432,14 @@ object FrostSigningManager {
             }?.let { return it }
         }
 
+        val roomPath = database.chatRoomDao()
+            .findChatRoomById(chatRoomId)
+            ?.chatRoom
+            ?.description
+            ?.let(SharedKeyDerivation::parsePath)
         database.dkgSessionDao().getKeyHoldingSessions().firstOrNull { session ->
             session.stage == DkgRitualStage.COMPLETE &&
-                session.thresholdPublicKey?.let {
-                    SharedKeyDerivation.marmotGroupId(it) == chatRoomId
-                } == true &&
+                derivesRoomId(session.thresholdPublicKey, chatRoomId, roomPath) &&
                 ShareGenerations.canSign(database, session)
         }?.let { return it }
 

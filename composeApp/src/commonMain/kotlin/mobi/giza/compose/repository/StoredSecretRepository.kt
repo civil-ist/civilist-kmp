@@ -44,6 +44,9 @@ interface StoredSecretRepository {
      */
     suspend fun reveal(requestId: String): String?
 
+    /** Forgets this device's OPENED recovery and every partial that could open it again. */
+    suspend fun forget(requestId: String)
+
     val activeUserPublicKey: HexKey?
 
     companion object {
@@ -66,6 +69,7 @@ interface StoredSecretRepository {
             override suspend fun retire(localChatRoom: LocalChatRoom, secretId: String): Result<String> =
                 Result.failure(IllegalStateException("Nothing can be retired here"))
             override suspend fun reveal(requestId: String): String? = null
+            override suspend fun forget(requestId: String) = Unit
             override val activeUserPublicKey: HexKey? = null
         }
     }

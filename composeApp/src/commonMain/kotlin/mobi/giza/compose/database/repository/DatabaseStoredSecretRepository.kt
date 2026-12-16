@@ -87,4 +87,9 @@ class DatabaseStoredSecretRepository(
         val (me, seed) = signer()
         StoredSecretRecoveryManager.reveal(database, requestId, me, seed)
     }.getOrNull()
+
+    override suspend fun forget(requestId: String) {
+        val (me, _) = signer()
+        StoredSecretRecoveryManager.forget(database, requestId, me)
+    }
 }

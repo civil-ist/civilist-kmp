@@ -1,5 +1,6 @@
 package mobi.giza.compose.ui.view.model
 
+import androidx.lifecycle.ViewModelStore
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import kotlin.test.AfterTest
@@ -23,12 +24,14 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
+import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
 import mobi.giza.compose.database.repository.DatabaseFrostSigningRepository
 import mobi.giza.compose.database.repository.DatabaseStoredSecretRepository
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.managers.FrostSigningManager
 import mobi.giza.compose.managers.StoredSecretManager
 import mobi.giza.compose.managers.StoredSecretNetwork
+import mobi.giza.compose.managers.StoredSecretRecoveryManager
 import mobi.giza.compose.nostr.storedsecret.StoredSecretType
 import mobi.giza.compose.repository.ChatRepository
 import mobi.giza.compose.repository.NostrRepository
@@ -64,6 +67,83 @@ class StoredSecretScreensJvmTest {
 
     private fun chatRepository(room: LocalChatRoom) = object : ChatRepository by ChatRepository.NO_OP_CHAT_REPOSITORY {
         override suspend fun getChatRoomByIdentifier(id: HexKey): LocalChatRoom? = room.takeIf { id == room.chatRoom.id }
+    }
+
+    private fun nostrRepository() = object : NostrRepository by NostrRepository.NO_OP_NOSTR_REPOSITORY {
+        override suspend fun getProfileWithPublicKey(publicKey: HexKey): mobi.giza.compose.database.model.Profile? = null
+    }
+
+    private fun recoveryRepository(
+        device: StoredSecretNetwork.Device,
+        reveal: suspend (String) -> String? = { requestId ->
+            StoredSecretRecoveryManager.reveal(device.db, requestId, device.publicKey, device.privateKey)
+        },
+    ): StoredSecretRepository {
+        val real = DatabaseStoredSecretRepository(device.db, MutableStateFlow(null))
+        return object : StoredSecretRepository by real {
+            override val activeUserPublicKey: HexKey = device.publicKey
+            override suspend fun reveal(requestId: String): String? = reveal(requestId)
+            override suspend fun forget(requestId: String) =
+                StoredSecretRecoveryManager.forget(device.db, requestId, device.publicKey)
+        }
+    }
+
+    private suspend fun openedRecovery(
+        device: StoredSecretNetwork.Device,
+        reveal: suspend (String) -> String? = { requestId ->
+            StoredSecretRecoveryManager.reveal(device.db, requestId, device.publicKey, device.privateKey)
+        },
+    ): Pair<String, GroupSecretViewModel> {
+        val secret = StoredSecretManager.deal(
+            network.devices.first().db,
+            network.devices.first().room,
+            network.devices.first().publicKey,
+            network.devices.first().privateKey,
+            StoredSecretType.OPAQUE,
+            "Lifecycle",
+            "lifecycle plaintext",
+        )
+        network.pump()
+        network.approveAllSigning()
+        val request = StoredSecretRecoveryManager.request(
+            device.db, device.room, device.publicKey, device.privateKey, secret.id, "",
+        )
+        network.pump()
+        val approver = network.devices.first { it.index != device.index }
+        StoredSecretRecoveryManager.approve(approver.db, approver.room, approver.publicKey, approver.privateKey, request.id)
+        network.pump()
+        val vm = GroupSecretViewModel(
+            network.roomId,
+            secret.id,
+            GroupSecretUIState.Loading,
+            chatRepository(device.room),
+            nostrRepository(),
+            DatabaseFrostSigningRepository(device.db, scope),
+            recoveryRepository(device, reveal),
+        ).also { it.initiate() }
+        eventually({ vm.uiState as? GroupSecretUIState.Loaded }) { loaded ->
+            loaded.recoveries.any { it.recovery.id == request.id && it.isMine && it.recovery.state == StoredSecretRecoveryState.OPENED }
+        }
+        return request.id to vm
+    }
+
+    private suspend fun awaitRecoveryState(device: StoredSecretNetwork.Device, requestId: String, state: StoredSecretRecoveryState) =
+        withTimeout(5_000) {
+            while (true) {
+                val row = device.db.storedSecretDao().getRecovery(requestId)
+                if (row?.state == state && !row.walScrubPending) return@withTimeout row
+                delay(20)
+            }
+            error("unreachable")
+        }
+
+    private suspend fun assertNoPartials(device: StoredSecretNetwork.Device, requestId: String) {
+        assertTrue(
+            device.db.marmotInnerEventDao()
+                .getByChatRoomAndKinds(network.roomId, listOf(mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.RECOVERY_PARTIAL))
+                .none { mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.parseRequestId(it.tags) == requestId }
+        )
+        assertNull(StoredSecretRecoveryManager.open(device.db, requestId, device.publicKey, device.privateKey))
     }
 
     private suspend fun <T> eventually(read: () -> T?, done: (T) -> Boolean): T {
@@ -133,6 +213,56 @@ class StoredSecretScreensJvmTest {
         val roomSigning = FrostSigningViewModel(network.roomId, roomSession.id, bob.publicKey, FrostSigningUIState.Loading, chat, frost).also { it.initiate() }
         val roomLoaded = eventually({ roomSigning.frostSigningUIState as? FrostSigningUIState.Loaded }) { it.session != null && it.items.isNotEmpty() }
         assertNull(roomLoaded.signsAs)
+    }
+
+    @Test
+    fun `ON_STOP before Reveal forgets an own OPENED recovery`() = runBlocking<Unit> {
+        val (_, bob) = network.all()
+        val (requestId, vm) = openedRecovery(bob)
+
+        vm.hide()
+
+        awaitRecoveryState(bob, requestId, StoredSecretRecoveryState.CLOSED)
+        assertNoPartials(bob, requestId)
+        assertNull(vm.revealed)
+    }
+
+    @Test
+    fun `dispose after Reveal leaves the request closed and no second opening behind`() = runBlocking<Unit> {
+        val (_, bob) = network.all()
+        val (requestId, vm) = openedRecovery(bob)
+        vm.reveal(requestId)
+        eventually({ vm.revealed }) { it.first == requestId }
+        assertEquals(StoredSecretRecoveryState.CLOSED, bob.db.storedSecretDao().getRecovery(requestId)!!.state)
+
+        val store = ViewModelStore()
+        store.put("secret", vm)
+        store.clear() // Real ViewModel clearing cancels viewModelScope and invokes onCleared.
+
+        awaitRecoveryState(bob, requestId, StoredSecretRecoveryState.CLOSED)
+        assertNoPartials(bob, requestId)
+        assertNull(vm.revealed)
+    }
+
+    @Test
+    fun `ON_STOP during an in-flight reveal finishes erasure after UI cancellation`() = runBlocking<Unit> {
+        val (_, bob) = network.all()
+        val revealStarted = CompletableDeferred<Unit>()
+        val releaseReveal = CompletableDeferred<Unit>()
+        val (requestId, vm) = openedRecovery(bob) { id ->
+            revealStarted.complete(Unit)
+            releaseReveal.await()
+            StoredSecretRecoveryManager.reveal(bob.db, id, bob.publicKey, bob.privateKey)
+        }
+        vm.reveal(requestId)
+        withTimeout(2_000) { revealStarted.await() }
+
+        vm.hide()
+        releaseReveal.complete(Unit)
+
+        awaitRecoveryState(bob, requestId, StoredSecretRecoveryState.CLOSED)
+        assertNoPartials(bob, requestId)
+        assertNull(vm.revealed)
     }
 
     @Test

@@ -12,12 +12,15 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import mobi.giza.compose.database.model.types.FrostSigningStage
+import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
 import mobi.giza.compose.extensions.shortened
 import mobi.giza.compose.managers.FrostSigningManager
 import mobi.giza.compose.repository.ChatRepository
@@ -51,6 +54,10 @@ class GroupSecretViewModel(
 
     private var revealJob: Job? = null
     private var revealGeneration: Long = 0L
+
+    // ON_STOP and disposal both cancel UI work. Erasure must outlive either callback.
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val touchedRecoveryIds = mutableSetOf<String>()
 
     val isActionPending: MutableState<Boolean> = mutableStateOf(false)
 
@@ -164,6 +171,7 @@ class GroupSecretViewModel(
      * view model holds the only copy, and a hide or a back is the end of it (D11).
      */
     fun reveal(requestId: String) {
+        touchedRecoveryIds += requestId
         revealJob?.cancel()
         val generation = ++revealGeneration
         revealJob = viewModelScope.launch(Dispatchers.IO) {
@@ -177,10 +185,20 @@ class GroupSecretViewModel(
     }
 
     fun hide() {
+        val recoveryIds = buildSet {
+            revealed?.first?.let(::add)
+            addAll(touchedRecoveryIds)
+            (uiState as? GroupSecretUIState.Loaded)?.recoveries.orEmpty()
+                .filter { it.isMine && it.recovery.state == StoredSecretRecoveryState.OPENED }
+                .forEach { add(it.recovery.id) }
+        }
         revealGeneration++
         revealJob?.cancel()
         revealJob = null
         revealed = null
+        recoveryIds.forEach { requestId ->
+            cleanupScope.launch { runCatching { storedSecretRepository.forget(requestId) } }
+        }
     }
 
     override fun onCleared() {
