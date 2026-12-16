@@ -206,7 +206,8 @@ object ShareRepairManager {
         database.shareRepairDao().getSessionById(sessionId)?.let { return it }
         if (!ExperimentalFeatures.shareRefresh) return null
         val tag = { name: String -> ShareRepairEvents.value(event.tags, name) }
-        val key = tag(ShareRepairEvents.KEY_TAG)?.let { database.dkgSessionDao().getSessionById(it) }?.takeIf { it.stage == DkgRitualStage.COMPLETE } ?: return null
+        val key = tag(ShareRepairEvents.KEY_TAG)?.let { database.dkgSessionDao().getSessionById(it) }
+            ?.takeIf { it.stage == DkgRitualStage.COMPLETE && it.chatRoomId == localChatRoom.chatRoom.id } ?: return null
         val generation = tag(ShareRepairEvents.GENERATION_TAG)?.toIntOrNull() ?: return null
         val targetId = tag(ShareRepairEvents.TARGET_TAG)?.toIntOrNull() ?: return null
         val hostKey = tag(ShareRepairEvents.HOST_KEY_TAG)?.takeIf { it.length == 66 }?.lowercase() ?: return null
@@ -220,6 +221,8 @@ object ShareRepairManager {
         val tableSize = shares.publicShares?.size ?: return null
 
         val reason = when {
+            nParticipants != null && targetId < key.participantCount ->
+                "it names existing participant id $targetId as a new enrollment"
             nParticipants != null && (nParticipants != targetId || tableSize != targetId + 1) ->
                 "it enrolls id $targetId with n = $nParticipants, and this device's table has $tableSize entries"
             shares.generation != generation -> "it repairs into generation $generation, and this device is at ${shares.generation}"

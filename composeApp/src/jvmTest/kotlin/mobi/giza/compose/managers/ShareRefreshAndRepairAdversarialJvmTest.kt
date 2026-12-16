@@ -11,7 +11,6 @@ import fr.acinq.bitcoin.crypto.frost.Frost
 import fr.acinq.bitcoin.crypto.frost.KeyMaterial
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -643,7 +642,6 @@ class ShareRefreshAndRepairAdversarialJvmTest {
         }
     }
 
-    @Ignore("POTENTIAL BUG: ShareRepairManager.acceptRequest does not bind the request's key to the receiving room")
     @Test
     fun `a repair request naming another room's key is refused`() = runBlocking<Unit> {
         val (group, all) = rotatedWithout(2)
@@ -678,13 +676,12 @@ class ShareRefreshAndRepairAdversarialJvmTest {
         assertEquals(group.roomId, repair.chatRoomId)
     }
 
-    @Ignore("POTENTIAL BUG: an existing last id can supply repair_n and skip ShareRepairManager's helper-approval gate")
     @Test
     fun `an existing last id cannot masquerade as enrollment to bypass helper approval`() = runBlocking<Unit> {
         val (group, all) = rotatedWithout()
-        val alice = all[0]
         val targetId = group.members.lastIndex
         val target = all.first { group.idOf[it.index] == targetId }
+        val helper = all.first { it.index != target.index }
         val repair = ShareRepairManager.requestRepair(
             target.db,
             target.room,
@@ -696,16 +693,16 @@ class ShareRefreshAndRepairAdversarialJvmTest {
         val request = outbox(target).single { it.kind == ShareRepairEvents.REQUEST }
 
         ShareRepairManager.processRepairPayload(
-            alice.db,
-            alice.room,
+            helper.db,
+            helper.room,
             request.toEvent(),
-            alice.publicKey,
-            alice.privateKey,
+            helper.publicKey,
+            helper.privateKey,
         )
 
-        val accepted = alice.db.shareRepairDao().getSessionById(repair.id)
+        val accepted = helper.db.shareRepairDao().getSessionById(repair.id)
         assertTrue(
-            accepted == null || ShareRepairManager.isAwaitingApproval(alice.db, accepted),
+            accepted == null || ShareRepairManager.isAwaitingApproval(helper.db, accepted),
             "repairing an existing id must be refused as enrollment or wait for the helper's approval",
         )
     }
