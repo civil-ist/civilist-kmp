@@ -78,9 +78,12 @@ class GroupEcdhPayload(
 
         private val json = Json
 
-        /** A round: its id commits to the room, the generation and the point (D11). */
-        fun roundId(room: HexKey, generation: Int, point: HexKey): HexKey =
-            Crypto.sha256(room.hexToByteArray() + "$generation".encodeToByteArray() + point.hexToByteArray()).toHex()
+        /** A round commits to room, generation, purpose, point and (for wrap/seal) its evidence ref. */
+        fun roundId(room: HexKey, generation: Int, point: HexKey, purpose: EcdhPurpose, ref: HexKey? = null): HexKey =
+            Crypto.sha256(
+                room.hexToByteArray() + "$generation".encodeToByteArray() + point.hexToByteArray() +
+                    purpose.wire.encodeToByteArray() + (ref?.hexToByteArray() ?: ByteArray(0))
+            ).toHex()
 
         private fun isHex(value: String, length: Int) = value.length == length && value.all { it in "0123456789abcdef" }
 

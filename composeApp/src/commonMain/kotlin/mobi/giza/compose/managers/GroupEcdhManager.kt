@@ -166,7 +166,7 @@ object GroupEcdhManager {
         evidence: Event? = null,
     ): GroupEcdhRound {
         requireNotNull(ThresholdEcdh.pointOf(point)) { "Invalid ECDH peer point" }
-        val id = GroupEcdhPayload.roundId(context.roomId, context.generation, point)
+        val id = GroupEcdhPayload.roundId(context.roomId, context.generation, point, purpose, ref)
         database.groupDmDao().insertRound(
             GroupEcdhRound(
                 id = id, chatRoomId = context.roomId, generation = context.generation, point = point.lowercase(),
@@ -238,7 +238,7 @@ object GroupEcdhManager {
     ): GroupEcdhRound? {
         val dao = database.groupDmDao()
         val point = ThresholdEcdh.pointOf(item.point) ?: return null
-        val roundId = GroupEcdhPayload.roundId(context.roomId, context.generation, item.point)
+        val roundId = GroupEcdhPayload.roundId(context.roomId, context.generation, item.point, item.purpose, item.ref)
         dao.insertRound(
             GroupEcdhRound(
                 id = roundId, chatRoomId = context.roomId, generation = context.generation, point = item.point,
@@ -309,7 +309,7 @@ object GroupEcdhManager {
             if (stale.generation < context.generation && ThresholdEcdh.pointOf(stale.point) != null) {
                 dao.insertRound(
                     stale.copy(
-                        id = GroupEcdhPayload.roundId(context.roomId, context.generation, stale.point),
+                        id = GroupEcdhPayload.roundId(context.roomId, context.generation, stale.point, stale.purpose, stale.ref),
                         generation = context.generation, state = GroupEcdhRoundState.OPEN,
                         partialSentAt = null, openedAt = Clock.System.now(), combinedAt = null,
                     )

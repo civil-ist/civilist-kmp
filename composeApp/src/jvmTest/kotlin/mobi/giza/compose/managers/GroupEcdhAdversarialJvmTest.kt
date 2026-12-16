@@ -127,7 +127,7 @@ class GroupEcdhAdversarialJvmTest {
     }
 
     private fun roundId(peer: KeyPair, generation: Int = 0) =
-        GroupEcdhPayload.roundId(net.roomId, generation, peer.pubKey.toHexKey())
+        GroupEcdhPayload.roundId(net.roomId, generation, peer.pubKey.toHexKey(), EcdhPurpose.RECIPIENT)
 
     private fun expectedKey(peer: KeyPair) =
         Nip44v2().computeConversationKey(peer.privKey!!, net.roomId.hexToByteArray()).toHex()
@@ -344,7 +344,7 @@ class GroupEcdhAdversarialJvmTest {
         net.deliver(queued, b)
         net.deliver(queued, b)
 
-        val id = GroupEcdhPayload.roundId(net.roomId, 0, wrap.pubKey)
+        val id = GroupEcdhPayload.roundId(net.roomId, 0, wrap.pubKey, EcdhPurpose.WRAP, wrap.id)
         val partials = b.db.groupDmDao().getPartials(id)
         assertEquals(listOf(net.idOf[0]), partials.map { it.participantId })
         assertTrue(partials.single().verified)

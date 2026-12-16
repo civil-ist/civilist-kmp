@@ -10,6 +10,7 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip44Encryption.Nip44v2
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -19,12 +20,22 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import mobi.giza.compose.ExperimentalFeatures
+import mobi.giza.compose.database.model.GroupDmOutbound
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.repository.DatabaseGroupDmRepository
@@ -37,6 +48,7 @@ import mobi.giza.compose.nostr.groupdm.AdminSeal
 import mobi.giza.compose.nostr.groupdm.EcdhPurpose
 import mobi.giza.compose.nostr.groupdm.GroupDmManifest
 import mobi.giza.compose.nostr.groupdm.GroupDmSeal
+import mobi.giza.compose.repository.GroupDmRepository
 import mobi.giza.compose.text.ProposedEvent
 import mobi.giza.compose.ui.view.state.GroupDmOutgoingState
 
@@ -45,6 +57,7 @@ import mobi.giza.compose.ui.view.state.GroupDmOutgoingState
  * signed by B reaches the recipient as stock NIP-17, every admin sees it as outgoing, and every
  * way a proposal could say something other than what the signers read is declined.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class GroupDmSendJvmTest {
     private val net = GroupDmNetwork(n = 4, t = 2)
     private val a get() = net.devices[0]
@@ -93,12 +106,108 @@ class GroupDmSendJvmTest {
         return assertIs<GroupDmSender.Outcome.Proposed>(outcome).sessionId
     }
 
-    private class Transport : EventPublishTransport {
-        val sent = mutableListOf<Pair<NostrEvent, Set<String>>>()
+    private class Transport(private val accepted: Boolean = true) : EventPublishTransport {
+        val sent = CopyOnWriteArrayList<Pair<NostrEvent, Set<String>>>()
         override suspend fun publishEvent(nostrEvent: NostrEvent, relays: Set<RelayDTO>): Flow<NostrPublishResult> {
             sent += nostrEvent to relays.map { it.url }.toSet()
-            return flowOf(*relays.map { NostrPublishResult(result = NostrIncomingMessage.OkMessage(eventId = nostrEvent.id, success = true), relayUrl = it.url) }.toTypedArray())
+            return flowOf(*relays.map { NostrPublishResult(result = NostrIncomingMessage.OkMessage(eventId = nostrEvent.id, success = accepted), relayUrl = it.url) }.toTypedArray())
         }
+    }
+
+    private suspend fun publisherRow(nextAttemptAt: Instant? = null): GroupDmOutbound {
+        val wrap = NostrSignerSync(KeyPair()).sign<Event>(1_700_000_000, 1059, emptyArray(), "refused")
+        return GroupDmOutbound(
+            signingSessionId = "publisher-retry",
+            sealId = "1".repeat(64),
+            chatRoomId = net.roomId,
+            recipient = r,
+            relays = "wss://refusal.example",
+            wrapJson = wrap.toJson(),
+            nextAttemptAt = nextAttemptAt,
+        ).also { a.db.groupDmDao().insertOutbound(it) }
+    }
+
+    private class PublisherRepository(
+        initial: GroupDmOutbound,
+        delegate: GroupDmRepository,
+    ) : GroupDmRepository by delegate {
+        val rows = MutableStateFlow(listOf(initial))
+        override fun observeOwed(): Flow<List<GroupDmOutbound>> = rows
+        override suspend fun markAttempt(outbound: GroupDmOutbound, next: Instant) {
+            rows.value = rows.value.map {
+                if (it.sealId == outbound.sealId) it.copy(attempts = it.attempts + 1, nextAttemptAt = next) else it
+            }
+        }
+        override suspend fun markPublished(outbound: GroupDmOutbound, at: Instant) {
+            rows.value = rows.value.filterNot { it.sealId == outbound.sealId }
+        }
+    }
+
+    @Test
+    fun `publisher refusals back off for one two and four minutes`() = runTest {
+        val row = publisherRow()
+        val transport = Transport(accepted = false)
+        val repository = PublisherRepository(row, DatabaseGroupDmRepository(a.db))
+        var current = Clock.System.now()
+        backgroundScope.launch(StandardTestDispatcher(testScheduler)) {
+            GroupDmPublisher(repository, transport, now = { current }).run()
+        }
+        runCurrent()
+        assertEquals(1, transport.sent.size, "the first refusal is immediate")
+        assertEquals(1, repository.rows.value.single().attempts)
+        assertEquals(current + 1.minutes, repository.rows.value.single().nextAttemptAt)
+
+        current += 59.seconds
+        advanceTimeBy(59.seconds)
+        runCurrent()
+        assertEquals(1, transport.sent.size)
+        current += 1.seconds
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(2, transport.sent.size)
+        assertEquals(current + 2.minutes, repository.rows.value.single().nextAttemptAt)
+
+        current += 119.seconds
+        advanceTimeBy(119.seconds)
+        runCurrent()
+        assertEquals(2, transport.sent.size)
+        current += 1.seconds
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(3, transport.sent.size)
+        assertEquals(current + 4.minutes, repository.rows.value.single().nextAttemptAt)
+
+        current += 239.seconds
+        advanceTimeBy(239.seconds)
+        runCurrent()
+        assertEquals(3, transport.sent.size)
+        current += 1.seconds
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(4, transport.sent.size)
+    }
+
+    @Test
+    fun `publisher waits for a persisted future retry after restart`() = runTest {
+        var current = Clock.System.now()
+        val row = publisherRow(nextAttemptAt = current + 1.minutes)
+        val transport = Transport(accepted = false)
+        val repository = PublisherRepository(row, DatabaseGroupDmRepository(a.db))
+        backgroundScope.launch(StandardTestDispatcher(testScheduler)) {
+            GroupDmPublisher(repository, transport, now = { current }).run()
+        }
+        runCurrent()
+        assertTrue(transport.sent.isEmpty())
+
+        current += 59.seconds
+        advanceTimeBy(59.seconds)
+        runCurrent()
+        assertTrue(transport.sent.isEmpty())
+        current += 1.seconds
+        advanceTimeBy(1.seconds)
+        runCurrent()
+        assertEquals(1, transport.sent.size)
+        assertEquals(1, repository.rows.value.single().attempts)
     }
 
     @Test
@@ -260,6 +369,38 @@ class GroupDmSendJvmTest {
         val item = d.db.frostSigningSessionDao().getItems(id).single()
         assertEquals("A private message from the group", ProposedEvent.summarize(Event.fromJson(item.unsignedEventJson)).label)
         assertEquals(emptyList(), d.db.groupDmDao().getMessages(net.roomId), "and learns nothing more")
+    }
+
+    @Test
+    fun `a manifest reply must exactly match the rumor reply tag`(): Unit = runBlocking {
+        keysReady()
+        val expected = "8".repeat(64)
+        val other = "9".repeat(64)
+        val mismatched = GroupDmSeal.rumor(
+            net.roomId, now, 14,
+            arrayOf(arrayOf("p", r), arrayOf("e", other, "", "reply")),
+            "reply mismatch",
+        )
+        val manifest = GroupDmManifest(listOf(GroupDmManifest.Seal(r, evidenceOf(recipient))), expected)
+        val declined = proposeRaw(listOf(GroupDmSeal.build(mismatched, keyOf(r), now - 60)), manifest)
+        assertDeclinedBy(b, declined)
+
+        val matching = GroupDmSeal.rumor(
+            net.roomId, now, 14,
+            arrayOf(arrayOf("p", r), arrayOf("e", expected, "", "reply")),
+            "reply match",
+        )
+        val accepted = proposeRaw(listOf(GroupDmSeal.build(matching, keyOf(r), now - 60)), manifest)
+        net.pump(between = listOf(a, b))
+        assertNull(b.db.frostSigningSessionDao().getSessionById(accepted)!!.signDeclinedAt)
+    }
+
+    @Test
+    fun `a far future rumor timestamp is declined even when its seal time is valid`(): Unit = runBlocking {
+        keysReady()
+        val future = GroupDmSeal.rumor(net.roomId, now + 3_600, 14, arrayOf(arrayOf("p", r)), "future")
+        val id = proposeRaw(listOf(GroupDmSeal.build(future, keyOf(r), now - 60)), manifestOf(r to evidenceOf(recipient)))
+        assertDeclinedBy(b, id)
     }
 
     @Test
