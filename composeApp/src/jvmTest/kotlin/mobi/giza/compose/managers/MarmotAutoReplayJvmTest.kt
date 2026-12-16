@@ -10,6 +10,7 @@ import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
@@ -36,6 +37,8 @@ import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.BroadcastStatus
 import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.MarmotGroupEvent
+import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.MarmotKeyPackage
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.repository.DatabaseChatRepository
@@ -48,11 +51,13 @@ import mobi.giza.compose.identity.toWalletId
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.nostr.MarmotDirectMessage
 import mobi.giza.compose.nostr.MarmotProfile
+import mobi.giza.compose.nostr.dkg.DkgRitualEvents
 import mobi.giza.compose.nostr.frost.AddedMember
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.nostr.frost.GovernanceCarrierEvent
 import mobi.giza.compose.nostr.frost.GovernanceChange
 import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
+import mobi.giza.compose.nostr.frost.OwnCommitEvent
 import okio.Path.Companion.toPath
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
@@ -82,6 +87,7 @@ class MarmotAutoReplayJvmTest {
     @AfterTest
     fun closeDb() {
         db.nostrDao().beforeProtocolDispatchForTest = null
+        db.nostrDao().afterProtocolDispatchForTest = null
         db.close()
     }
 
@@ -876,6 +882,359 @@ class MarmotAutoReplayJvmTest {
         val recoveredReport = db.nostrDao().reindexMarmotGroupEvents(routingId, user)
         assertEquals(1, recoveredReport.recovered)
         assertEquals(0, recoveredReport.failed)
+        assertTrue(transcript(routingId).none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+    }
+
+    @Test
+    fun `stored protocol marker replay rejects mismatched bindings or tampered hash and waits for host seed`(): Unit = runBlocking {
+        val routingId = setupRoom(governed = false)
+        val joinedAt = db.chatRoomDao().findChatRoomById(routingId)!!.chatRoom.joinedGroupAt!!
+        val createdAt = joinedAt.epochSeconds + 10
+        var dispatched = 0
+        db.nostrDao().beforeProtocolDispatchForTest = { dispatched++ }
+
+        suspend fun seedBoundProtocolMarker(
+            groupId: HexKey,
+            innerId: HexKey,
+            innerPubKey: HexKey,
+            innerRoomId: String,
+            markerRoomId: String = routingId,
+            markerSender: HexKey = dana.hex,
+            kind: Int = FrostSigningEvents.SIGNATURE,
+            tags: Array<Array<String>> = arrayOf(arrayOf("session", "a".repeat(64)), arrayOf("e", "b".repeat(64))),
+        ) {
+            db.nostrEventDao().upsert(
+                NostrEvent(
+                    id = groupId,
+                    pubKey = dana.hex,
+                    kind = GroupEvent.KIND,
+                    tags = arrayOf(arrayOf("h", routingId)),
+                    content = "opaque-outer",
+                    sig = "0".repeat(128),
+                    createdAt = Instant.fromEpochSeconds(createdAt),
+                ),
+            )
+            db.marmotGroupEventDao().upsert(
+                MarmotGroupEvent(
+                    id = groupId,
+                    userPublicKey = userHex,
+                    publicKey = dana.hex,
+                    chatRoomId = markerRoomId,
+                    signature = "0".repeat(128),
+                    encryptedContent = "opaque-outer",
+                    createdAt = Instant.fromEpochSeconds(createdAt),
+                    expiresAt = null,
+                ),
+            )
+            db.marmotInnerEventDao().upsert(
+                MarmotInnerEvent(
+                    id = innerId,
+                    publicKey = innerPubKey,
+                    chatRoomId = innerRoomId,
+                    kind = kind,
+                    tags = tags,
+                    content = "",
+                    marmotGroupEventId = groupId,
+                    createdAt = Instant.fromEpochSeconds(createdAt),
+                ),
+            )
+            db.chatMessageDao().upsert(
+                ChatMessage(
+                    content = "Undecryptable Message",
+                    messageType = ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+                    chatRoomId = markerRoomId,
+                    senderPublicKey = markerSender,
+                    isUserMessage = false,
+                    giftWrapPayloadId = null,
+                    marmotGroupEventId = groupId,
+                    marmotInnerEventId = innerId,
+                    createdAt = Instant.fromEpochSeconds(createdAt),
+                ),
+            )
+        }
+
+        val badSenderGroup = "31".repeat(32)
+        val badSenderTags = arrayOf(arrayOf("session", "c".repeat(64)), arrayOf("e", "d".repeat(64)))
+        val badSenderInner = EventHasher.hashId(dana.hex, createdAt, FrostSigningEvents.SIGNATURE, badSenderTags, "")
+        seedBoundProtocolMarker(
+            groupId = badSenderGroup,
+            innerId = badSenderInner,
+            innerPubKey = dana.hex,
+            innerRoomId = routingId,
+            markerSender = userHex,
+            tags = badSenderTags,
+        )
+
+        val badHashGroup = "32".repeat(32)
+        seedBoundProtocolMarker(
+            groupId = badHashGroup,
+            innerId = "ef".repeat(32),
+            innerPubKey = dana.hex,
+            innerRoomId = routingId,
+        )
+
+        val crossGroupOuter = "33".repeat(32)
+        val otherOuter = "34".repeat(32)
+        val crossTags = arrayOf(arrayOf("session", "e".repeat(64)), arrayOf("e", "f".repeat(64)))
+        val crossInner = EventHasher.hashId(dana.hex, createdAt, FrostSigningEvents.SIGNATURE, crossTags, "")
+        seedBoundProtocolMarker(
+            groupId = otherOuter,
+            innerId = crossInner,
+            innerPubKey = dana.hex,
+            innerRoomId = routingId,
+        )
+        // Point crossGroupOuter's marker at otherOuter's inner event (group mismatch).
+        db.nostrEventDao().upsert(
+            NostrEvent(
+                id = crossGroupOuter,
+                pubKey = dana.hex,
+                kind = GroupEvent.KIND,
+                tags = arrayOf(arrayOf("h", routingId)),
+                content = "opaque-outer",
+                sig = "0".repeat(128),
+                createdAt = Instant.fromEpochSeconds(createdAt),
+            ),
+        )
+        db.marmotGroupEventDao().upsert(
+            MarmotGroupEvent(
+                id = crossGroupOuter,
+                userPublicKey = userHex,
+                publicKey = dana.hex,
+                chatRoomId = routingId,
+                signature = "0".repeat(128),
+                encryptedContent = "opaque-outer",
+                createdAt = Instant.fromEpochSeconds(createdAt),
+                expiresAt = null,
+            ),
+        )
+        db.chatMessageDao().upsert(
+            ChatMessage(
+                content = "Undecryptable Message",
+                messageType = ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+                chatRoomId = routingId,
+                senderPublicKey = dana.hex,
+                isUserMessage = false,
+                giftWrapPayloadId = null,
+                marmotGroupEventId = crossGroupOuter,
+                marmotInnerEventId = crossInner,
+                createdAt = Instant.fromEpochSeconds(createdAt),
+            ),
+        )
+
+        // DKG ritual marker: must NOT be cleared when effectiveHostSeed == null (remote signer without host seed).
+        val dkgTags = DkgRitualEvents.assembleTags(sessionId = "5e55".repeat(16))
+        val dkgPayload = MarmotAppEvent.build(
+            pubKey = dana.hex,
+            kind = DkgRitualEvents.PROPOSAL,
+            content = "{}",
+            createdAt = createdAt + 1,
+            tags = dkgTags,
+        ).encodeToPayload()
+        val dkgOuter = dana.outbound.buildGroupEventFromBytes(routingId, dkgPayload).signedEvent
+        var throwOnce = true
+        db.nostrDao().beforeProtocolDispatchForTest = { event ->
+            if (event.kind == DkgRitualEvents.PROPOSAL && throwOnce) {
+                throw IllegalStateException("simulated transient DKG handler failure")
+            }
+            dispatched++
+        }
+        nostrRepository.saveNostrEvent(asNostrEvent(dkgOuter), "wss://relay.example", listOf("wss://relay.example"), 0, user)
+        assertNotNull(db.chatMessageDao().getChatMessagesByMarmotGroupEventId(dkgOuter.id))
+
+        throwOnce = false
+        dispatched = 0
+        val signer = RecordingRemoteSigner(NostrSignerInternal(user))
+        // Replay with publicUser + signer + hostKeySeed = null: none of the 4 bound/hash/DKG markers may dispatch or clear.
+        db.nostrDao().reindexMarmotGroupEvents(routingId, publicUser, hostKeySeed = null, signer = signer)
+        assertEquals(0, dispatched)
+        assertNotNull(db.chatMessageDao().getChatMessagesByMarmotGroupEventId(badSenderGroup))
+        assertNotNull(db.chatMessageDao().getChatMessagesByMarmotGroupEventId(badHashGroup))
+        assertNotNull(db.chatMessageDao().getChatMessagesByMarmotGroupEventId(crossGroupOuter))
+        assertNotNull(db.chatMessageDao().getChatMessagesByMarmotGroupEventId(dkgOuter.id))
+
+        // Replay with real hostKeySeed clears the DKG marker cleanly, while mismatched/tampered markers stay blocked.
+        db.nostrDao().reindexMarmotGroupEvents(routingId, user, hostKeySeed = hostSeed)
+        assertEquals(1, dispatched)
+        assertEquals(null, db.chatMessageDao().getChatMessagesByMarmotGroupEventId(dkgOuter.id))
+        assertNotNull(db.chatMessageDao().getChatMessagesByMarmotGroupEventId(badSenderGroup))
+        assertNotNull(db.chatMessageDao().getChatMessagesByMarmotGroupEventId(badHashGroup))
+        assertNotNull(db.chatMessageDao().getChatMessagesByMarmotGroupEventId(crossGroupOuter))
+        Unit
+    }
+
+    @Test
+    fun `governance carrier and own commit recover cleanly when handler throws after epoch advance`() = runBlocking {
+        val routingId = dana.createGroup(
+            "governed",
+            GovernanceMarker.describe(
+                MarmotRoomIdentity.describe(SharedKeyDerivation.describe("Admins."), roomId),
+                minimumAdmins = 1,
+            ),
+        )
+        MarmotStandIn.seedProfile(db, userHex, "us")
+        MarmotStandIn.seedProfile(db, dana.hex, "Dana")
+        dana.inviteApp(db, marmotRepository, user, routingId, roomId = roomId)
+        val epoch0 = db.marmotEngine.groupFor(routingId)!!.epoch
+
+        var failAfterDispatch = true
+        var threwCount = 0
+        db.nostrDao().afterProtocolDispatchForTest = { event ->
+            if (failAfterDispatch && (event.kind == GovernanceCarrierEvent.KIND || event.kind == OwnCommitEvent.KIND)) {
+                threwCount++
+                throw IllegalStateException("post-epoch-advance throw")
+            }
+        }
+
+        // 1. GovernanceCarrierEvent throws AFTER commit advances epoch0 -> epoch0 + 1;
+        // epoch-advance auto-replay reconciles and clears its failure marker immediately.
+        val (promoResult, promoState) = commitPromotion(routingId)
+        val promoCommit = dana.outbound.buildCommitEvent(
+            routingId,
+            promoResult.framedCommitBytes,
+            promoResult.preCommitExporterSecret,
+        ).signedEvent
+        val carrier = wrapCarrier(
+            routingId,
+            statement(promoCommit, GovernanceChange(admins = setOf(dana.hex, userHex)), epoch0, createdAt = 1_700_000_060),
+            createdAt = 1_700_000_061,
+        )
+        dana.manager.installState(routingId, promoState)
+
+        db.nostrDao().storeNostrEventWithOutcome(
+            nostrEvent = asNostrEvent(carrier),
+            relayURL = "wss://relay.example",
+            synchronizationRelayURLs = listOf("wss://relay.example"),
+            level = 0,
+            activeKeyPair = user,
+            preOpened = null,
+            hostKeySeed = null,
+            signer = null,
+        )
+        db.flushPendingStateEpochCommit()
+        db.flushPendingWalScrubIfNeeded()
+        assertEquals(epoch0 + 1, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(1, threwCount)
+        assertTrue(transcript(roomId).none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+
+        // 2. OwnCommitEvent (Dana's self-update at epoch0 + 1) throws AFTER advancing to epoch0 + 2
+        // and self-recovers cleanly as well.
+        val selfUpdate = dana.manager.stageCommit(routingId)
+        val ownCommitEvent = dana.outbound.buildCommitEvent(
+            routingId,
+            selfUpdate.result.framedCommitBytes,
+            selfUpdate.result.preCommitExporterSecret,
+        ).signedEvent
+        val ownEnvelopePayload = MarmotAppEvent.build(
+            pubKey = dana.hex,
+            kind = OwnCommitEvent.KIND,
+            content = ownCommitEvent.toJson(),
+            createdAt = 1_700_000_062,
+            tags = OwnCommitEvent.assembleTags(roomId, epoch0 + 1),
+        ).encodeToPayload()
+        val ownCarrier = dana.outbound.buildGroupEventFromBytes(routingId, ownEnvelopePayload).signedEvent
+        dana.manager.installState(routingId, selfUpdate.pendingState)
+
+        db.nostrDao().storeNostrEventWithOutcome(
+            nostrEvent = asNostrEvent(ownCarrier),
+            relayURL = "wss://relay.example",
+            synchronizationRelayURLs = listOf("wss://relay.example"),
+            level = 0,
+            activeKeyPair = user,
+            preOpened = null,
+            hostKeySeed = null,
+            signer = null,
+        )
+        db.flushPendingStateEpochCommit()
+        db.flushPendingWalScrubIfNeeded()
+        assertEquals(epoch0 + 2, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(2, threwCount)
+        assertTrue(transcript(roomId).none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+
+        // 3. Model deferred failure markers surviving an interrupted pass for both envelopes
+        // and verify manual reindexMarmotGroupEvents recovers and clears both with failed == 0.
+        failAfterDispatch = false
+        val storedEnvelopes = db.marmotInnerEventDao().getByChatRoomAndKinds(
+            roomId,
+            listOf(GovernanceCarrierEvent.KIND, OwnCommitEvent.KIND),
+        )
+        val carrierInner = storedEnvelopes.single { it.marmotGroupEventId == carrier.id }
+        val ownInner = storedEnvelopes.single { it.marmotGroupEventId == ownCarrier.id }
+        listOf(carrierInner, ownInner).forEach { innerRow ->
+            db.chatMessageDao().upsert(
+                ChatMessage(
+                    content = "Undecryptable Message",
+                    messageType = ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+                    chatRoomId = roomId,
+                    senderPublicKey = innerRow.publicKey,
+                    isUserMessage = false,
+                    giftWrapPayloadId = null,
+                    marmotGroupEventId = innerRow.marmotGroupEventId,
+                    marmotInnerEventId = innerRow.id,
+                    createdAt = innerRow.createdAt,
+                ),
+            )
+        }
+
+        val report = db.nostrDao().reindexMarmotGroupEvents(roomId, user)
+        assertEquals(0, report.failed)
+        assertEquals(0, report.unresolved)
+        assertTrue(transcript(roomId).none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+    }
+
+    @Test
+    fun `own commit persists PUBLISHED even if post-unlock replay fails and drains on reopenInbox`() = runBlocking {
+        val signedInRepo = DatabaseNostrRepository(db, scope, MutableStateFlow(localSigningIdentity()))
+        val routingId = setupRoom(governed = false)
+        val (promoteResult, promoteState) = commitPromotion(routingId)
+        dana.manager.installState(routingId, promoteState)
+        MarmotStandIn.storeInApp(
+            db,
+            user,
+            dana.outbound.buildCommitEvent(routingId, promoteResult.framedCommitBytes, promoteResult.preCommitExporterSecret).signedEvent,
+        )
+
+        val peer = KeyPair()
+        val peerHex = peer.pubKey.toHexKey()
+        MarmotStandIn.seedProfile(db, peerHex, "Peer")
+        val peerPkg = CurrentProfileGroupFactory.createKeyPackage(NostrSignerInternal(peer)).keyPackage
+        chatRepository.inviteMember(
+            db.chatRoomDao().findChatRoomById(routingId)!!,
+            peerHex,
+            MarmotKeyPackage(
+                id = peerHex,
+                publicKey = peerHex,
+                tlsEncodedMarmotKeyPackage = peerPkg.toTlsBytes(),
+                profile = MarmotProfile.CURRENT.wireName,
+            ),
+        )
+        val ourCommitNostr = db.nostrEventDao().getMLSGroupEvents(since = Instant.fromEpochSeconds(0), limit = 20)
+            .filter { it.kind == GroupEvent.KIND }
+            .last { db.marmotCommitResultDao().getMarmotCommitRequestById(it.id) != null }
+        dana.inbound.processGroupEvent(ourCommitNostr.toGroupEvent(userHex)!!)
+
+        val frostSig = buildFrostSignatureGroupEvent(routingId, createdAt = 1_700_000_070)
+        signedInRepo.saveNostrEvent(asNostrEvent(frostSig), "wss://relay.example", listOf("wss://relay.example"), 0, user)
+        assertEquals(1, transcript(routingId).count { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+
+        // Force replay to throw during post-unlock auto-replay: broadcast row must STILL become PUBLISHED.
+        var failReplay = true
+        db.nostrDao().beforeProtocolDispatchForTest = { event ->
+            if (failReplay && event.kind == FrostSigningEvents.SIGNATURE) {
+                throw IllegalStateException("transient post-unlock replay error")
+            }
+        }
+        val req = db.broadcastNostrEventRequestDao().getFirstBroadcastNostrEventRequestByNostrEventId(ourCommitNostr.id)!!
+        signedInRepo.broadcastProcessed(req, BroadcastStatus.PUBLISHED)
+
+        assertEquals(
+            BroadcastStatus.PUBLISHED,
+            db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(req.id)?.status,
+        )
+        assertEquals(1, transcript(routingId).count { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+
+        // Once fault clears, startup reopenInbox drains the remaining protocol failure marker.
+        failReplay = false
+        signedInRepo.reopenInbox(user)
         assertTrue(transcript(routingId).none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
     }
 }
