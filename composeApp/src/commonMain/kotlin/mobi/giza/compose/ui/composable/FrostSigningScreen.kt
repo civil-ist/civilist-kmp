@@ -80,8 +80,6 @@ import mobi.giza.compose.database.model.types.FrostSigningSubject
 import mobi.giza.compose.managers.FrostSigningManager
 import mobi.giza.compose.repository.ChatRepository
 import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.bunker.BunkerSanitizer
-import mobi.giza.compose.bunker.GroupBunkerPolicy
 import mobi.giza.compose.text.ProposedEvent
 import mobi.giza.compose.ui.composable.widgets.Decorative
 import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
@@ -546,6 +544,9 @@ private fun WhatIsBeingSigned(
     }
 }
 
+/** Full signed tag text: summaries are bounded separately, but inspection never drops a suffix. */
+internal fun fullTagText(tag: List<String>): String = tag.joinToString(", ", prefix = "[", postfix = "]")
+
 /** One event of the batch, described as the thing it is plus full sanitized event inspection. */
 @Composable
 private fun OneThingBeingSigned(event: Event) {
@@ -595,9 +596,7 @@ private fun OneThingBeingSigned(event: Event) {
                         )
                         inspection.sanitizedTags.forEach { tag ->
                             Text(
-                                text = tag.joinToString(", ", prefix = "[", postfix = "]") { element ->
-                                    BunkerSanitizer.cleanBound(element, GroupBunkerPolicy.MAX_TAG_ELEMENT_BYTES)
-                                },
+                                text = fullTagText(tag),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }

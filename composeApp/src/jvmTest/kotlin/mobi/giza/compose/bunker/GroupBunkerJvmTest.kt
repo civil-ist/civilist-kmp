@@ -86,6 +86,7 @@ import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
 import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
 import mobi.giza.compose.repository.ChatRepository
 import mobi.giza.compose.text.ProposedEvent
+import mobi.giza.compose.ui.composable.fullTagText
 
 /**
  * End-to-end validation of Spike 1: a Giza 2-of-3 FROST group acting as a standard
@@ -188,7 +189,13 @@ class GroupBunkerJvmTest {
         return Device(owner = owner, db = db, room = LocalChatRoom(chatRoom = chatRoom))
     }
 
-    private suspend fun deliverKinds(sender: Device, recipients: List<Device>, kinds: List<Int>, seqStart: Int = 100): Int {
+    private suspend fun deliverKinds(
+        sender: Device,
+        recipients: List<Device>,
+        kinds: List<Int>,
+        seqStart: Int = 100,
+        transformContent: (String) -> String = { it },
+    ): Int {
         var seq = seqStart
         val queued = sender.db.giftWrapPayloadDao()
             .getByChatRoomAndKinds(groupSigningPubKey, kinds)
@@ -207,7 +214,7 @@ class GroupBunkerJvmTest {
                         createdAt = Clock.System.now().epochSeconds,
                         kind = payload.kind,
                         tags = tags,
-                        content = payload.content,
+                        content = transformContent(payload.content),
                         sig = "",
                     ),
                     userPublicKey = recipient.owner,
@@ -830,6 +837,132 @@ class GroupBunkerJvmTest {
     }
 
     @Test
+    fun `internal signing errors publish one durable FAILURE when bunker cleanup follows`() = runBlocking {
+        val aliceDev = createDevice(alice)
+        val bobDev = createDevice(bob)
+        val frostRepo = DatabaseFrostSigningRepository(aliceDev.db, this)
+        val sessionCreated = CompletableDeferred<String>()
+        val authorizer = GroupBunkerAuthorizer(initialSecret = "s", rotateSecretOnPair = false)
+        val groupSigner = FrostGroupNostrSigner(
+            groupSigningPubKey = groupSigningPubKey,
+            proposeExternalSigning = { createdAt, kind, tags, content ->
+                frostRepo.proposeExternalSigning(aliceDev.room, alice, kind, tags, content, createdAt)
+            },
+            observeSession = { id -> frostRepo.observeSessionById(id) },
+            loadSignedEvent = { id -> frostRepo.signedEvents(frostRepo.getItems(id)).firstOrNull() },
+            signingTimeout = 30.seconds,
+            abortExternalSigning = { id, reason -> frostRepo.abortExternalSigning(aliceDev.room, id, reason) },
+            onSessionCreated = { id, _ -> sessionCreated.complete(id) },
+        )
+        val processor = BunkerRequestProcessor(signer = groupSigner, relays = { emptySet() }, authorizer = authorizer)
+        val client = KeyPair().pubKey.toHexKey()
+        processor.process(client, BunkerRequestConnect(id = "connect", remoteKey = groupSigningPubKey, secret = "s"))
+        val response = async(Dispatchers.IO) {
+            processor.process(
+                client,
+                BunkerRequestSign(
+                    id = "malformed-partial",
+                    event = EventTemplate<Event>(
+                        createdAt = Clock.System.now().epochSeconds,
+                        kind = 30_023,
+                        tags = emptyArray(),
+                        content = "force signing error",
+                    ),
+                ),
+            )
+        }
+        val sessionId = withTimeout(10.seconds) { sessionCreated.await() }
+        deliverKinds(aliceDev, listOf(bobDev), listOf(FrostSigningEvents.PROPOSAL), seqStart = 100)
+        FrostSigningManager.approve(aliceDev.db, aliceDev.room, sessionId)
+        FrostSigningManager.approve(bobDev.db, bobDev.room, sessionId)
+        deliverKinds(bobDev, listOf(aliceDev), listOf(FrostSigningEvents.NONCE), seqStart = 200)
+        deliverKinds(aliceDev, listOf(bobDev), listOf(FrostSigningEvents.SIGNER_SET), seqStart = 300)
+        deliverKinds(
+            bobDev,
+            listOf(aliceDev),
+            listOf(FrostSigningEvents.PARTIAL_SIGNATURE),
+            seqStart = 400,
+            transformContent = { "not-a-valid-partial-signature" },
+        )
+
+        assertIs<BunkerResponseError>(withTimeout(10.seconds) { response.await() })
+        assertEquals(FrostSigningStage.FAILED, aliceDev.db.frostSigningSessionDao().getSessionById(sessionId)?.stage)
+        assertEquals(
+            1,
+            aliceDev.db.giftWrapPayloadDao()
+                .getByChatRoomAndKinds(groupSigningPubKey, listOf(FrostSigningEvents.FAILURE)).size,
+        )
+        assertEquals(1, aliceDev.db.frostSigningSessionDao().countMessagesByKind(sessionId, FrostSigningEvents.FAILURE))
+        FrostSigningManager.resumeAnswered(aliceDev.db, aliceDev.room)
+        assertFalse(frostRepo.abortExternalSigning(aliceDev.room, sessionId, "duplicate cleanup"))
+        assertEquals(
+            1,
+            aliceDev.db.giftWrapPayloadDao()
+                .getByChatRoomAndKinds(groupSigningPubKey, listOf(FrostSigningEvents.FAILURE)).size,
+        )
+    }
+
+    @Test
+    fun `signature and abort races never leave signed items in a FAILED session`() = runBlocking {
+        val aliceDev = createDevice(alice)
+        val bobDev = createDevice(bob)
+        val aliceRepo = DatabaseFrostSigningRepository(aliceDev.db, this)
+        val bobRepo = DatabaseFrostSigningRepository(bobDev.db, this)
+
+        repeat(8) { index ->
+            val session = aliceRepo.proposeExternalSigning(
+                aliceDev.room,
+                alice,
+                30_023,
+                emptyArray(),
+                "signature abort race $index",
+                Clock.System.now().epochSeconds,
+            )!!
+            val sessionId = session.id
+            deliverKinds(aliceDev, listOf(bobDev), listOf(FrostSigningEvents.PROPOSAL), seqStart = 1_000 + index * 100)
+            FrostSigningManager.approve(aliceDev.db, aliceDev.room, sessionId)
+            FrostSigningManager.approve(bobDev.db, bobDev.room, sessionId)
+            deliverKinds(bobDev, listOf(aliceDev), listOf(FrostSigningEvents.NONCE), seqStart = 2_000 + index * 100)
+            deliverKinds(aliceDev, listOf(bobDev), listOf(FrostSigningEvents.SIGNER_SET), seqStart = 3_000 + index * 100)
+            deliverKinds(bobDev, listOf(aliceDev), listOf(FrostSigningEvents.PARTIAL_SIGNATURE), seqStart = 4_000 + index * 100)
+
+            val gate = CompletableDeferred<Unit>()
+            val incoming = async(Dispatchers.IO) {
+                gate.await()
+                deliverKinds(aliceDev, listOf(bobDev), listOf(FrostSigningEvents.SIGNATURE), seqStart = 5_000 + index * 100)
+            }
+            val abort = async(Dispatchers.IO) {
+                gate.await()
+                bobRepo.abortExternalSigning(bobDev.room, sessionId, "raced revocation")
+            }
+            gate.complete(Unit)
+            incoming.await()
+            abort.await()
+            FrostSigningManager.resumeAnswered(bobDev.db, bobDev.room)
+
+            val terminal = bobDev.db.frostSigningSessionDao().getSessionById(sessionId)!!
+            val items = bobDev.db.frostSigningSessionDao().getItems(sessionId)
+            when (terminal.stage) {
+                FrostSigningStage.COMPLETE -> {
+                    assertTrue(items.all { it.isSigned() })
+                    assertTrue(bobRepo.signedEvents(items).single().verify())
+                }
+                FrostSigningStage.FAILED -> {
+                    assertTrue(items.none { it.isSigned() }, "A failed session must not retain a late valid signature")
+                    assertEquals(
+                        1,
+                        bobDev.db.giftWrapPayloadDao().getByChatRoomAndKinds(
+                            groupSigningPubKey,
+                            listOf(FrostSigningEvents.FAILURE),
+                        ).count { FrostSigningEvents.parseSessionId(it.tags) == sessionId },
+                    )
+                }
+                else -> throw AssertionError("Race left nonterminal stage ${terminal.stage}")
+            }
+        }
+    }
+
+    @Test
     fun `stopping a running bunker aborts its in-flight external ceremony`() = runBlocking {
         val aliceDev = createDevice(alice)
         val frostRepo = DatabaseFrostSigningRepository(aliceDev.db, this)
@@ -1083,7 +1216,7 @@ class GroupBunkerJvmTest {
         assertEquals("safe-name", BunkerSanitizer.clean("  safe\u202E-\u001B\nname  "))
         assertEquals("ab", BunkerSanitizer.cleanBound("a\u202Eb\u2066c", 2))
 
-        val hostileRepo = Event(
+        val hostileRepo: Event = Event(
             id = "1".repeat(64),
             pubKey = "2".repeat(64),
             createdAt = 1_765_000_000L,
@@ -1154,6 +1287,20 @@ class GroupBunkerJvmTest {
         assertFalse(profileSummary.detail.contains('\u202E'))
         assertFalse(profileSummary.detail.contains('\u001B'))
         assertFalse(profileSummary.detail.contains('\n'))
+
+        val longName = "x".repeat(GroupBunkerPolicy.MAX_TAG_ELEMENT_BYTES) + "-signed-security-suffix"
+        val longTagEvent = Event(
+            id = hostileRepo.id,
+            pubKey = hostileRepo.pubKey,
+            createdAt = hostileRepo.createdAt,
+            kind = hostileRepo.kind,
+            tags = arrayOf(arrayOf("name", longName)),
+            content = hostileRepo.content,
+            sig = hostileRepo.sig,
+        )
+        assertTrue(ProposedEvent.summarize(longTagEvent).detail.length <= 96)
+        assertEquals(longName, ProposedEvent.inspect(longTagEvent).sanitizedTags.single()[1])
+        assertEquals("[name, $longName]", fullTagText(listOf("name", longName)))
 
         // ActiveGroupBunker.toString() must redact the pairing secret (H3 secret-logging hygiene).
         val secretCanary = "top-secret-pairing-token-999"

@@ -18,6 +18,7 @@ import io.ktor.websocket.DefaultWebSocketSession
 import io.ktor.websocket.Frame
 import io.ktor.websocket.WebSocketExtension
 import io.ktor.websocket.readText
+import java.util.concurrent.CountDownLatch
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,13 +30,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import mobi.giza.compose.repository.ChatRepository
@@ -101,6 +105,86 @@ class GroupBunkerResourceBoundsJvmTest {
             assertTrue(socket.needsReconnect())
             assertFalse(session.writeGate.isCompleted)
         } finally {
+            socket.disconnect()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `stale connection cleanup cannot close a healthy replacement`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val first = BlockedSocketSession().apply { closeLatch = CountDownLatch(1) }
+        val second = BlockedSocketSession().apply { writeGate.complete(Unit) }
+        val sessions = ArrayDeque(listOf(first, second))
+        val connectionJobs = mutableListOf<Job>()
+        val listener = RecordingSocketListener()
+        val socket = GroupBunkerWebsocketBuilder(
+            scope = scope,
+            outgoingCapacity = 2,
+            openSession = {
+                connectionJobs += checkNotNull(currentCoroutineContext()[Job])
+                sessions.removeFirst()
+            },
+        ).build(NormalizedRelayUrl("wss://relay.example"), listener)
+
+        try {
+            socket.connect()
+            withTimeout(10_000) { listener.openedTimes.receive() }
+            socket.disconnect()
+            withTimeout(10_000) { first.closeEntered.await() }
+
+            socket.connect()
+            withTimeout(10_000) { listener.openedTimes.receive() }
+            assertTrue(socket.send("replacement"))
+            assertEquals("replacement", withTimeout(10_000) { second.written.receive() })
+
+            first.closeLatch?.countDown()
+            withTimeout(10_000) { connectionJobs.first().join() }
+            assertTrue(socket.send("after-old-cleanup"))
+            assertEquals("after-old-cleanup", withTimeout(10_000) { second.written.receive() })
+        } finally {
+            first.closeLatch?.countDown()
+            socket.disconnect()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `stale connection failure never reaches the replacement listener`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val firstStarted = CompletableDeferred<Unit>()
+        val releaseFirst = CompletableDeferred<Unit>()
+        val second = BlockedSocketSession().apply { writeGate.complete(Unit) }
+        val connectionJobs = mutableListOf<Job>()
+        var opens = 0
+        val listener = RecordingSocketListener()
+        val socket = GroupBunkerWebsocketBuilder(
+            scope = scope,
+            openSession = {
+                connectionJobs += checkNotNull(currentCoroutineContext()[Job])
+                if (opens++ == 0) {
+                    firstStarted.complete(Unit)
+                    withContext(NonCancellable) { releaseFirst.await() }
+                    throw IllegalStateException("stale open failure")
+                }
+                second
+            },
+        ).build(NormalizedRelayUrl("wss://relay.example"), listener)
+
+        try {
+            socket.connect()
+            withTimeout(10_000) { firstStarted.await() }
+            socket.disconnect()
+            socket.connect()
+            withTimeout(10_000) { listener.openedTimes.receive() }
+            releaseFirst.complete(Unit)
+            withTimeout(10_000) { connectionJobs.first().join() }
+            assertEquals(0, listener.failureCount)
+            assertEquals(0, listener.closeCount)
+            assertTrue(socket.send("healthy-replacement"))
+            assertEquals("healthy-replacement", withTimeout(10_000) { second.written.receive() })
+        } finally {
+            releaseFirst.complete(Unit)
             socket.disconnect()
             scope.cancel()
         }
@@ -210,21 +294,31 @@ class GroupBunkerResourceBoundsJvmTest {
 
     private class RecordingSocketListener : WebSocketListener {
         val opened = CompletableDeferred<Unit>()
+        val openedTimes = Channel<Unit>(Channel.UNLIMITED)
+        var failureCount = 0
+        var closeCount = 0
 
         override fun onOpen(pingMillis: Int, compression: Boolean) {
             opened.complete(Unit)
+            openedTimes.trySend(Unit)
         }
 
         override suspend fun onMessage(text: String) = Unit
 
-        override fun onClosed(code: Int, reason: String) = Unit
+        override fun onClosed(code: Int, reason: String) {
+            closeCount++
+        }
 
-        override fun onFailure(t: Throwable, code: Int?, response: String?) = Unit
+        override fun onFailure(t: Throwable, code: Int?, response: String?) {
+            failureCount++
+        }
     }
 
     private class BlockedSocketSession : DefaultWebSocketSession {
         val firstWriteStarted = CompletableDeferred<Unit>()
         val writeGate = CompletableDeferred<Unit>()
+        val closeEntered = CompletableDeferred<Unit>()
+        var closeLatch: CountDownLatch? = null
         val written = Channel<String>(Channel.UNLIMITED)
 
         override val coroutineContext: CoroutineContext = SupervisorJob() + Dispatchers.IO
@@ -241,9 +335,18 @@ class GroupBunkerResourceBoundsJvmTest {
         override fun start(negotiatedExtensions: List<WebSocketExtension<*>>) = Unit
 
         override suspend fun send(frame: Frame) {
-            written.trySend((frame as Frame.Text).readText())
-            firstWriteStarted.complete(Unit)
-            writeGate.await()
+            when (frame) {
+                is Frame.Text -> {
+                    written.trySend(frame.readText())
+                    firstWriteStarted.complete(Unit)
+                    writeGate.await()
+                }
+                is Frame.Close -> {
+                    closeEntered.complete(Unit)
+                    closeLatch?.await()
+                }
+                else -> Unit
+            }
         }
 
         override suspend fun flush() = Unit

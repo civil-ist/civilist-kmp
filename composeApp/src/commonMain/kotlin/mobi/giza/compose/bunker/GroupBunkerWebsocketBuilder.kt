@@ -52,6 +52,9 @@ private class GroupBunkerWebSocket(
     private var connectionJob: Job? = null
 
     @Volatile
+    private var connectionToken: Any? = null
+
+    @Volatile
     private var outgoing: Channel<String>? = null
 
     @Volatile
@@ -67,6 +70,8 @@ private class GroupBunkerWebSocket(
     override fun connect() {
         if (connectionJob?.isActive == true) return
         peerClosed = false
+        val token = Any()
+        connectionToken = token
         val sendChannel = Channel<String>(outgoingCapacity)
         outgoing = sendChannel
         connectionJob = scope.launch(Dispatchers.IO) {
@@ -80,25 +85,31 @@ private class GroupBunkerWebSocket(
                         activeSession.send(Frame.Text(text))
                     }
                 }
-                isOpen = true
-                listener.onOpen(pingMillis = 0, compression = false)
+                if (connectionToken === token) {
+                    isOpen = true
+                    listener.onOpen(pingMillis = 0, compression = false)
+                }
                 for (frame in activeSession.incoming) {
-                    if (frame is Frame.Text) listener.onMessage(frame.readText())
+                    if (frame is Frame.Text && connectionToken === token) listener.onMessage(frame.readText())
                 }
                 val closeReason = activeSession.closeReason.await()
-                peerClosed = true
-                listener.onClosed(
-                    code = closeReason?.code?.toInt() ?: CloseReason.Codes.NORMAL.code.toInt(),
-                    reason = closeReason?.message.orEmpty(),
-                )
+                if (connectionToken === token) {
+                    peerClosed = true
+                    listener.onClosed(
+                        code = closeReason?.code?.toInt() ?: CloseReason.Codes.NORMAL.code.toInt(),
+                        reason = closeReason?.message.orEmpty(),
+                    )
+                }
             } catch (e: CancellationException) {
                 runCatching { session?.close(CloseReason(CloseReason.Codes.NORMAL, "Client disconnect")) }
                 throw e
             } catch (e: Throwable) {
                 logger.w("Group bunker relay socket error on ${url.url}: ${e.message}")
-                listener.onFailure(t = e, code = null, response = e.message)
+                if (connectionToken === token) {
+                    listener.onFailure(t = e, code = null, response = e.message)
+                }
             } finally {
-                isOpen = false
+                if (connectionToken === token) isOpen = false
                 writerJob?.cancel()
                 if (outgoing === sendChannel) outgoing = null
                 sendChannel.close()
@@ -109,6 +120,7 @@ private class GroupBunkerWebSocket(
 
     override fun disconnect() {
         isOpen = false
+        connectionToken = null
         val job = connectionJob
         connectionJob = null
         outgoing?.close()
