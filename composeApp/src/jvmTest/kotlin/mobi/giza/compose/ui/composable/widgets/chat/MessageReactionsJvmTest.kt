@@ -26,8 +26,11 @@ import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.text.TextRange
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import mobi.giza.compose.nostr.ChatReactions
 import mobi.giza.compose.ui.composable.insertEmojiIntoComposer
+import mobi.giza.compose.ui.emoji.EmojiFontFamily
+import mobi.giza.compose.ui.emoji.findSystemEmojiFontFile
 import mobi.giza.compose.ui.theme.GizaTheme
 import mobi.giza.compose.ui.theme.spacing
 
@@ -163,4 +166,12 @@ class MessageReactionsJvmTest {
 
             assertEquals(listOf("🚀"), picked)
         }
+
+    @Test
+    fun `system color emoji font loads cleanly on desktop when present`() {
+        val file = findSystemEmojiFontFile()
+        if (file != null) {
+            assertNotNull(EmojiFontFamily, "EmojiFontFamily should resolve when system emoji font exists at ${file.path}")
+        }
+    }
 }

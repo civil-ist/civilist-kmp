@@ -3,7 +3,6 @@ package mobi.giza.compose.ui.composable.widgets.chat
 import mobi.giza.compose.ui.composable.DisappearsIcon
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -711,18 +710,24 @@ fun ChatTranscript(
                                         ChatMarkdown.hasRichBlockFormatting(localChatMessage.chatMessage.content)
                                     }
 
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .hoverable(rowInteractionSource),
-                                        contentAlignment = if (localChatMessage.chatMessage.isUserMessage) {
-                                            Alignment.BottomEnd
+                                    MessageBubbleWithHoverActions(
+                                        isUserMessage = localChatMessage.chatMessage.isUserMessage,
+                                        isHovered = isRowHovered,
+                                        isActionsMenuOpen = isActionsMenuOpen,
+                                        interactionSource = rowInteractionSource,
+                                        onReact = if (canReact) {
+                                            { viewModel.openReactionEmojiPicker(localChatMessage.chatMessage) }
                                         } else {
-                                            Alignment.BottomStart
+                                            null
                                         },
+                                        onReplyInThread = if (canReplyInThread && threadRootId != null) {
+                                            { viewModel.openThread(threadRootId) }
+                                        } else {
+                                            null
+                                        },
+                                        onCopy = if (canCopy) copyMessage else null,
                                     ) {
-                                        Box {
-                                            Card(
+                                        Card(
                                                 modifier = Modifier.widthIn(
                                                     max = if (!localChatMessage.chatMessage.isUserMessage && isRichMarkdown) {
                                                         screenWidth * 0.92f
@@ -817,26 +822,6 @@ fun ChatTranscript(
                                                 }
                                             }
 
-                                            FloatingMessageHoverActions(
-                                                visible = isRowHovered && !isActionsMenuOpen,
-                                                alignment = if (localChatMessage.chatMessage.isUserMessage) {
-                                                    Alignment.TopStart
-                                                } else {
-                                                    Alignment.TopEnd
-                                                },
-                                                onReact = if (canReact) {
-                                                    { viewModel.openReactionEmojiPicker(localChatMessage.chatMessage) }
-                                                } else {
-                                                    null
-                                                },
-                                                onReplyInThread = if (canReplyInThread && threadRootId != null) {
-                                                    { viewModel.openThread(threadRootId) }
-                                                } else {
-                                                    null
-                                                },
-                                                onCopy = if (canCopy) copyMessage else null,
-                                            )
-
                                             DropdownMenu(
                                                 expanded = isActionsMenuOpen,
                                                 onDismissRequest = { viewModel.openMessageActions(null) }
@@ -917,7 +902,6 @@ fun ChatTranscript(
                                                 }
                                             }
                                         }
-                                    }
 
                                     if (reactionTallies.isNotEmpty()) {
                                         ReactionPillsRow(

@@ -71,6 +71,7 @@ import mobi.giza.compose.ui.composable.widgets.Decorative
 import mobi.giza.compose.ui.composable.widgets.dialogs.ModalBottomSheet
 import mobi.giza.compose.ui.emoji.EmojiCatalog
 import mobi.giza.compose.ui.emoji.EmojiCatalog.EmojiCategory
+import mobi.giza.compose.ui.emoji.EmojiFontFamily
 import mobi.giza.compose.ui.theme.spacing
 import org.jetbrains.compose.resources.stringResource
 
@@ -221,6 +222,7 @@ internal fun EmojiPickerContent(
                                 Text(
                                     text = emoji,
                                     style = MaterialTheme.typography.headlineSmall,
+                                    fontFamily = EmojiFontFamily,
                                 )
                             }
                         }

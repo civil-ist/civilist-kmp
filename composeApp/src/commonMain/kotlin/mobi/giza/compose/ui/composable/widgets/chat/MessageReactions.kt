@@ -55,6 +55,7 @@ import mobi.giza.compose.resources.you
 import mobi.giza.compose.ui.composable.widgets.dialogs.ModalBottomSheet
 import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
 import mobi.giza.compose.ui.emoji.EmojiCatalog
+import mobi.giza.compose.ui.emoji.EmojiFontFamily
 import mobi.giza.compose.ui.theme.spacing
 import org.jetbrains.compose.resources.stringResource
 
@@ -102,6 +103,7 @@ internal fun QuickReactionBar(
                     Text(
                         text = emoji,
                         style = MaterialTheme.typography.titleMedium,
+                        fontFamily = EmojiFontFamily,
                     )
                 }
             }
@@ -181,6 +183,7 @@ internal fun ReactionPillsRow(
                         Text(
                             text = pill.emoji,
                             style = MaterialTheme.typography.bodySmall,
+                            fontFamily = EmojiFontFamily,
                         )
                         if (pill.count > 1) {
                             Text(
@@ -279,7 +282,16 @@ internal fun ReactionDetailsSheet(
                         selected = isSelected,
                         onClick = { selectedEmoji = tally.emoji },
                         label = {
-                            Text("${tally.emoji} ${tally.count}")
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space25),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = tally.emoji,
+                                    fontFamily = EmojiFontFamily,
+                                )
+                                Text(tally.count.toString())
+                            }
                         },
                     )
                 }
@@ -330,6 +342,7 @@ internal fun ReactionDetailsSheet(
                                 Text(
                                     text = entry.emoji,
                                     style = MaterialTheme.typography.headlineSmall,
+                                    fontFamily = EmojiFontFamily,
                                 )
                             },
                         )
