@@ -2771,6 +2771,25 @@ abstract class NostrDao(
                         envelope = envelope,
                         activeKeyPair = activeKeyPair,
                     )
+                    val afterGroup = database.marmotEngine.groupFor(liveRoom.routingId)
+                    val commitLanded = afterGroup != null && (
+                        afterGroup.epoch > epochBeforeEnvelope ||
+                            !afterGroup.isLocalMember() ||
+                            afterGroup.currentGroupState().isDisbanded
+                        )
+                    if (commitLanded) {
+                        innerRow.marmotGroupEventId?.let { gid ->
+                            database.chatMessageDao().deleteProtocolFailureMarkerByMarmotGroupEventId(
+                                marmotGroupEventId = gid,
+                                marmotInnerEventId = innerRow.id,
+                                unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+                            )
+                            database.chatMessageDao().deleteUnresolvedByMarmotGroupEventId(
+                                marmotGroupEventId = gid,
+                                unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+                            )
+                        }
+                    }
                 } catch (t: Throwable) {
                     if (t is CancellationException ||
                         t is mobi.giza.compose.security.DatabaseStateRollbackException
@@ -2778,19 +2797,26 @@ abstract class NostrDao(
                         throw t
                     }
                     logger.w("Governance replay failed for ${innerRow.id.take(8)}…: ${t.message}", t)
-                }
-                val epochAfterEnvelope = database.marmotEngine.groupFor(liveRoom.routingId)?.epoch ?: continue
-                if (epochAfterEnvelope > epochBeforeEnvelope) {
                     innerRow.marmotGroupEventId?.let { gid ->
-                        database.chatMessageDao().deleteProtocolFailureMarkerByMarmotGroupEventId(
-                            marmotGroupEventId = gid,
-                            marmotInnerEventId = innerRow.id,
-                            unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
-                        )
-                        database.chatMessageDao().deleteUnresolvedByMarmotGroupEventId(
-                            marmotGroupEventId = gid,
-                            unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
-                        )
+                        val groupEventRow = database.marmotGroupEventDao().getMarmotGroupEventById(gid)
+                        val existing = database.chatMessageDao().getChatMessagesByMarmotGroupEventId(gid)
+                        if (groupEventRow != null &&
+                            (existing == null || existing.messageType in ChatMessage.UNRESOLVED_MARMOT_TYPES)
+                        ) {
+                            persistMarmotChatMessage(
+                                ChatMessage(
+                                    content = "Undecryptable Message",
+                                    messageType = ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+                                    chatRoomId = chatRoomId,
+                                    senderPublicKey = innerRow.publicKey,
+                                    isUserMessage = innerRow.publicKey == activeKeyPair.pubKey.toHex(),
+                                    giftWrapPayloadId = null,
+                                    marmotGroupEventId = gid,
+                                    marmotInnerEventId = innerRow.id,
+                                    createdAt = groupEventRow.createdAt,
+                                )
+                            )
+                        }
                     }
                 }
             }

@@ -1527,4 +1527,96 @@ class MarmotAutoReplayJvmTest {
         assertTrue(transcript(roomIdB).none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
         assertTrue(transcript(roomIdB).none { it.messageType == ChatMessage.TYPE_CHANGE_NOT_APPLIED })
     }
+
+    @Test
+    fun `current-epoch stored governance envelope throwing after forward admission preserves marker and recovers on retry`(): Unit = runBlocking {
+        val signedInRepo = DatabaseNostrRepository(db, scope, MutableStateFlow(localSigningIdentity()))
+        val routingId = dana.createGroup(
+            "governed-forward-replay",
+            GovernanceMarker.describe(
+                MarmotRoomIdentity.describe(SharedKeyDerivation.describe("Admins."), roomId),
+                minimumAdmins = 1,
+            ),
+        )
+        MarmotStandIn.seedProfile(db, userHex, "us")
+        MarmotStandIn.seedProfile(db, dana.hex, "Dana")
+        dana.inviteApp(db, marmotRepository, user, routingId, roomId = roomId)
+
+        val epoch0 = db.marmotEngine.groupFor(routingId)!!.epoch
+        val frank = MarmotStandIn()
+        MarmotStandIn.seedProfile(db, frank.hex, "Frank")
+        val frankBundle = frank.makeBundle()
+        val addPrepared = GovernanceManager.prepare(dana.manager.getGroup(routingId)!!, routingId) { copy ->
+            copy.proposeAdd(frankBundle.keyPackage.toTlsBytes())
+        }
+        val carrier = wrapCarrier(
+            routingId,
+            statement(addPrepared.commitEvent, addPrepared.change, epoch0, createdAt = 1_700_000_096),
+            createdAt = 1_700_000_097,
+        )
+        dana.manager.installState(routingId, addPrepared.staged.pendingState)
+
+        // 1. Fail on initial delivery before admitEnvelopedCommit runs so the carrier stays
+        // undecrypted/unapplied at epoch0 with an unresolved marker bound to the inner envelope.
+        var failBeforeDispatch = true
+        db.nostrDao().beforeProtocolDispatchForTest = { innerEvent ->
+            if (failBeforeDispatch && innerEvent.kind == GovernanceCarrierEvent.KIND) {
+                throw IllegalStateException("simulated pre-dispatch fault")
+            }
+        }
+        db.nostrDao().storeNostrEventWithOutcome(
+            nostrEvent = asNostrEvent(carrier),
+            relayURL = "wss://relay.example",
+            synchronizationRelayURLs = listOf("wss://relay.example"),
+            level = 0,
+            activeKeyPair = user,
+            preOpened = null,
+            hostKeySeed = null,
+            signer = null,
+        )
+        db.flushPendingStateEpochCommit()
+        db.flushPendingWalScrubIfNeeded()
+
+        assertEquals(epoch0, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(
+            ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+            transcript(roomId).single { it.marmotGroupEventId == carrier.id }.messageType,
+        )
+        assertTrue(db.chatRoomDao().findChatRoomById(roomId)!!.localParticipants.none { it.participant.participantPublicKey == frank.hex })
+
+        // 2. Forward replay admits the commit and advances epoch, then throws during membership follow-through.
+        // The failure marker MUST be preserved (not cleared by epoch advance) so the next pass recovers.
+        failBeforeDispatch = false
+        db.nostrDao().beforeProtocolDispatchForTest = null
+        var failMembership = true
+        MarmotInboundManager.beforeMembershipChangesForTest = { targetRoomId ->
+            if (failMembership && targetRoomId == roomId) {
+                throw IllegalStateException("simulated forward-admission membership throw")
+            }
+        }
+        signedInRepo.reopenInbox(user)
+
+        assertEquals(epoch0 + 1, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(
+            ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+            transcript(roomId).single { it.marmotGroupEventId == carrier.id }.messageType,
+        )
+        assertTrue(db.chatRoomDao().findChatRoomById(roomId)!!.localParticipants.none { it.participant.participantPublicKey == frank.hex })
+        assertEquals(null, db.chatMessageDao().getChatMessagesByMarmotGroupEventId(addPrepared.commitEvent.id))
+
+        // 3. Clear the membership fault: historical recovery completes Frank's participant row,
+        // records processedCommit, clears the marker, and leaves manual reindex clean.
+        failMembership = false
+        signedInRepo.reopenInbox(user)
+        val report = db.nostrDao().reindexMarmotGroupEvents(roomId, user)
+
+        val frankParticipant = db.chatRoomDao().findChatRoomById(roomId)!!.localParticipants
+            .single { it.participant.participantPublicKey == frank.hex }.participant
+        assertEquals(epoch0 + 1, frankParticipant.joinedEpoch)
+        assertEquals("processedCommit", db.chatMessageDao().getChatMessagesByMarmotGroupEventId(addPrepared.commitEvent.id)?.messageType)
+        assertTrue(transcript(roomId).none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
+        assertTrue(transcript(roomId).none { it.messageType == ChatMessage.TYPE_CHANGE_NOT_APPLIED })
+        assertEquals(0, report.failed)
+        assertEquals(0, report.unresolved)
+    }
 }
