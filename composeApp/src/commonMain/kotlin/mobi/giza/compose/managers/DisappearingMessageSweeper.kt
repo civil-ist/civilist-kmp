@@ -1,17 +1,30 @@
 package mobi.giza.compose.managers
 
 import co.touchlab.kermit.Logger
+import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.dao.GroupInboxWrapLimits
 import mobi.giza.compose.database.model.GiftWrapPayload
+import mobi.giza.compose.database.model.GroupDmScrubJob
+import mobi.giza.compose.database.model.GroupDmScrubReason
+import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.nostr.DisappearingMessages
+import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
 
 /**
  * Whether an expired payload may be deleted yet. What a person wrote may go the moment it expires;
@@ -20,6 +33,10 @@ import mobi.giza.compose.nostr.DisappearingMessages
  */
 fun interface PayloadRetention {
     suspend fun isReleased(database: GizaDatabase, payload: GiftWrapPayload): Boolean
+}
+
+internal object GroupDmScrubStorage {
+    internal var verifyScrub: suspend (GizaDatabase) -> Boolean = { it.scrubFreedPagesAndVacuumVerified() }
 }
 
 /**
@@ -61,7 +78,7 @@ object DisappearingMessageSweeper {
             // Never sealed, so never sent: sealGiftWrapPayload refused it as too late.
             if (payload.giftWrapSealId == null && DisappearingMessages.classOf(payload.kind) == DisappearingMessages.ExpiryClass.Written) unsent += 1
         }
-        val groupMessages = dao.sweepGroupMessages(now)
+        val groupMessages = sweepGroupDmJobs(database, now) + dao.sweepGroupInboxMessages(now)
         val expiredInboxWraps = database.groupInboxDao().deleteExpiredWraps(now - GroupInboxWrapLimits().recoveryWindow)
         if (expiredInboxWraps > 0) database.scrubFreedPages()
         val expiredReactions = dao.deleteExpiredChatReactions(now)
@@ -83,6 +100,93 @@ object DisappearingMessageSweeper {
         )
         if (!swept.isEmpty) logger.i { "Swept ${swept.payloads} payload(s), ${swept.wraps} wrap(s), ${swept.tombstones} tombstone(s)" }
         return swept
+    }
+
+    private suspend fun sweepGroupDmJobs(database: GizaDatabase, now: Instant): Int =
+        scrubJobs(database, now, adminRemovalRoom = null)
+
+    internal suspend fun scrubAdminRemoval(database: GizaDatabase, chatRoomId: String, now: Instant = Clock.System.now()) {
+        scrubJobs(database, now, adminRemovalRoom = chatRoomId)
+    }
+
+    private suspend fun scrubJobs(database: GizaDatabase, now: Instant, adminRemovalRoom: String?): Int {
+        val jobs = database.groupDmScrubJobDao()
+        if (adminRemovalRoom == null) jobs.enqueueDue(now)
+        val pending = adminRemovalRoom?.let { jobs.pendingAdminRemoval(it) } ?: jobs.pending()
+        val readyForStorage = mutableListOf<GroupDmScrubJob>()
+        var deleted = 0
+
+        pending.forEach { job ->
+            if (jobs.claim(job.chatRoomId, job.rumorId, job.generation) != 1) return@forEach
+            val claimed = job.copy(generation = job.generation + 1)
+            try {
+                if (claimed.reason == GroupDmScrubReason.ADMIN_REMOVAL && claimed.signingSessionId == null) {
+                    if (claimed.artifactsDeletedAt == null) {
+                        database.marmotInnerEventDao().sanitizeTransport(
+                            chatRoomId = claimed.chatRoomId,
+                            kinds = listOf(GroupEcdhEvents.PARTIALS, GroupEcdhEvents.FAILURE),
+                            at = now,
+                        )
+                        if (!jobs.purgeRoom(claimed, now)) return@forEach
+                    }
+                    readyForStorage += claimed
+                    return@forEach
+                }
+                if (claimed.artifactsDeletedAt == null) {
+                    val contentClean = claimed.signingSessionId?.let { sessionId ->
+                        val terminal = redactTerminalSeals(database, sessionId)
+                        if (terminal) {
+                            database.marmotInnerEventDao().sanitizeGroupDmProposals(
+                                sessionId = sessionId,
+                                proposalKind = FrostSigningEvents.PROPOSAL,
+                                at = now,
+                            )
+                            database.groupSignedEventDao().deleteGroupDmSeals(sessionId, SealEvent.KIND)
+                        }
+                        terminal
+                    } ?: true
+                    if (!jobs.deleteVisibleArtifacts(claimed, now, contentClean)) return@forEach
+                    if (!contentClean) return@forEach
+                    deleted += 1
+                }
+                readyForStorage += claimed
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logger.e("Group DM scrub ${claimed.chatRoomId}/${claimed.rumorId} remains pending", e)
+            }
+        }
+
+        if (readyForStorage.isNotEmpty() && GroupDmScrubStorage.verifyScrub(database)) {
+            readyForStorage.forEach { job ->
+                jobs.markStorageScrubbed(job.chatRoomId, job.rumorId, job.generation, now)
+            }
+        }
+        return deleted
+    }
+
+    private suspend fun redactTerminalSeals(database: GizaDatabase, sessionId: String): Boolean {
+        val dao = database.frostSigningSessionDao()
+        val session = dao.getSessionById(sessionId) ?: return true
+        if (session.stage != FrostSigningStage.COMPLETE && session.stage != FrostSigningStage.FAILED) return false
+        val items = dao.getItems(sessionId)
+        val redacted = items.map { item ->
+            val root = Json.parseToJsonElement(item.unsignedEventJson) as? JsonObject
+                ?: throw IllegalStateException("A signing item is not an event")
+            val kind = root["kind"]?.jsonPrimitive?.intOrNull
+            if (kind != SealEvent.KIND) return@map item
+            val content = root["content"]?.jsonPrimitive?.contentOrNull
+                ?: throw IllegalStateException("A seal has no ciphertext field")
+            if (content.isEmpty()) return@map item
+            item.copy(
+                unsignedEventJson = Json.encodeToString(
+                    JsonObject.serializer(),
+                    JsonObject(root.toMutableMap().apply { put("content", JsonPrimitive("")) }),
+                )
+            )
+        }
+        if (redacted != items) dao.upsertItems(redacted)
+        return true
     }
 
     /**

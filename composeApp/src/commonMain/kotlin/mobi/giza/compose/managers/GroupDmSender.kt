@@ -146,6 +146,7 @@ object GroupDmSender {
      * waiting for the signature. Idempotent.
      */
     suspend fun record(database: GizaDatabase, session: FrostSigningSession, roomId: HexKey, rumor: Event, manifest: GroupDmManifest) {
+        if (database.groupDmScrubJobDao().hasSigningSession(session.id)) return
         val dao = database.groupDmDao()
         dao.insertMessage(
             GroupDmMessage(
@@ -190,6 +191,7 @@ object GroupDmSender {
      * signed seals every signer holds, and owes them again. Whether there was anything to send.
      */
     suspend fun sendAgain(database: GizaDatabase, signingSessionId: String): Boolean {
+        if (database.groupDmScrubJobDao().hasSigningSession(signingSessionId)) return false
         val signed = database.groupDmDao().getOutbound(signingSessionId).mapNotNull { row ->
             database.groupSignedEventDao().getById(row.sealId)?.toEvent()
         }
@@ -201,10 +203,11 @@ object GroupDmSender {
     }
 
     private suspend fun wrapOwed(database: GizaDatabase, signingSessionId: String, signedEvents: List<Event>): Int {
+        if (database.groupDmScrubJobDao().hasSigningSession(signingSessionId)) return 0
         val dao = database.groupDmDao()
         var wrapped = 0
         // The rumor's lifetime, which quartz turns into the wrap's own expiry (D5).
-        val lifetime = database.disappearingDao().groupDmRumorOf(signingSessionId)?.let { json ->
+        val lifetime = database.groupDmDao().getMessageBySigningSession(signingSessionId)?.rumorJson?.let { json ->
             val createdAt = runCatching { com.vitorpamplona.quartz.nip59Giftwrap.rumors.Rumor.fromJson(json).createdAt }.getOrNull()
             val expiry = DisappearingMessages.expirationOfRumorJson(json)
             if (createdAt != null && expiry != null) expiry - createdAt else null

@@ -2,8 +2,11 @@ package mobi.giza.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Query
+import androidx.room3.Transaction
 import androidx.room3.Upsert
+import kotlin.time.Instant
 import mobi.giza.compose.database.model.MarmotInnerEvent
+import mobi.giza.compose.nostr.groupdm.GroupDmManifest
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -31,7 +34,10 @@ interface MarmotInnerEventDao {
      * sends shares one. Ordering that is only ever "some row with this timestamp"
      * would let two passes disagree about what comes next.
      */
-    @Query("SELECT * FROM MarmotInnerEvent WHERE publicKey = :publicKey AND marmotGroupEventId IS NULL ORDER BY createdAt ASC, id ASC")
+    @Query(
+        "SELECT * FROM MarmotInnerEvent WHERE publicKey = :publicKey AND marmotGroupEventId IS NULL " +
+            "AND deletedAt IS NULL ORDER BY createdAt ASC, id ASC"
+    )
     fun observeUnprocessedMarmotInnerEvents(publicKey: String): Flow<List<MarmotInnerEvent>>
 
     @Upsert
@@ -94,5 +100,56 @@ interface MarmotInnerEventDao {
 
     @Query("UPDATE MarmotGroupEvent SET encryptedContent = '' WHERE id IN (:ids)")
     suspend fun sanitizeOuterGroupEventsByIds(ids: List<String>): Int
+
+    @Query(
+        "SELECT * FROM MarmotInnerEvent WHERE kind = :proposalKind " +
+            "AND tags LIKE '%' || :sessionId || '%' ORDER BY createdAt ASC, id ASC"
+    )
+    suspend fun getGroupDmProposals(sessionId: String, proposalKind: Int): List<MarmotInnerEvent>
+
+    @Query("UPDATE MarmotGroupEvent SET encryptedContent = '' WHERE id = :groupEventId")
+    suspend fun blankGroupEventPayload(groupEventId: String): Int
+
+    @Query("UPDATE NostrEvent SET content = '' WHERE id = :groupEventId")
+    suspend fun blankNostrEventPayload(groupEventId: String): Int
+
+    @Transaction
+    suspend fun sanitizeGroupDmProposals(sessionId: String, proposalKind: Int, at: Instant): Int {
+        val proposals = getGroupDmProposals(sessionId, proposalKind)
+        proposals.forEach { proposal ->
+            proposal.marmotGroupEventId?.let { groupEventId ->
+                blankGroupEventPayload(groupEventId)
+                blankNostrEventPayload(groupEventId)
+            }
+            upsert(
+                proposal.copy(
+                    tags = proposal.tags.filterNot {
+                        it.firstOrNull() == GroupDmManifest.MANIFEST_TAG ||
+                            it.firstOrNull() == GroupDmManifest.SLOT_TAG
+                    }.toTypedArray(),
+                    content = "",
+                    updatedAt = at,
+                    deletedAt = at,
+                )
+            )
+        }
+        return proposals.size
+    }
+
+    @Query("SELECT * FROM MarmotInnerEvent WHERE chatRoomId = :chatRoomId AND kind IN (:kinds)")
+    suspend fun getTransportByRoomAndKinds(chatRoomId: String, kinds: List<Int>): List<MarmotInnerEvent>
+
+    @Transaction
+    suspend fun sanitizeTransport(chatRoomId: String, kinds: List<Int>, at: Instant): Int {
+        val events = getTransportByRoomAndKinds(chatRoomId, kinds)
+        events.forEach { event ->
+            event.marmotGroupEventId?.let { groupEventId ->
+                blankGroupEventPayload(groupEventId)
+                blankNostrEventPayload(groupEventId)
+            }
+            upsert(event.copy(tags = emptyArray(), content = "", updatedAt = at, deletedAt = at))
+        }
+        return events.size
+    }
 
 }

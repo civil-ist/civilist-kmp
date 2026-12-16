@@ -6,26 +6,42 @@ import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip59Giftwrap.rumors.RumorAssembler
+import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.FrostSigningItem
+import mobi.giza.compose.database.model.FrostSigningSession
+import mobi.giza.compose.database.model.GroupConversationKey
 import mobi.giza.compose.database.model.GroupDmMessage
 import mobi.giza.compose.database.model.GroupDmOutbound
 import mobi.giza.compose.database.model.GroupDmWrap
 import mobi.giza.compose.database.model.GroupDmWrapState
+import mobi.giza.compose.database.model.GroupEcdhPartial
+import mobi.giza.compose.database.model.GroupEcdhRound
 import mobi.giza.compose.database.model.GroupInboxMessage
+import mobi.giza.compose.database.model.GroupSignedEvent
+import mobi.giza.compose.database.model.MarmotGroupEvent
+import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Profile
+import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.nostr.DisappearingMessages.DAY
 import mobi.giza.compose.nostr.DisappearingMessages.HOUR
 import mobi.giza.compose.nostr.confederation.ConfederationKinds
+import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import mobi.giza.compose.nostr.groupdm.EcdhPurpose
+import mobi.giza.compose.nostr.groupdm.GroupDmManifest
 
 /**
  * docs/disappearing-messages.md, Phase 7: a group's expired messages leave the device with the
@@ -36,18 +52,21 @@ class DisappearingGroupMessagesJvmTest {
     private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
 
     @AfterTest
-    fun closeDb() = db.close()
+    fun closeDb() {
+        GroupDmScrubStorage.verifyScrub = { it.scrubFreedPagesAndVacuumVerified() }
+        db.close()
+    }
 
     private val user = KeyPair().pubKey.toHexKey()
     private val group = KeyPair().pubKey.toHexKey()
     private val alice = KeyPair().pubKey.toHexKey()
     private val createdAt = 1_800_000_000L
 
-    private suspend fun seed() {
+    private suspend fun seed(database: GizaDatabase = db) {
         val nostrEventId = user.take(63) + "f"
-        db.nostrEventDao().upsert(NostrEvent(id = nostrEventId, pubKey = user, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)))
-        db.profileDao().upsert(Profile(publicKey = user, userName = "member", nostrEventId = nostrEventId))
-        db.chatRoomDao().upsert(ChatRoom(id = group, userPublicKey = user, subject = "group", description = null, mlsGroupState = null))
+        database.nostrEventDao().upsert(NostrEvent(id = nostrEventId, pubKey = user, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)))
+        database.profileDao().upsert(Profile(publicKey = user, userName = "member", nostrEventId = nostrEventId))
+        database.chatRoomDao().upsert(ChatRoom(id = group, userPublicKey = user, subject = "group", description = null, mlsGroupState = null))
     }
 
     private fun rumor(kind: Int, from: String, expiry: Long?): Event {
@@ -55,11 +74,94 @@ class DisappearingGroupMessagesJvmTest {
         return RumorAssembler.assembleRumor(from, EventTemplate(createdAt, kind, tags, "dumela"))
     }
 
+    private fun signingSession(id: String, stage: FrostSigningStage) = FrostSigningSession(
+        id = id,
+        chatRoomId = group,
+        coordinatorPublicKey = user,
+        userPublicKey = user,
+        dkgSessionId = "dkg-$id",
+        threshold = 1,
+        participantCount = 1,
+        signerId = 1,
+        stage = stage,
+    )
+
+    private fun seal(sessionId: String, index: Int, ciphertext: String): FrostSigningItem {
+        val event = RumorAssembler.assembleRumor(group, EventTemplate(createdAt, SealEvent.KIND, emptyArray(), ciphertext))
+        return FrostSigningItem(
+            sessionId = sessionId,
+            itemIndex = index,
+            unsignedEventJson = event.toJson(),
+            eventId = event.id,
+            nonceRandom = "",
+            signature = "f".repeat(128),
+        )
+    }
+
+    private suspend fun proposal(sessionId: String, innerId: String, groupEventId: String, content: String) {
+        db.nostrEventDao().upsert(
+            NostrEvent(
+                id = groupEventId,
+                pubKey = user,
+                kind = MarmotGroupEvent.KIND,
+                tags = emptyArray(),
+                content = "nostr payload $sessionId",
+                sig = "0".repeat(128),
+            )
+        )
+        db.marmotGroupEventDao().upsert(
+            MarmotGroupEvent(
+                id = groupEventId,
+                userPublicKey = user,
+                publicKey = user,
+                chatRoomId = group,
+                signature = "0".repeat(128),
+                encryptedContent = "marmot payload $sessionId",
+                expiresAt = null,
+            )
+        )
+        db.marmotInnerEventDao().upsert(
+            MarmotInnerEvent(
+                id = innerId,
+                publicKey = user,
+                chatRoomId = group,
+                kind = FrostSigningEvents.PROPOSAL,
+                tags = FrostSigningEvents.assembleTags(sessionId) +
+                    arrayOf(GroupDmManifest.MANIFEST_TAG, "manifest $sessionId") +
+                    arrayOf(GroupDmManifest.SLOT_TAG, user, "slot $sessionId"),
+                content = content,
+                marmotGroupEventId = groupEventId,
+            )
+        )
+    }
+
+    private fun signedEvent(id: String, sessionId: String, kind: Int, content: String) = GroupSignedEvent(
+        id = id,
+        chatRoomId = group,
+        publicKey = group,
+        kind = kind,
+        tags = emptyArray(),
+        content = content,
+        signature = "f".repeat(128),
+        frostSigningSessionId = sessionId,
+        createdAt = Instant.fromEpochSeconds(createdAt),
+    )
+
     @Test
     fun `an expired group message goes, its wrap keeps only its id, and what was owed is dropped`(): Unit = runBlocking {
         seed()
         val received = rumor(14, alice, createdAt + HOUR)
         db.groupDmDao().insertWrap(GroupDmWrap(id = "w".repeat(64), chatRoomId = group, wrapJson = "{ciphertext}", createdAt = Instant.fromEpochSeconds(createdAt), state = GroupDmWrapState.OPENED, sealJson = "{seal}"))
+        db.groupDmDao().insertWrap(GroupDmWrap(id = "d".repeat(64), chatRoomId = group, wrapJson = "{duplicate ciphertext}", createdAt = Instant.fromEpochSeconds(createdAt), state = GroupDmWrapState.OPENED, sealJson = "{duplicate seal}", rumorId = received.id))
+        listOf(
+            Triple("wrap-round", EcdhPurpose.WRAP, "w".repeat(64)),
+            Triple("duplicate-wrap-round", EcdhPurpose.WRAP, "d".repeat(64)),
+            Triple("seal-round", EcdhPurpose.SEAL, "w".repeat(64)),
+            Triple("recipient-round", EcdhPurpose.RECIPIENT, "w".repeat(64)),
+        ).forEach { (id, purpose, ref) ->
+            db.groupDmDao().insertRound(GroupEcdhRound(id = id, chatRoomId = group, generation = 1, point = "a".repeat(64), purpose = purpose, ref = ref))
+            db.groupDmDao().insertPartial(GroupEcdhPartial(roundId = id, participantId = 1, senderPublicKey = alice, partial = "partial", proof = "proof", verified = true))
+        }
         db.groupDmDao().insertMessage(
             GroupDmMessage(rumorId = received.id, chatRoomId = group, conversationId = alice, senderPublicKey = alice, rumorJson = received.toJson(),
                 createdAt = Instant.fromEpochSeconds(createdAt), outgoing = false, wrapId = "w".repeat(64))
@@ -75,17 +177,168 @@ class DisappearingGroupMessagesJvmTest {
             GroupDmMessage(rumorId = kept.id, chatRoomId = group, conversationId = alice, senderPublicKey = alice, rumorJson = kept.toJson(),
                 createdAt = Instant.fromEpochSeconds(createdAt), outgoing = false)
         )
-        assertEquals(Instant.fromEpochSeconds(createdAt + HOUR), assertNotNull(db.groupDmDao().getMessage(received.id)).expiresAt)
+        assertEquals(Instant.fromEpochSeconds(createdAt + HOUR), assertNotNull(db.groupDmDao().getMessage(group, received.id)).expiresAt)
 
         DisappearingMessageSweeper.sweep(db, ProtocolRetention, now = Instant.fromEpochSeconds(createdAt + HOUR))
 
-        assertNull(db.groupDmDao().getMessage(received.id))
-        assertNull(db.groupDmDao().getMessage(sent.id))
-        assertNotNull(db.groupDmDao().getMessage(kept.id), "a message with no expiry was swept")
+        assertNull(db.groupDmDao().getMessage(group, received.id))
+        assertNull(db.groupDmDao().getMessage(group, sent.id))
+        assertNotNull(db.groupDmDao().getMessage(group, kept.id), "a message with no expiry was swept")
         val wrap = assertNotNull(db.groupDmDao().getWrap("w".repeat(64)), "the ledger row went, so a re-sync would file it again")
         assertEquals("", wrap.wrapJson)
         assertNull(wrap.sealJson)
+        val duplicate = assertNotNull(db.groupDmDao().getWrap("d".repeat(64)))
+        assertEquals("", duplicate.wrapJson)
+        assertNull(duplicate.sealJson)
+        assertNull(db.groupDmDao().getRound("wrap-round"))
+        assertNull(db.groupDmDao().getRound("duplicate-wrap-round"))
+        assertNotNull(db.groupDmDao().getRound("seal-round"))
+        assertNotNull(db.groupDmDao().getRound("recipient-round"))
+        assertEquals(1, db.groupDmDao().getPartials("seal-round").size)
+        assertEquals(1, db.groupDmDao().getPartials("recipient-round").size)
         assertEquals(emptyList(), db.groupDmDao().getOutbound("session"))
+    }
+
+    @Test
+    fun `terminal expiry deletes signing artifacts and preserves unrelated authenticated state`(): Unit = runBlocking {
+        seed()
+        val targetId = "target-session-0001"
+        val otherId = "other-session-0002"
+        val targetItems = listOf(seal(targetId, 0, "target ciphertext one"), seal(targetId, 1, "target ciphertext two"))
+        val otherItem = seal(otherId, 0, "unrelated ciphertext")
+        val targetSession = signingSession(targetId, FrostSigningStage.COMPLETE)
+        val otherSession = signingSession(otherId, FrostSigningStage.COMPLETE)
+        db.frostSigningSessionDao().upsertSessionAndItems(targetSession, targetItems)
+        db.frostSigningSessionDao().upsertSessionAndItems(otherSession, listOf(otherItem))
+        val targetBefore = assertNotNull(db.frostSigningSessionDao().getSessionById(targetId))
+        val otherBefore = assertNotNull(db.frostSigningSessionDao().getSessionById(otherId))
+        val sent = rumor(14, group, createdAt + HOUR)
+        db.groupDmDao().insertMessage(
+            GroupDmMessage(rumorId = sent.id, chatRoomId = group, conversationId = alice, senderPublicKey = group, rumorJson = sent.toJson(),
+                createdAt = Instant.fromEpochSeconds(createdAt), outgoing = true, signingSessionId = targetId)
+        )
+        targetItems.forEach { item ->
+            db.groupDmDao().insertOutbound(GroupDmOutbound(signingSessionId = targetId, sealId = item.eventId, chatRoomId = group,
+                recipient = alice, relays = "", wrapJson = "outbound ${item.eventId}"))
+            db.groupSignedEventDao().upsert(signedEvent(item.eventId, targetId, SealEvent.KIND, "signed ${item.eventId}"))
+        }
+        val nonSeal = signedEvent("5".repeat(64), targetId, 1, "unrelated statement")
+        val otherSeal = signedEvent(otherItem.eventId, otherId, SealEvent.KIND, "unrelated seal")
+        db.groupSignedEventDao().upsert(nonSeal)
+        db.groupSignedEventDao().upsert(otherSeal)
+        proposal(targetId, "1".repeat(64), "2".repeat(64), "target proposal")
+        proposal(otherId, "3".repeat(64), "4".repeat(64), "unrelated proposal")
+        db.groupDmDao().insertConversationKey(GroupConversationKey(group, alice, "shared secret", "round"))
+
+        DisappearingMessageSweeper.sweep(db, ProtocolRetention, now = Instant.fromEpochSeconds(createdAt + HOUR))
+
+        assertNull(db.groupDmDao().getMessage(group, sent.id))
+        assertEquals(emptyList(), db.groupDmDao().getOutbound(targetId))
+        targetItems.forEach { assertNull(db.groupSignedEventDao().getById(it.eventId)) }
+        assertNotNull(db.groupSignedEventDao().getById(nonSeal.id))
+        assertNotNull(db.groupSignedEventDao().getById(otherSeal.id))
+        assertNotNull(db.groupDmDao().getConversationKey(group, alice), "the conversation key went with one expired message")
+
+        val targetAfterItems = db.frostSigningSessionDao().getItems(targetId)
+        assertEquals(listOf(0, 1), targetAfterItems.map { it.itemIndex })
+        assertEquals(targetItems.map { it.eventId }, targetAfterItems.map { it.eventId })
+        assertEquals(targetItems.map { it.signature }, targetAfterItems.map { it.signature })
+        targetAfterItems.forEach { assertEquals("", Event.fromJson(it.unsignedEventJson).content) }
+        assertEquals(otherItem, db.frostSigningSessionDao().getItems(otherId).single())
+        val targetAfter = assertNotNull(db.frostSigningSessionDao().getSessionById(targetId))
+        assertNotEquals(targetBefore.stateAuthMac, targetAfter.stateAuthMac)
+        assertEquals(targetBefore.copy(stateAuthMac = targetAfter.stateAuthMac), targetAfter)
+        assertEquals(targetAfter.stateAuthMac, db.frostSigningSessionLedgerDao().getMac(targetId))
+        assertEquals(otherBefore, db.frostSigningSessionDao().getSessionById(otherId))
+
+        val targetProposal = assertNotNull(db.marmotInnerEventDao().getById("1".repeat(64)))
+        assertEquals("", targetProposal.content)
+        assertNotNull(targetProposal.deletedAt)
+        assertFalse(targetProposal.tags.any { it.firstOrNull() == GroupDmManifest.MANIFEST_TAG || it.firstOrNull() == GroupDmManifest.SLOT_TAG })
+        assertEquals("unrelated proposal", db.marmotInnerEventDao().getById("3".repeat(64))?.content)
+        assertEquals("", db.marmotGroupEventDao().getMarmotGroupEventById("2".repeat(64))?.encryptedContent)
+        assertEquals("", db.nostrEventDao().getNostrEventById("2".repeat(64))?.content)
+        assertEquals("marmot payload $otherId", db.marmotGroupEventDao().getMarmotGroupEventById("4".repeat(64))?.encryptedContent)
+        assertEquals("nostr payload $otherId", db.nostrEventDao().getNostrEventById("4".repeat(64))?.content)
+
+        assertFalse(GroupDmSender.sendAgain(db, targetId))
+        val room = assertNotNull(db.chatRoomDao().findChatRoomById(group))
+        assertFalse(FrostSigningManager.resend(db, room, targetId))
+        GroupDmSender.record(db, targetSession, group, sent, GroupDmManifest(emptyList(), null))
+        assertNull(db.groupDmDao().getMessage(group, sent.id), "a replayed proposal resurrected the expired message")
+    }
+
+    @Test
+    fun `a live signing session loses visible content but waits for terminal redaction`(): Unit = runBlocking {
+        seed()
+        val sessionId = "live-session-0003"
+        val item = seal(sessionId, 0, "live ciphertext")
+        val session = signingSession(sessionId, FrostSigningStage.COLLECTING_NONCES)
+        db.frostSigningSessionDao().upsertSessionAndItems(session, listOf(item))
+        proposal(sessionId, "6".repeat(64), "7".repeat(64), "live proposal")
+        val sent = rumor(14, group, createdAt + HOUR)
+        db.groupDmDao().insertMessage(
+            GroupDmMessage(rumorId = sent.id, chatRoomId = group, conversationId = alice, senderPublicKey = group, rumorJson = sent.toJson(),
+                createdAt = Instant.fromEpochSeconds(createdAt), outgoing = true, signingSessionId = sessionId)
+        )
+        db.groupDmDao().insertOutbound(GroupDmOutbound(signingSessionId = sessionId, sealId = item.eventId, chatRoomId = group,
+            recipient = alice, relays = "", wrapJson = "live outbound"))
+        var storageAttempted = false
+        GroupDmScrubStorage.verifyScrub = {
+            storageAttempted = true
+            true
+        }
+
+        DisappearingMessageSweeper.sweep(db, ProtocolRetention, now = Instant.fromEpochSeconds(createdAt + HOUR))
+
+        assertNull(db.groupDmDao().getMessage(group, sent.id))
+        assertEquals(emptyList(), db.groupDmDao().getOutbound(sessionId))
+        assertEquals(item, db.frostSigningSessionDao().getItems(sessionId).single())
+        assertEquals("live proposal", db.marmotInnerEventDao().getById("6".repeat(64))?.content)
+        assertEquals("marmot payload $sessionId", db.marmotGroupEventDao().getMarmotGroupEventById("7".repeat(64))?.encryptedContent)
+        val pending = assertNotNull(db.groupDmScrubJobDao().get(group, sent.id))
+        assertNull(pending.artifactsDeletedAt)
+        assertNull(pending.storageScrubbedAt)
+        assertFalse(storageAttempted, "a live session's signing artifacts were treated as clean")
+
+        GroupDmScrubStorage.verifyScrub = { it.scrubFreedPagesAndVacuumVerified() }
+        val current = assertNotNull(db.frostSigningSessionDao().getSessionById(sessionId))
+        db.frostSigningSessionDao().upsert(current.copy(stage = FrostSigningStage.COMPLETE))
+        DisappearingMessageSweeper.sweep(db, ProtocolRetention, now = Instant.fromEpochSeconds(createdAt + HOUR + 1))
+
+        assertEquals("", Event.fromJson(db.frostSigningSessionDao().getItems(sessionId).single().unsignedEventJson).content)
+        assertEquals("", db.marmotInnerEventDao().getById("6".repeat(64))?.content)
+        assertEquals("", db.marmotGroupEventDao().getMarmotGroupEventById("7".repeat(64))?.encryptedContent)
+        val complete = assertNotNull(db.groupDmScrubJobDao().get(group, sent.id))
+        assertNotNull(complete.artifactsDeletedAt)
+        assertNotNull(complete.storageScrubbedAt)
+        assertTrue(complete.generation > pending.generation)
+    }
+
+    @Test
+    fun `a failed storage scrub resumes from the durable artifact checkpoint`(): Unit = runBlocking {
+        seed()
+        val received = rumor(14, alice, createdAt + HOUR)
+        val wrapId = "8".repeat(64)
+        db.groupDmDao().insertWrap(GroupDmWrap(id = wrapId, chatRoomId = group, wrapJson = "wrap ciphertext",
+            createdAt = Instant.fromEpochSeconds(createdAt), state = GroupDmWrapState.OPENED, sealJson = "seal ciphertext"))
+        db.groupDmDao().insertMessage(GroupDmMessage(rumorId = received.id, chatRoomId = group, conversationId = alice,
+            senderPublicKey = alice, rumorJson = received.toJson(), createdAt = Instant.fromEpochSeconds(createdAt), outgoing = false, wrapId = wrapId))
+        GroupDmScrubStorage.verifyScrub = { false }
+
+        DisappearingMessageSweeper.sweep(db, ProtocolRetention, now = Instant.fromEpochSeconds(createdAt + HOUR))
+
+        val pending = assertNotNull(db.groupDmScrubJobDao().get(group, received.id))
+        assertNotNull(pending.artifactsDeletedAt)
+        assertNull(pending.storageScrubbedAt)
+        assertNull(db.groupDmDao().getMessage(group, received.id))
+        GroupDmScrubStorage.verifyScrub = { it.scrubFreedPagesAndVacuumVerified() }
+
+        DisappearingMessageSweeper.sweep(db, ProtocolRetention, now = Instant.fromEpochSeconds(createdAt + HOUR + 1))
+
+        val complete = assertNotNull(db.groupDmScrubJobDao().get(group, received.id))
+        assertNotNull(complete.storageScrubbedAt)
+        assertTrue(complete.generation > pending.generation)
     }
 
     @Test

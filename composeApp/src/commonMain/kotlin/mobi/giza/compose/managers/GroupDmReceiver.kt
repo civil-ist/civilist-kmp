@@ -160,10 +160,10 @@ object GroupDmReceiver {
             } else if (DisappearingMessages.expirationOf(rumor.tags, rumor.createdAt)?.let { DisappearingMessages.isExpired(it, Clock.System.now().epochSeconds) } == true) {
                 // NIP-40: already gone. Not filed, and the ledger keeps the wrap's id but not its
                 // words, so a re-sync does not open it again (docs/disappearing-messages.md, D6).
-                dao.upsertWrap(ledger.copy(state = GroupDmWrapState.OPENED, wrapJson = "", sealJson = null))
+                dao.upsertWrap(ledger.copy(state = GroupDmWrapState.OPENED, wrapJson = "", sealJson = null, rumorId = rumor.id))
             } else {
                 file(database, context.roomId, rumor, wrapId = ledger.id)
-                dao.upsertWrap(ledger.copy(state = GroupDmWrapState.OPENED))
+                dao.upsertWrap(ledger.copy(state = GroupDmWrapState.OPENED, rumorId = rumor.id))
             }
             changed = true
         }
@@ -201,11 +201,15 @@ object GroupDmReceiver {
         val admins = RoomAdmins.of(database, chatRoomId)?.admins ?: return false
         if (userPublicKey in admins) return false
         val dao = database.groupDmDao()
-        val holds = dao.getConversationKeys(chatRoomId).isNotEmpty() || dao.getMessages(chatRoomId).isNotEmpty() ||
-            dao.getAllOpenRounds().any { it.chatRoomId == chatRoomId } || dao.newestWrapCreatedAt(chatRoomId) != null
-        if (!holds) return false
-        dao.wipeRoom(chatRoomId)
-        database.scrubFreedPages()
+        val jobs = database.groupDmScrubJobDao()
+        if (!jobs.hasPendingAdminRemoval(chatRoomId)) {
+            val holds = dao.getConversationKeys(chatRoomId).isNotEmpty() || dao.getMessages(chatRoomId).isNotEmpty() ||
+                dao.getAllOpenRounds().any { it.chatRoomId == chatRoomId } || dao.newestWrapCreatedAt(chatRoomId) != null
+            if (!holds) return false
+            jobs.enqueueAdminRemoval(chatRoomId)
+        }
+        DisappearingMessageSweeper.scrubAdminRemoval(database, chatRoomId)
+        if (jobs.hasPendingAdminRemoval(chatRoomId)) return false
         database.chatMessageDao().upsert(
             mobi.giza.compose.database.model.ChatMessage(
                 senderPublicKey = userPublicKey,
