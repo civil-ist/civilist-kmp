@@ -1,0 +1,478 @@
+# Delivery receipts: sending, sent, delivered
+
+A plan to show, under each message a person sends, whether it is still sending, whether a relay
+has it, and whether a recipient is known to have it. It follows White Noise Android (in its own
+repository, `marmot-protocol/whitenoise-android`), which takes these states from MDK (the Marmot
+Development Kit). It goes one step further than White Noise: a message a peer is known to have
+gets a second mark. Like White Noise, it adds **no new event**. "Delivered" is worked out from
+evidence peers already send. An explicit receipt event is left as a decision for later (D9).
+
+Written against `a40851be` on 2026-12-16. Built phase by phase on
+`claude/whitenoise-android-recipients-f3de2b`, one commit per phase; each phase says what was
+built and where it differs from the plan. Not behind a flag: nothing here changes what goes on
+the wire.
+
+Read [marmot-direct-messages.md](./marmot-direct-messages.md) and
+[disappearing-messages.md](./disappearing-messages.md) before changing the send path, and
+[notifications-and-background-sync.md](./notifications-and-background-sync.md) D8 for why read
+state stays on the device.
+
+## What White Noise does
+
+White Noise Android shows a message as **Sending** from the moment it is written, and adds a
+**checkmark** once MDK says it was delivered. MDK says a send was delivered in either of two cases:
+
+1. **A relay acknowledged it.** The Marmot Nostr transport says a publish is acknowledged when a
+   relay answers NIP-01 `OK true`, or returns the exact event to a REQ. A queued or unanswered
+   send is not an acknowledgement, and neither is an error, a timeout or a rejecting `OK`
+   (`marmot-protocol/marmot`, `transports/nostr.md`, "Publish targets and acknowledgements").
+   One acknowledgement is enough. The other relays are still tried.
+2. **A peer confirmed it.** A send can be marked failed (`local_publish_failed`) and then have an
+   authenticated peer react to it. That reaction proves the peer received the message, so MDK
+   sets `recipient_confirmed`. The message then shows as delivered, its "Delivery not confirmed"
+   warning goes, and it is never resent (`marmot-protocol/mdk#1291`). Self-reactions,
+   malformed references and reactions that are later invalidated do not count. Losing the
+   confirmation brings the uncertainty back, with Discard offered but not Retry.
+
+White Noise has **no read receipts** and no receipt event of any kind. Its single checkmark
+means "it left": a peer's reaction is used only to settle a send that looked failed. White Noise
+does not show a second mark for it.
+
+## Where Giza is today
+
+Most of the "sent to a relay" plumbing already exists. Nothing records delivery to a recipient.
+All paths below are under `composeApp/src/commonMain/kotlin/mobi/giza/compose/`.
+
+- **The outbound queue already records relay acceptance.** Each relay gets its own
+  `BroadcastNostrEventRequest` row with one of these states: `pending`, `processing`,
+  `published`, `failed` or `rejected` (`database/model/BroadcastStatus.kt`). An accepted `OK`
+  writes a `BroadcastNostrEventReceipt`, and, for a chat message, a
+  `ChatMessageBroadcastNostrEventReceiptRelation`
+  (`database/repository/DatabaseNostrRepository.kt`, `broadcastProcessedInternal`). A relay
+  that returns our own event in answer to a REQ upgrades the request in the same way
+  (`reconcileBroadcastRequestsFromRelay`). This matches the Marmot acknowledgement rule.
+- **The bubble already draws a status icon** (`ui/composable/widgets/chat/ChatTranscript.kt`, in
+  the time row). Five branches decide it:
+  - a receipt relation means ✓ "Message sent";
+  - rejected by every relay means ⚠ "Message rejected by relays";
+  - a request relation means 🕓 "Sending message";
+  - an event relation means "signed and sealed";
+  - anything else means "unsealed".
+
+  The descriptions are hard-coded English, which breaks the string-catalogue rule.
+- **In NIP-17, ✓ can be wrong.** `sealGiftWrapPayload` writes one wrap for each participant,
+  and the sender's own copy is one of them. `persistAndBroadcastGiftWrap` links every wrap's
+  requests to the message (`database/dao/NostrNip17Dao.kt`). So the first relay to accept
+  *any* wrap draws the ✓, and that includes the wrap addressed to the sender. A message whose
+  only accepted copy is the sender's own shows as sent when it reached no one.
+- **There is no status column.** `ChatMessage` has none. Status is worked out from the relation
+  tables through `LocalChatMessage` (`database/model/intermdiate/LocalChatMessage.kt`).
+- **Peers' reactions are not understood.**
+  - A NIP-17 kind 7 rumor falls through to an "Unsupported event" log (`database/dao/NostrDao.kt`).
+  - A Marmot kind 7 has no arm in `ChatMessage.applyInnerEvent`, so it becomes a raw-JSON bubble
+    (`database/model/ChatMessage.kt`, `else -> unsupported()`). Every reaction a White Noise
+    member sends in a shared group shows up in Giza as JSON.
+- **Few messages point at other messages.**
+  - Thread replies carry a NIP-10 root `e` tag, which is kept as `threadRootEventId`.
+  - `replyToMessageId` and `quotedMessageId` exist but are never set.
+- **Read state is local** (`ChatRoom.lastReadMessageId`) and stays local.
+- **Group-as-sender conversations have their own states.** Group DMs (`GroupDmOutgoingState`) and
+  group inbox replies are signed by a quorum, and they show their status as text.
+
+## Decisions
+
+### D1. Four states a person sees, and one they don't
+
+| State | Means | Mark |
+|---|---|---|
+| Sending | Written here, and no relay has acknowledged the copy that reaches a recipient | 🕓 |
+| Sent | For every recipient, at least one relay acknowledged the copy that reaches them | ✓ |
+| Delivered | Every recipient is known to have it (D4) | ✓✓ |
+| Not sent | For at least one recipient, every relay has refused, or retries have run out (D7) | ⚠ |
+
+"Unsealed" and "signed and sealed" are steps inside Giza that a person can do nothing about. They
+become **Sending** in the bubble. The message info sheet still shows them (Phase 5).
+
+The states are worked out from stored facts by one pure function, `DeliveryStatus.of(...)`. They
+are not written to a column, so they can never disagree with the queue that produces them.
+
+### D2. A copy addressed to yourself never counts
+
+"Sent" is decided per recipient, and the sender is not a recipient. The NIP-17 self-copy is still
+sent, because other devices need it, but it does not move the bubble. This fixes the ✓ that can
+be wrong today, and it is the first thing built (Phase 2).
+
+### D3. Recipients are stored when the message is sent
+
+A new table, `ChatMessageRecipient(chatMessageId, recipientPublicKey, wrapNostrEventId?,
+confirmedAt?, confirmedByEventId?, confirmedByKind?)`. It is keyed on the first two columns,
+and its rows are deleted along with the message. Rows are written in the same transaction as
+the send:
+
+- **NIP-17.** One row for each participant other than the sender, carrying that recipient's wrap
+  id. They are written in `persistAndBroadcastGiftWrap`, which already has `receiverPublicKey`.
+- **Marmot group.** One row for each member of the epoch the message was encrypted in, other
+  than the sender. `wrapNostrEventId` is null, because the kind 445 is shared. They are written
+  in `MarmotOutboundDao.encryptAndSendMarmotInnerEventTx`.
+- **Marmot in-group DM.** One row, for `directMessageRecipientPublicKey`.
+
+"Sent for recipient R" is not stored. It is looked up: an accepted receipt exists for R's wrap
+(NIP-17), or for the message's kind 445 (Marmot). The queue stays the only writer of acceptance,
+so the existing echo path (`reconcileBroadcastRequestsFromRelay`) is covered without a second
+write.
+
+Only `confirmed*` is written after the send, because no other table holds it.
+
+**Existing messages.**
+- A NIP-17 message can be backfilled. Each stored kind 1059 wrap names its recipient in its `p`
+  tag. A manual migration walks `ChatMessageNostrEventRelation` and writes the rows.
+- Marmot messages already sent did not record their epoch's members. They get no rows, and they
+  keep today's rule: any accepted receipt is ✓. They never show ✓✓.
+
+### D4. Delivered means a peer pointed at it
+
+Recipient R is confirmed for message M when all of the following hold:
+
+- an inbound event is authenticated as coming from R. For NIP-17 that means the seal's key
+  equals the rumor's `pubkey`, which `indexNostrEvent` already checks. For Marmot it means the
+  MLS sender leaf;
+- the event is in M's own room;
+- R is not the sender of M;
+- the event references M's protocol id in an `e` or `q` tag. M's protocol id is the rumor id
+  (`giftWrapPayloadId`) for NIP-17 and in-group DMs, and `marmotInnerEventId` for Marmot.
+
+The events that do this today are:
+
+- a thread reply whose root is M;
+- a kind 7 reaction to M (Phase 4);
+- any later kind that cites M by id.
+
+Being confirmed also settles **Not sent**, as in `mdk#1291`: if a peer has the message, the
+warning was wrong.
+
+These ids are not guessable. They exist only inside a seal or an MLS message, so a reference to
+one is strong evidence. It is not perfect evidence: a member could copy M's id out of a third
+member's reply without ever having had M. White Noise accepts the same gap for reactions, and so
+does this plan.
+
+**No chain inference.** Knowing R has message 7 says nothing about message 6. Relays drop
+events, and MLS does not order application messages for this.
+
+**A message R cannot decrypt never confirms.** Evidence has to cite M's inner id, and only a
+device that decrypted M knows it. So a message R holds but cannot read stays ✓ on the sender's
+side, and never becomes ✓✓.
+
+What R's device does with it today:
+- **Marmot group.** A kind 445 that no key opens becomes a `TYPE_UNDECRYPTABLE_OUTER_LAYER` line,
+  which a replay may replace (`UNRESOLVED_MARMOT_TYPES`). The Marmot transport holds it as
+  deferred input and tries again after the epoch changes.
+- **In-group DM.** A wrap that won't open is `Delivery.Unreadable`, and is left for a replay.
+- **NIP-17.** A wrap that won't decrypt is skipped.
+
+If a later replay decrypts M and R then replies or reacts, M confirms in the usual way.
+
+Nothing goes back to the sender, and nothing can be addressed to them: the device that failed
+does not know who sent the event. A kind 445 is signed by a throwaway key, with the sender named
+only inside MLS, and a NIP-17 wrap names its sender only in the seal inside it. A group-wide "I
+could not read outer event X" would be possible. But it would mean "it reached me", not
+"delivered", and it would belong with the work on detecting groups that have drifted apart, not
+in this plan.
+
+**What withdraws a confirmation.**
+- If the evidence is later invalidated by the protocol (an MLS branch that loses), the
+  confirmation goes too.
+- If R deletes their reply with a kind 5, R still had M, so the confirmation stays.
+- When the referencing message disappears under D2 of disappearing-messages.md, the
+  confirmation stays. It is a fact about M, and it is deleted with M.
+
+### D5. In a group, ✓✓ means everyone
+
+The bubble shows ✓✓ only when every recipient row is confirmed. Before that, a group message
+shows ✓, and the info sheet says "Delivered to 2 of 5". In a 1:1 conversation those two rules
+are the same rule.
+
+An alternative is ✓✓ at the first confirmation. It is rejected because a person would read it
+as "everyone has it".
+
+### D6. Honest about how rare ✓✓ will be
+
+Without a receipt event, most messages that arrive never get ✓✓. Nobody replies to every
+message. So the info sheet has to say what ✓ and ✓✓ mean, and that a missing ✓✓ is not a
+failure. The proposed wording is: "Delivered means they replied or reacted. A message can
+arrive without Giza being able to tell."
+
+This is the cost of D9. It is also the main reason to revisit D9.
+
+### D7. Not sent, and sending again
+
+A recipient is **not sent** when every one of its requests is `rejected`. A `failed` request is
+always retried, at the latest on the next start (Phase 0, check 1), so it stays **Sending**.
+
+**Send again** puts the *same signed bytes* back on the queue:
+- to the relays that refused;
+- for NIP-17, also to any relay the recipient has announced in kind 10050 since the message was
+  sent.
+
+It never builds a new event. A new event would get a new id, would lose any confirmation, and,
+for Marmot, would break the transport rule that a retry republishes the identical obligation.
+
+### D8. Out of scope: group-as-sender conversations, read receipts, sending reactions
+
+- **Group DMs and inbox replies** keep their own states. Their sender is a quorum, and their
+  "sent" already means a relay took the quorum's wraps. They can adopt `DeliveryStatus` later.
+- **Read receipts** are not part of this plan. Read state stays on the device
+  (notifications-and-background-sync.md, D8).
+- **Sending reactions** is a feature of its own. This plan only *receives* them (Phase 4).
+
+### D9. No receipt event, for now
+
+An explicit delivery receipt would make ✓✓ the norm. The recipient's Giza would send a small
+event citing the ids it had just unwrapped or decrypted. The plan holds back from it for four
+reasons:
+
+- **There is no spec.** Neither NIP-17 nor Marmot defines one. A kind Giza made up would show
+  as a raw-JSON bubble in Bennu, and as an unsupported payload in White Noise, until they
+  adopted it. Giza does exactly the same thing to White Noise's reactions today.
+- **It costs traffic.** In a Marmot group every receipt goes to every member, so N members make
+  about N² events per message, each one MLS-encrypted.
+- **It leaks presence.** A receipt tells the sender, or the whole group, when a device was
+  online. It would have to be a setting, and it would probably be off by default.
+- **It needs classifying.** As a new sent kind it would need a `DisappearingMessages.classOf`
+  class, a `ProtocolRetention` rule, and an entry in `DisappearingMessagesTest`'s registry.
+
+So it is Phase 7, and it starts with a proposal to `marmot-protocol/marmot` rather than code.
+
+## Phases
+
+Each phase is one commit, and each one leaves `./gradlew check` green.
+
+### Phase 0: this document, and six checks
+
+1. **Retry budget.** Confirm what happens when a `failed` request runs out of retries
+   (`SynchronizationViewModel.retryFailedBroadcasts` and `sweepFailedBroadcasts`, and
+   `FailedBroadcastRetryTrackerTest`). If nothing marks it terminal, D7's "not sent" has
+   nothing to read, and Phase 2 adds a terminal marker.
+2. **Epoch members.** Confirm where the encrypting epoch's member list can be read inside
+   `encryptAndSendMarmotInnerEventTx`, for both the engine path (current profile) and the
+   legacy `MlsGroup` path.
+3. **Wrap tags.** Confirm that every stored kind 1059 written by `sealGiftWrapPayload` carries
+   exactly one `p` tag for its recipient. D3's backfill depends on it.
+4. **Recipient tags.** Confirm what White Noise puts on a kind 7 inside MLS. MDK indexes an `e`
+   edge to the inner id, so check for a `p` tag and for a `k` tag. Also confirm what Bennu sends,
+   if anything.
+5. **Thread replies.** Confirm that Giza's own thread replies reference the root by the right id
+   in both families: the rumor id in NIP-17, and the inner id in Marmot. They are the only
+   evidence available before Phase 4.
+6. **Page cost.** Measure the cost of the extra `@Relation`s on a transcript page of 200
+   messages, before and after (`LocalChatMessage` gains two lists).
+
+**Done when:** the answers are written into this document, and any check that fails has changed
+the phase it affects.
+
+**Built.** The answers:
+
+1. **Retry budget: no terminal state.** `FailedBroadcastRetryTracker` caps retries at six per
+   request *per session*, in memory. The next start requeues `failed` rows again
+   (`requeueStaleBroadcastNostrEventRequests`). Nothing persists "gave up", so a `failed` row is
+   always going to be tried again. D7 changes: **Not sent** is a recipient whose every request is
+   `rejected`, which is today's rule applied per recipient. A `failed` row stays **Sending**.
+   Adding a terminal marker would change how the queue behaves across restarts, and is left out.
+2. **Epoch members: available.** `encryptAndSendMarmotInnerEventTx` already holds `activeGroup`
+   (the engine's group for current-profile rooms, the argument for legacy ones) for its relay
+   list. `activeGroup.members()` gives the leaves. A `Credential.Basic` identity is the member's
+   key, which is how `Participant.fromMlsGroup` reads it. Encrypting does not change the epoch,
+   so the members read after encryption are the ones it was encrypted to.
+3. **Wrap tags: one `p` each.** `sealGiftWrapPayload` signs each kind 1059 with exactly one
+   `PTag` for its participant, plus an optional `expiration`. The backfill can rely on it.
+4. **White Noise reactions: `e` only.** MDK's reactions are kind 7 with
+   `["e", <target inner id>]` and the emoji as content. A reaction is retracted by a kind 5 that
+   cites the reaction's id. Giza reads the last `e` tag (NIP-25), and does not need `p` or `k`.
+5. **Thread replies: Marmot group rooms only.** `sendChatMessage` adds thread tags only on the
+   MLS path and never for an in-group DM. Thread buckets are keyed by the root's lowercase
+   `marmotInnerEventId` (`ChatThreads`). So before Giza sends reactions, ✓✓ can only come from a
+   thread reply in a Marmot group, or from a White Noise member's reaction there. NIP-17 rooms
+   and in-group DMs have no source of evidence that a Giza peer sends today. D6's warning
+   counts double for them.
+6. **Page cost: reasoned, not measured.** The transcript is not paged. It loads the whole room
+   in one `@Transaction` query, and each `@Relation` is a single batched `IN` query. Two more
+   relations add two batched queries to each emission, and add two tables to the set that
+   re-triggers the flow. Relay acceptances already re-trigger it through the receipt relation.
+   No benchmark exists to measure this against. Phase 6's device run watches for it instead.
+
+### Phase 1: pin today's behaviour, and the pure core
+
+- Add `DeliveryStatus` (sealed: `Sending`, `Sent(confirmed, total)`, `Delivered`, `NotSent`) and
+  `DeliveryStatus.of(message, recipients, receipts, requests, ownPublicKey)` in commonMain, with
+  no database access. Legacy messages without recipient rows take today's rule.
+- Move the bubble's five branches onto it, collapsing the two internal states into `Sending`.
+  Behaviour is otherwise unchanged in this phase. The self-copy bug is pinned by a test that is
+  expected to fail, and is fixed in Phase 2.
+- Move the descriptions into `strings.xml`, in sentence case: `message_sending`,
+  `message_sent`, `message_delivered`, `message_not_sent`.
+- Tests:
+  - `commonTest/.../chat/DeliveryStatusTest.kt` covers every row of D1 and D5, legacy messages,
+    and the self-copy.
+  - `BroadcastReceiptReconciliationJvmTest` keeps passing unchanged.
+
+**Done when:** the bubble reads its icon from `DeliveryStatus`, `m3Audit` counts no new
+literals, and every existing test passes.
+
+### Phase 2: storage, and an honest ✓
+
+- Add the `ChatMessageRecipient` entity and DAO. The database goes from version 61 to 62 as an
+  auto-migration, with the schema JSON committed. Add a manual migration for D3's NIP-17
+  backfill, beside `ReadMarkMigration`.
+- Write recipient rows:
+  - in `persistAndBroadcastGiftWrap`, skipping the sender;
+  - in `encryptAndSendMarmotInnerEventTx`, using the epoch members from check 2 for group
+    messages and the single recipient for in-group DMs.
+- Give `LocalChatMessage` a `recipients` list and a `broadcastNostrEventReceipts` list (through
+  the existing receipt junction). `DeliveryStatus.of` decides per recipient (D2).
+- If check 1 found no terminal state for a request whose retries ran out, add one here.
+- Tests:
+  - extend `NostrNip17DaoJvmTest` and `MarmotOutboundDaoJvmTest` (rows written; no self row);
+  - add `DeliveryRecipientsMigrationJvmTest` (backfill from `p` tags; a Marmot message keeps the
+    legacy rule);
+  - turn Phase 1's failing self-copy test green with a jvm case where only the self-wrap is
+    accepted and the message shows Sending.
+
+**Done when:** a NIP-17 message whose recipient wraps are all refused shows Sending, then Not
+sent, even though its self-copy was accepted.
+
+### Phase 3: Delivered, from replies and anything that cites a message
+
+- Add one function, `DeliveryEvidence.record(chatRoomId, authenticatedSender, referencedIds,
+  evidenceEventId, kind)`. It finds own messages in that room whose protocol id is among
+  `referencedIds`, and sets `confirmed*` on the sender's recipient row, keeping the first
+  evidence it sees. It is idempotent, and a self-sent event is a no-op.
+- Call it from both receive paths, after authentication and before the event is filed:
+  - NIP-17: `NostrDao.indexNostrEvent`, the kind 14 branch, using the rumor's `e` and `q` tags.
+  - Marmot: `fileGroupEventResult` for application events, and the in-group DM completion path,
+    using the inner event's tags.
+- Withdraw evidence where the protocol withdraws its source, if the Marmot path invalidates
+  application messages on branch recovery (D4). If it does not, say so here.
+- Tests:
+  - `jvmTest/.../chat/DeliveryEvidenceJvmTest.kt` covers:
+    - a thread reply confirms its root;
+    - a reply in another room, a self reply, an unknown id and a malformed tag confirm nothing;
+    - one confirmation in a group of three gives `Sent(1, 2)`;
+    - all three give `Delivered`;
+    - a confirmation clears `NotSent`;
+    - deleting the evidence keeps the confirmation, and deleting M deletes it.
+  - Add a two-client case to `MarmotClientInteropJvmTest`.
+
+**Done when:** in a 1:1 room on two jvm clients, a thread reply moves the root to `Delivered`
+on the sender's side.
+
+### Phase 4: receive reactions, and stop the JSON bubbles
+
+This phase stands on its own. The raw-JSON bubble is a bug today, so the phase can land before
+Phases 1–3. If it does, the evidence call is added when Phase 3 lands.
+
+- **Marmot.** Give kind 7 an arm in `ChatMessage.applyInnerEvent` that writes no line. Record
+  its `e` target as evidence (Phase 3), and keep it in a small `ChatReaction(chatMessageId,
+  reactorPublicKey, content, eventId)` table so a later feature can show it. Consider adopting
+  marmot-kmp's `MarmotAppEvent.NON_TIMELINE_KINDS` and `isTimelineRow` here rather than adding
+  arms one kind at a time. Check that list against the arms Giza has today.
+- **NIP-17.** Give kind 7 a branch in `indexNostrEvent` beside kind 14, doing the same.
+- Kind 7 is already `Written` in `DisappearingMessages`. A reaction disappears on its sender's
+  clock, and `DisappearingMessageSweeper` drops `ChatReaction` rows at `expiresAt`. Giza does
+  not send reactions, so no producer changes.
+- Tests:
+  - extend `ProtocolKindDispatchJvmTest` (kind 7 writes no line);
+  - add a White Noise–shaped kind 7 fixture from check 4;
+  - extend `DisappearingSweepJvmTest` for `ChatReaction`.
+
+**Done when:** a White Noise member's reaction in a shared group writes no bubble, and confirms
+the message it reacts to.
+
+### Phase 5: the screens
+
+- **Bubble.**
+  - Use these icons: 🕓 `Schedule`, ✓ `Done`, ✓✓ `DoneAll`, ⚠ `ErrorOutline`.
+  - Colour comes from roles: `onSurfaceVariant` for the first three and `error` for Not sent,
+    with no alpha.
+  - Each icon's description is its state's string. The state is not repeated in the text beside
+    it, so the icons are not `Decorative`.
+  - Changing state is an effects transition from `MaterialTheme.motionScheme`, and is dropped
+    under `reducedMotion`.
+- **Message info**, a new item in the message's existing `DropdownMenu` that opens a bottom
+  sheet:
+  - per recipient: name, state, and what confirmed it ("Replied", "Reacted");
+  - per relay: accepted / refused / no answer, reusing `relay_accepted`, `relay_rejected` and
+    `relay_no_answer`, and laid out like `BroadcastGroupSignedEventScreen`;
+  - the internal steps D1 hides from the bubble;
+  - the D6 explanation.
+
+  The sheet has the four states: `LoadingDataIndicator`, `EmptyState` (no recipients, e.g. a
+  note to self), `ErrorState`, and loaded. Every target is at least 48dp.
+- **Not sent.**
+  - The bubble's ⚠ opens the sheet, which offers **Send again** (D7).
+  - The outcome is reported through `rememberNotifier`, reusing `sending_again` and
+    `sent_again`.
+  - A test pins that Send again re-queues the same event id.
+- **Chat list.** The last-message row of an own message shows the same icon.
+- Tests:
+  - the sheet's view model in jvmTest (each of the four states, and per-recipient rows);
+  - Send again re-queues identical bytes and adds newly announced 10050 relays.
+
+**Done when:** `./gradlew :composeApp:m3Audit` passes with no new budget use, and every state
+can be reached from a test fixture.
+
+### Phase 6: the record, and devices
+
+Run these on two phones and the desktop build:
+
+- 1:1 NIP-17 and 1:1 Marmot: Sending, then ✓, then ✓✓ after a thread reply.
+- A group of three: "Delivered to 1 of 2", then ✓✓.
+- Airplane mode on send, staying 🕓 and then becoming ✓ on reconnect.
+- A recipient whose only relay blocks us, giving ⚠, then Send again after they add a relay.
+- A shared group with White Noise Android: their reaction gives ✓✓, and no JSON bubble.
+
+Then:
+
+- Write each phase's "built" notes into this document.
+- Add the `DeliveryRecipientsMigration` case to the release checks.
+
+### Phase 7 (decision first): an explicit receipt
+
+Not started until D9 is reopened. It begins with an issue on `marmot-protocol/marmot` that
+proposes a receipt app event, with these properties:
+
+- it is batched, and cites inner ids;
+- it is sent only for what was decrypted;
+- it is never sent for protocol kinds;
+- it is off unless the person turns it on.
+
+For NIP-17 it is a rumor kind with the same shape. Giza implements it only once the shape is
+agreed. That way the first Bennu or White Noise peer to see one does not get a JSON bubble.
+`DeliveryEvidence.record` takes it as one more source, so nothing above changes.
+
+## Risks
+
+- **People read ✓✓ the way other messengers use it.** D6's wording and the info sheet are the
+  mitigation. A device run should check that a person without context does not read a missing
+  ✓✓ as a failure.
+- **The epoch's members at send time are wrong for a message that waits.** A Marmot message is
+  encrypted when the queue reaches it, not when it is written, so the rows are written at
+  encryption (D3). A member added in between gets a row and can confirm. A member removed in
+  between cannot decrypt the message and does not get a row.
+- **Page cost.** There are two more `@Relation`s for each transcript page. Check 6 measures
+  this. If it matters, the recipient summary moves into one aggregated query.
+- **Backfill on large databases.** The NIP-17 backfill parses one wrap per recipient per
+  message. It runs in batches inside the migration, and its time is measured on the largest
+  test database.
+
+## Checking the work
+
+```bash
+./gradlew :composeApp:m3Audit
+```
+
+```bash
+./gradlew :composeApp:compileDebugKotlinAndroid :composeApp:jvmTest
+```
+
+```bash
+./gradlew check
+```
