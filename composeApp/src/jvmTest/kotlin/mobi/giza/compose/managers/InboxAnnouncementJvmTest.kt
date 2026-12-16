@@ -1,18 +1,22 @@
 package mobi.giza.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.FrostSigningSession
+import mobi.giza.compose.database.model.GroupSignedEvent
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.model.InboxKeyState
 import mobi.giza.compose.database.model.NostrEvent
@@ -37,6 +41,24 @@ class InboxAnnouncementJvmTest {
     fun close() = harness.close()
 
     private suspend fun group() = listOf("alice", "bob", "carol").map { harness.device(it) }
+
+    private val now get() = Clock.System.now().epochSeconds
+
+    private fun signedAsGroup(template: EventTemplate<Event>): Event = GroupFixtures.signedAsRoom(
+        harness.keyMaterial,
+        template.kind,
+        template.tags,
+        template.content,
+        template.createdAt,
+    )
+
+    private suspend fun GroupInboxHarness.Device.storeAnnouncement(event: Event, local: Boolean = false) {
+        if (local) {
+            db.groupSignedEventDao().upsert(GroupSignedEvent.fromEvent(event, harness.roomId))
+        } else {
+            db.nostrEventDao().upsert(assertNotNull(NostrEvent.fromEvent(event)))
+        }
+    }
 
     private suspend fun GroupInboxHarness.Device.sessions(): List<FrostSigningSession> =
         db.frostSigningSessionDao().getSessionsForChatRoom(harness.roomId)
@@ -154,6 +176,128 @@ class InboxAnnouncementJvmTest {
         val session = proposeByHand(alice, EventTemplate(1_700_000_000L, 10050, arrayOf(arrayOf("relay", "ws://localhost:7777")), ""))
         harness.pump()
         assertEquals(InboxRefusal.RELAYS_SHAPE, declineReason(bob, session))
+    }
+
+    @Test
+    fun `a future-dated inbox key announcement is declined on arrival`() = runBlocking<Unit> {
+        val (alice, bob, _) = group()
+        announced(alice, bob)
+        val currentKey = alice.keys().single().publicKey
+        val session = proposeByHand(alice, InboxAnnouncement.keyTemplate(currentKey, now + 3600))
+        harness.pump()
+        assertEquals(InboxRefusal.ANNOUNCEMENT_TIME, declineReason(bob, session))
+    }
+
+    @Test
+    fun `a future-dated inbox relay announcement is declined on arrival`() = runBlocking<Unit> {
+        val (alice, bob, _) = group()
+        val session = proposeByHand(
+            alice,
+            InboxAnnouncement.relaysTemplate(listOf(NormalizedRelayUrl("wss://future.example")), now + 3600),
+        )
+        harness.pump()
+        assertEquals(InboxRefusal.ANNOUNCEMENT_TIME, declineReason(bob, session))
+    }
+
+    @Test
+    fun `approving a stored future-dated announcement declines it again`() = runBlocking<Unit> {
+        val (alice, bob, _) = group()
+        val session = proposeByHand(
+            alice,
+            InboxAnnouncement.relaysTemplate(listOf(NormalizedRelayUrl("wss://current.example")), now),
+        )
+        harness.pump()
+        val item = bob.db.frostSigningSessionDao().getItems(session.id).single()
+        val future = signedAsGroup(
+            InboxAnnouncement.relaysTemplate(listOf(NormalizedRelayUrl("wss://future.example")), now + 3600),
+        )
+        val unsigned = Event(future.id, future.pubKey, future.createdAt, future.kind, future.tags, future.content, "")
+        bob.db.frostSigningSessionDao().upsertItems(
+            listOf(item.copy(unsignedEventJson = unsigned.toJson(), eventId = unsigned.id)),
+        )
+
+        FrostSigningManager.approve(bob.db, bob.room(), session.id)
+
+        assertEquals(InboxRefusal.ANNOUNCEMENT_TIME, declineReason(bob, session))
+    }
+
+    @Test
+    fun `a future-dated rotation announcement is not vouched for`() = runBlocking<Unit> {
+        val (alice, bob, _) = group()
+        announced(alice, bob)
+        InboxKeyRitualManager.propose(bob.db, bob.room(), bob.publicKey, bob.secret)
+        harness.pump()
+        val rotatedKey = alice.keys().first { it.generation == 1 }.publicKey
+        val session = proposeByHand(alice, InboxAnnouncement.keyTemplate(rotatedKey, now + 3600))
+        val items = alice.db.frostSigningSessionDao().getItems(session.id)
+
+        assertFalse(InboxRefusal.vouchesFor(alice.db, alice.room(), session, items))
+    }
+
+    @Test
+    fun `an already signed future-dated announcement is not applied or owed`() = runBlocking<Unit> {
+        val (alice, bob, _) = group()
+        announced(alice, bob)
+        val originalAnnouncement = alice.keys().single().announcementEventId
+        val template = InboxAnnouncement.keyTemplate(alice.keys().single().publicKey, now + 3600)
+        val session = proposeByHand(alice, template)
+
+        InboxAnnouncements.onSigned(alice.db, session, listOf(signedAsGroup(template)))
+
+        assertEquals(originalAnnouncement, alice.keys().single().announcementEventId)
+        assertEquals(emptyList(), alice.db.groupInboxDao().getPublicationsFor(session.id))
+    }
+
+    @Test
+    fun `equal timestamps across relay and local announcements choose the lowest id`() = runBlocking<Unit> {
+        val (alice, _, _) = group()
+        val first = signedAsGroup(InboxAnnouncement.keyTemplate("1".repeat(64), now - 60))
+        val second = signedAsGroup(InboxAnnouncement.keyTemplate("2".repeat(64), now - 60))
+        val (lower, higher) = if (first.id < second.id) first to second else second to first
+        alice.storeAnnouncement(lower)
+        alice.storeAnnouncement(higher, local = true)
+
+        val recipient = InboxReplies.recipientOf(alice.db, harness.roomId)
+
+        assertEquals(lower.id, recipient.announcement?.id)
+        assertEquals(InboxAnnouncement.announcedKeyOf(lower), recipient.encryptionKey)
+    }
+
+    @Test
+    fun `future-dated key and relay announcements fall back to valid older ones`() = runBlocking<Unit> {
+        val (alice, _, _) = group()
+        val oldKey = signedAsGroup(InboxAnnouncement.keyTemplate("3".repeat(64), now - 120))
+        val futureKey = signedAsGroup(InboxAnnouncement.keyTemplate("4".repeat(64), now + 3600))
+        val oldRelays = signedAsGroup(
+            InboxAnnouncement.relaysTemplate(listOf(NormalizedRelayUrl("wss://old.example")), now - 120),
+        )
+        val futureRelays = signedAsGroup(
+            InboxAnnouncement.relaysTemplate(listOf(NormalizedRelayUrl("wss://future.example")), now + 3600),
+        )
+        listOf(oldKey, futureKey, oldRelays, futureRelays).forEach { alice.storeAnnouncement(it) }
+
+        assertEquals(InboxAnnouncement.announcedKeyOf(oldKey), InboxReplies.recipientOf(alice.db, harness.roomId).encryptionKey)
+        assertEquals(
+            listOf("wss://old.example/"),
+            InboxReplies.announcedRelaysOf(alice.db, harness.roomId).map { it.url },
+        )
+    }
+
+    @Test
+    fun `a legitimate rotation supersedes a stored future-pin attempt`() = runBlocking<Unit> {
+        val (alice, bob, carol) = group()
+        announced(alice, bob)
+        val oldKey = alice.keys().single().publicKey
+        val futurePin = signedAsGroup(InboxAnnouncement.keyTemplate(oldKey, now + 3600))
+        listOf(alice, bob, carol).forEach { it.storeAnnouncement(futurePin, local = true) }
+
+        InboxKeyRitualManager.propose(bob.db, bob.room(), bob.publicKey, bob.secret)
+        harness.pump()
+
+        val rotated = alice.keys().first { it.generation == 1 }
+        assertEquals(InboxKeyState.ANNOUNCED, rotated.state)
+        assertEquals(rotated.publicKey, InboxAnnouncements.announcedKey(alice.db, harness.roomId))
+        assertEquals(rotated.publicKey, InboxReplies.recipientOf(alice.db, harness.roomId).encryptionKey)
     }
 
     /** Answers every relay with an OK, and keeps what it was handed. */

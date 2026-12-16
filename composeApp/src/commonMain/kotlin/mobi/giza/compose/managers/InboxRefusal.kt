@@ -38,6 +38,7 @@ object InboxRefusal {
     const val KEY_NOT_ADMINS = "Giza doesn't sign an inbox key made by anyone but the group's current admins"
     const val KEY_SHAPE = "Giza doesn't sign an inbox key announcement it would not write"
     const val RELAYS_SHAPE = "Giza doesn't sign a list of inbox relays a stranger could not reach"
+    const val ANNOUNCEMENT_TIME = "Giza doesn't sign an inbox announcement dated too far in the future"
 
     // A reply (D12): every signer reads it before signing it.
     const val REPLY_UNREADABLE = "Giza doesn't sign a sealed message it can't read"
@@ -74,6 +75,10 @@ object InboxRefusal {
         manifest: String? = null,
         now: Long = Clock.System.now().epochSeconds,
     ): String? {
+        if (events.any {
+            (it.kind == InboxAnnouncement.KEY_KIND || it.kind == InboxAnnouncement.RELAYS_KIND) &&
+                InboxAnnouncement.overFutureSkew(it.createdAt, now)
+        }) return ANNOUNCEMENT_TIME
         if (events.any(::isReplySeal)) {
             return replyRefusal(database, localChatRoom.chatRoom.id, userPublicKey, events, manifest, now)
         }

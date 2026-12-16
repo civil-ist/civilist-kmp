@@ -8,6 +8,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
 import com.vitorpamplona.quartz.nip17Dm.settings.tags.RelayTag
+import kotlin.time.Clock
 import mobi.giza.compose.nostr.RelayUrlInput
 
 /**
@@ -24,6 +25,19 @@ import mobi.giza.compose.nostr.RelayUrlInput
 object InboxAnnouncement {
     const val KEY_KIND = EncryptionKeyListEvent.KIND
     const val RELAYS_KIND = DmRelayListEvent.KIND
+    const val MAX_FUTURE_SKEW_SECONDS = 10 * 60L
+
+    fun overFutureSkew(createdAt: Long, now: Long): Boolean = createdAt > now + MAX_FUTURE_SKEW_SECONDS
+
+    /** NIP-01 replaceable order, with over-skewed candidates ignored so an older valid event still works. */
+    fun <T> newest(
+        candidates: Iterable<T>,
+        now: Long = Clock.System.now().epochSeconds,
+        createdAt: (T) -> Long,
+        id: (T) -> String,
+    ): T? = candidates
+        .filterNot { overFutureSkew(createdAt(it), now) }
+        .minWithOrNull(compareByDescending<T> { createdAt(it) }.thenBy { id(it) })
 
     /** The group's 10044, naming [inboxKey] alone. */
     fun keyTemplate(inboxKey: HexKey, createdAt: Long): EventTemplate<Event> {
