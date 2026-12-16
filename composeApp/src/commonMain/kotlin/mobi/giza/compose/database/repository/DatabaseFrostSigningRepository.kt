@@ -51,7 +51,7 @@ class DatabaseFrostSigningRepository(
                 ?: tag[1].take(8)
         }
         val answering = rumor.tags.firstOrNull { it.size >= 2 && it[0] == "e" }?.get(1)
-            ?.let { database.groupDmDao().getMessage(it) }
+            ?.let { database.groupDmDao().getMessage(message.chatRoomId, it) }
             ?.let { Event.fromJsonOrNull(it.rumorJson)?.content }
         return listOfNotNull(
             "A message from the group: ${rumor.content}",

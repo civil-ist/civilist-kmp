@@ -121,18 +121,20 @@ data class GroupDmWrap(
     val state: GroupDmWrapState = GroupDmWrapState.WAITING,
     /** The seal, once the wrap round combined: it is the seal round's evidence. */
     val sealJson: String? = null,
+    /** The opened rumor, including duplicate wraps of one rumor, for complete expiry erasure. */
+    val rumorId: HexKey? = null,
     val receivedAt: Instant = Clock.System.now(),
 )
 
 /** A message in one of the group's conversations, in or out, keyed by rumor id. */
 @Entity(
+    primaryKeys = ["chatRoomId", "rumorId"],
     foreignKeys = [
         ForeignKey(entity = ChatRoom::class, parentColumns = ["id"], childColumns = ["chatRoomId"], onDelete = ForeignKey.CASCADE)
     ],
     indices = [Index("chatRoomId"), Index("conversationId"), Index("expiresAt")],
 )
 data class GroupDmMessage(
-    @PrimaryKey
     val rumorId: HexKey,
     val chatRoomId: HexKey,
     val conversationId: HexKey,
