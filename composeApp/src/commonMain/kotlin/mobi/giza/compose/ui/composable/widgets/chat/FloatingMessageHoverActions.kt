@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.outlined.AddReaction
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.add_reaction
 import mobi.giza.compose.resources.copy_message
+import mobi.giza.compose.resources.reply
 import mobi.giza.compose.resources.reply_in_thread
 import mobi.giza.compose.ui.theme.spacing
 import org.jetbrains.compose.resources.stringResource
@@ -45,6 +47,7 @@ internal const val FLOATING_HOVER_ACTIONS_TAG = "floating_hover_actions"
 @Composable
 private fun FloatingMessageActionPill(
     onReact: (() -> Unit)?,
+    onReply: (() -> Unit)?,
     onReplyInThread: (() -> Unit)?,
     onCopy: (() -> Unit)?,
     modifier: Modifier = Modifier,
@@ -68,10 +71,20 @@ private fun FloatingMessageActionPill(
                     )
                 }
             }
+            if (onReply != null) {
+                IconButton(onClick = onReply) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Reply,
+                        contentDescription = stringResource(Res.string.reply),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
             if (onReplyInThread != null) {
                 IconButton(onClick = onReplyInThread) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Reply,
+                        imageVector = Icons.Outlined.Forum,
                         contentDescription = stringResource(Res.string.reply_in_thread),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
@@ -106,12 +119,13 @@ internal fun MessageBubbleWithHoverActions(
     isActionsMenuOpen: Boolean,
     interactionSource: MutableInteractionSource,
     onReact: (() -> Unit)? = null,
+    onReply: (() -> Unit)? = null,
     onReplyInThread: (() -> Unit)? = null,
     onCopy: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     bubbleContent: @Composable BoxScope.() -> Unit,
 ) {
-    val hasActions = onReact != null || onReplyInThread != null || onCopy != null
+    val hasActions = onReact != null || onReply != null || onReplyInThread != null || onCopy != null
     val visible = hasActions && isHovered && !isActionsMenuOpen
     val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     val gap = MaterialTheme.spacing.space75
@@ -133,6 +147,7 @@ internal fun MessageBubbleWithHoverActions(
                 ) {
                     FloatingMessageActionPill(
                         onReact = onReact,
+                        onReply = onReply,
                         onReplyInThread = onReplyInThread,
                         onCopy = onCopy,
                     )
@@ -195,11 +210,12 @@ internal fun BoxScope.FloatingMessageHoverActions(
     visible: Boolean,
     alignment: Alignment,
     onReact: (() -> Unit)? = null,
+    onReply: (() -> Unit)? = null,
     onReplyInThread: (() -> Unit)? = null,
     onCopy: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val hasActions = onReact != null || onReplyInThread != null || onCopy != null
+    val hasActions = onReact != null || onReply != null || onReplyInThread != null || onCopy != null
     val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
     Box(
@@ -215,6 +231,7 @@ internal fun BoxScope.FloatingMessageHoverActions(
         ) {
             FloatingMessageActionPill(
                 onReact = onReact,
+                onReply = onReply,
                 onReplyInThread = onReplyInThread,
                 onCopy = onCopy,
                 modifier = Modifier.wrapContentSize(align = alignment, unbounded = true),

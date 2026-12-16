@@ -511,6 +511,21 @@ class DatabaseChatRepository(
         return database.chatMessageDao().observeChatMessagesByChatRoomId(chatRoomId)
     }
 
+    override fun observeNip17RumorAliasesByChatRoomId(chatRoomId: String): Flow<Map<HexKey, HexKey>> =
+        database.giftWrapPayloadDao()
+            .observeByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND)
+            .map { payloads ->
+                buildMap {
+                    for (payload in payloads) {
+                        val localId = payload.id.lowercase()
+                        val rumorId = payload.rumorEventId()
+                        if (rumorId != localId) {
+                            put(rumorId, localId)
+                        }
+                    }
+                }
+            }
+
     override fun observeChatReactionsByChatRoomId(chatRoomId: String): Flow<List<ChatReaction>> =
         combine(
             database.chatReactionDao().observeByChatRoomId(chatRoomId),
@@ -1063,6 +1078,24 @@ class DatabaseChatRepository(
         messageType: Kind,
         directMessageRecipientPublicKey: HexKey?,
         threadRootEventId: HexKey?,
+    ) = sendChatMessage(
+        text = text,
+        localChatRoom = localChatRoom,
+        messageType = messageType,
+        directMessageRecipientPublicKey = directMessageRecipientPublicKey,
+        threadRootEventId = threadRootEventId,
+        replyToEventId = null,
+        replyToMessageId = null,
+    )
+
+    override suspend fun sendChatMessage(
+        text: String,
+        localChatRoom: LocalChatRoom,
+        messageType: Kind,
+        directMessageRecipientPublicKey: HexKey?,
+        threadRootEventId: HexKey?,
+        replyToEventId: HexKey?,
+        replyToMessageId: Long?,
     ) {
         logger.d("sendChatMessage: room=${localChatRoom.chatRoom.id.take(8)}… kind=$messageType dm=${directMessageRecipientPublicKey != null}")
         val mlsGroup = localChatRoom.chatRoom.toMlsGroup()
@@ -1101,6 +1134,12 @@ class DatabaseChatRepository(
             } else {
                 null
             }
+            val normalizedReplyToEventId = if (directMessageRecipient == null) {
+                mobi.giza.compose.nostr.ChatReplies.normalizeEventIdOrNull(replyToEventId)
+            } else {
+                null
+            }
+            val effectiveReplyToMessageId = if (directMessageRecipient == null) replyToMessageId else null
 
             val marmotInnerEventTags = directMessageRecipient?.let { recipient ->
                 arrayOf(
@@ -1111,6 +1150,7 @@ class DatabaseChatRepository(
                 )
             } ?: (
                 mobi.giza.compose.nostr.ChatThreads.assembleThreadTags(normalizedThreadRootId) +
+                    mobi.giza.compose.nostr.ChatReplies.assembleReplyTags(normalizedReplyToEventId) +
                     mobi.giza.compose.nostr.ChatMentions.assembleMentionTags(
                         text = text,
                         relayHintFor = { pubkey ->
@@ -1165,6 +1205,8 @@ class DatabaseChatRepository(
                         "message"
                     },
                     directMessageRecipientPublicKey = directMessageRecipient?.participantPublicKey,
+                    replyToMessageId = effectiveReplyToMessageId,
+                    replyToEventId = normalizedReplyToEventId,
                     threadRootEventId = normalizedThreadRootId,
                 )
             )
@@ -1178,6 +1220,13 @@ class DatabaseChatRepository(
                     localParticipant.participant.relayHint?.let { NormalizedRelayUrl(it) }
                 )
             }
+            val canonicalReplyToEventId = replyToEventId?.let { id ->
+                database.giftWrapPayloadDao().getById(id)?.rumorEventId()
+                    ?: mobi.giza.compose.nostr.ChatReplies.normalizeEventIdOrNull(id)
+            }
+            val baseTags = (
+                receiverTags + mobi.giza.compose.nostr.ChatReplies.assembleReplyTags(canonicalReplyToEventId)
+                ).toTypedArray()
 
             val createdAt = Clock.System.now().epochSeconds
             // The expiry is one of the rumor's tags, so it goes on before the id is hashed: the
@@ -1187,7 +1236,7 @@ class DatabaseChatRepository(
                 userPublicKey = localChatRoom.chatRoom.userPublicKey,
                 kind = messageType,
                 createdAt = createdAt,
-                tags = receiverTags.toTypedArray(),
+                tags = baseTags,
             )
             val giftWrapPayloadId = EventHasher.hashId(
                 pubKey = localChatRoom.chatRoom.userPublicKey,
@@ -1217,6 +1266,8 @@ class DatabaseChatRepository(
                     giftWrapPayloadId = giftWrapPayloadId,
                     marmotGroupEventId = null,
                     marmotInnerEventId = null,
+                    replyToMessageId = replyToMessageId,
+                    replyToEventId = canonicalReplyToEventId,
                     expiresAt = payload.expiresAt,
                 )
             )

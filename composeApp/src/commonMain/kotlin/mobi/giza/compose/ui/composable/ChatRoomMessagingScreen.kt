@@ -45,12 +45,14 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextRange
 import mobi.giza.compose.getPlatform
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.SentimentSatisfied
 import androidx.compose.material3.BottomAppBarDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -87,12 +89,16 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import mobi.giza.compose.nostr.ChatMentions
+import mobi.giza.compose.nostr.ChatReplies
 import mobi.giza.compose.nostr.ChatThreads
 import mobi.giza.compose.ui.composable.widgets.chat.ChatThreadPanel
 import mobi.giza.compose.ui.composable.widgets.chat.mentionSpanStyle
+import mobi.giza.compose.ui.emoji.EmojiCatalog
+import mobi.giza.compose.ui.emoji.EmojiFontFamily
 import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
 import mobi.giza.compose.ui.composable.widgets.profile.ProfileColor
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -132,12 +138,15 @@ import mobi.giza.compose.ui.theme.spacing
 import mobi.giza.compose.ui.composable.widgets.Decorative
 import mobi.giza.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
+import mobi.giza.compose.resources.cancel_reply
 import mobi.giza.compose.resources.could_not_update_reaction
 import mobi.giza.compose.resources.creating_new_chat
 import mobi.giza.compose.resources.direct_message_detail
 import mobi.giza.compose.resources.direct_message_functionality_will_be_here
 import mobi.giza.compose.resources.insert_emoji
+import mobi.giza.compose.resources.replying_to
 import mobi.giza.compose.resources.say_what_now
+import mobi.giza.compose.resources.search_messages
 import mobi.giza.compose.resources.private_message_to
 import mobi.giza.compose.resources.private_to
 import mobi.giza.compose.resources.promotion_accepted
@@ -264,6 +273,22 @@ fun ChatRoomMessagingScreen(
                                         }
                                     },
                                     actions = {
+                                        if (activeThread == null || showSideBySideThread) {
+                                            IconButton(
+                                                onClick = {
+                                                    if (chatMessageListViewModel.isSearchOpen) {
+                                                        chatMessageListViewModel.closeSearch()
+                                                    } else {
+                                                        chatMessageListViewModel.openSearch()
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Search,
+                                                    contentDescription = stringResource(Res.string.search_messages),
+                                                )
+                                            }
+                                        }
                                         // A NIP-17 conversation's timer: an MLS room follows the group's own retention.
                                         if (disappearingSettings != null && chatRoomDetailUIState.localChatRoom.chatRoom.mlsGroupState == null) {
                                             DisappearingTimerAction(chatRoomId, activeUserPublicKey, disappearingSettings) {
@@ -668,6 +693,57 @@ internal fun ChatMessageComposer(
             }
         }
 
+        val replyingTo = viewModel.replyingToMessage
+        if (directMessageRecipient == null && replyingTo != null) {
+            val replyAuthor = replyingTo.profile?.humanReadableNameOrPubkey()
+                ?: viewModel.nameFor(replyingTo.chatMessage.senderPublicKey)
+            val replySnippet = ChatReplies.formatQuotePreview(
+                content = replyingTo.chatMessage.content,
+                resolveName = viewModel::nameFor,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(
+                        horizontal = MaterialTheme.spacing.containerPadding,
+                        vertical = MaterialTheme.spacing.space75,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.Reply,
+                    contentDescription = Decorative,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(Res.string.replying_to, replyAuthor),
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = replySnippet,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = { viewModel.cancelReply() }) {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = stringResource(Res.string.cancel_reply),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
         val activeMention = if (directMessageRecipient == null && textFieldState.selection.collapsed) {
             ChatMentions.activeMentionQuery(
                 text = textFieldState.text,
@@ -764,6 +840,89 @@ internal fun ChatMessageComposer(
             }
         }
 
+        val activeShortcode = if ((activeMention == null || mentionCandidates.isEmpty()) && textFieldState.selection.collapsed) {
+            EmojiCatalog.activeShortcodeQuery(
+                text = textFieldState.text,
+                cursor = textFieldState.selection.start,
+            )
+        } else {
+            null
+        }
+        var dismissedShortcodeStart by remember { mutableStateOf<Int?>(null) }
+        if (activeShortcode == null || activeShortcode.startIndex != dismissedShortcodeStart) {
+            dismissedShortcodeStart = null
+        }
+        val shortcodeCandidates = if (activeShortcode != null && dismissedShortcodeStart == null) {
+            EmojiCatalog.searchShortcodes(query = activeShortcode.query, limit = 8)
+        } else {
+            emptyList()
+        }
+        var highlightedShortcodeIndex by remember(activeShortcode?.startIndex, activeShortcode?.query) {
+            mutableIntStateOf(0)
+        }
+        if (highlightedShortcodeIndex >= shortcodeCandidates.size && shortcodeCandidates.isNotEmpty()) {
+            highlightedShortcodeIndex = 0
+        }
+
+        if (activeShortcode != null && shortcodeCandidates.isNotEmpty()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MaterialTheme.spacing.space100),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 2.dp,
+            ) {
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 220.dp)
+                ) {
+                    itemsIndexed(
+                        items = shortcodeCandidates,
+                        key = { _, candidate -> candidate.emoji },
+                    ) { index, candidate ->
+                        val isHighlighted = index == highlightedShortcodeIndex
+                        Surface(
+                            onClick = {
+                                insertEmojiShortcodeIntoComposer(
+                                    textFieldState = textFieldState,
+                                    query = activeShortcode,
+                                    emoji = candidate.emoji,
+                                )
+                            },
+                            color = if (isHighlighted) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                Color.Transparent
+                            },
+                        ) {
+                            ListItem(
+                                colors = ListItemDefaults.colors(
+                                    containerColor = Color.Transparent,
+                                ),
+                                leadingContent = {
+                                    Text(
+                                        text = candidate.emoji,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontFamily = EmojiFontFamily,
+                                        ),
+                                    )
+                                },
+                                headlineContent = {
+                                    Text(
+                                        text = ":${candidate.name.replace(' ', '_')}:",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                },
+                            )
+                        }
+                        if (index < shortcodeCandidates.lastIndex) {
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+        }
+
         val registeredMentions = if (directMessageRecipient == null) {
             ChatMentions.extractMentionedPubKeys(textFieldState.text)
         } else {
@@ -848,11 +1007,44 @@ internal fun ChatMessageComposer(
                             )
                             if (handledByMentionPicker) return@onPreviewKeyEvent true
                         }
+                        if (activeShortcode != null && shortcodeCandidates.isNotEmpty()) {
+                            val handledByShortcodePicker = handleMentionPickerKeyEvent(
+                                keyEvent = keyEvent,
+                                candidateCount = shortcodeCandidates.size,
+                                highlightedIndex = highlightedShortcodeIndex,
+                                onHighlightChange = { highlightedShortcodeIndex = it },
+                                onSelect = { index ->
+                                    val picked = shortcodeCandidates[index]
+                                    insertEmojiShortcodeIntoComposer(
+                                        textFieldState = textFieldState,
+                                        query = activeShortcode,
+                                        emoji = picked.emoji,
+                                    )
+                                },
+                                onDismiss = {
+                                    dismissedShortcodeStart = activeShortcode.startIndex
+                                },
+                            )
+                            if (handledByShortcodePicker) return@onPreviewKeyEvent true
+                        }
                         if (isDesktop) {
                             handleDesktopComposerKeyEvent(
                                 event = keyEvent,
                                 textFieldState = textFieldState,
                                 onSend = onSend,
+                                onCancelComposerMode = {
+                                    when {
+                                        viewModel.replyingToMessage != null -> {
+                                            viewModel.cancelReply()
+                                            true
+                                        }
+                                        directMessageRecipient != null -> {
+                                            viewModel.cancelDirectMessage()
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                },
                             )
                         } else {
                             false
@@ -978,15 +1170,32 @@ private fun ChatRoomMessagingScreenPreview() {
 
 /**
  * Desktop composer keyboard behavior:
- * - Enter (or NumPad Enter) without modifiers sends the message (or is swallowed if blank).
- * - Shift+Enter inserts a newline at the current cursor/selection.
+ * - `Enter` (or NumPad `Enter`) without modifiers sends the message (or is swallowed if blank).
+ * - `Shift+Enter` inserts a newline at the current cursor/selection.
+ * - `Ctrl/Cmd+B`, `Ctrl/Cmd+I`, `Ctrl/Cmd+E` wrap the active selection in Markdown formatting.
+ * - `Escape` cancels an active inline reply or direct-message target when [onCancelComposerMode] handles it.
  */
 internal fun handleDesktopComposerKeyEvent(
     event: KeyEvent,
     textFieldState: TextFieldState,
     onSend: () -> Unit,
+    onCancelComposerMode: () -> Boolean = { false },
 ): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
+
+    if (event.key == Key.Escape && !event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed && !event.isShiftPressed) {
+        return onCancelComposerMode()
+    }
+
+    val isPrimaryShortcut = (event.isCtrlPressed || event.isMetaPressed) && !event.isAltPressed && !event.isShiftPressed
+    if (isPrimaryShortcut) {
+        when (event.key) {
+            Key.B -> return wrapComposerSelection(textFieldState, "**")
+            Key.I -> return wrapComposerSelection(textFieldState, "*")
+            Key.E -> return wrapComposerSelection(textFieldState, "`")
+        }
+    }
+
     if (event.key != Key.Enter && event.key != Key.NumPadEnter) return false
     if (event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return false
 
@@ -1003,6 +1212,45 @@ internal fun handleDesktopComposerKeyEvent(
             onSend()
         }
         true
+    }
+}
+
+/**
+ * Wraps the selected range in [textFieldState] with [delimiter], or inserts an empty
+ * [delimiter] pair with the caret centered when collapsed.
+ */
+internal fun wrapComposerSelection(
+    textFieldState: TextFieldState,
+    delimiter: String,
+): Boolean {
+    if (delimiter.isEmpty()) return false
+    textFieldState.edit {
+        val start = selection.min
+        val end = selection.max
+        if (start == end) {
+            replace(start, end, delimiter + delimiter)
+            selection = TextRange(start + delimiter.length)
+        } else {
+            val selected = originalText.subSequence(start, end).toString()
+            val wrapped = delimiter + selected + delimiter
+            replace(start, end, wrapped)
+            selection = TextRange(start + delimiter.length, end + delimiter.length)
+        }
+    }
+    return true
+}
+
+/** Replaces the active `:shortcode` span in [textFieldState] with [emoji] and a trailing space. */
+internal fun insertEmojiShortcodeIntoComposer(
+    textFieldState: TextFieldState,
+    query: EmojiCatalog.ShortcodeQuery,
+    emoji: String,
+) {
+    if (emoji.isEmpty()) return
+    val insertion = "$emoji "
+    textFieldState.edit {
+        replace(query.startIndex, query.endIndexExclusive, insertion)
+        selection = TextRange(query.startIndex + insertion.length)
     }
 }
 

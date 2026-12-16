@@ -3036,6 +3036,10 @@ abstract class NostrDao(
             return
         }
 
+        val replyToEvent = mobi.giza.compose.nostr.ChatReplies
+            .extractReplyTargetEventId(decryptedGiftWrapPayload.tags, allowUnmarked = true)
+            ?.takeUnless { it.equals(decryptedGiftWrapPayload.rumorEventId(), ignoreCase = true) }
+
         database.chatMessageDao().upsert(
             ChatMessage(
                 senderPublicKey = decryptedGiftWrapPayload.publicKey,
@@ -3044,6 +3048,7 @@ abstract class NostrDao(
                 marmotGroupEventId = null,
                 marmotInnerEventId = null,
                 chatRoomId = decryptedGiftWrapPayload.chatRoomId,
+                replyToEventId = replyToEvent,
                 content = decryptedGiftWrapPayload.content,
                 // The rumor's own timestamp, not the wrap's -- NIP-17 fuzzes the
                 // wrap and the seal by up to two days to frustrate correlation, and

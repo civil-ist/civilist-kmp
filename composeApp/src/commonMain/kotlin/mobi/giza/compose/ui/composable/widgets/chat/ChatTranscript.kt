@@ -2,6 +2,8 @@ package mobi.giza.compose.ui.composable.widgets.chat
 
 import mobi.giza.compose.ui.composable.DisappearsIcon
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -9,8 +11,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -19,7 +23,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Reply
@@ -38,6 +44,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
@@ -61,11 +68,17 @@ import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.SentimentSatisfied
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -73,14 +86,21 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -108,6 +128,7 @@ import mobi.giza.compose.ui.composable.widgets.rememberNotifier
 import mobi.giza.compose.nostr.AgentApprovals
 import mobi.giza.compose.nostr.AgentNotices
 import mobi.giza.compose.nostr.ChatMarkdown
+import mobi.giza.compose.nostr.ChatReplies
 import mobi.giza.compose.nostr.ChatThreads
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableLongStateOf
@@ -118,10 +139,19 @@ import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.agent_notice_hide_earlier_updates
 import mobi.giza.compose.resources.agent_notice_n_earlier_updates
 import mobi.giza.compose.resources.agent_notice_one_earlier_update
+import mobi.giza.compose.resources.close_search
 import mobi.giza.compose.resources.copy_message
 import mobi.giza.compose.resources.could_not_update_reaction
 import mobi.giza.compose.resources.message_copied
+import mobi.giza.compose.resources.next_match
+import mobi.giza.compose.resources.no_matches
+import mobi.giza.compose.resources.original_message_unavailable
+import mobi.giza.compose.resources.previous_match
+import mobi.giza.compose.resources.reply
 import mobi.giza.compose.resources.reply_in_thread
+import mobi.giza.compose.resources.scroll_to_bottom
+import mobi.giza.compose.resources.search_in_room
+import mobi.giza.compose.resources.search_match_counter
 import mobi.giza.compose.resources.view_reactions
 import mobi.giza.compose.resources.message_info
 import mobi.giza.compose.resources.could_not_send_again
@@ -228,6 +258,136 @@ fun ChatTranscript(
                         }
                 }
 
+                val listState = rememberLazyListState()
+                var highlightedMessageId by remember { mutableStateOf<Long?>(null) }
+                LaunchedEffect(highlightedMessageId) {
+                    if (highlightedMessageId != null) {
+                        delay(1500)
+                        highlightedMessageId = null
+                    }
+                }
+
+                val partitioned = remember(chatRoomDetailMessageListUIState.chatMessageList) {
+                    ChatThreads.partitionTranscript(chatRoomDetailMessageListUIState.chatMessageList)
+                }
+                val awaitingYou = viewModel.proposalsAwaitingYou
+                val ceremoniesAwaitingYou = viewModel.ceremoniesAwaitingYou
+                val leadingHeaderCount =
+                    (if (awaitingYou.isNotEmpty()) 1 else 0) +
+                        (if (ceremoniesAwaitingYou.isNotEmpty()) 1 else 0) + 1
+                val mainApprovalPromptKeys = remember(partitioned.mainMessages) {
+                    partitioned.mainMessages
+                        .asSequence()
+                        .mapNotNull { AgentApprovals.keyForPromptOrNull(it) }
+                        .toSet()
+                }
+                val visibleMainMessages = remember(partitioned.mainMessages, mainApprovalPromptKeys) {
+                    partitioned.mainMessages.filterNot { item ->
+                        val key = AgentApprovals.keyForReplyOrNull(item)
+                        key != null && key in mainApprovalPromptKeys
+                    }
+                }
+                val collapsedMainEntries = remember(visibleMainMessages) {
+                    AgentNotices.collapseConsecutiveAgentNotices(
+                        messages = visibleMainMessages,
+                        newestFirst = true,
+                    )
+                }
+                val entryIndexByMessageId = remember(collapsedMainEntries) {
+                    buildMap {
+                        collapsedMainEntries.forEachIndexed { entryIndex, entry ->
+                            when (entry) {
+                                is AgentNotices.TranscriptDisplayEntry.Single ->
+                                    put(entry.message.chatMessage.id, entryIndex)
+                                is AgentNotices.TranscriptDisplayEntry.AgentNoticeRun -> {
+                                    put(entry.latest.chatMessage.id, entryIndex)
+                                    entry.earlier.forEach { put(it.chatMessage.id, entryIndex) }
+                                }
+                            }
+                        }
+                    }
+                }
+                val searchMatches = remember(
+                    collapsedMainEntries,
+                    viewModel.isSearchOpen,
+                    viewModel.searchQuery,
+                    viewModel.participants,
+                ) {
+                    val query = viewModel.searchQuery.trim()
+                    if (!viewModel.isSearchOpen || query.isEmpty()) {
+                        emptyList()
+                    } else {
+                        collapsedMainEntries.mapIndexedNotNull { entryIndex, entry ->
+                            val single = entry as? AgentNotices.TranscriptDisplayEntry.Single
+                                ?: return@mapIndexedNotNull null
+                            if (ChatReplies.matchesSearchQuery(single.message, query, viewModel::nameFor)) {
+                                entryIndex to single.message.chatMessage.id
+                            } else {
+                                null
+                            }
+                        }
+                    }
+                }
+                var activeMatchCursor by remember(viewModel.searchQuery, viewModel.isSearchOpen) {
+                    mutableIntStateOf(0)
+                }
+                val safeMatchCursor = if (searchMatches.isEmpty()) {
+                    0
+                } else {
+                    activeMatchCursor.coerceIn(searchMatches.indices)
+                }
+                val activeSearchMatchMessageId = searchMatches.getOrNull(safeMatchCursor)?.second
+                LaunchedEffect(viewModel.isSearchOpen, searchMatches, safeMatchCursor) {
+                    val target = searchMatches.getOrNull(safeMatchCursor) ?: return@LaunchedEffect
+                    listState.animateScrollToItem(leadingHeaderCount + target.first)
+                }
+
+                val isScrolledUp by remember {
+                    derivedStateOf {
+                        listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+                    }
+                }
+                val newestStableKey = collapsedMainEntries.firstOrNull()?.stableKey
+                var baselineKeyWhileAtBottom by remember { mutableStateOf(newestStableKey) }
+                val unreadWhileScrolledUp by remember(collapsedMainEntries, isScrolledUp, baselineKeyWhileAtBottom) {
+                    derivedStateOf {
+                        if (!isScrolledUp) {
+                            0
+                        } else {
+                            val baseline = baselineKeyWhileAtBottom ?: return@derivedStateOf 0
+                            val idx = collapsedMainEntries.indexOfFirst { it.stableKey == baseline }
+                            if (idx > 0) idx else if (idx == 0 || collapsedMainEntries.isEmpty()) 0 else 1
+                        }
+                    }
+                }
+                LaunchedEffect(isScrolledUp, newestStableKey) {
+                    if (!isScrolledUp) {
+                        baselineKeyWhileAtBottom = newestStableKey
+                    } else if (baselineKeyWhileAtBottom == null) {
+                        baselineKeyWhileAtBottom = newestStableKey
+                    }
+                }
+
+                if (viewModel.isSearchOpen) {
+                    InRoomSearchBar(
+                        query = viewModel.searchQuery,
+                        onQueryChange = viewModel::updateSearchQuery,
+                        matchCount = searchMatches.size,
+                        activeMatchIndex = safeMatchCursor,
+                        onPreviousMatch = {
+                            if (searchMatches.isNotEmpty()) {
+                                activeMatchCursor = (safeMatchCursor + 1) % searchMatches.size
+                            }
+                        },
+                        onNextMatch = {
+                            if (searchMatches.isNotEmpty()) {
+                                activeMatchCursor = (safeMatchCursor - 1 + searchMatches.size) % searchMatches.size
+                            }
+                        },
+                        onClose = viewModel::closeSearch,
+                    )
+                }
+
                 Spacer(
                     modifier = Modifier.weight(1f)
                 )
@@ -253,9 +413,6 @@ fun ChatTranscript(
                         )
                     } else {
 
-                        val partitioned = remember(chatRoomDetailMessageListUIState.chatMessageList) {
-                            ChatThreads.partitionTranscript(chatRoomDetailMessageListUIState.chatMessageList)
-                        }
                         val isMlsGroup = viewModel.localChatRoom.chatRoom.mlsGroupState != null
 
                         // Which request lines are still asking something of the
@@ -270,12 +427,6 @@ fun ChatTranscript(
                         val answeredRequests = ChatMessage.answeredRequests(messages)
                         val settledRequests = ChatMessage.settledRequests(messages)
 
-                        // Read out here rather than inside the list, so the
-                        // notice appearing and disappearing is a recomposition
-                        // of this function and not of a lazy item that may not
-                        // be composed at the time.
-                        val awaitingYou = viewModel.proposalsAwaitingYou
-                        val ceremoniesAwaitingYou = viewModel.ceremoniesAwaitingYou
                         val approvalDecisions = remember(chatRoomDetailMessageListUIState.chatMessageList) {
                             AgentApprovals.resolveDecisions(chatRoomDetailMessageListUIState.chatMessageList)
                         }
@@ -293,29 +444,13 @@ fun ChatTranscript(
                             delay(waitMs)
                             nowEpochSec = Clock.System.now().epochSeconds
                         }
-                        val mainApprovalPromptKeys = remember(partitioned.mainMessages) {
-                            partitioned.mainMessages
-                                .asSequence()
-                                .mapNotNull { AgentApprovals.keyForPromptOrNull(it) }
-                                .toSet()
-                        }
-                        val visibleMainMessages = remember(partitioned.mainMessages, mainApprovalPromptKeys) {
-                            partitioned.mainMessages.filterNot { item ->
-                                val key = AgentApprovals.keyForReplyOrNull(item)
-                                key != null && key in mainApprovalPromptKeys
-                            }
-                        }
-                        val collapsedMainEntries = remember(visibleMainMessages) {
-                            AgentNotices.collapseConsecutiveAgentNotices(
-                                messages = visibleMainMessages,
-                                newestFirst = true,
-                            )
-                        }
                         val expandedNoticeRuns = remember { mutableStateMapOf<Long, Boolean>() }
 
+                        Box(modifier = Modifier.fillMaxWidth()) {
                         LazyColumn(
+                            state = listState,
                             modifier = Modifier.fillMaxWidth().padding(MaterialTheme.spacing.space50),
-                            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space125),
+                            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space25),
                             reverseLayout = true
                         ) {
                             // First item, and the layout is reversed, so this
@@ -387,23 +522,31 @@ fun ChatTranscript(
                                     }
                                 }
                             }
-                            items(
+                            itemsIndexed(
                                 items = collapsedMainEntries,
-                                key = { it.stableKey }
-                            ) { entry ->
+                                key = { _, it -> it.stableKey }
+                            ) { entryIndex, entry ->
                                 if (entry is AgentNotices.TranscriptDisplayEntry.AgentNoticeRun) {
                                     val expanded = expandedNoticeRuns[entry.stableKey] == true
-                                    AgentNoticeRunRow(
-                                        run = entry,
-                                        expanded = expanded,
-                                        newestFirst = true,
-                                        onToggle = {
-                                            expandedNoticeRuns[entry.stableKey] = !expanded
-                                        },
-                                    )
-                                    return@items
+                                    Column(modifier = Modifier.padding(top = MaterialTheme.spacing.space100)) {
+                                        AgentNoticeRunRow(
+                                            run = entry,
+                                            expanded = expanded,
+                                            newestFirst = true,
+                                            onToggle = {
+                                                expandedNoticeRuns[entry.stableKey] = !expanded
+                                            },
+                                        )
+                                    }
+                                    return@itemsIndexed
                                 }
                                 val localChatMessage = (entry as AgentNotices.TranscriptDisplayEntry.Single).message
+                                val olderSingle = collapsedMainEntries.getOrNull(entryIndex + 1)
+                                    as? AgentNotices.TranscriptDisplayEntry.Single
+                                val isGroupedContinuation = ChatReplies.isGroupedContinuation(
+                                    current = localChatMessage.chatMessage,
+                                    previousOlder = olderSingle?.message?.chatMessage,
+                                )
                                 if (localChatMessage.chatMessage.messageType == ChatMessage.TYPE_AGENT_APPROVAL) {
                                     val request = AgentApprovals.decodeRequestOrNull(localChatMessage.chatMessage.content)
                                     if (request != null) {
@@ -425,7 +568,7 @@ fun ChatTranscript(
                                                 )
                                             },
                                         )
-                                        return@items
+                                        return@itemsIndexed
                                     }
                                 }
                                 if (localChatMessage.chatMessage.messageType == ChatMessage.TYPE_AGENT_APPROVAL_REPLY) {
@@ -436,7 +579,7 @@ fun ChatTranscript(
                                         onClick = null,
                                         opens = null,
                                     )
-                                    return@items
+                                    return@itemsIndexed
                                 }
                                 if (localChatMessage.chatMessage.messageType in ChatMessage.AGENT_NOTICE_TYPES) {
                                     RitualNotice(
@@ -446,7 +589,7 @@ fun ChatTranscript(
                                         onClick = null,
                                         opens = null,
                                     )
-                                    return@items
+                                    return@itemsIndexed
                                 }
                                 // Not somebody's words -- see ChatMessage.DKG_TYPES.
                                 // A bubble would attribute "a shared key ceremony
@@ -469,7 +612,7 @@ fun ChatTranscript(
                                         },
                                         opens = stringResource(Res.string.open_the_shared_key_ceremony),
                                     )
-                                    return@items
+                                    return@itemsIndexed
                                 }
 
 
@@ -484,7 +627,7 @@ fun ChatTranscript(
                                         sender = viewModel.nameFor(localChatMessage.chatMessage.senderPublicKey),
                                         recipient = viewModel.nameFor(localChatMessage.chatMessage.directMessageRecipientPublicKey)
                                     )
-                                    return@items
+                                    return@itemsIndexed
                                 }
 
                                 // Catching a member up is nobody's words either,
@@ -501,7 +644,7 @@ fun ChatTranscript(
                                         onClick = null,
                                         opens = null,
                                     )
-                                    return@items
+                                    return@itemsIndexed
                                 }
 
                                 // Inviting somebody is nobody's words either, and
@@ -526,7 +669,7 @@ fun ChatTranscript(
                                         onClick = null,
                                         opens = null,
                                     )
-                                    return@items
+                                    return@itemsIndexed
                                 }
 
                                 if (localChatMessage.chatMessage.messageType in ChatMessage.MEMBERSHIP_TYPES) {
@@ -537,7 +680,7 @@ fun ChatTranscript(
                                         onClick = null,
                                         opens = null,
                                     )
-                                    return@items
+                                    return@itemsIndexed
                                 }
 
                                 // A subgroup being certified is the group's own
@@ -559,7 +702,7 @@ fun ChatTranscript(
                                         onClick = null,
                                         opens = null,
                                     )
-                                    return@items
+                                    return@itemsIndexed
                                 }
 
                                 // Something the group signed. Same treatment and for
@@ -583,7 +726,7 @@ fun ChatTranscript(
                                         },
                                         opens = null,
                                     )
-                                    return@items
+                                    return@itemsIndexed
                                 }
 
                                 // A proposal for a confederation to sign something, or the profile it
@@ -600,7 +743,7 @@ fun ChatTranscript(
                                         onClick = proposalId?.let { { onOpenKeyCeremony(it) } },
                                         opens = null,
                                     )
-                                    return@items
+                                    return@itemsIndexed
                                 }
 
                                 if (localChatMessage.chatMessage.messageType in ChatMessage.CONFEDERATION_PROFILE_TYPES) {
@@ -620,7 +763,7 @@ fun ChatTranscript(
                                         },
                                         opens = null,
                                     )
-                                    return@items
+                                    return@itemsIndexed
                                 }
 
                                 if (localChatMessage.chatMessage.messageType in ChatMessage.GROUP_IDENTITY_TYPES) {
@@ -631,7 +774,7 @@ fun ChatTranscript(
                                         onClick = null,
                                         opens = null,
                                     )
-                                    return@items
+                                    return@itemsIndexed
                                 }
 
                                 // Signing lines are the same kind of thing and get
@@ -651,7 +794,7 @@ fun ChatTranscript(
                                         },
                                         opens = stringResource(Res.string.open_the_proposal),
                                     )
-                                    return@items
+                                    return@itemsIndexed
                                 }
 
                                 BoxWithConstraints(
@@ -674,6 +817,7 @@ fun ChatTranscript(
                                         null
                                     }
                                     val threadData = threadRootId?.let { partitioned.threadsByRootId[it] }
+                                    val canReply = ChatReplies.canReplyInline(localChatMessage.chatMessage)
                                     val canReplyInThread = threadRootId != null
                                     val canCopy = localChatMessage.chatMessage.content.isNotBlank()
                                     val canShowMessageInfo = localChatMessage.chatMessage.isUserMessage
@@ -682,7 +826,7 @@ fun ChatTranscript(
                                     val selectedReactionEmojis = remember(reactionTallies) {
                                         reactionTallies.filter { it.mine }.mapTo(mutableSetOf()) { it.emoji }
                                     }
-                                    val canOpenActions = canCopy || canShowMessageInfo || canReplyPrivately || canReplyInThread || canReact || reactionTallies.isNotEmpty()
+                                    val canOpenActions = canCopy || canShowMessageInfo || canReply || canReplyPrivately || canReplyInThread || canReact || reactionTallies.isNotEmpty()
                                     val copyMessage: () -> Unit = {
                                         val plain = formatChatMessageForClipboard(
                                             content = localChatMessage.chatMessage.content,
@@ -697,7 +841,13 @@ fun ChatTranscript(
                                     }
 
                                     Column(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().then(
+                                            if (!isGroupedContinuation) {
+                                                Modifier.padding(top = MaterialTheme.spacing.space100)
+                                            } else {
+                                                Modifier
+                                            }
+                                        ),
                                         horizontalAlignment = if (localChatMessage.chatMessage.isUserMessage) {
                                             Alignment.End
                                         } else {
@@ -709,6 +859,25 @@ fun ChatTranscript(
                                     val isRichMarkdown = remember(localChatMessage.chatMessage.content) {
                                         ChatMarkdown.hasRichBlockFormatting(localChatMessage.chatMessage.content)
                                     }
+                                    val isHighlighted =
+                                        highlightedMessageId == localChatMessage.chatMessage.id ||
+                                            activeSearchMatchMessageId == localChatMessage.chatMessage.id
+                                    val hasQuote = localChatMessage.chatMessage.replyToEventId != null ||
+                                        localChatMessage.chatMessage.replyToMessageId != null
+                                    val quotedMessage = if (hasQuote) {
+                                        remember(
+                                            localChatMessage.chatMessage,
+                                            chatRoomDetailMessageListUIState.chatMessageList,
+                                            viewModel.nip17RumorToPayloadId,
+                                        ) {
+                                            viewModel.resolveQuotedMessage(
+                                                message = localChatMessage.chatMessage,
+                                                allMessages = chatRoomDetailMessageListUIState.chatMessageList,
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    }
 
                                     MessageBubbleWithHoverActions(
                                         isUserMessage = localChatMessage.chatMessage.isUserMessage,
@@ -717,6 +886,11 @@ fun ChatTranscript(
                                         interactionSource = rowInteractionSource,
                                         onReact = if (canReact) {
                                             { viewModel.openReactionEmojiPicker(localChatMessage.chatMessage) }
+                                        } else {
+                                            null
+                                        },
+                                        onReply = if (canReply) {
+                                            { viewModel.startReply(localChatMessage) }
                                         } else {
                                             null
                                         },
@@ -735,6 +909,14 @@ fun ChatTranscript(
                                                         screenWidth * 0.8f
                                                     }
                                                 ).wrapContentWidth(),
+                                                border = if (isHighlighted) {
+                                                    BorderStroke(
+                                                        MaterialTheme.spacing.space25,
+                                                        MaterialTheme.colorScheme.primary,
+                                                    )
+                                                } else {
+                                                    null
+                                                },
                                                 colors = if (!localChatMessage.chatMessage.isUserMessage && isRichMarkdown) {
                                                     CardDefaults.cardColors(
                                                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -757,7 +939,7 @@ fun ChatTranscript(
                                                     },
                                                     verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space75)
                                                 ) {
-                                                    if (localChatMessage.chatMessage.isUserMessage.not()) {
+                                                    if (localChatMessage.chatMessage.isUserMessage.not() && !isGroupedContinuation) {
                                                         Text(
                                                             text = localChatMessage.profile?.humanReadableNameOrPubkey() ?: localChatMessage.chatMessage.senderPublicKey,
                                                             maxLines = 1,
@@ -793,6 +975,43 @@ fun ChatTranscript(
                                                                 style = MaterialTheme.typography.labelSmall
                                                             )
                                                         }
+                                                    }
+
+                                                    if (hasQuote) {
+                                                        val quoteAuthorName = quotedMessage?.let { quoted ->
+                                                            quoted.profile?.humanReadableNameOrPubkey()
+                                                                ?: viewModel.nameFor(quoted.chatMessage.senderPublicKey)
+                                                        }
+                                                        val quoteSnippet = if (quotedMessage != null) {
+                                                            ChatReplies.formatQuotePreview(
+                                                                content = quotedMessage.chatMessage.content,
+                                                                resolveName = viewModel::nameFor,
+                                                            )
+                                                        } else {
+                                                            stringResource(Res.string.original_message_unavailable)
+                                                        }
+                                                        val quoteAccentColor = if (quotedMessage != null) {
+                                                            ProfileColor.fromPublicKey(quotedMessage.chatMessage.senderPublicKey)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.outline
+                                                        }
+                                                        val onJumpToQuote = quotedMessage?.let { target ->
+                                                            entryIndexByMessageId[target.chatMessage.id]?.let { targetEntryIndex ->
+                                                                {
+                                                                    highlightedMessageId = target.chatMessage.id
+                                                                    coroutineScope.launch {
+                                                                        listState.animateScrollToItem(leadingHeaderCount + targetEntryIndex)
+                                                                    }
+                                                                    Unit
+                                                                }
+                                                            }
+                                                        }
+                                                        QuotedReplyCard(
+                                                            authorName = quoteAuthorName,
+                                                            previewText = quoteSnippet,
+                                                            accentColor = quoteAccentColor,
+                                                            onClick = onJumpToQuote,
+                                                        )
                                                     }
 
                                                     SelectionContainer {
@@ -853,13 +1072,24 @@ fun ChatTranscript(
                                                         },
                                                     )
                                                 }
+                                                if (canReply) {
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(stringResource(Res.string.reply))
+                                                        },
+                                                        leadingIcon = {
+                                                            Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = Decorative)
+                                                        },
+                                                        onClick = { viewModel.startReply(localChatMessage) },
+                                                    )
+                                                }
                                                 if (canReplyInThread && threadRootId != null) {
                                                     DropdownMenuItem(
                                                         text = {
                                                             Text(stringResource(Res.string.reply_in_thread))
                                                         },
                                                         leadingIcon = {
-                                                            Icon(Icons.AutoMirrored.Filled.Reply, contentDescription = Decorative)
+                                                            Icon(Icons.Outlined.Forum, contentDescription = Decorative)
                                                         },
                                                         onClick = { viewModel.openThread(threadRootId) },
                                                     )
@@ -910,6 +1140,11 @@ fun ChatTranscript(
                                                 viewModel.openReactionDetails(localChatMessage.chatMessage, initialEmoji)
                                             },
                                             modifier = Modifier.padding(top = MaterialTheme.spacing.space25),
+                                            onAddReaction = if (canReact) {
+                                                { viewModel.openReactionEmojiPicker(localChatMessage.chatMessage) }
+                                            } else {
+                                                null
+                                            },
                                         )
                                     }
 
@@ -943,6 +1178,39 @@ fun ChatTranscript(
                                     }
                                 }
                             }
+                        }
+                        if (isScrolledUp) {
+                            SmallFloatingActionButton(
+                                onClick = {
+                                    coroutineScope.launch {
+                                        listState.animateScrollToItem(0)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(MaterialTheme.spacing.space150),
+                            ) {
+                                if (unreadWhileScrolledUp > 0) {
+                                    BadgedBox(
+                                        badge = {
+                                            Badge {
+                                                Text(text = unreadWhileScrolledUp.toString())
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.KeyboardArrowDown,
+                                            contentDescription = stringResource(Res.string.scroll_to_bottom),
+                                        )
+                                    }
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = stringResource(Res.string.scroll_to_bottom),
+                                    )
+                                }
+                            }
+                        }
                         }
                     }
                 }
@@ -1479,6 +1747,141 @@ internal fun RitualNotice(
                 contentDescription = opens,
                 tint = tint
             )
+        }
+    }
+}
+
+@Composable
+private fun InRoomSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    matchCount: Int,
+    activeMatchIndex: Int,
+    onPreviousMatch: () -> Unit,
+    onNextMatch: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = MaterialTheme.spacing.space25,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = MaterialTheme.spacing.space100,
+                    vertical = MaterialTheme.spacing.space50,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space50),
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                placeholder = { Text(stringResource(Res.string.search_in_room)) },
+                leadingIcon = {
+                    Icon(Icons.Default.Search, contentDescription = Decorative)
+                },
+            )
+            if (query.isNotBlank()) {
+                Text(
+                    text = if (matchCount > 0) {
+                        stringResource(Res.string.search_match_counter, activeMatchIndex + 1, matchCount)
+                    } else {
+                        stringResource(Res.string.no_matches)
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(
+                onClick = onPreviousMatch,
+                enabled = matchCount > 0,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowUp,
+                    contentDescription = stringResource(Res.string.previous_match),
+                )
+            }
+            IconButton(
+                onClick = onNextMatch,
+                enabled = matchCount > 0,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = stringResource(Res.string.next_match),
+                )
+            }
+            IconButton(onClick = onClose) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = stringResource(Res.string.close_search),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuotedReplyCard(
+    authorName: String?,
+    previewText: String,
+    accentColor: androidx.compose.ui.graphics.Color,
+    onClick: (() -> Unit)?,
+) {
+    val shape = RoundedCornerShape(MaterialTheme.spacing.space75)
+    val containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+    val content: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .height(IntrinsicSize.Min)
+                .padding(MaterialTheme.spacing.space75),
+            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space75),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(MaterialTheme.spacing.space25)
+                    .fillMaxHeight()
+                    .background(accentColor, RoundedCornerShape(MaterialTheme.spacing.space25))
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space25)) {
+                if (!authorName.isNullOrBlank()) {
+                    Text(
+                        text = authorName,
+                        maxLines = 1,
+                        overflow = TextOverflow.MiddleEllipsis,
+                        color = accentColor,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                Text(
+                    text = previewText,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            shape = shape,
+            color = containerColor,
+        ) {
+            content()
+        }
+    } else {
+        Surface(
+            shape = shape,
+            color = containerColor,
+        ) {
+            content()
         }
     }
 }

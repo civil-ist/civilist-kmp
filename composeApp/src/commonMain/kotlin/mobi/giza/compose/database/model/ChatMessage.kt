@@ -113,6 +113,8 @@ data class ChatMessage(
     val chatRoomId: String,
 
     val replyToMessageId: Long? = null,
+    /** Canonical 64-hex event ID of the message this line quotes/replies to inline (NIP-10 `reply`), or null. */
+    val replyToEventId: HexKey? = null,
     val quotedMessageId: Long? = null,
 
     /**
@@ -1557,6 +1559,9 @@ data class ChatMessage(
                     val threadRoot = mobi.giza.compose.nostr.ChatThreads
                         .extractThreadRootEventId(event.tags)
                         ?.takeUnless { it.equals(marmotInnerEventId, ignoreCase = true) }
+                    val replyToEvent = mobi.giza.compose.nostr.ChatReplies
+                        .extractReplyTargetEventId(event.tags, allowUnmarked = false)
+                        ?.takeUnless { it.equals(marmotInnerEventId, ignoreCase = true) }
                     val approvalRequest = mobi.giza.compose.nostr.AgentApprovals
                         .extractApprovalRequest(event.tags, event.content)
                     val approvalReply = if (approvalRequest == null) {
@@ -1586,6 +1591,7 @@ data class ChatMessage(
                         chatRoomId = groupId,
                         createdAt = createdAt,
                         content = storedContent,
+                        replyToEventId = replyToEvent,
                         threadRootEventId = threadRoot,
                     )
                 }

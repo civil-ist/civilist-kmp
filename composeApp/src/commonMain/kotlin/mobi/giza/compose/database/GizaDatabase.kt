@@ -280,7 +280,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         UnsignedNostrEvent::class,
         Zap::class
     ],
-    version = 64,
+    version = 65,
     autoMigrations = [
         // v2 only adds the DkgSession/DkgParticipantMessage tables, so Room can
         // generate the migration itself — nothing existing changes shape.
@@ -643,6 +643,8 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         AutoMigration(from = 62, to = 63),
         // v64 adds `ChatReaction` for NIP-25 (`kind:7`) chat message reactions in Marmot and NIP-17 rooms.
         AutoMigration(from = 63, to = 64),
+        // v65 adds nullable `ChatMessage.replyToEventId` for inline quoted replies across Marmot and NIP-17 rooms.
+        AutoMigration(from = 64, to = 65),
     ]
 )
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)

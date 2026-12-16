@@ -1,0 +1,141 @@
+package mobi.giza.compose.nostr
+
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
+
+/**
+ * Pure domain helpers for inline quoted replies, Element-style consecutive message grouping,
+ * quote preview formatting, and in-room message search across Marmot MLS and NIP-17 rooms.
+ *
+ * Inline quoted replies use NIP-10 `["e", <64-hex-event-id>, "", "reply"]` tags, kept strictly
+ * orthogonal to Slack-style `"root"` thread markers so inline quotes never hijack thread views.
+ */
+object ChatReplies {
+    const val GROUP_WINDOW_SECONDS = 300L
+    const val DEFAULT_PREVIEW_MAX_CHARS = 140
+    private val HEX_64_REGEX = Regex("^[0-9a-fA-F]{64}$")
+    private val WHITESPACE_RUN_REGEX = Regex("\\s+")
+
+    /** Validates and normalizes a 64-character hex event ID, or returns null. */
+    fun normalizeEventIdOrNull(eventId: HexKey?): HexKey? =
+        eventId?.trim()?.takeIf { HEX_64_REGEX.matches(it) }?.lowercase()
+
+    /** Builds NIP-10 `reply` tag array when replying inline, or empty otherwise. */
+    fun assembleReplyTags(replyToEventId: HexKey?): Array<Array<String>> {
+        val normalized = normalizeEventIdOrNull(replyToEventId) ?: return emptyArray()
+        return arrayOf(arrayOf("e", normalized, "", "reply"))
+    }
+
+    /**
+     * Extracts the inline quoted-reply target event ID from a chat rumor's tags:
+     * 1. First explicit `["e", <64-hex>, ..., "reply"]`.
+     * 2. Otherwise, when [allowUnmarked] is true and NO `e` tag carries a `"root"` marker,
+     *    the first unmarked `["e", <64-hex>]` (used on NIP-17 DMs where unmarked `e` tags cite a replied message).
+     */
+    fun extractReplyTargetEventId(
+        tags: Array<Array<String>>,
+        allowUnmarked: Boolean = false,
+    ): HexKey? {
+        var hasRootMarker = false
+        var firstUnmarked: HexKey? = null
+        for (tag in tags) {
+            if (tag.isEmpty() || tag[0] != "e" || tag.size < 2) continue
+            val normalized = normalizeEventIdOrNull(tag[1]) ?: continue
+            val marker = tag.getOrNull(3)?.trim()
+            when {
+                marker == "reply" -> return normalized
+                marker == "root" -> hasRootMarker = true
+                marker.isNullOrEmpty() && firstUnmarked == null -> firstUnmarked = normalized
+            }
+        }
+        return if (allowUnmarked && !hasRootMarker) firstUnmarked else null
+    }
+
+    /** Whether [message] is a standard conversational message with a protocol ID eligible for inline quoting. */
+    fun canReplyInline(message: ChatMessage): Boolean =
+        message.messageType == ChatMessage.TYPE_MESSAGE &&
+            ChatReactions.targetEventIdFor(message) != null
+
+    /** Formats [content] for a single-line or compact quote banner / quote card, resolving NIP-27 mentions. */
+    fun formatQuotePreview(
+        content: String,
+        resolveName: (HexKey) -> String,
+        maxChars: Int = DEFAULT_PREVIEW_MAX_CHARS,
+    ): String {
+        val withMentions = resolveMentionsPlain(content, resolveName)
+        val collapsed = WHITESPACE_RUN_REGEX.replace(withMentions.trim(), " ")
+        if (collapsed.length <= maxChars || maxChars <= 1) return collapsed
+        return collapsed.take(maxChars - 1).trimEnd() + "…"
+    }
+
+    /**
+     * Returns `true` when [current] should visually coalesce with [previousOlder] (the chronologically
+     * immediately preceding entry in the transcript): same author, same side, ordinary messages within
+     * [GROUP_WINDOW_SECONDS], same thread scope, and neither carrying a reply quote block.
+     */
+    fun isGroupedContinuation(
+        current: ChatMessage,
+        previousOlder: ChatMessage?,
+    ): Boolean {
+        if (previousOlder == null) return false
+        if (current.messageType != ChatMessage.TYPE_MESSAGE || previousOlder.messageType != ChatMessage.TYPE_MESSAGE) {
+            return false
+        }
+        if (current.isUserMessage != previousOlder.isUserMessage) return false
+        if (!current.senderPublicKey.equals(previousOlder.senderPublicKey, ignoreCase = true)) return false
+        if (current.replyToEventId != null || current.replyToMessageId != null) return false
+        if (current.threadRootEventId?.lowercase() != previousOlder.threadRootEventId?.lowercase()) return false
+        val deltaSeconds = (current.createdAt - previousOlder.createdAt).inWholeSeconds
+        return deltaSeconds in 0..GROUP_WINDOW_SECONDS
+    }
+
+    /** Case-insensitive in-room search match over resolved message content or sender display name. */
+    fun matchesSearchQuery(
+        message: LocalChatMessage,
+        query: String,
+        resolveName: (HexKey) -> String,
+    ): Boolean {
+        val needle = query.trim()
+        if (needle.isEmpty()) return false
+        val resolvedText = resolveMentionsPlain(message.chatMessage.content, resolveName)
+        if (resolvedText.contains(needle, ignoreCase = true)) return true
+        val senderName = message.profile?.humanReadableNameOrPubkey()
+            ?: resolveName(message.chatMessage.senderPublicKey)
+        return senderName.contains(needle, ignoreCase = true)
+    }
+
+    private fun resolveMentionsPlain(
+        content: String,
+        resolveName: (HexKey) -> String,
+    ): String {
+        if (ChatMentions.isStandaloneJsonObject(content)) return content
+        val spans = ChatMentions.findMentionSpans(content)
+        if (spans.isEmpty()) return content
+        val protectedRanges = ChatMentions.protectedCodeRanges(content)
+        val replaceableSpans = if (protectedRanges.isEmpty()) {
+            spans
+        } else {
+            spans.filter { span ->
+                protectedRanges.none { range ->
+                    span.startIndex <= range.last && (span.endIndexExclusive - 1) >= range.first
+                }
+            }
+        }
+        if (replaceableSpans.isEmpty()) return content
+        return buildString(content.length) {
+            var cursor = 0
+            for (span in replaceableSpans) {
+                if (span.startIndex > cursor) {
+                    append(content, cursor, span.startIndex)
+                }
+                append('@')
+                append(resolveName(span.pubkeyHex))
+                cursor = span.endIndexExclusive
+            }
+            if (cursor < content.length) {
+                append(content, cursor, content.length)
+            }
+        }
+    }
+}
