@@ -41,6 +41,7 @@ import mobi.giza.compose.nostr.MarmotProfile
 import mobi.giza.compose.nostr.Relays
 import mobi.giza.compose.nostr.SignInSync
 import mobi.giza.compose.nostr.dkg.DkgRitualEvents
+import mobi.giza.compose.nostr.dkg.tags.DkgKeyPackageTag
 
 /**
  * Runs a ChillDKG ritual in a group's room, on whichever transport that room has.
@@ -436,6 +437,11 @@ object ChillDkgRitualManager {
             return
         }
 
+        if (session.chatRoomId != localChatRoom.chatRoom.id) {
+            logger.w("Ritual $sessionId arrived through ${localChatRoom.chatRoom.id}, not ${session.chatRoomId}; ignoring")
+            return
+        }
+
         // A key dealt to the group shares the table, not the ritual: nothing a ritual message
         // says -- a FAILURE above all -- applies to it (docs/group-stored-secrets.md, D1).
         if (session.origin != KeyOrigin.CEREMONY) {
@@ -443,8 +449,8 @@ object ChillDkgRitualManager {
             return
         }
 
-        if (session.stage == DkgRitualStage.FAILED) {
-            logger.i("Ritual $sessionId already failed; ignoring kind ${innerEvent.kind}")
+        if (session.stage == DkgRitualStage.FAILED || session.stage == DkgRitualStage.COMPLETE) {
+            logger.i("Ritual $sessionId is terminal; ignoring kind ${innerEvent.kind}")
             return
         }
 
@@ -537,6 +543,11 @@ object ChillDkgRitualManager {
         // ceremony is run by some of the room, and every member outside the set
         // drops the proposal below rather than joining a ceremony they were not
         // picked for.
+        val taggedParticipants = innerEvent.tags.taggedUsers().map { it.pubKey }
+        if (taggedParticipants.size != taggedParticipants.toSet().size) {
+            logger.w("DKG proposal $sessionId repeats a participant; dropping")
+            return null
+        }
         val members = participantsFrom(innerEvent)
 
         if (userPublicKey !in members) {
@@ -715,17 +726,35 @@ object ChillDkgRitualManager {
                     return true
                 }
 
+                if (
+                    innerEvent.kind == DkgRitualEvents.HOST_KEY &&
+                    innerEvent.pubKey.equals(session.userPublicKey, ignoreCase = true) &&
+                    !innerEvent.content.equals(session.hostPublicKey, ignoreCase = true)
+                ) {
+                    logger.w("Ritual ${session.id}: local HOST_KEY does not match this device's pinned host key; ignoring")
+                    return true
+                }
+
+                val keyPackageEventId = if (innerEvent.kind == DkgRitualEvents.HOST_KEY) {
+                    DkgRitualEvents.parseKeyPackageEventId(innerEvent.tags)
+                } else {
+                    null
+                }
+                if (
+                    innerEvent.kind == DkgRitualEvents.HOST_KEY &&
+                    innerEvent.tags.any { it.firstOrNull() == DkgKeyPackageTag.TAG_NAME } &&
+                    keyPackageEventId == null
+                ) {
+                    logger.w("Ritual ${session.id}: HOST_KEY has a malformed KeyPackage pin; ignoring")
+                    return true
+                }
+
                 // Read before writing so the line goes out once. Relays redeliver,
                 // and a replay feeds the whole backlog through here again; the
                 // upsert below absorbs that, but a chat row has no key to absorb it
                 // with.
                 val knownRow = database.dkgSessionDao()
                     .getMessage(session.id, innerEvent.kind, innerEvent.pubKey)
-                val keyPackageEventId = if (innerEvent.kind == DkgRitualEvents.HOST_KEY) {
-                    DkgRitualEvents.parseKeyPackageEventId(innerEvent.tags)
-                } else {
-                    null
-                }
 
                 // Written once, on first arrival. Its `createdAt` is when this
                 // device first heard from that member at that step, and the ritual
@@ -1199,7 +1228,7 @@ object ChillDkgRitualManager {
         // from two directions -- a FAILURE message from a member, and a fault raised
         // locally -- and the group does not need to be told twice.
         val current = database.dkgSessionDao().getSessionById(session.id) ?: session
-        if (current.stage == DkgRitualStage.FAILED) return
+        if (current.stage == DkgRitualStage.FAILED || current.stage == DkgRitualStage.COMPLETE) return
         if (current.origin != KeyOrigin.CEREMONY) return
 
         update(database, current) {

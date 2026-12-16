@@ -8,7 +8,6 @@ import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.crypto.Nip01Crypto
 import kotlin.random.Random
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -133,7 +132,6 @@ class ChillDkgAdversarialJvmTest {
         }
     }
 
-    @Ignore("POTENTIAL BUG: processRitualPayload does not check that the ingress room owns the session")
     @Test
     fun `a host key arriving through the wrong room changes nothing`(): Unit = runBlocking {
         CeremonyNetwork.nip17(size = 3).use { network ->
@@ -168,7 +166,6 @@ class ChillDkgAdversarialJvmTest {
         }
     }
 
-    @Ignore("POTENTIAL BUG: a local HOST_KEY is stored without checking it against the session host public key")
     @Test
     fun `a mismatched local host key changes nothing`(): Unit = runBlocking {
         CeremonyNetwork.nip17(size = 3).use { network ->
@@ -194,7 +191,6 @@ class ChillDkgAdversarialJvmTest {
         }
     }
 
-    @Ignore("POTENTIAL BUG: a HOST_KEY with a malformed dkg_kp tag is stored as though the tag were absent")
     @Test
     fun `a malformed KeyPackage pin changes nothing`(): Unit = runBlocking {
         CeremonyNetwork.nip17(size = 3).use { network ->
@@ -326,7 +322,6 @@ class ChillDkgAdversarialJvmTest {
         }
     }
 
-    @Ignore("POTENTIAL BUG: a late participant FAILURE moves a COMPLETE ceremony to FAILED")
     @Test
     fun `a completed share survives a late failure`(): Unit = runBlocking {
         CeremonyNetwork.nip17(size = 2).use { network ->
@@ -395,7 +390,6 @@ class ChillDkgAdversarialJvmTest {
         }
     }
 
-    @Ignore("POTENTIAL BUG: acceptProposal deduplicates repeated p-tags instead of refusing the proposal")
     @Test
     fun `duplicate proposal participants are refused`(): Unit = runBlocking {
         CeremonyNetwork.nip17(size = 3).use { network ->
