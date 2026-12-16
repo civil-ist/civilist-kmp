@@ -475,4 +475,67 @@ class ChatReactionManagerJvmTest {
         assertEquals("🙏", tallies.single().emoji)
         assertTrue(tallies.single().mine)
     }
+
+    @Test
+    fun `nip17 kind 7 arriving before first kind 14 is replayed on room creation and respects prior kind 5 deletion`(): Unit = runBlocking {
+        seedProfile(user)
+        seedProfile(alice)
+        val expectedRoomId = ChatRoom.deriveChatRoomId(setOf(user, alice))
+
+        val baseTime = TimeUtils.now()
+        val (dmRumorId, dmWrap) = wrapFrom(
+            senderKeys = aliceKeys,
+            to = listOf(user),
+            kind = ChatMessageEvent.KIND,
+            tags = emptyList(),
+            content = "first message in room",
+            createdAt = baseTime,
+        )
+        val (_, fireReactWrap) = wrapFrom(
+            senderKeys = aliceKeys,
+            to = listOf(user),
+            kind = ReactionEvent.KIND,
+            tags = listOf(arrayOf("e", dmRumorId)),
+            content = "🔥",
+            createdAt = baseTime + 1,
+        )
+        val (sadReactId, sadReactWrap) = wrapFrom(
+            senderKeys = aliceKeys,
+            to = listOf(user),
+            kind = ReactionEvent.KIND,
+            tags = listOf(arrayOf("e", dmRumorId)),
+            content = "😢",
+            createdAt = baseTime + 2,
+        )
+        val (_, deleteSadWrap) = wrapFrom(
+            senderKeys = aliceKeys,
+            to = listOf(user),
+            kind = DeletionRequestEvent.KIND,
+            tags = listOf(arrayOf("e", sadReactId)),
+            content = "",
+            createdAt = baseTime + 3,
+        )
+
+        // Reactions + retraction arrive before the room's first kind:14 DM.
+        receiveNip17(fireReactWrap)
+        receiveNip17(sadReactWrap)
+        receiveNip17(deleteSadWrap)
+
+        assertNull(db.chatRoomDao().findChatRoomById(expectedRoomId), "Reactions alone must not create phantom rooms")
+        assertTrue(db.chatReactionDao().getByChatRoomId(expectedRoomId).isEmpty())
+
+        // Now the first kind:14 DM arrives and creates the room; stored non-retracted reactions replay cleanly.
+        receiveNip17(dmWrap)
+
+        assertNotNull(db.chatRoomDao().findChatRoomById(expectedRoomId))
+        val stored = db.chatReactionDao().getByChatRoomId(expectedRoomId)
+        assertEquals(1, stored.size)
+        assertEquals("🔥", stored.single().emoji)
+        assertEquals(dmRumorId.lowercase(), stored.single().targetEventId)
+
+        val aliceMsg = db.chatMessageDao().getChatMessagesByChatRoomId(expectedRoomId).single().chatMessage
+        val sealId = assertNotNull(aliceMsg.giftWrapPayloadId)
+        val projected = chats.observeChatReactionsByChatRoomId(expectedRoomId).first()
+        assertEquals(sealId.lowercase(), projected.single().targetEventId)
+    }
 }

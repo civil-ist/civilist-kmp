@@ -963,6 +963,10 @@ abstract class NostrDao(
                                         relayURL = relayURL,
                                         profilePublicKeysToSync = profilePublicKeysToSync,
                                     )
+                                    mobi.giza.compose.managers.ChatReactionManager.replayStoredNip17Reactions(
+                                        database = database,
+                                        chatRoomId = decryptedGiftWrapPayload.chatRoomId,
+                                    )
                                 } else {
                                     decryptedGiftWrapPayload.parseSubject()?.let { subject ->
                                         logger.d("Updated room subject (len=${subject.length})")
@@ -3110,6 +3114,10 @@ abstract class NostrDao(
         )
 
         database.participantDao().upsert(participants)
+        mobi.giza.compose.managers.ChatReactionManager.replayStoredNip17Reactions(
+            database = database,
+            chatRoomId = decryptedGiftWrapPayload.chatRoomId,
+        )
 
         return database.chatRoomDao().findChatRoomById(decryptedGiftWrapPayload.chatRoomId)
     }

@@ -2,6 +2,8 @@ package mobi.giza.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
+import com.vitorpamplona.quartz.nip25Reactions.ReactionEvent
+import kotlin.time.Clock
 import kotlin.time.Instant
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.ChatReaction
@@ -54,6 +56,37 @@ object ChatReactionManager {
             )
         )
         return true
+    }
+
+    /**
+     * Replays any previously stored NIP-17 `kind:7` payloads for [chatRoomId] once the room
+     * exists (for example, when a reaction arrived before the room's first `kind:14` message
+     * during relay catch-up). Skips already-expired payloads and honors any stored `kind:5`
+     * retractions via [recordInboundReaction].
+     */
+    suspend fun replayStoredNip17Reactions(
+        database: GizaDatabase,
+        chatRoomId: String,
+        now: Instant = Clock.System.now(),
+    ): Int {
+        val stored = database.giftWrapPayloadDao()
+            .getByChatRoomAndKinds(chatRoomId, listOf(ReactionEvent.KIND))
+        var recorded = 0
+        for (payload in stored) {
+            if (payload.expiresAt != null && payload.expiresAt <= now) continue
+            val added = recordInboundReaction(
+                database = database,
+                chatRoomId = chatRoomId,
+                eventId = payload.rumorEventId(),
+                reactorPublicKey = payload.publicKey,
+                tags = payload.tags,
+                content = payload.content,
+                createdAt = payload.createdAt,
+                expiresAt = payload.expiresAt,
+            )
+            if (added) recorded++
+        }
+        return recorded
     }
 
     /**

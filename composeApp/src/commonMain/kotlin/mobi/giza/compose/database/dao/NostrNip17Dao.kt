@@ -97,6 +97,10 @@ abstract class NostrNip17Dao(
                 )
             }
         )
+        mobi.giza.compose.managers.ChatReactionManager.replayStoredNip17Reactions(
+            database = database,
+            chatRoomId = chatRoomId,
+        )
 
         return database.chatRoomDao().findChatRoomById(chatRoomId)
     }
@@ -146,6 +150,12 @@ abstract class NostrNip17Dao(
                         )
                     }
                 )
+                if (mlsGroupState == null) {
+                    mobi.giza.compose.managers.ChatReactionManager.replayStoredNip17Reactions(
+                        database = database,
+                        chatRoomId = chatRoomId,
+                    )
+                }
 
                 return LocalChatRoom(
                     chatRoom = chatRoom
