@@ -246,6 +246,17 @@ class ShareRepairReplayJvmTest {
         val fiveSharesJson = listOf(pk, pk, pk, pk, pk).joinToString(",") { "\"$it\"" }
         db.marmotInnerEventDao().upsert(
             MarmotInnerEvent(
+                id = "4".repeat(64),
+                publicKey = alice.hex,
+                kind = PromotionEvents.OFFER,
+                createdAt = Instant.fromEpochSeconds(199L),
+                tags = PromotionEvents.offerTags(roomId, bob.hex),
+                content = "",
+                chatRoomId = roomId,
+            )
+        )
+        db.marmotInnerEventDao().upsert(
+            MarmotInnerEvent(
                 id = handoverId,
                 publicKey = alice.hex,
                 kind = PromotionEvents.HANDOVER,
