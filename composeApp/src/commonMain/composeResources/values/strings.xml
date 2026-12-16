@@ -1147,4 +1147,9 @@
     <string name="group_bunker_copy_uri">Copy bunker URI</string>
     <string name="group_bunker_uri_copied">Bunker URI copied</string>
     <string name="group_bunker_connected_apps">Connected apps: %1$d</string>
+    <string name="public_key">Public key</string>
+    <string name="copy">Copy</string>
+    <string name="copied">Copied</string>
+    <string name="copy_npub">Copy npub</string>
+    <string name="npub_copied">Public key copied</string>
 </resources>
