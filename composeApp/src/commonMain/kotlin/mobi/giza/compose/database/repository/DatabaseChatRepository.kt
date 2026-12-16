@@ -6,7 +6,9 @@ import mobi.giza.compose.repository.AdminRoom
 import mobi.giza.compose.nostr.DisappearingMessages
 import mobi.giza.compose.nostr.GroupPost
 import mobi.giza.compose.nostr.GroupNostrProfile
+import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
+import com.vitorpamplona.quartz.nip25Reactions.ReactionEvent
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
 import mobi.giza.compose.database.model.ShareRefreshSession
 import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
@@ -64,6 +66,7 @@ import mobi.giza.compose.nostr.DmRelayRouting
 import mobi.giza.compose.database.GENESIS_AT
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.ChatReaction
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.DkgSession
 import mobi.giza.compose.database.model.GiftWrapPayload
@@ -104,6 +107,7 @@ import mobi.giza.compose.managers.GroupEcdhManager
 import mobi.giza.compose.managers.GroupKeyStateManager
 import mobi.giza.compose.managers.MarmotGroupCreation
 import mobi.giza.compose.managers.SubgroupManager
+import mobi.giza.compose.nostr.ChatReactions
 import mobi.giza.compose.nostr.MarmotProfile
 
 /** How often the group's direct-message rounds are swept while the app runs (docs/group-threshold-ecdh.md, Phase 5). */
@@ -505,6 +509,267 @@ class DatabaseChatRepository(
 
     override suspend fun observeChatMessageListByChatRoomId(chatRoomId: String): Flow<List<LocalChatMessage>> {
         return database.chatMessageDao().observeChatMessagesByChatRoomId(chatRoomId)
+    }
+
+    override fun observeChatReactionsByChatRoomId(chatRoomId: String): Flow<List<ChatReaction>> =
+        combine(
+            database.chatReactionDao().observeByChatRoomId(chatRoomId),
+            database.giftWrapPayloadDao().observeByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND),
+        ) { reactions, nip17MessagePayloads ->
+            // Inbound NIP-17 messages store `ChatMessage.giftWrapPayloadId = seal.id`, while
+            // NIP-25 reactions reference the canonical NIP-59 rumor hash. Map rumor -> local row id
+            // for UI attachment without mutating stored protocol IDs.
+            val payloadIdByRumorId = buildMap {
+                for (payload in nip17MessagePayloads) {
+                    val localId = payload.id.lowercase()
+                    val rumorId = payload.rumorEventId()
+                    if (rumorId != localId) {
+                        put(rumorId, localId)
+                    }
+                }
+            }
+            if (payloadIdByRumorId.isEmpty()) {
+                reactions
+            } else {
+                reactions.map { reaction ->
+                    val mappedTarget = payloadIdByRumorId[reaction.targetEventId]
+                    if (mappedTarget != null) reaction.copy(targetEventId = mappedTarget) else reaction
+                }
+            }
+        }
+
+    override suspend fun toggleReaction(
+        localChatRoom: LocalChatRoom,
+        targetMessage: ChatMessage,
+        emoji: String,
+    ): Boolean {
+        require(localChatRoom.chatRoom.leftGroupAt == null) {
+            "Cannot react in a room this identity has left"
+        }
+        val normalizedEmoji = requireNotNull(ChatReactions.normalizeContentOrNull(emoji)) {
+            "Invalid reaction emoji"
+        }
+        val fallbackTargetId = ChatReactions.targetEventIdFor(targetMessage)
+        val roomId = localChatRoom.chatRoom.id
+        val userPublicKey = localChatRoom.chatRoom.userPublicKey
+        val userLower = userPublicKey.lowercase()
+        val targetEmojiKey = ChatReactions.emojiKey(normalizedEmoji)
+        val isMlsGroup = localChatRoom.chatRoom.mlsGroupState != null
+        if (isMlsGroup) {
+            requireNotNull(fallbackTargetId) {
+                "Message ${targetMessage.id} does not support reactions"
+            }
+        }
+
+        return database.withWriteTransaction {
+            val targetEventId = requireNotNull(
+                if (!isMlsGroup) {
+                    targetMessage.giftWrapPayloadId
+                        ?.let { database.giftWrapPayloadDao().getById(it)?.rumorEventId() }
+                        ?: fallbackTargetId
+                } else {
+                    fallbackTargetId
+                }
+            ) {
+                "Message ${targetMessage.id} does not support reactions"
+            }
+            val existing = database.chatReactionDao()
+                .getByTargetAndReactor(roomId, targetEventId, userLower)
+                .filter { ChatReactions.emojiKey(it.emoji) == targetEmojiKey }
+
+            if (existing.isNotEmpty()) {
+                val deletionIds = existing.map { it.eventId }
+                existing.forEach { database.chatReactionDao().deleteByEventId(it.eventId) }
+
+                if (isMlsGroup) {
+                    val tags = ChatReactions.assembleMarmotDeletionTags(deletionIds)
+                    val (createdAt, eventId) = nextUniqueMarmotEvent(
+                        pubKey = userPublicKey,
+                        kind = DeletionRequestEvent.KIND,
+                        tags = tags,
+                        content = "",
+                    )
+                    database.marmotInnerEventDao().upsert(
+                        MarmotInnerEvent(
+                            id = eventId,
+                            publicKey = userPublicKey,
+                            createdAt = Instant.fromEpochSeconds(createdAt),
+                            tags = tags,
+                            content = "",
+                            chatRoomId = roomId,
+                            kind = DeletionRequestEvent.KIND,
+                            directMessageRecipientPublicKey = null,
+                        )
+                    )
+                } else {
+                    val receiverTags = nip17ReceiverTags(localChatRoom)
+                    val baseTags = ChatReactions.assembleNip17DeletionTags(receiverTags, deletionIds)
+                    val (createdAt, stampedTags, payloadId) = nextUniqueNip17Event(
+                        chatRoomId = roomId,
+                        pubKey = userPublicKey,
+                        kind = DeletionRequestEvent.KIND,
+                        baseTags = baseTags,
+                        content = "",
+                    )
+                    database.giftWrapPayloadDao().upsert(
+                        GiftWrapPayload(
+                            id = payloadId,
+                            kind = DeletionRequestEvent.KIND,
+                            tags = stampedTags,
+                            createdAt = Instant.fromEpochSeconds(createdAt),
+                            content = "",
+                            chatRoomId = roomId,
+                            publicKey = userPublicKey,
+                        )
+                    )
+                }
+                false
+            } else {
+                if (isMlsGroup) {
+                    val tags = ChatReactions.assembleMarmotReactionTags(
+                        targetEventId = targetEventId,
+                        targetAuthorPubKey = targetMessage.senderPublicKey,
+                        targetKind = ChatEvent.KIND,
+                    )
+                    val (createdAt, eventId) = nextUniqueMarmotEvent(
+                        pubKey = userPublicKey,
+                        kind = ReactionEvent.KIND,
+                        tags = tags,
+                        content = normalizedEmoji,
+                    )
+                    val createdInstant = Instant.fromEpochSeconds(createdAt)
+                    database.marmotInnerEventDao().upsert(
+                        MarmotInnerEvent(
+                            id = eventId,
+                            publicKey = userPublicKey,
+                            createdAt = createdInstant,
+                            tags = tags,
+                            content = normalizedEmoji,
+                            chatRoomId = roomId,
+                            kind = ReactionEvent.KIND,
+                            directMessageRecipientPublicKey = null,
+                        )
+                    )
+                    database.chatReactionDao().upsert(
+                        ChatReaction(
+                            eventId = eventId.lowercase(),
+                            chatRoomId = roomId,
+                            targetEventId = targetEventId,
+                            reactorPublicKey = userLower,
+                            emoji = normalizedEmoji,
+                            createdAt = createdInstant,
+                            expiresAt = null,
+                        )
+                    )
+                } else {
+                    val receiverTags = nip17ReceiverTags(localChatRoom)
+                    val baseTags = ChatReactions.assembleNip17ReactionTags(
+                        receiverTags = receiverTags,
+                        targetEventId = targetEventId,
+                        targetKind = ChatMessageEvent.KIND,
+                    )
+                    val (createdAt, stampedTags, payloadId) = nextUniqueNip17Event(
+                        chatRoomId = roomId,
+                        pubKey = userPublicKey,
+                        kind = ReactionEvent.KIND,
+                        baseTags = baseTags,
+                        content = normalizedEmoji,
+                    )
+                    val createdInstant = Instant.fromEpochSeconds(createdAt)
+                    val payload = GiftWrapPayload(
+                        id = payloadId,
+                        kind = ReactionEvent.KIND,
+                        tags = stampedTags,
+                        createdAt = createdInstant,
+                        content = normalizedEmoji,
+                        chatRoomId = roomId,
+                        publicKey = userPublicKey,
+                    )
+                    database.giftWrapPayloadDao().upsert(payload)
+                    database.chatReactionDao().upsert(
+                        ChatReaction(
+                            eventId = payloadId.lowercase(),
+                            chatRoomId = roomId,
+                            targetEventId = targetEventId,
+                            reactorPublicKey = userLower,
+                            emoji = normalizedEmoji,
+                            createdAt = createdInstant,
+                            expiresAt = payload.expiresAt,
+                        )
+                    )
+                }
+                true
+            }
+        }
+    }
+
+    private fun nip17ReceiverTags(localChatRoom: LocalChatRoom): List<Array<String>> =
+        localChatRoom.localParticipants
+            .filter { !it.participant.participantPublicKey.equals(localChatRoom.chatRoom.userPublicKey, ignoreCase = true) }
+            .map { localParticipant ->
+                PTag.assemble(
+                    localParticipant.participant.participantPublicKey,
+                    localParticipant.participant.relayHint?.let { NormalizedRelayUrl(it) },
+                )
+            }
+
+    private suspend fun nextUniqueMarmotEvent(
+        pubKey: HexKey,
+        kind: Kind,
+        tags: Array<Array<String>>,
+        content: String,
+    ): Pair<Long, HexKey> {
+        var createdAt = Clock.System.now().epochSeconds
+        repeat(16) {
+            val id = EventHasher.hashId(
+                pubKey = pubKey,
+                createdAt = createdAt,
+                tags = tags,
+                content = content,
+                kind = kind,
+            )
+            if (database.marmotInnerEventDao().getById(id) == null &&
+                !database.chatReactionDao().existsByEventId(id.lowercase())
+            ) {
+                return createdAt to id
+            }
+            createdAt += 1L
+        }
+        error("Could not allocate a unique Marmot reaction event id")
+    }
+
+    private suspend fun nextUniqueNip17Event(
+        chatRoomId: String,
+        pubKey: HexKey,
+        kind: Kind,
+        baseTags: Array<Array<String>>,
+        content: String,
+    ): Triple<Long, Array<Array<String>>, HexKey> {
+        val disappearing = DisappearingSettingsStore(database)
+        var createdAt = Clock.System.now().epochSeconds
+        repeat(16) {
+            val stampedTags = disappearing.stamp(
+                chatRoomId = chatRoomId,
+                userPublicKey = pubKey,
+                kind = kind,
+                createdAt = createdAt,
+                tags = baseTags,
+            )
+            val id = EventHasher.hashId(
+                pubKey = pubKey,
+                createdAt = createdAt,
+                tags = stampedTags,
+                content = content,
+                kind = kind,
+            )
+            if (database.giftWrapPayloadDao().getById(id) == null &&
+                !database.chatReactionDao().existsByEventId(id.lowercase())
+            ) {
+                return Triple(createdAt, stampedTags, id)
+            }
+            createdAt += 1L
+        }
+        error("Could not allocate a unique NIP-17 reaction event id")
     }
 
 

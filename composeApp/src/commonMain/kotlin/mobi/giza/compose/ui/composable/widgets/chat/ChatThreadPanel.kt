@@ -24,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.outlined.AddReaction
+import androidx.compose.material.icons.outlined.SentimentSatisfied
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -63,8 +65,10 @@ import mobi.giza.compose.nostr.AgentNotices
 import mobi.giza.compose.nostr.ChatThreads
 import mobi.giza.compose.ui.view.state.ChatMessageListUIState
 import mobi.giza.compose.resources.Res
+import mobi.giza.compose.resources.add_reaction
 import mobi.giza.compose.resources.close_thread
 import mobi.giza.compose.resources.copy_message
+import mobi.giza.compose.resources.could_not_update_reaction
 import mobi.giza.compose.resources.message_copied
 import mobi.giza.compose.resources.thread_n_replies
 import mobi.giza.compose.resources.thread_n_status_updates
@@ -73,6 +77,7 @@ import mobi.giza.compose.resources.thread_one_reply
 import mobi.giza.compose.resources.thread_one_status_update
 import mobi.giza.compose.resources.thread_reply_placeholder
 import mobi.giza.compose.resources.thread_title
+import mobi.giza.compose.resources.view_reactions
 import mobi.giza.compose.resources.you
 import mobi.giza.compose.ui.composable.ChatMessageComposer
 import mobi.giza.compose.ui.composable.dismissKeyboardOnTap
@@ -80,6 +85,7 @@ import mobi.giza.compose.ui.composable.rememberDismissKeyboard
 import mobi.giza.compose.ui.composable.widgets.Decorative
 import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
 import mobi.giza.compose.ui.composable.widgets.VerticalLazyListScrollbar
+import mobi.giza.compose.ui.composable.widgets.rememberNotifier
 import mobi.giza.compose.ui.composable.widgets.profile.ProfileColor
 import mobi.giza.compose.ui.theme.spacing
 import mobi.giza.compose.ui.view.model.ChatMessageListViewModel
@@ -147,6 +153,8 @@ fun ChatThreadPanel(
     }
     val expandedNoticeRuns = remember(rootEventId) { mutableStateMapOf<Long, Boolean>() }
     val copiedMessageNotice = stringResource(Res.string.message_copied)
+    val reactionErrorNotice = stringResource(Res.string.could_not_update_reaction)
+    val notify = rememberNotifier(coroutineScope)
     val dismissKeyboard = rememberDismissKeyboard()
 
     LaunchedEffect(rootEventId, thread.replies.size, collapsedReplies.size) {
@@ -258,6 +266,7 @@ fun ChatThreadPanel(
                             viewModel = viewModel,
                             isRoot = true,
                             onCopy = { copyMessage(thread.root) },
+                            onReactionError = { notify(reactionErrorNotice) },
                         )
                         Spacer(modifier = Modifier.height(MaterialTheme.spacing.space100))
                         Row(
@@ -341,6 +350,7 @@ fun ChatThreadPanel(
                                             viewModel = viewModel,
                                             isRoot = false,
                                             onCopy = { copyMessage(reply) },
+                                            onReactionError = { notify(reactionErrorNotice) },
                                         )
                                     }
                                 }
@@ -409,11 +419,18 @@ private fun ThreadMessageCard(
     viewModel: ChatMessageListViewModel,
     isRoot: Boolean,
     onCopy: () -> Unit,
+    onReactionError: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isHovered by interactionSource.collectIsHoveredAsState()
     var menuExpanded by remember { mutableStateOf(false) }
     val canCopy = localChatMessage.chatMessage.content.isNotBlank()
+    val canReact = viewModel.canReactTo(localChatMessage.chatMessage)
+    val reactionTallies = viewModel.reactionTalliesFor(localChatMessage.chatMessage)
+    val selectedReactionEmojis = remember(reactionTallies) {
+        reactionTallies.filter { it.mine }.mapTo(mutableSetOf()) { it.emoji }
+    }
+    val canOpenMenu = canCopy || canReact || reactionTallies.isNotEmpty()
     val authorName = if (localChatMessage.chatMessage.isUserMessage) {
         stringResource(Res.string.you)
     } else {
@@ -428,133 +445,206 @@ private fun ThreadMessageCard(
 
     val isFlatIncomingReply = !isRoot && !localChatMessage.chatMessage.isUserMessage
 
-    Box(modifier = Modifier.fillMaxWidth()) {
-        if (isFlatIncomingReply) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        horizontal = MaterialTheme.spacing.space50,
-                        vertical = MaterialTheme.spacing.space75,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space75),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space75),
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space75),
-                    ) {
-                        Text(
-                            text = authorName,
-                            color = authorColor,
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Text(
-                            text = localChatMessage.chatMessage.createdAt.toFormattedTimeAndDateString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
-                    if (canCopy) {
-                        IconButton(onClick = onCopy) {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = stringResource(Res.string.copy_message),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-                }
-
-                SelectionContainer {
-                    ChatMarkdownText(
-                        content = localChatMessage.chatMessage.content,
-                        resolveName = viewModel::nameFor,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .hoverable(interactionSource),
-            ) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            if (isFlatIncomingReply) {
+                Surface(
                     onClick = {
-                        if (canCopy) {
+                        if (canOpenMenu) {
                             menuExpanded = true
                         }
                     },
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isRoot) {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        },
-                    ),
+                    color = androidx.compose.ui.graphics.Color.Transparent,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(MaterialTheme.spacing.space125),
-                        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space50),
+                            .padding(
+                                horizontal = MaterialTheme.spacing.space50,
+                                vertical = MaterialTheme.spacing.space75,
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space75),
                     ) {
-                        Text(
-                            text = authorName,
-                            color = authorColor,
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space75),
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space75),
+                            ) {
+                                Text(
+                                    text = authorName,
+                                    color = authorColor,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Text(
+                                    text = localChatMessage.chatMessage.createdAt.toFormattedTimeAndDateString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                            if (canReact) {
+                                IconButton(
+                                    onClick = {
+                                        viewModel.openReactionEmojiPicker(localChatMessage.chatMessage)
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AddReaction,
+                                        contentDescription = stringResource(Res.string.add_reaction),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                            if (canCopy) {
+                                IconButton(onClick = onCopy) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = stringResource(Res.string.copy_message),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
 
                         SelectionContainer {
                             ChatMarkdownText(
                                 content = localChatMessage.chatMessage.content,
                                 resolveName = viewModel::nameFor,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
-
-                        Text(
-                            text = localChatMessage.chatMessage.createdAt.toFormattedTimeAndDateString(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .hoverable(interactionSource),
+                ) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            if (canOpenMenu) {
+                                menuExpanded = true
+                            }
+                        },
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isRoot) {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                        ),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(MaterialTheme.spacing.space125),
+                            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space50),
+                        ) {
+                            Text(
+                                text = authorName,
+                                color = authorColor,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
 
-                FloatingMessageHoverActions(
-                    visible = canCopy && isHovered && !menuExpanded,
-                    alignment = Alignment.TopEnd,
-                    onCopy = if (canCopy) onCopy else null,
-                )
+                            SelectionContainer {
+                                ChatMarkdownText(
+                                    content = localChatMessage.chatMessage.content,
+                                    resolveName = viewModel::nameFor,
+                                )
+                            }
+
+                            Text(
+                                text = localChatMessage.chatMessage.createdAt.toFormattedTimeAndDateString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    FloatingMessageHoverActions(
+                        visible = (canCopy || canReact) && isHovered && !menuExpanded,
+                        alignment = Alignment.TopEnd,
+                        onReact = if (canReact) {
+                            { viewModel.openReactionEmojiPicker(localChatMessage.chatMessage) }
+                        } else {
+                            null
+                        },
+                        onCopy = if (canCopy) onCopy else null,
+                    )
+                }
+            }
+
+            DropdownMenu(
+                expanded = menuExpanded,
+                onDismissRequest = { menuExpanded = false },
+            ) {
+                if (canReact) {
+                    QuickReactionBar(
+                        selectedEmojis = selectedReactionEmojis,
+                        onSelectEmoji = { emoji ->
+                            menuExpanded = false
+                            viewModel.toggleReaction(
+                                message = localChatMessage.chatMessage,
+                                emoji = emoji,
+                                onError = { onReactionError() },
+                            )
+                        },
+                        onOpenMore = {
+                            menuExpanded = false
+                            viewModel.openReactionEmojiPicker(localChatMessage.chatMessage)
+                        },
+                    )
+                    HorizontalDivider()
+                }
+                if (reactionTallies.isNotEmpty()) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(Res.string.view_reactions)) },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.SentimentSatisfied, contentDescription = Decorative)
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            viewModel.openReactionDetails(localChatMessage.chatMessage, null)
+                        },
+                    )
+                }
+                if (canCopy) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(Res.string.copy_message)) },
+                        leadingIcon = {
+                            Icon(Icons.Default.ContentCopy, contentDescription = Decorative)
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onCopy()
+                        },
+                    )
+                }
             }
         }
 
-        DropdownMenu(
-            expanded = menuExpanded,
-            onDismissRequest = { menuExpanded = false },
-        ) {
-            DropdownMenuItem(
-                text = { Text(stringResource(Res.string.copy_message)) },
-                leadingIcon = {
-                    Icon(Icons.Default.ContentCopy, contentDescription = Decorative)
+        if (reactionTallies.isNotEmpty()) {
+            ReactionPillsRow(
+                tallies = reactionTallies,
+                onPillClick = { initialEmoji ->
+                    viewModel.openReactionDetails(localChatMessage.chatMessage, initialEmoji)
                 },
-                onClick = {
-                    menuExpanded = false
-                    onCopy()
-                },
+                modifier = Modifier.padding(top = MaterialTheme.spacing.space50),
             )
         }
     }

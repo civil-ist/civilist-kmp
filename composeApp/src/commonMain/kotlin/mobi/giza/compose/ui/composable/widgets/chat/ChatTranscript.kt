@@ -3,7 +3,6 @@ package mobi.giza.compose.ui.composable.widgets.chat
 import mobi.giza.compose.ui.composable.DisappearsIcon
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -66,11 +65,13 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.outlined.SentimentSatisfied
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
@@ -118,8 +119,10 @@ import mobi.giza.compose.resources.agent_notice_hide_earlier_updates
 import mobi.giza.compose.resources.agent_notice_n_earlier_updates
 import mobi.giza.compose.resources.agent_notice_one_earlier_update
 import mobi.giza.compose.resources.copy_message
+import mobi.giza.compose.resources.could_not_update_reaction
 import mobi.giza.compose.resources.message_copied
 import mobi.giza.compose.resources.reply_in_thread
+import mobi.giza.compose.resources.view_reactions
 import mobi.giza.compose.resources.message_info
 import mobi.giza.compose.resources.could_not_send_again
 import mobi.giza.compose.resources.nothing_to_send_again
@@ -191,6 +194,7 @@ fun ChatTranscript(
     val sendingAgainNotice = stringResource(Res.string.sending_again)
     val nothingToSendAgainNotice = stringResource(Res.string.nothing_to_send_again)
     val couldNotSendAgainNotice = stringResource(Res.string.could_not_send_again)
+    val reactionErrorNotice = stringResource(Res.string.could_not_update_reaction)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -673,7 +677,12 @@ fun ChatTranscript(
                                     val canReplyInThread = threadRootId != null
                                     val canCopy = localChatMessage.chatMessage.content.isNotBlank()
                                     val canShowMessageInfo = localChatMessage.chatMessage.isUserMessage
-                                    val canOpenActions = canCopy || canShowMessageInfo || canReplyPrivately || canReplyInThread
+                                    val canReact = viewModel.canReactTo(localChatMessage.chatMessage)
+                                    val reactionTallies = viewModel.reactionTalliesFor(localChatMessage.chatMessage)
+                                    val selectedReactionEmojis = remember(reactionTallies) {
+                                        reactionTallies.filter { it.mine }.mapTo(mutableSetOf()) { it.emoji }
+                                    }
+                                    val canOpenActions = canCopy || canShowMessageInfo || canReplyPrivately || canReplyInThread || canReact || reactionTallies.isNotEmpty()
                                     val copyMessage: () -> Unit = {
                                         val plain = formatChatMessageForClipboard(
                                             content = localChatMessage.chatMessage.content,
@@ -701,18 +710,24 @@ fun ChatTranscript(
                                         ChatMarkdown.hasRichBlockFormatting(localChatMessage.chatMessage.content)
                                     }
 
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .hoverable(rowInteractionSource),
-                                        contentAlignment = if (localChatMessage.chatMessage.isUserMessage) {
-                                            Alignment.BottomEnd
+                                    MessageBubbleWithHoverActions(
+                                        isUserMessage = localChatMessage.chatMessage.isUserMessage,
+                                        isHovered = isRowHovered,
+                                        isActionsMenuOpen = isActionsMenuOpen,
+                                        interactionSource = rowInteractionSource,
+                                        onReact = if (canReact) {
+                                            { viewModel.openReactionEmojiPicker(localChatMessage.chatMessage) }
                                         } else {
-                                            Alignment.BottomStart
+                                            null
                                         },
+                                        onReplyInThread = if (canReplyInThread && threadRootId != null) {
+                                            { viewModel.openThread(threadRootId) }
+                                        } else {
+                                            null
+                                        },
+                                        onCopy = if (canCopy) copyMessage else null,
                                     ) {
-                                        Box {
-                                            Card(
+                                        Card(
                                                 modifier = Modifier.widthIn(
                                                     max = if (!localChatMessage.chatMessage.isUserMessage && isRichMarkdown) {
                                                         screenWidth * 0.92f
@@ -807,25 +822,37 @@ fun ChatTranscript(
                                                 }
                                             }
 
-                                            FloatingMessageHoverActions(
-                                                visible = isRowHovered && !isActionsMenuOpen,
-                                                alignment = if (localChatMessage.chatMessage.isUserMessage) {
-                                                    Alignment.TopStart
-                                                } else {
-                                                    Alignment.TopEnd
-                                                },
-                                                onReplyInThread = if (canReplyInThread && threadRootId != null) {
-                                                    { viewModel.openThread(threadRootId) }
-                                                } else {
-                                                    null
-                                                },
-                                                onCopy = if (canCopy) copyMessage else null,
-                                            )
-
                                             DropdownMenu(
                                                 expanded = isActionsMenuOpen,
                                                 onDismissRequest = { viewModel.openMessageActions(null) }
                                             ) {
+                                                if (canReact) {
+                                                    QuickReactionBar(
+                                                        selectedEmojis = selectedReactionEmojis,
+                                                        onSelectEmoji = { emoji ->
+                                                            viewModel.toggleReaction(
+                                                                message = localChatMessage.chatMessage,
+                                                                emoji = emoji,
+                                                                onError = { notify(reactionErrorNotice) },
+                                                            )
+                                                        },
+                                                        onOpenMore = {
+                                                            viewModel.openReactionEmojiPicker(localChatMessage.chatMessage)
+                                                        },
+                                                    )
+                                                    HorizontalDivider()
+                                                }
+                                                if (reactionTallies.isNotEmpty()) {
+                                                    DropdownMenuItem(
+                                                        text = { Text(stringResource(Res.string.view_reactions)) },
+                                                        leadingIcon = {
+                                                            Icon(Icons.Outlined.SentimentSatisfied, contentDescription = Decorative)
+                                                        },
+                                                        onClick = {
+                                                            viewModel.openReactionDetails(localChatMessage.chatMessage, null)
+                                                        },
+                                                    )
+                                                }
                                                 if (canReplyInThread && threadRootId != null) {
                                                     DropdownMenuItem(
                                                         text = {
@@ -875,6 +902,15 @@ fun ChatTranscript(
                                                 }
                                             }
                                         }
+
+                                    if (reactionTallies.isNotEmpty()) {
+                                        ReactionPillsRow(
+                                            tallies = reactionTallies,
+                                            onPillClick = { initialEmoji ->
+                                                viewModel.openReactionDetails(localChatMessage.chatMessage, initialEmoji)
+                                            },
+                                            modifier = Modifier.padding(top = MaterialTheme.spacing.space25),
+                                        )
                                     }
 
                                     if (threadData != null && threadRootId != null) {

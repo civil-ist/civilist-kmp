@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.SentimentSatisfied
 import androidx.compose.material3.BottomAppBarDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -121,7 +122,9 @@ import mobi.giza.compose.ui.view.state.ProposalFilter
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import mobi.giza.compose.nostr.AgentApprovals
 import mobi.giza.compose.ui.composable.widgets.chat.ChatTranscript
+import mobi.giza.compose.ui.composable.widgets.chat.EmojiPickerSheet
 import mobi.giza.compose.ui.composable.widgets.chat.PendingApprovalStrip
+import mobi.giza.compose.ui.composable.widgets.chat.ReactionDetailsSheet
 import androidx.compose.runtime.mutableLongStateOf
 import kotlin.time.Clock
 import kotlinx.coroutines.delay
@@ -129,9 +132,11 @@ import mobi.giza.compose.ui.theme.spacing
 import mobi.giza.compose.ui.composable.widgets.Decorative
 import mobi.giza.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
+import mobi.giza.compose.resources.could_not_update_reaction
 import mobi.giza.compose.resources.creating_new_chat
 import mobi.giza.compose.resources.direct_message_detail
 import mobi.giza.compose.resources.direct_message_functionality_will_be_here
+import mobi.giza.compose.resources.insert_emoji
 import mobi.giza.compose.resources.say_what_now
 import mobi.giza.compose.resources.private_message_to
 import mobi.giza.compose.resources.private_to
@@ -481,6 +486,48 @@ fun ChatRoomMessagingScreen(
                             }
                         }
                     }
+
+                    val reactionErrorNotice = stringResource(Res.string.could_not_update_reaction)
+                    val reactionNotify = rememberNotifier(rememberCoroutineScope())
+
+                    chatMessageListViewModel.reactionDetailsTarget?.let { (targetMessage, initialEmoji) ->
+                        val entries = chatMessageListViewModel.reactionsFor(targetMessage)
+                        val participantsByKey = remember(chatMessageListViewModel.participants) {
+                            chatMessageListViewModel.participants.associateBy {
+                                it.participant.participantPublicKey.lowercase()
+                            }
+                        }
+                        ReactionDetailsSheet(
+                            entries = entries,
+                            viewerPublicKey = activeUserPublicKey,
+                            canReact = chatMessageListViewModel.canReactTo(targetMessage),
+                            nameFor = chatMessageListViewModel::nameFor,
+                            profileFor = { pubkey -> participantsByKey[pubkey.lowercase()]?.profile },
+                            onToggleReaction = { emoji ->
+                                chatMessageListViewModel.toggleReaction(
+                                    message = targetMessage,
+                                    emoji = emoji,
+                                    onError = { reactionNotify(reactionErrorNotice) },
+                                )
+                            },
+                            onDismiss = chatMessageListViewModel::closeReactionDetails,
+                            initialEmoji = initialEmoji,
+                        )
+                    }
+
+                    chatMessageListViewModel.emojiPickerTargetMessage?.let { targetMessage ->
+                        EmojiPickerSheet(
+                            recentEmojis = chatMessageListViewModel.recentEmojis,
+                            onEmojiPicked = { emoji ->
+                                chatMessageListViewModel.toggleReaction(
+                                    message = targetMessage,
+                                    emoji = emoji,
+                                    onError = { reactionNotify(reactionErrorNotice) },
+                                )
+                            },
+                            onDismiss = chatMessageListViewModel::closeReactionEmojiPicker,
+                        )
+                    }
                 }
                 }
             }
@@ -776,6 +823,7 @@ internal fun ChatMessageComposer(
 
         Box(modifier = Modifier.fillMaxWidth()) {
             val isDesktop = remember { getPlatform().isDesktop }
+            var showComposerEmojiPicker by remember { mutableStateOf(false) }
             OutlinedTextField(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -853,6 +901,14 @@ internal fun ChatMessageComposer(
                 placeholder = {
                     Text(text = placeholderText)
                 },
+                leadingIcon = {
+                    IconButton(onClick = { showComposerEmojiPicker = true }) {
+                        Icon(
+                            imageVector = Icons.Outlined.SentimentSatisfied,
+                            contentDescription = stringResource(Res.string.insert_emoji),
+                        )
+                    }
+                },
                 trailingIcon = {
                     if (textFieldState.text.isEmpty()) {
                         IconButton(onClick = {}) {
@@ -871,6 +927,16 @@ internal fun ChatMessageComposer(
                     }
                 },
             )
+            if (showComposerEmojiPicker) {
+                EmojiPickerSheet(
+                    recentEmojis = viewModel.recentEmojis,
+                    onEmojiPicked = { emoji ->
+                        insertEmojiIntoComposer(textFieldState, emoji)
+                        viewModel.recordRecentEmoji(emoji)
+                    },
+                    onDismiss = { showComposerEmojiPicker = false },
+                )
+            }
         }
     }
 }
@@ -937,6 +1003,20 @@ internal fun handleDesktopComposerKeyEvent(
             onSend()
         }
         true
+    }
+}
+
+/** Inserts [emoji] at the current cursor/selection in [textFieldState] and places the caret after it. */
+internal fun insertEmojiIntoComposer(
+    textFieldState: TextFieldState,
+    emoji: String,
+) {
+    if (emoji.isEmpty()) return
+    textFieldState.edit {
+        val start = selection.min
+        val end = selection.max
+        replace(start, end, emoji)
+        selection = TextRange(start + emoji.length)
     }
 }
 

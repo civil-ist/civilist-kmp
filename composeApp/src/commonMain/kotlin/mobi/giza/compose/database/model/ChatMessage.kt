@@ -1362,6 +1362,7 @@ data class ChatMessage(
                         senderPublicKey = event.pubKey,
                         isUserMessage = senderIdentity == activeKeyPair.pubKey.toHex(),
                         createdAt = Instant.fromEpochSeconds(event.createdAt),
+                        authenticatedSender = senderIdentity ?: event.pubKey,
                     )
                 }
                 is GroupEventResult.CommitPending -> {
@@ -1485,6 +1486,7 @@ data class ChatMessage(
             isUserMessage: Boolean,
             createdAt: Instant,
             groupSignedEventId: HexKey? = null,
+            authenticatedSender: HexKey = senderPublicKey,
         ): ChatMessage? {
             // The last resort: raw JSON in a bubble, the only trace an
             // unrecognised payload leaves.
@@ -1773,12 +1775,31 @@ data class ChatMessage(
                 // which is the only trace an unrecognised payload leaves.
                 MarmotAppEvent.KIND_SYSTEM, MarmotAppEvent.KIND_EDIT -> null
 
-                // A member's reaction to a message. Giza does not show reactions yet, and a
-                // White Noise member sends one for every tap, so it is not a raw-JSON bubble
-                // either. What it does do is confirm the message it reacts to, which
-                // `DeliveryEvidence` takes from the same event before this runs
-                // (docs/delivery-receipts.md, Phase 4).
-                com.vitorpamplona.quartz.nip25Reactions.ReactionEvent.KIND -> null
+                // A member's reaction to a message, and NIP-09 reaction retractions.
+                // DeliveryEvidence has already recorded the reaction citation before this runs.
+                com.vitorpamplona.quartz.nip25Reactions.ReactionEvent.KIND -> {
+                    mobi.giza.compose.managers.ChatReactionManager.recordInboundReaction(
+                        database = database,
+                        chatRoomId = groupId,
+                        eventId = event.id,
+                        reactorPublicKey = authenticatedSender,
+                        tags = event.tags,
+                        content = event.content,
+                        createdAt = createdAt,
+                        expiresAt = null,
+                    )
+                    null
+                }
+
+                com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent.KIND -> {
+                    mobi.giza.compose.managers.ChatReactionManager.applyInboundDeletion(
+                        database = database,
+                        chatRoomId = groupId,
+                        senderPublicKey = authenticatedSender,
+                        tags = event.tags,
+                    )
+                    null
+                }
 
                 // A confederation event the group signed. Its lines are written from the
                 // confederation's own table, which hears the same events from relays as

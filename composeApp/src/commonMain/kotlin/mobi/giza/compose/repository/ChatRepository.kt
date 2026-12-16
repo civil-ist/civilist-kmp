@@ -11,6 +11,8 @@ import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
+import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.ChatReaction
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.DkgSession
 import mobi.giza.compose.database.model.GiftWrapPayload
@@ -221,6 +223,20 @@ interface ChatRepository {
     suspend fun getChatMessageListByChatRoomId(chatRoomId: String): List<LocalChatMessage>
 
     suspend fun observeChatMessageListByChatRoomId(chatRoomId: String): Flow<List<LocalChatMessage>>
+
+    /** Live `kind:7` reactions stored for [chatRoomId], oldest first. */
+    fun observeChatReactionsByChatRoomId(chatRoomId: String): Flow<List<ChatReaction>> =
+        kotlinx.coroutines.flow.flowOf(emptyList())
+
+    /**
+     * Toggles [emoji] on [targetMessage] in [localChatRoom].
+     * Returns `true` when added or `false` when retracted.
+     */
+    suspend fun toggleReaction(
+        localChatRoom: LocalChatRoom,
+        targetMessage: ChatMessage,
+        emoji: String,
+    ): Boolean = false
 
     suspend fun getOrCreateChatRoom(
         chatRoomId: String,

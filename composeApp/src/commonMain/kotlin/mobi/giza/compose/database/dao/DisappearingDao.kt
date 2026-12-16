@@ -98,6 +98,15 @@ abstract class DisappearingDao {
     @Query("DELETE FROM GiftWrapPayload WHERE id = :payloadId")
     abstract suspend fun deletePayload(payloadId: HexKey): Int
 
+    @Query("DELETE FROM ChatReaction WHERE eventId = :eventId")
+    abstract suspend fun deleteChatReactionByEventId(eventId: HexKey): Int
+
+    @Query("DELETE FROM ChatReaction WHERE targetEventId = :targetEventId")
+    abstract suspend fun deleteChatReactionsForTarget(targetEventId: HexKey): Int
+
+    @Query("DELETE FROM ChatReaction WHERE expiresAt IS NOT NULL AND expiresAt <= :now")
+    abstract suspend fun deleteExpiredChatReactions(now: Instant): Int
+
     /**
      * Wraps with no payload here -- addressed to somebody else, or never opened -- whose own expiry
      * has come. Nothing hangs off them: a wrap that was opened carries its payload's id.
@@ -206,6 +215,14 @@ abstract class DisappearingDao {
         releaseRoomsFrom(payload.id)
         deleteWrapsOf(payload.id)
         payload.giftWrapSealId?.let { deleteWrapOfSeal(it) }
+        val normalizedId = payload.id.lowercase()
+        val rumorId = payload.rumorEventId()
+        deleteChatReactionByEventId(normalizedId)
+        deleteChatReactionsForTarget(normalizedId)
+        if (rumorId != normalizedId) {
+            deleteChatReactionByEventId(rumorId)
+            deleteChatReactionsForTarget(rumorId)
+        }
         deletePayload(payload.id)
         return lines
     }
