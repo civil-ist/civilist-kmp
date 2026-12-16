@@ -53,6 +53,15 @@ object Relays {
             ?.distinct()
             .orEmpty()
 
+    internal fun resolveDefaultDmRelays(
+        overrides: List<NormalizedRelayUrl>,
+    ): List<NormalizedRelayUrl> =
+        if (overrides.isNotEmpty() && overrides.all { RelayUrlSecurity.isLoopbackRelay(it) }) {
+            overrides
+        } else {
+            (overrides + ephemeral).distinct()
+        }
+
     private val dmRelayOverrides: List<NormalizedRelayUrl> =
         parseDmRelayOverrides(getPlatform().env("GIZA_DM_RELAYS"))
 
@@ -74,7 +83,7 @@ object Relays {
 
     val DefaultGlobalRelays = listOf(wine, news)
 
-    val DefaultDMRelayList = if (dmRelayOverrides.isNotEmpty()) dmRelayOverrides else listOf(ephemeral)
+    val DefaultDMRelayList = resolveDefaultDmRelays(dmRelayOverrides)
 
     val DefaultSearchRelayList = (dmRelayOverrides + listOf(ephemeral, wine, where, nostoday, antiprimal, ditto)).toSet()
 

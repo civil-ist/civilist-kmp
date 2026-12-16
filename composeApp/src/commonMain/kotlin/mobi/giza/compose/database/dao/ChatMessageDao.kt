@@ -90,6 +90,65 @@ interface ChatMessageDao {
         unresolvedTypes: Collection<String>
     ): List<HexKey>
 
+    @Query(
+        "SELECT DISTINCT marmotGroupEventId FROM ChatMessage " +
+            "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
+            "AND messageType IN (:unresolvedTypes)"
+    )
+    suspend fun getUnresolvedMarmotGroupEventIds(
+        chatRoomId: String,
+        unresolvedTypes: Collection<String>,
+    ): List<HexKey>
+
+    @Query(
+        "SELECT DISTINCT marmotGroupEventId FROM ChatMessage " +
+            "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
+            "AND messageType IN (:unresolvedTypes) " +
+            "AND NOT (marmotInnerEventId IS NOT NULL AND directMessageRecipientPublicKey IS NOT NULL) " +
+            "ORDER BY createdAt DESC, id DESC LIMIT :limit"
+    )
+    suspend fun getUnresolvedOuterMarmotGroupEventIds(
+        chatRoomId: String,
+        unresolvedTypes: Collection<String>,
+        limit: Int,
+    ): List<HexKey>
+
+    @Query(
+        "SELECT DISTINCT cm.chatRoomId FROM ChatMessage cm " +
+            "INNER JOIN ChatRoom cr ON cr.id = cm.chatRoomId " +
+            "WHERE cr.userPublicKey = :userPublicKey " +
+            "AND cm.marmotGroupEventId IS NOT NULL " +
+            "AND cm.messageType IN (:unresolvedTypes) " +
+            "AND NOT (cm.marmotInnerEventId IS NOT NULL AND cm.directMessageRecipientPublicKey IS NOT NULL)"
+    )
+    suspend fun getChatRoomIdsWithUnresolvedOuterMarmotEvents(
+        userPublicKey: HexKey,
+        unresolvedTypes: Collection<String>,
+    ): List<String>
+
+    @Query(
+        "DELETE FROM ChatMessage WHERE marmotGroupEventId = :marmotGroupEventId " +
+            "AND messageType IN (:unresolvedTypes) " +
+            "AND marmotInnerEventId IS NULL " +
+            "AND directMessageRecipientPublicKey IS NULL"
+    )
+    suspend fun deleteUnresolvedByMarmotGroupEventId(
+        marmotGroupEventId: HexKey,
+        unresolvedTypes: Collection<String>,
+    ): Int
+
+    @Query(
+        "DELETE FROM ChatMessage WHERE marmotGroupEventId = :marmotGroupEventId " +
+            "AND marmotInnerEventId = :marmotInnerEventId " +
+            "AND messageType IN (:unresolvedTypes) " +
+            "AND directMessageRecipientPublicKey IS NULL"
+    )
+    suspend fun deleteProtocolFailureMarkerByMarmotGroupEventId(
+        marmotGroupEventId: HexKey,
+        marmotInnerEventId: HexKey,
+        unresolvedTypes: Collection<String>,
+    ): Int
+
     @Upsert
     suspend fun upsert(chatMessage: mobi.giza.compose.database.model.ChatMessage): Long
 }
