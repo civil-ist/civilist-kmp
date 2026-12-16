@@ -117,10 +117,24 @@ interface ChatMessageDao {
 
     @Query(
         "DELETE FROM ChatMessage WHERE marmotGroupEventId = :marmotGroupEventId " +
-            "AND messageType IN (:unresolvedTypes)"
+            "AND messageType IN (:unresolvedTypes) " +
+            "AND marmotInnerEventId IS NULL " +
+            "AND directMessageRecipientPublicKey IS NULL"
     )
     suspend fun deleteUnresolvedByMarmotGroupEventId(
         marmotGroupEventId: HexKey,
+        unresolvedTypes: Collection<String>,
+    ): Int
+
+    @Query(
+        "DELETE FROM ChatMessage WHERE marmotGroupEventId = :marmotGroupEventId " +
+            "AND marmotInnerEventId = :marmotInnerEventId " +
+            "AND messageType IN (:unresolvedTypes) " +
+            "AND directMessageRecipientPublicKey IS NULL"
+    )
+    suspend fun deleteProtocolFailureMarkerByMarmotGroupEventId(
+        marmotGroupEventId: HexKey,
+        marmotInnerEventId: HexKey,
         unresolvedTypes: Collection<String>,
     ): Int
 

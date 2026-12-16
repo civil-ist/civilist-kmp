@@ -80,12 +80,16 @@ class MarmotAutoReplayJvmTest {
     private val roomId = roomKey.pubKey.toHexKey()
 
     @AfterTest
-    fun closeDb() = db.close()
+    fun closeDb() {
+        db.nostrDao().beforeProtocolDispatchForTest = null
+        db.close()
+    }
 
     private class RecordingRemoteSigner(
         private val delegate: NostrSignerInternal,
     ) : NostrSigner(delegate.pubKey) {
         var forbidCalls = true
+        var failDecrypt = false
         var decryptions = 0
 
         override fun isWriteable(): Boolean = true
@@ -96,6 +100,7 @@ class MarmotAutoReplayJvmTest {
         override suspend fun nip44Encrypt(plaintext: String, toPublicKey: HexKey): String = delegate.nip44Encrypt(plaintext, toPublicKey)
         override suspend fun nip44Decrypt(ciphertext: String, fromPublicKey: HexKey): String {
             check(!forbidCalls) { "NIP-46 decrypt ran inside transactional indexing" }
+            if (failDecrypt) throw RuntimeException("Amber offline")
             decryptions++
             return delegate.nip44Decrypt(ciphertext, fromPublicKey)
         }
@@ -756,5 +761,121 @@ class MarmotAutoReplayJvmTest {
         val lines = transcript(routingId)
         assertTrue(lines.none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
         assertTrue(lines.any { it.messageType == ChatMessage.TYPE_MESSAGE && it.content == "drained on duplicate OK" })
+    }
+
+    @Test
+    fun `deferred remote DM placeholder survives failed completion followed by epoch advance and reindex`() = runBlocking {
+        val routingId = setupRoom(governed = false)
+        val signer = RecordingRemoteSigner(NostrSignerInternal(user))
+        val priv = PrivateKey(user.privKey!!)
+        val identity = Identity.remoteSigner(
+            id = priv.publicKey().xOnly().toWalletId(),
+            config = RemoteSignerConfig(
+                userPublicKey = userHex,
+                remoteSignerPublicKey = userHex,
+                relays = listOf("wss://relay.example"),
+                clientPrivateKey = priv,
+                hostKeySeed = hostSeed,
+            ),
+            signer = signer,
+            userPrefs = UserPrefs(PreferenceDataStoreFactory.createWithPath {
+                temporaryFolder.newFolder().resolve("user.preferences_pb").path.toPath()
+            }),
+            internalPrefs = InternalPrefs(PreferenceDataStoreFactory.createWithPath {
+                temporaryFolder.newFolder().resolve("internal.preferences_pb").path.toPath()
+            }),
+        )
+        val remoteRepo = DatabaseNostrRepository(db, scope, MutableStateFlow(identity))
+
+        val (commit1Result, commit1State) = commitAddPeer(routingId)
+        val commit1 = dana.outbound.buildCommitEvent(
+            routingId,
+            commit1Result.framedCommitBytes,
+            commit1Result.preCommitExporterSecret,
+        ).signedEvent
+        dana.manager.installState(routingId, commit1State)
+
+        val now = TimeUtils.now()
+        val wrap = MarmotDirectMessage.wrap(
+            signer = dana.signer,
+            recipientPublicKey = userHex,
+            kind = ChatMessageEvent.KIND,
+            createdAt = now,
+            tags = emptyArray(),
+            content = "survives failed reindex",
+        )
+        val dmEvent = dana.outbound.buildAppEvent(
+            routingId,
+            MarmotDirectMessage.envelope(dana.hex, userHex, wrap, now),
+        ).signedEvent
+
+        // Deliver DM out of order first, then fail remote NIP-46 decryption when commit1 unlocks MLS outer layer.
+        signer.forbidCalls = false
+        signer.failDecrypt = true
+        remoteRepo.saveNostrEvent(asNostrEvent(dmEvent), "wss://relay.example", listOf("wss://relay.example"), 0, publicUser)
+        remoteRepo.saveNostrEvent(asNostrEvent(commit1), "wss://relay.example", listOf("wss://relay.example"), 0, publicUser)
+
+        assertEquals(1, db.nostrDao().deferredRemoteDirectMessages(routingId).size)
+        assertEquals(ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER, transcript(routingId).single { it.marmotGroupEventId == dmEvent.id }.messageType)
+
+        // Advance another epoch and run reindex while signer is still offline:
+        // Error/Duplicate replay of the outer event must NOT delete the deferred DM marker.
+        val (commit2Result, commit2State) = commitAddPeer(routingId)
+        val commit2 = dana.outbound.buildCommitEvent(
+            routingId,
+            commit2Result.framedCommitBytes,
+            commit2Result.preCommitExporterSecret,
+        ).signedEvent
+        dana.manager.installState(routingId, commit2State)
+        remoteRepo.saveNostrEvent(asNostrEvent(commit2), "wss://relay.example", listOf("wss://relay.example"), 0, publicUser)
+        db.nostrDao().reindexMarmotGroupEvents(routingId, publicUser, hostSeed, signer)
+
+        assertEquals(1, db.nostrDao().deferredRemoteDirectMessages(routingId).size)
+        assertEquals(ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER, transcript(routingId).single { it.marmotGroupEventId == dmEvent.id }.messageType)
+
+        // Once signer recovers, reindex decrypts the deferred DM cleanly.
+        signer.failDecrypt = false
+        val recoveryReport = db.nostrDao().reindexMarmotGroupEvents(routingId, publicUser, hostSeed, signer)
+        assertEquals(0, recoveryReport.failed)
+        val recovered = transcript(routingId).single { it.marmotGroupEventId == dmEvent.id }
+        assertEquals(ChatMessage.TYPE_DIRECT_MESSAGE, recovered.messageType)
+        assertEquals("survives failed reindex", recovered.content)
+    }
+
+    @Test
+    fun `first-ingestion protocol dispatch failure persists event and marker durably and recovers on sweep`() = runBlocking {
+        val routingId = setupRoom(governed = false)
+        var shouldThrow = true
+        db.nostrDao().beforeProtocolDispatchForTest = { event ->
+            if (shouldThrow && event.kind == FrostSigningEvents.SIGNATURE) {
+                throw IllegalStateException("simulated transient handler error")
+            }
+        }
+
+        val frostSig = buildFrostSignatureGroupEvent(routingId, createdAt = 1_700_000_050)
+        nostrRepository.saveNostrEvent(asNostrEvent(frostSig), "wss://relay.example", listOf("wss://relay.example"), 0, user)
+
+        // Transaction committed durably: event, inner event, and unresolved marker are all present.
+        assertNotNull(db.nostrEventDao().getNostrEventById(frostSig.id))
+        assertEquals(1, db.marmotInnerEventDao().getByChatRoomAndKinds(routingId, listOf(FrostSigningEvents.SIGNATURE)).size)
+        val firstMarker = transcript(routingId).single { it.marmotGroupEventId == frostSig.id }
+        assertEquals(ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER, firstMarker.messageType)
+        assertNotNull(firstMarker.marmotInnerEventId)
+
+        // Reindex while handler still fails must keep it failed (not recovered) and retain the marker.
+        val failedReport = db.nostrDao().reindexMarmotGroupEvents(routingId, user)
+        assertEquals(0, failedReport.recovered)
+        assertEquals(1, failedReport.failed)
+        assertEquals(
+            ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+            transcript(routingId).single { it.marmotGroupEventId == frostSig.id }.messageType,
+        )
+
+        // Once transient failure clears, reindex retries the stored inner event and clears the marker.
+        shouldThrow = false
+        val recoveredReport = db.nostrDao().reindexMarmotGroupEvents(routingId, user)
+        assertEquals(1, recoveredReport.recovered)
+        assertEquals(0, recoveredReport.failed)
+        assertTrue(transcript(routingId).none { it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER })
     }
 }

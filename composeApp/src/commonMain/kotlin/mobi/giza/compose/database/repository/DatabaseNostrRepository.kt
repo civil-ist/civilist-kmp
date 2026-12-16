@@ -332,7 +332,6 @@ class DatabaseNostrRepository(
                 activeKeyPair = activeKeyPair,
                 hostKeySeed = hostKeySeed,
                 signer = signer,
-                rethrowOnFailure = false,
             )
         }
     }
@@ -877,20 +876,22 @@ class DatabaseNostrRepository(
         val replayRoomId = prePublishReplayChatRoomId
         val publishTarget = pendingPublishTarget
         if (replayRoomId != null && publishTarget != null) {
-            autoReplayUnresolvedAfterCommitInstalled(replayRoomId, rethrowOnFailure = true)
-            broadcastStatusMutex.withLock {
-                val latest = if (publishTarget.id != 0L) {
-                    database.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(publishTarget.id)
-                } else {
-                    null
-                }
-                if (latest?.status != BroadcastStatus.PUBLISHED && latest?.status != BroadcastStatus.REJECTED) {
-                    database.broadcastNostrEventRequestDao().upsert(publishTarget.copy(updatedAt = Clock.System.now()))
-                    if (publishTarget.id != 0L) _terminalBroadcastRequestIds.tryEmit(publishTarget.id)
+            val replaySucceeded = autoReplayUnresolvedAfterCommitInstalled(replayRoomId)
+            if (replaySucceeded) {
+                broadcastStatusMutex.withLock {
+                    val latest = if (publishTarget.id != 0L) {
+                        database.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(publishTarget.id)
+                    } else {
+                        null
+                    }
+                    if (latest?.status != BroadcastStatus.PUBLISHED && latest?.status != BroadcastStatus.REJECTED) {
+                        database.broadcastNostrEventRequestDao().upsert(publishTarget.copy(updatedAt = Clock.System.now()))
+                        if (publishTarget.id != 0L) _terminalBroadcastRequestIds.tryEmit(publishTarget.id)
+                    }
                 }
             }
         } else {
-            bestEffortReplayChatRoomId?.let { autoReplayUnresolvedAfterCommitInstalled(it, rethrowOnFailure = false) }
+            bestEffortReplayChatRoomId?.let { autoReplayUnresolvedAfterCommitInstalled(it) }
         }
     }
 
@@ -1496,24 +1497,20 @@ class DatabaseNostrRepository(
         ).isNotEmpty()
     }
 
-    private suspend fun autoReplayUnresolvedAfterCommitInstalled(
-        chatRoomId: String,
-        rethrowOnFailure: Boolean = false,
-    ) {
-        val chatRoom = database.chatRoomDao().findChatRoomById(chatRoomId)?.chatRoom ?: return
+    private suspend fun autoReplayUnresolvedAfterCommitInstalled(chatRoomId: String): Boolean {
+        val chatRoom = database.chatRoomDao().findChatRoomById(chatRoomId)?.chatRoom ?: return true
         val identity = activeIdentity.value?.takeIf {
             it.nostrPublicKey.equals(chatRoom.userPublicKey, ignoreCase = true)
-        } ?: return
+        } ?: return true
         val activeKeyPair = identity.toKeyPair()
         val hostKeySeed = identity.hostKeySeed ?: activeKeyPair.privKey
         val signer = identity.signer
-        if (activeKeyPair.privKey == null && signer == null) return
-        runAutoReplayUnderStoreLock(
+        if (activeKeyPair.privKey == null && signer == null) return true
+        return runAutoReplayUnderStoreLock(
             chatRoomId = chatRoomId,
             activeKeyPair = activeKeyPair,
             hostKeySeed = hostKeySeed,
             signer = signer,
-            rethrowOnFailure = rethrowOnFailure,
         )
     }
 
@@ -1522,8 +1519,8 @@ class DatabaseNostrRepository(
         activeKeyPair: KeyPair,
         hostKeySeed: ByteArray?,
         signer: NostrSigner?,
-        rethrowOnFailure: Boolean,
-    ) {
+    ): Boolean {
+        var replayFailed = false
         val recoveredDirectMessages = storeNostrEventMutex.withLock {
             try {
                 database.nostrDao().autoReplayUnresolvedMarmotGroupEvents(
@@ -1537,7 +1534,7 @@ class DatabaseNostrRepository(
             } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
                 throw e
             } catch (e: Throwable) {
-                if (rethrowOnFailure) throw e
+                replayFailed = true
                 logger.w("Could not auto-replay unresolved group events for $chatRoomId: ${e.message}")
                 emptyList()
             } finally {
@@ -1568,6 +1565,7 @@ class DatabaseNostrRepository(
                 logger.w("Could not drain confederation messages for remote signer: ${e.message}")
             }
         }
+        return !replayFailed
     }
 
     override suspend fun saveNostrEvent(
