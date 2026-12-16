@@ -26,6 +26,10 @@ kotlin {
             api(libs.vitorpamplona.mls)
             api(libs.vitorpamplona.crypto)
         }
+        commonTest.dependencies {
+            implementation(libs.kotlin.test)
+            implementation(libs.kotlinx.coroutinesTest)
+        }
     }
 }
 
