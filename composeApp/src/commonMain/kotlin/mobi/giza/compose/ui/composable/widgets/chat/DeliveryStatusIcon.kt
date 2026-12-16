@@ -1,11 +1,16 @@
 package mobi.giza.compose.ui.composable.widgets.chat
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -24,8 +29,22 @@ import org.jetbrains.compose.resources.stringResource
  * The mark beside the time of a message this device sent (docs/delivery-receipts.md, D1). The
  * text beside it is only the time, so each mark carries its state as its description.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DeliveryStatusIcon(status: DeliveryStatus, modifier: Modifier = Modifier) {
+    // A change of state fades through; nothing moves, so reduced motion keeps it as it is.
+    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    AnimatedContent(
+        targetState = status,
+        modifier = modifier,
+        contentKey = { it::class },
+        transitionSpec = { fadeIn(effects) togetherWith fadeOut(effects) },
+        label = "delivery status",
+    ) { shown -> DeliveryStatusMark(shown) }
+}
+
+@Composable
+private fun DeliveryStatusMark(status: DeliveryStatus) {
     val (icon, description) = when (status) {
         DeliveryStatus.Sending -> Icons.Default.Schedule to stringResource(Res.string.message_sending)
         is DeliveryStatus.Sent -> Icons.Default.Done to stringResource(Res.string.message_sent)
@@ -36,7 +55,7 @@ fun DeliveryStatusIcon(status: DeliveryStatus, modifier: Modifier = Modifier) {
         icon,
         contentDescription = description,
         // The size of the hourglass beside it, which follows the time's text size.
-        modifier = modifier.size(MaterialTheme.typography.labelSmall.lineHeight.value.dp),
+        modifier = Modifier.size(MaterialTheme.typography.labelSmall.lineHeight.value.dp),
         tint = if (status == DeliveryStatus.NotSent) MaterialTheme.colorScheme.error else LocalContentColor.current,
     )
 }

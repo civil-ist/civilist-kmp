@@ -490,6 +490,39 @@ either arm runs. Where it differs from the plan:
 **Done when:** `./gradlew :composeApp:m3Audit` passes with no new budget use, and every state
 can be reached from a test fixture.
 
+**Built.**
+
+- **Bubble.** `DeliveryStatusIcon` fades between states with `motionScheme.defaultEffectsSpec`.
+  The change has no movement, so `reducedMotion` leaves it as it is.
+- **Message info.** It is a new item in the message's `DropdownMenu`, shown on own messages,
+  and opens `widgets/chat/MessageInfoSheet.kt`. The sheet shows the status, each recipient with
+  their leg and what confirmed them, the relays that reach someone (`recipientAttempts`, which
+  leaves out the sender's own copy), and D6's explanation.
+- **Send again** is shown when the status is Not sent. It calls `ChatRepository.sendAgain`, and
+  reports the outcome through `rememberNotifier` (`sending_again` / `nothing_to_send_again`).
+  `sendAgain` puts the message's `rejected` and `failed` requests back to `pending`, and queues
+  each NIP-17 wrap to any relay its recipient has announced since. The interface's default
+  returns 0, so the test fakes are unchanged.
+
+Where it differs from the plan:
+
+- **The ⚠ is not a button.** A tappable mark needs a 48dp target, which would push the time row
+  open on every bubble. Message info in the menu is the way in, and the sheet offers Send again.
+- **The sheet has two states, not four.** Everything it shows is already on the live row, so
+  there is nothing to load and nothing to fail. It shows the row's data, or an `EmptyState` when
+  no recipients were recorded. The sheet follows the live row, so a relay answering while it is
+  open changes what it shows.
+- **The chat list's last-message row has no icon yet.** Its row is a flattened
+  `ChatRoomLastMessage` projection with no relations. Adding status to it means reworking that
+  query, which is left for later.
+- **Tests:** `DeliveryRecipientsJvmTest` gains 4 cases:
+  - Send again re-queues the same event ids and builds nothing;
+  - a newly announced 10050 relay is tried, and only once;
+  - nothing is sent again when no relay refused;
+  - the relay rows leave out the self-copy.
+
+  There is no separate view-model test. The view model only forwards to the repository.
+
 ### Phase 6: the record, and devices
 
 Run these on two phones and the desktop build:

@@ -1152,4 +1152,14 @@
     <string name="message_sent">Sent</string>
     <string name="message_delivered">Delivered</string>
     <string name="message_not_sent">Not sent</string>
+    <string name="message_info">Message info</string>
+    <string name="message_delivered_to_n_of_m">Delivered to %1$d of %2$d</string>
+    <string name="message_info_explanation">Sent means a relay has it. Delivered means they replied or reacted to it. A message can arrive without Giza being able to tell.</string>
+    <string name="message_info_no_recipients">Giza didn't record who this message was for. It was sent before Giza kept track.</string>
+    <string name="message_info_recipients">Recipients</string>
+    <string name="recipient_replied">Replied</string>
+    <string name="recipient_reacted">Reacted</string>
+    <string name="recipient_cited_it">Mentioned it</string>
+    <string name="relay_refused">Refused</string>
+    <string name="nothing_to_send_again">Nothing to send again</string>
 </resources>

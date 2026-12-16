@@ -73,16 +73,40 @@ data class LocalChatMessage(
             broadcastNostrEventRequests.isNotEmpty() &&
             broadcastNostrEventRequests.all { it.status == BroadcastStatus.REJECTED }
 
+    private val acceptedEventIds: Set<String>
+        get() = broadcastNostrEventReceipts.filter { it.isAccepted }.mapTo(HashSet()) { it.nostrEventId }
+
+    private val attempts: List<DeliveryStatus.Attempt>
+        get() = broadcastNostrEventRequests.map { DeliveryStatus.Attempt(it.nostrEventId, it.status) }
+
+    private fun mobi.giza.compose.database.model.ChatMessageRecipient.asRecipient() =
+        DeliveryStatus.Recipient(recipientPublicKey, wrapNostrEventId, confirmed = confirmedAt != null)
+
     /** What the bubble shows under a message this device sent (docs/delivery-receipts.md, D1). */
     val deliveryStatus: DeliveryStatus
         get() = DeliveryStatus.of(
-            recipients = recipients.map {
-                DeliveryStatus.Recipient(it.recipientPublicKey, it.wrapNostrEventId, confirmed = it.confirmedAt != null)
-            },
+            recipients = recipients.map { it.asRecipient() },
             sharedEventId = chatMessage.marmotGroupEventId,
-            acceptedEventIds = broadcastNostrEventReceipts
-                .filter { it.isAccepted }
-                .mapTo(HashSet()) { it.nostrEventId },
-            attempts = broadcastNostrEventRequests.map { DeliveryStatus.Attempt(it.nostrEventId, it.status) },
+            acceptedEventIds = acceptedEventIds,
+            attempts = attempts,
         )
+
+    /** Where each recipient's copy has got to, for the message info sheet. */
+    val recipientLegs: List<Pair<mobi.giza.compose.database.model.ChatMessageRecipient, DeliveryStatus.Leg>>
+        get() {
+            val accepted = acceptedEventIds
+            val tried = attempts
+            return recipients.map { it to DeliveryStatus.legOf(it.asRecipient(), chatMessage.marmotGroupEventId, accepted, tried) }
+        }
+
+    /**
+     * The relay attempts that reach someone: every attempt but the sender's own NIP-17 copy, or
+     * every attempt for a message sent before its recipients were recorded.
+     */
+    val recipientAttempts: List<mobi.giza.compose.database.model.BroadcastNostrEventRequest>
+        get() {
+            if (recipients.isEmpty()) return broadcastNostrEventRequests
+            val reaching = recipients.mapNotNullTo(HashSet()) { it.wrapNostrEventId } + listOfNotNull(chatMessage.marmotGroupEventId)
+            return broadcastNostrEventRequests.filter { it.nostrEventId in reaching }
+        }
 }

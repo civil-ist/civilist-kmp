@@ -13,6 +13,10 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
+import com.vitorpamplona.quartz.utils.TimeUtils
+import kotlin.time.Instant
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.BroadcastStatus
@@ -39,7 +43,8 @@ class DeliveryRecipientsJvmTest {
 
     private val userKeys = KeyPair()
     private val user = userKeys.pubKey.toHexKey()
-    private val alice = KeyPair().pubKey.toHexKey()
+    private val aliceKeys = KeyPair()
+    private val alice = aliceKeys.pubKey.toHexKey()
     private val bob = KeyPair().pubKey.toHexKey()
 
     private val chats = DatabaseChatRepository(database = db, scope = CoroutineScope(Dispatchers.Unconfined))
@@ -172,5 +177,77 @@ class DeliveryRecipientsJvmTest {
         val sent = sendMarmot(roomId, directTo = amethyst.hex)
 
         assertEquals(listOf(amethyst.hex), sent.recipients.map { it.recipientPublicKey })
+    }
+
+    // -- Phase 5: sending again (D7) ---------------------------------------------------------
+
+    private suspend fun announceDmRelays(keys: KeyPair, vararg relays: String) {
+        val event = NostrSignerSync(keys).signNormal<Event>(
+            createdAt = TimeUtils.now(),
+            kind = DmRelayListEvent.KIND,
+            tags = relays.map { arrayOf("relay", it) }.toTypedArray(),
+            content = "",
+        )
+        db.nostrEventDao().upsert(
+            NostrEvent(
+                id = event.id, pubKey = event.pubKey, kind = event.kind, tags = event.tags,
+                content = event.content, sig = event.sig, createdAt = Instant.fromEpochSeconds(event.createdAt),
+            )
+        )
+    }
+
+    @Test
+    fun `sending again re-queues the same signed wraps, and nothing new is built`() = runBlocking {
+        val room = nip17Room(alice)
+        val sent = sendNip17(room)
+        val aliceWrap = sent.wrapFor(alice)
+        answer(room.chatRoom.id, aliceWrap, BroadcastStatus.REJECTED)
+        val eventsBefore = line(room.chatRoom.id).broadcastNostrEventRequests.map { it.nostrEventId }.toSet()
+
+        val queued = chats.sendAgain(sent.chatMessage.id)
+
+        val after = line(room.chatRoom.id)
+        assertEquals(after.broadcastNostrEventRequests.count { it.nostrEventId == aliceWrap }, queued)
+        assertTrue(after.broadcastNostrEventRequests.filter { it.nostrEventId == aliceWrap }.all { it.status == BroadcastStatus.PENDING })
+        assertEquals(eventsBefore, after.broadcastNostrEventRequests.map { it.nostrEventId }.toSet(), "a new event was built")
+        assertEquals(DeliveryStatus.Sending, after.deliveryStatus)
+    }
+
+    @Test
+    fun `sending again goes to relays the recipient announced since, and only once`() = runBlocking {
+        val room = nip17Room(alice)
+        val sent = sendNip17(room)
+        val aliceWrap = sent.wrapFor(alice)
+        answer(room.chatRoom.id, aliceWrap, BroadcastStatus.REJECTED)
+        announceDmRelays(aliceKeys, "wss://relay.alicerelay.com")
+
+        chats.sendAgain(sent.chatMessage.id)
+        val relays = line(room.chatRoom.id).broadcastNostrEventRequests.filter { it.nostrEventId == aliceWrap }.map { it.relayURL }
+        assertTrue(relays.any { it.startsWith("wss://relay.alicerelay.com") }, "the newly announced relay was not tried: $relays")
+
+        chats.sendAgain(sent.chatMessage.id)
+        val again = line(room.chatRoom.id).broadcastNostrEventRequests.filter { it.nostrEventId == aliceWrap }.map { it.relayURL }
+        assertEquals(relays.sorted(), again.sorted(), "a relay was queued twice")
+    }
+
+    @Test
+    fun `nothing is sent again for a message no relay refused`() = runBlocking {
+        val room = nip17Room(alice)
+        val sent = sendNip17(room)
+        answer(room.chatRoom.id, sent.wrapFor(alice), BroadcastStatus.PUBLISHED)
+
+        assertEquals(0, chats.sendAgain(sent.chatMessage.id))
+    }
+
+    @Test
+    fun `the info sheet's relay rows leave out the sender's own copy`() = runBlocking {
+        val room = nip17Room(alice)
+        val sent = sendNip17(room)
+        answer(room.chatRoom.id, sent.selfWrap(), BroadcastStatus.PUBLISHED)
+        answer(room.chatRoom.id, sent.wrapFor(alice), BroadcastStatus.REJECTED)
+
+        val rows = mobi.giza.compose.ui.composable.widgets.chat.relayRows(line(room.chatRoom.id).recipientAttempts)
+        assertTrue(rows.isNotEmpty())
+        assertTrue(rows.all { it.second == BroadcastStatus.REJECTED }, "the self-copy's acceptance showed as a relay taking the message: $rows")
     }
 }

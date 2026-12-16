@@ -111,6 +111,28 @@ interface BroadcastNostrEventRequestDao {
         updatedAt: Instant,
     ): Int
 
+    /** Every relay attempt queued for [chatMessageId], the sender's own copy included. */
+    @Query(
+        "SELECT BroadcastNostrEventRequest.* FROM BroadcastNostrEventRequest " +
+            "JOIN ChatMessageBroadcastNostrEventRequestRelation " +
+            "ON ChatMessageBroadcastNostrEventRequestRelation.broadcastNostrEventRequestId = BroadcastNostrEventRequest.id " +
+            "WHERE ChatMessageBroadcastNostrEventRequestRelation.chatMessageId = :chatMessageId"
+    )
+    suspend fun getByChatMessageId(chatMessageId: Long): List<BroadcastNostrEventRequest>
+
+    /**
+     * Puts [chatMessageId]'s refused and failed attempts back on the queue, the same signed event
+     * to the same relay (docs/delivery-receipts.md, D7). A relay that refused once may refuse
+     * again; this is for the person who has reason to think it won't.
+     */
+    @Query(
+        "UPDATE BroadcastNostrEventRequest SET status = 'pending', updatedAt = :updatedAt " +
+            "WHERE status IN ('rejected', 'failed') AND id IN (" +
+            "SELECT broadcastNostrEventRequestId FROM ChatMessageBroadcastNostrEventRequestRelation " +
+            "WHERE chatMessageId = :chatMessageId)"
+    )
+    suspend fun requeueRefusedForChatMessage(chatMessageId: Long, updatedAt: Instant): Int
+
     @Upsert
     suspend fun upsert(broadcastNostrEventRequest: BroadcastNostrEventRequest): Long
 
