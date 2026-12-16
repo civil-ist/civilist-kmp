@@ -241,6 +241,11 @@ object InboxKeyRitualManager {
             return null
         }
 
+        val admins = RoomAdmins.of(database, roomId)?.admins ?: run {
+            logger.w("Inbox key proposal ${sessionId.take(8)} arrived without a readable admin policy; waiting")
+            return null
+        }
+
         val base = InboxKeyCeremony(
             id = sessionId,
             chatRoomId = roomId,
@@ -267,13 +272,8 @@ object InboxKeyRitualManager {
         // ceremony over anyone else would hand the group's mail to whoever the coordinator
         // put in it, or leave an admin without it. An admin the proposal left out says so as
         // loudly as a named one does.
-        val admins = RoomAdmins.of(database, roomId)?.admins
-        val mismatch = when {
-            admins == null -> null // nothing to compare with; the others will
-            admins.toSet() != participants.toSet() -> describeMismatch(admins, participants)
-            else -> null
-        }
-        if (mismatch != null && (userPublicKey in participants || userPublicKey in admins.orEmpty())) {
+        val mismatch = if (admins != participants.toSet()) describeMismatch(admins, participants) else null
+        if (mismatch != null && (userPublicKey in participants || userPublicKey in admins)) {
             logger.w("Inbox key ceremony ${sessionId.take(8)}: $mismatch")
             fail(database, mine, mismatch, userPublicKey)
             broadcast(database, localChatRoom, mine, InboxKeyRitualEvents.FAILURE, mismatch)

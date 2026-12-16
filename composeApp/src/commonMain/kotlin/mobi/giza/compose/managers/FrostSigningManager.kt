@@ -56,6 +56,7 @@ import mobi.giza.compose.database.model.types.ShareGenerationState
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.nostr.dkg.DkgRitualEvents
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import mobi.giza.compose.nostr.inbox.InboxAnnouncement
 import mobi.giza.compose.nostr.inbox.InboxReplyManifest
 import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
 import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
@@ -878,15 +879,18 @@ object FrostSigningManager {
         // approval can read the reply again and the signed seals can be sent. A confederation's
         // statement carries one too, and is the confederation's refusal's to read, above.
         if (confederation == null && InboxRefusal.involves(unsignedEvents)) {
-            InboxRefusal.of(database, localChatRoom, userPublicKey, unsignedEvents, inboxManifest)?.let { why ->
-                logger.w("Signing proposal $sessionId: $why")
-                val declined = newSession(sessionId, localChatRoom, innerEvent, userPublicKey, key, signerId, path, generation ?: 0, participantCount = n)
-                    .copy(signDeclinedAt = Clock.System.now())
-                database.frostSigningSessionDao().upsert(declined)
-                database.frostSigningSessionDao().upsertItems(itemsOver(sessionId, unsignedEvents))
-                InboxRefusal.remember(database, sessionId, localChatRoom.chatRoom.id, why, inboxManifest)
-                announceStarted(database, declined)
-                return declined
+            when (val verdict = InboxRefusal.check(database, localChatRoom, userPublicKey, unsignedEvents, inboxManifest)) {
+                is InboxRefusal.Verdict.Refuse -> {
+                    logger.w("Signing proposal $sessionId: ${verdict.reason}")
+                    val declined = newSession(sessionId, localChatRoom, innerEvent, userPublicKey, key, signerId, path, generation ?: 0, participantCount = n)
+                        .copy(signDeclinedAt = Clock.System.now())
+                    database.frostSigningSessionDao().upsert(declined)
+                    database.frostSigningSessionDao().upsertItems(itemsOver(sessionId, unsignedEvents))
+                    InboxRefusal.remember(database, sessionId, localChatRoom.chatRoom.id, verdict.reason, inboxManifest)
+                    announceStarted(database, declined)
+                    return declined
+                }
+                InboxRefusal.Verdict.Allow, InboxRefusal.Verdict.Pending -> Unit
             }
         }
 
@@ -945,7 +949,6 @@ object FrostSigningManager {
                 "(${unsignedEvents.joinToString { it.id.take(8) }}); awaiting approval"
         )
 
-        announceApprovalNeeded(database, session)
         replayStoredMessages(database, localChatRoom, session)
 
         return session
@@ -1267,18 +1270,17 @@ object FrostSigningManager {
         return InboxRefusal.vouchesFor(database, room, current, database.frostSigningSessionDao().getItems(current.id))
     }
 
-    /** The inbox refusal that applies to [session] now. docs/group-inbox.md, D5. */
-    private suspend fun inboxRefusalNow(
+    private suspend fun inboxVerdictNow(
         database: GizaDatabase,
         localChatRoom: LocalChatRoom,
         session: FrostSigningSession,
         items: List<FrostSigningItem>
-    ): String? {
+    ): InboxRefusal.Verdict? {
         if (session.subject != FrostSigningSubject.EVENTS) return null
         val events = items.mapNotNull { Event.fromJsonOrNull(it.unsignedEventJson) }
         if (!InboxRefusal.involves(events)) return null
         if (ConfederationRefusal.isStatementSession(database, session.id)) return null
-        return InboxRefusal.of(database, localChatRoom, session.userPublicKey, events, database.groupInboxDao().getSigning(session.id)?.manifest)
+        return InboxRefusal.check(database, localChatRoom, session.userPublicKey, events, database.groupInboxDao().getSigning(session.id)?.manifest)
     }
 
     /** Whether [session] is waiting on this device and is a wallet's to sign. */
@@ -1418,6 +1420,8 @@ object FrostSigningManager {
             // already answered.
             if (session.signApprovedAt == null) {
                 if (session.signDeclinedAt == null) {
+                    val items = database.frostSigningSessionDao().getItems(session.id)
+                    if (inboxVerdictNow(database, localChatRoom, session, items) == InboxRefusal.Verdict.Pending) return
                     announceApprovalNeeded(database, session)
                 } else if (ownMessage(database, session, FrostSigningEvents.DECLINE) == null) {
                     publishDecline(database, localChatRoom, session)
@@ -2998,6 +3002,10 @@ object FrostSigningManager {
         // waiting for, or a refusal nobody is counting.
         if (items.isNotEmpty() && items.all { it.isSigned() }) return false
 
+        if (session.approvalRequestedAt == null && items.any {
+            Event.fromJsonOrNull(it.unsignedEventJson)?.kind == InboxAnnouncement.KEY_KIND
+        }) return false
+
         // Either answer is an answer. A member who refused is not asked again,
         // even though the session is still open around them: the question was
         // theirs to answer once, and it has been.
@@ -3073,12 +3081,19 @@ object FrostSigningManager {
 
         // And the inbox's, checked again: a newer key can be made, or the admins change,
         // while a member decides. docs/group-inbox.md, D5.
-        inboxRefusalNow(database, localChatRoom, session, items)?.let { why ->
-            logger.w("Session $sessionId: $why")
-            InboxRefusal.remember(database, sessionId, localChatRoom.chatRoom.id, why)
-            update(database, session) { it.copy(signDeclinedAt = Clock.System.now()) }
-            advance(database, localChatRoom, sessionId)
-            return
+        when (val verdict = inboxVerdictNow(database, localChatRoom, session, items)) {
+            is InboxRefusal.Verdict.Refuse -> {
+                logger.w("Session $sessionId: ${verdict.reason}")
+                InboxRefusal.remember(database, sessionId, localChatRoom.chatRoom.id, verdict.reason)
+                update(database, session) { it.copy(signDeclinedAt = Clock.System.now()) }
+                advance(database, localChatRoom, sessionId)
+                return
+            }
+            InboxRefusal.Verdict.Pending -> {
+                logger.i("Session $sessionId is waiting for its inbox key ceremony; ignoring approval")
+                return
+            }
+            InboxRefusal.Verdict.Allow, null -> Unit
         }
 
         // And a stored secret's, checked again: a holder can decline the deal, or the

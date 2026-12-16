@@ -192,6 +192,36 @@ class InboxKeyRitualJvmTest {
     }
 
     @Test
+    fun `a remote proposal without admin policy generates no participant material`() = runBlocking<Unit> {
+        val (alice, bob, _, _) = group()
+        val ceremony = InboxKeyRitualManager.propose(alice.db, alice.room(), alice.publicKey, alice.secret)
+        val proposal = alice.db.marmotInnerEventDao()
+            .getByChatRoomAndKinds(harness.roomId, listOf(InboxKeyRitualEvents.PROPOSAL))
+            .single()
+        RoomAdmins.override = { null }
+
+        InboxKeyRitualManager.process(
+            bob.db,
+            bob.room(),
+            com.vitorpamplona.quartz.nip01Core.core.Event(
+                proposal.id,
+                proposal.publicKey,
+                proposal.createdAt.epochSeconds,
+                proposal.kind,
+                proposal.tags,
+                proposal.content,
+                "",
+            ),
+            bob.publicKey,
+            bob.secret,
+        )
+
+        assertNull(bob.ceremony(ceremony.id))
+        assertEquals(emptyList(), bob.keys())
+        assertEquals(emptyList(), bob.db.inboxKeyDao().getMessages(ceremony.id))
+    }
+
+    @Test
     fun `host keys are bound to the room and come from the nsec alone`() {
         val secret = harness.secrets.getValue("alice")
         val here = InboxKeyRitualManager.deriveHostPublicKey(secret, harness.roomId)
