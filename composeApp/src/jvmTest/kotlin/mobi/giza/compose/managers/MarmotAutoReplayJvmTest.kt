@@ -92,6 +92,7 @@ class MarmotAutoReplayJvmTest {
         db.nostrDao().beforeProtocolDispatchForTest = null
         db.nostrDao().afterProtocolDispatchForTest = null
         db.nostrDao().beforeAutoReplaySweepForTest = null
+        db.nostrDao().autoReplayCandidatesForTest = null
         MarmotInboundManager.beforeMembershipChangesForTest = null
         db.close()
     }
@@ -609,6 +610,110 @@ class MarmotAutoReplayJvmTest {
 
         assertEquals(ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER, db.chatMessageDao().getChatMessagesByMarmotGroupEventId(preJoinId)!!.messageType)
         assertEquals(ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER, db.chatMessageDao().getChatMessagesByMarmotGroupEventId(garbageId)!!.messageType)
+    }
+
+    @Test
+    fun `newest permanent failures cannot starve an older recoverable event across epoch advances`() = runBlocking {
+        val routingId = setupRoom(governed = false)
+        val initialEpoch = db.marmotEngine.groupFor(routingId)!!.epoch
+        val replayBase = db.chatRoomDao().findChatRoomById(routingId)!!.chatRoom.joinedGroupAt!!.epochSeconds + 10
+
+        val (commitResult1, pendingState1) = commitAddPeer(routingId)
+        val commitEvent1 = dana.outbound.buildCommitEvent(
+            routingId,
+            commitResult1.framedCommitBytes,
+            commitResult1.preCommitExporterSecret,
+        ).signedEvent
+        dana.manager.installState(routingId, pendingState1)
+
+        val (commitResult2, pendingState2) = commitAddPeer(routingId)
+        val commitEvent2 = dana.outbound.buildCommitEvent(
+            routingId,
+            commitResult2.framedCommitBytes,
+            commitResult2.preCommitExporterSecret,
+        ).signedEvent
+        dana.manager.installState(routingId, pendingState2)
+
+        val recoverable = buildChatGroupEvent(routingId, "older recoverable message", createdAt = replayBase)
+        MarmotStandIn.storeInApp(db, user, recoverable)
+
+        val noiseIds = mutableSetOf<HexKey>()
+        repeat(101) { index ->
+            val id = index.toString(16).padStart(64, '0')
+            val createdAt = Instant.fromEpochSeconds(replayBase + 100L + index)
+            noiseIds += id
+            db.nostrEventDao().upsert(
+                NostrEvent(
+                    id = id,
+                    pubKey = dana.hex,
+                    kind = GroupEvent.KIND,
+                    tags = arrayOf(arrayOf("h", routingId)),
+                    content = "not-valid-ciphertext-$index",
+                    sig = "0".repeat(128),
+                    createdAt = createdAt,
+                )
+            )
+            db.marmotGroupEventDao().upsert(
+                MarmotGroupEvent(
+                    id = id,
+                    userPublicKey = userHex,
+                    publicKey = dana.hex,
+                    chatRoomId = routingId,
+                    signature = "0".repeat(128),
+                    encryptedContent = "not-valid-ciphertext-$index",
+                    createdAt = createdAt,
+                    expiresAt = null,
+                )
+            )
+            db.chatMessageDao().upsert(
+                ChatMessage(
+                    content = "Undecryptable Message",
+                    messageType = ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+                    chatRoomId = routingId,
+                    senderPublicKey = dana.hex,
+                    isUserMessage = false,
+                    giftWrapPayloadId = null,
+                    marmotGroupEventId = id,
+                    marmotInnerEventId = null,
+                    createdAt = createdAt,
+                )
+            )
+        }
+
+        val candidatePages = mutableListOf<List<HexKey>>()
+        db.nostrDao().autoReplayCandidatesForTest = { candidatePages.add(it) }
+
+        MarmotStandIn.storeInApp(db, user, commitEvent1)
+
+        assertEquals(initialEpoch + 1, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(1, candidatePages.size)
+        assertEquals(100, candidatePages.single().size)
+        assertFalse(recoverable.id in candidatePages.single())
+        assertEquals(
+            ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+            transcript(routingId).single { it.marmotGroupEventId == recoverable.id }.messageType,
+        )
+
+        MarmotStandIn.storeInApp(db, user, commitEvent2)
+
+        assertEquals(initialEpoch + 2, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(2, candidatePages.size)
+        assertTrue(candidatePages.all { it.size <= 100 })
+        assertEquals(102, candidatePages.flatten().toSet().size)
+        assertTrue(recoverable.id in candidatePages[1])
+        assertTrue(
+            transcript(routingId).any {
+                it.marmotGroupEventId == recoverable.id &&
+                    it.messageType == ChatMessage.TYPE_MESSAGE &&
+                    it.content == "older recoverable message"
+            }
+        )
+        assertEquals(
+            noiseIds.size,
+            transcript(routingId).count {
+                it.marmotGroupEventId in noiseIds && it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER
+            },
+        )
     }
 
     @Test

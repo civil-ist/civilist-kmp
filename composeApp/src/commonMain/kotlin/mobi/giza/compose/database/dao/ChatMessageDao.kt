@@ -7,6 +7,13 @@ import androidx.room3.Upsert
 import mobi.giza.compose.database.model.ChatMessage
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.Flow
+import kotlin.time.Instant
+
+data class UnresolvedOuterMarmotEvent(
+    val marmotGroupEventId: HexKey,
+    val createdAt: Instant,
+    val id: Long,
+)
 
 /**
  * The room's transcript, newest first -- the order the feed's `reverseLayout` draws from the
@@ -108,17 +115,21 @@ interface ChatMessageDao {
     ): List<HexKey>
 
     @Query(
-        "SELECT DISTINCT marmotGroupEventId FROM ChatMessage " +
+        "SELECT marmotGroupEventId, createdAt, id FROM ChatMessage " +
             "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
             "AND messageType IN (:unresolvedTypes) " +
             "AND NOT (marmotInnerEventId IS NOT NULL AND directMessageRecipientPublicKey IS NOT NULL) " +
+            "AND (:beforeCreatedAt IS NULL OR createdAt < :beforeCreatedAt " +
+            "OR (createdAt = :beforeCreatedAt AND id < :beforeId)) " +
             "ORDER BY createdAt DESC, id DESC LIMIT :limit"
     )
-    suspend fun getUnresolvedOuterMarmotGroupEventIds(
+    suspend fun getUnresolvedOuterMarmotGroupEventPage(
         chatRoomId: String,
         unresolvedTypes: Collection<String>,
+        beforeCreatedAt: Instant?,
+        beforeId: Long,
         limit: Int,
-    ): List<HexKey>
+    ): List<UnresolvedOuterMarmotEvent>
 
     @Query(
         "SELECT DISTINCT cm.chatRoomId FROM ChatMessage cm " +
