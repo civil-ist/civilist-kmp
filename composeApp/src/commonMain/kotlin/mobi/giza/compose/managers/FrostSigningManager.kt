@@ -506,8 +506,13 @@ object FrostSigningManager {
             return
         }
 
+        if (session.chatRoomId != localChatRoom.chatRoom.id) {
+            logger.w("Signing payload $sessionId arrived in room ${localChatRoom.chatRoom.id} but belongs to room ${session.chatRoomId}; dropping")
+            return
+        }
+
         val sessionKey = database.dkgSessionDao().getSessionById(session.dkgSessionId)
-        if (sessionKey != null && isCrossRoomDealtKey(sessionKey, session.chatRoomId, localChatRoom.chatRoom.id)) {
+        if (sessionKey != null && isCrossRoomDealtKey(sessionKey, session.chatRoomId)) {
             failCrossRoomDealtSession(database, session)
             return
         }
@@ -615,9 +620,8 @@ object FrostSigningManager {
     private fun isCrossRoomDealtKey(
         key: DkgSession,
         sessionChatRoomId: String,
-        localChatRoomId: String,
     ): Boolean =
-        key.origin == KeyOrigin.DEALT && (key.chatRoomId != sessionChatRoomId || key.chatRoomId != localChatRoomId)
+        key.origin == KeyOrigin.DEALT && key.chatRoomId != sessionChatRoomId
 
     private suspend fun failCrossRoomDealtSession(
         database: GizaDatabase,
@@ -650,8 +654,12 @@ object FrostSigningManager {
         nostrPrivateKey: ByteArray? = null,
     ): FrostSigningSession? {
         database.frostSigningSessionDao().getSessionById(sessionId)?.let { existing ->
+            if (existing.chatRoomId != localChatRoom.chatRoom.id) {
+                logger.w("Signing proposal $sessionId arrived in room ${localChatRoom.chatRoom.id} but belongs to room ${existing.chatRoomId}; dropping")
+                return null
+            }
             val existingKey = database.dkgSessionDao().getSessionById(existing.dkgSessionId)
-            if (existingKey != null && isCrossRoomDealtKey(existingKey, existing.chatRoomId, localChatRoom.chatRoom.id)) {
+            if (existingKey != null && isCrossRoomDealtKey(existingKey, existing.chatRoomId)) {
                 failCrossRoomDealtSession(database, existing)
                 return null
             }
@@ -1345,9 +1353,13 @@ object FrostSigningManager {
     ) {
         var session = database.frostSigningSessionDao().getSessionById(sessionId) ?: return
         if (session.stage == FrostSigningStage.COMPLETE || session.stage == FrostSigningStage.FAILED) return
+        if (session.chatRoomId != localChatRoom.chatRoom.id) {
+            logger.w("Signing session $sessionId belongs to room ${session.chatRoomId}, not ${localChatRoom.chatRoom.id}; ignoring")
+            return
+        }
 
         val key = database.dkgSessionDao().getSessionById(session.dkgSessionId) ?: return
-        if (isCrossRoomDealtKey(key, session.chatRoomId, localChatRoom.chatRoom.id)) {
+        if (isCrossRoomDealtKey(key, session.chatRoomId)) {
             failCrossRoomDealtSession(database, session)
             return
         }
@@ -2811,6 +2823,10 @@ object FrostSigningManager {
         sessionId: String
     ) {
         val session = database.frostSigningSessionDao().getSessionById(sessionId) ?: return
+        if (session.chatRoomId != localChatRoom.chatRoom.id) {
+            logger.w("Signing session $sessionId belongs to room ${session.chatRoomId}, not ${localChatRoom.chatRoom.id}; ignoring approve")
+            return
+        }
         val items = database.frostSigningSessionDao().getItems(sessionId)
 
         if (!isAwaitingApproval(session, items)) {
@@ -2874,7 +2890,7 @@ object FrostSigningManager {
         // And a stored secret's, checked again: a holder can decline the deal, or the
         // group retire the secret, while a member decides. docs/group-stored-secrets.md.
         val storedSecretKey = database.dkgSessionDao().getSessionById(session.dkgSessionId)
-        if (storedSecretKey != null && isCrossRoomDealtKey(storedSecretKey, session.chatRoomId, localChatRoom.chatRoom.id)) {
+        if (storedSecretKey != null && isCrossRoomDealtKey(storedSecretKey, session.chatRoomId)) {
             failCrossRoomDealtSession(database, session)
             return
         }
@@ -2920,6 +2936,10 @@ object FrostSigningManager {
         sessionId: String
     ) {
         val session = database.frostSigningSessionDao().getSessionById(sessionId) ?: return
+        if (session.chatRoomId != localChatRoom.chatRoom.id) {
+            logger.w("Signing session $sessionId belongs to room ${session.chatRoomId}, not ${localChatRoom.chatRoom.id}; ignoring decline")
+            return
+        }
         val items = database.frostSigningSessionDao().getItems(sessionId)
 
         if (!isAwaitingApproval(session, items)) {

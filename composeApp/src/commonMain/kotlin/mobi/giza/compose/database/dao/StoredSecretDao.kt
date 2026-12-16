@@ -63,4 +63,22 @@ interface StoredSecretDao {
             "WHERE r.secretId = :secretId ORDER BY a.answeredAt ASC"
     )
     fun observeAnswersForSecret(secretId: String): Flow<List<StoredSecretRecoveryAnswer>>
+
+    @Query(
+        "UPDATE StoredSecret SET walScrubPending = 0 " +
+            "WHERE id = :id AND walScrubPending = 1 AND walScrubGeneration = :expectedGeneration"
+    )
+    suspend fun clearWalScrubPendingIfGeneration(id: String, expectedGeneration: Long): Int
+
+    @Query(
+        "UPDATE StoredSecretRecovery SET walScrubPending = 0 " +
+            "WHERE id = :id AND walScrubPending = 1 AND walScrubGeneration = :expectedGeneration"
+    )
+    suspend fun clearRecoveryWalScrubPendingIfGeneration(id: String, expectedGeneration: Long): Int
+
+    @Query(
+        "UPDATE StoredSecretRecovery SET walScrubGeneration = walScrubGeneration + 1 " +
+            "WHERE id = :id AND walScrubPending = 1"
+    )
+    suspend fun bumpPendingRecoveryWalScrubGeneration(id: String): Int
 }

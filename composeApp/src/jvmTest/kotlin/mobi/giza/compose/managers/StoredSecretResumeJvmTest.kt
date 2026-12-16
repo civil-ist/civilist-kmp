@@ -6,6 +6,10 @@ import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip44Encryption.Nip44
 import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.PrivateKey
+import fr.acinq.phoenix.security.JvmKeyStore
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -13,12 +17,23 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mobi.giza.compose.ExperimentalFeatures
+import mobi.giza.compose.PlatformContext
 import mobi.giza.compose.cryptography.storedsecret.SecretDealer
+import mobi.giza.compose.database.builder.PlatformDatabaseBuilder
+import mobi.giza.compose.database.builder.getRoomDatabase
+import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.MarmotInnerEvent
+import mobi.giza.compose.database.model.NostrEvent
+import mobi.giza.compose.database.model.Profile
+import mobi.giza.compose.database.model.StoredSecret
+import mobi.giza.compose.database.model.StoredSecretRecovery
 import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.model.types.KeyOrigin
@@ -31,6 +46,7 @@ import mobi.giza.compose.nostr.groupdm.AdminSeal
 import mobi.giza.compose.nostr.storedsecret.StoredSecretDeal
 import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
 import mobi.giza.compose.nostr.storedsecret.StoredSecretType
+import mobi.giza.compose.security.DatabaseSecretKeySource
 
 /**
  * What a dealt key must never be mistaken for, and what a restart must finish: a deal that
@@ -314,5 +330,210 @@ class StoredSecretResumeJvmTest {
         // Restart recovery scrub retries and clears walScrubPending once verified.
         assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
         assertFalse(bob.db.storedSecretDao().getRecovery(req.id)!!.walScrubPending)
+    }
+
+    @Test
+    fun `two processes sharing aux db preserve walScrubPending when a second process deletes a late partial and fails its scrub`() = runBlocking<Unit> {
+        val appDir = Files.createTempDirectory("stored-secret-two-proc-").toFile()
+        val passphrase = "stored-secret-two-proc-passphrase"
+        val alicePub = network.members[0]
+        val bobPub = network.members[1]
+        val bobPriv = network.keyPairs[1].privKey!!
+        val carolPub = network.members[2]
+        val roomId = network.roomId
+        val secretId = "a1".repeat(32)
+        val requestId = "b2".repeat(32)
+        val partial1Id = "c3".repeat(32)
+        val partial2Id = "d4".repeat(32)
+
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock(passphrase.toCharArray(), appDir)
+        val config = PlatformDatabaseBuilder.getPersistentDatabaseConfig(PlatformContext(appDir))
+        val db = getRoomDatabase(
+            builder = config.builder,
+            secretKeySource = DatabaseSecretKeySource.PlatformKeyStore(config.keyDirectory),
+        )
+        try {
+            val profileEventId = "f0${bobPub}".take(64)
+            db.nostrEventDao().upsert(NostrEvent(id = profileEventId, pubKey = bobPub, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)))
+            db.profileDao().upsert(Profile(publicKey = bobPub, nostrEventId = profileEventId))
+            db.chatRoomDao().upsert(
+                ChatRoom(id = roomId, userPublicKey = bobPub, subject = "Ekklesia", description = SharedKeyDerivation.describe("Admins."), mlsGroupState = "00")
+            )
+            db.storedSecretDao().upsert(
+                StoredSecret(
+                    id = secretId,
+                    chatRoomId = roomId,
+                    userPublicKey = bobPub,
+                    type = StoredSecretType.OPAQUE,
+                    label = "Shared",
+                    thresholdPublicKey = bobPub,
+                    threshold = 2,
+                    dealerPublicKey = alicePub,
+                    dealEventId = "e5".repeat(32),
+                    dealHash = "f6".repeat(32),
+                    state = StoredSecretState.HELD,
+                )
+            )
+            db.storedSecretDao().upsert(
+                StoredSecretRecovery(
+                    id = requestId,
+                    secretId = secretId,
+                    requesterPublicKey = bobPub,
+                    requesterHostKey = "02" + "1".repeat(64),
+                    reason = "",
+                    state = StoredSecretRecoveryState.CLOSED,
+                    walScrubPending = false,
+                    walScrubGeneration = 0L,
+                )
+            )
+            db.marmotInnerEventDao().upsert(
+                MarmotInnerEvent(
+                    id = partial1Id,
+                    publicKey = alicePub,
+                    chatRoomId = roomId,
+                    kind = StoredSecretEvents.RECOVERY_PARTIAL,
+                    tags = arrayOf(
+                        arrayOf(StoredSecretEvents.SECRET_TAG, secretId),
+                        arrayOf(StoredSecretEvents.REQUEST_TAG, requestId),
+                        arrayOf(StoredSecretEvents.TO_TAG, bobPub),
+                    ),
+                    content = "partial-1",
+                    createdAt = Clock.System.now(),
+                )
+            )
+
+            val firstScrubCheckpointed = CompletableDeferred<Unit>()
+            val releaseFirstScrub = CompletableDeferred<Unit>()
+            var processACalls = 0
+            StoredSecretWalScrub.verifyScrub = { database ->
+                processACalls++
+                if (processACalls == 1) {
+                    val ok = database.scrubFreedPagesVerified()
+                    firstScrubCheckpointed.complete(Unit)
+                    releaseFirstScrub.await()
+                    ok
+                } else {
+                    database.scrubFreedPagesVerified()
+                }
+            }
+
+            // Process A deletes partial1 (generation -> 1), finishes WAL checkpoint, and pauses before DB clear.
+            val forgetJob = launch(Dispatchers.IO) {
+                StoredSecretRecoveryManager.forget(db, requestId, bobPub)
+            }
+            withTimeout(10_000) { firstScrubCheckpointed.await() }
+
+            // Process B opens the same aux.db, deletes a late partial2 (generation -> 2), and fails its scrub.
+            val javaBin = File(System.getProperty("java.home"), "bin/java").absolutePath
+            val classpath = System.getProperty("java.class.path")
+            val process = ProcessBuilder(
+                javaBin,
+                "-cp",
+                classpath,
+                "mobi.giza.compose.managers.StoredSecretTwoProcessScrubProbe",
+                appDir.absolutePath,
+                passphrase,
+                roomId,
+                secretId,
+                requestId,
+                bobPub,
+                partial2Id,
+                carolPub,
+            ).redirectErrorStream(true).start()
+            val outputBuf = StringBuilder()
+            val reader = Thread {
+                process.inputStream.bufferedReader().use { outputBuf.append(it.readText()) }
+            }.apply { start() }
+            val finished = process.waitFor(30, TimeUnit.SECONDS)
+            if (!finished) {
+                process.destroyForcibly()
+                reader.join(2_000)
+                error("StoredSecretTwoProcessScrubProbe timed out (output=$outputBuf)")
+            }
+            reader.join(5_000)
+            assertEquals(0, process.exitValue(), "Child probe failed: $outputBuf")
+
+            // Releasing Process A's stale clear for generation 1 must leave Process B's pending marker intact.
+            releaseFirstScrub.complete(Unit)
+            forgetJob.join()
+
+            val afterRace = db.storedSecretDao().getRecovery(requestId)!!
+            assertTrue(afterRace.walScrubPending, "Process A's stale scrub must not clear Process B's walScrubPending")
+            assertEquals(2L, afterRace.walScrubGeneration)
+            assertTrue(
+                db.marmotInnerEventDao()
+                    .getByChatRoomAndKinds(roomId, listOf(StoredSecretEvents.RECOVERY_PARTIAL))
+                    .none { StoredSecretEvents.parseRequestId(it.tags) == requestId }
+            )
+
+            // Restart recovery scrub verifies WAL and clears generation 2 cleanly.
+            StoredSecretWalScrub.verifyScrub = { it.scrubFreedPagesVerified() }
+            assertTrue(StoredSecretManager.resume(db, bobPub, bobPriv) >= 1)
+            val reconciled = db.storedSecretDao().getRecovery(requestId)!!
+            assertFalse(reconciled.walScrubPending)
+            assertEquals(2L, reconciled.walScrubGeneration)
+        } finally {
+            StoredSecretWalScrub.verifyScrub = { it.scrubFreedPagesVerified() }
+            db.close()
+            JvmKeyStore.lock()
+            appDir.deleteRecursively()
+        }
+    }
+}
+
+/**
+ * Child JVM process spawned by `StoredSecretResumeJvmTest` to verify cross-process SQL CAS on
+ * `walScrubPending` / `walScrubGeneration` against a shared `aux.db`.
+ */
+object StoredSecretTwoProcessScrubProbe {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val appDir = File(args[0])
+        val passphrase = args[1]
+        val roomId = args[2]
+        val secretId = args[3]
+        val requestId = args[4]
+        val userPublicKey = args[5]
+        val latePartialId = args[6]
+        val senderPublicKey = args[7]
+
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock(passphrase.toCharArray(), appDir)
+        val config = PlatformDatabaseBuilder.getPersistentDatabaseConfig(PlatformContext(appDir))
+        val db = getRoomDatabase(
+            builder = config.builder,
+            secretKeySource = DatabaseSecretKeySource.PlatformKeyStore(config.keyDirectory),
+        )
+        try {
+            StoredSecretWalScrub.verifyScrub = { false }
+            runBlocking {
+                db.marmotInnerEventDao().upsert(
+                    MarmotInnerEvent(
+                        id = latePartialId,
+                        publicKey = senderPublicKey,
+                        chatRoomId = roomId,
+                        kind = StoredSecretEvents.RECOVERY_PARTIAL,
+                        tags = arrayOf(
+                            arrayOf(StoredSecretEvents.SECRET_TAG, secretId),
+                            arrayOf(StoredSecretEvents.REQUEST_TAG, requestId),
+                            arrayOf(StoredSecretEvents.TO_TAG, userPublicKey),
+                        ),
+                        content = "partial-2",
+                        createdAt = Clock.System.now(),
+                    )
+                )
+                StoredSecretRecoveryManager.forget(db, requestId, userPublicKey)
+                val row = db.storedSecretDao().getRecovery(requestId)
+                if (row == null || !row.walScrubPending || row.walScrubGeneration != 2L) {
+                    System.err.println("Unexpected recovery row in child process: $row")
+                    kotlin.system.exitProcess(2)
+                }
+            }
+        } finally {
+            StoredSecretWalScrub.verifyScrub = { it.scrubFreedPagesVerified() }
+            db.close()
+            JvmKeyStore.lock()
+        }
     }
 }

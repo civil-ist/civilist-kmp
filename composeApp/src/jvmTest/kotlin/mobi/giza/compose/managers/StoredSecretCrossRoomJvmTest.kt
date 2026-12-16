@@ -286,4 +286,65 @@ class StoredSecretCrossRoomJvmTest {
                 .isEmpty()
         )
     }
+
+    @Test
+    fun `wrong-room proposal or nonce carrying a valid dealt-key session id leaves the legitimate session intact`() = runBlocking<Unit> {
+        val secret = held(StoredSecretType.NSEC)
+        val (alice, bob) = network.devices
+        val (bobsOther, _) = otherRoom(bob)
+
+        val bobDealtKey = assertNotNull(bob.db.dkgSessionDao().getSessionById(secret.id))
+        val legitSession = FrostSigningManager.proposeSigning(
+            bob.db, bob.room, bob.publicKey, kind = 1, tags = arrayOf(), content = "Legit treasury post",
+            key = bobDealtKey,
+        )
+        network.pump()
+        FrostSigningManager.approve(bob.db, bob.room, legitSession.id)
+
+        val beforeSession = assertNotNull(bob.db.frostSigningSessionDao().getSessionById(legitSession.id))
+        val beforeItems = bob.db.frostSigningSessionDao().getItems(legitSession.id)
+        val beforeNonce = beforeItems.single().nonceRandom
+        assertTrue(beforeSession.stage != FrostSigningStage.FAILED && beforeSession.stage != FrostSigningStage.COMPLETE)
+        assertTrue(beforeNonce.isNotEmpty())
+
+        // Room B receives a spoofed proposal (with silent tag) and nonce carrying Room A's valid sessionId.
+        val author = assertNotNull(secret.npub)
+        val spoofPostId = EventHasher.hashId(pubKey = author, createdAt = 1_700_000_001L, kind = 1, tags = emptyArray(), content = "spoof-same-id")
+        val spoofPost = Event(spoofPostId, author, 1_700_000_001L, 1, emptyArray(), "spoof-same-id", "")
+        val wrongRoomProposal = event(
+            kind = FrostSigningEvents.PROPOSAL,
+            author = alice.publicKey,
+            content = FrostSigningEvents.encodeProposal(listOf(spoofPost)),
+            tags = arrayOf(
+                FrostKeyTag.assemble(secret.id),
+                FrostSessionIdTag.assemble(legitSession.id),
+                FrostSilentMembersTag.assemble(listOf(bob.publicKey)),
+            ),
+        )
+        FrostSigningManager.processSigningPayload(bob.db, bobsOther, wrongRoomProposal, bob.publicKey, bob.privateKey)
+
+        val wrongRoomNonce = event(
+            kind = FrostSigningEvents.NONCE,
+            author = alice.publicKey,
+            content = "wrong-room-nonce",
+            tags = arrayOf(FrostSessionIdTag.assemble(legitSession.id)),
+        )
+        FrostSigningManager.processSigningPayload(bob.db, bobsOther, wrongRoomNonce, bob.publicKey, bob.privateKey)
+
+        // Legitimate Room A session and its live nonce remain completely untouched.
+        val afterSession = assertNotNull(bob.db.frostSigningSessionDao().getSessionById(legitSession.id))
+        assertEquals(beforeSession.stage, afterSession.stage)
+        assertEquals(beforeSession.signApprovedAt, afterSession.signApprovedAt)
+        assertEquals(beforeNonce, bob.db.frostSigningSessionDao().getItems(legitSession.id).single().nonceRandom)
+        assertTrue(
+            bob.db.marmotInnerEventDao()
+                .getByChatRoomAndKinds(otherRoomId, FrostSigningEvents.ALL.toList())
+                .isEmpty()
+        )
+
+        // Room A can still finish signing normally.
+        network.pump()
+        network.approveAllSigning()
+        assertEquals(FrostSigningStage.COMPLETE, bob.db.frostSigningSessionDao().getSessionById(legitSession.id)!!.stage)
+    }
 }

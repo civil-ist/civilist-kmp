@@ -17,8 +17,6 @@ import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.PublicKey
 import kotlin.time.Clock
 import kotlin.time.Instant
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.cryptography.storedsecret.SecretCapsule
 import mobi.giza.compose.cryptography.storedsecret.SecretDealer
@@ -47,43 +45,9 @@ import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
 import mobi.giza.compose.nostr.storedsecret.StoredSecretStatement
 import mobi.giza.compose.nostr.storedsecret.StoredSecretType
 
-/**
- * Coordinates WAL scrub markers across concurrent deletions so an earlier scrub finishing
- * after a newer deletion cannot clear `walScrubPending` on a secret or recovery row.
- */
+/** Test hook for WAL verification inside stored-secret erasure and recovery paths. */
 internal object StoredSecretWalScrub {
-    private val lock = Mutex()
-    private val generations = mutableMapOf<String, Long>()
-
     internal var verifyScrub: suspend (GizaDatabase) -> Boolean = { it.scrubFreedPagesVerified() }
-
-    fun recoveryKey(requestId: HexKey): String = "recovery:$requestId"
-
-    fun secretKey(secretId: HexKey): String = "secret:$secretId"
-
-    suspend fun markDirty(key: String): Long = lock.withLock {
-        val next = (generations[key] ?: 0L) + 1L
-        generations[key] = next
-        next
-    }
-
-    suspend fun currentGeneration(key: String): Long = lock.withLock {
-        generations[key] ?: 0L
-    }
-
-    suspend fun verifyAndClear(
-        database: GizaDatabase,
-        key: String,
-        expectedGeneration: Long,
-        clearIfPending: suspend () -> Boolean,
-    ): Boolean {
-        if (!verifyScrub(database)) return false
-        return database.withWriteTransaction {
-            val matches = lock.withLock { (generations[key] ?: 0L) == expectedGeneration }
-            if (!matches) return@withWriteTransaction false
-            clearIfPending()
-        }
-    }
 }
 
 /**
@@ -536,38 +500,38 @@ object StoredSecretManager {
     private suspend fun onRetired(database: GizaDatabase, event: Event, session: mobi.giza.compose.database.model.FrostSigningSession) {
         val statement = StoredSecretStatement.decode(event.content) ?: return
         val secret = signedFor(database, statement.secret, session) ?: return
-        val (transitioned, scrubToken) = database.withWriteTransaction {
+        val (transitioned, scrubGeneration) = database.withWriteTransaction<Pair<Boolean, Long?>> {
             val current = database.storedSecretDao().getById(secret.id) ?: return@withWriteTransaction false to null
-            val scrubKey = StoredSecretWalScrub.secretKey(current.id)
             when (current.state) {
                 StoredSecretState.HELD -> {
                     val cleared = clearShareRows(database, current.id)
-                    val pending = current.walScrubPending || cleared
-                    update(database, current) { it.copy(state = StoredSecretState.RETIRED, walScrubPending = pending) }
-                    val token = when {
-                        cleared -> StoredSecretWalScrub.markDirty(scrubKey)
-                        pending -> StoredSecretWalScrub.currentGeneration(scrubKey)
-                        else -> null
+                    val updated = update(database, current) {
+                        it.copy(
+                            state = StoredSecretState.RETIRED,
+                            walScrubPending = it.walScrubPending || cleared,
+                            walScrubGeneration = if (cleared) it.walScrubGeneration + 1L else it.walScrubGeneration,
+                        )
                     }
-                    true to token
+                    true to if (updated.walScrubPending) updated.walScrubGeneration else null
                 }
                 StoredSecretState.RETIRED -> {
                     val cleared = clearShareRows(database, current.id)
-                    val pending = current.walScrubPending || cleared
-                    if (cleared && !current.walScrubPending) {
-                        update(database, current) { it.copy(walScrubPending = true) }
+                    val updated = if (cleared) {
+                        update(database, current) {
+                            it.copy(
+                                walScrubPending = true,
+                                walScrubGeneration = it.walScrubGeneration + 1L,
+                            )
+                        }
+                    } else {
+                        current
                     }
-                    val token = when {
-                        cleared -> StoredSecretWalScrub.markDirty(scrubKey)
-                        pending -> StoredSecretWalScrub.currentGeneration(scrubKey)
-                        else -> null
-                    }
-                    false to token
+                    false to if (updated.walScrubPending) updated.walScrubGeneration else null
                 }
                 else -> false to null
             }
         }
-        if (scrubToken != null) scrubSecretIfVerified(database, secret.id, scrubToken)
+        if (scrubGeneration != null) scrubSecretIfVerified(database, secret.id, scrubGeneration)
         if (transitioned) {
             announceOnce(
                 database, secret.chatRoomId, ChatMessage.TYPE_STORED_SECRET_RETIRED,
@@ -626,38 +590,39 @@ object StoredSecretManager {
 
     /** The deal is over: nothing is held, and this device's share of it is wiped atomically with the transition. */
     private suspend fun fail(database: GizaDatabase, secret: StoredSecret, reason: String, actor: HexKey) {
-        val (transitioned, scrubToken) = database.withWriteTransaction {
+        val (transitioned, scrubGeneration) = database.withWriteTransaction<Pair<Boolean, Long?>> {
             val current = database.storedSecretDao().getById(secret.id) ?: return@withWriteTransaction false to null
-            val scrubKey = StoredSecretWalScrub.secretKey(current.id)
             when (current.state) {
                 StoredSecretState.HELD, StoredSecretState.RETIRED -> false to null
                 StoredSecretState.FAILED -> {
                     val cleared = clearShareRows(database, current.id)
-                    val pending = current.walScrubPending || cleared
-                    if (cleared && !current.walScrubPending) {
-                        update(database, current) { it.copy(walScrubPending = true) }
+                    val updated = if (cleared) {
+                        update(database, current) {
+                            it.copy(
+                                walScrubPending = true,
+                                walScrubGeneration = it.walScrubGeneration + 1L,
+                            )
+                        }
+                    } else {
+                        current
                     }
-                    val token = when {
-                        cleared -> StoredSecretWalScrub.markDirty(scrubKey)
-                        pending -> StoredSecretWalScrub.currentGeneration(scrubKey)
-                        else -> null
-                    }
-                    false to token
+                    false to if (updated.walScrubPending) updated.walScrubGeneration else null
                 }
                 else -> {
                     val cleared = clearShareRows(database, current.id)
-                    val pending = current.walScrubPending || cleared
-                    update(database, current) { it.copy(state = StoredSecretState.FAILED, failureReason = reason, walScrubPending = pending) }
-                    val token = when {
-                        cleared -> StoredSecretWalScrub.markDirty(scrubKey)
-                        pending -> StoredSecretWalScrub.currentGeneration(scrubKey)
-                        else -> null
+                    val updated = update(database, current) {
+                        it.copy(
+                            state = StoredSecretState.FAILED,
+                            failureReason = reason,
+                            walScrubPending = it.walScrubPending || cleared,
+                            walScrubGeneration = if (cleared) it.walScrubGeneration + 1L else it.walScrubGeneration,
+                        )
                     }
-                    true to token
+                    true to if (updated.walScrubPending) updated.walScrubGeneration else null
                 }
             }
         }
-        if (scrubToken != null) scrubSecretIfVerified(database, secret.id, scrubToken)
+        if (scrubGeneration != null) scrubSecretIfVerified(database, secret.id, scrubGeneration)
         if (transitioned) {
             announceOnce(database, secret.chatRoomId, ChatMessage.TYPE_STORED_SECRET_FAILED, "“${secret.label}” couldn't be stored: $reason", actor, secret.userPublicKey)
         }
@@ -707,7 +672,7 @@ object StoredSecretManager {
                     .forEach { row ->
                         database.marmotInnerEventDao().deleteById(row.id)
                         StoredSecretEvents.parseRequestId(row.tags)?.let { reqId ->
-                            StoredSecretWalScrub.markDirty(StoredSecretWalScrub.recoveryKey(reqId))
+                            database.storedSecretDao().bumpPendingRecoveryWalScrubGeneration(reqId)
                         }
                         modified = true
                     }
@@ -728,34 +693,30 @@ object StoredSecretManager {
         database: GizaDatabase,
         secretId: HexKey,
         expectedGeneration: Long,
-    ): Boolean = StoredSecretWalScrub.verifyAndClear(
-        database = database,
-        key = StoredSecretWalScrub.secretKey(secretId),
-        expectedGeneration = expectedGeneration,
-    ) {
-        val current = database.storedSecretDao().getById(secretId) ?: return@verifyAndClear false
-        if (!current.walScrubPending) return@verifyAndClear true
-        update(database, current) { it.copy(walScrubPending = false) }
-        true
+    ): Boolean {
+        if (!StoredSecretWalScrub.verifyScrub(database)) return false
+        return database.storedSecretDao().clearWalScrubPendingIfGeneration(secretId, expectedGeneration) > 0
     }
 
     /** This device's share of a dealt key, gone, with the write-ahead log truncated and verified behind it. */
     internal suspend fun wipeShare(database: GizaDatabase, secretId: HexKey): Boolean {
-        val (cleared, scrubToken) = database.withWriteTransaction {
+        val (cleared, scrubGeneration) = database.withWriteTransaction<Pair<Boolean, Long?>> {
             val didClear = clearShareRows(database, secretId)
             val current = database.storedSecretDao().getById(secretId)
-            if (didClear && current != null && !current.walScrubPending) {
-                update(database, current) { it.copy(walScrubPending = true) }
+            val updated = if (didClear && current != null) {
+                update(database, current) {
+                    it.copy(
+                        walScrubPending = true,
+                        walScrubGeneration = it.walScrubGeneration + 1L,
+                    )
+                }
+            } else {
+                current
             }
-            val scrubKey = StoredSecretWalScrub.secretKey(secretId)
-            val token = when {
-                didClear -> StoredSecretWalScrub.markDirty(scrubKey)
-                current?.walScrubPending == true -> StoredSecretWalScrub.currentGeneration(scrubKey)
-                else -> null
-            }
+            val token = if (updated?.walScrubPending == true) updated.walScrubGeneration else null
             didClear to token
         }
-        val scrubbed = if (scrubToken != null) scrubSecretIfVerified(database, secretId, scrubToken) else false
+        val scrubbed = if (scrubGeneration != null) scrubSecretIfVerified(database, secretId, scrubGeneration) else false
         return cleared || scrubbed
     }
 
@@ -827,15 +788,12 @@ object StoredSecretManager {
             val shareWiped = if (hasUnwipedShare(database, secret.id)) {
                 wipeShare(database, secret.id)
             } else {
-                val scrubToken = database.withWriteTransaction {
-                    val current = database.storedSecretDao().getById(secret.id)
-                    if (current?.walScrubPending == true) {
-                        StoredSecretWalScrub.currentGeneration(StoredSecretWalScrub.secretKey(secret.id))
-                    } else {
-                        null
-                    }
+                val current = database.storedSecretDao().getById(secret.id)
+                if (current?.walScrubPending == true) {
+                    scrubSecretIfVerified(database, secret.id, current.walScrubGeneration)
+                } else {
+                    false
                 }
-                if (scrubToken != null) scrubSecretIfVerified(database, secret.id, scrubToken) else false
             }
             return shareWiped || recoveryCleaned
         }

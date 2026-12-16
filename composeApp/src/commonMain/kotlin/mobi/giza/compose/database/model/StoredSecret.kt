@@ -77,6 +77,9 @@ data class StoredSecret(
     /** True after terminal share erasure until [GizaDatabase.scrubFreedPagesVerified] confirms WAL truncation. */
     val walScrubPending: Boolean = false,
 
+    /** Monotonic counter bumped on each erasure commit so concurrent scrubs cannot clear a newer marker. */
+    val walScrubGeneration: Long = 0L,
+
     override val createdAt: Instant = Clock.System.now(),
     override val updatedAt: Instant = createdAt,
     override val savedAt: Instant = createdAt,
@@ -136,6 +139,9 @@ data class StoredSecretRecovery(
     val openedAt: Instant? = null,
     /** True after partial deletion until [GizaDatabase.scrubFreedPagesVerified] confirms WAL truncation. */
     val walScrubPending: Boolean = false,
+
+    /** Monotonic counter bumped on each partial deletion so concurrent scrubs cannot clear a newer marker. */
+    val walScrubGeneration: Long = 0L,
     val createdAt: Instant = Clock.System.now(),
     val updatedAt: Instant = createdAt,
 )
