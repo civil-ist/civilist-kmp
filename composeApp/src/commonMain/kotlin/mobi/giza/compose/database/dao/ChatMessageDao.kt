@@ -45,6 +45,17 @@ interface ChatMessageDao {
     @Query("SELECT * FROM ChatMessage WHERE marmotInnerEventId = :marmotInnerEventId ORDER BY createdAt DESC")
     suspend fun getChatMessagesByMarmotInnerEventId(marmotInnerEventId: HexKey): ChatMessage?
 
+    /**
+     * The messages this device sent in [chatRoomId] whose protocol id -- the NIP-17 rumor id, or
+     * the Marmot inner event id -- is one of [protocolIds]. What an inbound event citing those ids
+     * can confirm (docs/delivery-receipts.md, D4). Ids are lowercase hex, as `EventHasher` makes them.
+     */
+    @Query(
+        "SELECT * FROM ChatMessage WHERE chatRoomId = :chatRoomId AND isUserMessage = 1 " +
+            "AND (giftWrapPayloadId IN (:protocolIds) OR marmotInnerEventId IN (:protocolIds))"
+    )
+    suspend fun getOwnMessagesByProtocolIds(chatRoomId: String, protocolIds: List<HexKey>): List<ChatMessage>
+
     @Query("SELECT * FROM ChatMessage WHERE marmotGroupEventId = :marmotGroupEventId ORDER BY createdAt DESC")
     suspend fun getChatMessagesByMarmotGroupEventId(marmotGroupEventId: HexKey): ChatMessage?
 

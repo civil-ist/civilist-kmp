@@ -36,11 +36,4 @@ interface ChatMessageRecipientDao {
         eventId: HexKey,
         kind: Int,
     ): Int
-
-    /** Withdraws every confirmation [eventId] gave, when the protocol withdraws that event (D4). */
-    @Query(
-        "UPDATE ChatMessageRecipient SET confirmedAt = NULL, confirmedByEventId = NULL, confirmedByKind = NULL " +
-            "WHERE confirmedByEventId = :eventId"
-    )
-    suspend fun withdrawConfirmationsBy(eventId: HexKey): Int
 }

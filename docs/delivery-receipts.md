@@ -398,6 +398,26 @@ scheduler.
 **Done when:** in a 1:1 room on two jvm clients, a thread reply moves the root to `Delivered`
 on the sender's side.
 
+**Built.** `managers/DeliveryEvidence.kt` has `referencedIds` and `record`, and
+`ChatMessageDao.getOwnMessagesByProtocolIds` is the one new query. `NostrDao` calls `record` in
+two places:
+- for NIP-17, right after a rumor's seal check, for every rumor;
+- for Marmot, in `fileGroupEventResult`, for every application message with an MLS sender.
+
+`record` acts only on what a person writes: kinds 14, 15, 9 and 7. Where it differs from the plan:
+
+- **Nothing is withdrawn.** Giza never withdraws a Marmot application message after filing it,
+  so there is no branch-recovery hook to follow. The DAO's withdraw query was dropped rather
+  than left unused.
+- **In-group DMs get no hook.** Their rumors carry only a `p` tag, so they never cite a message
+  (Phase 0, check 5).
+- **Only someone the message was for can confirm it.** `confirm` updates that person's
+  recipient row, so a member added after M was encrypted, who has no row, confirms nothing.
+- **The test is one file, not two.** `DeliveryEvidenceJvmTest` has 8 cases: a NIP-17 reply
+  through the real receive path, a thread reply from `MarmotStandIn` in a real group, and
+  `record` called directly for the group and refusal cases. The two-client interop test was
+  folded into the stand-in case.
+
 ### Phase 4: receive reactions, and stop the JSON bubbles
 
 This phase stands on its own. The raw-JSON bubble is a bug today, so the phase can land before
