@@ -162,6 +162,19 @@ object ConfederationRitualManager {
         plan.seatsOf(userPublicKey).map { it.group }.distinct()
             .mapNotNull { group -> database.chatRoomDao().findChatRoomById(group)?.takeIf { it.chatRoom.mlsGroupState != null } }
 
+    private suspend fun adminChange(database: GizaDatabase, plan: Plan): String? {
+        plan.groups.forEach { group ->
+            if (database.chatRoomDao().findChatRoomById(group) == null) return@forEach
+            val listed = plan.adminLists.getValue(group)
+            val admins = RoomAdmins.of(database, group)?.admins ?: return@forEach
+            val threshold = FrostSigningManager.completedKey(database, group)?.threshold
+            if (admins.map { it.lowercase() }.sorted() != listed.admins || (threshold != null && threshold != listed.threshold)) {
+                return "The admins of ${ConfederationManager.nameOf(database, group)} have changed since it accepted"
+            }
+        }
+        return null
+    }
+
     /**
      * Everything a person checks before they would join, as a reason or the roster's plan: the
      * basis plans, the statements are accepted in time and nothing this device holds rejects or
@@ -180,15 +193,7 @@ object ConfederationRitualManager {
         // The admins on their own, so a member who holds no share -- and so cannot read the
         // threshold the group signs with -- still checks who its group put forward. The
         // threshold is compared wherever this device can read it.
-        plan.groups.forEach { group ->
-            if (database.chatRoomDao().findChatRoomById(group) == null) return@forEach
-            val listed = plan.adminLists.getValue(group)
-            val admins = RoomAdmins.of(database, group)?.admins ?: return@forEach
-            val threshold = FrostSigningManager.completedKey(database, group)?.threshold
-            if (admins.map { it.lowercase() }.sorted() != listed.admins || (threshold != null && threshold != listed.threshold)) {
-                return Either.Left("The admins of ${ConfederationManager.nameOf(database, group)} have changed since it accepted")
-            }
-        }
+        adminChange(database, plan)?.let { return Either.Left(it) }
         // Every message has to fit one envelope a relay takes (docs/confederation-dkg-inboxes.md, Phase 0).
         val largest = largestMessageBytes(plan)
         if (largest.second > ConfederationKinds.MAX_CARRIED_BYTES) {
@@ -648,6 +653,7 @@ object ConfederationRitualManager {
         if (!ceremony.isRunning || ceremony.approvedAt == null) return
 
         val plan = planOf(ceremony) ?: return fail(database, ceremony, "The statements it was built from no longer read", null)
+        adminChange(database, plan)?.let { return failOut(database, ceremony, it, null, actor) }
         val me = ceremony.userPublicKey
         val seats = plan.seatsOf(me)
         val host = seats.associate { it.roleId to ConfederationRosterBuilder.hostSecretKey(actor.hostKeySeed, it.group, plan.proposal.id) }
@@ -773,6 +779,7 @@ object ConfederationRitualManager {
 
         // 7. Each role's share, kept as its recovery package.
         if (ceremony.recoveryPackages == null) {
+            adminChange(database, plan)?.let { return failOut(database, ceremony, it, null, actor) }
             val nonces = ConfederationRitualEvents.decodeByGroup(ceremony.recoveryNonces!!)!!
             val packages = seats.associate { seat ->
                 val result = ConfederationDkg.participantFinalize(

@@ -144,6 +144,7 @@ class ConfederationPeople(
      */
     suspend fun withGroupRooms() {
         RoomAdmins.override = { id -> groups.indexOf(id).takeIf { it >= 0 }?.let { i -> RoomAdmins(admins(i).map(::npub).toSet(), governed = false) } }
+        RoomMembers.override = { id -> groups.indexOf(id).takeIf { it >= 0 }?.let { i -> members(i).map(::npub).toSet() } }
         val announcements = groups.indices.map { i ->
             val template = InboxAnnouncement.keyTemplate(inboxKey(i), 1_790_000_000)
             NostrSignerSync(KeyPair(groupKeys[i].value.toByteArray())).sign<Event>(template.createdAt, template.kind, template.tags, template.content)
@@ -238,6 +239,7 @@ class ConfederationPeople(
 
     fun close() {
         RoomAdmins.override = null
+        RoomMembers.override = null
         devices.values.forEach { it.db.close() }
     }
 }

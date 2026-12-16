@@ -350,6 +350,32 @@ class ConfederationCeremonyJvmTest {
     }
 
     @Test
+    fun `demotion during the ceremony fails it explicitly instead of forming a key`() {
+        setUp()
+        joinAll()
+        pump(hold = { it.kind == ConfederationRitualEvents.DEALINGS })
+        ceremonies().values.forEach { assertEquals(ConfederationCeremonyStage.DEALING, it?.stage, it?.failureReason) }
+
+        network.demoted[0] = setOf(12)
+        runBlocking {
+            network.withGroupRooms()
+            ConfederationRitualManager.resumeRunning(network.device(12).db, network.device(12).person, network.device(12).nsec)
+        }
+        pump()
+
+        ceremonies().forEach { (person, ceremony) ->
+            val ended = assertNotNull(ceremony, person)
+            assertEquals(ConfederationCeremonyStage.FAILED, ended.stage, person)
+            assertTrue(ended.failureReason?.contains("admins of Agora have changed") == true, ended.failureReason)
+            assertNull(ended.dealerSeeds)
+            assertNull(ended.recoveryNonces)
+        }
+        devices.values.forEach { device ->
+            assertNull(runBlocking { device.db.confederationCeremonyDao().getConfederationForProposal(network.proposalId) })
+        }
+    }
+
+    @Test
     fun `a device that does not hold every acceptance yet cannot join`() {
         val late = 32
         setUp(statementsFor = { device -> if (device.person == network.npub(late)) network.everyStatement().take(2) else network.everyStatement() })

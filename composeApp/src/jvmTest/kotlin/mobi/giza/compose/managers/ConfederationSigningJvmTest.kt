@@ -284,20 +284,60 @@ class ConfederationSigningJvmTest {
     }
 
     @Test
-    fun `an attempt lost to a restart is started again after the backoff, and signs`() {
+    fun `attempt ids are fresh and bound to their confederation`() {
+        val entropy = ByteArray(32) { it.toByte() }
+        val first = ConfederationSigningManager.newAttemptId(confederation.id, entropy)
+        val other = ConfederationSigningManager.newAttemptId("e".repeat(64), entropy)
+        assertEquals(64, first.length)
+        assertTrue(first != other)
+        assertTrue(first != ConfederationSigningManager.newAttemptId(confederation.id))
+    }
+
+    @Test
+    fun `a stalled selection expires but a recent one does not`() = runBlocking {
+        val attempt = propose()
+        val actor = ConfederationActor.local(proposer.nsec)
+        val expiresAt = attempt.updatedAt + 11.minutes
+        assertFalse(ConfederationSigningManager.expireIfStalled(proposer.db, attempt, actor, attempt.updatedAt + 5.minutes))
+        assertTrue(ConfederationSigningManager.expireIfStalled(proposer.db, attempt, actor, expiresAt))
+        val failed = proposer.db.confederationCeremonyDao().getAttempt(confederation.id, attempt.id)!!
+        assertEquals(ConfederationSigningStage.FAILED, failed.stage)
+        assertTrue(failed.failureReason!!.contains("selection"))
+        assertEquals(expiresAt, failed.updatedAt)
+        assertFalse(ConfederationSigningManager.expireIfStalled(proposer.db, failed, actor, failed.updatedAt + 20.minutes))
+    }
+
+    @Test
+    fun `an attempt lost to a restart is started again after the backoff, with fresh nonces`() {
         val change = endorsedChange()
         vouch(change, group = 0, poster = 11)
         vouch(change, group = 1, poster = 21)
         pump()
-        sweep()
+        val first = sweep().single()
         pump(hold = { it.kind == ConfederationSigningEvents.NONCES })
+        val nonceDevice = runBlocking {
+            devices.values.first { device ->
+                device.db.confederationCeremonyDao().getSigningMessages(first.id).any { it.kind == ConfederationSigningEvents.NONCES }
+            }
+        }
+        val firstNonces = runBlocking {
+            nonceDevice.db.confederationCeremonyDao().getSigningMessages(first.id)
+                .filter { it.kind == ConfederationSigningEvents.NONCES }.map { it.payload }.toSet()
+        }
+        assertTrue(firstNonces.isNotEmpty())
         ConfederationSigningManager.forgetSignersForTest()
         pump()
         profileAttempts(change).values.forEach { assertEquals(ConfederationSigningStage.FAILED, it.single().stage) }
 
         assertEquals(emptyList(), sweep(Clock.System.now() + 5.minutes), "the backoff first")
-        assertEquals(1, sweep(Clock.System.now() + 11.minutes).size)
+        val second = sweep(Clock.System.now() + 11.minutes).single()
         pump()
+        val secondNonces = runBlocking {
+            nonceDevice.db.confederationCeremonyDao().getSigningMessages(second.id)
+                .filter { it.kind == ConfederationSigningEvents.NONCES }.map { it.payload }.toSet()
+        }
+        assertTrue(secondNonces.isNotEmpty())
+        assertTrue(firstNonces.intersect(secondNonces).isEmpty())
         profileAttempts(change).forEach { (person, list) ->
             assertEquals(ConfederationSigningStage.COMPLETE, list.last().stage, "${person.take(6)}: ${list.last().failureReason}")
         }

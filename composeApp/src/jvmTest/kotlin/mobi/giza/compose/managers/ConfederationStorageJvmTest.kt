@@ -99,7 +99,26 @@ class ConfederationStorageJvmTest {
         assertNull(ConfederationManager.status(db, proposal.id), "nothing to answer yet")
 
         file(agora, proposal)
-        assertEquals(ConfederationProposalState.REJECTED, ConfederationManager.status(db, proposal.id)?.state)
+        assertEquals(ConfederationProposalState.REJECTED, ConfederationManager.status(db, proposal.id, ConfederationStatementFixture.CREATED_AT + 100)?.state)
+    }
+
+    @Test
+    fun `an answer from outside the proposal is rejected once the proposal is held`() = runBlocking {
+        file(agora, proposal)
+        val answer = ConfederationStatementFixture.rejection(key(4), proposal)
+        assertFalse(file(key(4), answer))
+        assertNull(db.confederationDao().getEvent(answer.id))
+        assertEquals(ConfederationProposalState.OPEN, ConfederationManager.status(db, proposal.id, ConfederationStatementFixture.CREATED_AT + 100)?.state)
+    }
+
+    @Test
+    fun `an outside answer held before its proposal never counts or gets a line`() = runBlocking {
+        room(npub(2))
+        val answer = ConfederationStatementFixture.rejection(key(4), proposal)
+        assertTrue(file(key(4), answer))
+        file(agora, proposal)
+        assertEquals(ConfederationProposalState.OPEN, ConfederationManager.status(db, proposal.id, ConfederationStatementFixture.CREATED_AT + 100)?.state)
+        assertEquals(listOf(ChatMessage.TYPE_CONFEDERATION_PROPOSED), lines(npub(2)).map { it.messageType })
     }
 
     private suspend fun room(group: String) {

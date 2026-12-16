@@ -210,6 +210,17 @@ class ConfederationProfileScreensJvmTest {
     }
 
     @Test
+    fun `a group outside the change is offered no answer`() = renderChange(
+        changeState(change(by = polis)).copy(
+            localChatRoom = localChatRoom.copy(chatRoom = localChatRoom.chatRoom.copy(id = ConfederationStatementFixture.npub(4)))
+        )
+    ) {
+        onAllNodesWithText("Endorse").assertCountEquals(0)
+        onAllNodesWithText("Object").assertCountEquals(0)
+        onAllNodesWithText("Withdraw the proposal").assertCountEquals(0)
+    }
+
+    @Test
     fun `another group's post is shown as its words, and answered the same way`() =
         renderChange(changeState(change(by = polis, content = "Words for the record", kind = 1))) {
             onNodeWithText("Proposal").assertIsDisplayed()

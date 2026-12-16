@@ -70,6 +70,9 @@ interface ConfederationCeremonyDao {
     @Query("SELECT * FROM ConfederationSigningAttempt WHERE id = :id")
     suspend fun getAttempt(id: String): mobi.giza.compose.database.model.ConfederationSigningAttempt?
 
+    @Query("SELECT * FROM ConfederationSigningAttempt WHERE confederationId = :confederationId AND id = :id")
+    suspend fun getAttempt(confederationId: HexKey, id: String): mobi.giza.compose.database.model.ConfederationSigningAttempt?
+
     @Query("SELECT * FROM ConfederationSigningAttempt WHERE id = :id")
     fun observeAttempt(id: String): Flow<mobi.giza.compose.database.model.ConfederationSigningAttempt?>
 
@@ -105,8 +108,14 @@ interface ConfederationCeremonyDao {
     @Query("SELECT * FROM ConfederationSigningHeard WHERE sessionId = :sessionId ORDER BY heardAt ASC, kind ASC")
     suspend fun getHeardForSession(sessionId: String): List<mobi.giza.compose.database.model.ConfederationSigningHeard>
 
+    @Query("SELECT * FROM ConfederationSigningHeard WHERE confederationId = :confederationId AND sessionId = :sessionId ORDER BY heardAt ASC, kind ASC")
+    suspend fun getHeardForSession(confederationId: HexKey, sessionId: String): List<mobi.giza.compose.database.model.ConfederationSigningHeard>
+
     /** Heard signing proposals that have not yet opened a local attempt on this device. */
-    @Query("SELECT * FROM ConfederationSigningHeard WHERE kind = :proposalKind AND sessionId NOT IN (SELECT id FROM ConfederationSigningAttempt) ORDER BY heardAt ASC")
+    @Query(
+        "SELECT h.* FROM ConfederationSigningHeard h WHERE h.kind = :proposalKind AND NOT EXISTS " +
+            "(SELECT 1 FROM ConfederationSigningAttempt a WHERE a.id = h.sessionId AND a.confederationId = h.confederationId) ORDER BY h.heardAt ASC"
+    )
     suspend fun getUnopenedHeardProposals(proposalKind: Kind): List<mobi.giza.compose.database.model.ConfederationSigningHeard>
 
     /**
@@ -115,8 +124,11 @@ interface ConfederationCeremonyDao {
      */
     @Query(
         "DELETE FROM ConfederationSigningHeard WHERE " +
-            "sessionId IN (SELECT id FROM ConfederationSigningAttempt WHERE stage IN ('COMPLETE', 'FAILED')) " +
-            "OR (heardAt < :cutoff AND (sessionId IS NULL OR sessionId NOT IN (SELECT id FROM ConfederationSigningAttempt)))"
+            "EXISTS (SELECT 1 FROM ConfederationSigningAttempt a WHERE a.id = sessionId " +
+            "AND a.confederationId = ConfederationSigningHeard.confederationId AND a.stage IN ('COMPLETE', 'FAILED')) " +
+            "OR (heardAt < :cutoff AND (sessionId IS NULL OR NOT EXISTS " +
+            "(SELECT 1 FROM ConfederationSigningAttempt a WHERE a.id = sessionId " +
+            "AND a.confederationId = ConfederationSigningHeard.confederationId)))"
     )
     suspend fun sweepHeard(cutoff: kotlin.time.Instant): Int
 
