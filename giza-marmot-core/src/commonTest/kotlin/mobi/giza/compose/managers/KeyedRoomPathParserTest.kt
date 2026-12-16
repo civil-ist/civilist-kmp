@@ -1,6 +1,5 @@
 package mobi.giza.compose.managers
 
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -24,7 +23,6 @@ class KeyedRoomPathParserTest {
         invalid.forEach { assertNull(KeyedRoomPathParser.parsePathString(it), it) }
     }
 
-    @Ignore("POTENTIAL BUG: KeyedRoomPathParser accepts the non-canonical signed path index m/+1")
     @Test
     fun positiveSignPathIndexIsRejected() {
         assertNull(KeyedRoomPathParser.parsePathString("m/+1"))
