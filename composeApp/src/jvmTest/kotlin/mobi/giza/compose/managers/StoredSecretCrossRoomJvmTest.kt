@@ -548,7 +548,103 @@ class StoredSecretCrossRoomJvmTest {
     }
 
     @Test
+    fun `custom-path governed room without GroupKeyState accepts its derived key and rejects a second ceremony hosted in that room`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val alice = network.all().first()
+        val customPath = listOf(9420L, 1L, 0L)
+        val customRoomId = SharedKeyDerivation.marmotGroupId(network.thresholdPublicKey, customPath)
+        val preCeremonyRoomId = "custom-pre-ceremony".padEnd(64, 'd')
+        val customChatRoom = ChatRoom(
+            id = customRoomId,
+            userPublicKey = alice.publicKey,
+            subject = "Custom Path Group",
+            description = SharedKeyDerivation.describe("Admins.", customPath),
+            mlsGroupState = "00",
+        )
+        alice.db.chatRoomDao().upsert(customChatRoom)
+        alice.db.chatRoomDao().upsert(ChatRoom(id = preCeremonyRoomId, userPublicKey = alice.publicKey, subject = "Pre", description = null, mlsGroupState = null))
+
+        val roomKeyId = "custom-room-key".padEnd(64, '1')
+        val roomKey = DkgSession(
+            id = roomKeyId,
+            chatRoomId = preCeremonyRoomId,
+            coordinatorPublicKey = alice.publicKey,
+            userPublicKey = alice.publicKey,
+            threshold = network.t,
+            participantCount = network.holders.size,
+            stage = DkgRitualStage.COMPLETE,
+            hostPublicKey = network.hostKeys[alice.index],
+            round1Random = "1".repeat(64),
+            round2AuxRandom = "2".repeat(64),
+            thresholdPublicKey = network.thresholdPublicKey,
+            secretShare = network.keyMaterial.secretShares[network.idOf[alice.index]].value.toHex(),
+            publicShares = network.keyMaterial.publicShares.joinToString(",") { it.value.toHex() },
+            participantPublicKeys = DkgSession.formatParticipants(network.holders.toSet()),
+        )
+        alice.db.dkgSessionDao().upsert(roomKey)
+
+        // A second complete ceremony hosted in customRoomId (parentChatRoomId = null) whose key does NOT derive customRoomId.
+        val rogueKeyId = "custom-hosted-rogue".padEnd(64, '2')
+        val rogueKey = DkgSession(
+            id = rogueKeyId,
+            chatRoomId = customRoomId,
+            coordinatorPublicKey = alice.publicKey,
+            userPublicKey = alice.publicKey,
+            threshold = 2,
+            participantCount = 3,
+            stage = DkgRitualStage.COMPLETE,
+            hostPublicKey = network.hostKeys[alice.index],
+            round1Random = "1".repeat(64),
+            round2AuxRandom = "2".repeat(64),
+            thresholdPublicKey = otherMaterial.thresholdPublicKey.value.toHex(),
+            secretShare = otherMaterial.secretShares[network.idOf[alice.index]].value.toHex(),
+            publicShares = otherMaterial.publicShares.joinToString(",") { it.value.toHex() },
+            participantPublicKeys = DkgSession.formatParticipants(network.holders.toSet()),
+        )
+        alice.db.dkgSessionDao().upsert(rogueKey)
+
+        val secretId = "custom-secret".padEnd(64, '3')
+        val dealHash = "dead".repeat(16)
+        alice.db.storedSecretDao().upsert(
+            StoredSecret(
+                id = secretId,
+                chatRoomId = customRoomId,
+                userPublicKey = alice.publicKey,
+                type = StoredSecretType.OPAQUE,
+                label = "Custom Secret",
+                thresholdPublicKey = "02" + "ab".repeat(32),
+                threshold = network.t,
+                dealerPublicKey = alice.publicKey,
+                dealEventId = "deal".repeat(16),
+                dealHash = dealHash,
+                state = StoredSecretState.HELD,
+            )
+        )
+
+        val recordEvent = event(
+            StoredSecretEvents.RECORD,
+            customRoomId,
+            StoredSecretStatement(secret = secretId, deal = dealHash).encode(),
+        )
+        val retireEvent = event(
+            StoredSecretEvents.RETIRE,
+            customRoomId,
+            StoredSecretStatement(secret = secretId).encode(),
+        )
+
+        // Real derived key is accepted for both RECORD and RETIRE; rogue hosted ceremony is refused.
+        assertNull(StoredSecretRefusal.of(alice.db, roomKey, listOf(recordEvent)))
+        assertNull(StoredSecretRefusal.of(alice.db, roomKey, listOf(retireEvent)))
+        assertEquals("A record for a secret another group holds", StoredSecretRefusal.of(alice.db, rogueKey, listOf(recordEvent)))
+        assertEquals("A retirement for a secret another group holds", StoredSecretRefusal.of(alice.db, rogueKey, listOf(retireEvent)))
+    }
+
+    @Test
     fun `formatStoredSecretNpub formats hex pubkey as npub and falls back on non-hex input`() {
+        assertEquals(
+            "npub1kvnt3gauh2psa8cqns3kkjc6ppsx58exqtqet5p9tnhf92fh8unqah26ky",
+            formatStoredSecretNpub("b326b8a3bcba830e9f009c236b4b1a08606a1f2602c195d0255cee92a9373f26"),
+        )
         val kp = KeyPair()
         val hex = kp.pubKey.toHexKey()
         val expectedNpub = kp.pubKey.toNpub()

@@ -2449,6 +2449,16 @@ object FrostSigningManager {
     suspend fun canSign(database: GizaDatabase, chatRoomId: String): Boolean =
         completedKey(database, chatRoomId) != null
 
+    private fun derivesRoomId(thresholdPublicKey: HexKey?, chatRoomId: String, roomPath: List<Long>?): Boolean {
+        if (thresholdPublicKey == null) return false
+        if (runCatching { SharedKeyDerivation.marmotGroupId(thresholdPublicKey) == chatRoomId }.getOrDefault(false)) {
+            return true
+        }
+        return roomPath != null && runCatching {
+            SharedKeyDerivation.marmotGroupId(thresholdPublicKey, roomPath) == chatRoomId
+        }.getOrDefault(false)
+    }
+
     /**
      * Whether [key] is the completed ceremony key that signs for [chatRoomId].
      *
@@ -2464,23 +2474,12 @@ object FrostSigningManager {
             return key.id == state.dkgSessionId && key.thresholdPublicKey == state.thresholdPublicKey
         }
 
-        val thresholdPublicKey = key.thresholdPublicKey
-        if (thresholdPublicKey != null) {
-            if (runCatching { SharedKeyDerivation.marmotGroupId(thresholdPublicKey) == chatRoomId }.getOrDefault(false)) {
-                return true
-            }
-            val roomPath = database.chatRoomDao()
-                .findChatRoomById(chatRoomId)
-                ?.chatRoom
-                ?.description
-                ?.let(SharedKeyDerivation::parsePath)
-            if (roomPath != null && runCatching {
-                    SharedKeyDerivation.marmotGroupId(thresholdPublicKey, roomPath) == chatRoomId
-                }.getOrDefault(false)
-            ) {
-                return true
-            }
-        }
+        val roomPath = database.chatRoomDao()
+            .findChatRoomById(chatRoomId)
+            ?.chatRoom
+            ?.description
+            ?.let(SharedKeyDerivation::parsePath)
+        if (derivesRoomId(key.thresholdPublicKey, chatRoomId, roomPath)) return true
 
         if (key.chatRoomId != chatRoomId || key.parentChatRoomId != null) return false
 
@@ -2488,9 +2487,7 @@ object FrostSigningManager {
             candidate.id != key.id &&
                 candidate.origin == KeyOrigin.CEREMONY &&
                 candidate.stage == DkgRitualStage.COMPLETE &&
-                candidate.thresholdPublicKey?.let { pk ->
-                    runCatching { SharedKeyDerivation.marmotGroupId(pk) == chatRoomId }.getOrDefault(false)
-                } == true
+                derivesRoomId(candidate.thresholdPublicKey, chatRoomId, roomPath)
         }
         return !derivedByAnotherKey
     }
