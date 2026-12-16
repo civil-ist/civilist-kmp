@@ -365,11 +365,12 @@ private fun Header(state: GroupSecretUIState.Loaded) {
         )
         Text(stateText(secret), style = MaterialTheme.typography.titleSmall)
         secret.npub?.let { npub ->
+            val displayNpub = formatStoredSecretNpub(npub)
             SelectionContainer {
-                Text(npub, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
+                Text(displayNpub, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
             }
             TextButton(onClick = {
-                clipboard.setText(AnnotatedString(npub))
+                clipboard.setText(AnnotatedString(displayNpub))
                 notify(copied)
             }) {
                 Icon(Icons.Default.ContentCopy, contentDescription = Decorative)

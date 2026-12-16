@@ -31,8 +31,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import mobi.giza.compose.database.model.StoredSecret
 import mobi.giza.compose.database.model.types.StoredSecretState
+import mobi.giza.compose.extensions.toNpub
 import mobi.giza.compose.nostr.storedsecret.StoredSecretType
 import mobi.giza.compose.repository.ChatRepository
 import mobi.giza.compose.repository.FrostSigningRepository
@@ -178,7 +180,7 @@ private fun SecretCard(row: GroupSecretsUIState.Row, onClick: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space25)) {
                 secret.npub?.let {
                     Text(
-                        text = it,
+                        text = formatStoredSecretNpub(it),
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -205,3 +207,7 @@ internal fun stateText(secret: StoredSecret): String = stringResource(
         StoredSecretState.FAILED -> Res.string.stored_secret_state_failed
     }
 )
+
+/** Formats a stored key's x-only hex pubkey as a Bech32 `npub1...` for display and copy. */
+internal fun formatStoredSecretNpub(hexPubKey: HexKey): String =
+    runCatching { hexPubKey.hexToByteArray().toNpub() }.getOrDefault(hexPubKey)

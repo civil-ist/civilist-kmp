@@ -4,6 +4,7 @@ import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.crypto.frost.Frost
@@ -11,6 +12,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -22,12 +24,15 @@ import mobi.giza.compose.database.model.DkgParticipantMessage
 import mobi.giza.compose.database.model.DkgSession
 import mobi.giza.compose.database.model.FrostSigningItem
 import mobi.giza.compose.database.model.FrostSigningSession
+import mobi.giza.compose.database.model.GroupKeyState
 import mobi.giza.compose.database.model.StoredSecret
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.model.types.StoredSecretState
 import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.extensions.toNpub
+import mobi.giza.compose.ui.composable.formatStoredSecretNpub
 import mobi.giza.compose.nostr.dkg.DkgRitualEvents
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.nostr.frost.tags.FrostKeyTag
@@ -415,5 +420,236 @@ class StoredSecretCrossRoomJvmTest {
                 .getByChatRoomAndKinds(otherRoomId, FrostSigningEvents.ALL.toList())
                 .isEmpty()
         )
+    }
+
+    @Test
+    fun `governed Marmot group whose ceremony room id differs from its group id records, signs, and retires a stored nsec`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val preCeremonyRoomId = "ceremony-room".padEnd(64, 'a')
+        val governed = StoredSecretNetwork(n = 3, t = 2, ceremonyRoomId = preCeremonyRoomId)
+        try {
+            val (alice, bob) = governed.all()
+            val aliceCeremonyKey = assertNotNull(alice.db.dkgSessionDao().getSessionById(governed.ceremonyId))
+            assertEquals(preCeremonyRoomId, aliceCeremonyKey.chatRoomId)
+
+            val nsecKey = KeyPair()
+            val expectedNpubHex = nsecKey.pubKey.toHexKey()
+            val dealt = StoredSecretManager.deal(
+                alice.db, alice.room, alice.publicKey, alice.privateKey,
+                StoredSecretType.NSEC, "Governed Treasury", nsecKey.privKey!!.toHex(),
+            )
+            // Deal + ACK -> dealer proposes RECORD using room's ceremony key even though ceremonyRoomId != roomId.
+            governed.pump()
+            val afterAck = assertNotNull(alice.secret(dealt.id))
+            assertEquals(StoredSecretState.AWAITING_RECORD, afterAck.state)
+            assertNotNull(afterAck.recordSessionId, "dealer must propose RECORD in governed room")
+
+            governed.approveAllSigning()
+            governed.devices.forEach { device ->
+                assertEquals(StoredSecretState.HELD, device.secret(dealt.id)!!.state)
+            }
+
+            // Sign as the stored NSEC.
+            val dealtKey = assertNotNull(bob.db.dkgSessionDao().getSessionById(dealt.id))
+            val signSession = FrostSigningManager.proposeSigning(
+                bob.db, bob.room, bob.publicKey, kind = 1, tags = arrayOf(), content = "Hello from governed stored nsec",
+                key = dealtKey,
+            )
+            assertEquals(dealt.id, signSession.dkgSessionId)
+            governed.pump()
+            governed.approveAllSigning()
+            val signedRows = bob.db.groupSignedEventDao().getByChatRoomIdAndKind(governed.roomId, 1)
+            assertEquals(1, signedRows.size)
+            val signedRow = signedRows.single()
+            assertEquals(dealt.id, signedRow.signerKeyId)
+            assertTrue(signedRow.toEvent().verify())
+            assertTrue(signedRow.verifiesAsStoredKey(expectedNpubHex))
+
+            // Cross-room refusal still blocks another governed group from touching this secret.
+            val (_, bobOtherKey) = otherRoom(bob)
+            val retireJson = StoredSecretStatement(secret = dealt.id).encode()
+            val wrongRetire = event(StoredSecretEvents.RETIRE, otherMaterial.thresholdPublicKey.xOnly().value.toHex(), retireJson)
+            assertEquals("A retirement for a secret another group holds", StoredSecretRefusal.of(bob.db, bobOtherKey, listOf(wrongRetire)))
+
+            // Subgroup ceremony created inside governed.roomId (parentChatRoomId = governed.roomId) is refused too.
+            val subgroupKeyId = "sub-ceremony".padEnd(64, '5')
+            val subgroupKey = bobOtherKey.copy(id = subgroupKeyId, chatRoomId = governed.roomId, parentChatRoomId = governed.roomId)
+            val wrongRecord = event(
+                StoredSecretEvents.RECORD,
+                otherMaterial.thresholdPublicKey.xOnly().value.toHex(),
+                StoredSecretStatement(secret = dealt.id, deal = dealt.dealHash).encode(),
+            )
+            assertEquals("A record for a secret another group holds", StoredSecretRefusal.of(bob.db, subgroupKey, listOf(wrongRecord)))
+
+            // Retire through the governed group's own key.
+            StoredSecretManager.proposeRetire(bob.db, bob.room, bob.publicKey, dealt.id)
+            governed.pump()
+            governed.approveAllSigning()
+            governed.devices.forEach { device ->
+                assertEquals(StoredSecretState.RETIRED, device.secret(dealt.id)!!.state)
+                assertNull(device.db.dkgSessionDao().getSessionById(dealt.id)!!.secretShare)
+            }
+        } finally {
+            governed.close()
+        }
+    }
+
+    @Test
+    fun `resume proposes record for governed Marmot group stuck in AWAITING_RECORD when ceremony room id differs`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val preCeremonyRoomId = "ceremony-resume".padEnd(64, 'c')
+        val governed = StoredSecretNetwork(n = 3, t = 2, ceremonyRoomId = preCeremonyRoomId)
+        try {
+            val (alice, _) = governed.all()
+            val dealt = StoredSecretManager.deal(
+                alice.db, alice.room, alice.publicKey, alice.privateKey,
+                StoredSecretType.NSEC, "Resumable Treasury", KeyPair().privKey!!.toHex(),
+            )
+            // Pump DEAL and ACK, then simulate a build that set AWAITING_RECORD with no recordSessionId.
+            governed.pump()
+            val existingSessionId = assertNotNull(alice.secret(dealt.id)!!.recordSessionId)
+            val currentRow = assertNotNull(alice.secret(dealt.id))
+            alice.db.storedSecretDao().upsert(currentRow.copy(recordSessionId = null))
+
+            val moved = StoredSecretManager.resume(alice.db, alice.publicKey, alice.privateKey)
+            assertTrue(moved > 0)
+            val resumed = assertNotNull(alice.secret(dealt.id))
+            assertEquals(StoredSecretState.AWAITING_RECORD, resumed.state)
+            assertNotNull(resumed.recordSessionId)
+            assertNotEquals(existingSessionId, resumed.recordSessionId)
+
+            governed.pump()
+            governed.approveAllSigning()
+            governed.devices.forEach { device ->
+                assertEquals(StoredSecretState.HELD, device.secret(dealt.id)!!.state)
+            }
+
+            // GroupKeyState pinning rejects a ceremony key that does not match GroupKeyState.
+            val mismatchKey = assertNotNull(alice.db.dkgSessionDao().getSessionById(governed.ceremonyId))
+            alice.db.groupKeyStateDao().upsert(
+                GroupKeyState(
+                    chatRoomId = governed.roomId,
+                    dkgSessionId = "different-session".padEnd(64, '9'),
+                    thresholdPublicKey = governed.thresholdPublicKey,
+                    derivationPath = "m/9420/0/0",
+                    announcedBy = governed.roomId,
+                    announcedAt = Clock.System.now(),
+                )
+            )
+            val recordEvent = event(
+                StoredSecretEvents.RECORD,
+                governed.roomId,
+                StoredSecretStatement(secret = dealt.id, deal = dealt.dealHash).encode(),
+            )
+            assertEquals("A record for a secret another group holds", StoredSecretRefusal.of(alice.db, mismatchKey, listOf(recordEvent)))
+        } finally {
+            governed.close()
+        }
+    }
+
+    @Test
+    fun `custom-path governed room without GroupKeyState accepts its derived key and rejects a second ceremony hosted in that room`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val alice = network.all().first()
+        val customPath = listOf(9420L, 1L, 0L)
+        val customRoomId = SharedKeyDerivation.marmotGroupId(network.thresholdPublicKey, customPath)
+        val preCeremonyRoomId = "custom-pre-ceremony".padEnd(64, 'd')
+        val customChatRoom = ChatRoom(
+            id = customRoomId,
+            userPublicKey = alice.publicKey,
+            subject = "Custom Path Group",
+            description = SharedKeyDerivation.describe("Admins.", customPath),
+            mlsGroupState = "00",
+        )
+        alice.db.chatRoomDao().upsert(customChatRoom)
+        alice.db.chatRoomDao().upsert(ChatRoom(id = preCeremonyRoomId, userPublicKey = alice.publicKey, subject = "Pre", description = null, mlsGroupState = null))
+
+        val roomKeyId = "custom-room-key".padEnd(64, '1')
+        val roomKey = DkgSession(
+            id = roomKeyId,
+            chatRoomId = preCeremonyRoomId,
+            coordinatorPublicKey = alice.publicKey,
+            userPublicKey = alice.publicKey,
+            threshold = network.t,
+            participantCount = network.holders.size,
+            stage = DkgRitualStage.COMPLETE,
+            hostPublicKey = network.hostKeys[alice.index],
+            round1Random = "1".repeat(64),
+            round2AuxRandom = "2".repeat(64),
+            thresholdPublicKey = network.thresholdPublicKey,
+            secretShare = network.keyMaterial.secretShares[network.idOf[alice.index]].value.toHex(),
+            publicShares = network.keyMaterial.publicShares.joinToString(",") { it.value.toHex() },
+            participantPublicKeys = DkgSession.formatParticipants(network.holders.toSet()),
+        )
+        alice.db.dkgSessionDao().upsert(roomKey)
+
+        // A second complete ceremony hosted in customRoomId (parentChatRoomId = null) whose key does NOT derive customRoomId.
+        val rogueKeyId = "custom-hosted-rogue".padEnd(64, '2')
+        val rogueKey = DkgSession(
+            id = rogueKeyId,
+            chatRoomId = customRoomId,
+            coordinatorPublicKey = alice.publicKey,
+            userPublicKey = alice.publicKey,
+            threshold = 2,
+            participantCount = 3,
+            stage = DkgRitualStage.COMPLETE,
+            hostPublicKey = network.hostKeys[alice.index],
+            round1Random = "1".repeat(64),
+            round2AuxRandom = "2".repeat(64),
+            thresholdPublicKey = otherMaterial.thresholdPublicKey.value.toHex(),
+            secretShare = otherMaterial.secretShares[network.idOf[alice.index]].value.toHex(),
+            publicShares = otherMaterial.publicShares.joinToString(",") { it.value.toHex() },
+            participantPublicKeys = DkgSession.formatParticipants(network.holders.toSet()),
+        )
+        alice.db.dkgSessionDao().upsert(rogueKey)
+
+        val secretId = "custom-secret".padEnd(64, '3')
+        val dealHash = "dead".repeat(16)
+        alice.db.storedSecretDao().upsert(
+            StoredSecret(
+                id = secretId,
+                chatRoomId = customRoomId,
+                userPublicKey = alice.publicKey,
+                type = StoredSecretType.OPAQUE,
+                label = "Custom Secret",
+                thresholdPublicKey = "02" + "ab".repeat(32),
+                threshold = network.t,
+                dealerPublicKey = alice.publicKey,
+                dealEventId = "deal".repeat(16),
+                dealHash = dealHash,
+                state = StoredSecretState.HELD,
+            )
+        )
+
+        val recordEvent = event(
+            StoredSecretEvents.RECORD,
+            customRoomId,
+            StoredSecretStatement(secret = secretId, deal = dealHash).encode(),
+        )
+        val retireEvent = event(
+            StoredSecretEvents.RETIRE,
+            customRoomId,
+            StoredSecretStatement(secret = secretId).encode(),
+        )
+
+        // Real derived key is accepted for both RECORD and RETIRE; rogue hosted ceremony is refused.
+        assertNull(StoredSecretRefusal.of(alice.db, roomKey, listOf(recordEvent)))
+        assertNull(StoredSecretRefusal.of(alice.db, roomKey, listOf(retireEvent)))
+        assertEquals("A record for a secret another group holds", StoredSecretRefusal.of(alice.db, rogueKey, listOf(recordEvent)))
+        assertEquals("A retirement for a secret another group holds", StoredSecretRefusal.of(alice.db, rogueKey, listOf(retireEvent)))
+    }
+
+    @Test
+    fun `formatStoredSecretNpub formats hex pubkey as npub and falls back on non-hex input`() {
+        assertEquals(
+            "npub1kvnt3gauh2psa8cqns3kkjc6ppsx58exqtqet5p9tnhf92fh8unqah26ky",
+            formatStoredSecretNpub("b326b8a3bcba830e9f009c236b4b1a08606a1f2602c195d0255cee92a9373f26"),
+        )
+        val kp = KeyPair()
+        val hex = kp.pubKey.toHexKey()
+        val expectedNpub = kp.pubKey.toNpub()
+        assertEquals(expectedNpub, formatStoredSecretNpub(hex))
+        assertTrue(formatStoredSecretNpub(hex).startsWith("npub1"))
+        assertEquals("not-a-hex-key", formatStoredSecretNpub("not-a-hex-key"))
     }
 }

@@ -31,7 +31,12 @@ import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
  * should; each device is its own database; nothing passes between them but the inner events
  * [pump] ferries. ShareRefreshRitualJvmTest's harness, cut down to what a stored secret uses.
  */
-class StoredSecretNetwork(n: Int = 3, val t: Int = 2, val extraMembers: Int = 0) {
+class StoredSecretNetwork(
+    n: Int = 3,
+    val t: Int = 2,
+    val extraMembers: Int = 0,
+    val ceremonyRoomId: HexKey? = null,
+) {
     val keyPairs: List<KeyPair> = List(n + extraMembers) { KeyPair() }
     val members: List<HexKey> = keyPairs.map { it.pubKey.toHexKey() }
 
@@ -67,11 +72,14 @@ class StoredSecretNetwork(n: Int = 3, val t: Int = 2, val extraMembers: Int = 0)
         val publicKey = members[index]
         val chatRoom = ChatRoom(id = roomId, userPublicKey = publicKey, subject = "Ekklesia", description = SharedKeyDerivation.describe("Admins."), mlsGroupState = "00")
         db.chatRoomDao().upsert(chatRoom)
+        if (ceremonyRoomId != null && ceremonyRoomId != roomId) {
+            db.chatRoomDao().upsert(ChatRoom(id = ceremonyRoomId, userPublicKey = publicKey, subject = "Pre-ceremony", description = null, mlsGroupState = null))
+        }
         val holds = index < holders.size
         db.dkgSessionDao().upsert(
             DkgSession(
                 id = ceremonyId,
-                chatRoomId = roomId,
+                chatRoomId = ceremonyRoomId ?: roomId,
                 coordinatorPublicKey = members.first(),
                 userPublicKey = publicKey,
                 threshold = t,

@@ -588,7 +588,7 @@ object StoredSecretManager {
     private suspend fun signedFor(database: GizaDatabase, secretId: HexKey, session: mobi.giza.compose.database.model.FrostSigningSession): StoredSecret? {
         val secret = database.storedSecretDao().getById(secretId) ?: return null
         val key = database.dkgSessionDao().getSessionById(session.dkgSessionId) ?: return null
-        if (key.origin != KeyOrigin.CEREMONY || key.chatRoomId != secret.chatRoomId || session.chatRoomId != secret.chatRoomId) {
+        if (session.chatRoomId != secret.chatRoomId || !FrostSigningManager.isRoomCeremonyKey(database, secret.chatRoomId, key)) {
             logger.w("A signature about ${secretId.take(8)} from another group's key; ignoring")
             return null
         }

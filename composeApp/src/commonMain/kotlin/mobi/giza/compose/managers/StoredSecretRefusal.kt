@@ -56,7 +56,7 @@ object StoredSecretRefusal {
         val statement = StoredSecretStatement.decode(event.content) ?: return "A record that can't be read"
         val secret = database.storedSecretDao().getById(statement.secret) ?: return "A record for a secret this device doesn't hold"
         return when {
-            secret.chatRoomId != key.chatRoomId || (chatRoomId != null && secret.chatRoomId != chatRoomId) ->
+            !FrostSigningManager.isRoomCeremonyKey(database, secret.chatRoomId, key) || (chatRoomId != null && secret.chatRoomId != chatRoomId) ->
                 "A record for a secret another group holds"
             statement.deal != secret.dealHash -> "A record for another deal than the one this device checked"
             secret.state == StoredSecretState.FAILED -> "A record for a secret that couldn't be stored"
@@ -69,7 +69,7 @@ object StoredSecretRefusal {
         val statement = StoredSecretStatement.decode(event.content) ?: return "A retirement that can't be read"
         val secret = database.storedSecretDao().getById(statement.secret) ?: return "A retirement for a secret this device doesn't hold"
         return when {
-            secret.chatRoomId != key.chatRoomId || (chatRoomId != null && secret.chatRoomId != chatRoomId) ->
+            !FrostSigningManager.isRoomCeremonyKey(database, secret.chatRoomId, key) || (chatRoomId != null && secret.chatRoomId != chatRoomId) ->
                 "A retirement for a secret another group holds"
             secret.state != StoredSecretState.HELD -> "A retirement for a secret the group doesn't hold"
             else -> null

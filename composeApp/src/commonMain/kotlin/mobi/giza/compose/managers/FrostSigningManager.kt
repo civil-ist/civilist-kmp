@@ -2449,6 +2449,49 @@ object FrostSigningManager {
     suspend fun canSign(database: GizaDatabase, chatRoomId: String): Boolean =
         completedKey(database, chatRoomId) != null
 
+    private fun derivesRoomId(thresholdPublicKey: HexKey?, chatRoomId: String, roomPath: List<Long>?): Boolean {
+        if (thresholdPublicKey == null) return false
+        if (runCatching { SharedKeyDerivation.marmotGroupId(thresholdPublicKey) == chatRoomId }.getOrDefault(false)) {
+            return true
+        }
+        return roomPath != null && runCatching {
+            SharedKeyDerivation.marmotGroupId(thresholdPublicKey, roomPath) == chatRoomId
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Whether [key] is the completed ceremony key that signs for [chatRoomId].
+     *
+     * A governed Marmot group's `chatRoomId` is derived from its threshold public key via
+     * [SharedKeyDerivation.marmotGroupId] (or pinned by [GroupKeyStateManager.keyStateFor]),
+     * whereas the ChillDKG ceremony itself ran in an earlier room (`key.chatRoomId`). Matching
+     * `key.chatRoomId == chatRoomId` alone misses every real governed Marmot group.
+     */
+    internal suspend fun isRoomCeremonyKey(database: GizaDatabase, chatRoomId: String, key: DkgSession): Boolean {
+        if (key.origin != KeyOrigin.CEREMONY || key.stage != DkgRitualStage.COMPLETE) return false
+
+        GroupKeyStateManager.keyStateFor(database, chatRoomId)?.let { state ->
+            return key.id == state.dkgSessionId && key.thresholdPublicKey == state.thresholdPublicKey
+        }
+
+        val roomPath = database.chatRoomDao()
+            .findChatRoomById(chatRoomId)
+            ?.chatRoom
+            ?.description
+            ?.let(SharedKeyDerivation::parsePath)
+        if (derivesRoomId(key.thresholdPublicKey, chatRoomId, roomPath)) return true
+
+        if (key.chatRoomId != chatRoomId || key.parentChatRoomId != null) return false
+
+        val derivedByAnotherKey = database.dkgSessionDao().getKeyHoldingSessions().any { candidate ->
+            candidate.id != key.id &&
+                candidate.origin == KeyOrigin.CEREMONY &&
+                candidate.stage == DkgRitualStage.COMPLETE &&
+                derivesRoomId(candidate.thresholdPublicKey, chatRoomId, roomPath)
+        }
+        return !derivedByAnotherKey
+    }
+
     /**
      * The path off [key] that a signature made in this room is derived at, or
      * null when the room is not derived from [key] at all.
