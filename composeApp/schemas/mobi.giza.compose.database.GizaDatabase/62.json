@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 62,
-    "identityHash": "637e5504d361d4d0033f48703b81bf3a",
+    "identityHash": "c799fd73ba6ba4af1fbabf6c1b0160da",
     "entities": [
       {
         "tableName": "BroadcastNostrEventReceipt",
@@ -618,6 +618,75 @@
             "onUpdate": "NO ACTION",
             "columns": [
               "broadcastNostrEventReceiptId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "ChatMessageRecipient",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`chatMessageId` INTEGER NOT NULL, `recipientPublicKey` TEXT NOT NULL, `wrapNostrEventId` TEXT, `confirmedAt` INTEGER, `confirmedByEventId` TEXT, `confirmedByKind` INTEGER, PRIMARY KEY(`chatMessageId`, `recipientPublicKey`), FOREIGN KEY(`chatMessageId`) REFERENCES `ChatMessage`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "chatMessageId",
+            "columnName": "chatMessageId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recipientPublicKey",
+            "columnName": "recipientPublicKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wrapNostrEventId",
+            "columnName": "wrapNostrEventId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "confirmedAt",
+            "columnName": "confirmedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "confirmedByEventId",
+            "columnName": "confirmedByEventId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "confirmedByKind",
+            "columnName": "confirmedByKind",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "chatMessageId",
+            "recipientPublicKey"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_ChatMessageRecipient_wrapNostrEventId",
+            "unique": false,
+            "columnNames": [
+              "wrapNostrEventId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ChatMessageRecipient_wrapNostrEventId` ON `${TABLE_NAME}` (`wrapNostrEventId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "ChatMessage",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "chatMessageId"
             ],
             "referencedColumns": [
               "id"
@@ -1933,7 +2002,7 @@
       },
       {
         "tableName": "DkgSession",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `coordinatorPublicKey` TEXT NOT NULL, `userPublicKey` TEXT NOT NULL, `threshold` INTEGER NOT NULL, `participantCount` INTEGER NOT NULL, `participantPublicKeys` TEXT, `subject` TEXT, `walletPolicy` TEXT, `stage` TEXT NOT NULL, `hostPublicKey` TEXT NOT NULL, `round1Random` TEXT NOT NULL, `round2AuxRandom` TEXT NOT NULL, `coordinatorRound1` TEXT, `certificate` TEXT, `thresholdPublicKey` TEXT, `secretShare` TEXT, `publicShares` TEXT, `recoveryData` TEXT, `failureReason` TEXT, `hostKeyApprovedAt` INTEGER, `round1ApprovedAt` INTEGER, `round2ApprovedAt` INTEGER, `approvalRequestedThrough` TEXT, `parentChatRoomId` TEXT, `origin` TEXT NOT NULL DEFAULT 'CEREMONY', `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `savedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `coordinatorPublicKey` TEXT NOT NULL, `userPublicKey` TEXT NOT NULL, `threshold` INTEGER NOT NULL, `participantCount` INTEGER NOT NULL, `participantPublicKeys` TEXT, `subject` TEXT, `walletPolicy` TEXT, `stage` TEXT NOT NULL, `hostPublicKey` TEXT NOT NULL, `round1Random` TEXT NOT NULL, `round2AuxRandom` TEXT NOT NULL, `coordinatorRound1` TEXT, `certificate` TEXT, `thresholdPublicKey` TEXT, `secretShare` TEXT, `publicShares` TEXT, `recoveryData` TEXT, `failureReason` TEXT, `hostKeyApprovedAt` INTEGER, `round1ApprovedAt` INTEGER, `round2ApprovedAt` INTEGER, `approvalRequestedThrough` TEXT, `parentChatRoomId` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `savedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -2069,13 +2138,6 @@
             "fieldPath": "parentChatRoomId",
             "columnName": "parentChatRoomId",
             "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "origin",
-            "columnName": "origin",
-            "affinity": "TEXT",
-            "notNull": true,
-            "defaultValue": "'CEREMONY'"
           },
           {
             "fieldPath": "createdAt",
@@ -3777,7 +3839,7 @@
       },
       {
         "tableName": "GroupSignedEvent",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `publicKey` TEXT NOT NULL, `kind` INTEGER NOT NULL, `tags` TEXT NOT NULL, `content` TEXT NOT NULL, `signature` TEXT NOT NULL, `derivationPath` TEXT, `frostSigningSessionId` TEXT, `signerKeyId` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `savedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `publicKey` TEXT NOT NULL, `kind` INTEGER NOT NULL, `tags` TEXT NOT NULL, `content` TEXT NOT NULL, `signature` TEXT NOT NULL, `derivationPath` TEXT, `frostSigningSessionId` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `savedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -3829,11 +3891,6 @@
           {
             "fieldPath": "frostSigningSessionId",
             "columnName": "frostSigningSessionId",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "signerKeyId",
-            "columnName": "signerKeyId",
             "affinity": "TEXT"
           },
           {
@@ -4943,382 +5000,6 @@
             "onUpdate": "NO ACTION",
             "columns": [
               "chatRoomId"
-            ],
-            "referencedColumns": [
-              "id"
-            ]
-          }
-        ]
-      },
-      {
-        "tableName": "StoredSecret",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `userPublicKey` TEXT NOT NULL, `type` TEXT NOT NULL, `label` TEXT NOT NULL, `thresholdPublicKey` TEXT NOT NULL, `npub` TEXT, `capsule` TEXT, `ciphertext` TEXT, `threshold` INTEGER NOT NULL, `dealerPublicKey` TEXT NOT NULL, `dealEventId` TEXT NOT NULL, `dealHash` TEXT NOT NULL, `state` TEXT NOT NULL, `recordSessionId` TEXT, `failureReason` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `savedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
-        "fields": [
-          {
-            "fieldPath": "id",
-            "columnName": "id",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "chatRoomId",
-            "columnName": "chatRoomId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "userPublicKey",
-            "columnName": "userPublicKey",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "type",
-            "columnName": "type",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "label",
-            "columnName": "label",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "thresholdPublicKey",
-            "columnName": "thresholdPublicKey",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "npub",
-            "columnName": "npub",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "capsule",
-            "columnName": "capsule",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "ciphertext",
-            "columnName": "ciphertext",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "threshold",
-            "columnName": "threshold",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "dealerPublicKey",
-            "columnName": "dealerPublicKey",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "dealEventId",
-            "columnName": "dealEventId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "dealHash",
-            "columnName": "dealHash",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "state",
-            "columnName": "state",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "recordSessionId",
-            "columnName": "recordSessionId",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "failureReason",
-            "columnName": "failureReason",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "createdAt",
-            "columnName": "createdAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "updatedAt",
-            "columnName": "updatedAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "savedAt",
-            "columnName": "savedAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "id"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_StoredSecret_chatRoomId",
-            "unique": false,
-            "columnNames": [
-              "chatRoomId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_StoredSecret_chatRoomId` ON `${TABLE_NAME}` (`chatRoomId`)"
-          }
-        ],
-        "foreignKeys": [
-          {
-            "table": "ChatRoom",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "chatRoomId"
-            ],
-            "referencedColumns": [
-              "id"
-            ]
-          }
-        ]
-      },
-      {
-        "tableName": "StoredSecretHolder",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`secretId` TEXT NOT NULL, `participantId` INTEGER NOT NULL, `memberPublicKey` TEXT NOT NULL, `hostPublicKey` TEXT NOT NULL, `ackedAt` INTEGER, `declinedAt` INTEGER, `declineReason` TEXT, PRIMARY KEY(`secretId`, `participantId`), FOREIGN KEY(`secretId`) REFERENCES `StoredSecret`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
-        "fields": [
-          {
-            "fieldPath": "secretId",
-            "columnName": "secretId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "participantId",
-            "columnName": "participantId",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "memberPublicKey",
-            "columnName": "memberPublicKey",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "hostPublicKey",
-            "columnName": "hostPublicKey",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "ackedAt",
-            "columnName": "ackedAt",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "declinedAt",
-            "columnName": "declinedAt",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "declineReason",
-            "columnName": "declineReason",
-            "affinity": "TEXT"
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "secretId",
-            "participantId"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_StoredSecretHolder_secretId",
-            "unique": false,
-            "columnNames": [
-              "secretId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_StoredSecretHolder_secretId` ON `${TABLE_NAME}` (`secretId`)"
-          }
-        ],
-        "foreignKeys": [
-          {
-            "table": "StoredSecret",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "secretId"
-            ],
-            "referencedColumns": [
-              "id"
-            ]
-          }
-        ]
-      },
-      {
-        "tableName": "StoredSecretRecovery",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `secretId` TEXT NOT NULL, `requesterPublicKey` TEXT NOT NULL, `requesterHostKey` TEXT NOT NULL, `reason` TEXT NOT NULL, `state` TEXT NOT NULL, `openedAt` INTEGER, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`secretId`) REFERENCES `StoredSecret`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
-        "fields": [
-          {
-            "fieldPath": "id",
-            "columnName": "id",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "secretId",
-            "columnName": "secretId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "requesterPublicKey",
-            "columnName": "requesterPublicKey",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "requesterHostKey",
-            "columnName": "requesterHostKey",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "reason",
-            "columnName": "reason",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "state",
-            "columnName": "state",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "openedAt",
-            "columnName": "openedAt",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "createdAt",
-            "columnName": "createdAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "updatedAt",
-            "columnName": "updatedAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "id"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_StoredSecretRecovery_secretId",
-            "unique": false,
-            "columnNames": [
-              "secretId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_StoredSecretRecovery_secretId` ON `${TABLE_NAME}` (`secretId`)"
-          }
-        ],
-        "foreignKeys": [
-          {
-            "table": "StoredSecret",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "secretId"
-            ],
-            "referencedColumns": [
-              "id"
-            ]
-          }
-        ]
-      },
-      {
-        "tableName": "StoredSecretRecoveryAnswer",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`requestId` TEXT NOT NULL, `holderPublicKey` TEXT NOT NULL, `approved` INTEGER NOT NULL, `reason` TEXT, `answeredAt` INTEGER NOT NULL, PRIMARY KEY(`requestId`, `holderPublicKey`), FOREIGN KEY(`requestId`) REFERENCES `StoredSecretRecovery`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
-        "fields": [
-          {
-            "fieldPath": "requestId",
-            "columnName": "requestId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "holderPublicKey",
-            "columnName": "holderPublicKey",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "approved",
-            "columnName": "approved",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "reason",
-            "columnName": "reason",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "answeredAt",
-            "columnName": "answeredAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "requestId",
-            "holderPublicKey"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_StoredSecretRecoveryAnswer_requestId",
-            "unique": false,
-            "columnNames": [
-              "requestId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_StoredSecretRecoveryAnswer_requestId` ON `${TABLE_NAME}` (`requestId`)"
-          }
-        ],
-        "foreignKeys": [
-          {
-            "table": "StoredSecretRecovery",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "requestId"
             ],
             "referencedColumns": [
               "id"
@@ -8195,7 +7876,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '637e5504d361d4d0033f48703b81bf3a')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'c799fd73ba6ba4af1fbabf6c1b0160da')"
     ]
   }
 }

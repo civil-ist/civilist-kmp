@@ -1048,6 +1048,17 @@ data class ChatMessage(
         ): ChatMessage? {
             val recipientPublicKey = wrap.tags.firstTagValue("p")
 
+            if (preClassified == null && activeKeyPair.privKey == null && signer == null) {
+                val activeHex = activeKeyPair.pubKey.toHex()
+                if (senderIdentity == activeHex) {
+                    logger.d("Direct message ${wrap.id} is ours; the row written on send is the only copy")
+                    return null
+                }
+                if (recipientPublicKey == null || recipientPublicKey.equals(activeHex, ignoreCase = true)) {
+                    return deferredDirectMessage(groupEventId, chatRoomId, wrap, filedAs, senderIdentity)
+                }
+            }
+
             val delivery = preClassified ?: if (activeKeyPair.privKey == null && signer != null) {
                 MarmotDirectMessage.classify(wrap, signer, senderIdentity)
             } else {
@@ -1761,6 +1772,13 @@ data class ChatMessage(
                 // a White Noise member. Every other unknown kind keeps the bubble,
                 // which is the only trace an unrecognised payload leaves.
                 MarmotAppEvent.KIND_SYSTEM, MarmotAppEvent.KIND_EDIT -> null
+
+                // A member's reaction to a message. Giza does not show reactions yet, and a
+                // White Noise member sends one for every tap, so it is not a raw-JSON bubble
+                // either. What it does do is confirm the message it reacts to, which
+                // `DeliveryEvidence` takes from the same event before this runs
+                // (docs/delivery-receipts.md, Phase 4).
+                com.vitorpamplona.quartz.nip25Reactions.ReactionEvent.KIND -> null
 
                 // A confederation event the group signed. Its lines are written from the
                 // confederation's own table, which hears the same events from relays as

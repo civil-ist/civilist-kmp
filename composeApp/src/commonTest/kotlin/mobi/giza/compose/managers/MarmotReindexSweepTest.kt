@@ -170,4 +170,17 @@ class MarmotReindexSweepTest {
         assertEquals(0, report.recovered)
         assertEquals(1, report.failed)
     }
+
+    @Test
+    fun `a replay that throws is never counted as recovered`() = runTest {
+        val report = MarmotReindexSweep.run(
+            stored = 1,
+            unresolved = listOf("throwingHandler"),
+            replay = { throw IllegalStateException("handler failure") },
+            isUnresolved = { false },
+        )
+
+        assertEquals(0, report.recovered)
+        assertEquals(1, report.failed)
+    }
 }

@@ -1170,8 +1170,6 @@
     <string name="stored_secret_stored_by">Stored by %1$s on %2$s</string>
     <string name="stored_secret_threshold">%1$d of %2$d</string>
     <string name="stored_secret_npub">npub</string>
-    <string name="copy_npub">Copy npub</string>
-    <string name="npub_copied">npub copied</string>
     <string name="stored_secret_new_post">New post</string>
     <string name="stored_secret_propose_event">Propose event</string>
     <string name="stored_secret_proposals_empty">Nothing has been proposed with this key yet</string>
@@ -1221,4 +1219,25 @@
     <string name="group_bunker_copy_uri">Copy bunker URI</string>
     <string name="group_bunker_uri_copied">Bunker URI copied</string>
     <string name="group_bunker_connected_apps">Connected apps: %1$d</string>
+    <!-- Delivery status under a message this device sent (docs/delivery-receipts.md, D1). -->
+    <string name="message_sending">Sending</string>
+    <string name="message_sent">Sent</string>
+    <string name="message_delivered">Delivered</string>
+    <string name="message_not_sent">Not sent</string>
+    <string name="message_info">Message info</string>
+    <string name="message_delivered_to_n_of_m">Delivered to %1$d of %2$d</string>
+    <string name="message_info_explanation">Sent means a relay has it. Delivered means they replied or reacted to it. A message can arrive without Giza being able to tell.</string>
+    <string name="message_info_no_recipients">Giza didn't record who this message was for. It was sent before Giza kept track.</string>
+    <string name="message_info_recipients">Recipients</string>
+    <string name="recipient_replied">Replied</string>
+    <string name="recipient_reacted">Reacted</string>
+    <string name="recipient_cited_it">Mentioned it</string>
+    <string name="relay_refused">Refused</string>
+    <string name="nothing_to_send_again">Nothing to send again</string>
+    <string name="could_not_send_again">Couldn't send again. Please try again.</string>
+    <string name="public_key">Public key</string>
+    <string name="copy">Copy</string>
+    <string name="copied">Copied</string>
+    <string name="copy_npub">Copy npub</string>
+    <string name="npub_copied">Public key copied</string>
 </resources>

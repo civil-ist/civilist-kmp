@@ -33,6 +33,7 @@ import mobi.giza.compose.database.dao.ConfederationDao
 import mobi.giza.compose.database.dao.DisappearingDao
 import mobi.giza.compose.database.dao.BroadcastNostrEventRequestDao
 import mobi.giza.compose.database.dao.ChatMessageBroadcastNostrEventReceiptRelationDao
+import mobi.giza.compose.database.dao.ChatMessageRecipientDao
 import mobi.giza.compose.database.dao.ChatMessageBroadcastNostrEventRequestRelationDao
 import mobi.giza.compose.database.dao.ChatMessageDao
 import mobi.giza.compose.database.dao.ChatMessageNostrEventRelationDao
@@ -92,6 +93,8 @@ import mobi.giza.compose.database.model.BroadcastNostrEventReceipt
 import mobi.giza.compose.database.model.BroadcastNostrEventRequest
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation
+import mobi.giza.compose.database.model.ChatMessageRecipient
+import mobi.giza.compose.database.migrations.DeliveryRecipientsMigrationSpec
 import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
 import mobi.giza.compose.database.model.ChatMessageNostrEventRelation
 import mobi.giza.compose.database.model.ChatRoom
@@ -190,6 +193,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         ChatMessage::class,
         ChatMessageBroadcastNostrEventRequestRelation::class,
         ChatMessageBroadcastNostrEventReceiptRelation::class,
+        ChatMessageRecipient::class,
         ChatMessageNostrEventRelation::class,
         ChatRoom::class,
         Confederation::class,
@@ -273,7 +277,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         UnsignedNostrEvent::class,
         Zap::class
     ],
-    version = 62,
+    version = 63,
     autoMigrations = [
         // v2 only adds the DkgSession/DkgParticipantMessage tables, so Room can
         // generate the migration itself — nothing existing changes shape.
@@ -625,11 +629,15 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         // `HOST_KEY` rumor can pin the exact `kind:30443` KeyPackage of the device holding the
         // ceremony's FROST share. Rows from before v61 read back null and fall back to newest-package lookup.
         AutoMigration(from = 60, to = 61),
-        // v62 stores secrets with the group (docs/group-stored-secrets.md, Phase 3): the
+        // v62 adds `ChatMessageRecipient`: who a sent message was for, and which of them is known
+        // to have it. DeliveryRecipientsMigrationSpec backfills the NIP-17 messages already sent
+        // from their wraps' `p` tags (docs/delivery-receipts.md, Phase 2).
+        AutoMigration(from = 61, to = 62, spec = DeliveryRecipientsMigrationSpec::class),
+        // v63 stores secrets with the group (docs/group-stored-secrets.md, Phase 3): the
         // StoredSecret tables, `DkgSession.origin` (CEREMONY for every row already here, so no
         // ceremony becomes a dealt key), and `GroupSignedEvent.signerKeyId`, null for every
         // event the room's own key signed.
-        AutoMigration(from = 61, to = 62),
+        AutoMigration(from = 62, to = 63),
     ]
 )
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -762,6 +770,7 @@ abstract class GizaDatabase: RoomDatabase() {
     abstract fun chatMessageBroadcastNostrEventRequestRelationDao(): ChatMessageBroadcastNostrEventRequestRelationDao
 
     abstract fun chatMessageBroadcastNostrEventReceiptRelationDao(): ChatMessageBroadcastNostrEventReceiptRelationDao
+    abstract fun chatMessageRecipientDao(): ChatMessageRecipientDao
 
     abstract fun chatMessageNostrEventRelationDao(): ChatMessageNostrEventRelationDao
 

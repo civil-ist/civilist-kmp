@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
@@ -13,6 +15,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.text.AnnotatedString
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import mobi.giza.compose.database.model.MarmotKeyPackage
@@ -27,11 +30,15 @@ import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
 import mobi.giza.compose.ui.composable.navigation.routes.Route
 import mobi.giza.compose.ui.composable.widgets.LocalCanSign
 import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
+import mobi.giza.compose.ui.composable.widgets.profile.formatNpubForDisplay
+import mobi.giza.compose.ui.composable.widgets.profile.formatNpubGroups
 import mobi.giza.compose.ui.theme.GizaTheme
 import mobi.giza.compose.ui.view.state.ProfilePreviewUIState
 import mobi.giza.compose.ui.view.state.ProfilePreviewUIState.Readiness
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * The person behind a pasted npub on their own screen: what is drawn in each state,
@@ -43,6 +50,7 @@ class ProfilePreviewScreenJvmTest {
     private val activeUserPublicKey = "a".repeat(64)
     private val profilePublicKey = "b".repeat(64)
     private val npub = profilePublicKey.hexToNpubHrp()
+    private val displayedNpub = formatNpubForDisplay(npub)
 
     private val alice = Profile(
         publicKey = profilePublicKey,
@@ -53,13 +61,66 @@ class ProfilePreviewScreenJvmTest {
     )
 
     @Test
+    fun `formatNpubGroups keeps npub1 intact and chunks payload into four-character blocks`() {
+        val sample = "npub16kay00mnamdm2qx3ajzqgepgn9s6usuxjht7dcmkn5ylx45znc8s4fa5v5"
+        val groups = formatNpubGroups(sample)
+
+        assertEquals("npub1", groups.first())
+        assertTrue(groups.drop(1).dropLast(1).all { it.length == 4 })
+        assertEquals(sample, groups.joinToString(""))
+        assertEquals(
+            "npub1 6kay 00mn amdm 2qx3 ajzq gepg n9s6 usux jht7 dcmk n5yl x45z nc8s 4fa5 v5",
+            formatNpubForDisplay(sample),
+        )
+    }
+
+    @Test
     fun `a found profile is drawn whole, with the npub that was pasted`() = render(
         ProfilePreviewUIState.Loaded(profile = alice, readiness = Readiness.CanStartChat)
     ) {
         onNodeWithText("Alice").assertIsDisplayed()
         onNodeWithText("alice@example.com").assertIsDisplayed()
         onNodeWithText("Translating hard books into Sesotho, one chapter at a time.").assertIsDisplayed()
-        onNodeWithText(npub).assertIsDisplayed()
+        onNodeWithText(displayedNpub).assertIsDisplayed()
+    }
+
+    @Test
+    fun `copying the npub writes the raw unformatted key and confirms in the snackbar`() {
+        val clipboard = RecordingClipboardManager()
+
+        render(
+            ProfilePreviewUIState.Loaded(profile = alice, readiness = Readiness.CanStartChat),
+            clipboardManager = clipboard,
+        ) {
+            onNodeWithText("Copy", useUnmergedTree = true).assertIsDisplayed().performClick()
+            assertEquals(npub, clipboard.copiedText)
+            assertFalse(clipboard.copiedText!!.contains(' '))
+            onNodeWithText("Copied", useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText("Public key copied").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `profile handle appears below the display name only when distinct`() {
+        render(
+            ProfilePreviewUIState.Loaded(
+                profile = alice.copy(userName = "alice_handle"),
+                readiness = Readiness.CanStartChat,
+            )
+        ) {
+            onNodeWithText("Alice").assertIsDisplayed()
+            onNodeWithText("@alice_handle").assertIsDisplayed()
+        }
+
+        render(
+            ProfilePreviewUIState.Loaded(
+                profile = alice.copy(userName = "Alice"),
+                readiness = Readiness.CanStartChat,
+            )
+        ) {
+            onNodeWithText("Alice").assertIsDisplayed()
+            onNodeWithText("@Alice").assertDoesNotExist()
+        }
     }
 
     @Test
@@ -150,7 +211,7 @@ class ProfilePreviewScreenJvmTest {
         nostrRepository = NothingArrives,
         chatRepository = NoRooms,
     ) {
-        onNodeWithText(npub).assertIsDisplayed()
+        onNodeWithText(displayedNpub).assertIsDisplayed()
         onNodeWithText("Looking for this profile on the relays.").assertIsDisplayed()
         onNodeWithText("Start new chat", useUnmergedTree = true).assertDoesNotExist()
     }
@@ -194,13 +255,17 @@ class ProfilePreviewScreenJvmTest {
         canSign: Boolean = true,
         nostrRepository: NostrRepository = NostrRepository.NO_OP_NOSTR_REPOSITORY,
         chatRepository: ChatRepository = ChatRepository.NO_OP_CHAT_REPOSITORY,
+        clipboardManager: ClipboardManager = RecordingClipboardManager(),
         onStartChat: (Route) -> Unit = {},
         assertions: ComposeUiTest.() -> Unit,
     ) = runDesktopComposeUiTest(width = 400, height = 1200) {
         setContent {
             GizaTheme {
                 ProvideSnackbarHost {
-                    CompositionLocalProvider(LocalCanSign provides canSign) {
+                    CompositionLocalProvider(
+                        LocalCanSign provides canSign,
+                        LocalClipboardManager provides clipboardManager,
+                    ) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             ProfilePreviewScreen(
                                 activeUserPublicKey = activeUserPublicKey,
@@ -218,5 +283,16 @@ class ProfilePreviewScreenJvmTest {
         }
 
         assertions()
+    }
+
+    @Suppress("DEPRECATION")
+    private class RecordingClipboardManager : ClipboardManager {
+        var copiedText: String? = null
+
+        override fun setText(annotatedString: AnnotatedString) {
+            copiedText = annotatedString.text
+        }
+
+        override fun getText(): AnnotatedString? = copiedText?.let(::AnnotatedString)
     }
 }

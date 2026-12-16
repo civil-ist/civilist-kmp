@@ -1,21 +1,26 @@
 package mobi.giza.compose.ui.composable
 
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.Icon
 import mobi.giza.compose.ui.composable.widgets.Decorative
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.PersonSearch
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -27,7 +32,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -54,8 +61,10 @@ import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
 import mobi.giza.compose.ui.composable.widgets.LocalCanSign
 import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
 import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
+import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
 import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
 import mobi.giza.compose.ui.composable.widgets.buttons.ExtendedFab
+import mobi.giza.compose.ui.composable.widgets.profile.NpubKeyCard
 import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
 import mobi.giza.compose.ui.theme.ConformancePreviews
 import mobi.giza.compose.ui.theme.GizaTheme
@@ -163,7 +172,7 @@ fun ProfilePreviewScreen(
                             .padding(MaterialTheme.spacing.screenMargin),
                         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sectionGap),
                     ) {
-                        Npub(npub)
+                        NpubKeyCard(npub = npub)
                         LoadingDataIndicator(
                             fillScreen = false,
                             text = stringResource(Res.string.looking_for_this_profile_on_the_relays),
@@ -176,7 +185,7 @@ fun ProfilePreviewScreen(
                         modifier = Modifier.padding(innerPadding).readableContent().fillMaxSize()
                             .verticalScroll(rememberScrollState())
                             .padding(MaterialTheme.spacing.screenMargin),
-                        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sectionGap),
+                        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
                     ) {
                         ProfileBlock(profile = state.profile, publicKey = profilePublicKey, npub = npub)
 
@@ -226,9 +235,8 @@ fun ProfilePreviewScreen(
 }
 
 /**
- * Who this is: leading-aligned, because rows with an avatar align to a leading edge
- * and centring is for a block that is the only thing on the screen, which this is
- * not once the button is under it.
+ * Who this is: an identity card holding the avatar, display name, distinct handle,
+ * verified address badge, bio and website, followed by the structured public-key card.
  */
 @Composable
 private fun ProfileBlock(
@@ -236,52 +244,102 @@ private fun ProfileBlock(
     publicKey: HexKey,
     npub: String,
 ) {
+    val displayName = profile.humanReadableNameOrPubkey()
+    val distinctHandle = profile.userName?.trim()?.takeIf {
+        it.isNotEmpty() && !it.equals(displayName, ignoreCase = true)
+    }
+    val staticIdentifier = profile.staticIdentifier()
+    val about = profile.about?.takeIf { it.isNotBlank() }
+    val website = profile.website?.takeIf { it.isNotBlank() }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
     ) {
-        // 75dp is the avatar's size, a dimension and not a spacing, and is what the
-        // profile detail draws.
-        ProfileAvatar(
-            size = 75.dp,
-            publicKey = publicKey,
-            profile = profile,
-        )
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = MaterialTheme.shapes.large,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(MaterialTheme.spacing.containerPadding),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.containerPadding),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ProfileAvatar(
+                        size = 72.dp,
+                        publicKey = publicKey,
+                        profile = profile,
+                    )
 
-        Text(
-            text = profile.humanReadableNameOrPubkey(),
-            style = MaterialTheme.typography.titleLarge,
-        )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space25),
+                    ) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
 
-        // The nip05 or the lightning address: the thing a user compares against what
-        // they were told.
-        profile.staticIdentifier()?.let { staticIdentifier ->
-            Text(
-                text = staticIdentifier,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+                        distinctHandle?.let { handle ->
+                            Text(
+                                text = "@$handle",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        staticIdentifier?.let { identifier ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                shape = MaterialTheme.shapes.small,
+                            ) {
+                                Text(
+                                    text = identifier,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(
+                                        horizontal = MaterialTheme.spacing.space100,
+                                        vertical = MaterialTheme.spacing.space25,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (about != null || website != null) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+
+                // The whole of it. This is the one screen whose job is to let the user read it.
+                about?.let { bio ->
+                    Text(
+                        text = bio,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+
+                website?.let { url ->
+                    Text(
+                        text = url,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
 
-        // The whole of it. This is the one screen whose job is to let the user read it.
-        profile.about?.takeIf { it.isNotBlank() }?.let { about ->
-            Text(
-                text = about,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-
-        Npub(npub)
+        NpubKeyCard(npub = npub)
     }
-}
-
-@Composable
-private fun Npub(npub: String) {
-    Text(
-        text = npub,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
 }
 
 /**
@@ -325,8 +383,8 @@ private fun ChatAction(
 }
 
 /**
- * The reason the button below is or is not pressable: a supporting line, not a second
- * message, and nothing at all when the answer is simply yes.
+ * The reason the button below is or is not pressable: a supporting card, and nothing at
+ * all when the answer is simply yes.
  */
 @Composable
 private fun ReadinessLine(
@@ -335,52 +393,93 @@ private fun ReadinessLine(
     onRetry: () -> Unit,
 ) {
     when (readiness) {
-        is Readiness.ExistingChat -> SupportingLine(stringResource(Res.string.you_already_have_a_chat_with_s, name))
+        is Readiness.ExistingChat -> ReadinessCard(
+            icon = Icons.Default.ChatBubbleOutline,
+            text = stringResource(Res.string.you_already_have_a_chat_with_s, name),
+        )
         Readiness.CanStartChat -> Unit
-        Readiness.Checking -> SupportingLine(stringResource(Res.string.checking_whether_s_can_receive_messages_here, name))
-        Readiness.NotYetOnGiza -> {
-            Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap)) {
-                SupportingLine(stringResource(Res.string.s_hasn_t_set_up_encrypted_messaging_yet, name))
+        Readiness.Checking -> ReadinessCard(
+            icon = Icons.Default.Schedule,
+            text = stringResource(Res.string.checking_whether_s_can_receive_messages_here, name),
+        )
+        Readiness.NotYetOnGiza -> ReadinessCard(
+            icon = Icons.Default.Info,
+            text = stringResource(Res.string.s_hasn_t_set_up_encrypted_messaging_yet, name),
+            action = {
                 TextButton(onClick = onRetry) {
                     Text(stringResource(Res.string.try_again))
                 }
-            }
-        }
+            },
+        )
     }
 }
 
 @Composable
-private fun SupportingLine(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+private fun ReadinessCard(
+    icon: ImageVector,
+    text: String,
+    action: (@Composable () -> Unit)? = null,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(MaterialTheme.spacing.containerPadding),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = Decorative,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            action?.invoke()
+        }
+    }
 }
 
 @ConformancePreviews
 @Composable
 private fun ProfilePreviewScreenPreview() {
     GizaTheme {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            ProfilePreviewScreen(
-                activeUserPublicKey = "a".repeat(64),
-                profilePublicKey = "b".repeat(64),
-                initialProfilePreviewUIState = ProfilePreviewUIState.Loaded(
-                    profile = Profile(
-                        publicKey = "b".repeat(64),
-                        displayName = "John Doe",
-                        nip05 = "john@doe.com",
-                        about = "I am the stone that the builder refused.",
-                        nostrEventId = "nostrEventId",
+        ProvideSnackbarHost {
+            Surface(modifier = Modifier.fillMaxSize()) {
+                ProfilePreviewScreen(
+                    activeUserPublicKey = "a".repeat(64),
+                    profilePublicKey = "b".repeat(64),
+                    initialProfilePreviewUIState = ProfilePreviewUIState.Loaded(
+                        profile = Profile(
+                            publicKey = "b".repeat(64),
+                            displayName = "John Doe",
+                            userName = "johndoe",
+                            nip05 = "john@doe.com",
+                            about = "I am the stone that the builder refused.",
+                            nostrEventId = "nostrEventId",
+                        ),
+                        readiness = Readiness.CanStartChat,
                     ),
-                    readiness = Readiness.CanStartChat,
-                ),
-                nostrRepository = NostrRepository.NO_OP_NOSTR_REPOSITORY,
-                chatRepository = ChatRepository.NO_OP_CHAT_REPOSITORY,
-                onStartChat = {},
-                onNavigateBack = {},
-            )
+                    nostrRepository = NostrRepository.NO_OP_NOSTR_REPOSITORY,
+                    chatRepository = ChatRepository.NO_OP_CHAT_REPOSITORY,
+                    onStartChat = {},
+                    onNavigateBack = {},
+                )
+            }
         }
     }
 }

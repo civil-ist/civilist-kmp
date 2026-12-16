@@ -74,6 +74,10 @@ class ChatMessageListViewModel(
     var openMessageActionsFor: Long? by mutableStateOf(null)
         private set
 
+    /** The message whose info sheet is open, or null (docs/delivery-receipts.md, Phase 5). */
+    var deliveryInfoFor: Long? by mutableStateOf(null)
+        private set
+
     /** The root `marmotInnerEventId` of the currently open Slack-style thread pane, or null. */
     var activeThreadRootEventId: HexKey? by mutableStateOf(null)
         private set
@@ -193,6 +197,23 @@ class ChatMessageListViewModel(
 
     fun openMessageActions(chatMessageId: Long?) {
         openMessageActionsFor = chatMessageId
+    }
+
+    fun openDeliveryInfo(chatMessageId: Long?) {
+        deliveryInfoFor = chatMessageId
+        openMessageActionsFor = null
+    }
+
+    /**
+     * Sends a message's refused copies again, the same signed event (docs/delivery-receipts.md,
+     * D7), and tells [onDone] how many attempts were queued or any failure.
+     */
+    fun sendAgain(chatMessageId: Long, onDone: (Result<Int>) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching { chatRepository.sendAgain(chatMessageId) }
+                .onFailure { logger.e("Could not send message $chatMessageId again", it) }
+            onDone(result)
+        }
     }
 
     fun openThread(rootEventId: HexKey) {

@@ -36,6 +36,7 @@ import mobi.giza.compose.database.GENESIS_AT
 import mobi.giza.compose.database.dao.NostrEventDao
 import mobi.giza.compose.database.model.BroadcastNostrEventRequest
 import mobi.giza.compose.database.model.BroadcastStatus
+import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.MarmotCommitResult
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Profile
@@ -65,6 +66,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.dao.MarmotOutboundDao
+import mobi.giza.compose.database.dao.StoreNostrEventOutcome
 import mobi.giza.compose.managers.ChillDkgRitualManager
 import mobi.giza.compose.managers.ConfederationActor
 import mobi.giza.compose.managers.ConfederationRitualManager
@@ -252,6 +254,7 @@ class DatabaseNostrRepository(
                     completeDirectMessageIfRemote(pending, activeKeyPair, activeSigner)
                 }
             }
+            replayUnresolvedRoomsForIdentity(activeKeyPair, hostKeySeed, signer)
             return opened
         }
         val signer = signerOf(activeKeyPair) ?: return 0
@@ -305,8 +308,32 @@ class DatabaseNostrRepository(
         database.nostrDao().deferredRemoteDirectMessages().forEach { pending ->
             completeDirectMessageIfRemote(pending, activeKeyPair, signer)
         }
+        replayUnresolvedRoomsForIdentity(activeKeyPair, hostKeySeed, signer)
         logger.i("Reopened $opened of ${unopened.size} gift wrap(s) for $me via remote signer")
         return opened
+    }
+
+    private suspend fun replayUnresolvedRoomsForIdentity(
+        activeKeyPair: KeyPair,
+        hostKeySeed: ByteArray?,
+        signer: NostrSigner?,
+    ) {
+        if (activeKeyPair.privKey == null && signer == null) return
+        val userPublicKey = activeKeyPair.pubKey.toHex()
+        val roomIds = database.chatMessageDao().getChatRoomIdsWithUnresolvedOuterMarmotEvents(
+            userPublicKey = userPublicKey,
+            unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+        )
+        if (roomIds.isEmpty()) return
+
+        for (chatRoomId in roomIds) {
+            runAutoReplayUnderStoreLock(
+                chatRoomId = chatRoomId,
+                activeKeyPair = activeKeyPair,
+                hostKeySeed = hostKeySeed,
+                signer = signer,
+            )
+        }
     }
 
     override suspend fun resumeRunningCeremonies(activeKeyPair: KeyPair): Int {
@@ -738,103 +765,122 @@ class DatabaseNostrRepository(
         status: String,
         reason: String?,
         allowRecoveryFromRejected: Boolean,
-    ) = broadcastStatusMutex.withLock {
-        val current = if (broadcastNostrEventRequest.id != 0L) {
-            database.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(broadcastNostrEventRequest.id)
-        } else {
-            null
-        }
-        // Never regress an already-published row (e.g. a 30s publish timeout racing a live echo)
-        // and never duplicate receipts / Welcome delivery on a second PUBLISHED signal.
-        if (current?.status == BroadcastStatus.PUBLISHED) return@withLock
-        // Terminal rejections remain terminal for retries and late timeouts; only a verified exact
-        // relay echo (allowRecoveryFromRejected == true, status == PUBLISHED) may recover them (M9).
-        if (current?.status == BroadcastStatus.REJECTED && !(allowRecoveryFromRejected && status == BroadcastStatus.PUBLISHED)) {
-            return@withLock
-        }
-
-        val target = (current ?: broadcastNostrEventRequest).copy(
-            status = status,
-            updatedAt = Clock.System.now(),
-        )
-
-        if (status == BroadcastStatus.REJECTED) {
-            // Run rejection follow-through before persisting terminal REJECTED so a crash or throw
-            // leaves the row non-terminal and safely resumable instead of stranded.
-            discardCommitRejectedEverywhere(
-                nostrEventId = target.nostrEventId,
-                reason = reason,
-                excludingRequestId = target.id,
-            )
-            database.broadcastNostrEventRequestDao().upsert(target)
-            if (target.id != 0L) _terminalBroadcastRequestIds.tryEmit(target.id)
-            return@withLock
-        }
-
-        if (status == BroadcastStatus.PUBLISHED) {
-            // Step 1: For MLS commits, verify/install the commit BEFORE recording any receipt or
-            // marking PUBLISHED so a superseded replacement commit (P1 #7) can never be falsely
-            // marked PUBLISHED or deliver its Welcome.
-            val (installState, commitResult) = ensureMarmotCommitInstalledLocked(target.nostrEventId)
-            if (installState == CommitInstallState.SUPERSEDED) {
-                if (target.id != 0L) {
-                    database.broadcastNostrEventRequestDao().upsert(
-                        target.copy(status = BroadcastStatus.REJECTED, updatedAt = Clock.System.now())
-                    )
-                    _terminalBroadcastRequestIds.tryEmit(target.id)
-                }
+    ) {
+        var postUnlockReplayChatRoomId: String? = null
+        broadcastStatusMutex.withLock {
+            val current = if (broadcastNostrEventRequest.id != 0L) {
+                database.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(broadcastNostrEventRequest.id)
+            } else {
+                null
+            }
+            // Never regress an already-published row (e.g. a 30s publish timeout racing a live echo)
+            // and never duplicate receipts / Welcome delivery on a second PUBLISHED signal.
+            if (current?.status == BroadcastStatus.PUBLISHED) {
+                postUnlockReplayChatRoomId = database.marmotCommitResultDao()
+                    .getMarmotCommitRequestById(current.nostrEventId)
+                    ?.chatRoomId
+                return@withLock
+            }
+            // Terminal rejections remain terminal for retries and late timeouts; only a verified exact
+            // relay echo (allowRecoveryFromRejected == true, status == PUBLISHED) may recover them (M9).
+            if (current?.status == BroadcastStatus.REJECTED && !(allowRecoveryFromRejected && status == BroadcastStatus.PUBLISHED)) {
+                return@withLock
+            }
+            // Cancellation cleanup only reverts an in-flight PROCESSING claim back to PENDING;
+            // never clobber a row that already transitioned to FAILED/PUBLISHED/REJECTED.
+            if (status == BroadcastStatus.PENDING && current != null && current.status != BroadcastStatus.PROCESSING) {
                 return@withLock
             }
 
-            // Step 2: Complete idempotent receipt and relation writes BEFORE Welcome follow-through
-            // and BEFORE marking the broadcast row PUBLISHED.
-            val existingReceipt = database.broadcastNostrEventReceiptDao()
-                .getAcceptedReceiptByEventAndRelay(
-                    nostrEventId = target.nostrEventId,
-                    relayURL = target.relayURL,
-                )
-            val broadcastNostrEventReceiptId = existingReceipt?.id
-                ?: database.broadcastNostrEventReceiptDao().upsert(
-                    mobi.giza.compose.database.model.BroadcastNostrEventReceipt(
-                        nostrEventId = target.nostrEventId,
-                        unsignedNostrEventId = target.unsignedNostrEventId,
-                        isAccepted = true,
-                        relayURL = target.relayURL
-                    )
-                )
+            val target = (current ?: broadcastNostrEventRequest).copy(
+                status = status,
+                updatedAt = Clock.System.now(),
+            )
 
-            database.chatMessageBroadcastNostrEventRequestRelationDao().getChatMessageBroadcastNostrEventRequestRelationByBroadcastRequest(
-                broadcastNostrEventRequestId = target.id
-            )?.let { chatMessageBroadcastNostrEventRequestRelation ->
-                // This is actually a chatMessage related broadcast event...
-                val existingRelation = database.chatMessageBroadcastNostrEventReceiptRelationDao()
-                    .getByChatMessageAndReceipt(
-                        chatMessageId = chatMessageBroadcastNostrEventRequestRelation.chatMessageId,
-                        broadcastNostrEventReceiptId = broadcastNostrEventReceiptId,
+            if (status == BroadcastStatus.REJECTED) {
+                // Run rejection follow-through before persisting terminal REJECTED so a crash or throw
+                // leaves the row non-terminal and safely resumable instead of stranded.
+                discardCommitRejectedEverywhere(
+                    nostrEventId = target.nostrEventId,
+                    reason = reason,
+                    excludingRequestId = target.id,
+                )
+                database.broadcastNostrEventRequestDao().upsert(target)
+                if (target.id != 0L) _terminalBroadcastRequestIds.tryEmit(target.id)
+                return@withLock
+            }
+
+            if (status == BroadcastStatus.PUBLISHED) {
+                // Step 1: For MLS commits, verify/install the commit BEFORE recording any receipt or
+                // marking PUBLISHED so a superseded replacement commit (P1 #7) can never be falsely
+                // marked PUBLISHED or deliver its Welcome.
+                val (installState, commitResult) = ensureMarmotCommitInstalledLocked(target.nostrEventId)
+                if (installState == CommitInstallState.SUPERSEDED) {
+                    if (target.id != 0L) {
+                        database.broadcastNostrEventRequestDao().upsert(
+                            target.copy(status = BroadcastStatus.REJECTED, updatedAt = Clock.System.now())
+                        )
+                        _terminalBroadcastRequestIds.tryEmit(target.id)
+                    }
+                    return@withLock
+                }
+
+                // Step 2: Complete idempotent receipt and relation writes BEFORE Welcome follow-through
+                // and BEFORE marking the broadcast row PUBLISHED.
+                val existingReceipt = database.broadcastNostrEventReceiptDao()
+                    .getAcceptedReceiptByEventAndRelay(
+                        nostrEventId = target.nostrEventId,
+                        relayURL = target.relayURL,
                     )
-                if (existingRelation == null) {
-                    database.chatMessageBroadcastNostrEventReceiptRelationDao().upsert(
-                        mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation(
-                            chatMessageId = chatMessageBroadcastNostrEventRequestRelation.chatMessageId,
-                            broadcastNostrEventReceiptId = broadcastNostrEventReceiptId
+                val broadcastNostrEventReceiptId = existingReceipt?.id
+                    ?: database.broadcastNostrEventReceiptDao().upsert(
+                        mobi.giza.compose.database.model.BroadcastNostrEventReceipt(
+                            nostrEventId = target.nostrEventId,
+                            unsignedNostrEventId = target.unsignedNostrEventId,
+                            isAccepted = true,
+                            relayURL = target.relayURL
                         )
                     )
+
+                database.chatMessageBroadcastNostrEventRequestRelationDao().getChatMessageBroadcastNostrEventRequestRelationByBroadcastRequest(
+                    broadcastNostrEventRequestId = target.id
+                )?.let { chatMessageBroadcastNostrEventRequestRelation ->
+                    // This is actually a chatMessage related broadcast event...
+                    val existingRelation = database.chatMessageBroadcastNostrEventReceiptRelationDao()
+                        .getByChatMessageAndReceipt(
+                            chatMessageId = chatMessageBroadcastNostrEventRequestRelation.chatMessageId,
+                            broadcastNostrEventReceiptId = broadcastNostrEventReceiptId,
+                        )
+                    if (existingRelation == null) {
+                        database.chatMessageBroadcastNostrEventReceiptRelationDao().upsert(
+                            mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation(
+                                chatMessageId = chatMessageBroadcastNostrEventRequestRelation.chatMessageId,
+                                broadcastNostrEventReceiptId = broadcastNostrEventReceiptId
+                            )
+                        )
+                    }
                 }
+
+                // Step 3: Deliver Welcome (if applicable) and ONLY afterward scrub retained rejected
+                // obligation snapshots so crashes mid-follow-through remain fully resumable (M9/M10).
+                if (commitResult != null) {
+                    completeMarmotCommitFollowThroughLocked(commitResult)
+                    if (installState == CommitInstallState.INSTALLED) {
+                        postUnlockReplayChatRoomId = commitResult.chatRoomId
+                    }
+                }
+
+                // Step 4: Persist terminal PUBLISHED only after commit/receipt/Welcome follow-through
+                // succeed. Best-effort out-of-order replay runs after releasing broadcastStatusMutex,
+                // and unresolved items also drain via duplicate PUBLISHED signals, relay echoes, and reopenInbox.
+                database.broadcastNostrEventRequestDao().upsert(target)
+                if (target.id != 0L) _terminalBroadcastRequestIds.tryEmit(target.id)
+                return@withLock
             }
 
-            // Step 3: Deliver Welcome (if applicable) and ONLY afterward scrub retained rejected
-            // obligation snapshots so crashes mid-follow-through remain fully resumable (M9/M10).
-            if (commitResult != null) {
-                completeMarmotCommitFollowThroughLocked(commitResult)
-            }
-
-            // Step 4: Persist terminal PUBLISHED only after every step above succeeded.
             database.broadcastNostrEventRequestDao().upsert(target)
-            if (target.id != 0L) _terminalBroadcastRequestIds.tryEmit(target.id)
-            return@withLock
         }
-
-        database.broadcastNostrEventRequestDao().upsert(target)
+        postUnlockReplayChatRoomId?.let { autoReplayUnresolvedAfterCommitInstalled(it) }
     }
 
     /**
@@ -1361,6 +1407,7 @@ class DatabaseNostrRepository(
                             !commitResult.isOneMemberInitialGroupCreation)
                 )
             if (needsOutOfScopeCommitFollowThrough) {
+                var installedCommitChatRoomId: String? = null
                 broadcastStatusMutex.withLock {
                     val (installState, loadedCommit) = ensureMarmotCommitInstalledLocked(nostrEvent.id)
                     if (installState == CommitInstallState.SUPERSEDED) return@withLock
@@ -1381,8 +1428,14 @@ class DatabaseNostrRepository(
                     }
                     if (loadedCommit != null) {
                         completeMarmotCommitFollowThroughLocked(loadedCommit)
+                        if (installState == CommitInstallState.INSTALLED) {
+                            installedCommitChatRoomId = loadedCommit.chatRoomId
+                        }
                     }
                 }
+                installedCommitChatRoomId?.let { autoReplayUnresolvedAfterCommitInstalled(it) }
+            } else if (commitResult != null && commitResult.deletedAt == null) {
+                autoReplayUnresolvedAfterCommitInstalled(commitResult.chatRoomId)
             }
         } catch (e: CancellationException) {
             throw e
@@ -1400,6 +1453,92 @@ class DatabaseNostrRepository(
             stored.sig.equals(incoming.sig, ignoreCase = true) &&
             stored.tags.contentDeepEquals(incoming.tags)
 
+    private suspend fun completeStoreOutcomeAfterUnlock(
+        storeOutcome: StoreNostrEventOutcome,
+        nostrEvent: NostrEvent,
+        activeKeyPair: KeyPair,
+        hostKeySeed: ByteArray?,
+        signer: NostrSigner?,
+    ) {
+        completeDirectMessageIfRemote(storeOutcome.pendingDirectMessage, activeKeyPair, signer, nostrEvent.id)
+        val primaryGroupEventId = storeOutcome.pendingDirectMessage?.groupEventId
+        storeOutcome.recoveredDirectMessages
+            .distinctBy { it.groupEventId }
+            .filterNot { it.groupEventId == primaryGroupEventId }
+            .forEach { recovered ->
+                completeDirectMessageIfRemote(recovered, activeKeyPair, signer)
+            }
+        drainConfederationIfRemote(nostrEvent, activeKeyPair, hostKeySeed, signer)
+    }
+
+    private suspend fun autoReplayUnresolvedAfterCommitInstalled(chatRoomId: String) {
+        val chatRoom = database.chatRoomDao().findChatRoomById(chatRoomId)?.chatRoom ?: return
+        val identity = activeIdentity.value?.takeIf {
+            it.nostrPublicKey.equals(chatRoom.userPublicKey, ignoreCase = true)
+        } ?: return
+        val activeKeyPair = identity.toKeyPair()
+        val hostKeySeed = identity.hostKeySeed ?: activeKeyPair.privKey
+        val signer = identity.signer
+        if (activeKeyPair.privKey == null && signer == null) return
+        runAutoReplayUnderStoreLock(
+            chatRoomId = chatRoomId,
+            activeKeyPair = activeKeyPair,
+            hostKeySeed = hostKeySeed,
+            signer = signer,
+        )
+    }
+
+    private suspend fun runAutoReplayUnderStoreLock(
+        chatRoomId: String,
+        activeKeyPair: KeyPair,
+        hostKeySeed: ByteArray?,
+        signer: NostrSigner?,
+    ) {
+        val recoveredDirectMessages = storeNostrEventMutex.withLock {
+            try {
+                database.nostrDao().autoReplayUnresolvedMarmotGroupEvents(
+                    chatRoomId = chatRoomId,
+                    activeKeyPair = activeKeyPair,
+                    hostKeySeed = hostKeySeed,
+                    signer = signer,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                throw e
+            } catch (e: Throwable) {
+                logger.w("Could not auto-replay unresolved group events for $chatRoomId: ${e.message}")
+                emptyList()
+            } finally {
+                withContext(NonCancellable) {
+                    database.flushPendingStateEpochCommit()
+                }
+            }
+        }
+        database.flushPendingWalScrubIfNeeded()
+        recoveredDirectMessages
+            .distinctBy { it.groupEventId }
+            .forEach { pending ->
+                completeDirectMessageIfRemote(pending, activeKeyPair, signer)
+            }
+        if (ExperimentalFeatures.confederation &&
+            activeKeyPair.privKey == null &&
+            hostKeySeed != null &&
+            signer != null
+        ) {
+            val userPublicKey = activeKeyPair.pubKey.toHex()
+            val actor = ConfederationActor(hostKeySeed, signer)
+            try {
+                ConfederationRitualManager.drainHeard(database, userPublicKey, actor)
+                ConfederationSigningManager.drainHeard(database, userPublicKey, actor)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logger.w("Could not drain confederation messages for remote signer: ${e.message}")
+            }
+        }
+    }
+
     override suspend fun saveNostrEvent(
         nostrEvent: NostrEvent,
         synchronizeNostrEventRequest: mobi.giza.compose.database.model.SynchronizeNostrEventRequest,
@@ -1408,7 +1547,7 @@ class DatabaseNostrRepository(
     ) {
         val hostKeySeed = hostKeySeedOf(activeKeyPair)
         val signer = signerOf(activeKeyPair)
-        var pendingDirectMessage: PendingMarmotDirectMessage? = null
+        var storeOutcome = StoreNostrEventOutcome()
         var preExistingEvent: NostrEvent? = null
         var stored = false
         remotePreOpenMutex.withLock {
@@ -1421,7 +1560,7 @@ class DatabaseNostrRepository(
                 if (isMismatchedOutboundOverwrite(existing, nostrEvent)) {
                     logger.w("Ignoring mismatched relay event for locally stored outbound event: id=${nostrEvent.id.take(8)}… relay=${synchronizeNostrEventRequest.relayURL}")
                 } else {
-                    pendingDirectMessage = database.nostrDao().storeNostrEvent(
+                    storeOutcome = database.nostrDao().storeNostrEventWithOutcome(
                         nostrEvent.copy(
                             broadcastedAt = nostrEvent.createdAt,
                         ),
@@ -1459,8 +1598,7 @@ class DatabaseNostrRepository(
             database.flushPendingWalScrubIfNeeded()
             reconcileBroadcastRequestsFromRelay(nostrEvent, preExistingEvent, synchronizeNostrEventRequest.relayURL)
         }
-        completeDirectMessageIfRemote(pendingDirectMessage, activeKeyPair, signer, nostrEvent.id)
-        drainConfederationIfRemote(nostrEvent, activeKeyPair, hostKeySeed, signer)
+        completeStoreOutcomeAfterUnlock(storeOutcome, nostrEvent, activeKeyPair, hostKeySeed, signer)
     }
 
     override suspend fun saveNostrEvent(
@@ -1475,7 +1613,7 @@ class DatabaseNostrRepository(
         // writes it and its indexes; two of those interleaving is a lost update. This path
         // used to skip the lock, which was survivable only while a single queue was the one
         // thing writing — a live subscription writing alongside a backfill is not that.
-        var pendingDirectMessage: PendingMarmotDirectMessage? = null
+        var storeOutcome = StoreNostrEventOutcome()
         var preExistingEvent: NostrEvent? = null
         var stored = false
         remotePreOpenMutex.withLock {
@@ -1489,7 +1627,7 @@ class DatabaseNostrRepository(
                 if (isMismatchedOutboundOverwrite(existing, nostrEvent)) {
                     logger.w("Ignoring mismatched relay event for locally stored outbound event: id=${nostrEvent.id.take(8)}… relay=${negentropySynchronizeRequest.relayURL}")
                 } else {
-                    pendingDirectMessage = database.nostrDao().storeNostrEvent(
+                    storeOutcome = database.nostrDao().storeNostrEventWithOutcome(
                         nostrEvent,
                         relayURL = negentropySynchronizeRequest.relayURL,
                         synchronizationRelayURLs = synchronizationRelayURLs,
@@ -1524,8 +1662,7 @@ class DatabaseNostrRepository(
             database.flushPendingWalScrubIfNeeded()
             reconcileBroadcastRequestsFromRelay(nostrEvent, preExistingEvent, negentropySynchronizeRequest.relayURL)
         }
-        completeDirectMessageIfRemote(pendingDirectMessage, activeKeyPair, signer, nostrEvent.id)
-        drainConfederationIfRemote(nostrEvent, activeKeyPair, hostKeySeed, signer)
+        completeStoreOutcomeAfterUnlock(storeOutcome, nostrEvent, activeKeyPair, hostKeySeed, signer)
     }
 
     override suspend fun saveNostrEvent(
@@ -1537,7 +1674,7 @@ class DatabaseNostrRepository(
     ) {
         val hostKeySeed = hostKeySeedOf(activeKeyPair)
         val signer = signerOf(activeKeyPair)
-        var pendingDirectMessage: PendingMarmotDirectMessage? = null
+        var storeOutcome = StoreNostrEventOutcome()
         var preExistingEvent: NostrEvent? = null
         var stored = false
         remotePreOpenMutex.withLock {
@@ -1551,7 +1688,7 @@ class DatabaseNostrRepository(
                 if (isMismatchedOutboundOverwrite(existing, nostrEvent)) {
                     logger.w("Ignoring mismatched relay event for locally stored outbound event: id=${nostrEvent.id.take(8)}… relay=$relayURL")
                 } else {
-                    pendingDirectMessage = database.nostrDao().storeNostrEvent(
+                    storeOutcome = database.nostrDao().storeNostrEventWithOutcome(
                         nostrEvent,
                         relayURL = relayURL,
                         synchronizationRelayURLs = synchronizationRelayURLs,
@@ -1580,8 +1717,7 @@ class DatabaseNostrRepository(
             database.flushPendingWalScrubIfNeeded()
             reconcileBroadcastRequestsFromRelay(nostrEvent, preExistingEvent, relayURL)
         }
-        completeDirectMessageIfRemote(pendingDirectMessage, activeKeyPair, signer, nostrEvent.id)
-        drainConfederationIfRemote(nostrEvent, activeKeyPair, hostKeySeed, signer)
+        completeStoreOutcomeAfterUnlock(storeOutcome, nostrEvent, activeKeyPair, hostKeySeed, signer)
     }
 
     /**

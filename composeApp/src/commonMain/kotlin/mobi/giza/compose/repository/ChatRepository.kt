@@ -151,6 +151,14 @@ interface ChatRepository {
     suspend fun confederationProposalCount(chatRoomId: String): Int = 0
 
     /**
+     * Puts a sent message's refused or failed copies back on the queue, byte for byte, and, for
+     * NIP-17, queues each recipient's wrap for any relay they have announced since
+     * (docs/delivery-receipts.md, D7). Never builds a new event. Returns the number of attempts
+     * queued; zero when there was nothing to send again. A fake repository has nothing to send.
+     */
+    suspend fun sendAgain(chatMessageId: Long): Int = 0
+
+    /**
      * The group's inbox as its row on the group's screen shows it, or null where this device
      * has nothing of it to show (docs/group-inbox.md, D9).
      */

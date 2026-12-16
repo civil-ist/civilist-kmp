@@ -50,6 +50,7 @@ import mobi.giza.compose.database.model.BroadcastNostrEventRequest
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
 import mobi.giza.compose.database.model.ChatMessageNostrEventRelation
+import mobi.giza.compose.database.model.ChatMessageRecipient
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.GiftWrapPayload
 import mobi.giza.compose.database.model.MarmotCommitResult
@@ -1760,6 +1761,23 @@ abstract class MarmotOutboundDao(
                         chatMessageId = chatMessage.id,
                         broadcastNostrEventRequestId = broadcastNostrEventRequestId
                     )
+                )
+            }
+
+            // Who the message was for, read from the epoch it was just encrypted to -- encrypting
+            // does not move the epoch -- or the one person a direct message names. Never the
+            // sender (docs/delivery-receipts.md, D2 and D3).
+            if (chatMessage.isUserMessage) {
+                val sender = senderPublicKey.lowercase()
+                val recipients = marmotInnerEvent.directMessageRecipientPublicKey
+                    ?.let { listOf(it.lowercase()) }
+                    ?: activeGroup?.members().orEmpty().mapNotNull { (_, leafNode) ->
+                        (leafNode.credential as? Credential.Basic)?.identity?.toHexKey()?.lowercase()
+                    }
+                database.chatMessageRecipientDao().insertAll(
+                    recipients.distinct().filter { it != sender }.map { recipient ->
+                        ChatMessageRecipient(chatMessageId = chatMessage.id, recipientPublicKey = recipient)
+                    }
                 )
             }
         }

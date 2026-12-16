@@ -977,7 +977,9 @@ class SecurityValidationWave3JvmTest {
                 // Strip schema additions introduced after v59 so AutoMigration(59->60->latest) can run cleanly.
                 raw.execSQL("DROP TABLE `FrostSigningSessionLedger`")
                 raw.execSQL("ALTER TABLE `DkgParticipantMessage` DROP COLUMN `keyPackageEventId`")
-                // v62's stored secrets (docs/group-stored-secrets.md, Phase 3).
+                // v62's delivery receipts (docs/delivery-receipts.md, Phase 2).
+                raw.execSQL("DROP TABLE IF EXISTS `ChatMessageRecipient`")
+                // v63's stored secrets (docs/group-stored-secrets.md, Phase 3).
                 raw.execSQL("DROP TABLE `StoredSecretRecoveryAnswer`")
                 raw.execSQL("DROP TABLE `StoredSecretRecovery`")
                 raw.execSQL("DROP TABLE `StoredSecretHolder`")
