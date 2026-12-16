@@ -11,6 +11,7 @@ import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip01Core.tags.people.PTag
+import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
 import com.vitorpamplona.quartz.nip17Dm.messages.ChatMessageEvent
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -210,5 +211,21 @@ class ProtocolKindDispatchJvmTest {
             val (_, line) = arrive(kind, content = """{"wallet":"w"}""")
             assertEquals(null, line, "kind $kind is no line")
         }
+    }
+
+    @Test
+    fun `a deletion request writes no chat line`(): Unit = runBlocking {
+        val (_, line) = arrive(
+            Event(
+                id = "fd".repeat(32),
+                pubKey = sender,
+                createdAt = 1,
+                kind = DeletionRequestEvent.KIND,
+                tags = arrayOf(arrayOf("e", "fc".repeat(32))),
+                content = "",
+                sig = "",
+            )
+        )
+        assertNull(line, "kind ${DeletionRequestEvent.KIND} is a deletion request, not a chat bubble")
     }
 }

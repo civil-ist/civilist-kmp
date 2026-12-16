@@ -37,6 +37,7 @@ import mobi.giza.compose.database.dao.ChatMessageRecipientDao
 import mobi.giza.compose.database.dao.ChatMessageBroadcastNostrEventRequestRelationDao
 import mobi.giza.compose.database.dao.ChatMessageDao
 import mobi.giza.compose.database.dao.ChatMessageNostrEventRelationDao
+import mobi.giza.compose.database.dao.ChatReactionDao
 import mobi.giza.compose.database.dao.ChatRoomDao
 import mobi.giza.compose.database.dao.ConnectionDao
 import mobi.giza.compose.database.dao.DatabaseStateEpochDao
@@ -97,6 +98,7 @@ import mobi.giza.compose.database.model.ChatMessageRecipient
 import mobi.giza.compose.database.migrations.DeliveryRecipientsMigrationSpec
 import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
 import mobi.giza.compose.database.model.ChatMessageNostrEventRelation
+import mobi.giza.compose.database.model.ChatReaction
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.Confederation
 import mobi.giza.compose.database.model.DisappearingSetting
@@ -195,6 +197,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         ChatMessageBroadcastNostrEventReceiptRelation::class,
         ChatMessageRecipient::class,
         ChatMessageNostrEventRelation::class,
+        ChatReaction::class,
         ChatRoom::class,
         Confederation::class,
         DisappearingSetting::class,
@@ -277,7 +280,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         UnsignedNostrEvent::class,
         Zap::class
     ],
-    version = 63,
+    version = 64,
     autoMigrations = [
         // v2 only adds the DkgSession/DkgParticipantMessage tables, so Room can
         // generate the migration itself — nothing existing changes shape.
@@ -638,6 +641,8 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         // ceremony becomes a dealt key), and `GroupSignedEvent.signerKeyId`, null for every
         // event the room's own key signed.
         AutoMigration(from = 62, to = 63),
+        // v64 adds `ChatReaction` for NIP-25 (`kind:7`) chat message reactions in Marmot and NIP-17 rooms.
+        AutoMigration(from = 63, to = 64),
     ]
 )
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -883,6 +888,8 @@ abstract class GizaDatabase: RoomDatabase() {
     abstract fun quotedRelationDao(): QuotedRelationDao
 
     abstract fun reactionDao(): ReactionDao
+
+    abstract fun chatReactionDao(): ChatReactionDao
 
     abstract fun recentSearchDao(): RecentSearchDao
 

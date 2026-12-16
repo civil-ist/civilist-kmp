@@ -23,6 +23,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.NegentropySynchronizeRequest
 import mobi.giza.compose.database.model.Participant
 import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
@@ -34,6 +35,7 @@ import mobi.giza.compose.database.model.types.FrostSigningSubject
 import mobi.giza.compose.database.model.types.SynchronizationFilter
 import mobi.giza.compose.extensions.shortened
 import mobi.giza.compose.managers.FrostSigningManager
+import mobi.giza.compose.nostr.ChatReactions
 import mobi.giza.compose.nostr.ChatThreads
 import mobi.giza.compose.nostr.MemberProfileSync
 import mobi.giza.compose.nostr.Nip17Filters
@@ -80,6 +82,22 @@ class ChatMessageListViewModel(
 
     /** The root `marmotInnerEventId` of the currently open Slack-style thread pane, or null. */
     var activeThreadRootEventId: HexKey? by mutableStateOf(null)
+        private set
+
+    /** Stored reactions for this room, keyed by lowercase target protocol event ID. */
+    var reactionsByTargetEventId: Map<HexKey, List<ChatReactions.ReactionEntry>> by mutableStateOf(emptyMap())
+        private set
+
+    /** Message and optional initial emoji filter for the open reaction details sheet, or null. */
+    var reactionDetailsTarget: Pair<ChatMessage, String?>? by mutableStateOf(null)
+        private set
+
+    /** Message for which the full emoji picker sheet is open, or null. */
+    var emojiPickerTargetMessage: ChatMessage? by mutableStateOf(null)
+        private set
+
+    /** Session-recent emojis picked in this conversation, newest first. */
+    var recentEmojis: List<String> by mutableStateOf(emptyList())
         private set
 
     /**
@@ -252,6 +270,7 @@ class ChatMessageListViewModel(
     private var initiated: Boolean = false
     private var participantsObserver: Job? = null
     private var feedObserver: Job? = null
+    private var reactionsObserver: Job? = null
     private var proposalsObserver: Job? = null
     private var ceremoniesObserver: Job? = null
 
@@ -287,6 +306,7 @@ class ChatMessageListViewModel(
         scheduleSynchronization()
         observeParticipants()
         observeChatRoomFeed()
+        observeReactions()
         observeProposalsAwaitingYou()
         observeCeremoniesAwaitingYou()
         askForGroupHistory()
@@ -431,6 +451,91 @@ class ChatMessageListViewModel(
             runCatching {
                 frostSigningRepository.resumeAnswered(localChatRoom)
             }.onFailure { logger.w(throwable = it) { "Could not resume this room's signing sessions" } }
+        }
+    }
+
+    fun canReactTo(message: ChatMessage): Boolean =
+        localChatRoom.chatRoom.leftGroupAt == null &&
+            ChatReactions.targetEventIdFor(message) != null
+
+    fun reactionTalliesFor(message: ChatMessage): List<ChatReactions.ReactionTally> {
+        val targetId = ChatReactions.targetEventIdFor(message) ?: return emptyList()
+        val entries = reactionsByTargetEventId[targetId].orEmpty()
+        return ChatReactions.tallyReactions(entries, localChatRoom.chatRoom.userPublicKey)
+    }
+
+    fun reactionsFor(message: ChatMessage): List<ChatReactions.ReactionEntry> {
+        val targetId = ChatReactions.targetEventIdFor(message) ?: return emptyList()
+        val entries = reactionsByTargetEventId[targetId].orEmpty()
+        return ChatReactions.deduplicateParticipants(entries, localChatRoom.chatRoom.userPublicKey)
+    }
+
+    fun toggleReaction(
+        message: ChatMessage,
+        emoji: String,
+        onError: (Throwable) -> Unit = {},
+    ) {
+        if (!canReactTo(message)) return
+        openMessageActionsFor = null
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val added = chatRepository.toggleReaction(
+                    localChatRoom = localChatRoom,
+                    targetMessage = message,
+                    emoji = emoji,
+                )
+                if (added) {
+                    recordRecentEmoji(emoji)
+                }
+            }.onFailure { err ->
+                logger.w("Failed to toggle reaction on message ${message.id}: ${err.message}")
+                onError(err)
+            }
+        }
+    }
+
+    fun recordRecentEmoji(emoji: String) {
+        recentEmojis = ChatReactions.recordRecentEmoji(recentEmojis, emoji)
+    }
+
+    fun openReactionDetails(message: ChatMessage, initialEmoji: String? = null) {
+        reactionDetailsTarget = message to initialEmoji
+        openMessageActionsFor = null
+    }
+
+    fun closeReactionDetails() {
+        reactionDetailsTarget = null
+    }
+
+    fun openReactionEmojiPicker(message: ChatMessage) {
+        emojiPickerTargetMessage = message
+        openMessageActionsFor = null
+    }
+
+    fun closeReactionEmojiPicker() {
+        emojiPickerTargetMessage = null
+    }
+
+    private fun observeReactions() {
+        if (reactionsObserver != null) return
+        reactionsObserver = viewModelScope.launch(Dispatchers.IO) {
+            chatRepository.observeChatReactionsByChatRoomId(localChatRoom.chatRoom.id)
+                .distinctUntilChanged()
+                .collect { rows ->
+                    val grouped = LinkedHashMap<HexKey, MutableList<ChatReactions.ReactionEntry>>()
+                    for (row in rows) {
+                        grouped.getOrPut(row.targetEventId) { mutableListOf() }.add(
+                            ChatReactions.ReactionEntry(
+                                eventId = row.eventId,
+                                targetEventId = row.targetEventId,
+                                reactorPublicKey = row.reactorPublicKey,
+                                emoji = row.emoji,
+                                createdAt = row.createdAt,
+                            )
+                        )
+                    }
+                    reactionsByTargetEventId = grouped
+                }
         }
     }
 

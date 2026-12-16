@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.outlined.AddReaction
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -23,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import mobi.giza.compose.resources.Res
+import mobi.giza.compose.resources.add_reaction
 import mobi.giza.compose.resources.copy_message
 import mobi.giza.compose.resources.reply_in_thread
 import mobi.giza.compose.ui.theme.spacing
@@ -42,11 +44,12 @@ import org.jetbrains.compose.resources.stringResource
 internal fun BoxScope.FloatingMessageHoverActions(
     visible: Boolean,
     alignment: Alignment,
+    onReact: (() -> Unit)? = null,
     onReplyInThread: (() -> Unit)? = null,
     onCopy: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val hasActions = onReplyInThread != null || onCopy != null
+    val hasActions = onReact != null || onReplyInThread != null || onCopy != null
     val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
     Box(
@@ -69,6 +72,16 @@ internal fun BoxScope.FloatingMessageHoverActions(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onReact != null) {
+                        IconButton(onClick = onReact) {
+                            Icon(
+                                imageVector = Icons.Outlined.AddReaction,
+                                contentDescription = stringResource(Res.string.add_reaction),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
                     if (onReplyInThread != null) {
                         IconButton(onClick = onReplyInThread) {
                             Icon(

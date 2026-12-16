@@ -50,6 +50,9 @@ interface GiftWrapPayloadDao {
     )
     suspend fun getByChatRoomAndKinds(chatRoomId: String, kinds: List<Kind>): List<GiftWrapPayload>
 
+    @Query("SELECT * FROM GiftWrapPayload WHERE chatRoomId = :chatRoomId AND kind = :kind")
+    fun observeByChatRoomAndKind(chatRoomId: String, kind: Kind): Flow<List<GiftWrapPayload>>
+
     /**
      * Every payload of [kinds], in whichever room it was filed: a confederation's ceremony looks
      * here for what was sent to it before its owner joined, since a sender whose statements differ

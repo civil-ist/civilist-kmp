@@ -12,6 +12,7 @@ import mobi.giza.compose.database.model.traits.UserViewableEntity
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
+import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.tags.people.PTag
 import com.vitorpamplona.quartz.nip01Core.tags.people.taggedUsers
@@ -129,6 +130,18 @@ data class GiftWrapPayload(
     fun parseSubject(): String? {
         return tags.subject()
     }
+
+    /**
+     * Canonical NIP-59 rumor ID (`sha256` of `[0, pubKey, createdAt, kind, tags, content]`).
+     * Differs from [id] on inbound rows where [GiftWrapSeal.decryptGiftWrapPayload] stored `seal.id`.
+     */
+    fun rumorEventId(): HexKey = EventHasher.hashId(
+        pubKey = publicKey,
+        createdAt = createdAt.epochSeconds,
+        kind = kind,
+        tags = tags,
+        content = content,
+    ).lowercase()
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

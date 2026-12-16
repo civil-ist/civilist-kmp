@@ -1309,10 +1309,25 @@ abstract class NostrDao(
                                     )
                                 }
                             } else if (decryptedGiftWrapPayload.kind == com.vitorpamplona.quartz.nip25Reactions.ReactionEvent.KIND) {
-                                // A reaction. Giza does not show reactions yet; it has already
-                                // confirmed the message it reacts to, above
-                                // (docs/delivery-receipts.md, Phase 4), and that is all it is for.
-                                logger.d("Reaction: id=${decryptedGiftWrapPayload.id.take(8)}… filed as delivery evidence only")
+                                mobi.giza.compose.managers.ChatReactionManager.recordInboundReaction(
+                                    database = database,
+                                    chatRoomId = decryptedGiftWrapPayload.chatRoomId,
+                                    eventId = decryptedGiftWrapPayload.rumorEventId(),
+                                    reactorPublicKey = decryptedGiftWrapPayload.publicKey,
+                                    tags = decryptedGiftWrapPayload.tags,
+                                    content = decryptedGiftWrapPayload.content,
+                                    createdAt = decryptedGiftWrapPayload.createdAt,
+                                    expiresAt = decryptedGiftWrapPayload.expiresAt,
+                                )
+                                logger.d("Reaction: id=${decryptedGiftWrapPayload.id.take(8)}… recorded")
+                            } else if (decryptedGiftWrapPayload.kind == com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent.KIND) {
+                                mobi.giza.compose.managers.ChatReactionManager.applyInboundDeletion(
+                                    database = database,
+                                    chatRoomId = decryptedGiftWrapPayload.chatRoomId,
+                                    senderPublicKey = decryptedGiftWrapPayload.publicKey,
+                                    tags = decryptedGiftWrapPayload.tags,
+                                )
+                                logger.d("Deletion: id=${decryptedGiftWrapPayload.id.take(8)}… applied")
                             } else {
                                 logger.w("Unsupported event: id=${decryptedGiftWrapPayload.id.take(8)}… kind=${decryptedGiftWrapPayload.kind}")
                             }
