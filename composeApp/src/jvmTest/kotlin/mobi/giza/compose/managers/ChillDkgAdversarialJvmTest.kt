@@ -17,7 +17,11 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.DkgParticipantMessage
 import mobi.giza.compose.database.model.DkgSession
@@ -351,6 +355,102 @@ class ChillDkgAdversarialJvmTest {
     }
 
     @Test
+    fun `abandon winning the terminal race suppresses completion`(): Unit = runBlocking {
+        CeremonyNetwork.nip17(size = 2).use { network ->
+            val (ceremony, finalRound2) = readyToFinalize(network)
+            val coordinator = network.coordinator
+            val finalizeEntered = CompletableDeferred<Unit>()
+            val releaseFinalize = CompletableDeferred<Unit>()
+            ChillDkgRitualManager.beforeCompleteCommitForTest = { session ->
+                if (session.id == ceremony.id && session.userPublicKey == coordinator.publicKey) {
+                    ChillDkgRitualManager.beforeCompleteCommitForTest = null
+                    finalizeEntered.complete(Unit)
+                    releaseFinalize.await()
+                }
+            }
+
+            try {
+                val finalizing = async(Dispatchers.Default) {
+                    process(network, coordinator, finalRound2)
+                }
+                finalizeEntered.await()
+
+                assertTrue(ChillDkgRitualManager.abandon(coordinator.db, network.room(coordinator), ceremony.id))
+                val failed = assertNotNull(network.session(coordinator, ceremony.id))
+                assertEquals(DkgRitualStage.FAILED, failed.stage)
+                assertNull(failed.thresholdPublicKey)
+                assertNull(failed.secretShare)
+
+                releaseFinalize.complete(Unit)
+                finalizing.await()
+                process(network, coordinator, finalRound2)
+
+                assertEquals(failed, network.session(coordinator, ceremony.id))
+                assertEquals(0, transcriptCount(network, coordinator, ceremony.id, ChatMessage.TYPE_DKG_COMPLETE))
+                assertEquals(1, transcriptCount(network, coordinator, ceremony.id, ChatMessage.TYPE_DKG_FAILED))
+                assertEquals(
+                    1,
+                    network.sent(coordinator, DkgRitualEvents.FAILURE).count {
+                        DkgRitualEvents.parseSessionId(it.tags) == ceremony.id
+                    },
+                )
+            } finally {
+                releaseFinalize.complete(Unit)
+                ChillDkgRitualManager.beforeCompleteCommitForTest = null
+                ChillDkgRitualManager.beforeFailCommitForTest = null
+            }
+        }
+    }
+
+    @Test
+    fun `completion winning the terminal race suppresses abandon transcript and broadcast`(): Unit = runBlocking {
+        CeremonyNetwork.nip17(size = 2).use { network ->
+            val (ceremony, finalRound2) = readyToFinalize(network)
+            val coordinator = network.coordinator
+            val abandonEntered = CompletableDeferred<Unit>()
+            val releaseAbandon = CompletableDeferred<Unit>()
+            ChillDkgRitualManager.beforeFailCommitForTest = { session ->
+                if (session.id == ceremony.id && session.userPublicKey == coordinator.publicKey) {
+                    ChillDkgRitualManager.beforeFailCommitForTest = null
+                    abandonEntered.complete(Unit)
+                    releaseAbandon.await()
+                }
+            }
+
+            try {
+                val abandoning = async(Dispatchers.Default) {
+                    ChillDkgRitualManager.abandon(coordinator.db, network.room(coordinator), ceremony.id)
+                }
+                abandonEntered.await()
+                val finalizing = async(Dispatchers.Default) {
+                    process(network, coordinator, finalRound2)
+                }
+                finalizing.await()
+                val completed = assertNotNull(network.session(coordinator, ceremony.id))
+                assertEquals(DkgRitualStage.COMPLETE, completed.stage, completed.failureReason)
+                assertNotNull(completed.secretShare)
+
+                releaseAbandon.complete(Unit)
+                assertFalse(abandoning.await())
+                process(network, coordinator, finalRound2)
+
+                assertEquals(completed, network.session(coordinator, ceremony.id))
+                assertEquals(1, transcriptCount(network, coordinator, ceremony.id, ChatMessage.TYPE_DKG_COMPLETE))
+                assertEquals(0, transcriptCount(network, coordinator, ceremony.id, ChatMessage.TYPE_DKG_FAILED))
+                assertTrue(
+                    network.sent(coordinator, DkgRitualEvents.FAILURE).none {
+                        DkgRitualEvents.parseSessionId(it.tags) == ceremony.id
+                    },
+                )
+            } finally {
+                releaseAbandon.complete(Unit)
+                ChillDkgRitualManager.beforeCompleteCommitForTest = null
+                ChillDkgRitualManager.beforeFailCommitForTest = null
+            }
+        }
+    }
+
+    @Test
     fun `local thresholds below two or above the roster are refused`(): Unit = runBlocking {
         CeremonyNetwork.nip17(size = 3).use { network ->
             listOf(-1, 0, 1, 4).forEach { threshold ->
@@ -410,6 +510,62 @@ class ChillDkgAdversarialJvmTest {
     }
 
     @Test
+    fun `case-insensitive participant and coordinator duplicates are refused`(): Unit = runBlocking {
+        CeremonyNetwork.nip17(size = 3).use { network ->
+            network.propose(threshold = 2)
+            val template = network.sent(network.coordinator, DkgRitualEvents.PROPOSAL).single()
+            val receiver = network.devices[1]
+            val aliases = listOf(receiver.publicKey.uppercase(), network.coordinator.publicKey.uppercase())
+
+            aliases.forEachIndexed { index, alias ->
+                val duplicateId = "e${index + 1}".repeat(32)
+                val tags = replaceTag(template.tags, DkgSessionIdTag.TAG_NAME, duplicateId) + arrayOf("p", alias)
+
+                ingress(network, receiver, rewrite(template, tags = tags))
+
+                assertNull(network.session(receiver, duplicateId), "duplicate alias $index was accepted")
+                assertTrue(messages(receiver, duplicateId).isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun `uppercase participants and authors retain one canonical quorum`(): Unit = runBlocking {
+        CeremonyNetwork.nip17(size = 3).use { network ->
+            val everyone = network.devices.map { it.publicKey }.toSet()
+            val ceremony = network.propose(
+                threshold = 2,
+                participants = everyone + everyone.map { it.uppercase() },
+            )
+            assertEquals(everyone, ceremony.participantPublicKeySet())
+            assertEquals(everyone.size, ceremony.participantCount)
+            assertEquals(network.coordinator.publicKey, ceremony.coordinatorPublicKey)
+
+            network.tamper = { _, _, event ->
+                val tags = event.tags.map { tag ->
+                    if (tag.firstOrNull() == "p" && tag.size > 1) {
+                        tag.copyOf().also { it[1] = it[1].uppercase() }
+                    } else {
+                        tag
+                    }
+                }.toTypedArray()
+                rewrite(event, pubKey = event.pubKey.uppercase(), tags = tags)
+            }
+            complete(network, ceremony.id, duplicate = true)
+
+            network.devices.forEach { device ->
+                val session = assertNotNull(network.session(device, ceremony.id))
+                assertEquals(everyone, session.participantPublicKeySet())
+                assertEquals(everyone.size, session.participantCount)
+                assertEquals(network.coordinator.publicKey, session.coordinatorPublicKey)
+                assertTrue(messages(device, ceremony.id).all {
+                    it.participantPublicKey == it.participantPublicKey.lowercase()
+                })
+            }
+        }
+    }
+
+    @Test
     fun `a two-of-two ceremony completes`(): Unit = runBlocking {
         assertBoundary(size = 2, threshold = 2)
     }
@@ -429,6 +585,39 @@ class ChillDkgAdversarialJvmTest {
             }
         }
     }
+
+    private suspend fun readyToFinalize(network: CeremonyNetwork): Pair<DkgSession, Event> {
+        val ceremony = network.propose(threshold = 2)
+        network.deliverUntilQuiet()
+        joinAll(network, ceremony.id)
+        deliverKind(network, DkgRitualEvents.HOST_KEY)
+        deliverKind(network, DkgRitualEvents.ROUND_1)
+        deliverKind(network, DkgRitualEvents.COORDINATOR_ROUND_1)
+        val finalRound2 = network.sent(network.devices[1], DkgRitualEvents.ROUND_2)
+            .single { DkgRitualEvents.parseSessionId(it.tags) == ceremony.id }
+        assertNull(network.session(network.coordinator, ceremony.id)?.certificate)
+        return ceremony to finalRound2
+    }
+
+    private suspend fun deliverKind(network: CeremonyNetwork, kind: Int) {
+        val queued = network.devices.flatMap { sender ->
+            network.sent(sender, kind).map { sender to it }
+        }
+        queued.forEach { (sender, event) ->
+            network.devices.filter { it !== sender }.forEach { receiver ->
+                process(network, receiver, event)
+            }
+        }
+    }
+
+    private suspend fun transcriptCount(
+        network: CeremonyNetwork,
+        device: CeremonyNetwork.Device,
+        sessionId: String,
+        messageType: String,
+    ): Int = device.db.chatMessageDao().getChatMessagesByChatRoomId(network.roomId)
+        .map { it.chatMessage }
+        .count { it.dkgSessionId == sessionId && it.messageType == messageType }
 
     private suspend fun complete(
         network: CeremonyNetwork,
@@ -632,9 +821,10 @@ class ChillDkgAdversarialJvmTest {
 
     private fun rewrite(
         event: Event,
+        pubKey: HexKey = event.pubKey,
         tags: Array<Array<String>> = event.tags,
         content: String = event.content,
-    ): Event = ritualEvent(event.pubKey, event.kind, tags, content, event.createdAt)
+    ): Event = ritualEvent(pubKey, event.kind, tags, content, event.createdAt)
 
     private fun replaceTag(
         tags: Array<Array<String>>,

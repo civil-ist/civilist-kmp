@@ -95,6 +95,9 @@ object ChillDkgRitualManager {
 
     private val logger = Logger.withTag(TAG)
 
+    internal var beforeCompleteCommitForTest: (suspend (DkgSession) -> Unit)? = null
+    internal var beforeFailCommitForTest: (suspend (DkgSession) -> Unit)? = null
+
     /**
      * Domain separator for deriving the ChillDKG host key. The host key must NOT
      * be the nostr identity key: reusing one secret across two protocols means a
@@ -142,7 +145,9 @@ object ChillDkgRitualManager {
      * or ChillDKG rejects the session, so it must be counted over people.
      */
     fun memberPublicKeys(localChatRoom: LocalChatRoom): Set<HexKey> =
-        localChatRoom.localParticipants.map { it.participant.participantPublicKey }.toSet()
+        localChatRoom.localParticipants.map { it.participant.participantPublicKey.lowercase() }.toSet()
+
+    private fun Set<HexKey>.normalized(): Set<HexKey> = map { it.lowercase() }.toSet()
 
     /**
      * Whether a group of this size can hold a shared key at all. Read by the UI
@@ -174,7 +179,7 @@ object ChillDkgRitualManager {
      * participants, so reading the room gave the same answer.
      */
     fun participantsOf(session: DkgSession, localChatRoom: LocalChatRoom): Set<HexKey> =
-        session.participantPublicKeySet() ?: memberPublicKeys(localChatRoom)
+        session.participantPublicKeySet()?.normalized() ?: memberPublicKeys(localChatRoom)
 
     /**
      * Opens a ritual, making this device the coordinator. An ask repeated while the
@@ -210,11 +215,12 @@ object ChillDkgRitualManager {
         participantPublicKeys: Set<HexKey>? = null,
         subject: String? = null,
     ): DkgSession {
+        val userPublicKey = userPublicKey.lowercase()
 
         // Built the way a receiver rebuilds it from the proposal — the p-tags
         // `broadcast` writes, plus this device — so both sides count the same `n`
         // even if the room's own rows have drifted.
-        val members = (participantPublicKeys ?: memberPublicKeys(localChatRoom)) + userPublicKey
+        val members = (participantPublicKeys ?: memberPublicKeys(localChatRoom)).normalized() + userPublicKey
 
         // The room's own name, which names a group's own ceremony only when it is
         // the room's first: a second group made by the same people lands in the
@@ -275,7 +281,7 @@ object ChillDkgRitualManager {
         // participant outside it is an `n` that can never be met. Checked here
         // because `SubgroupManager.refuseSubgroup` checking it is a screen not
         // drawing something, which is not a guard.
-        val room = memberPublicKeys(localChatRoom) + localChatRoom.chatRoom.userPublicKey
+        val room = memberPublicKeys(localChatRoom) + localChatRoom.chatRoom.userPublicKey.lowercase()
         require(room.containsAll(members)) {
             "A ceremony in ${localChatRoom.chatRoom.id} cannot include " +
                 "${(members - room).joinToString { it.take(8) }}, who are not in it"
@@ -484,7 +490,7 @@ object ChillDkgRitualManager {
         userPublicKey: HexKey,
         nostrPrivateKey: ByteArray
     ): Int {
-        val running = database.dkgSessionDao().getRunningSessionsFor(userPublicKey)
+        val running = database.dkgSessionDao().getRunningSessionsFor(userPublicKey.lowercase())
 
         running.forEach { session ->
             val localChatRoom = database.chatRoomDao().findChatRoomById(session.chatRoomId)
@@ -518,6 +524,8 @@ object ChillDkgRitualManager {
         userPublicKey: HexKey,
         nostrPrivateKey: ByteArray
     ): DkgSession? {
+        val userPublicKey = userPublicKey.lowercase()
+        val coordinatorPublicKey = innerEvent.pubKey.lowercase()
         database.dkgSessionDao().getSessionById(sessionId)?.let { return it }
 
         // The receiving half of `proposeRitual`'s refusal. A build from before it
@@ -543,12 +551,12 @@ object ChillDkgRitualManager {
         // ceremony is run by some of the room, and every member outside the set
         // drops the proposal below rather than joining a ceremony they were not
         // picked for.
-        val taggedParticipants = innerEvent.tags.taggedUsers().map { it.pubKey }
-        if (taggedParticipants.size != taggedParticipants.toSet().size) {
+        val taggedParticipants = innerEvent.tags.taggedUsers().map { it.pubKey.lowercase() }
+        if (taggedParticipants.size != taggedParticipants.toSet().size || coordinatorPublicKey in taggedParticipants) {
             logger.w("DKG proposal $sessionId repeats a participant; dropping")
             return null
         }
-        val members = participantsFrom(innerEvent)
+        val members = taggedParticipants.toSet() + coordinatorPublicKey
 
         if (userPublicKey !in members) {
             logger.i("DKG proposal $sessionId does not include this device; dropping")
@@ -588,7 +596,7 @@ object ChillDkgRitualManager {
             // such a proposal can do is ask: the birth certificate two steps later
             // needs the parent's own quorum, which is the check that was always
             // going to be the check.
-            coordinatorPublicKey = innerEvent.pubKey,
+            coordinatorPublicKey = coordinatorPublicKey,
             userPublicKey = userPublicKey,
             threshold = threshold,
             participantCount = members.size,
@@ -712,15 +720,16 @@ object ChillDkgRitualManager {
         session: DkgSession,
         innerEvent: Event
     ): Boolean {
+        val authorPublicKey = innerEvent.pubKey.lowercase()
         when (innerEvent.kind) {
             DkgRitualEvents.PROPOSAL -> Unit // handled by acceptProposal; host key already published
 
             DkgRitualEvents.HOST_KEY,
             DkgRitualEvents.ROUND_1,
             DkgRitualEvents.ROUND_2 -> {
-                if (innerEvent.pubKey !in participantsOf(session, localChatRoom)) {
+                if (authorPublicKey !in participantsOf(session, localChatRoom)) {
                     logger.w(
-                        "Ritual ${session.id}: kind ${innerEvent.kind} from ${innerEvent.pubKey.take(8)}, " +
+                        "Ritual ${session.id}: kind ${innerEvent.kind} from ${authorPublicKey.take(8)}, " +
                             "who is not in it; ignoring"
                     )
                     return true
@@ -728,7 +737,7 @@ object ChillDkgRitualManager {
 
                 if (
                     innerEvent.kind == DkgRitualEvents.HOST_KEY &&
-                    innerEvent.pubKey.equals(session.userPublicKey, ignoreCase = true) &&
+                    authorPublicKey == session.userPublicKey.lowercase() &&
                     !innerEvent.content.equals(session.hostPublicKey, ignoreCase = true)
                 ) {
                     logger.w("Ritual ${session.id}: local HOST_KEY does not match this device's pinned host key; ignoring")
@@ -754,7 +763,7 @@ object ChillDkgRitualManager {
                 // upsert below absorbs that, but a chat row has no key to absorb it
                 // with.
                 val knownRow = database.dkgSessionDao()
-                    .getMessage(session.id, innerEvent.kind, innerEvent.pubKey)
+                    .getMessage(session.id, innerEvent.kind, authorPublicKey)
 
                 // Written once, on first arrival. Its `createdAt` is when this
                 // device first heard from that member at that step, and the ritual
@@ -766,28 +775,28 @@ object ChillDkgRitualManager {
                     database.dkgSessionDao().upsert(
                         DkgParticipantMessage(
                             sessionId = session.id,
-                            participantPublicKey = innerEvent.pubKey,
+                            participantPublicKey = authorPublicKey,
                             kind = innerEvent.kind,
                             payload = innerEvent.content,
                             keyPackageEventId = keyPackageEventId,
                         )
                     )
 
-                    announceStep(database, session, innerEvent.kind, innerEvent.pubKey)
+                    announceStep(database, session, innerEvent.kind, authorPublicKey)
                 }
 
                 if (
                     innerEvent.kind == DkgRitualEvents.HOST_KEY &&
                     keyPackageEventId != null &&
-                    !innerEvent.pubKey.equals(session.userPublicKey, ignoreCase = true)
+                    authorPublicKey != session.userPublicKey.lowercase()
                 ) {
                     runCatching {
                         if (database.marmotKeyPackageDao().getMarmotKeyPackageById(keyPackageEventId) == null) {
                             KeyPackageByIdSync.enqueueFetchById(
                                 database = database,
                                 keyPackageEventId = keyPackageEventId,
-                                authorPublicKey = innerEvent.pubKey,
-                                ownerPublicKey = session.userPublicKey,
+                                authorPublicKey = authorPublicKey,
+                                ownerPublicKey = session.userPublicKey.lowercase(),
                             )
                         }
                     }.onFailure { e ->
@@ -814,7 +823,7 @@ object ChillDkgRitualManager {
                 }
 
                 if (!known) {
-                    announceStep(database, session, innerEvent.kind, innerEvent.pubKey)
+                    announceStep(database, session, innerEvent.kind, authorPublicKey)
                 }
             }
 
@@ -832,7 +841,7 @@ object ChillDkgRitualManager {
                 }
 
                 if (!known) {
-                    announceStep(database, session, innerEvent.kind, innerEvent.pubKey)
+                    announceStep(database, session, innerEvent.kind, authorPublicKey)
                 }
             }
 
@@ -841,9 +850,9 @@ object ChillDkgRitualManager {
                 // member can read a subgroup's proposal, and so could name its
                 // session -- but a member who was never in it walking away is not
                 // the ceremony failing.
-                if (innerEvent.pubKey !in participantsOf(session, localChatRoom)) {
+                if (authorPublicKey !in participantsOf(session, localChatRoom)) {
                     logger.w(
-                        "Ritual ${session.id}: FAILURE from ${innerEvent.pubKey.take(8)}, " +
+                        "Ritual ${session.id}: FAILURE from ${authorPublicKey.take(8)}, " +
                             "who is not in it; ignoring"
                     )
                     return true
@@ -852,8 +861,8 @@ object ChillDkgRitualManager {
                 fail(
                     database = database,
                     session = session,
-                    reason = "Abandoned by ${innerEvent.pubKey.take(8)}: ${innerEvent.content}",
-                    culprit = innerEvent.pubKey
+                    reason = "Abandoned by ${authorPublicKey.take(8)}: ${innerEvent.content}",
+                    culprit = authorPublicKey
                 )
                 return false
             }
@@ -863,7 +872,7 @@ object ChillDkgRitualManager {
     }
 
     private fun isFromCoordinator(session: DkgSession, innerEvent: Event): Boolean {
-        if (innerEvent.pubKey == session.coordinatorPublicKey) return true
+        if (innerEvent.pubKey.equals(session.coordinatorPublicKey, ignoreCase = true)) return true
 
         logger.w(
             "Ritual ${session.id}: kind ${innerEvent.kind} from " +
@@ -924,7 +933,7 @@ object ChillDkgRitualManager {
             }
             session = moveTo(database, session, DkgRitualStage.COLLECTING_ROUND_1)
 
-            if (session.isCoordinator() && session.coordinatorRound1 == null) {
+            if (session.coordinatorPublicKey.equals(session.userPublicKey, ignoreCase = true) && session.coordinatorRound1 == null) {
                 val pmsgs1 = orderedPayloads(database, session, DkgRitualEvents.ROUND_1) ?: return
                 val cmsg1 = coordinatorStep1(pmsgs1, hostPublicKeys, session).message.toHex()
 
@@ -965,7 +974,7 @@ object ChillDkgRitualManager {
             }
             session = moveTo(database, session, DkgRitualStage.COLLECTING_ROUND_2)
 
-            if (session.isCoordinator() && session.certificate == null) {
+            if (session.coordinatorPublicKey.equals(session.userPublicKey, ignoreCase = true) && session.certificate == null) {
                 val pmsgs2 = orderedPayloads(database, session, DkgRitualEvents.ROUND_2) ?: return
 
                 // Rebuild the coordinator state from the round-1 messages rather
@@ -996,20 +1005,20 @@ object ChillDkgRitualManager {
             )
             output.fault.raiseIfFaulty("finalize")
 
-            update(database, session) {
-                it.copy(
-                    stage = DkgRitualStage.COMPLETE,
-                    thresholdPublicKey = output.thresholdPublicKey?.value?.toHex(),
-                    secretShare = output.secretShare?.value?.toHex(),
-                    // Kept for signing, which needs every participant's public
-                    // share to place and check the signers. In participant order,
-                    // the same order the ids are derived from.
-                    publicShares = output.publicShares
-                        .joinToString(",") { share -> share.value.toHex() }
-                        .takeIf { output.publicShares.isNotEmpty() },
-                    recoveryData = output.recovery?.toHex()
-                )
-            }
+            val publicShares = output.publicShares
+                .joinToString(",") { share -> share.value.toHex() }
+                .takeIf { output.publicShares.isNotEmpty() }
+            beforeCompleteCommitForTest?.invoke(session)
+            val completed = database.dkgSessionDao().completeIfRunning(
+                sessionId = session.id,
+                thresholdPublicKey = output.thresholdPublicKey?.value?.toHex(),
+                secretShare = output.secretShare?.value?.toHex(),
+                publicShares = publicShares,
+                recoveryData = output.recovery?.toHex(),
+                updatedAt = Clock.System.now(),
+            ) == 1
+            if (!completed) return
+
             announce(
                 database = database,
                 session = session,
@@ -1032,14 +1041,15 @@ object ChillDkgRitualManager {
             // Either way the key is not usable, so say so rather than leaving a
             // spinner running forever.
             logger.e("DKG ritual $sessionId failed", e)
-            fail(database, session, e.message ?: e::class.simpleName ?: "Unknown error")
-            broadcast(
-                database = database,
-                localChatRoom = localChatRoom,
-                session = session,
-                kind = DkgRitualEvents.FAILURE,
-                content = e.message ?: "Ritual failed"
-            )
+            if (fail(database, session, e.message ?: e::class.simpleName ?: "Unknown error")) {
+                broadcast(
+                    database = database,
+                    localChatRoom = localChatRoom,
+                    session = session,
+                    kind = DkgRitualEvents.FAILURE,
+                    content = e.message ?: "Ritual failed"
+                )
+            }
         }
     }
 
@@ -1056,9 +1066,11 @@ object ChillDkgRitualManager {
         database: GizaDatabase,
         session: DkgSession
     ): List<PublicKey>? {
-        val allowed = session.participantPublicKeySet()
+        val allowed = session.participantPublicKeySet()?.normalized()
         val hostKeys = database.dkgSessionDao().getMessagesByKind(session.id, DkgRitualEvents.HOST_KEY)
-            .let { rows -> if (allowed != null) rows.filter { it.participantPublicKey in allowed } else rows }
+            .let { rows ->
+                if (allowed != null) rows.filter { it.participantPublicKey.lowercase() in allowed } else rows
+            }
 
         if (hostKeys.size < session.participantCount) {
             logger.d("Ritual ${session.id}: ${hostKeys.size}/${session.participantCount} host keys")
@@ -1134,15 +1146,27 @@ object ChillDkgRitualManager {
         session: DkgSession,
         kind: Kind
     ): List<ByteArray>? {
-        val allowedParticipants = session.participantPublicKeySet()
+        val allowedParticipants = session.participantPublicKeySet()?.normalized()
         val hostKeyByParticipant = database.dkgSessionDao()
             .getMessagesByKind(session.id, DkgRitualEvents.HOST_KEY)
-            .let { rows -> if (allowedParticipants != null) rows.filter { it.participantPublicKey in allowedParticipants } else rows }
-            .associate { it.participantPublicKey to it.payload }
+            .let { rows ->
+                if (allowedParticipants != null) {
+                    rows.filter { it.participantPublicKey.lowercase() in allowedParticipants }
+                } else {
+                    rows
+                }
+            }
+            .associate { it.participantPublicKey.lowercase() to it.payload }
 
         val messages = database.dkgSessionDao()
             .getMessagesByKind(session.id, kind)
-            .let { rows -> if (allowedParticipants != null) rows.filter { it.participantPublicKey in allowedParticipants } else rows }
+            .let { rows ->
+                if (allowedParticipants != null) {
+                    rows.filter { it.participantPublicKey.lowercase() in allowedParticipants }
+                } else {
+                    rows
+                }
+            }
         if (messages.size < session.participantCount) {
             logger.d("Ritual ${session.id}: ${messages.size}/${session.participantCount} of kind $kind")
             return null
@@ -1152,7 +1176,7 @@ object ChillDkgRitualManager {
         // participant order. A message from someone who never published a host key
         // cannot be placed, and a short list would be rejected by ChillDKG anyway.
         val orderable = messages.mapNotNull { message ->
-            hostKeyByParticipant[message.participantPublicKey]?.let { hostKey ->
+            hostKeyByParticipant[message.participantPublicKey.lowercase()]?.let { hostKey ->
                 hostKey.lowercase() to message.payload
             }
         }
@@ -1174,7 +1198,7 @@ object ChillDkgRitualManager {
     ): DkgParticipantMessage? = database.dkgSessionDao().getMessage(
         sessionId = session.id,
         kind = kind,
-        participantPublicKey = session.userPublicKey
+        participantPublicKey = session.userPublicKey.lowercase()
     )
 
     /**
@@ -1223,17 +1247,19 @@ object ChillDkgRitualManager {
         // fault of its own -- which amounts to the same thing from the group's side,
         // since hitting one makes this device broadcast FAILURE in turn.
         culprit: HexKey = session.userPublicKey
-    ) {
-        // Read before writing so the notice goes out once. A ritual can be failed
-        // from two directions -- a FAILURE message from a member, and a fault raised
-        // locally -- and the group does not need to be told twice.
+    ): Boolean {
         val current = database.dkgSessionDao().getSessionById(session.id) ?: session
-        if (current.stage == DkgRitualStage.FAILED || current.stage == DkgRitualStage.COMPLETE) return
-        if (current.origin != KeyOrigin.CEREMONY) return
+        if (current.stage == DkgRitualStage.FAILED || current.stage == DkgRitualStage.COMPLETE) return false
+        if (current.origin != KeyOrigin.CEREMONY) return false
 
-        update(database, current) {
-            it.copy(stage = DkgRitualStage.FAILED, failureReason = reason)
-        }
+        beforeFailCommitForTest?.invoke(current)
+        val failed = database.dkgSessionDao().failIfRunning(
+            sessionId = current.id,
+            reason = reason,
+            updatedAt = Clock.System.now(),
+        ) == 1
+        if (!failed) return false
+
         announce(
             database = database,
             session = current,
@@ -1246,6 +1272,7 @@ object ChillDkgRitualManager {
                 "and it is safe to run it again.",
             actor = culprit
         )
+        return true
     }
 
     private suspend fun announceStarted(database: GizaDatabase, session: DkgSession) = announce(
@@ -1328,14 +1355,15 @@ object ChillDkgRitualManager {
             return false
         }
 
-        if (session.userPublicKey !in participantsOf(session, localChatRoom)) {
+        if (session.userPublicKey.lowercase() !in participantsOf(session, localChatRoom)) {
             logger.w("Ritual $sessionId does not include this device; not abandoning it")
             return false
         }
 
         logger.i("Abandoning ritual $sessionId")
 
-        fail(database, session, ABANDONED)
+        if (!fail(database, session, ABANDONED)) return false
+
         broadcast(
             database = database,
             localChatRoom = localChatRoom,
@@ -1545,10 +1573,11 @@ object ChillDkgRitualManager {
         content: String,
         actor: HexKey
     ) {
+        val actorPublicKey = actor.lowercase()
         database.chatMessageDao().upsert(
             ChatMessage(
-                senderPublicKey = actor,
-                isUserMessage = actor == session.userPublicKey,
+                senderPublicKey = actorPublicKey,
+                isUserMessage = actorPublicKey == session.userPublicKey.lowercase(),
                 giftWrapPayloadId = null,
                 marmotGroupEventId = null,
                 marmotInnerEventId = null,
@@ -1568,8 +1597,9 @@ object ChillDkgRitualManager {
         localChatRoom: LocalChatRoom,
         session: DkgSession
     ) {
+        val userPublicKey = session.userPublicKey.lowercase()
         runCatching {
-            database.marmotKeyPackageBundleDao().retireSupersededBundles(session.userPublicKey)
+            database.marmotKeyPackageBundleDao().retireSupersededBundles(userPublicKey)
         }.onFailure { e ->
             if (e is CancellationException) throw e
             logger.w("Failed to retire superseded KeyPackage bundles for ceremony ${session.id}", e)
@@ -1577,7 +1607,7 @@ object ChillDkgRitualManager {
 
         val activeBundle = runCatching {
             database.marmotKeyPackageBundleDao()
-                .getAllMarmotKeyPackageBundles(session.userPublicKey)
+                .getAllMarmotKeyPackageBundles(userPublicKey)
                 .firstOrNull { !it.consumed && !it.rotated && it.profileOrLegacy in MarmotProfile.PUBLISHED }
         }.onFailure { e ->
             if (e is CancellationException) throw e
@@ -1591,10 +1621,10 @@ object ChillDkgRitualManager {
                 val signedEvent = database.nostrEventDao().getNostrEventById(activeBundle.id)
                 if (
                     signedEvent != null &&
-                    signedEvent.pubKey.equals(session.userPublicKey, ignoreCase = true)
+                    signedEvent.pubKey.equals(userPublicKey, ignoreCase = true)
                 ) {
                     val outbox = database.nostrEventDao()
-                        .getNostrEventByPublicKeyAndKind(session.userPublicKey.lowercase(), AdvertisedRelayListEvent.KIND)
+                        .getNostrEventByPublicKeyAndKind(userPublicKey, AdvertisedRelayListEvent.KIND)
                         ?.let { SignInSync.writeRelaysOf(it.tags, alreadyAsked = emptyList()) }
                         .orEmpty()
                     val targetRelays = (Relays.DefaultDMRelayList + outbox).distinct().map { it.url }
@@ -1658,7 +1688,7 @@ object ChillDkgRitualManager {
             database.dkgSessionDao().upsert(
                 DkgParticipantMessage(
                     sessionId = session.id,
-                    participantPublicKey = session.userPublicKey,
+                    participantPublicKey = session.userPublicKey.lowercase(),
                     kind = kind,
                     payload = content,
                     keyPackageEventId = keyPackageEventId,
@@ -1704,14 +1734,15 @@ object ChillDkgRitualManager {
         subject: String? = null,
         keyPackageEventId: HexKey? = null,
     ) {
+        val userPublicKey = session.userPublicKey.lowercase()
         // Sorted so a receiver comparing two devices' proposals is comparing the
         // same bytes, and the sender is implied rather than tagged -- together
         // they are the set every receiver derives `n` from.
         val relayHints = localChatRoom.localParticipants
-            .associate { it.participant.participantPublicKey to it.participant.relayHint }
+            .associate { it.participant.participantPublicKey.lowercase() to it.participant.relayHint }
 
         val receiverTags = participantsOf(session, localChatRoom)
-            .filterNot { it == session.userPublicKey }
+            .filterNot { it == userPublicKey }
             .sorted()
             .map { participant ->
                 PTag.assemble(
@@ -1734,7 +1765,7 @@ object ChillDkgRitualManager {
         // floor (docs/disappearing-messages.md, D2). The tag is part of the rumor, so it goes on
         // before the id is hashed. A Marmot room's rounds follow the group's own retention.
         val tags = if (localChatRoom.chatRoom.mlsGroupState == null) {
-            DisappearingSettingsStore(database).stamp(localChatRoom.chatRoom.id, session.userPublicKey, kind, createdAt, baseTags)
+            DisappearingSettingsStore(database).stamp(localChatRoom.chatRoom.id, userPublicKey, kind, createdAt, baseTags)
         } else {
             baseTags
         }
@@ -1742,7 +1773,7 @@ object ChillDkgRitualManager {
         // The rumor id the outbound pipeline will recompute from these same
         // fields when it assembles the event to encrypt, on either transport.
         val id = EventHasher.hashId(
-            pubKey = session.userPublicKey,
+            pubKey = userPublicKey,
             createdAt = createdAt,
             tags = tags,
             content = content,
@@ -1757,7 +1788,7 @@ object ChillDkgRitualManager {
             database.marmotInnerEventDao().upsert(
                 MarmotInnerEvent(
                     id = id,
-                    publicKey = session.userPublicKey,
+                    publicKey = userPublicKey,
                     kind = kind,
                     createdAt = Instant.fromEpochSeconds(createdAt),
                     tags = tags,
@@ -1774,20 +1805,10 @@ object ChillDkgRitualManager {
                     createdAt = Instant.fromEpochSeconds(createdAt),
                     content = content,
                     chatRoomId = localChatRoom.chatRoom.id,
-                    publicKey = session.userPublicKey
+                    publicKey = userPublicKey
                 )
             )
         }
     }
 
-    /**
-     * The participant set a proposal names: its p-tags plus its sender.
-     *
-     * The sender is in the set without tagging themselves -- they are running the
-     * ceremony, and a device does not need to be told to send itself a message.
-     * `GiftWrapPayload.participantPTags` reads exactly this off the other
-     * transport, and the two have to agree or a ceremony cannot span them.
-     */
-    private fun participantsFrom(innerEvent: Event): Set<HexKey> =
-        innerEvent.tags.taggedUsers().map { it.pubKey }.toSet() + innerEvent.pubKey
 }
