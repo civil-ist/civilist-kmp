@@ -67,6 +67,7 @@ class InboxRecoveryHardeningJvmTest {
     fun close() {
         RoomAdmins.override = null
         InboxKeyRitualManager.beforeCompletionCommitForTest = null
+        InboxKeyRitualManager.beforePublishOwnForTest = null
         InboxKeyRitualManager.afterCompletionForTest = null
         InboxFollowThrough.beforeAnnouncementProposalForTest = null
         InboxReplies.nowSecondsForTest = null
@@ -338,6 +339,47 @@ class InboxRecoveryHardeningJvmTest {
         assertTrue(alice.keys().isEmpty())
         assertEquals(InboxKeyCeremonyStage.FAILED, alice.ceremony(proposed.id)?.stage)
         assertTrue(alice.db.inboxKeyDao().getMessages(proposed.id).isEmpty())
+    }
+
+    @Test
+    fun `an in-flight round publish cannot queue a replay copy after forget commits`() = runBlocking {
+        val (alice, _, _) = group()
+        val proposed = InboxKeyRitualManager.propose(alice.db, alice.room(), alice.publicKey, alice.secret)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        InboxKeyRitualManager.beforePublishOwnForTest = { ceremony, kind ->
+            if (ceremony.id == proposed.id &&
+                ceremony.userPublicKey == alice.publicKey &&
+                kind == InboxKeyRitualEvents.ROUND_1
+            ) {
+                entered.complete(Unit)
+                release.await()
+            }
+        }
+        val pumping = async { harness.pump() }
+        try {
+            withTimeout(5_000) { entered.await() }
+            GroupInboxManager.forgetIfNotAdmin(alice.db, harness.roomId, alice.publicKey, stillAdmin = false)
+            release.complete(Unit)
+            withTimeout(10_000) { pumping.await() }
+        } finally {
+            release.complete(Unit)
+            InboxKeyRitualManager.beforePublishOwnForTest = null
+        }
+
+        // Peer rows may still be handed into alice.db by harness.pump() after forget; Alice itself
+        // must not have queued any outbound ritual replay copy from the resumed publishOwn.
+        assertTrue(
+            alice.db.marmotInnerEventDao()
+                .getByChatRoomAndKinds(harness.roomId, InboxKeyRitualEvents.ALL.toList())
+                .none { it.publicKey == alice.publicKey }
+        )
+        assertTrue(alice.db.inboxKeyDao().getMessages(proposed.id).isEmpty())
+        val wiped = assertNotNull(alice.ceremony(proposed.id))
+        assertEquals(InboxKeyCeremonyStage.FAILED, wiped.stage)
+        assertNull(wiped.round1Random)
+        assertNull(wiped.round2AuxRandom)
+        assertTrue(alice.keys().isEmpty())
     }
 
     @Test
