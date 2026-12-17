@@ -6,11 +6,16 @@ A change is expired **at or after** `expiresAt`; an answer counts only when its 
 **strictly before** that boundary, and expiry is evaluated before endorsement or decline. Profile
 supersession uses both time and id: another signed kind:0 wins with a later `created_at`, or with
 the same timestamp and a lexicographically smaller event id. Any other signed charter supersedes a
-charter; a post is not superseded by this rule.
+charter; a post is not superseded by this rule. That lower-id supersession comparison is distinct
+from `GroupNostrProfile.newestAmong`, which selects the current profile using `maxWithOrNull` on
+`(signedAt, signedEvent.id)` and therefore chooses the **highest** id on an equal timestamp.
 
 Availability is not “yes wherever the group vouched” alone. A seat answers yes only when its group
 vouched, the seat remains a current member, and this device can open that seat's recovery package
-with `shareOf`. A person with no remaining usable seat does not join or answer a new attempt.
+with `shareOf`. Otherwise it answers no for that seat. If every answer is no, the device still
+publishes the all-`NO` availability and records `declinedAt`; it does not remain silent merely
+because its roster seats are unusable. Only a person with no current role seats at all does not
+join or answer a new attempt.
 
 An endorsed running attempt fails after **ten minutes without activity relevant to its current
 stage**. `ConfederationChangeFollowThrough` sweeps every minute, then applies the existing

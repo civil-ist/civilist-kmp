@@ -9,6 +9,13 @@ them. Each role's host secret is then derived from that seed, group, and proposa
 stored. The statement below that the host secret always comes directly from the member's nsec and
 therefore needs no persisted seed is incomplete for remote signers.
 
+Raw-nsec derivation is also only the local default. When a remote identity becomes local,
+`IdentityWriter.preserveRemoteHostSeed` first preserves the existing remote seed in encrypted
+`host-key-seeds.dat`; `hostKeySeedOverride` then takes precedence over raw-key derivation. Startup
+loads those overrides through `HostKeySeedStore`, and `KeyRecoveryScreen` offers the group host-key
+backup for remote or override-backed identities. Backup and restoration of that seed is therefore a
+separate host-identity responsibility, not something to reconstruct from the newly local nsec.
+
 A plan for the work below Giza that unblocks Parts B and C of
 [confederation.md](./retired/confederation.md). It covers the confederation's DKG and its Option A signing,
 run one role per device, with messages crossing an untrusted network between rounds.

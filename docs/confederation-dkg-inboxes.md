@@ -3,9 +3,10 @@
 ## Current contract addendum (2026-12-18)
 
 The signed inner ceremony event carries `confederation_ceremony`,
-`confederation_proposal_id`, and `confederation_attempt`. Those are not fields of the outer 30379
-envelope. An envelope written into a member group's Marmot room carries proposal and room tags; an
-inbox envelope starts with the proposal-scope tag and receives its expiration when stamped.
+`confederation_proposal_id`, and `confederation_attempt`. Those are not all fields of the outer
+30379 envelope. An envelope written into a member group's Marmot room also carries
+`confederation_proposal_id` alongside `room`; an inbox envelope starts with the proposal-scope tag
+and receives its expiration when stamped.
 `ConfederationKinds.MAX_CARRIED_BYTES` is the single constant for the 26,000-byte carried-content
 ceiling, including one person's single ceremony message. The separate constant name
 `MAX_CEREMONY_MESSAGE_BYTES` below was never introduced.

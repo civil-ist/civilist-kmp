@@ -4,8 +4,9 @@
 
 `confederation-proposals.md` has replaced direct per-person approval: the confederation screen
 lists Proposals, Posts, and Charter, and availability is published automatically from group
-vouchers. Availability additionally requires live seat membership and an openable share; a person
-with no usable seat does not answer a new attempt.
+vouchers. Availability additionally requires live seat membership and an openable share. When no
+seat qualifies, the device still publishes all-`NO` availability and marks the attempt declined;
+only a person with no current role seats at all does not join or answer a new attempt.
 
 The bridge emits **one or more** envelopes per group, scope, direction, and sweep. Each is at most
 26,000 bytes of content (`MAX_CARRIED_BYTES`) and 256 events (`MAX_CARRIED`); an individually

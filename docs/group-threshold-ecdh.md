@@ -13,9 +13,9 @@ The current proof, payload, and refusal contract is:
   even though its decoder remains recognizable. Transport is one NIP-44 content with per-admin
   `slot` tags, not a separately encrypted full payload for each admin.
 - A proposer must belong to the current active-generation admin set, and repeated recipients are
-  refused. The signed rumor carries room-policy `expiration`, with signer-enforced lifetime from
-  five minutes through 365 days. Rumor and seal timestamps allow two days plus ten minutes backward
-  and ten minutes forward.
+  refused. With room disappearing policy **Off**, the rumor has no `expiration` tag and signers
+  accept its absence. When a tag is supplied, its lifetime must be from five minutes through 365
+  days. Rumor and seal timestamps allow two days plus ten minutes backward and ten minutes forward.
 - Recipient fallback routing is the event publish set **plus** default DM relays. Personal NIP-17
   routing elsewhere in the app now also uses verified recipient kind:10050 relays, so this is no
   longer an unimplemented personal-path exception.

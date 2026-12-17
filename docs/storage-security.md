@@ -22,7 +22,7 @@ the paths explicitly named below wait for verified storage scrubbing.
 | 62→63 | stored-secret tables and `DkgSession.origin`; `GroupSignedEvent.signerKeyId` |
 | 63→64 | `ChatReaction` for NIP-25 kind:7 reactions |
 | 64→65 | nullable `ChatMessage.replyToEventId` for inline quoted replies |
-| 65→66 | `GroupDmScrubJob`, the durable Group DM expiry/admin-removal ledger, and nullable `GroupDmWrap.rumorId` |
+| 65→66 | `GroupDmScrubJob`, the durable Group DM expiry/admin-removal ledger; nullable `GroupDmWrap.rumorId`; and `GroupDmMessage`'s primary key changing from `rumorId` to `(chatRoomId, rumorId)` |
 
 Existing Group DM messages are enrolled into the v66 scrub ledger by the sweeper. The stored-secret
 feature therefore arrived at **62→63**, not the delivery recipients' v62 migration.

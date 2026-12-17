@@ -12,12 +12,16 @@ absolute premise and out-of-scope notes need these qualifications:
   DM relays, with `GIZA_DM_RELAYS` overrides. For group inbox recipients without a usable 10050,
   fallback is the default DM set, not the event publish set; announcements use defaults plus the
   publish set.
-- The signed reply rumor carries the room policy's `expiration`. Signers require a lifetime from
-  five minutes through 365 days. Seal timestamps may be as old as two days plus ten minutes and as
-  far as ten minutes into the future; “not in the future” below means that exact skew window. An
-  already-expired signed rumor is neither wrapped nor filed.
+- The signed reply rumor carries the room policy's `expiration` when the policy supplies one. With
+  room policy **Off**, `expiryFor` returns null and `stamp` omits the tag; signers accept an absent
+  `expiration`. When supplied, its lifetime must be from five minutes through 365 days. Seal
+  timestamps may be as old as two days plus ten minutes and as far as ten minutes into the future;
+  “not in the future” below means that exact skew window. An already-expired signed rumor is
+  neither wrapped nor filed.
 - Initial inbox-key setup requires at least two admins unless this device already holds a live
-  inbox. Only the proposal carries `inbox_key_generation` and `inbox_key_threshold=1`;
+  inbox. That precondition is enforced locally by `refusal` when `propose` is called; inbound
+  `accept` checks the exact current admin roster and does not independently impose a two-admin
+  minimum. Only the proposal carries `inbox_key_generation` and `inbox_key_threshold=1`;
   `inbox_key_session` is common to all rounds. Proposal `p` tags name the other admins and receivers
   add the proposal author to the participant set.
 - A 10044 has exactly one two-element lowercase `n` tag and no nonce, content, or other tags. It is
