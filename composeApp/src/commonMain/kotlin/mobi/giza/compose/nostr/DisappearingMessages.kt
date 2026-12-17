@@ -108,6 +108,7 @@ object DisappearingMessages {
         in SIGNING_KINDS -> ExpiryClass.Protocol(SIGNING_FLOOR)
         in CEREMONY_KINDS -> ExpiryClass.Protocol(CEREMONY_FLOOR)
         in STATEMENT_KINDS -> ExpiryClass.Protocol(ConfederationKinds.MAX_EXPIRY_SECONDS)
+        in ConfederationKinds.CHANGE_KINDS -> ExpiryClass.Protocol(ConfederationKinds.MAX_CHANGE_EXPIRY_SECONDS)
         else -> ExpiryClass.Protocol(UNCLASSIFIED_FLOOR, classified = false)
     }
 

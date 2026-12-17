@@ -36,7 +36,7 @@ class DisappearingMessagesTest {
     private val knownProtocolKinds =
         DkgRitualEvents.ALL + FrostSigningEvents.ALL + ConfederationRitualEvents.ALL + ConfederationSigningEvents.ALL +
             InboxKeyRitualEvents.ALL + ShareRefreshEvents.ALL + ShareRepairEvents.ALL + GroupEcdhEvents.ALL +
-            ConfederationKinds.ALL + setOf(WelcomeEvent.KIND) +
+            ConfederationKinds.ALL + ConfederationKinds.CHANGE_KINDS + setOf(WelcomeEvent.KIND) +
             mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES
 
     @Test
@@ -44,6 +44,16 @@ class DisappearingMessagesTest {
         val unclassified = knownProtocolKinds.filter { (DisappearingMessages.classOf(it) as? ExpiryClass.Protocol)?.classified == false }
         assertEquals(emptyList(), unclassified)
         DisappearingMessages.WRITTEN_KINDS.forEach { assertSame(ExpiryClass.Written, DisappearingMessages.classOf(it)) }
+    }
+
+    @Test
+    fun `confederation change kinds are classified at their own ceiling`() {
+        ConfederationKinds.CHANGE_KINDS.forEach { kind ->
+            assertEquals(
+                ExpiryClass.Protocol(ConfederationKinds.MAX_CHANGE_EXPIRY_SECONDS, classified = true),
+                DisappearingMessages.classOf(kind),
+            )
+        }
     }
 
     @Test
