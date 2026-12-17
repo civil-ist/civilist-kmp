@@ -1,5 +1,20 @@
 # Delivery receipts: sending, sent, delivered
 
+## Current behavior addendum (2026-12-18)
+
+NIP-17 can now reach ✓✓ between two Giza devices. Inline replies carry citation tags, Giza sends
+NIP-25 kind:7 reactions and NIP-09 kind:5 retractions in both Marmot and NIP-17 rooms, and
+`DeliveryEvidence` accepts kinds 14, 15, 9, and 7 with `e` or `q` citations. Reactions are no longer
+receive-only, and the Room v64 `ChatReaction` table persists them; the earlier “no table/no
+producer” statements below describe the intermediate implementation.
+
+Protocol ids are column-specific: standalone NIP-17 messages use `giftWrapPayloadId`, while Marmot
+messages **and in-group DMs** use `marmotInnerEventId`. `getOwnMessagesByProtocolIds` searches both.
+An in-group DM does not use `giftWrapPayloadId`.
+
+Phases 0–5 are built and JVM-tested. The remaining manual device/relay checks are validation, not
+evidence that the implementation is absent.
+
 A plan to show, under each message a person sends, whether it is still sending, whether a relay
 has it, and whether a recipient is known to have it. It follows White Noise Android (in its own
 repository, `marmot-protocol/whitenoise-android`), which takes these states from MDK (the Marmot

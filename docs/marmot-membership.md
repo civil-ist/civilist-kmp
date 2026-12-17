@@ -8,6 +8,18 @@ Immediate future-epoch application is still rejected, but the event is not neces
 100, with room and identity recovery entry points. The arrival race described below therefore has
 an automatic recovery path rather than an absolute no-queue/no-replay outcome.
 
+Governed current-profile invites have an additional authorization stage. `inviteMember` calls
+`GovernanceManager.propose`, and the carried commit is broadcast only after the group's threshold
+signature; the Welcome follows relay acceptance of that commit. It is not an unconditional direct
+kind-445 broadcast.
+
+For sequential invites, current-profile `liveGroupFor` reads manager-backed state, while the legacy
+path re-reads the stored row. A current-profile room can also refuse another commit while an
+earlier one awaits relay acceptance. Missing key packages produce `Outcome.BlockedOn` or
+`FoundingInvite.BlockedOn`, with display names shown by `DkgRitualScreen`; they are not log-only.
+Finally, immediate Welcome delivery uses room/user relays; only the deferred acknowledgement path
+in `DatabaseNostrRepository` still passes `Relays.DefaultDMRelayList` explicitly.
+
 How members join an MLS group in this app, why the current shape has a silent
 failure mode, and what to do about it.
 
