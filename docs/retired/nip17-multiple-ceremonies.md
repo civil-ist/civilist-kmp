@@ -13,8 +13,8 @@ A second attempt finds the first group's NIP-17 room, finds the ceremony that
 finished there, and hands that back. The user typed a new name and picked a new
 quorum, and gets the old group with no error.
 
-Read [shared-key-ceremony.md](./shared-key-ceremony.md) first, especially
-*Where a ceremony starts*. Read [subgroups.md](./subgroups.md) for the parallel
+Read [shared-key-ceremony.md](../shared-key-ceremony.md) first, especially
+*Where a ceremony starts*. Read [subgroups.md](../subgroups.md) for the parallel
 case: a parent's Marmot room already hosts any number of subgroup ceremonies,
 and the code that made that work is the model for most of this plan.
 
@@ -467,7 +467,7 @@ is the transcript line, this comes for free.
 join screen adds one line when the room holds other own ceremonies: "You
 already share Ekklesia with these people. This makes a separate group with its
 own key." Joining is the one decision a member makes (see
-[automatic-key-ceremony.md](./automatic-key-ceremony.md)), so the member should
+[automatic-key-ceremony.md](../automatic-key-ceremony.md)), so the member should
 know exactly what they are joining.
 
 **Tests**
@@ -510,7 +510,7 @@ have been made in this conversation yet."
 who came here to find a group sees it before making another one.
 
 **Docs.** Rewrite *Where a ceremony starts, and how one ends early* in
-[shared-key-ceremony.md](./shared-key-ceremony.md). "an existing NIP-17 group
+[shared-key-ceremony.md](../shared-key-ceremony.md). "an existing NIP-17 group
 that has no key yet" becomes "a new group from the members of an existing
 NIP-17 room". Update `CeremonyEntryPointsJvmTest`'s doc comment to match. The
 set of three callers does not change.
@@ -559,7 +559,7 @@ Done when all three pass in `:composeApp:jvmTest`.
 
 - At the top of this document, a table of where the build chose differently,
   as the other built plans have, and the status line changed to **Built**.
-- A row in [docs/README.md](./README.md)'s table.
+- A row in [docs/README.md](../README.md)'s table.
 - The device run: three emulators (or two and a desktop), Ekklesia then Agora,
   over the same accounts, on real relays. Watch for a relay dropping one
   ceremony's messages and not the other's, which no in-memory test can show.

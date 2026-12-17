@@ -152,7 +152,7 @@ pick the same branch everywhere when two signed commits race.
 | `Participant.adminAt` is a cache of the group's admin set, written on each applied commit and, for keyed rooms only, at creation | [MarmotInboundManager.kt:132](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotInboundManager.kt#L132), [MarmotGroupCreation.kt:227](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotGroupCreation.kt#L227) | it is wrong on the creating device of every convenient room and DM until the first commit. Phase 1 |
 | Removing a member stages a bare `Remove`, so a removed admin's key stays in `0x8003` | [MarmotOutboundDao.kt:853](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/MarmotOutboundDao.kt#L853) | **a removed admin who is invited back is an admin again**, with no caption. `AdminPolicyV1` says the key must go in the same commit. Phases 6 and 9 |
 | Removal and disband are one admin's commit through the publish gate | `MarmotOutboundDao.removeMember`, `disband` | under R2 that changes in keyed rooms. Phase 5 |
-| Repair already runs `FrostReducedEnrollment` for an existing id (`newId < n`) | [ShareRepairManager.kt:268](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/ShareRepairManager.kt#L268) | promotion is the same primitive at `newId = n`, which nothing builds yet ([frost-share-refresh.md](./frost-share-refresh.md) 10c; [submodule-refresh.md](./submodule-refresh.md) Phase 6). Phase 8 |
+| Repair already runs `FrostReducedEnrollment` for an existing id (`newId < n`) | [ShareRepairManager.kt:268](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/ShareRepairManager.kt#L268) | promotion is the same primitive at `newId = n`, which nothing builds yet ([frost-share-refresh.md](./frost-share-refresh.md) 10c; [submodule-refresh.md](./retired/submodule-refresh.md) Phase 6). Phase 8 |
 | A refresh that withholds a removed member is built | `ChatRepository.rotateSharesWithout`, frost-share-refresh Phase 9 | demotion's share half. Phase 9 |
 | The group's key state carries the id-to-member table, `MemberBinding(participantId, memberPublicKey, hostPublicKey)`, signed by the group | [GroupKeyStateEvent.kt:163](../composeApp/src/commonMain/kotlin/mobi/giza/compose/nostr/frost/GroupKeyStateEvent.kt#L163) | the authenticated table an enrollment reads its expected public share from |
 | Enrollment, refresh and repair sit behind `ExperimentalFeatures.shareRefresh`, off in release, until upstream drops "experimental" | frost-share-refresh D4 | **R1 cannot ship to release users before that.** R2 and R3 can. See *Ship order* |
@@ -588,7 +588,7 @@ one, and not a second.
    - the next key state, whose `MemberBinding`s add `n → (target, host key)` and whose
      public-share table adds `P_n`, interpolated in the exponent from the existing
      table. That gives the enrollment an expected public share from authenticated
-     state, never from the helpers ([submodule-refresh.md](./submodule-refresh.md)
+     state, never from the helpers ([submodule-refresh.md](./retired/submodule-refresh.md)
      Phase 6).
 4. **Commit**, as in Phase 5. The row now reads **Admin**.
 5. **Enroll.** `t` live holders run `FrostReducedEnrollment` at `targetId = n`, with no
@@ -701,7 +701,7 @@ floor.
 
 *Since then:* every other member's row has the menu whoever is looking. An action
 that is not open is listed and explains itself instead of being hidden, and that
-includes D8's floor. See [member-row-actions.md](./member-row-actions.md).
+includes D8's floor. See [member-row-actions.md](./retired/member-row-actions.md).
 
 ## Phase 12 — across devices, and the docs
 

@@ -10,7 +10,7 @@ stored. The statement below that the host secret always comes directly from the 
 therefore needs no persisted seed is incomplete for remote signers.
 
 A plan for the work below Giza that unblocks Parts B and C of
-[confederation.md](./confederation.md). It covers the confederation's DKG and its Option A signing,
+[confederation.md](./retired/confederation.md). It covers the confederation's DKG and its Option A signing,
 run one role per device, with messages crossing an untrusted network between rounds.
 
 The work spans three repositories and then a submodule bump:
@@ -20,11 +20,11 @@ The work spans three repositories and then a submodule bump:
 | 1 | secp256k1-zkp, branch `frost` | public round-step functions for the DKG and for signing, over code that already exists as `static` functions |
 | 2 | secp256k1-kmp (`kngako`, `threshold`) | JNI and Kotlin/Native bindings for those functions |
 | 3 | bitcoin-kmp (`kngako`, `threshold`) | `ConfederationDkg` and `ConfederationSigning`, Kotlin wrappers in the shape of `ChillDKG` and `Frost` |
-| 4 | lightning-kmp, lightning-kmp-app, Giza | the bump, following [confederation-submodule-update.md](./confederation-submodule-update.md) |
+| 4 | lightning-kmp, lightning-kmp-app, Giza | the bump, following [confederation-submodule-update.md](./retired/confederation-submodule-update.md) |
 
 Written against zkp `c68e2384`, secp256k1-kmp `fce4d81`, bitcoin-kmp `0c34097` and Giza `190cb9e9`, on
 2026-11-21, by reading the sources rather than running them. **Not built.** Read
-[confederation.md](./confederation.md) first: its Part B (phases 10 to 13) and Part C (phases 14 to
+[confederation.md](./retired/confederation.md) first: its Part B (phases 10 to 13) and Part C (phases 14 to
 16) are what this work is for, and its decisions D5, D7 and D10 decide some of the shapes here.
 
 ## Status: done, merged and pushed
@@ -160,7 +160,7 @@ And two things make the public API simpler than it might have been:
 
 That is all Giza's Parts B and C need. Enrollment, repair, refresh, masked outer enrollment and
 resharing stay internal. They are the confederation's membership changes, which
-[confederation.md](./confederation.md) lists under *What this does not do*. They come back in a
+[confederation.md](./retired/confederation.md) lists under *What this does not do*. They come back in a
 later plan once Parts B and C have run on devices. The API below reuses what they will need (the
 fault type, the role ordering and the transition certificate), so nothing here has to be redone.
 
@@ -223,7 +223,7 @@ takes `session_secrand32` from the caller, required unique per call, and wipes i
 **Giza cannot use its FROST pattern here.** `FrostSigningManager` stores `nonceRandom` and
 regenerates the secret nonce on demand, which the protocol forbids for confederation signing. A
 restart mid-attempt abandons the attempt; the proposer starts a new one under a new session id.
-[confederation.md](./confederation.md)'s Phase 14 already says this.
+[confederation.md](./retired/confederation.md)'s Phase 14 already says this.
 
 ### U7. Every signer derives `D_sign` itself and checks the coordinator's against it
 
@@ -313,7 +313,7 @@ every signer recomputes the aggregates (`sign_partial_impl.h:14`).
 
 ## What a Giza device stores, per role
 
-This is the contract the header documents and [confederation.md](./confederation.md)'s Phase 11
+This is the contract the header documents and [confederation.md](./retired/confederation.md)'s Phase 11
 builds to. Everything here is bytes, so nothing depends on the build that wrote it.
 
 | after | store | erase |
@@ -325,7 +325,7 @@ builds to. Everything here is bytes, so nothing depends on the build that wrote 
 | a signing attempt | public messages and the partial once sent (§8.5 allows resending, never recomputing) | the signer state, at abort, timeout or restart |
 
 The host secret key is derived from the member's nsec on each use
-([confederation.md](./confederation.md), Phase 10), so it is never stored.
+([confederation.md](./retired/confederation.md), Phase 10), so it is never stored.
 
 ---
 
@@ -454,7 +454,7 @@ with sanitizers and Valgrind as in review §7.1, and the example runs.
      after abort; a nonce absent from the transcript; a certificate over a different message; a
      `D_sign` with another selection. Each is refused, and the state is wiped;
    - **tweaks:** Giza's room-key tweaks (three x-only tweaks,
-     [confederation.md](./confederation.md) D10) through the steps;
+     [confederation.md](./retired/confederation.md) D10) through the steps;
    - **concurrency:** two sessions in flight for one role, which security.md §3.1 does not claim
      to be safe. The test pins that the API refuses nothing here, and the header says the caller
      must not.
@@ -474,7 +474,7 @@ writes signer internals directly, is no longer needed by any test the public API
 
 **Done when** the review is requested. Giza can build Parts B and C on the API before it closes.
 Giza **cannot ship** them until it does; the flag stays off in release
-([confederation.md](./confederation.md), *What this does not do*).
+([confederation.md](./retired/confederation.md), *What this does not do*).
 
 ### Phase K0: unblock Android tests (secp256k1-kmp)
 
@@ -583,7 +583,7 @@ New `crypto/confederation/ConfederationSigning.kt`, in the shape of `Frost.kt`:
 
 ### Phase C1: carry it up to Giza
 
-The procedure in [confederation-submodule-update.md](./confederation-submodule-update.md), with its
+The procedure in [confederation-submodule-update.md](./retired/confederation-submodule-update.md), with its
 checks:
 
 1. lightning-kmp: bump bitcoin-kmp. `:lightning-kmp-core:jvmTest` (`crypto` and `channel`) still
@@ -602,7 +602,7 @@ checks:
 If [giza-wallet-removal.md](./giza-wallet-removal.md)'s Phase 7b has landed by then, Giza pins
 bitcoin-kmp directly, and steps 1 to 3 collapse into one bump.
 
-**Done when** Giza is green on the bumped chain. [confederation.md](./confederation.md)'s Phase 9 is
+**Done when** Giza is green on the bumped chain. [confederation.md](./retired/confederation.md)'s Phase 9 is
 then done, and its Phases 10 to 13 (Part B) and 14 to 16 (Part C) can start.
 
 ---

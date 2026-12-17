@@ -9,7 +9,7 @@ what stands in the way and what would change that.
 **Built**, one commit per phase on `claude/group-member-row-actions-1016b2`, in the
 order 1, 2, 4, 3, 5, 6. Phase 4 came before Phase 3 so that no commit has a menu item
 leading to a route that does not exist yet. The plan was written against `151f15ca`
-on `giza`, after [member-admin-promotion.md](./member-admin-promotion.md) Phase 11
+on `giza`, after [member-admin-promotion.md](../member-admin-promotion.md) Phase 11
 put the menu on the row. **Not run:** nothing here has been on a device. What the
 build did differently from the plan is listed in the next section.
 
@@ -399,8 +399,8 @@ unconfirmed commit shows `ChangePending`, and confirming the commit clears it.
 **Half a day.**
 
 - Set this note's status line to built, with any choice the build made differently.
-- Add an entry in [README.md](./README.md).
-- In [member-admin-promotion.md](./member-admin-promotion.md) Phase 11, add a line
+- Add an entry in [README.md](../README.md).
+- In [member-admin-promotion.md](../member-admin-promotion.md) Phase 11, add a line
   pointing here: its "the view model hides an action that would break [the floor] and
   says why" (D8) is now done by explaining instead of hiding.
 - Run `./gradlew :composeApp:m3Audit`. It must stay at **0** spacing `.dp`, **0**

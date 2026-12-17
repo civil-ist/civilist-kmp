@@ -857,7 +857,7 @@ refuses an old build's KeyPackage with a clear message at the add step, which is
 ugly rather than dangerous, and it stops as soon as they upgrade. Existing legacy
 rooms are unaffected forever; a room that wants to be on the current profile is a
 new room, and the members who join it late are handed its history by
-[a chronicle](./member-chronicle.md), which is the mechanism that already exists
+[a chronicle](./retired/member-chronicle.md), which is the mechanism that already exists
 for exactly that gap.
 
 **The retirement.** One KeyPackage lifetime -- thirty days -- after the flip, the

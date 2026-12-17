@@ -1,6 +1,6 @@
 # Every other dependency: the update the composite decides the order of
 
-[quartz-mls-marmot-update.md](./quartz-mls-marmot-update.md) moved the four libraries the group
+[quartz-mls-marmot-update.md](../quartz-mls-marmot-update.md) moved the four libraries the group
 layer stands on, and moved them yesterday. This plan is for everything else in
 `gradle/libs.versions.toml`: the toolchain, Compose, and the eighteen or so libraries around them.
 
@@ -41,7 +41,7 @@ out to be in the results table below. Three things are left:
 |---|---|
 | 0 | the baseline, at `25f14aa4`. `check` green. `jvmTest` 1,407 run, 0 failed, 0 skipped, 182 classes; `testDebugUnitTest` 529 run, 0 failed, 65 classes. `m3-audit`: every budget 0, adaptive APIs **12 against a floor of 12**, navigation components 2 against 2. Resolved graphs: 277 coordinates on `jvmRuntimeClasspath`, 342 on `debugRuntimeClasspath`, 336 on `releaseRuntimeClasspath`. The newest versions were as the tables below say. The build's own warnings are AGP 9's seven deprecated opt-out flags in `gradle.properties` (each "removed in version 10.0"), the obsolete `applicationVariants` API, Kotlin's deprecation of KMP beside `com.android.application`, and three Gradle 10 deprecations (`by getting`, `by registering`), all of them in the composite's scripts rather than Giza's |
 | 1 | built. Eight library entries, the `sqldelight` plugin alias and six version keys removed, with the six commented-out lines in `composeApp/build.gradle.kts` that named them or Room 2's aliases. All three resolved graphs are identical to Phase 0's, line for line. `check` green |
-| 2a | built. serialization 1.13.0, kermit 2.2.0, okio 3.18.2. The graph diff is those three families and nothing else; serialization moved 1.12.0 → 1.13.0, since quartz had already lifted it past the declared 1.11.0. kermit 2.2.0 publishes one `kermit-android` where 2.1.0 had `kermit-android-debug`. `jvmTest` 1,407 run, 0 failed, once the `IdentitySwitchJvmTest` 5 s timeout seen under the first full run (the one [giza-wallet-removal.md](./giza-wallet-removal.md) Phase 3 records) passed three times alone and in a second full run |
+| 2a | built. serialization 1.13.0, kermit 2.2.0, okio 3.18.2. The graph diff is those three families and nothing else; serialization moved 1.12.0 → 1.13.0, since quartz had already lifted it past the declared 1.11.0. kermit 2.2.0 publishes one `kermit-android` where 2.1.0 had `kermit-android-debug`. `jvmTest` 1,407 run, 0 failed, once the `IdentitySwitchJvmTest` 5 s timeout seen under the first full run (the one [giza-wallet-removal.md](../giza-wallet-removal.md) Phase 3 records) passed three times alone and in a second full run |
 | 2b | built, as ktor 3.6.1 alone: coil went to Phase 3 (every coil 3.6.x needs Compose 1.12.0), and so did qrose (2d; 1.2.0 on is built for Compose 1.12). ktor 3.6's `ktor-serialization-kotlinx` now depends on `ktor-openapi-schema`, which brings kaml 0.79.0, snakeyaml-engine-kmp 3.1.1 and urlencoder-lib 1.6.0 onto every runtime classpath, and asks for `kotlinx-datetime:0.8.0-0.6.x-compat`, which Gradle ranks above the app's 0.8.0 and picks. The compat build is 0.8.0 plus the old `kotlinx.datetime.Instant` and `Clock`, so it is a superset, and the app compiles unchanged. It is recorded here because it is a change of artifact, not just of version. `IdentitySwitchJvmTest`'s 5 s wait failed in the first runs, and with the build cache off it fails 1 run in 4 at the Phase 1 baseline and 1 in 4 on ktor 3.6.1: a flake that predates this plan. (The cache had been replaying one failing result as if it were three.) `check` otherwise green |
 | 2c | built. room3 3.0.3, sqlite 2.7.1, DataStore 1.3.0, KSP 2.3.14. sqlite was already resolving 2.7.1 through room3, so only the declaration moved. Room's KSP run regenerated nothing under `composeApp/schemas`. DataStore 1.3.0 brings `androidx.tracing` 2.0.1 (from 1.2.0) and atomicfu 0.28.0 onto the Android classpath. KSP 2.3.14's notes (2.3.7–2.3.14) add language support behind an opt-in and deprecate the bare `ksp(...)` configuration in KMP, which `composeApp` already avoids with `kspAndroid`, `kspJvm` and the iOS pair. `jvmTest` 1,407 run, 0 failed; `testDebugUnitTest` 529, 0 failed; `check` green. C1's proof on real files is Phase 8.1 |
 | 3 | built, on **1.12.2 with material3 1.12.0-alpha03** (D3): 1.13.0 was still `rc01` when the phase started. Also navigation-compose 2.10.0, Hot Reload 1.3.0, coil 3.6.3 and qrose 1.3.1. It compiled and passed on the first build: `jvmTest` 1,407 run, 0 failed, with `StringCatalogueJvmTest`, `ColorSchemeContrastTest` and the `readableContent()` test among them; `testDebugUnitTest` 529, 0 failed; `m3-audit` adaptive 12/12, navigation 2/2, every budget 0. `QRCodeView.kt` needed no change for qrose's moved declarations. One new deprecation in the app's code: the no-argument `rememberModalBottomSheetState()` at `HomeScreen.kt:105` ("Use rememberBottomSheetState with Hidden initial value"). It is left, like the five `LocalClipboardManager` deprecations already there, because it is UI work and not a version. One "condition is always true" warning went away. Where the plan was wrong: on Android, JetBrains' material3 is a redirect to Google's, so the Android classpath carries `androidx.compose.material3:material3` and `-adaptive-navigation-suite` **1.5.0-alpha22** (from 1.5.0-alpha08). Google's suite did not leave; it moved with the rest. `material3-window-size-class` does not arrive at runtime. Seven legacy androidx libraries (`documentfile`, `legacy-support-core-utils`, `loader`, `print`, `transition` and two more) left the Android classpath. Adaptive stays 1.2.0 on both platforms. **Not done here:** looking at the app (3.5) and scanning QR codes (2d). Both are in Phase 8 |
@@ -132,7 +132,7 @@ Nothing in the last column is above 2.4.10, so Phase 2 does not wait on Phase 6.
 
 | what | today | why |
 |---|---|---|
-| quartz, marmot-kmp, mls-kmp, crypto-kmp | 2.20.1, 2.3.0, 1.3.1, 2.1.1 | [quartz-mls-marmot-update.md](./quartz-mls-marmot-update.md) owns them, and they are the newest released as of yesterday. mls-kmp 1.4.0 is its Phase 5b |
+| quartz, marmot-kmp, mls-kmp, crypto-kmp | 2.20.1, 2.3.0, 1.3.1, 2.1.1 | [quartz-mls-marmot-update.md](../quartz-mls-marmot-update.md) owns them, and they are the newest released as of yesterday. mls-kmp 1.4.0 is its Phase 5b |
 | `fr.acinq.secp256k1:secp256k1-kmp-jni-android:0.24.0` | — | substituted by the composite and never resolved; the version is a placeholder |
 | `android-compileSdk`, `-targetSdk`, `-minSdk` | 37, 37, 26 | not revisited here; a target SDK move is a behaviour change with its own checks |
 | `docs/tools/engine-interop/old`, `docs/tools/old-state-blob` | old engines | pinned to old versions on purpose; they exist to reproduce them |
@@ -146,7 +146,7 @@ Nothing in any build script reads these:
 | `androidx-core-ktx`, `androidx-appcompat` | |
 | `androidx-testExt-junit`, `androidx-espresso-core`, `junit` | there are no instrumented tests; `jvmTest` uses `kotlin-test-junit` |
 | `androidx-sqlite-bundled-jvm`, `androidx-room3-sqlite-wrapper` | |
-| `lightning-kmp-core` | commented out in `composeApp`; [giza-wallet-removal.md](./giza-wallet-removal.md) Phase 7 step 3 also drops it |
+| `lightning-kmp-core` | commented out in `composeApp`; [giza-wallet-removal.md](../giza-wallet-removal.md) Phase 7 step 3 also drops it |
 | `plugins.sqldelight` | not applied, as the comment in `composeApp`'s `plugins {}` explains |
 
 `plugins.androidLibrary` is read once, in the root `apply false`. It stays. Taking it out
@@ -164,7 +164,7 @@ group state. The Magpie four do not move. But three of the moves sit under a pro
   `schemas/…/36.json` should come out byte-identical, and Phase 2 checks that.
 - `androidx.sqlite` 2.7.0 → 2.7.1 is the bundled SQLite that opens the database file.
 
-The proof is the one [giza-wallet-removal.md](./giza-wallet-removal.md) Phase 7 names: an
+The proof is the one [giza-wallet-removal.md](../giza-wallet-removal.md) Phase 7 names: an
 Android install over the current build, and a desktop run on an existing data directory, with
 the same profiles and groups opening. That is Phase 8.
 
@@ -420,7 +420,7 @@ bitcoin-kmp (D7).
 **Phase 6 checks — Kotlin 2.4.21:**
 - The same submodule checks, then C4.
 - The Phase 0 dump should no longer show stdlib resolving above the declared Kotlin. The skew
-  [quartz-mls-marmot-update.md](./quartz-mls-marmot-update.md) recorded (declared 2.4.10,
+  [quartz-mls-marmot-update.md](../quartz-mls-marmot-update.md) recorded (declared 2.4.10,
   resolved 2.4.21) is gone.
 - `docs/tools/engine-interop/new` builds, and its test passes.
 - **Leave on a mac:** link a release iOS framework *without* the
@@ -445,7 +445,7 @@ Each hit is one of three things:
 - **A table that claims to be current.** Update it, or add a *Since* line the way the wallet
   removal did, for example jvm-target.md's dependency table.
 
-Add a row for this plan to [README.md](./README.md), and fill this plan's [status
+Add a row for this plan to [README.md](../README.md), and fill this plan's [status
 table](#where-the-build-stands) with each phase's result.
 
 No new audit. The one guard this plan could want, AGP agreeing across the composite, Gradle
@@ -495,7 +495,7 @@ plans in this folder do.
 - **Kotlin 2.5.0.** It is RC as of 2026-11-11. Once it is stable it takes the same route as
   Phase 6, as its own change.
 - **The Magpie four.** These are quartz, marmot-kmp, mls-kmp and crypto-kmp, under the rules of
-  [quartz-mls-marmot-update.md](./quartz-mls-marmot-update.md): marmot's pins first, each step
+  [quartz-mls-marmot-update.md](../quartz-mls-marmot-update.md): marmot's pins first, each step
   past them its own commit, and lock lines for every target.
 - **The composite's own libraries.** `lightning-kmp` asks for ktor 3.4.1, coroutines 1.10.2 and
   serialization 1.9.0, and `lightning-kmp-app` asks for okio 3.17.0. Gradle resolves the highest

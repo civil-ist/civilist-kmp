@@ -19,7 +19,7 @@ signed event to relays. Signing publishes nothing, and that stays true here.
 
 Read [shared-key-derivation.md](./shared-key-derivation.md) first: a room's id *is* the
 pubkey it signs as, which is the only reason a group has a nostr identity at all. Then
-read [member-chronicle.md](./member-chronicle.md), for why a group-signed event is not a
+read [member-chronicle.md](./retired/member-chronicle.md), for why a group-signed event is not a
 `NostrEvent`, and [giza-wallet-removal.md](./giza-wallet-removal.md), for the fail-closed
 rule that D5 extends.
 
@@ -246,7 +246,7 @@ either. A member who joins after the group signed its profile does not hold it, 
 profile screen says the group has not described itself.
 
 That is a known limit. Changing it is a decision about the chronicle, which
-[ceremony-creation.md](./ceremony-creation.md) put in `ChronicleEvent`'s hands, and it
+[ceremony-creation.md](./retired/ceremony-creation.md) put in `ChronicleEvent`'s hands, and it
 is out of scope here. The profile screen's empty state should not claim the group *has
 never* described itself. It should say this device holds no profile for it (Phase 5).
 
@@ -488,7 +488,7 @@ with no feed or profile side effects.
   - Update the README row.
   - Correct the notes that say these features are gone:
     - [npub-profile-preview.md](./npub-profile-preview.md) lines 99, 351 and 458;
-    - [ceremony-creation.md](./ceremony-creation.md) lines 28-29, 145 and 443 (443 is
+    - [ceremony-creation.md](./retired/ceremony-creation.md) lines 28-29, 145 and 443 (443 is
       already stale);
     - [marmot-v2.md](./marmot-v2.md) line 51, about the kind:1 arm;
     - [retired/group-chain-wallet.md](./retired/group-chain-wallet.md) lines 455-458 get

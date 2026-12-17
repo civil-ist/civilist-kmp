@@ -12,7 +12,7 @@ against them today, and a phased order of work that makes each phase mechanical
 by the time it starts.
 
 *Nine of those 43 -- the artifact, chapter, dialect and translation screens --
-have since been removed as unreachable ([ceremony-creation.md](./ceremony-creation.md)),
+have since been removed as unreachable ([ceremony-creation.md](./retired/ceremony-creation.md)),
 and one, `CreateSharedKeyScreen`, added. The counts below are as measured.*
 
 The app already builds on Material 3 — `compose-material3:1.10.0-alpha05`, a

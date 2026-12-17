@@ -5,7 +5,7 @@ A phased plan to change the mark in front of every Marmot room's name from `#` t
 device, rooms a Bennu peer or another Marmot client makes, and the names the groups have
 already signed into subgroup birth certificates.
 
-**Superseded** by [group-name-braces.md](./group-name-braces.md): the mark is now drawn as
+**Superseded** by [group-name-braces.md](../group-name-braces.md): the mark is now drawn as
 `{name}` and not stored, and `&name` rooms are stored bare from schema v55. This document is
 the record of the `&` change.
 
@@ -28,7 +28,7 @@ Phase 2 run and passed on its own. It asserts "still looking" before the lookup 
 so it is flaky, and this change did not cause it. **Not run:** the checks under "Checking the
 work" on a device.
 
-Written against `9db986c1` on `giza`. Read [subgroups.md](./subgroups.md) ("A name field at
+Written against `9db986c1` on `giza`. Read [subgroups.md](../subgroups.md) ("A name field at
 the top") first. It explains why the mark is part of the name the group is welcomed with and
 not added when the name is drawn, and why the rule has to be idempotent.
 
@@ -41,7 +41,7 @@ not added when the name is drawn, and why the rule has to be idempotent.
 leading `#` as a hashtag search. A group's name written into a note, or typed into search,
 is read as a topic and not as a group. Nothing else in the app gives `&` a meaning.
 
-The mark still has the job [subgroups.md](./subgroups.md) gave it: it tells a person which
+The mark still has the job [subgroups.md](../subgroups.md) gave it: it tells a person which
 rows on the room list are groups (Marmot rooms) and which are conversations (NIP-17 rooms),
 and it does that at the front of the row, where a truncated row still shows it. This plan
 changes the character and keeps the job.
@@ -138,7 +138,7 @@ arrival do all the work, with the other phases unchanged.
 
 Renaming a room for everyone takes a `GroupContextExtensions` commit. In a governed room,
 every commit is a proposal until the group's threshold signature is on it
-([member-admin-promotion.md](./member-admin-promotion.md)). Asking every group's quorum to
+([member-admin-promotion.md](../member-admin-promotion.md)). Asking every group's quorum to
 sign a punctuation change, and leaving rooms whose quorum never does on `#`, is worse than
 the problem. Bennu peers would also see the change as an unexplained rename.
 
@@ -203,7 +203,7 @@ puts `(group-name-prefix, Phase N)` in its subject.
 
 ### Phase 0. The record
 
-- This document, and a row for it in [README.md](./README.md).
+- This document, and a row for it in [README.md](../README.md).
 - Repeat the checks in "What the code does today" on the commit the build starts from:
 
   ```bash
@@ -305,12 +305,12 @@ show `#` until Phase 3. That is the intended in-between state, and it fixes itse
 
 ### Phase 6. The docs
 
-- [subgroups.md](./subgroups.md) ~761 and [confederation.md](./confederation.md) Phase 13's
+- [subgroups.md](../subgroups.md) ~761 and [confederation.md](./confederation.md) Phase 13's
   "`#name`": say `&`, and point here.
 - [nip17-multiple-ceremonies.md](./nip17-multiple-ceremonies.md),
-  [shared-key-ceremony.md](./shared-key-ceremony.md),
-  [notifications-and-background-sync.md](./notifications-and-background-sync.md) and
-  [remove-convenient-groups.md](./remove-convenient-groups.md): change examples such as
+  [shared-key-ceremony.md](../shared-key-ceremony.md),
+  [notifications-and-background-sync.md](../notifications-and-background-sync.md) and
+  [remove-convenient-groups.md](../remove-convenient-groups.md): change examples such as
   `#Ekklesia` where they describe today's behaviour. Leave quotations of earlier test output
   and commit subjects alone.
 - `retired/` is not touched.

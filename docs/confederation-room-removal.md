@@ -29,7 +29,7 @@ Each group's admins are the bridge between the two. When this plan is done, no d
 for a confederation, and a confederation is what it always was underneath: a key, a record,
 and the groups that hold it.
 
-Read [confederation.md](./confederation.md) (Part C: the nested signing, Phases 13 to 15),
+Read [confederation.md](./retired/confederation.md) (Part C: the nested signing, Phases 13 to 15),
 [confederation-without-coordinator.md](./confederation-without-coordinator.md) (D11, who makes the
 room), and [confederation-profile.md](./confederation-profile.md), whose D5 to D9 are the parts
 of the room this plan takes apart. Read [group-inbox.md](./group-inbox.md) for the inbox the bridge

@@ -33,11 +33,11 @@ Written against `fc437d05`.
 **Since removed:** Phase 3's check, its transcript line and its repair, and the Phase 5
 warning card that showed them. Once an admin of a keyed room could be demoted or step
 down, a founder missing from the policy was usually the group's decision, and the repair
-offered to undo it. [remove-founding-admins-card.md](./remove-founding-admins-card.md)
+offered to undo it. [remove-founding-admins-card.md](./retired/remove-founding-admins-card.md)
 has the reasoning. Phase 4's invite card stays.
 
 Read [shared-key-ceremony.md](./shared-key-ceremony.md) and
-[ceremony-creation.md](./ceremony-creation.md) first.
+[ceremony-creation.md](./retired/ceremony-creation.md) first.
 
 ## What a robust group is, in the code
 
@@ -277,7 +277,7 @@ joiner rows and possibly uninvited founding admins.
 ### Phase 7: docs
 
 - This note: mark it built, with a table of where the build chose differently.
-- [ceremony-creation.md](./ceremony-creation.md) and [subgroups.md](./subgroups.md): link
+- [ceremony-creation.md](./retired/ceremony-creation.md) and [subgroups.md](./subgroups.md): link
   here from the admin-room creation sections.
 - [README.md](./README.md): the table row is added with this note.
 

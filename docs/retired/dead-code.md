@@ -1,7 +1,7 @@
 # Unreferenced code in the sync and relay stack
 
 An inventory of code nothing calls, found while building the long-running chat
-sync (see [long-running-sync.md](./long-running-sync.md)). Some of it was
+sync (see [long-running-sync.md](../long-running-sync.md)). Some of it was
 orphaned by that change; most of it was already dead and only became visible
 because the subsystem was being read closely.
 
