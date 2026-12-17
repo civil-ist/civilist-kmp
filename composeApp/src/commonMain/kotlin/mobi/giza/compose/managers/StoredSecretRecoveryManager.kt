@@ -333,9 +333,9 @@ object StoredSecretRecoveryManager {
     }
 
     /**
-     * Deletes the partials sealed to this device for [requestId], closes an OPENED request that
-     * was never revealed, and scrubs the log behind them. Safe to repeat after a crash or from
-     * both ON_STOP and disposal: after this the secret cannot be opened again from this request.
+     * Deletes the partials sealed to this device for [requestId], closes a REQUESTED or OPENED
+     * request that was never revealed, and scrubs the log behind them. Safe to repeat after a crash
+     * or from both ON_STOP and disposal: after this the secret cannot be opened again from this request.
      */
     suspend fun forget(database: GizaDatabase, requestId: HexKey, userPublicKey: HexKey) {
         val scrubGeneration = database.withWriteTransaction<Long?> {
@@ -343,7 +343,7 @@ object StoredSecretRecoveryManager {
             if (recovery.requesterPublicKey != userPublicKey) return@withWriteTransaction null
             val secret = database.storedSecretDao().getById(recovery.secretId) ?: return@withWriteTransaction null
             val deleted = deletePartialsForRequest(database, secret.chatRoomId, requestId, userPublicKey)
-            val closeState = if (recovery.state == StoredSecretRecoveryState.OPENED) {
+            val closeState = if (recovery.state == StoredSecretRecoveryState.REQUESTED || recovery.state == StoredSecretRecoveryState.OPENED) {
                 StoredSecretRecoveryState.CLOSED
             } else {
                 recovery.state

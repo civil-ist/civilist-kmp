@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -56,11 +57,13 @@ class StoredSecretScreensJvmTest {
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         ExperimentalFeatures.storedSecretsOverride = true
+        StoredSecretRecoveryManager.beforeRevealCommitForTest = null
     }
 
     @AfterTest
     fun tearDown() {
         Dispatchers.resetMain()
+        StoredSecretRecoveryManager.beforeRevealCommitForTest = null
         network.close()
         ExperimentalFeatures.storedSecretsOverride = null
     }
@@ -83,8 +86,6 @@ class StoredSecretScreensJvmTest {
         return object : StoredSecretRepository by real {
             override val activeUserPublicKey: HexKey = device.publicKey
             override suspend fun reveal(requestId: String): String? = reveal(requestId)
-            override suspend fun forget(requestId: String) =
-                StoredSecretRecoveryManager.forget(device.db, requestId, device.publicKey)
         }
     }
 
@@ -245,20 +246,48 @@ class StoredSecretScreensJvmTest {
     }
 
     @Test
-    fun `ON_STOP during an in-flight reveal finishes erasure after UI cancellation`() = runBlocking<Unit> {
+    fun `hide before the real reveal CAS wins and the late commit returns no plaintext`() = runBlocking<Unit> {
         val (_, bob) = network.all()
-        val revealStarted = CompletableDeferred<Unit>()
-        val releaseReveal = CompletableDeferred<Unit>()
-        val (requestId, vm) = openedRecovery(bob) { id ->
-            revealStarted.complete(Unit)
-            releaseReveal.await()
-            StoredSecretRecoveryManager.reveal(bob.db, id, bob.publicKey, bob.privateKey)
+        val (requestId, vm) = openedRecovery(bob)
+        val revealOpened = CompletableDeferred<Unit>()
+        val releaseCommit = CompletableDeferred<Unit>()
+        StoredSecretRecoveryManager.beforeRevealCommitForTest = {
+            revealOpened.complete(Unit)
+            releaseCommit.await()
         }
-        vm.reveal(requestId)
-        withTimeout(2_000) { revealStarted.await() }
+        val reveal = scope.async {
+            StoredSecretRecoveryManager.reveal(bob.db, requestId, bob.publicKey, bob.privateKey)
+        }
+        withTimeout(2_000) { revealOpened.await() }
 
         vm.hide()
-        releaseReveal.complete(Unit)
+        awaitRecoveryState(bob, requestId, StoredSecretRecoveryState.CLOSED)
+        releaseCommit.complete(Unit)
+
+        assertNull(withTimeout(2_000) { reveal.await() })
+        assertNoPartials(bob, requestId)
+        assertNull(vm.revealed)
+    }
+
+    @Test
+    fun `real reveal CAS before hide commits once and production forget remains idempotent`() = runBlocking<Unit> {
+        val (_, bob) = network.all()
+        val (requestId, vm) = openedRecovery(bob)
+        val revealOpened = CompletableDeferred<Unit>()
+        val releaseCommit = CompletableDeferred<Unit>()
+        StoredSecretRecoveryManager.beforeRevealCommitForTest = {
+            revealOpened.complete(Unit)
+            releaseCommit.await()
+        }
+        val reveal = scope.async {
+            StoredSecretRecoveryManager.reveal(bob.db, requestId, bob.publicKey, bob.privateKey)
+        }
+        withTimeout(2_000) { revealOpened.await() }
+        releaseCommit.complete(Unit)
+
+        assertEquals("lifecycle plaintext", withTimeout(2_000) { reveal.await() })
+        awaitRecoveryState(bob, requestId, StoredSecretRecoveryState.CLOSED)
+        vm.hide()
 
         awaitRecoveryState(bob, requestId, StoredSecretRecoveryState.CLOSED)
         assertNoPartials(bob, requestId)

@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -62,6 +63,7 @@ class StoredSecretResumeJvmTest {
 
     @AfterTest
     fun close() {
+        StoredSecretManager.beforeDeclineBroadcastForTest = null
         StoredSecretWalScrub.verifyScrub = { it.scrubFreedPagesVerified() }
         network.close()
         ExperimentalFeatures.storedSecretsOverride = null
@@ -652,6 +654,45 @@ class StoredSecretResumeJvmTest {
         StoredSecretWalScrub.verifyScrub = { it.scrubFreedPagesVerified() }
         assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
         assertFalse(bob.db.storedSecretDao().getRecovery(req.id)!!.walScrubPending)
+    }
+
+    @Test
+    fun `refusal tombstone and holder markers survive a crash before DECLINE broadcast`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val (alice, bob) = network.all()
+        val dealt = StoredSecretManager.deal(
+            alice.db, alice.room, alice.publicKey, alice.privateKey,
+            StoredSecretType.NSEC, "Atomic refusal", KeyPair().privKey!!.toHex(),
+        )
+        StoredSecretManager.beforeDeclineBroadcastForTest = {
+            throw IllegalStateException("crash after refusal commit")
+        }
+
+        val crash = assertFailsWith<IllegalStateException> {
+            network.pump(tamper = { event, to ->
+                if (event.kind == StoredSecretEvents.DEAL && to.index == bob.index) {
+                    event.copy(tags = event.tags.filterNot { tag ->
+                        tag.size >= 2 && tag[0] == StoredSecretEvents.SHARE_TAG && tag[1] == network.hostKeys[bob.index]
+                    }.toTypedArray())
+                } else {
+                    event
+                }
+            })
+        }
+        assertEquals("crash after refusal commit", crash.message)
+        StoredSecretManager.beforeDeclineBroadcastForTest = null
+
+        val failed = requireNotNull(bob.secret(dealt.id))
+        assertEquals(StoredSecretState.FAILED, failed.state)
+        val holders = bob.db.storedSecretDao().getHolders(dealt.id)
+        assertEquals(network.devices.size, holders.size)
+        val mine = holders.single { it.memberPublicKey == bob.publicKey }
+        assertNotNull(mine.declinedAt)
+        assertEquals(failed.failureReason, mine.declineReason)
+        assertTrue(network.outbox(bob).none { it.kind == StoredSecretEvents.DECLINE })
+
+        assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
+        assertEquals(1, network.outbox(bob).count { it.kind == StoredSecretEvents.DECLINE && StoredSecretEvents.parseSecretId(it.tags) == dealt.id })
     }
 
     @Test

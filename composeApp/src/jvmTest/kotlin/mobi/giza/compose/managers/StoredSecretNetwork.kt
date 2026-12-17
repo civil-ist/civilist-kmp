@@ -63,8 +63,8 @@ class StoredSecretNetwork(
 
     val devices = mutableListOf<Device>()
 
-    suspend fun device(index: Int): Device {
-        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    suspend fun device(index: Int, database: GizaDatabase? = null): Device {
+        val db = database ?: getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
         members.forEach { member ->
             val nostrEventId = "e$member".take(64)
             db.nostrEventDao().upsert(NostrEvent(id = nostrEventId, pubKey = member, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)))

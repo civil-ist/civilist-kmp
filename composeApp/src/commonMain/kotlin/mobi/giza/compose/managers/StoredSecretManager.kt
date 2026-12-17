@@ -67,6 +67,9 @@ internal object StoredSecretWalScrub {
 object StoredSecretManager {
     private val logger = Logger.withTag("StoredSecretManager")
 
+    /** Deterministic crash point after a refusal commits and before its DECLINE is broadcast. */
+    internal var beforeDeclineBroadcastForTest: (suspend () -> Unit)? = null
+
     /** The largest label, in characters: it is a name, not a note. */
     const val MAX_LABEL_LENGTH = 80
 
@@ -299,34 +302,36 @@ object StoredSecretManager {
             // never leave a shareless DEALING row that resume cannot distinguish from a live deal.
             if (myId >= 0 && deal.secret == secretId) {
                 val now = Clock.System.now()
-                database.storedSecretDao().upsert(
-                    StoredSecret(
-                        id = secretId,
-                        chatRoomId = localChatRoom.chatRoom.id,
-                        userPublicKey = userPublicKey,
-                        type = type,
-                        label = deal.label.take(MAX_LABEL_LENGTH),
-                        thresholdPublicKey = deal.thresholdPublicKey,
-                        threshold = deal.threshold,
-                        dealerPublicKey = event.pubKey,
-                        dealEventId = event.id,
-                        dealHash = StoredSecretDeal.hashOf(plaintext),
-                        state = StoredSecretState.FAILED,
-                        failureReason = reason,
-                    )
-                )
-                database.storedSecretDao().upsertHolders(
-                    deal.holders.mapIndexed { id, holder ->
-                        StoredSecretHolder(
-                            secretId = secretId,
-                            participantId = id,
-                            memberPublicKey = holder.member,
-                            hostPublicKey = holder.host,
-                            declinedAt = if (id == myId) now else null,
-                            declineReason = if (id == myId) reason else null,
+                database.withWriteTransaction {
+                    database.storedSecretDao().upsert(
+                        StoredSecret(
+                            id = secretId,
+                            chatRoomId = localChatRoom.chatRoom.id,
+                            userPublicKey = userPublicKey,
+                            type = type,
+                            label = deal.label.take(MAX_LABEL_LENGTH),
+                            thresholdPublicKey = deal.thresholdPublicKey,
+                            threshold = deal.threshold,
+                            dealerPublicKey = event.pubKey,
+                            dealEventId = event.id,
+                            dealHash = StoredSecretDeal.hashOf(plaintext),
+                            state = StoredSecretState.FAILED,
+                            failureReason = reason,
                         )
-                    }
-                )
+                    )
+                    database.storedSecretDao().upsertHolders(
+                        deal.holders.mapIndexed { id, holder ->
+                            StoredSecretHolder(
+                                secretId = secretId,
+                                participantId = id,
+                                memberPublicKey = holder.member,
+                                hostPublicKey = holder.host,
+                                declinedAt = if (id == myId) now else null,
+                                declineReason = if (id == myId) reason else null,
+                            )
+                        }
+                    )
+                }
             }
             return refuse(reason)
         }
@@ -583,6 +588,7 @@ object StoredSecretManager {
 
     /** Declines a deal out loud, and fails it here too if this device had kept anything of it. */
     private suspend fun decline(database: GizaDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, userPublicKey: HexKey, reason: String) {
+        beforeDeclineBroadcastForTest?.invoke()
         val already = database.marmotInnerEventDao()
             .getByChatRoomAndKinds(localChatRoom.chatRoom.id, listOf(StoredSecretEvents.DECLINE))
             .any { it.publicKey == userPublicKey && StoredSecretEvents.parseSecretId(it.tags) == secretId }
@@ -676,7 +682,7 @@ object StoredSecretManager {
 
     private suspend fun dealRows(database: GizaDatabase, secret: StoredSecret): List<MarmotInnerEvent> =
         database.marmotInnerEventDao()
-            .getByChatRoomAndKinds(secret.chatRoomId, listOf(StoredSecretEvents.DEAL))
+            .getByKinds(listOf(StoredSecretEvents.DEAL))
             .filter { StoredSecretEvents.parseSecretId(it.tags) == secret.id }
 
     /** Erases inner shares and both encrypted outer copies, retaining only id-only replay shells. */
@@ -685,10 +691,10 @@ object StoredSecretManager {
         if (rows.isEmpty()) return false
         val innerIds = rows.map { it.id }
         val outerIds = rows.mapNotNull { it.marmotGroupEventId }.distinct()
-        database.marmotInnerEventDao().sanitizePayloadsByIds(innerIds)
-        if (outerIds.isNotEmpty()) {
-            database.marmotInnerEventDao().sanitizeOuterGroupEventsByIds(outerIds)
-            database.marmotInnerEventDao().sanitizeOuterNostrEventsByIds(outerIds)
+        innerIds.chunked(500).forEach { database.marmotInnerEventDao().sanitizePayloadsByIds(it) }
+        outerIds.chunked(500).forEach { ids ->
+            database.marmotInnerEventDao().sanitizeOuterGroupEventsByIds(ids)
+            database.marmotInnerEventDao().sanitizeOuterNostrEventsByIds(ids)
         }
         return true
     }

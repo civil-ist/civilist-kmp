@@ -189,7 +189,10 @@ class GroupSecretViewModel(
             revealed?.first?.let(::add)
             addAll(touchedRecoveryIds)
             (uiState as? GroupSecretUIState.Loaded)?.recoveries.orEmpty()
-                .filter { it.isMine && it.recovery.state == StoredSecretRecoveryState.OPENED }
+                .filter {
+                    it.isMine && (it.recovery.state == StoredSecretRecoveryState.REQUESTED ||
+                        it.recovery.state == StoredSecretRecoveryState.OPENED)
+                }
                 .forEach { add(it.recovery.id) }
         }
         revealGeneration++

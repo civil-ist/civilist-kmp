@@ -1254,6 +1254,18 @@ data class ChatMessage(
                             event.kind in ConfederationSigningEvents.ALL
                     )
 
+                    // A stored-secret DEAL has one inner row but may arrive in many outer events.
+                    // Erase the previous outer copy before replacing its only link; terminal
+                    // erasure can then discover every still-live transport copy without a schema bump.
+                    val previousOuterId = if (event.kind == mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.DEAL) {
+                        database.marmotInnerEventDao().getById(event.id)?.marmotGroupEventId
+                    } else {
+                        null
+                    }
+                    if (previousOuterId != null && previousOuterId != groupEvent.id) {
+                        database.marmotInnerEventDao().sanitizeOuterGroupEventsByIds(listOf(previousOuterId))
+                        database.marmotInnerEventDao().sanitizeOuterNostrEventsByIds(listOf(previousOuterId))
+                    }
                     database.marmotInnerEventDao().upsert(
                         MarmotInnerEvent(
                             id = event.id,
