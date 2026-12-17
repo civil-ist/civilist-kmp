@@ -498,6 +498,66 @@ class ChillDkgAdversarialJvmTest {
                 ChillDkgRitualManager.beforeCompleteCommitForTest = null
                 ChillDkgRitualManager.beforeFailCommitForTest = null
                 ChillDkgRitualManager.beforeNonterminalUpdateForTest = null
+                ChillDkgRitualManager.beforePublishOwnForTest = null
+            }
+        }
+    }
+
+    @Test
+    fun `abandon winning at publishOwn suppresses outbound round and local record`(): Unit = runBlocking {
+        CeremonyNetwork.nip17(size = 2).use { network ->
+            val ceremony = network.propose(threshold = 2)
+            val bob = network.devices[1]
+            // Deliver PROPOSAL + coordinator's HOST_KEY to bob so joining bob advances to publishOwn(ROUND_1).
+            val proposal = network.sent(network.coordinator, DkgRitualEvents.PROPOSAL).single()
+            val coordinatorHostKey = network.sent(network.coordinator, DkgRitualEvents.HOST_KEY).single()
+            process(network, bob, proposal)
+            process(network, bob, coordinatorHostKey)
+
+            val publishEntered = CompletableDeferred<Unit>()
+            val releasePublish = CompletableDeferred<Unit>()
+            ChillDkgRitualManager.beforePublishOwnForTest = { session, kind ->
+                if (session.id == ceremony.id && session.userPublicKey == bob.publicKey && kind == DkgRitualEvents.ROUND_1) {
+                    ChillDkgRitualManager.beforePublishOwnForTest = null
+                    publishEntered.complete(Unit)
+                    releasePublish.await()
+                }
+            }
+
+            try {
+                val joining = async(Dispatchers.Default) {
+                    join(bob, ceremony.id)
+                }
+                publishEntered.await()
+
+                assertTrue(ChillDkgRitualManager.abandon(bob.db, network.room(bob), ceremony.id))
+                val failed = assertNotNull(network.session(bob, ceremony.id))
+                assertEquals(DkgRitualStage.FAILED, failed.stage)
+
+                releasePublish.complete(Unit)
+                joining.await()
+
+                assertEquals(DkgRitualStage.FAILED, network.session(bob, ceremony.id)?.stage)
+                assertTrue(
+                    network.sent(bob, DkgRitualEvents.ROUND_1).none {
+                        DkgRitualEvents.parseSessionId(it.tags) == ceremony.id
+                    },
+                )
+                assertNull(bob.db.dkgSessionDao().getMessage(ceremony.id, DkgRitualEvents.ROUND_1, bob.publicKey.lowercase()))
+                assertEquals(0, transcriptCount(network, bob, ceremony.id, ChatMessage.TYPE_DKG_COMPLETE))
+                assertEquals(1, transcriptCount(network, bob, ceremony.id, ChatMessage.TYPE_DKG_FAILED))
+                assertEquals(
+                    1,
+                    network.sent(bob, DkgRitualEvents.FAILURE).count {
+                        DkgRitualEvents.parseSessionId(it.tags) == ceremony.id
+                    },
+                )
+            } finally {
+                releasePublish.complete(Unit)
+                ChillDkgRitualManager.beforeCompleteCommitForTest = null
+                ChillDkgRitualManager.beforeFailCommitForTest = null
+                ChillDkgRitualManager.beforeNonterminalUpdateForTest = null
+                ChillDkgRitualManager.beforePublishOwnForTest = null
             }
         }
     }

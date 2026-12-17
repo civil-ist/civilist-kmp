@@ -99,6 +99,7 @@ object ChillDkgRitualManager {
     internal var beforeCompleteCommitForTest: (suspend (DkgSession) -> Unit)? = null
     internal var beforeFailCommitForTest: (suspend (DkgSession) -> Unit)? = null
     internal var beforeNonterminalUpdateForTest: (suspend (DkgSession) -> Unit)? = null
+    internal var beforePublishOwnForTest: (suspend (DkgSession, Kind) -> Unit)? = null
 
     /**
      * Domain separator for deriving the ChillDKG host key. The host key must NOT
@@ -918,7 +919,7 @@ object ChillDkgRitualManager {
             if (session.hostKeyApprovedAt == null) return
 
             if (ownMessage(database, session, DkgRitualEvents.HOST_KEY) == null) {
-                publishHostKey(database, localChatRoom, session)
+                if (!publishHostKey(database, localChatRoom, session)) return
             }
 
             // Waiting on host keys: the participant set isn't settled, so there is
@@ -933,7 +934,7 @@ object ChillDkgRitualManager {
             )
 
             if (ownMessage(database, session, DkgRitualEvents.ROUND_1) == null) {
-                publishOwn(database, localChatRoom, session, DkgRitualEvents.ROUND_1, step1.message.toHex())
+                if (!publishOwn(database, localChatRoom, session, DkgRitualEvents.ROUND_1, step1.message.toHex())) return
             }
             session = moveTo(database, session, DkgRitualStage.COLLECTING_ROUND_1)
             if (session.isTerminal()) return
@@ -942,26 +943,26 @@ object ChillDkgRitualManager {
                 val pmsgs1 = orderedPayloads(database, session, DkgRitualEvents.ROUND_1) ?: return
                 val cmsg1 = coordinatorStep1(pmsgs1, hostPublicKeys, session).message.toHex()
 
-                var storedCoordinatorRound1 = false
-                session = update(database, session) { current ->
-                    storedCoordinatorRound1 = false
+                beforeNonterminalUpdateForTest?.invoke(session)
+                session = database.withWriteTransaction {
+                    val current = database.dkgSessionDao().getSessionById(session.id) ?: session
+                    if (current.isTerminal()) return@withWriteTransaction current
                     if (current.coordinatorRound1 == null) {
-                        storedCoordinatorRound1 = true
-                        current.copy(coordinatorRound1 = cmsg1)
+                        val stamped = current.copy(coordinatorRound1 = cmsg1, updatedAt = Clock.System.now())
+                        database.dkgSessionDao().upsert(stamped)
+                        broadcast(database, localChatRoom, stamped, DkgRitualEvents.COORDINATOR_ROUND_1, cmsg1)
+                        announceStep(
+                            database,
+                            stamped,
+                            DkgRitualEvents.COORDINATOR_ROUND_1,
+                            stamped.userPublicKey
+                        )
+                        stamped
                     } else {
                         current
                     }
                 }
                 if (session.isTerminal()) return
-                if (storedCoordinatorRound1) {
-                    broadcast(database, localChatRoom, session, DkgRitualEvents.COORDINATOR_ROUND_1, cmsg1)
-                    announceStep(
-                        database,
-                        session,
-                        DkgRitualEvents.COORDINATOR_ROUND_1,
-                        session.userPublicKey
-                    )
-                }
             }
 
             val coordinatorRound1 = session.coordinatorRound1 ?: return
@@ -981,13 +982,14 @@ object ChillDkgRitualManager {
             step2.fault.raiseIfFaulty("round 2")
 
             if (ownMessage(database, session, DkgRitualEvents.ROUND_2) == null) {
-                publishOwn(
-                    database,
-                    localChatRoom,
-                    session,
-                    DkgRitualEvents.ROUND_2,
-                    step2.certEqSignature.toHex()
-                )
+                if (!publishOwn(
+                        database,
+                        localChatRoom,
+                        session,
+                        DkgRitualEvents.ROUND_2,
+                        step2.certEqSignature.toHex()
+                    )
+                ) return
             }
             session = moveTo(database, session, DkgRitualStage.COLLECTING_ROUND_2)
             if (session.isTerminal()) return
@@ -1007,21 +1009,21 @@ object ChillDkgRitualManager {
                 certified.fault.raiseIfFaulty("certificate")
                 val cmsg2 = certified.certificate.toHex()
 
-                var storedCertificate = false
-                session = update(database, session) { current ->
-                    storedCertificate = false
+                beforeNonterminalUpdateForTest?.invoke(session)
+                session = database.withWriteTransaction {
+                    val current = database.dkgSessionDao().getSessionById(session.id) ?: session
+                    if (current.isTerminal()) return@withWriteTransaction current
                     if (current.certificate == null) {
-                        storedCertificate = true
-                        current.copy(certificate = cmsg2)
+                        val stamped = current.copy(certificate = cmsg2, updatedAt = Clock.System.now())
+                        database.dkgSessionDao().upsert(stamped)
+                        broadcast(database, localChatRoom, stamped, DkgRitualEvents.CERTIFICATE, cmsg2)
+                        announceStep(database, stamped, DkgRitualEvents.CERTIFICATE, stamped.userPublicKey)
+                        stamped
                     } else {
                         current
                     }
                 }
                 if (session.isTerminal()) return
-                if (storedCertificate) {
-                    broadcast(database, localChatRoom, session, DkgRitualEvents.CERTIFICATE, cmsg2)
-                    announceStep(database, session, DkgRitualEvents.CERTIFICATE, session.userPublicKey)
-                }
             }
 
             val certificate = session.certificate ?: return
@@ -1590,10 +1592,6 @@ object ChillDkgRitualManager {
     private fun ceremonyPhrase(session: DkgSession): String =
         session.subject?.let { "the key ceremony for $it" } ?: "the shared key ceremony"
 
-    /** The stored session, for reading a column back before overwriting it. */
-    private suspend fun current(database: GizaDatabase, session: DkgSession): DkgSession =
-        database.dkgSessionDao().getSessionById(session.id) ?: session
-
     /**
      * Puts a ritual milestone in the group's chat.
      *
@@ -1640,7 +1638,7 @@ object ChillDkgRitualManager {
         database: GizaDatabase,
         localChatRoom: LocalChatRoom,
         session: DkgSession
-    ) {
+    ): Boolean {
         val userPublicKey = session.userPublicKey.lowercase()
         runCatching {
             database.marmotKeyPackageBundleDao().retireSupersededBundles(userPublicKey)
@@ -1684,7 +1682,7 @@ object ChillDkgRitualManager {
             }
         }
 
-        publishOwn(
+        return publishOwn(
             database = database,
             localChatRoom = localChatRoom,
             session = session,
@@ -1699,10 +1697,10 @@ object ChillDkgRitualManager {
      * locally. The local copy matters: the coordinator is a participant too, and
      * its own message has to be in the aggregation alongside everyone else's.
      *
-     * Queued before it is recorded, because [advance] republishes any message it
-     * has no local copy of. A crash between the two therefore costs a duplicate
-     * broadcast — which every receiver folds away — rather than a message the
-     * group waits on forever.
+     * Runs inside a write transaction and re-checks that the session is still
+     * nonterminal so a concurrent `abandon()` or `FAILURE` cannot be followed by
+     * stale outbound/local writes. Returns `false` if the session has already
+     * settled (or vanished).
      */
     private suspend fun publishOwn(
         database: GizaDatabase,
@@ -1711,35 +1709,32 @@ object ChillDkgRitualManager {
         kind: Kind,
         content: String,
         keyPackageEventId: HexKey? = null,
-    ) {
-        broadcast(
-            database = database,
-            localChatRoom = localChatRoom,
-            session = session,
-            kind = kind,
-            content = content,
-            keyPackageEventId = keyPackageEventId,
-        )
+    ): Boolean {
+        beforePublishOwnForTest?.invoke(session, kind)
+        return database.withWriteTransaction {
+            val current = database.dkgSessionDao().getSessionById(session.id) ?: return@withWriteTransaction false
+            if (current.isTerminal()) return@withWriteTransaction false
+            if (ownMessage(database, current, kind) != null) return@withWriteTransaction true
 
-        // Guarded here rather than trusting the callers: every one of them already
-        // checks before publishing, but the chat row is the thing with no key to
-        // fall back on, so the check that matters lives next to the write.
-        val known = ownMessage(database, session, kind) != null
-
-        // Once, as [record] does and for the same reason: the row's time is when
-        // this step first went out.
-        if (!known) {
+            broadcast(
+                database = database,
+                localChatRoom = localChatRoom,
+                session = current,
+                kind = kind,
+                content = content,
+                keyPackageEventId = keyPackageEventId,
+            )
             database.dkgSessionDao().upsert(
                 DkgParticipantMessage(
-                    sessionId = session.id,
-                    participantPublicKey = session.userPublicKey.lowercase(),
+                    sessionId = current.id,
+                    participantPublicKey = current.userPublicKey.lowercase(),
                     kind = kind,
                     payload = content,
                     keyPackageEventId = keyPackageEventId,
                 )
             )
-
-            announceStep(database, session, kind, session.userPublicKey)
+            announceStep(database, current, kind, current.userPublicKey)
+            true
         }
     }
 
