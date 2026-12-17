@@ -38,6 +38,7 @@ object GroupDmSender {
     private val logger = Logger.withTag("GroupDmSender")
 
     internal var beforeWrapWriteForTest: (suspend (String) -> Unit)? = null
+    internal var afterProposeBeforeRecordForTest: (suspend (String) -> Unit)? = null
 
     private const val TWO_DAYS = 2L * 24 * 60 * 60
 
@@ -130,6 +131,7 @@ object GroupDmSender {
             key = context.key,
             proposalTags = manifest.toTags(context.sealToAdmins(manifest.encode())),
         )
+        afterProposeBeforeRecordForTest?.invoke(session.id)
         record(database, session, roomId, rumor, manifest)
         return Outcome.Proposed(session.id)
     }
@@ -148,7 +150,10 @@ object GroupDmSender {
      * waiting for the signature. Idempotent.
      */
     suspend fun record(database: GizaDatabase, session: FrostSigningSession, roomId: HexKey, rumor: Event, manifest: GroupDmManifest) {
-        if (database.groupDmScrubJobDao().hasSigningSession(session.id)) return
+        if (database.groupDmScrubJobDao().hasSigningSession(session.id) ||
+            database.groupDmScrubJobDao().hasPendingAdminRemoval(roomId) ||
+            RoomAdmins.of(database, roomId)?.admins?.let { session.userPublicKey !in it } == true
+        ) return
         val dao = database.groupDmDao()
         dao.insertMessage(
             GroupDmMessage(

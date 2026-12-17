@@ -1831,15 +1831,24 @@ object FrostSigningManager {
      * has been queued yet (e.g. after a crash between governance commit confirmation or
      * signature aggregation and the outbound broadcast).
      */
+    private suspend fun isGroupDmScrubbedOrRemovedAdmin(
+        database: GizaDatabase,
+        session: FrostSigningSession,
+        items: List<FrostSigningItem>,
+    ): Boolean = database.groupDmScrubJobDao().hasSigningSession(session.id) ||
+        (GroupDmRefusal.involvesItems(items) && (
+            database.groupDmScrubJobDao().hasPendingAdminRemoval(session.chatRoomId) ||
+                RoomAdmins.of(database, session.chatRoomId)?.admins?.let { session.userPublicKey !in it } == true
+            ))
+
     suspend fun broadcastCompletedSignatureIfMissing(
         database: GizaDatabase,
         sessionId: String,
     ) {
         val session = database.frostSigningSessionDao().getSessionById(sessionId) ?: return
-        if (database.groupDmScrubJobDao().hasSigningSession(sessionId)) return
         if (session.stage != FrostSigningStage.COMPLETE || !session.isCoordinator()) return
         val items = database.frostSigningSessionDao().getItems(sessionId)
-        if (GroupDmRefusal.involvesItems(items) && database.groupDmScrubJobDao().hasPendingAdminRemoval(session.chatRoomId)) return
+        if (isGroupDmScrubbedOrRemovedAdmin(database, session, items)) return
         val key = database.dkgSessionDao().getSessionById(session.dkgSessionId)
         if (key != null && isCrossRoomDealtKey(key, session.chatRoomId)) {
             logger.w("Completed session $sessionId references dealt key ${session.dkgSessionId} from another group; not broadcasting")
@@ -1873,7 +1882,12 @@ object FrostSigningManager {
             return@withMonotonicStateAdvance null
         }
         val next = current.copy(stage = stage, failureReason = failureReason ?: current.failureReason, updatedAt = Clock.System.now())
-        val wiped = currentItems.map { it.copy(nonceRandom = FrostSigningStateAuth.WIPED_NONCE_SENTINEL) }
+        val wiped = currentItems.map {
+            it.copy(
+                nonceRandom = FrostSigningStateAuth.WIPED_NONCE_SENTINEL,
+                signature = if (stage == FrostSigningStage.FAILED) null else it.signature,
+            )
+        }
         database.frostSigningSessionDao().upsertSessionAndItems(next, wiped)
         onCommitted(next)
         next
@@ -1907,19 +1921,14 @@ object FrostSigningManager {
         val signedEvents = verifiedSignedEvents(items)
 
         beforeCompleteCommitForTest?.invoke(session)
-        val shouldSuppressGroupDm = expiredGroupDm ||
-            database.groupDmScrubJobDao().hasSigningSession(session.id) ||
-            (GroupDmRefusal.involvesItems(items) && database.groupDmScrubJobDao().hasPendingAdminRemoval(session.chatRoomId))
+        val shouldSuppressGroupDm = expiredGroupDm || isGroupDmScrubbedOrRemovedAdmin(database, session, items)
         val committed = settleSession(
             database = database,
             session = session,
             stage = FrostSigningStage.COMPLETE,
             expectedItems = items,
             onCommitted = { committedSession ->
-                if (!shouldSuppressGroupDm &&
-                    !database.groupDmScrubJobDao().hasSigningSession(committedSession.id) &&
-                    !(GroupDmRefusal.involvesItems(items) && database.groupDmScrubJobDao().hasPendingAdminRemoval(committedSession.chatRoomId))
-                ) {
+                if (!shouldSuppressGroupDm && !isGroupDmScrubbedOrRemovedAdmin(database, committedSession, items)) {
                     val storedKey = database.dkgSessionDao().getSessionById(committedSession.dkgSessionId)
                         ?.takeIf { it.origin == KeyOrigin.DEALT }?.id
                     recordSignedEvents(database, committedSession, signedEvents, storedKey)
@@ -1927,10 +1936,7 @@ object FrostSigningManager {
             },
         ) ?: return
         database.scrubFreedPages()
-        if (shouldSuppressGroupDm ||
-            database.groupDmScrubJobDao().hasSigningSession(committed.id) ||
-            (GroupDmRefusal.involvesItems(items) && database.groupDmScrubJobDao().hasPendingAdminRemoval(committed.chatRoomId))
-        ) {
+        if (shouldSuppressGroupDm || isGroupDmScrubbedOrRemovedAdmin(database, committed, items)) {
             logger.i("Signing session ${committed.id} finished after its group message expired or admin removal began; leaving its artifacts for the scrub job")
             return
         }
@@ -2917,10 +2923,20 @@ object FrostSigningManager {
             stage = FrostSigningStage.FAILED,
             failureReason = reason,
             onCommitted = { committed ->
-                if (localChatRoom != null && wireReason != null) {
+                if (localChatRoom != null && wireReason != null &&
+                    database.frostSigningSessionDao().getMessagesByKind(committed.id, FrostSigningEvents.FAILURE).isEmpty()
+                ) {
                     check(broadcast(database, localChatRoom, committed, FrostSigningEvents.FAILURE, wireReason)) {
                         "Could not queue the signing failure"
                     }
+                    database.frostSigningSessionDao().upsert(
+                        FrostSignerMessage(
+                            sessionId = committed.id,
+                            signerPublicKey = committed.userPublicKey,
+                            kind = FrostSigningEvents.FAILURE,
+                            payload = wireReason,
+                        )
+                    )
                     afterFailurePersistForTest?.invoke()
                 }
                 announce(database, committed, ChatMessage.TYPE_FROST_FAILED, content, culprit)
@@ -3612,21 +3628,23 @@ object FrostSigningManager {
         val room = database.chatRoomDao().findChatRoomById(session.chatRoomId) ?: return@withSessionLock
         val items = database.frostSigningSessionDao().getItems(session.id).sortedBy { it.itemIndex }
         if (items.isEmpty()) return@withSessionLock
-        if (database.groupDmScrubJobDao().hasSigningSession(session.id) ||
-            (GroupDmRefusal.involvesItems(items) && database.groupDmScrubJobDao().hasPendingAdminRemoval(session.chatRoomId))
-        ) {
+        if (isGroupDmScrubbedOrRemovedAdmin(database, session, items)) {
             logger.i("Completed signing session ${session.id} has an expiry or admin-removal scrub job; skipping cold recovery")
             return@withSessionLock
         }
+        val key = database.dkgSessionDao().getSessionById(session.dkgSessionId)
+        if (key != null && isCrossRoomDealtKey(key, session.chatRoomId)) {
+            logger.w("Completed session ${session.id} references dealt key ${session.dkgSessionId} from another group; skipping cold recovery")
+            return@withSessionLock
+        }
         val signedEvents = verifiedSignedEvents(items)
-        val storedKey = database.dkgSessionDao().getSessionById(session.dkgSessionId)
-            ?.takeIf { it.origin == KeyOrigin.DEALT }?.id
+        val storedKey = key?.takeIf { it.origin == KeyOrigin.DEALT }?.id
         recordSignedEvents(database, session, signedEvents, storedKey)
 
-        val sendSignature = coordinatorSignatureBroadcastIfMissing(database, room, session)
-        val deferred = sendSignature?.takeIf { hasOwnSigningGovernanceProposal(database, session.id) }
-        if (sendSignature != null && deferred == null && !hasOwnUnconfirmedGovernanceProposal(database, session.id)) {
-            sendSignature()
+        val deferred = if (hasOwnSigningGovernanceProposal(database, session.id)) {
+            coordinatorSignatureBroadcastIfMissing(database, room, session)
+        } else {
+            null
         }
         followThroughCompleted(database, session, signedEvents, deferred)
     }

@@ -223,7 +223,8 @@ object GroupDmReceiver {
         val jobs = database.groupDmScrubJobDao()
         if (!jobs.hasPendingAdminRemoval(chatRoomId)) {
             val holds = dao.getConversationKeys(chatRoomId).isNotEmpty() || dao.getMessages(chatRoomId).isNotEmpty() ||
-                dao.getAllOpenRounds().any { it.chatRoomId == chatRoomId } || dao.newestWrapCreatedAt(chatRoomId) != null
+                dao.getAllOpenRounds().any { it.chatRoomId == chatRoomId } || dao.newestWrapCreatedAt(chatRoomId) != null ||
+                jobs.hasUnscrubbedGroupDmSigningSession(chatRoomId)
             if (!holds) return false
             jobs.enqueueAdminRemoval(chatRoomId)
         }

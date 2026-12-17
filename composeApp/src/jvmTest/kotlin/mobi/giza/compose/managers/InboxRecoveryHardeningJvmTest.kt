@@ -27,6 +27,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -48,6 +49,8 @@ import mobi.giza.compose.database.model.InboxKeyState
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.repository.DatabaseGroupInboxRepository
+import mobi.giza.compose.database.repository.DisappearingSettingsStore
+import mobi.giza.compose.nostr.DisappearingMessages
 import mobi.giza.compose.repository.GroupInboxRepository
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.nostr.inbox.InboxAnnouncement
@@ -66,6 +69,7 @@ class InboxRecoveryHardeningJvmTest {
         InboxKeyRitualManager.beforeCompletionCommitForTest = null
         InboxKeyRitualManager.afterCompletionForTest = null
         InboxFollowThrough.beforeAnnouncementProposalForTest = null
+        InboxReplies.nowSecondsForTest = null
         harness.close()
     }
 
@@ -675,5 +679,44 @@ class InboxRecoveryHardeningJvmTest {
                 .none { it.signerPublicKey == alice.publicKey },
         )
         assertEquals(key, alice.keys().single().publicKey)
+    }
+
+    @Test
+    fun `expired disappearing inbox reply is not resurrected by resume or sendAgain`() = runBlocking<Unit> {
+        val (alice, bob, _) = group()
+        announceFirstKey(alice, bob)
+        val inboxKey = alice.keys().single()
+        assertNotNull(GroupInboxManager.receive(alice.db, mailTo(inboxKey.publicKey, "Ephemeral thread"), alice.publicKey))
+        val conversation = alice.db.groupInboxDao().getMessages(harness.roomId).single().conversationId
+
+        DisappearingSettingsStore(alice.db).saveOverride(harness.roomId, DisappearingMessages.HOUR)
+        val reply = InboxReplies.propose(alice.db, alice.room(), alice.publicKey, conversation, "Self-destructing reply")
+        harness.pump()
+        FrostSigningManager.approve(bob.db, bob.room(), reply.id)
+        harness.pump()
+        assertEquals(FrostSigningStage.COMPLETE, alice.db.frostSigningSessionDao().getSessionById(reply.id)?.stage)
+
+        val dao = alice.db.groupInboxDao()
+        assertTrue(dao.getPublicationsFor(reply.id).isNotEmpty())
+        val storedReply = dao.getMessages(harness.roomId).single { it.signingSessionId == reply.id && it.outgoing }
+        val rumor = Event.fromJson(storedReply.rumorJson)
+        val expiry = assertNotNull(DisappearingMessages.expirationOf(rumor.tags, rumor.createdAt))
+
+        try {
+            InboxReplies.nowSecondsForTest = { expiry + 1 }
+            DisappearingMessageSweeper.sweep(alice.db, ProtocolRetention, now = Instant.fromEpochSeconds(expiry + 1))
+
+            assertTrue(dao.getPublicationsFor(reply.id).isEmpty())
+            assertTrue(dao.getMessages(harness.roomId).none { it.signingSessionId == reply.id })
+
+            FrostSigningManager.resumeCompleted(alice.db, alice.publicKey)
+            FrostSigningManager.resumeAnswered(alice.db, alice.room())
+            assertFalse(InboxReplies.sendAgain(alice.db, reply.id))
+
+            assertTrue(dao.getPublicationsFor(reply.id).isEmpty())
+            assertTrue(dao.getMessages(harness.roomId).none { it.signingSessionId == reply.id })
+        } finally {
+            InboxReplies.nowSecondsForTest = null
+        }
     }
 }

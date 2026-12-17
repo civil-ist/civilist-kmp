@@ -42,6 +42,10 @@ import mobi.giza.compose.nostr.inbox.InboxWrap
 object InboxReplies {
     private val logger = Logger.withTag("InboxReplies")
 
+    internal var nowSecondsForTest: (() -> Long)? = null
+
+    private fun nowSeconds(): Long = nowSecondsForTest?.invoke() ?: Clock.System.now().epochSeconds
+
     /** Who a seal is to and the key it is sealed with, and the 10044 that says so. */
     data class Recipient(val publicKey: HexKey, val encryptionKey: HexKey, val announcement: Event?)
 
@@ -197,25 +201,24 @@ object InboxReplies {
             .filter { it.frostSigningSessionId == sessionId }
             .map { it.toEvent() }
         if (seals.isEmpty()) return false
-        wrapAndOwe(database, session, seals, reuseExisting = false)
-        return true
+        return wrapAndOwe(database, session, seals, reuseExisting = false)
     }
 
-    private suspend fun wrapAndOwe(database: GizaDatabase, session: FrostSigningSession, seals: List<Event>, reuseExisting: Boolean) =
+    private suspend fun wrapAndOwe(database: GizaDatabase, session: FrostSigningSession, seals: List<Event>, reuseExisting: Boolean): Boolean =
         database.withWriteTransaction { wrapAndOweLocked(database, session, seals, reuseExisting) }
 
-    private suspend fun wrapAndOweLocked(database: GizaDatabase, session: FrostSigningSession, seals: List<Event>, reuseExisting: Boolean) {
+    private suspend fun wrapAndOweLocked(database: GizaDatabase, session: FrostSigningSession, seals: List<Event>, reuseExisting: Boolean): Boolean {
         val roomId = session.chatRoomId
         val signing = database.groupInboxDao().getSigning(session.id) ?: run {
             logger.w("Signed reply ${session.id.take(8)} has no manifest here; not sending it")
-            return
+            return false
         }
         val keys = database.inboxKeyDao().getKeys(roomId, session.userPublicKey).filter { it.secretKey != null }
         val opened = keys.firstNotNullOfOrNull { key ->
             signing.manifest?.let { InboxReplyManifest.open(it, key.secretKey!!.hexToByteArray()) }?.let { key to it }
         } ?: run {
             logger.w("Signed reply ${session.id.take(8)}: no key here opens its manifest; not sending it")
-            return
+            return false
         }
         val (key, manifest) = opened
         // In the order the proposal fixed, which is the manifest's. Only the seals: a confederation's
@@ -225,13 +228,17 @@ object InboxReplies {
         val ordered = database.frostSigningSessionDao().getItems(session.id).sortedBy { it.itemIndex }
             .filter { Event.fromJsonOrNull(it.unsignedEventJson)?.kind == InboxSeal.KIND }
             .map { signedById[it.eventId] }
-        if (ordered.size != manifest.seals.size) return
+        if (ordered.size != manifest.seals.size) return false
 
         // The rumor's lifetime, read from the group's own copy: each wrap asks relays to drop it a
         // random up-to-two-days after the rumor goes, by quartz's formula (docs/disappearing-messages.md, D5).
         val selfKey = InboxReplyManifest.selfConversationKey(key.secretKey!!.hexToByteArray())
         val written = ordered[manifest.groupCopy]?.let { InboxSeal.rumorInside(it.content, selfKey, roomId) }
         val rumorExpiry = written?.let { DisappearingMessages.expirationOf(it.tags, it.createdAt) }
+        if (rumorExpiry != null && DisappearingMessages.isExpired(rumorExpiry, nowSeconds())) {
+            logger.i("Signed reply ${session.id.take(8)} has already expired; skipping wrap and filing")
+            return false
+        }
         val unmatched: Map<HexKey?, MutableList<GroupInboxPublication>> = if (reuseExisting) {
             database.groupInboxDao().getPublicationsFor(session.id)
                 .filter { it.kind == GiftWrapEvent.KIND }
@@ -268,11 +275,11 @@ object InboxReplies {
         }
 
         // The group's copy, filed now so the reply is in the conversation before it comes back.
-        val copy = ordered[manifest.groupCopy] ?: return
-        val rumor = InboxSeal.rumorInside(copy.content, InboxReplyManifest.selfConversationKey(key.secretKey!!.hexToByteArray()), roomId) ?: return
+        val copy = ordered[manifest.groupCopy] ?: return true
+        val rumor = InboxSeal.rumorInside(copy.content, InboxReplyManifest.selfConversationKey(key.secretKey!!.hexToByteArray()), roomId) ?: return true
         // A confederation's statement is the confederation's to file, not a conversation in the
         // inbox (docs/confederation-without-coordinator.md, D7).
-        if (ConfederationStatements.isStatementKind(rumor.kind) || rumor.kind in ConfederationKinds.CHANGE_KINDS) return
+        if (ConfederationStatements.isStatementKind(rumor.kind) || rumor.kind in ConfederationKinds.CHANGE_KINDS) return true
         val participants = InboxConversation.participantsOf(rumor, roomId)
         database.groupInboxDao().insertMessage(
             GroupInboxMessage(
@@ -291,6 +298,7 @@ object InboxReplies {
                 readAt = Clock.System.now(),
             )
         )
+        return true
     }
 
     /** Where [publicKey] reads private mail: their 10050, as this device last heard it. */
