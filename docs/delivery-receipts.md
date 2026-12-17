@@ -13,7 +13,8 @@ messages **and in-group DMs** use `marmotInnerEventId`. `getOwnMessagesByProtoco
 An in-group DM does not use `giftWrapPayloadId`.
 
 Phases 0–5 are built and JVM-tested. The remaining manual device/relay checks are validation, not
-evidence that the implementation is absent.
+evidence that the implementation is absent. For the exact thread, quote, mention, reaction, and
+storage-id formats behind these rules, see [chat-wire.md](./chat-wire.md).
 
 A plan to show, under each message a person sends, whether it is still sending, whether a relay
 has it, and whether a recipient is known to have it. It follows White Noise Android (in its own
