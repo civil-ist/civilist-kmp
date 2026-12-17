@@ -2231,7 +2231,7 @@ private fun GroupBunkerCard(
                         Text(text = stringResource(Res.string.group_bunker_copy_uri))
                     }
                     TextButton(
-                        onClick = { groupBunkerManager.stopBunker(chatRoomId) },
+                        onClick = { bunkerScope.launch { groupBunkerManager.stopBunker(chatRoomId) } },
                     ) {
                         Text(text = stringResource(Res.string.group_bunker_stop))
                     }

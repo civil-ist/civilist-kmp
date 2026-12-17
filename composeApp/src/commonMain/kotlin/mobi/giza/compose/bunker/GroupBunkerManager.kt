@@ -81,12 +81,17 @@ class GroupBunkerManager(
     private val logger = Logger.withTag(TAG)
 
     private val client: INostrClient by lazy {
-        clientFactory().also { it.connect() }
+        GroupBunkerResponseClient(clientFactory()) { transportPublicKey ->
+            runningBunkers.value.values.firstOrNull {
+                it.responseGate.transportPublicKey == transportPublicKey
+            }?.responseGate
+        }.also { it.connect() }
     }
 
     private data class RunningBunker(
         val job: Job,
         val authorizer: GroupBunkerAuthorizer,
+        val responseGate: GroupBunkerResponseGate,
         val active: ActiveGroupBunker,
     )
 
@@ -131,9 +136,11 @@ class GroupBunkerManager(
 
         lateinit var authorizer: GroupBunkerAuthorizer
         lateinit var groupSigner: FrostGroupNostrSigner
+        lateinit var responseGate: GroupBunkerResponseGate
         authorizer = GroupBunkerAuthorizer(
             initialSecret = initialSecret,
             onClientRevoked = { revokedClient ->
+                responseGate.revoke()
                 if (revokedClient == null) groupSigner.abortAll() else groupSigner.abortClient(revokedClient)
             },
             onSecretRotated = { freshSecret ->
@@ -144,6 +151,15 @@ class GroupBunkerManager(
                 )
                 updateBunker(chatRoomId, authorizer) { current ->
                     current.copy(bunkerUri = rotatedUri)
+                }
+            },
+        )
+        responseGate = GroupBunkerResponseGate(
+            transportPublicKey = transportPubKey,
+            currentGeneration = authorizer::authorizationGeneration,
+            onDenied = {
+                updateBunker(chatRoomId, authorizer) { current ->
+                    current.copy(lastStatus = "Blocked a revoked or stale signing response")
                 }
             },
         )
@@ -171,6 +187,14 @@ class GroupBunkerManager(
                     frostSigningRepository.abortExternalSigning(latestRoom, sessionId, reason)
                 }
             },
+            authorizeSignedResponse = { requesterPubKey ->
+                val requester = requesterPubKey
+                    ?: throw IllegalStateException("Missing requester for signed response")
+                val correlation = authorizer.responseCorrelation()
+                    ?: throw IllegalStateException("Missing NIP-46 request id for signed response")
+                responseGate.authorizeReturn(correlation)
+            },
+            discardResponseCorrelation = { callerJob -> authorizer.discardResponseCorrelation(callerJob) },
             resolveRequester = { createdAt, kind, tags, content ->
                 authorizer.consumePendingSignClient(
                     createdAt = createdAt,
@@ -210,7 +234,12 @@ class GroupBunkerManager(
         )
         val service = NostrConnectSignerService(
             client = client,
-            transportSigner = transportSigner,
+            transportSigner = GroupBunkerTransportSigner(
+                delegate = transportSigner,
+                gate = responseGate,
+                responseCorrelation = { authorizer.responseCorrelation() },
+                completeCorrelation = { correlation -> authorizer.completeResponse(correlation) },
+            ),
             processor = processor,
             relays = normalizedRelays,
             maxQueue = MAX_QUEUE,
@@ -263,18 +292,20 @@ class GroupBunkerManager(
                 updateBunker(chatRoomId, authorizer) { it.copy(lastStatus = "Stopped: ${e.message ?: "error"}") }
             } finally {
                 pairedJob.cancel()
+                responseGate.close()
                 val afterCleanup = runningBunkers.updateAndGet { map ->
                     if (map[chatRoomId]?.authorizer === authorizer) map - chatRoomId else map
                 }
                 _activeBunkers.value = afterCleanup.mapValues { it.value.active }
             }
         }
-        val candidate = RunningBunker(job = job, authorizer = authorizer, active = initial)
+        val candidate = RunningBunker(job = job, authorizer = authorizer, responseGate = responseGate, active = initial)
         val afterInsert = runningBunkers.updateAndGet { map ->
             if (chatRoomId in map) map else map + (chatRoomId to candidate)
         }
         val winner = afterInsert[chatRoomId]
         if (winner?.authorizer !== authorizer) {
+            responseGate.close()
             job.cancel()
             return Result.success(winner?.active ?: initial)
         }
@@ -292,23 +323,27 @@ class GroupBunkerManager(
         }
     }
 
-    fun stopBunker(chatRoomId: String) {
+    suspend fun stopBunker(chatRoomId: String) {
         var removed: RunningBunker? = null
         val after = runningBunkers.updateAndGet { map ->
             removed = map[chatRoomId]
             if (removed == null) map else map - chatRoomId
         }
         _activeBunkers.value = after.mapValues { it.value.active }
+        removed?.responseGate?.close()
         removed?.job?.cancel()
         if (removed != null) {
             logger.i("Stopped group NIP-46 bunker for room ${chatRoomId.take(12)}")
         }
     }
 
-    fun stopAll() {
+    suspend fun stopAll() {
         val previous = runningBunkers.getAndUpdate { emptyMap() }
         _activeBunkers.value = emptyMap()
-        previous.values.forEach { it.job.cancel() }
+        previous.values.forEach {
+            it.responseGate.close()
+            it.job.cancel()
+        }
     }
 
     private fun updateBunker(

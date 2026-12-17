@@ -191,6 +191,41 @@ class GroupBunkerResourceBoundsJvmTest {
     }
 
     @Test
+    fun `writer failure reports once and permits a healthy reconnect`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val first = BlockedSocketSession().apply { writeError = IllegalStateException("writer failed") }
+        val second = BlockedSocketSession().apply { writeGate.complete(Unit) }
+        val sessions = ArrayDeque(listOf(first, second))
+        val connectionJobs = mutableListOf<Job>()
+        val listener = RecordingSocketListener()
+        val socket = GroupBunkerWebsocketBuilder(
+            scope = scope,
+            openSession = {
+                connectionJobs += checkNotNull(currentCoroutineContext()[Job])
+                sessions.removeFirst()
+            },
+        ).build(NormalizedRelayUrl("wss://relay.example"), listener)
+
+        try {
+            socket.connect()
+            withTimeout(10_000) { listener.openedTimes.receive() }
+            assertTrue(socket.send("trigger-writer-failure"))
+            withTimeout(10_000) { listener.failures.receive() }
+            withTimeout(10_000) { connectionJobs.first().join() }
+            assertEquals(1, listener.failureCount)
+
+            socket.connect()
+            withTimeout(10_000) { listener.openedTimes.receive() }
+            assertTrue(socket.send("after-reconnect"))
+            assertEquals("after-reconnect", withTimeout(10_000) { second.written.receive() })
+            assertEquals(1, listener.failureCount)
+        } finally {
+            socket.disconnect()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `logout and revoke all immediately restore Quartz unpaired intake limits`() = runBlocking {
         assertRevokedClientLosesPrivilegedIntake(logout = false)
         assertRevokedClientLosesPrivilegedIntake(logout = true)
@@ -248,14 +283,16 @@ class GroupBunkerResourceBoundsJvmTest {
                 )
             }
             val responses = mutableListOf<Event>()
-            while (true) {
-                val response = withTimeoutOrNull(250) { client.published.receive() } ?: break
-                responses += response
+            // One overall deadline, never a quiet-period heuristic: every response or explicit drop
+            // is accounted for, and a stale privileged cache would let all eleven arrive before it.
+            withTimeoutOrNull(10_000) {
+                while (responses.size < 11) responses += client.published.receive()
             }
+            val dropped = 11 - responses.size
             assertTrue(responses.isNotEmpty(), "Some unpaired requests should be serviced")
             assertTrue(
-                responses.size <= 10,
-                "Revoked author bypassed per-author intake: ${responses.size}/11 responses (logout=$logout)",
+                dropped >= 1,
+                "Revoked author bypassed per-author intake: ${responses.size} responses, $dropped dropped (logout=$logout)",
             )
         } finally {
             manager.stopAll()
@@ -295,6 +332,7 @@ class GroupBunkerResourceBoundsJvmTest {
     private class RecordingSocketListener : WebSocketListener {
         val opened = CompletableDeferred<Unit>()
         val openedTimes = Channel<Unit>(Channel.UNLIMITED)
+        val failures = Channel<Throwable>(Channel.UNLIMITED)
         var failureCount = 0
         var closeCount = 0
 
@@ -311,6 +349,7 @@ class GroupBunkerResourceBoundsJvmTest {
 
         override fun onFailure(t: Throwable, code: Int?, response: String?) {
             failureCount++
+            failures.trySend(t)
         }
     }
 
@@ -319,6 +358,7 @@ class GroupBunkerResourceBoundsJvmTest {
         val writeGate = CompletableDeferred<Unit>()
         val closeEntered = CompletableDeferred<Unit>()
         var closeLatch: CountDownLatch? = null
+        var writeError: Throwable? = null
         val written = Channel<String>(Channel.UNLIMITED)
 
         override val coroutineContext: CoroutineContext = SupervisorJob() + Dispatchers.IO
@@ -339,6 +379,7 @@ class GroupBunkerResourceBoundsJvmTest {
                 is Frame.Text -> {
                     written.trySend(frame.readText())
                     firstWriteStarted.complete(Unit)
+                    writeError?.let { throw it }
                     writeGate.await()
                 }
                 is Frame.Close -> {

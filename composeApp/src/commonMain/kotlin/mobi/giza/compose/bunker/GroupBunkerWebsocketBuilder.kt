@@ -13,13 +13,20 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.identity.remote.KtorWebsocketBuilder
 
 /** Ktor transport with a bounded application queue in front of Ktor's bounded frame queue. */
@@ -39,6 +46,7 @@ internal class GroupBunkerWebsocketBuilder(
         GroupBunkerWebSocket(url, out, scope, outgoingCapacity, openSession)
 }
 
+@OptIn(ExperimentalAtomicApi::class)
 private class GroupBunkerWebSocket(
     private val url: NormalizedRelayUrl,
     private val listener: WebSocketListener,
@@ -46,71 +54,120 @@ private class GroupBunkerWebSocket(
     private val outgoingCapacity: Int,
     private val openSession: suspend (NormalizedRelayUrl) -> DefaultWebSocketSession,
 ) : WebSocket {
+    private data class ConnectionState(
+        val token: Any? = null,
+        val isOpen: Boolean = false,
+        val peerClosed: Boolean = false,
+    )
+
     private val logger = Logger.withTag("GroupBunkerWebSocket")
+    private val state = AtomicReference(ConnectionState())
+    private val callbackMutex = Mutex()
 
     @Volatile
     private var connectionJob: Job? = null
 
     @Volatile
-    private var connectionToken: Any? = null
-
-    @Volatile
     private var outgoing: Channel<String>? = null
-
-    @Volatile
-    private var isOpen = false
-
-    @Volatile
-    private var peerClosed = false
 
     override fun needsReconnect(): Boolean = connectionJob?.isActive != true
 
-    override fun endedByPeer(): Boolean = peerClosed
+    override fun endedByPeer(): Boolean = state.load().peerClosed
+
+    private fun updateState(update: (ConnectionState) -> ConnectionState) {
+        while (true) {
+            val current = state.load()
+            if (state.compareAndSet(current, update(current))) return
+        }
+    }
+
+    private fun updateCurrent(token: Any, update: (ConnectionState) -> ConnectionState) {
+        while (true) {
+            val current = state.load()
+            if (current.token !== token) return
+            if (state.compareAndSet(current, update(current))) return
+        }
+    }
+
+    private suspend fun notifyCurrent(
+        token: Any,
+        update: ((ConnectionState) -> ConnectionState)? = null,
+        callback: suspend WebSocketListener.() -> Unit,
+    ) {
+        if (update != null) updateCurrent(token, update)
+        callbackMutex.withLock {
+            if (state.load().token === token) listener.callback()
+        }
+    }
+
+    private suspend fun reportFailure(token: Any, error: Throwable) {
+        logger.w("Group bunker relay socket error on ${url.url}: ${error.message}")
+        notifyCurrent(token) {
+            onFailure(t = error, code = null, response = error.message)
+        }
+    }
 
     override fun connect() {
         if (connectionJob?.isActive == true) return
-        peerClosed = false
         val token = Any()
-        connectionToken = token
+        val callbackLock = callbackMutex.tryLock()
+        updateState { it.copy(token = token, isOpen = false, peerClosed = false) }
+        if (callbackLock) callbackMutex.unlock()
         val sendChannel = Channel<String>(outgoingCapacity)
         outgoing = sendChannel
         connectionJob = scope.launch(Dispatchers.IO) {
             var session: DefaultWebSocketSession? = null
-            var writerJob: Job? = null
+            val writerFailure = AtomicReference<Throwable?>(null)
             try {
                 session = openSession(url)
                 val activeSession = session
-                writerJob = launch(Dispatchers.IO) {
-                    for (text in sendChannel) {
-                        activeSession.send(Frame.Text(text))
+                coroutineScope {
+                    val writerJob = launch(Dispatchers.IO) {
+                        try {
+                            for (text in sendChannel) {
+                                activeSession.send(Frame.Text(text))
+                            }
+                        } catch (e: Throwable) {
+                            if (isActive) {
+                                writerFailure.compareAndSet(null, e)
+                                this@coroutineScope.cancel(CancellationException("Group bunker relay writer failed"))
+                            }
+                            throw e
+                        }
+                    }
+                    try {
+                        notifyCurrent(token, update = { it.copy(isOpen = true) }) {
+                            onOpen(pingMillis = 0, compression = false)
+                        }
+                        for (frame in activeSession.incoming) {
+                            if (frame is Frame.Text) {
+                                val text = frame.readText()
+                                notifyCurrent(token) { onMessage(text) }
+                            }
+                        }
+                        val closeReason = activeSession.closeReason.await()
+                        notifyCurrent(token, update = { it.copy(peerClosed = true) }) {
+                            onClosed(
+                                code = closeReason?.code?.toInt() ?: CloseReason.Codes.NORMAL.code.toInt(),
+                                reason = closeReason?.message.orEmpty(),
+                            )
+                        }
+                    } finally {
+                        writerJob.cancel()
                     }
                 }
-                if (connectionToken === token) {
-                    isOpen = true
-                    listener.onOpen(pingMillis = 0, compression = false)
-                }
-                for (frame in activeSession.incoming) {
-                    if (frame is Frame.Text && connectionToken === token) listener.onMessage(frame.readText())
-                }
-                val closeReason = activeSession.closeReason.await()
-                if (connectionToken === token) {
-                    peerClosed = true
-                    listener.onClosed(
-                        code = closeReason?.code?.toInt() ?: CloseReason.Codes.NORMAL.code.toInt(),
-                        reason = closeReason?.message.orEmpty(),
-                    )
-                }
             } catch (e: CancellationException) {
-                runCatching { session?.close(CloseReason(CloseReason.Codes.NORMAL, "Client disconnect")) }
-                throw e
-            } catch (e: Throwable) {
-                logger.w("Group bunker relay socket error on ${url.url}: ${e.message}")
-                if (connectionToken === token) {
-                    listener.onFailure(t = e, code = null, response = e.message)
+                val failure = writerFailure.load()
+                if (failure != null) {
+                    reportFailure(token, failure)
+                } else {
+                    runCatching { session?.close(CloseReason(CloseReason.Codes.NORMAL, "Client disconnect")) }
+                    throw e
                 }
+            } catch (e: Throwable) {
+                reportFailure(token, e)
             } finally {
-                if (connectionToken === token) isOpen = false
-                writerJob?.cancel()
+                updateState { if (it.token === token) it.copy(isOpen = false) else it }
                 if (outgoing === sendChannel) outgoing = null
                 sendChannel.close()
                 runCatching { session?.close() }
@@ -119,8 +176,9 @@ private class GroupBunkerWebSocket(
     }
 
     override fun disconnect() {
-        isOpen = false
-        connectionToken = null
+        val callbackLock = callbackMutex.tryLock()
+        updateState { it.copy(token = null, isOpen = false) }
+        if (callbackLock) callbackMutex.unlock()
         val job = connectionJob
         connectionJob = null
         outgoing?.close()
@@ -129,7 +187,7 @@ private class GroupBunkerWebSocket(
     }
 
     override fun send(msg: String): Boolean {
-        if (!isOpen) return false
+        if (!state.load().isOpen) return false
         val channel = outgoing ?: return false
         if (connectionJob?.isActive != true) return false
         return channel.trySend(msg).isSuccess.also { accepted ->

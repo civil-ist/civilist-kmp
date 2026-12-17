@@ -9,7 +9,9 @@ import com.vitorpamplona.quartz.nip57Zaps.PrivateZapEvent
 import com.vitorpamplona.quartz.nip57Zaps.ZapRequestEvent
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.coroutines.coroutineContext
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
@@ -56,6 +58,8 @@ class FrostGroupNostrSigner(
     private val isStillAuthorized: suspend (requesterPubKey: HexKey?) -> Boolean = { true },
     private val nowEpochSeconds: () -> Long = { Clock.System.now().epochSeconds },
     private val abortExternalSigning: suspend (sessionId: String, reason: String) -> Unit = { _, _ -> },
+    private val authorizeSignedResponse: suspend (requesterPubKey: HexKey?) -> Unit = {},
+    private val discardResponseCorrelation: suspend (callerJob: Job?) -> Unit = {},
     private val onSessionCreated: ((sessionId: String, kind: Int) -> Unit)? = null,
     private val onSessionFinished: ((sessionId: String, succeeded: Boolean) -> Unit)? = null,
 ) : NostrSigner(groupSigningPubKey) {
@@ -77,46 +81,55 @@ class FrostGroupNostrSigner(
         tags: Array<Array<String>>,
         content: String,
     ): T {
-        val requesterPubKey = resolveRequester?.invoke(createdAt, kind, tags, content)
-        if (resolveRequester != null && requesterPubKey == null) {
-            throw SigningRejectedException("Could not identify authorized NIP-46 requester for signing request")
-        }
-        if (!isStillAuthorized(requesterPubKey)) {
-            throw SigningRejectedException("Group bunker is no longer authorized to sign")
-        }
-
-        when (
-            val decision = GroupBunkerPolicy.validate(
-                kind = kind,
-                tags = tags,
-                content = content,
-                createdAt = createdAt,
-                nowEpochSeconds = nowEpochSeconds(),
-            )
-        ) {
-            is GroupBunkerPolicy.Decision.Allowed -> Unit
-            is GroupBunkerPolicy.Decision.Refused -> throw SigningRejectedException(decision.reason)
-        }
-
-        val normalizedRequester = requesterPubKey?.lowercase()
-        val acquired = slotMutex.withLock {
-            val clientInFlight = normalizedRequester?.let { inFlightSessionsByClient[it] } ?: 0
-            if (inFlightSessions >= maxConcurrentSessions) {
-                false
-            } else if (normalizedRequester != null && clientInFlight >= maxConcurrentSessionsPerClient) {
-                throw SigningRejectedException(
-                    "Too many concurrent signing requests pending for this client " +
-                        "(limit $maxConcurrentSessionsPerClient)",
-                )
-            } else {
-                inFlightSessions++
-                if (normalizedRequester != null) {
-                    inFlightSessionsByClient[normalizedRequester] = clientInFlight + 1
-                }
-                true
+        val callerJob = coroutineContext[Job]
+        var requesterPubKey: HexKey? = null
+        var normalizedRequester: HexKey? = null
+        val acquired = try {
+            requesterPubKey = resolveRequester?.invoke(createdAt, kind, tags, content)
+            normalizedRequester = requesterPubKey?.lowercase()
+            if (resolveRequester != null && requesterPubKey == null) {
+                throw SigningRejectedException("Could not identify authorized NIP-46 requester for signing request")
             }
+            if (!isStillAuthorized(requesterPubKey)) {
+                throw SigningRejectedException("Group bunker is no longer authorized to sign")
+            }
+
+            when (
+                val decision = GroupBunkerPolicy.validate(
+                    kind = kind,
+                    tags = tags,
+                    content = content,
+                    createdAt = createdAt,
+                    nowEpochSeconds = nowEpochSeconds(),
+                )
+            ) {
+                is GroupBunkerPolicy.Decision.Allowed -> Unit
+                is GroupBunkerPolicy.Decision.Refused -> throw SigningRejectedException(decision.reason)
+            }
+
+            slotMutex.withLock {
+                val clientInFlight = normalizedRequester?.let { inFlightSessionsByClient[it] } ?: 0
+                if (inFlightSessions >= maxConcurrentSessions) {
+                    false
+                } else if (normalizedRequester != null && clientInFlight >= maxConcurrentSessionsPerClient) {
+                    throw SigningRejectedException(
+                        "Too many concurrent signing requests pending for this client " +
+                            "(limit $maxConcurrentSessionsPerClient)",
+                    )
+                } else {
+                    inFlightSessions++
+                    if (normalizedRequester != null) {
+                        inFlightSessionsByClient[normalizedRequester] = clientInFlight + 1
+                    }
+                    true
+                }
+            }
+        } catch (e: Throwable) {
+            withContext(NonCancellable) { discardResponseCorrelation(callerJob) }
+            throw e
         }
         if (!acquired) {
+            withContext(NonCancellable) { discardResponseCorrelation(callerJob) }
             throw SigningRejectedException(
                 "Too many concurrent signing requests pending for this group (limit $maxConcurrentSessions)",
             )
@@ -180,6 +193,11 @@ class FrostGroupNostrSigner(
             if (!signed.pubKey.equals(pubKey, ignoreCase = true) || !signed.verify()) {
                 throw SigningRejectedException("Signed event failed group key or signature verification")
             }
+            if (!isStillAuthorized(requesterPubKey)) {
+                abortReason = "Group bunker authorization was revoked before signed response release"
+                throw SigningRejectedException(abortReason)
+            }
+            authorizeSignedResponse(requesterPubKey)
 
             returnedSignedEvent = true
             finish(true)
@@ -195,6 +213,13 @@ class FrostGroupNostrSigner(
                     }
                 }
                 finish(false)
+                if (!returnedSignedEvent) {
+                    try {
+                        discardResponseCorrelation(callerJob)
+                    } catch (e: Throwable) {
+                        logger.e("Failed to discard group bunker response correlation", e)
+                    }
+                }
                 slotMutex.withLock {
                     if (id != null) activeSessionRequesters.remove(id)
                     if (inFlightSessions > 0) inFlightSessions--

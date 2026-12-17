@@ -2136,6 +2136,10 @@ object FrostSigningManager {
         }
     }
 
+    internal var applySignaturesInterceptorForTest: (
+        suspend (String, List<HexKey>, suspend () -> Boolean) -> Boolean
+    )? = null
+
     /**
      * Records the group's finished signatures, all of them or none. Returns false
      * when the message does not fit the batch.
@@ -2149,27 +2153,36 @@ object FrostSigningManager {
         database: GizaDatabase,
         session: FrostSigningSession,
         signatures: List<HexKey>
-    ): Boolean = database.useWriterConnection { transactor ->
-        transactor.immediateTransaction {
-            val latest = database.frostSigningSessionDao().getSessionById(session.id)
-                ?: return@immediateTransaction false
-            if (latest.stage == FrostSigningStage.FAILED || latest.stage == FrostSigningStage.COMPLETE) {
-                return@immediateTransaction false
-            }
-            val items = database.frostSigningSessionDao().getItems(session.id)
-            if (items.isEmpty() || items.size != signatures.size) {
-                logger.w(
-                    "Session ${session.id}: ${signatures.size} signature(s) for " +
-                        "${items.size} item(s); ignoring"
-                )
-                return@immediateTransaction false
-            }
+    ): Boolean {
+        val write: suspend () -> Boolean = {
+            database.useWriterConnection { transactor ->
+                transactor.immediateTransaction {
+                    val latest = database.frostSigningSessionDao().getSessionById(session.id)
+                        ?: return@immediateTransaction false
+                    if (latest.stage == FrostSigningStage.FAILED || latest.stage == FrostSigningStage.COMPLETE) {
+                        return@immediateTransaction false
+                    }
+                    val items = database.frostSigningSessionDao().getItems(session.id)
+                    if (items.isEmpty() || items.size != signatures.size) {
+                        logger.w(
+                            "Session ${session.id}: ${signatures.size} signature(s) for " +
+                                "${items.size} item(s); ignoring"
+                        )
+                        return@immediateTransaction false
+                    }
+                    if (items.any { it.isSigned() }) {
+                        logger.w("Session ${session.id}: refusing to overwrite an existing signature")
+                        return@immediateTransaction false
+                    }
 
-            database.frostSigningSessionDao().upsertItems(
-                items.mapIndexed { index, item -> item.copy(signature = signatures[index]) }
-            )
-            true
+                    database.frostSigningSessionDao().upsertItems(
+                        items.mapIndexed { index, item -> item.copy(signature = signatures[index]) }
+                    )
+                    true
+                }
+            }
         }
+        return applySignaturesInterceptorForTest?.invoke(session.id, signatures, write) ?: write()
     }
 
     /**
@@ -2669,8 +2682,14 @@ object FrostSigningManager {
         if (shouldWipeNonces) {
             val items = database.frostSigningSessionDao().getItems(stamped.id)
             val hasLiveNonce = items.any { it.nonceRandom.isNotEmpty() }
-            if (hasLiveNonce) {
-                val wipedItems = items.map { it.copy(nonceRandom = FrostSigningStateAuth.WIPED_NONCE_SENTINEL) }
+            val clearSignatures = stamped.stage == FrostSigningStage.FAILED && items.any { it.isSigned() }
+            if (hasLiveNonce || clearSignatures) {
+                val wipedItems = items.map {
+                    it.copy(
+                        nonceRandom = FrostSigningStateAuth.WIPED_NONCE_SENTINEL,
+                        signature = if (stamped.stage == FrostSigningStage.FAILED) null else it.signature,
+                    )
+                }
                 database.withMonotonicStateAdvance {
                     database.frostSigningSessionDao().upsertSessionAndItems(stamped, wipedItems)
                 }
@@ -2843,6 +2862,8 @@ object FrostSigningManager {
         failAndBroadcastOnce(database, localChatRoom, session, reason)
     }
 
+    private class FailureBroadcastRefused : Exception()
+
     /** Caller holds the session lock shared with [advance]. */
     private suspend fun failAndBroadcastOnce(
         database: GizaDatabase,
@@ -2850,46 +2871,58 @@ object FrostSigningManager {
         session: FrostSigningSession,
         reason: String,
     ): Boolean {
-        val published = database.useWriterConnection { transactor ->
-            transactor.immediateTransaction {
-                val latest = current(database, session)
-                if (latest.stage == FrostSigningStage.COMPLETE || latest.stage == FrostSigningStage.FAILED) {
-                    return@immediateTransaction false
-                }
-                // applySignatures checks FAILED in its own transaction. If its valid signatures
-                // committed first, leave them untouched and complete after this transaction.
-                if (hasVerifiedSignatures(database, latest)) return@immediateTransaction false
-                if (database.frostSigningSessionDao().getMessagesByKind(
-                        latest.id,
-                        FrostSigningEvents.FAILURE,
-                    ).isNotEmpty()
-                ) {
-                    fail(database, latest, reason)
-                    return@immediateTransaction false
-                }
+        val published = try {
+            database.useWriterConnection { transactor ->
+                transactor.immediateTransaction {
+                    val latest = current(database, session)
+                    if (latest.stage == FrostSigningStage.COMPLETE || latest.stage == FrostSigningStage.FAILED) {
+                        return@immediateTransaction false
+                    }
+                    // applySignatures checks FAILED in its own transaction. If its valid signatures
+                    // committed first, leave them untouched and complete after this transaction.
+                    if (hasVerifiedSignatures(database, latest)) return@immediateTransaction false
+                    if (database.frostSigningSessionDao().getMessagesByKind(
+                            latest.id,
+                            FrostSigningEvents.FAILURE,
+                        ).isNotEmpty()
+                    ) {
+                        fail(database, latest, reason)
+                        return@immediateTransaction false
+                    }
 
-                // State, nonce wipe, transcript, outbound payload, and its dedup marker are one
-                // commit: a crash cannot leave a durable FAILED row with an orphaned ceremony.
-                fail(database, latest, reason)
-                val failed = current(database, latest)
-                if (failed.stage != FrostSigningStage.FAILED) return@immediateTransaction false
-                if (!broadcast(database, localChatRoom, failed, FrostSigningEvents.FAILURE, reason)) {
-                    return@immediateTransaction false
-                }
-                database.frostSigningSessionDao().upsert(
-                    FrostSignerMessage(
-                        sessionId = latest.id,
-                        signerPublicKey = failed.userPublicKey,
-                        kind = FrostSigningEvents.FAILURE,
-                        payload = reason,
+                    // State, nonce wipe, transcript, outbound payload, and its dedup marker are one
+                    // commit: a crash cannot leave a durable FAILED row with an orphaned ceremony.
+                    fail(database, latest, reason)
+                    val failed = current(database, latest)
+                    if (failed.stage != FrostSigningStage.FAILED) return@immediateTransaction false
+                    if (!broadcast(database, localChatRoom, failed, FrostSigningEvents.FAILURE, reason)) {
+                        throw FailureBroadcastRefused()
+                    }
+                    database.frostSigningSessionDao().upsert(
+                        FrostSignerMessage(
+                            sessionId = latest.id,
+                            signerPublicKey = failed.userPublicKey,
+                            kind = FrostSigningEvents.FAILURE,
+                            payload = reason,
+                        )
                     )
-                )
-                true
+                    true
+                }
             }
+        } catch (_: FailureBroadcastRefused) {
+            false
         }
         database.flushPendingStateEpochCommit()
         database.flushPendingWalScrubIfNeeded()
-        if (!published) fail(database, current(database, session), reason)
+        if (!published) {
+            val latest = current(database, session)
+            if (latest.stage != FrostSigningStage.COMPLETE &&
+                latest.stage != FrostSigningStage.FAILED &&
+                hasVerifiedSignatures(database, latest)
+            ) {
+                fail(database, latest, reason)
+            }
+        }
         return published
     }
 

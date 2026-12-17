@@ -8,6 +8,7 @@ import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
+import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
@@ -47,6 +48,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,12 +66,14 @@ import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.DkgParticipantMessage
 import mobi.giza.compose.database.model.DkgSession
+import mobi.giza.compose.database.model.GiftWrapPayload
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Profile
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.repository.DatabaseFrostSigningRepository
+import mobi.giza.compose.database.repository.DisappearingSettingsStore
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.managers.FrostSigningManager
 import mobi.giza.compose.managers.ProtocolRetention
@@ -121,6 +125,7 @@ class GroupBunkerJvmTest {
 
     @AfterTest
     fun tearDown() {
+        FrostSigningManager.applySignaturesInterceptorForTest = null
         openDbs.forEach { it.close() }
         openDbs.clear()
     }
@@ -233,6 +238,97 @@ class GroupBunkerJvmTest {
     private suspend fun deleteMarker(device: Device, sessionId: String, kind: Int) {
         device.db.useWriterConnection { conn ->
             conn.usePrepared("DELETE FROM FrostSignerMessage WHERE sessionId = '$sessionId' AND kind = $kind") { it.step() }
+        }
+    }
+
+    private data class PreparedSignatureDelivery(
+        val sender: Device,
+        val recipient: Device,
+        val recipientRepository: DatabaseFrostSigningRepository,
+        val sessionId: String,
+        val payload: GiftWrapPayload,
+    )
+
+    private suspend fun prepareSignatureDelivery(
+        scope: CoroutineScope,
+        content: String,
+    ): PreparedSignatureDelivery {
+        val aliceDev = createDevice(alice)
+        val bobDev = createDevice(bob)
+        val aliceRepository = DatabaseFrostSigningRepository(aliceDev.db, scope)
+        val bobRepository = DatabaseFrostSigningRepository(bobDev.db, scope)
+        val session = checkNotNull(
+            aliceRepository.proposeExternalSigning(
+                aliceDev.room,
+                alice,
+                30_023,
+                emptyArray(),
+                content,
+                Clock.System.now().epochSeconds,
+            )
+        )
+        deliverKinds(aliceDev, listOf(bobDev), listOf(FrostSigningEvents.PROPOSAL))
+        FrostSigningManager.approve(aliceDev.db, aliceDev.room, session.id)
+        FrostSigningManager.approve(bobDev.db, bobDev.room, session.id)
+        deliverKinds(bobDev, listOf(aliceDev), listOf(FrostSigningEvents.NONCE), seqStart = 200)
+        deliverKinds(aliceDev, listOf(bobDev), listOf(FrostSigningEvents.SIGNER_SET), seqStart = 300)
+        deliverKinds(bobDev, listOf(aliceDev), listOf(FrostSigningEvents.PARTIAL_SIGNATURE), seqStart = 400)
+        val payload = aliceDev.db.giftWrapPayloadDao()
+            .getByChatRoomAndKinds(groupSigningPubKey, listOf(FrostSigningEvents.SIGNATURE))
+            .single { FrostSigningEvents.parseSessionId(it.tags) == session.id }
+        assertEquals(
+            FrostSigningStage.COLLECTING_PARTIAL_SIGNATURES,
+            bobDev.db.frostSigningSessionDao().getSessionById(session.id)?.stage,
+        )
+        assertTrue(bobDev.db.frostSigningSessionDao().getItems(session.id).none { it.isSigned() })
+        return PreparedSignatureDelivery(aliceDev, bobDev, bobRepository, session.id, payload)
+    }
+
+    private suspend fun deliverSignature(
+        prepared: PreparedSignatureDelivery,
+        eventId: String,
+        content: String,
+    ) {
+        FrostSigningManager.processSigningPayload(
+            database = prepared.recipient.db,
+            localChatRoom = prepared.recipient.room,
+            innerEvent = Event(
+                id = eventId,
+                pubKey = prepared.sender.owner,
+                createdAt = prepared.payload.createdAt.epochSeconds,
+                kind = prepared.payload.kind,
+                tags = prepared.payload.tags.filterNot { it.isNotEmpty() && it[0] == "p" }.toTypedArray(),
+                content = content,
+                sig = "",
+            ),
+            userPublicKey = prepared.recipient.owner,
+        )
+    }
+
+    private suspend fun blockFailureBroadcast(device: Device, sessionId: String, reason: String) {
+        val session = checkNotNull(device.db.frostSigningSessionDao().getSessionById(sessionId))
+        val store = DisappearingSettingsStore(device.db)
+        val baseTags = FrostSigningEvents.assembleTags(sessionId = sessionId, generation = session.generation)
+        val firstCreatedAt = Clock.System.now().epochSeconds
+        for (createdAt in firstCreatedAt..firstCreatedAt + 8) {
+            val tags = store.stamp(
+                device.room.chatRoom.id,
+                device.owner,
+                FrostSigningEvents.FAILURE,
+                createdAt,
+                baseTags,
+            )
+            device.db.giftWrapPayloadDao().upsert(
+                GiftWrapPayload(
+                    id = EventHasher.hashId(device.owner, createdAt, FrostSigningEvents.FAILURE, tags, reason),
+                    publicKey = device.owner,
+                    chatRoomId = device.room.chatRoom.id,
+                    kind = FrostSigningEvents.FAILURE,
+                    tags = tags,
+                    content = reason,
+                    createdAt = Instant.fromEpochSeconds(createdAt),
+                )
+            )
         }
     }
 
@@ -903,6 +999,151 @@ class GroupBunkerJvmTest {
     }
 
     @Test
+    fun `refused FAILURE broadcast rolls back and a retry publishes exactly once`() = runBlocking {
+        val aliceDev = createDevice(alice)
+        val repository = DatabaseFrostSigningRepository(aliceDev.db, this)
+        val session = checkNotNull(
+            repository.proposeExternalSigning(
+                aliceDev.room,
+                alice,
+                30_023,
+                emptyArray(),
+                "retry refused abort",
+                Clock.System.now().epochSeconds,
+            )
+        )
+        val reason = "client withdrew"
+        val beforeSession = checkNotNull(aliceDev.db.frostSigningSessionDao().getSessionById(session.id))
+        val beforeItems = aliceDev.db.frostSigningSessionDao().getItems(session.id)
+        blockFailureBroadcast(aliceDev, session.id, reason)
+
+        assertFalse(repository.abortExternalSigning(aliceDev.room, session.id, reason))
+        assertEquals(beforeSession, aliceDev.db.frostSigningSessionDao().getSessionById(session.id))
+        assertEquals(beforeItems, aliceDev.db.frostSigningSessionDao().getItems(session.id))
+        assertEquals(0, aliceDev.db.frostSigningSessionDao().countMessagesByKind(session.id, FrostSigningEvents.FAILURE))
+
+        deleteQueuedKind(aliceDev, FrostSigningEvents.FAILURE)
+        assertTrue(repository.abortExternalSigning(aliceDev.room, session.id, reason))
+        assertEquals(FrostSigningStage.FAILED, aliceDev.db.frostSigningSessionDao().getSessionById(session.id)?.stage)
+        assertEquals(1, aliceDev.db.frostSigningSessionDao().countMessagesByKind(session.id, FrostSigningEvents.FAILURE))
+        assertEquals(
+            1,
+            aliceDev.db.giftWrapPayloadDao()
+                .getByChatRoomAndKinds(groupSigningPubKey, listOf(FrostSigningEvents.FAILURE))
+                .count { FrostSigningEvents.parseSessionId(it.tags) == session.id },
+        )
+
+        assertFalse(repository.abortExternalSigning(aliceDev.room, session.id, "duplicate cleanup"))
+        assertEquals(1, aliceDev.db.frostSigningSessionDao().countMessagesByKind(session.id, FrostSigningEvents.FAILURE))
+        assertEquals(
+            1,
+            aliceDev.db.giftWrapPayloadDao()
+                .getByChatRoomAndKinds(groupSigningPubKey, listOf(FrostSigningEvents.FAILURE))
+                .count { FrostSigningEvents.parseSessionId(it.tags) == session.id },
+        )
+    }
+
+    @Test
+    fun `concurrent SIGNATURE deliveries cannot overwrite a stored signature`() = runBlocking {
+        val prepared = prepareSignatureDelivery(this, "write once signatures")
+        val invalidSignature = "0".repeat(128)
+        val invalidEntered = CompletableDeferred<Unit>()
+        val validStored = CompletableDeferred<Unit>()
+        val invalidFinished = CompletableDeferred<Unit>()
+        try {
+            FrostSigningManager.applySignaturesInterceptorForTest = { sessionId, signatures, write ->
+                when {
+                    sessionId != prepared.sessionId -> write()
+                    signatures.single() == invalidSignature -> {
+                        invalidEntered.complete(Unit)
+                        validStored.await()
+                        write().also { invalidFinished.complete(Unit) }
+                    }
+                    else -> {
+                        val written = write()
+                        validStored.complete(Unit)
+                        invalidFinished.await()
+                        written
+                    }
+                }
+            }
+            val invalidDelivery = async(Dispatchers.IO) {
+                deliverSignature(prepared, "1".repeat(64), invalidSignature)
+            }
+            withTimeout(10.seconds) { invalidEntered.await() }
+            val validDelivery = async(Dispatchers.IO) {
+                deliverSignature(prepared, "2".repeat(64), prepared.payload.content)
+            }
+            withTimeout(10.seconds) {
+                invalidDelivery.await()
+                validDelivery.await()
+            }
+        } finally {
+            validStored.complete(Unit)
+            invalidFinished.complete(Unit)
+            FrostSigningManager.applySignaturesInterceptorForTest = null
+        }
+
+        assertEquals(
+            FrostSigningStage.COMPLETE,
+            prepared.recipient.db.frostSigningSessionDao().getSessionById(prepared.sessionId)?.stage,
+        )
+        val items = prepared.recipient.db.frostSigningSessionDao().getItems(prepared.sessionId)
+        assertEquals(prepared.payload.content, items.single().signature)
+        assertTrue(prepared.recipientRepository.signedEvents(items).single().verify())
+    }
+
+    @Test
+    fun `abort after invalid SIGNATURE storage clears it before terminal failure`() = runBlocking {
+        val prepared = prepareSignatureDelivery(this, "invalid signature abort")
+        val invalidSignature = "0".repeat(128)
+        val invalidStored = CompletableDeferred<Unit>()
+        val abortFinished = CompletableDeferred<Unit>()
+        try {
+            FrostSigningManager.applySignaturesInterceptorForTest = { sessionId, signatures, write ->
+                val written = write()
+                if (sessionId == prepared.sessionId && signatures.single() == invalidSignature) {
+                    invalidStored.complete(Unit)
+                    abortFinished.await()
+                }
+                written
+            }
+            val invalidDelivery = async(Dispatchers.IO) {
+                deliverSignature(prepared, "3".repeat(64), invalidSignature)
+            }
+            withTimeout(10.seconds) { invalidStored.await() }
+            try {
+                assertTrue(
+                    prepared.recipientRepository.abortExternalSigning(
+                        prepared.recipient.room,
+                        prepared.sessionId,
+                        "revoked after invalid signature",
+                    )
+                )
+            } finally {
+                abortFinished.complete(Unit)
+            }
+            withTimeout(10.seconds) { invalidDelivery.await() }
+        } finally {
+            abortFinished.complete(Unit)
+            FrostSigningManager.applySignaturesInterceptorForTest = null
+        }
+
+        assertEquals(
+            FrostSigningStage.FAILED,
+            prepared.recipient.db.frostSigningSessionDao().getSessionById(prepared.sessionId)?.stage,
+        )
+        val items = prepared.recipient.db.frostSigningSessionDao().getItems(prepared.sessionId)
+        assertTrue(items.none { it.isSigned() })
+        assertTrue(prepared.recipientRepository.signedEvents(items).isEmpty())
+        assertEquals(
+            1,
+            prepared.recipient.db.frostSigningSessionDao()
+                .countMessagesByKind(prepared.sessionId, FrostSigningEvents.FAILURE),
+        )
+    }
+
+    @Test
     fun `signature and abort races never leave signed items in a FAILED session`() = runBlocking {
         val aliceDev = createDevice(alice)
         val bobDev = createDevice(bob)
@@ -1300,7 +1541,11 @@ class GroupBunkerJvmTest {
         )
         assertTrue(ProposedEvent.summarize(longTagEvent).detail.length <= 96)
         assertEquals(longName, ProposedEvent.inspect(longTagEvent).sanitizedTags.single()[1])
-        assertEquals("[name, $longName]", fullTagText(listOf("name", longName)))
+        assertEquals("[\"name\",\"$longName\"]", fullTagText(listOf("name", longName)))
+        assertNotEquals(
+            fullTagText(listOf("a", "b, c")),
+            fullTagText(listOf("a", "b", "c")),
+        )
 
         // ActiveGroupBunker.toString() must redact the pairing secret (H3 secret-logging hygiene).
         val secretCanary = "top-secret-pairing-token-999"
