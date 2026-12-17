@@ -13,7 +13,9 @@ can include the request's reason. Grouping is per **room and category**, and the
 
 `backgroundSync` is on in development and **off by default in release**, with packaged-JVM opt-in
 through `-Dgiza.experimental=true`. Notifications while the app runs are not behind that flag.
-Built/JVM-tested behavior should not be read as completed device validation on every platform.
+Built/JVM-tested behavior should not be read as completed device validation on every platform. The
+exhaustive classifier test is named `NotificationClassifierJvmTest`, not
+`NotificationClassifierTest`.
 
 A plan for three things Giza cannot do today:
 

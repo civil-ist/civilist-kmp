@@ -17,6 +17,10 @@ saying these columns are still plaintext.
 See [storage-security.md](./storage-security.md) for the cipher envelope, migration anchors, and
 verified WAL/VACUUM behavior behind those statements.
 
+The public-share table belongs to `KeyShareGeneration.publicShares` in participant-id order;
+`KeyShareMember` has no per-member `publicShare` field. The schema description below should use the
+generation row as the owner of that table.
+
 The goal: give every member of a group a new share of the **same** threshold key, so the group
 signs as it always has (same key, same room, same certificates) while the shares it held before
 stop being useful. Those old shares may be a lost phone's, a removed member's, or a database a

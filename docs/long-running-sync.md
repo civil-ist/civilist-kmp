@@ -19,6 +19,12 @@ The current live path differs from the original foreground-only/two-filter accou
 - NIP-42 AUTH is implemented: kind:22242 challenges are signed, successful OK replays retained
   subscriptions, and auth-specific reopen delays are 500 ms then 2 seconds before ordinary backoff.
 
+JVM coverage now includes real `NostrSocketClientImpl` reconnect/teardown/emission tests and
+in-memory Room through `BundledSQLiteDriver`; the old arithmetic-only/no-JVM-driver statements are
+obsolete. `Relays.DefaultDMRelayList` defaults to one relay, but `GIZA_DM_RELAYS` can add relays or
+provide an all-loopback replacement, so a single-socket/total-outage conclusion is configuration
+dependent.
+
 Chat messages arrive because a subscription is open, not because a screen asked.
 This note is what that means, what it replaced, and the handful of decisions
 inside it that look arbitrary and are not.

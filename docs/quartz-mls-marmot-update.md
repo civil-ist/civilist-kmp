@@ -1,5 +1,12 @@
 # quartz, mls-kmp and marmot-kmp: the update that is mostly a change of address
 
+## Final status addendum (2026-12-18)
+
+The retained quartz pin is **2.20.0**, not 2.20.1: 2.20.1's iOS Blossom blobs returned 404, while
+2.20.0 has artifacts for root, JVM, Android, iosArm64, and iosSimulatorArm64. The lock now contains
+all of those targets and `magpie.frozenLock=true`, so the iOS lock lines and freeze described below
+as outstanding are complete.
+
 The app is on quartz `2.7.3`, marmot-kmp `2.2.1`, mls-kmp `1.3.0` and crypto-kmp `2.1.0`,
 pinned together by [marmot-kmp.md](./marmot-kmp.md)'s D2. Every one of the four has had a
 release since, and none of those releases is on Maven Central. From quartz `2.19.0`,

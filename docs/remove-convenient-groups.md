@@ -1,5 +1,11 @@
 # Every group a member makes is robust
 
+## Current-floor addendum (2026-12-18)
+
+The creation floor was later lowered to **two people, creator included**, including 2-of-2 governed
+groups. `Quorum.MINIMUM_GROUP_SIZE = 2` and the member picker requires one other person. D2's
+original three-person decision and its rationale remain below as history, not the current rule.
+
 Group creation ends on a choice between two kinds of group: **convenient**, which the
 creator runs alone, and **robust**, which every member runs together under a t-of-n
 key. This note is the plan that takes the choice away. Every group a Giza member makes

@@ -18,6 +18,11 @@ The skipped-key objection is closed: mls-kmp carries skipped keys into saved sta
 application messages remain a separate boundary: `RetainedEpochAppGuard` rejects them rather than
 permitting unverified decryption.
 
+The visibility rule for **Add subgroup** is split rather than admin-only: `canAddSubgroup` checks
+Marmot signing capability and wallet policy, so a share-holding member can open the picker.
+`SubgroupManager.refuseSubgroup` performs the admin check there and refuses a non-admin. Hidden
+versus refused happens at different stages, not one predicate at the button.
+
 > **Since [giza-wallet-removal.md](./giza-wallet-removal.md):** Giza certifies plain subgroups only. The wallet policy and guardian keys a certificate can carry are Bennu's: Giza writes neither, does not offer a subgroup under a parent whose certificate says `wallet=guarded`, and does not join a guarded subgroup's ceremony.
 
 A group makes another group, and the child can prove where it came from. This is

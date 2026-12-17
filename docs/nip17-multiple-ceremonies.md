@@ -1,5 +1,12 @@
 # More than one group from the same people
 
+## Current-status addendum (2026-12-18)
+
+Not every step transcript line includes the ceremony name. Lifecycle, failure, and host-key text
+uses it, but `announceStep`'s ROUND_1, COORDINATOR_ROUND_1, ROUND_2, and CERTIFICATE strings do not.
+The broad result-table claim below should be read only for the message types that actually name the
+ceremony. **The device run and real-relay validation remain unfinished.**
+
 A plan to let the same set of people make a second group, a third, and so on,
 each with its own ChillDKG key and its own admin room. Today they can make one.
 A second attempt finds the first group's NIP-17 room, finds the ceremony that

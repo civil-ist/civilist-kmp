@@ -9,6 +9,11 @@ restart/Room restoration no longer depends only on the engine keeping a live gro
 separate limitation: `RetainedEpochAppGuard` rejects them unless full sender context and signature
 verification are available.
 
+Encryption at rest is no longer merely “unchanged behind one interface.” `RoomMlsGroupStateStore`
+uses XChaCha20-Poly1305 under a platform-KeyStore-wrapped database DEK, and `EncryptedChatRoomDao`
+enforces it transparently for `ChatRoom.mlsGroupState`. See
+[storage-security.md](./storage-security.md) for the current envelope and migration contract.
+
 quartz 1.15.2 implements the restructured Marmot protocol -- what its own comments
 call the *current profile*, against the *legacy* MIP-era profile this app speaks --
 and bumping the version gives the app almost none of it. The pipeline that decides

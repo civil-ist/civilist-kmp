@@ -20,6 +20,14 @@ earlier one awaits relay acceptance. Missing key packages produce `Outcome.Block
 Finally, immediate Welcome delivery uses room/user relays; only the deferred acknowledgement path
 in `DatabaseNostrRepository` still passes `Relays.DefaultDMRelayList` explicitly.
 
+Batching has the same one-commit outcome but different mechanics by profile: current-profile rooms
+use `stageAddMembers` plus `installState`, while legacy rooms use `proposeAdd` plus `commit`.
+Current creation entry points are `MarmotGroupCreation.create` and `finishFoundingInvite` through
+`ChatRepository.addMembers`; `DkgRitualViewModel.createAdminGroup` delegates to `createMarmotGroup`.
+The failure-line writer list also includes `MarmotOutboundDao.addMembersToChatRoomTx` and the
+superseded/follow-through paths in `DatabaseNostrRepository`, not only `deliveryWelcome` and
+`DatabaseChatRepository`.
+
 How members join an MLS group in this app, why the current shape has a silent
 failure mode, and what to do about it.
 

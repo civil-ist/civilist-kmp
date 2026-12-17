@@ -10,6 +10,12 @@ inbox envelope starts with the proposal-scope tag and receives its expiration wh
 ceiling, including one person's single ceremony message. The separate constant name
 `MAX_CEREMONY_MESSAGE_BYTES` below was never introduced.
 
+Since [confederation-auto-join.md](./confederation-auto-join.md), first attempts and legacy
+unapproved ceremonies join automatically once every group has accepted and `joinable` passes. A
+device never starts the next retry itself; it follows an attempt signed by another roster member.
+Manual Join/Try again remains for cases the device leaves alone, so the statement below that every
+admin still decides whether to join is superseded.
+
 A phased plan to take the NIP-17 room out of the confederation's key ceremony. Each person's rounds
 go into the Marmot room of each group they hold a seat in. Each group's admins carry them, one at a
 time and in order, to every member group's inbox, which is how the confederation's signing already

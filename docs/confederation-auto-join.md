@@ -1,5 +1,12 @@
 # The confederation's key ceremony joins itself
 
+## Current-UI addendum (2026-12-18)
+
+A refused automatic join does not reliably expose its reason. `joinablePlan` keeps only the
+`Either.Right` plan and discards the `Either.Left` explanation, after which the ritual UI shows a
+generic no-ceremony state. “The screen still says why” below is therefore too strong unless that
+reason is propagated in a later change.
+
 Until this change every admin of every group was shown **Join the key ceremony** once every group
 had accepted, and the ceremony could not start its rounds until each of them had pressed it
 ([confederation-without-coordinator.md](./confederation-without-coordinator.md) D8, "Joining is still

@@ -12,6 +12,11 @@ events and pending commits, and `autoReplayUnresolvedMarmotGroupEvents` retries 
 advancement in bounded slices of 100. The old statements below that nothing replays and that a new
 member necessarily remains unable to sign are therefore historical.
 
+The current allowlist is `ChronicleKinds.NONE`: there were six chronicled kinds at first and eight
+before document removal, not eight now. No page is built, requested, sent, or applied under the app
+default. `ChronicleEventTest` and `ChronicleApplyJvmTest` pin that empty behavior; the deleted
+translation exclusions and `ChronicleRoundTripTest` below are not live guards.
+
 A member added after the work was done sees none of it, and no amount of waiting
 fixes that. This is how to send them the group's signed record, why the sending
 member cannot be trusted and does not need to be, and the one thing a chronicle

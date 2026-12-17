@@ -1,5 +1,11 @@
 # The group's nostr profile and posts
 
+## Current-extension addendum (2026-12-18)
+
+The broadcast allowlist has grown beyond kinds 0 and 1. `BROADCASTABLE_KINDS` also includes
+`ConfederationKinds.ALL` (9430–9434) and inbox announcements 10044 and 10050. The original 0/1-only
+statement below is preserved as the port's history.
+
 A plan to bring back two things a group could do in Bennu and still can in Curare:
 
 1. **Say who it is on nostr.** A kind:0, a name, a picture, a line about what the group is

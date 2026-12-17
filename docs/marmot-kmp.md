@@ -1,5 +1,11 @@
 # Marmot comes from marmot-kmp, not from quartz
 
+## Current-pin addendum (2026-12-18)
+
+The current supersession note below should read quartz **2.20.0**. That is the catalogue's strict
+pin and the target set present in `gradle/magpie.lock`; 2.20.1 was not retained because its iOS
+artifacts were unavailable. Original phase versions remain unchanged as history.
+
 quartz 2.3.0 took the Marmot engine out of quartz. What this app imports from
 `com.vitorpamplona.quartz.marmot` — the MLS engine, the three processors, the
 convergence engine, the publish gate, the app components, the KeyPackage managers — is

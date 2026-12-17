@@ -26,7 +26,10 @@ The current proof, payload, and refusal contract is:
   not carried in that outbound row.
 
 The stored wrap state includes `QUEUED`, and current construction is `GroupDmSender.send`; shared
-proposal notes are `proposalNotes`. The older storage and symbol names below remain plan-era.
+proposal notes are `proposalNotes`. `GroupDmWrap` stores `wrapJson`, optional `sealJson`, and
+optional `rumorId`, with rounds derived by id rather than stored as a round field. Its states are
+`WAITING`, `QUEUED`, `OPENED`, and `UNREADABLE`. The older storage and symbol names below remain
+plan-era.
 
 For GZE3 encryption, exact AAD row keys, and the v66 two-stage expiry/admin-removal scrub ledger,
 see [storage-security.md](./storage-security.md).
