@@ -389,9 +389,10 @@ object StoredSecretRecoveryManager {
         val isTerminalSecret = secret.state == StoredSecretState.RETIRED || secret.state == StoredSecretState.FAILED
         var moved = false
         for (recovery in database.storedSecretDao().getRecoveries(secretId)) {
-            val isOwnOpened = recovery.state == StoredSecretRecoveryState.OPENED &&
+            val isOwnActive = (recovery.state == StoredSecretRecoveryState.REQUESTED ||
+                recovery.state == StoredSecretRecoveryState.OPENED) &&
                 recovery.requesterPublicKey == userPublicKey
-            if (recovery.state != StoredSecretRecoveryState.CLOSED && !isTerminalSecret && !isOwnOpened && !recovery.walScrubPending) {
+            if (recovery.state != StoredSecretRecoveryState.CLOSED && !isTerminalSecret && !isOwnActive && !recovery.walScrubPending) {
                 continue
             }
             val (changedInTx, scrubGeneration) = database.withWriteTransaction<Pair<Boolean, Long?>> {
@@ -400,7 +401,8 @@ object StoredSecretRecoveryManager {
                 val deleted = deletePartialsForRequest(database, secret.chatRoomId, current.id, targetUser)
                 val closeState = if (
                     (isTerminalSecret && current.state != StoredSecretRecoveryState.CLOSED && current.state != StoredSecretRecoveryState.DECLINED) ||
-                        (current.state == StoredSecretRecoveryState.OPENED && current.requesterPublicKey == userPublicKey)
+                        ((current.state == StoredSecretRecoveryState.REQUESTED || current.state == StoredSecretRecoveryState.OPENED) &&
+                            current.requesterPublicKey == userPublicKey)
                 ) {
                     StoredSecretRecoveryState.CLOSED
                 } else {
