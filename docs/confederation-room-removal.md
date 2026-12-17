@@ -1,5 +1,20 @@
 # The confederation without a room of its own
 
+## Current contract addendum (2026-12-18)
+
+`confederation-proposals.md` has replaced direct per-person approval: the confederation screen
+lists Proposals, Posts, and Charter, and availability is published automatically from group
+vouchers. Availability additionally requires live seat membership and an openable share; a person
+with no usable seat does not answer a new attempt.
+
+The bridge emits **one or more** envelopes per group, scope, direction, and sweep. Each is at most
+26,000 bytes of content (`MAX_CARRIED_BYTES`) and 256 events (`MAX_CARRIED`); an individually
+oversized event remains unsent. The earlier one-wrap/12×12 ceiling is not the current rule.
+
+A kind:1 post goes to the normal publish set only. Member-group extra relay routing is currently
+supplied for kind:0, not posts. Running attempts fail after ten minutes without stage-relevant
+activity, with one-minute follow-through sweeps and the documented place/backoff rules.
+
 A plan to remove the confederation's own Marmot room: the MLS group, with id `marmotGroupId(02‖X)`,
 that one founder's device makes once the key ceremony has formed. People already reach a
 formed confederation from the place they understand it, the **Member of …** row on their

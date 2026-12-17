@@ -1,5 +1,17 @@
 # The shared key ceremony
 
+## Current contract addendum (2026-12-18)
+
+Ceremony transcript rows carry `dkgSessionId` as well as their step type. Readers match a request
+and its fulfilling publication by session id, falling back to timestamps only for legacy rows from
+before the column existed. A screen therefore need not choose the newest ceremony in a shared
+NIP-17 room.
+
+`ShareGenerations.recover` and `recoverFrom` can rebuild shares from host-secret and recovery data,
+but no production backup-driven restore flow calls that primitive, and Android backups are
+disabled. The statement below that every share is restorable from a wallet backup is a design
+promise, not a currently wired user flow.
+
 A group creates a `t`-of-`n` FROST key by running ChillDKG over its own chat. No
 trusted dealer, no single device ever holding the whole key.
 

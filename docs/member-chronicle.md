@@ -1,5 +1,17 @@
 # Handing a new member the group's history
 
+## Current contract addendum (2026-12-18)
+
+The chronicle itself still confers no signing capability, but it is no longer the only possible
+source of a late member's record. Under `ExperimentalFeatures.shareRefresh`,
+`PromotionManager.handover` and `takeHandover` carry a signed generation record for enrollment,
+and `ShareRepairManager` proves, stores, and activates the repaired share.
+
+Unavailable-epoch handling has also changed. `UNRESOLVED_MARMOT_TYPES` retains undecryptable outer
+events and pending commits, and `autoReplayUnresolvedMarmotGroupEvents` retries them after epoch
+advancement in bounded slices of 100. The old statements below that nothing replays and that a new
+member necessarily remains unable to sign are therefore historical.
+
 A member added after the work was done sees none of it, and no amount of waiting
 fixes that. This is how to send them the group's signed record, why the sending
 member cannot be trusted and does not need to be, and the one thing a chronicle
@@ -701,7 +713,7 @@ hand-rolled because `ChronicleEvent.build` refuses the kind, which is the outbou
 half of the same rule.
 
 **The `toXEvent` round trip per chronicled kind** --
-[ChronicleRoundTripTest](../composeApp/src/commonTest/kotlin/mobi/giza/compose/nostr/chronicle/ChronicleRoundTripTest.kt),
+`ChronicleRoundTripTest`,
 against real FROST with no database. This is the one that earned its place: it
 found that `MantraArtifact.toArtifactEvent` had the alt tag in the wrong position
 *and* omitted the version metadata entirely, either of which produces payloads
@@ -724,7 +736,7 @@ passed for the wrong reason or a bound could not fire:
 
 ---
 
-## Phase 9 -- rollout
+## Phase 9 — rollout
 
 **No code, and one constraint that is sharper than the first draft said.**
 
@@ -793,15 +805,15 @@ short. That is the failure mode to weigh -- it looks like success on both ends.
 |---|---|
 | `rebuiltEventsOf` | [ChronicleManager.kt](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/ChronicleManager.kt) -- the tree walk, and the version-label recovery inside it |
 | the union in `signedEventsOf` | same file -- it collapses to the `GroupSignedEvent` read plus the `isChroniclable` filter, which **stays**: see below |
-| `MantraDialect.toDialectEvent` | [MantraDialect.kt](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/model/MantraDialect.kt) |
-| `MantraArtifact.toArtifactEvent` | [MantraArtifact.kt](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/model/MantraArtifact.kt) -- and with it the `versionLabel` parameter that exists only because the label is not on the row |
-| `MantraArtifactVersion.toArtifactVersionEvent` | [MantraArtifactVersion.kt](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/model/MantraArtifactVersion.kt) |
-| `MantraChapter.toChapterEvent` | [MantraChapter.kt](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/model/MantraChapter.kt) |
-| `MantraChunk.toChunkEvent` | [MantraChunk.kt](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/model/MantraChunk.kt) |
-| `MantraTranslationArtifactVersion.toTranslationArtifactVersionEvent` | [MantraTranslationArtifactVersion.kt](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/model/MantraTranslationArtifactVersion.kt) |
-| `MantraTranslationChapter.toTranslationChapterEvent` | [MantraTranslationChapter.kt](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/model/MantraTranslationChapter.kt) |
-| `MantraTranslationChunk.toTranslationChunkEvent` | [MantraTranslationChunk.kt](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/model/MantraTranslationChunk.kt) |
-| `ChronicleRoundTripTest`, all ten cases | [ChronicleRoundTripTest.kt](../composeApp/src/commonTest/kotlin/mobi/giza/compose/nostr/chronicle/ChronicleRoundTripTest.kt) -- it exists to hold the rebuild up and covers nothing else |
+| `MantraDialect.toDialectEvent` | `MantraDialect.kt` |
+| `MantraArtifact.toArtifactEvent` | `MantraArtifact.kt` -- and with it the `versionLabel` parameter that exists only because the label is not on the row |
+| `MantraArtifactVersion.toArtifactVersionEvent` | `MantraArtifactVersion.kt` |
+| `MantraChapter.toChapterEvent` | `MantraChapter.kt` |
+| `MantraChunk.toChunkEvent` | `MantraChunk.kt` |
+| `MantraTranslationArtifactVersion.toTranslationArtifactVersionEvent` | `MantraTranslationArtifactVersion.kt` |
+| `MantraTranslationChapter.toTranslationChapterEvent` | `MantraTranslationChapter.kt` |
+| `MantraTranslationChunk.toTranslationChunkEvent` | `MantraTranslationChunk.kt` |
+| `ChronicleRoundTripTest`, all ten cases | `ChronicleRoundTripTest.kt` -- it exists to hold the rebuild up and covers nothing else |
 | the "Where the events come from" reasoning above | this file |
 
 **Two already-dead cousins to sweep at the same time**, neither of which is part
@@ -927,7 +939,7 @@ it wrong means a chronicle that references rows the receiver does not have.
 
 ---
 
-## Appendix -- what was considered and rejected
+## Appendix — what was considered and rejected
 
 **Re-sending the FROST session instead of the event.** Give the new member the
 `FrostSigningSession` and its items and let them derive the signed events the way

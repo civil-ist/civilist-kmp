@@ -1,5 +1,14 @@
 # Upstream: the confederation's rounds, made public
 
+## Current contract addendum (2026-12-18)
+
+Host-key derivation now has two identity paths. A local identity rederives from its raw nostr
+private key. A NIP-46 identity instead uses a separate random 32-byte device seed, generated at
+pairing and persisted encrypted in `remote-signers.dat`; `Identity.hostKeySeed` selects between
+them. Each role's host secret is then derived from that seed, group, and proposal and is not itself
+stored. The statement below that the host secret always comes directly from the member's nsec and
+therefore needs no persisted seed is incomplete for remote signers.
+
 A plan for the work below Giza that unblocks Parts B and C of
 [confederation.md](./confederation.md). It covers the confederation's DKG and its Option A signing,
 run one role per device, with messages crossing an untrusted network between rounds.

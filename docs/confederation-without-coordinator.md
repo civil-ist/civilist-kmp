@@ -1,5 +1,12 @@
 # A confederation with no coordinator
 
+## Current contract addendum (2026-12-18)
+
+Kind:10050 is requested and used when present, but it is **not** a participation prerequisite.
+Proposal readiness waits for a resolved kind:0 and a verified 10044 inbox announcement; when no
+10050 relay list exists, sending falls back to `Relays.DefaultDMRelayList`. The built account below
+already reflects that fallback, while the earlier three-kind prerequisite is historical.
+
 A plan to take the one person out of the middle of a confederation. Today a confederation
 ([confederation.md](./confederation.md)) is proposed by a member of group A, and that member
 becomes the **coordinator**: every other group's admin list is encrypted to them alone, only

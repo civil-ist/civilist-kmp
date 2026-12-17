@@ -1,5 +1,42 @@
 # Disappearing NIP-17 messages, one day by default
 
+## Current contract addendum (2026-12-18)
+
+The current classification, transport, and erasure contract is broader than the original plan:
+
+- Signing coverage also includes `ConfederationSigningEvents.ALL` and `GroupEcdhEvents.ALL`;
+  ceremony coverage also includes share-repair and stored-secret messages. Change rumors 9435, 9436,
+  and 9437 are explicitly classified with `ConfederationKinds.MAX_CHANGE_EXPIRY_SECONDS` (seven
+  days), rather than falling through to `UNCLASSIFIED_FLOOR` with `classified=false`.
+- Personal NIP-17 publishing uses verified recipient kind:10050 relays in union with default DM
+  relays. Group-signed rumors and seals have their own expiry checks, as detailed in
+  [group-inbox.md](./group-inbox.md) and [group-threshold-ecdh.md](./group-threshold-ecdh.md).
+- An expired 30398 or 30379 CARRIED confederation envelope is dropped and blanked **before**
+  dispatch. No confederation protocol manager receives or records it.
+- Ceremony room transport writes 30379 `MarmotInnerEvent` rows; inbox transport stamps 30379/30398
+  into `GroupInboxPublication`. Confederation heard/carry cleanup is handled by
+  `ConfederationCeremonyDao` and `DisappearingMessageSweeper`, not the old `ProtocolRetention`
+  confederation path. Terminal heard rows are eligible immediately; orphan rows use the signing or
+  ceremony floors.
+- Group DM expiry and admin removal run through the durable v66 `GroupDmScrubJob` ledger described
+  in [storage-security.md](./storage-security.md). Signed Group DM seals are redacted and deleted,
+  proposals are sanitized, and a nonterminal signing session is failed. Inbox signed seals are a
+  separate path and must not be inferred from the Group DM rule.
+- Every opened wrap carrying an expired inbox rumor is blanked, including duplicate opened wraps.
+  Duplicate wrap ciphertext is blanked immediately, so no duplicate ciphertext survives expiry by
+  hiding behind the first `GroupInboxMessage.wrapId` reference.
+- Reactions are stored in Room v64's `ChatReaction` with emoji and `expiresAt`. Expiry deletes a
+  reaction by its own event id, by its target, and independently when its own expiry falls due.
+- Durable `FrostSignerMessage` publication markers, and backfill from a still-queued payload, stop
+  swept coordinator payloads being republished on later room resumes.
+- An already-expired signed inbox rumor is neither wrapped nor filed.
+
+Logical row deletion is not universally verified physical erasure. Ready Group DM jobs alone carry
+the verified checkpoint→`VACUUM`→checkpoint completion barrier, with five attempts and 25/50/75/100
+ms retry delays; ordinary payload and inbox sweeps do not inherit that guarantee. See
+[storage-security.md](./storage-security.md) for the exact cipher, migration, ledger, and replay
+contracts. Conflicting absolute claims below are retained only as the plan's history.
+
 A plan to give every NIP-17 event Giza sends a NIP-40 `expiration`, with no exceptions. That
 includes what a person writes, what a group sends, and every ceremony round, signing round,
 confederation statement and Welcome that travels the same way. What a person writes expires one

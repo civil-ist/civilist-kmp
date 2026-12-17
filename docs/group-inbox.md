@@ -1,5 +1,44 @@
 # The group's inbox: NIP-4E for a group's npub
 
+## Current contract addendum (2026-12-18)
+
+The built inbox now shares behavior with threshold ECDH and confederation transport, so the old
+absolute premise and out-of-scope notes need these qualifications:
+
+- `GroupDmReceiver` tries announced inbox keys and otherwise opens a threshold-ECDH round. Inbox
+  kinds 30398 and 30379, confederation statement kinds, and change kinds 9435–9437 route to their
+  confederation managers rather than becoming generic unsupported inbox messages.
+- Personal NIP-17 publishing uses the union of verified recipient kind:10050 relays and the default
+  DM relays, with `GIZA_DM_RELAYS` overrides. For group inbox recipients without a usable 10050,
+  fallback is the default DM set, not the event publish set; announcements use defaults plus the
+  publish set.
+- The signed reply rumor carries the room policy's `expiration`. Signers require a lifetime from
+  five minutes through 365 days. Seal timestamps may be as old as two days plus ten minutes and as
+  far as ten minutes into the future; “not in the future” below means that exact skew window. An
+  already-expired signed rumor is neither wrapped nor filed.
+- Initial inbox-key setup requires at least two admins unless this device already holds a live
+  inbox. Only the proposal carries `inbox_key_generation` and `inbox_key_threshold=1`;
+  `inbox_key_session` is common to all rounds. Proposal `p` tags name the other admins and receivers
+  add the proposal author to the participant set.
+- A 10044 has exactly one two-element lowercase `n` tag and no nonce, content, or other tags. It is
+  refused over ten minutes in the future or when any newer completed ceremony supersedes its key.
+  Settlement chooses the canonical newest non-over-skewed announcement by `created_at`, then lowest
+  id, rather than retiring a generation on any signed announcement.
+- Seal opening tries the distinct candidates in order: seal `n`, announced sender key, sender
+  identity. It does not stop merely because an earlier candidate fails to authenticate.
+- Wrap and message recovery is bounded: 512 rows/8 MiB per room, 4,096 rows/64 MiB globally, and a
+  seven-day recovery window. Stale/oversized arrivals are rejected, eviction covers pending and
+  terminal-invalid rows, and reopening runs in batches of 32. Not every wrap remains available for
+  an eventual key.
+- `InboxKey` is keyed by `(chatRoomId, userPublicKey, generation)` and `GroupInboxMessage` by
+  `(chatRoomId, rumorId)`, providing profile isolation and cross-room rumor uniqueness.
+- Send again requires both the session manifest and a held inbox secret that opens it. Only the
+  outer wrap key is freshly random; without the manifest's generation secret the device cannot
+  inspect the group copy or its expiry.
+
+The production names are `InboxRefusal`, `GroupInboxPublisher`, and `InboxReplies.build` rather than
+the separate planned classes used below.
+
 A plan for four things a group cannot do today:
 
 1. **Be written to privately.** Anyone on nostr can send the group a NIP-17 direct

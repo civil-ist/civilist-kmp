@@ -1,5 +1,13 @@
 # Adding members to a Marmot group
 
+## Current contract addendum (2026-12-18)
+
+Immediate future-epoch application is still rejected, but the event is not necessarily stranded.
+`UNRESOLVED_MARMOT_TYPES` retains unresolved outer events and pending commits;
+`autoReplayUnresolvedMarmotGroupEvents` retries them after epoch advancement in slices of at most
+100, with room and identity recovery entry points. The arrival race described below therefore has
+an automatic recovery path rather than an absolute no-queue/no-replay outcome.
+
 How members join an MLS group in this app, why the current shape has a silent
 failure mode, and what to do about it.
 

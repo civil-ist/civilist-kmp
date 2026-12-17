@@ -1,5 +1,15 @@
 # The confederation's key ceremony through its groups' inboxes
 
+## Current contract addendum (2026-12-18)
+
+The signed inner ceremony event carries `confederation_ceremony`,
+`confederation_proposal_id`, and `confederation_attempt`. Those are not fields of the outer 30379
+envelope. An envelope written into a member group's Marmot room carries proposal and room tags; an
+inbox envelope starts with the proposal-scope tag and receives its expiration when stamped.
+`ConfederationKinds.MAX_CARRIED_BYTES` is the single constant for the 26,000-byte carried-content
+ceiling, including one person's single ceremony message. The separate constant name
+`MAX_CEREMONY_MESSAGE_BYTES` below was never introduced.
+
 A phased plan to take the NIP-17 room out of the confederation's key ceremony. Each person's rounds
 go into the Marmot room of each group they hold a seat in. Each group's admins carry them, one at a
 time and in order, to every member group's inbox, which is how the confederation's signing already

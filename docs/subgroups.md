@@ -1,5 +1,13 @@
 # Subgroups
 
+## Current contract addendum (2026-12-18)
+
+A new subgroup needs **two admins in total, the coordinator included**, so the picker asks for one
+other person. `SubgroupManager.MINIMUM_ADMINS` aliases `Quorum.MINIMUM_GROUP_SIZE`, which is `2`;
+the smallest subgroup therefore has threshold range `2..2`. The picker initializes the threshold
+to `Quorum.MINIMUM`, not the majority-based `Quorum.default`. The three-admin rule below is the
+original plan, superseded by the two-person governed-group change.
+
 > **Since [giza-wallet-removal.md](./giza-wallet-removal.md):** Giza certifies plain subgroups only. The wallet policy and guardian keys a certificate can carry are Bennu's: Giza writes neither, does not offer a subgroup under a parent whose certificate says `wallet=guarded`, and does not join a guarded subgroup's ceremony.
 
 A group makes another group, and the child can prove where it came from. This is
