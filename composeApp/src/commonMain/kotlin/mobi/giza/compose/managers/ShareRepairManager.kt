@@ -175,7 +175,7 @@ object ShareRepairManager {
             } else if (existing.stage == ShareRepairStage.COLLECTING) {
                 if (existing.chatRoomId != room.chatRoom.id) return@forEach
                 val key = database.dkgSessionDao().getSessionById(existing.dkgSessionId) ?: return@forEach
-                if (key.chatRoomId != room.chatRoom.id) return@forEach
+                if (!FrostSigningManager.isRoomCeremonyKey(database, room.chatRoom.id, key)) return@forEach
                 replayStoredMessages(database, existing)
                 advance(database, room, existing.id, nostrPrivateKey)
             }
@@ -211,7 +211,7 @@ object ShareRepairManager {
         if (!ExperimentalFeatures.shareRefresh) return null
         val tag = { name: String -> ShareRepairEvents.value(event.tags, name) }
         val key = tag(ShareRepairEvents.KEY_TAG)?.let { database.dkgSessionDao().getSessionById(it) }
-            ?.takeIf { it.stage == DkgRitualStage.COMPLETE && it.chatRoomId == localChatRoom.chatRoom.id } ?: return null
+            ?.takeIf { FrostSigningManager.isRoomCeremonyKey(database, localChatRoom.chatRoom.id, it) } ?: return null
         val generation = tag(ShareRepairEvents.GENERATION_TAG)?.toIntOrNull() ?: return null
         val targetId = tag(ShareRepairEvents.TARGET_TAG)?.toIntOrNull() ?: return null
         val hostKey = tag(ShareRepairEvents.HOST_KEY_TAG)?.takeIf { it.length == 66 }?.lowercase() ?: return null
@@ -329,7 +329,7 @@ object ShareRepairManager {
 
         try {
             val key = database.dkgSessionDao().getSessionById(session.dkgSessionId) ?: return
-            if (key.chatRoomId != localChatRoom.chatRoom.id) return
+            if (!FrostSigningManager.isRoomCeremonyKey(database, localChatRoom.chatRoom.id, key)) return
             val shares = ShareGenerations.at(database, key, session.generation) ?: return
             val table = shares.publicShares ?: return
             val thresholdPublicKey = PublicKey(ByteVector(requireNotNull(key.thresholdPublicKey).hexToByteArray()))

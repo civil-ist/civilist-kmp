@@ -1029,4 +1029,58 @@ class ShareRefreshAndRepairAdversarialJvmTest {
         }
         assertNotNull(target.active().secretShare)
     }
+
+    @Test
+    fun `repairs and replayPending succeed when ceremony ran in a separate room from the derived group`() = runBlocking<Unit> {
+        val (group, all) = rotatedWithout(2)
+        val ceremonyRoomId = "c0".repeat(32)
+        all.forEach { device ->
+            device.db.chatRoomDao().upsert(
+                ChatRoom(
+                    id = ceremonyRoomId,
+                    userPublicKey = device.publicKey,
+                    subject = "ceremony room",
+                    description = null,
+                    mlsGroupState = null,
+                ),
+            )
+            device.db.dkgSessionDao().upsert(device.key().copy(chatRoomId = ceremonyRoomId))
+        }
+
+        val target = all[2]
+        val repair = ShareRepairManager.requestRepair(
+            target.db,
+            target.room,
+            target.publicKey,
+            target.privateKey,
+            target.key(),
+        )
+        pump(all)
+        all.forEach { device ->
+            assertEquals(
+                ShareRepairStage.COLLECTING,
+                device.db.shareRepairDao().getSessionById(repair.id)?.stage,
+                "device ${device.index}",
+            )
+        }
+
+        val helper = all[0]
+        val ceremonyRoom = LocalChatRoom(chatRoom = assertNotNull(helper.db.chatRoomDao().findChatRoomById(ceremonyRoomId)).chatRoom)
+        val request = outbox(target).single { it.kind == ShareRepairEvents.REQUEST }
+        val wrongReplay = request.copy(id = "d1".repeat(32), chatRoomId = ceremonyRoomId)
+        helper.db.marmotInnerEventDao().upsert(wrongReplay)
+        ShareRepairManager.processRepairPayload(helper.db, ceremonyRoom, wrongReplay.toEvent(), helper.publicKey, helper.privateKey)
+        ShareRepairManager.replayPending(helper.db, helper.publicKey, helper.privateKey)
+        assertTrue(
+            helper.db.marmotInnerEventDao()
+                .getByChatRoomAndKinds(ceremonyRoomId, ShareRepairEvents.ALL.toList())
+                .none { it.publicKey == helper.publicKey },
+        )
+
+        approveRepairs(all)
+        all.forEach { device ->
+            assertEquals(ShareRepairStage.COMPLETE, device.db.shareRepairDao().getSessionById(repair.id)?.stage)
+        }
+        assertNotNull(target.active().secretShare)
+    }
 }
