@@ -20,6 +20,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.dao.GroupInboxWrapLimits
@@ -56,9 +57,9 @@ class GroupInboxReadJvmTest {
         return devices
     }
 
-    private fun rumor(text: String, createdAt: Long = 1_700_000_000L): Event = RumorAssembler.assembleRumor(
+    private fun rumor(text: String, createdAt: Long = 1_700_000_000L, extraTags: Array<Array<String>> = emptyArray()): Event = RumorAssembler.assembleRumor(
         pubKey = zolaKey,
-        ev = EventTemplate<Event>(createdAt, 14, arrayOf(arrayOf("p", harness.roomId)), text),
+        ev = EventTemplate<Event>(createdAt, 14, arrayOf(arrayOf("p", harness.roomId)) + extraTags, text),
     )
 
     /** A stock NIP-17 seal from Zola's identity, to [toKey]. */
@@ -139,6 +140,33 @@ class GroupInboxReadJvmTest {
         alice.receive(second)
         assertEquals(listOf(message.id), alice.db.groupInboxDao().getMessages(harness.roomId).map { it.rumorId })
         assertEquals(1, alice.db.groupInboxDao().observeUnreadCount(harness.roomId).first())
+    }
+
+    @Test
+    fun `a duplicate wrap is blanked at opening and both wraps are blank at expiry`() = runBlocking<Unit> {
+        val (alice, _, _, _) = keyed()
+        val e = alice.inboxKey()
+        val dao = alice.db.groupInboxDao()
+        val now = Clock.System.now().epochSeconds
+        val expiresAt = now + 60
+        val message = rumor(
+            "Sent twice before expiring",
+            createdAt = now - 1,
+            extraTags = arrayOf(arrayOf("expiration", expiresAt.toString())),
+        )
+        val first = InboxWrap.wrap(seal(message, e), harness.roomId, e)
+        val second = InboxWrap.wrap(seal(message, e), harness.roomId, e)
+
+        assertNotNull(alice.receive(first))
+        alice.receive(second)
+        assertTrue(dao.getWrap(first.id)!!.wrapJson.isNotEmpty(), "the live message's first wrap awaits expiry")
+        assertEquals("", dao.getWrap(second.id)?.wrapJson, "the duplicate is erased as soon as it opens")
+        assertEquals(0, dao.getWrap(second.id)?.openedGeneration)
+
+        alice.db.disappearingDao().sweepGroupInboxMessages(Instant.fromEpochSeconds(expiresAt))
+        assertEquals(emptyList(), dao.getMessages(harness.roomId))
+        assertEquals("", dao.getWrap(first.id)?.wrapJson)
+        assertEquals("", dao.getWrap(second.id)?.wrapJson)
     }
 
     @Test

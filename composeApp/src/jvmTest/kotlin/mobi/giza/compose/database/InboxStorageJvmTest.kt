@@ -268,6 +268,14 @@ class InboxStorageJvmTest {
         assertEquals(-1L, dao.insertMessage(oversized, limits))
         assertNull(dao.getMessage(room, oversized.rumorId))
 
+        (10..12).forEach { value ->
+            dao.insertWrapRow(
+                GroupInboxWrap(
+                    id = id(value), chatRoomId = room, wrapJson = "ciphertext-$value",
+                    wrapCreatedAt = now.epochSeconds, openedGeneration = 0, receivedAt = now + value.seconds,
+                )
+            )
+        }
         assertTrue(dao.insertMessage(message(10), limits) > 0)
         assertEquals(unit, dao.roomMessageBytes(room))
         assertTrue(dao.insertMessage(message(11), limits) > 0)
@@ -280,6 +288,9 @@ class InboxStorageJvmTest {
         assertEquals(unit, dao.roomMessageBytes(room))
         assertEquals(unit * 2, dao.roomMessageBytes(otherRoom))
         assertEquals(unit * 3, dao.globalMessageBytes())
+        assertEquals("", dao.getWrap(id(10))?.wrapJson, "an evicted message leaves no readable wrap")
+        assertEquals("", dao.getWrap(id(11))?.wrapJson, "an evicted message leaves no readable wrap")
+        assertEquals("ciphertext-12", dao.getWrap(id(12))?.wrapJson, "the live message's wrap remains")
     }
 
     @Test

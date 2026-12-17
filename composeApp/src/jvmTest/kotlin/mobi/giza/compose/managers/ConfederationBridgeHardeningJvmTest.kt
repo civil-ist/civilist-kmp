@@ -6,7 +6,9 @@ import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
+import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import com.vitorpamplona.quartz.nip59Giftwrap.rumors.RumorAssembler
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -33,6 +35,8 @@ import mobi.giza.compose.nostr.confederation.ConfederationKinds
 import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
 import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
 import mobi.giza.compose.nostr.inbox.InboxAnnouncement
+import mobi.giza.compose.nostr.inbox.InboxSeal
+import mobi.giza.compose.nostr.inbox.InboxWrap
 
 class ConfederationBridgeHardeningJvmTest {
     private val network = ConfederationPeople(
@@ -205,6 +209,55 @@ class ConfederationBridgeHardeningJvmTest {
                 db.close()
             }
         }
+    }
+
+    private suspend fun assertExpiredCarriedDropped(kind: Int) {
+        val now = Clock.System.now().epochSeconds
+        val sender = network.secret(11)
+        val signer = NostrSignerSync(KeyPair(sender.value.toByteArray()))
+        val scopeTag = if (kind == ConfederationRitualEvents.CARRIED) {
+            arrayOf(ConfederationRitualEvents.PROPOSAL_TAG, network.proposalId)
+        } else {
+            ConfederationSigningEvents.confederationTag(network.proposalId)
+        }
+        val innerKind = if (kind == ConfederationRitualEvents.CARRIED) {
+            ConfederationRitualEvents.FAILURE
+        } else {
+            ConfederationSigningEvents.FAILURE
+        }
+        val signed = signer.sign<Event>(now - 120, innerKind, arrayOf(scopeTag), "expired round")
+        val rumor = RumorAssembler.assembleRumor<Event>(
+            network.npub(sender),
+            EventTemplate(
+                now - 120,
+                kind,
+                arrayOf(scopeTag, arrayOf("expiration", (now - 60).toString())),
+                ConfederationSigningEvents.encodeCarried(listOf(signed)),
+            ),
+        )
+        val sealTemplate = InboxSeal.template(rumor, sender.value.toByteArray(), network.inboxKey(target), now - 120)
+        val seal = signer.sign<Event>(sealTemplate.createdAt, sealTemplate.kind, sealTemplate.tags, sealTemplate.content)
+        val wrap = InboxWrap.wrap(seal, network.groups[target], network.inboxKey(target))
+        val device = network.device(21)
+
+        assertNull(GroupInboxManager.receive(device.db, wrap, device.person))
+        val stored = assertNotNull(device.db.groupInboxDao().getWrap(wrap.id))
+        assertEquals(1, stored.openedGeneration)
+        assertEquals("", stored.wrapJson)
+        assertNull(
+            device.db.confederationCeremonyDao().getCarry(signed.id, network.groups[target], ConfederationCarry.OUT),
+            "an expired $kind envelope must not reach its protocol manager",
+        )
+    }
+
+    @Test
+    fun `an expired 30398 inbox envelope is blanked before signing dispatch`() = runBlocking {
+        assertExpiredCarriedDropped(ConfederationSigningEvents.CARRIED)
+    }
+
+    @Test
+    fun `an expired 30379 inbox envelope is blanked before ceremony dispatch`() = runBlocking {
+        assertExpiredCarriedDropped(ConfederationRitualEvents.CARRIED)
     }
 
     @Test
