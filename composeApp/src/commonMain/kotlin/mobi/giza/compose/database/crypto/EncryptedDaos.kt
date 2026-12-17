@@ -933,6 +933,12 @@ internal class EncryptedFrostSigningSessionDao(
             delegate.getSessionIdsForChatRoom(chatRoomId)
         }
 
+    override suspend fun getCompletedSessionIdsForUser(userPublicKey: HexKey): List<String> =
+        holder.withAuthenticatedFrostReadSnapshot(database) {
+            ensureNoDeletedOrUnledgeredSessions()
+            delegate.getCompletedSessionIdsForUser(userPublicKey)
+        }
+
     override fun observeSessionById(sessionId: String): Flow<mobi.giza.compose.database.model.FrostSigningSession?> =
         delegate.observeSessionById(sessionId).map {
             // Re-read session, items, ledger, and DatabaseStateEpoch inside ONE pinned MVCC

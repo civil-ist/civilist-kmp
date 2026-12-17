@@ -37,6 +37,9 @@ interface ConfederationCeremonyDao {
     @Query("SELECT * FROM ConfederationCeremony WHERE userPublicKey = :userPublicKey AND stage NOT IN ('COMPLETE', 'FAILED')")
     suspend fun getRunning(userPublicKey: HexKey): List<ConfederationCeremony>
 
+    @Query("SELECT id FROM ConfederationCeremony WHERE userPublicKey = :userPublicKey AND stage = 'COMPLETE' ORDER BY createdAt ASC")
+    suspend fun getCompletedIds(userPublicKey: HexKey): List<String>
+
     @Upsert
     suspend fun upsert(ceremony: ConfederationCeremony)
 

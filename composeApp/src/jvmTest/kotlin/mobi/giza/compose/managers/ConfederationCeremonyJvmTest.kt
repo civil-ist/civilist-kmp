@@ -45,6 +45,7 @@ import mobi.giza.compose.ConfederationFixture
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ConfederationCarry
+import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.ConfederationCeremony
 import mobi.giza.compose.database.model.ConfederationCeremonyStage
 import mobi.giza.compose.database.model.NostrEvent
@@ -71,6 +72,10 @@ class ConfederationCeremonyJvmTest {
 
     @AfterTest
     fun close() {
+        ConfederationRitualManager.beforeCompleteCommitForTest = null
+        ConfederationRitualManager.afterCompletionCommitForTest = null
+        ConfederationRitualManager.afterFailurePersistForTest = null
+        ConfederationFormation.afterConfederationWriteForTest = null
         people?.close()
     }
 
@@ -879,5 +884,109 @@ class ConfederationCeremonyJvmTest {
         devices.values.filter { it != both }.forEach { joinOnItsOwn(it) }
         pump()
         ceremonies().values.forEach { assertEquals(ConfederationCeremonyStage.COMPLETE, it?.stage, it?.failureReason) }
+    }
+
+    @Test
+    fun `a crash after COMPLETE recovers formation and its lines once`() {
+        setUp()
+        val target = network.device(11)
+        var crashed = false
+        ConfederationRitualManager.afterCompletionCommitForTest = { ceremony ->
+            if (!crashed && ceremony.userPublicKey == target.person) {
+                crashed = true
+                throw IllegalStateException("death after COMPLETE")
+            }
+        }
+        joinAll()
+        runCatching { pump() }
+        assertTrue(crashed)
+        val completed = runBlocking { target.db.confederationCeremonyDao().getLatestForProposal(network.proposalId) }!!
+        assertEquals(ConfederationCeremonyStage.COMPLETE, completed.stage)
+        assertNotNull(completed.recoveryPackages)
+        assertNull(runBlocking { target.db.confederationCeremonyDao().getConfederationForProposal(network.proposalId) })
+        val envelopesBefore = runBlocking { groups.sumOf { group -> target.db.marmotInnerEventDao().getByChatRoomAndKinds(group, listOf(ConfederationRitualEvents.CARRIED)).size } }
+
+        repeat(2) { runBlocking { ConfederationRitualManager.resumeCompleted(target.db, target.person) } }
+
+        val formed = runBlocking { assertNotNull(target.db.confederationCeremonyDao().getConfederationForProposal(network.proposalId)) }
+        assertTrue(ConfederationFormation.verifies(formed))
+        groups.forEach { group ->
+            assertTrue(runBlocking { target.db.confederationCeremonyDao().getConfederationIdsOfGroup(group).contains(formed.id) })
+        }
+        network.groupsOf(target).map { groups[it] }.forEach { group ->
+            val lines = runBlocking { target.db.chatMessageDao().getChatMessagesByChatRoomId(group).map { it.chatMessage } }
+            assertEquals(1, lines.count { it.messageType == ChatMessage.TYPE_CONFEDERATION_CEREMONY_COMPLETE })
+            assertEquals(1, lines.count { it.messageType == ChatMessage.TYPE_CONFEDERATION_FORMED })
+        }
+        assertEquals(envelopesBefore, runBlocking { groups.sumOf { group -> target.db.marmotInnerEventDao().getByChatRoomAndKinds(group, listOf(ConfederationRitualEvents.CARRIED)).size } })
+    }
+
+    @Test
+    fun `a failure during formation rolls its writes back and COMPLETE remains retryable`() {
+        setUp()
+        val target = network.device(11)
+        ConfederationFormation.afterConfederationWriteForTest = { ceremony ->
+            if (ceremony.userPublicKey == target.person) throw IllegalStateException("formation write failed")
+        }
+        joinAll()
+        runCatching { pump() }
+        val completed = runBlocking { target.db.confederationCeremonyDao().getLatestForProposal(network.proposalId) }!!
+        assertEquals(ConfederationCeremonyStage.COMPLETE, completed.stage)
+        assertNull(runBlocking { target.db.confederationCeremonyDao().getConfederationForProposal(network.proposalId) })
+        assertTrue(runBlocking { target.db.chatMessageDao().getChatMessagesByChatRoomId(groups[0]).none { it.chatMessage.messageType == ChatMessage.TYPE_CONFEDERATION_CEREMONY_COMPLETE } })
+
+        ConfederationFormation.afterConfederationWriteForTest = null
+        repeat(2) { runBlocking { ConfederationRitualManager.resumeCompleted(target.db, target.person) } }
+
+        assertNotNull(runBlocking { target.db.confederationCeremonyDao().getConfederationForProposal(network.proposalId) })
+        assertEquals(1, runBlocking { target.db.chatMessageDao().getChatMessagesByChatRoomId(groups[0]).count { it.chatMessage.messageType == ChatMessage.TYPE_CONFEDERATION_CEREMONY_COMPLETE } })
+    }
+
+    @Test
+    fun `a failure write rolls back as one transaction and abandon retries once`() {
+        setUp()
+        val target = network.device(11)
+        runBlocking { network.join(target) }
+        val running = runBlocking { target.db.confederationCeremonyDao().getLatestForProposal(network.proposalId) }!!
+        assertNotNull(running.dealerSeeds)
+        ConfederationRitualManager.afterFailurePersistForTest = { throw IllegalStateException("death after failure queue") }
+        kotlin.test.assertFailsWith<IllegalStateException> {
+            runBlocking { ConfederationRitualManager.abandon(target.db, running.id, target.nsec) }
+        }
+        assertTrue(runBlocking { target.db.confederationCeremonyDao().getCeremony(running.id)!!.isRunning })
+        assertNotNull(runBlocking { target.db.confederationCeremonyDao().getCeremony(running.id)!!.dealerSeeds })
+        assertTrue(runBlocking { target.db.confederationCeremonyDao().getCeremonyHeardForSession(running.id).none { it.kind == ConfederationRitualEvents.FAILURE } })
+        assertTrue(runBlocking { target.db.chatMessageDao().getChatMessagesByChatRoomId(groups[0]).none { it.chatMessage.messageType == ChatMessage.TYPE_CONFEDERATION_CEREMONY_FAILED } })
+
+        ConfederationRitualManager.afterFailurePersistForTest = null
+        repeat(2) { runBlocking { ConfederationRitualManager.abandon(target.db, running.id, target.nsec) } }
+        val failed = runBlocking { target.db.confederationCeremonyDao().getCeremony(running.id) }!!
+        assertEquals(ConfederationCeremonyStage.FAILED, failed.stage)
+        assertNull(failed.dealerSeeds)
+        assertNull(failed.recoveryNonces)
+        assertEquals(1, runBlocking { target.db.confederationCeremonyDao().getCeremonyHeardForSession(running.id).count { it.kind == ConfederationRitualEvents.FAILURE } })
+        assertEquals(1, runBlocking { target.db.chatMessageDao().getChatMessagesByChatRoomId(groups[0]).count { it.chatMessage.messageType == ChatMessage.TYPE_CONFEDERATION_CEREMONY_FAILED } })
+        assertEquals(1, runBlocking {
+            target.db.marmotInnerEventDao().getByChatRoomAndKinds(groups[0], listOf(ConfederationRitualEvents.CARRIED))
+                .flatMap { network.carriedIn(it.content) }.count { it.kind == ConfederationRitualEvents.FAILURE }
+        })
+    }
+
+    @Test
+    fun `an abandon committed at the completion boundary wins without completion effects`() {
+        setUp()
+        val target = network.device(11)
+        ConfederationRitualManager.beforeCompleteCommitForTest = { ceremony ->
+            if (ceremony.userPublicKey == target.person) {
+                ConfederationRitualManager.abandon(target.db, ceremony.id, target.nsec)
+            }
+        }
+        joinAll()
+        pump()
+        val failed = runBlocking { target.db.confederationCeremonyDao().getLatestForProposal(network.proposalId) }!!
+        assertEquals(ConfederationCeremonyStage.FAILED, failed.stage)
+        assertNull(runBlocking { target.db.confederationCeremonyDao().getConfederationForProposal(network.proposalId) })
+        assertTrue(runBlocking { target.db.chatMessageDao().getChatMessagesByChatRoomId(groups[0]).none { it.chatMessage.messageType == ChatMessage.TYPE_CONFEDERATION_CEREMONY_COMPLETE } })
+        assertEquals(1, runBlocking { target.db.confederationCeremonyDao().getCeremonyHeardForSession(failed.id).count { it.kind == ConfederationRitualEvents.FAILURE } })
     }
 }

@@ -232,6 +232,27 @@ class ConfederationSigningJvmTest {
     }
 
     @Test
+    fun `replaying a signed voucher writes no second envelope or carry`() = runBlocking {
+        val change = endorsedChange()
+        val voucher = voucher(change, group = 0)
+        val device = devices.getValue(npub(secret(11)))
+        ConfederationSigningManager.postVoucher(device.db, device.person, voucher)
+        val envelopesBefore = device.db.marmotInnerEventDao()
+            .getByChatRoomAndKinds(groups[0], listOf(ConfederationSigningEvents.CARRIED))
+            .filter { carriedIn(it.content).any { event -> event.id == voucher.id } }
+        val carriesBefore = device.db.confederationCeremonyDao().getCarries(groups[0])
+        assertEquals(1, envelopesBefore.size)
+
+        repeat(2) { ConfederationSigningManager.postVoucher(device.db, device.person, voucher) }
+
+        val envelopesAfter = device.db.marmotInnerEventDao()
+            .getByChatRoomAndKinds(groups[0], listOf(ConfederationSigningEvents.CARRIED))
+            .filter { carriedIn(it.content).any { event -> event.id == voucher.id } }
+        assertEquals(envelopesBefore.map { it.id }, envelopesAfter.map { it.id })
+        assertEquals(carriesBefore, device.db.confederationCeremonyDao().getCarries(groups[0]))
+    }
+
+    @Test
     fun `two groups' vouchers, and the profile is signed with nobody asked`() {
         val change = endorsedChange()
         vouch(change, group = 0, poster = 11)

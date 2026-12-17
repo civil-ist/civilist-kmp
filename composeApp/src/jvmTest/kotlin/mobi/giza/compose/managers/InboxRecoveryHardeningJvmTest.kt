@@ -1,6 +1,7 @@
 package mobi.giza.compose.managers
 
 import androidx.room3.Room
+import androidx.room3.useWriterConnection
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
@@ -582,5 +583,53 @@ class InboxRecoveryHardeningJvmTest {
             messageCollector.cancelAndJoin()
             routeCollector.cancelAndJoin()
         }
+    }
+
+    @Test
+    fun `completed announcement replay preserves publication metadata`() = runBlocking {
+        val (alice, bob, _) = group()
+        announceFirstKey(alice, bob)
+        val session = singleSession(alice)
+        val dao = alice.db.groupInboxDao()
+        val first = dao.getPublicationsFor(session.id).minBy { it.eventId }
+        dao.markAttempted(first.eventId, Clock.System.now())
+        dao.markPublished(first.eventId, Clock.System.now())
+        val before = dao.getPublicationsFor(session.id).sortedBy { it.eventId }
+
+        repeat(2) { FrostSigningManager.resumeCompleted(alice.db, alice.publicKey) }
+
+        assertEquals(before, dao.getPublicationsFor(session.id).sortedBy { it.eventId })
+    }
+
+    @Test
+    fun `completed reply replay reuses wraps and repairs only a missing publication`() = runBlocking {
+        val (alice, bob, _) = group()
+        announceFirstKey(alice, bob)
+        val inboxKey = alice.keys().single()
+        assertNotNull(GroupInboxManager.receive(alice.db, mailTo(inboxKey.publicKey, "Reply to this"), alice.publicKey))
+        val conversation = alice.db.groupInboxDao().getMessages(harness.roomId).single().conversationId
+        val reply = InboxReplies.propose(alice.db, alice.room(), alice.publicKey, conversation, "Recovered reply")
+        harness.pump()
+        FrostSigningManager.approve(bob.db, bob.room(), reply.id)
+        harness.pump()
+        assertEquals(FrostSigningStage.COMPLETE, alice.db.frostSigningSessionDao().getSessionById(reply.id)?.stage)
+
+        val dao = alice.db.groupInboxDao()
+        val before = dao.getPublicationsFor(reply.id).sortedBy { it.eventId }
+        assertEquals(2, before.size)
+        repeat(2) { FrostSigningManager.resumeCompleted(alice.db, alice.publicKey) }
+        assertEquals(before, dao.getPublicationsFor(reply.id).sortedBy { it.eventId })
+
+        val surviving = before[0]
+        val missing = before[1]
+        alice.db.useWriterConnection { conn ->
+            conn.usePrepared("DELETE FROM GroupInboxPublication WHERE eventId = '${missing.eventId}'") { it.step() }
+        }
+        FrostSigningManager.resumeCompleted(alice.db, alice.publicKey)
+        val after = dao.getPublicationsFor(reply.id).sortedBy { it.eventId }
+        assertEquals(2, after.size)
+        assertEquals(surviving, after.single { it.eventId == surviving.eventId })
+        assertEquals(before.map { it.recipientPublicKey }.toSet(), after.map { it.recipientPublicKey }.toSet())
+        assertEquals(1, alice.db.groupInboxDao().getMessages(harness.roomId).count { it.signingSessionId == reply.id && it.outgoing })
     }
 }

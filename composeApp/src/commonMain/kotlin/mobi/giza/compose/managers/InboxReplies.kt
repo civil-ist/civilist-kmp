@@ -1,6 +1,7 @@
 package mobi.giza.compose.managers
 
 import mobi.giza.compose.database.repository.DisappearingSettingsStore
+import androidx.room3.withWriteTransaction
 import mobi.giza.compose.nostr.DisappearingMessages
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -10,6 +11,7 @@ import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip59Giftwrap.rumors.RumorAssembler
+import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlin.time.Clock
 import mobi.giza.compose.database.GizaDatabase
@@ -181,7 +183,7 @@ object InboxReplies {
             it.kind == InboxSeal.KIND && it.pubKey.equals(session.chatRoomId, ignoreCase = true) && InboxSeal.encryptionKeyOf(it.tags) != null
         }
         if (seals.isEmpty() || !session.isCoordinator()) return
-        wrapAndOwe(database, session, seals)
+        wrapAndOwe(database, session, seals, reuseExisting = true)
     }
 
     /**
@@ -195,11 +197,14 @@ object InboxReplies {
             .filter { it.frostSigningSessionId == sessionId }
             .map { it.toEvent() }
         if (seals.isEmpty()) return false
-        wrapAndOwe(database, session, seals)
+        wrapAndOwe(database, session, seals, reuseExisting = false)
         return true
     }
 
-    private suspend fun wrapAndOwe(database: GizaDatabase, session: FrostSigningSession, seals: List<Event>) {
+    private suspend fun wrapAndOwe(database: GizaDatabase, session: FrostSigningSession, seals: List<Event>, reuseExisting: Boolean) =
+        database.withWriteTransaction { wrapAndOweLocked(database, session, seals, reuseExisting) }
+
+    private suspend fun wrapAndOweLocked(database: GizaDatabase, session: FrostSigningSession, seals: List<Event>, reuseExisting: Boolean) {
         val roomId = session.chatRoomId
         val signing = database.groupInboxDao().getSigning(session.id) ?: run {
             logger.w("Signed reply ${session.id.take(8)} has no manifest here; not sending it")
@@ -227,7 +232,19 @@ object InboxReplies {
         val selfKey = InboxReplyManifest.selfConversationKey(key.secretKey!!.hexToByteArray())
         val written = ordered[manifest.groupCopy]?.let { InboxSeal.rumorInside(it.content, selfKey, roomId) }
         val rumorExpiry = written?.let { DisappearingMessages.expirationOf(it.tags, it.createdAt) }
+        val unmatched: Map<HexKey?, MutableList<GroupInboxPublication>> = if (reuseExisting) {
+            database.groupInboxDao().getPublicationsFor(session.id)
+                .filter { it.kind == GiftWrapEvent.KIND }
+                .groupBy { it.recipientPublicKey }
+                .mapValues { (_, rows) -> rows.toMutableList() }
+        } else {
+            emptyMap()
+        }
         manifest.seals.forEachIndexed { index, entry ->
+            if (unmatched[entry.recipient]?.isNotEmpty() == true) {
+                unmatched.getValue(entry.recipient).removeAt(0)
+                return@forEachIndexed
+            }
             val seal = ordered[index] ?: return@forEachIndexed
             val wrapCreatedAt = TimeUtils.randomWithTwoDays()
             val wrapExpiry = written?.let { DisappearingMessages.wrapExpiration(rumorExpiry, it.createdAt, wrapCreatedAt) }
@@ -237,7 +254,7 @@ object InboxReplies {
                 relaysOf(database, entry.recipient)
             }
             val wrap = InboxWrap.wrap(seal, entry.recipient, entry.key, relays.firstOrNull(), createdAt = wrapCreatedAt, expiration = wrapExpiry)
-            database.groupInboxDao().upsertPublication(
+            database.groupInboxDao().insertPublication(
                 GroupInboxPublication(
                     eventId = wrap.id,
                     chatRoomId = roomId,

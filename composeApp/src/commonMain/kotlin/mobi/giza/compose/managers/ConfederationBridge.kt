@@ -294,7 +294,7 @@ object ConfederationBridge {
         }
         if (publications.isEmpty()) return false
         database.withWriteTransaction {
-            publications.forEach { database.groupInboxDao().upsertPublication(it) }
+            publications.forEach { database.groupInboxDao().insertPublication(it) }
             events.forEach { markCarried(database, it.id, groupRoomId, scope, ConfederationCarry.OUT, completedAt) }
         }
         logger.i("Carried ${events.size} event(s) of ${scope.name.lowercase()} ${scope.id.take(8)} out of ${groupRoomId.take(8)} to ${publications.size} inbox(es)")

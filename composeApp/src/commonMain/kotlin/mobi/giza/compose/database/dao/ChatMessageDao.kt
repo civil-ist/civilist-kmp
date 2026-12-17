@@ -81,6 +81,15 @@ interface ChatMessageDao {
     )
     suspend fun countLines(chatRoomId: String, messageType: String, senderPublicKey: HexKey, content: String): Int
 
+    @Query("SELECT * FROM ChatMessage WHERE frostSigningSessionId = :sessionId ORDER BY id ASC")
+    suspend fun getLinesForSigningSession(sessionId: String): List<ChatMessage>
+
+    @Query("SELECT COUNT(*) FROM ChatMessage WHERE frostSigningSessionId = :sessionId AND messageType = :messageType")
+    suspend fun countSessionLines(sessionId: String, messageType: String): Int
+
+    @Query("SELECT COUNT(*) FROM ChatMessage WHERE chatRoomId = :chatRoomId AND frostSigningSessionId = :sessionId AND messageType = :messageType")
+    suspend fun countSessionRoomLines(chatRoomId: String, sessionId: String, messageType: String): Int
+
     @Query("SELECT COUNT(*) FROM ChatMessage WHERE chatRoomId = :chatRoomId AND senderPublicKey = :senderPublicKey")
     suspend fun countChatMessagesBySenderPublicKey(chatRoomId: HexKey, senderPublicKey: HexKey): Int
 

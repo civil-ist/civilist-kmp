@@ -546,8 +546,11 @@ object ConfederationSigningManager {
         if (ownSeats(database, held.plan, userPublicKey).none { it.group == voucher.pubKey }) return
         // Into the group's own room, where the group's role holders are (D2); its admins carry it on (D4).
         val room = database.chatRoomDao().findChatRoomById(voucher.pubKey)?.takeIf { it.chatRoom.mlsGroupState != null } ?: return
-        carry(database, room, held.confederation.id, userPublicKey, listOf(voucher))
-        ConfederationBridge.heardInRoom(database, room.chatRoom.id, ConfederationBridge.CarryScope.Signing(held.confederation.id), listOf(voucher), userPublicKey)
+        database.withWriteTransaction {
+            if (database.confederationCeremonyDao().getCarries(room.chatRoom.id).any { it.eventId == voucher.id }) return@withWriteTransaction
+            carry(database, room, held.confederation.id, userPublicKey, listOf(voucher))
+            ConfederationBridge.heardInRoom(database, room.chatRoom.id, ConfederationBridge.CarryScope.Signing(held.confederation.id), listOf(voucher), userPublicKey)
+        }
     }
 
     // ---- inbound ---------------------------------------------------------------------------

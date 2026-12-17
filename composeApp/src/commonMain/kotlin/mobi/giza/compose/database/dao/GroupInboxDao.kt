@@ -246,6 +246,9 @@ interface GroupInboxDao {
     @Upsert
     suspend fun upsertPublication(publication: GroupInboxPublication)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertPublication(publication: GroupInboxPublication): Long
+
     @Query("SELECT * FROM GroupInboxPublication WHERE eventId = :eventId")
     suspend fun getPublication(eventId: HexKey): GroupInboxPublication?
 

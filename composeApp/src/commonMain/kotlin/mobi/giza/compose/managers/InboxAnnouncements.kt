@@ -43,8 +43,7 @@ object InboxAnnouncements {
         if (!session.isCoordinator()) return
         val relays = (relaysOf(database, roomId, signedEvents) + Relays.DefaultDMRelayList).distinct()
         ours.forEach { event ->
-            if (database.groupInboxDao().getPublication(event.id) != null) return@forEach
-            database.groupInboxDao().upsertPublication(
+            database.groupInboxDao().insertPublication(
                 GroupInboxPublication(
                     eventId = event.id,
                     chatRoomId = roomId,
