@@ -3,6 +3,7 @@ package mobi.giza.compose.managers
 import mobi.giza.compose.database.repository.DisappearingSettingsStore
 import mobi.giza.compose.database.model.isGuardedSubgroup
 
+import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -97,6 +98,7 @@ object ChillDkgRitualManager {
 
     internal var beforeCompleteCommitForTest: (suspend (DkgSession) -> Unit)? = null
     internal var beforeFailCommitForTest: (suspend (DkgSession) -> Unit)? = null
+    internal var beforeNonterminalUpdateForTest: (suspend (DkgSession) -> Unit)? = null
 
     /**
      * Domain separator for deriving the ChillDKG host key. The host key must NOT
@@ -812,17 +814,18 @@ object ChillDkgRitualManager {
             DkgRitualEvents.COORDINATOR_ROUND_1 -> {
                 if (!isFromCoordinator(session, innerEvent)) return true
 
-                val known = current(database, session).coordinatorRound1 != null
-
+                var stored = false
                 update(database, session) { current ->
+                    stored = false
                     if (current.coordinatorRound1 == null) {
+                        stored = true
                         current.copy(coordinatorRound1 = innerEvent.content)
                     } else {
                         current
                     }
                 }
 
-                if (!known) {
+                if (stored) {
                     announceStep(database, session, innerEvent.kind, authorPublicKey)
                 }
             }
@@ -830,17 +833,18 @@ object ChillDkgRitualManager {
             DkgRitualEvents.CERTIFICATE -> {
                 if (!isFromCoordinator(session, innerEvent)) return true
 
-                val known = current(database, session).certificate != null
-
+                var stored = false
                 update(database, session) { current ->
+                    stored = false
                     if (current.certificate == null) {
+                        stored = true
                         current.copy(certificate = innerEvent.content)
                     } else {
                         current
                     }
                 }
 
-                if (!known) {
+                if (stored) {
                     announceStep(database, session, innerEvent.kind, authorPublicKey)
                 }
             }
@@ -932,19 +936,32 @@ object ChillDkgRitualManager {
                 publishOwn(database, localChatRoom, session, DkgRitualEvents.ROUND_1, step1.message.toHex())
             }
             session = moveTo(database, session, DkgRitualStage.COLLECTING_ROUND_1)
+            if (session.isTerminal()) return
 
             if (session.coordinatorPublicKey.equals(session.userPublicKey, ignoreCase = true) && session.coordinatorRound1 == null) {
                 val pmsgs1 = orderedPayloads(database, session, DkgRitualEvents.ROUND_1) ?: return
                 val cmsg1 = coordinatorStep1(pmsgs1, hostPublicKeys, session).message.toHex()
 
-                session = update(database, session) { it.copy(coordinatorRound1 = cmsg1) }
-                broadcast(database, localChatRoom, session, DkgRitualEvents.COORDINATOR_ROUND_1, cmsg1)
-                announceStep(
-                    database,
-                    session,
-                    DkgRitualEvents.COORDINATOR_ROUND_1,
-                    session.userPublicKey
-                )
+                var storedCoordinatorRound1 = false
+                session = update(database, session) { current ->
+                    storedCoordinatorRound1 = false
+                    if (current.coordinatorRound1 == null) {
+                        storedCoordinatorRound1 = true
+                        current.copy(coordinatorRound1 = cmsg1)
+                    } else {
+                        current
+                    }
+                }
+                if (session.isTerminal()) return
+                if (storedCoordinatorRound1) {
+                    broadcast(database, localChatRoom, session, DkgRitualEvents.COORDINATOR_ROUND_1, cmsg1)
+                    announceStep(
+                        database,
+                        session,
+                        DkgRitualEvents.COORDINATOR_ROUND_1,
+                        session.userPublicKey
+                    )
+                }
             }
 
             val coordinatorRound1 = session.coordinatorRound1 ?: return
@@ -973,6 +990,7 @@ object ChillDkgRitualManager {
                 )
             }
             session = moveTo(database, session, DkgRitualStage.COLLECTING_ROUND_2)
+            if (session.isTerminal()) return
 
             if (session.coordinatorPublicKey.equals(session.userPublicKey, ignoreCase = true) && session.certificate == null) {
                 val pmsgs2 = orderedPayloads(database, session, DkgRitualEvents.ROUND_2) ?: return
@@ -989,9 +1007,21 @@ object ChillDkgRitualManager {
                 certified.fault.raiseIfFaulty("certificate")
                 val cmsg2 = certified.certificate.toHex()
 
-                session = update(database, session) { it.copy(certificate = cmsg2) }
-                broadcast(database, localChatRoom, session, DkgRitualEvents.CERTIFICATE, cmsg2)
-                announceStep(database, session, DkgRitualEvents.CERTIFICATE, session.userPublicKey)
+                var storedCertificate = false
+                session = update(database, session) { current ->
+                    storedCertificate = false
+                    if (current.certificate == null) {
+                        storedCertificate = true
+                        current.copy(certificate = cmsg2)
+                    } else {
+                        current
+                    }
+                }
+                if (session.isTerminal()) return
+                if (storedCertificate) {
+                    broadcast(database, localChatRoom, session, DkgRitualEvents.CERTIFICATE, cmsg2)
+                    announceStep(database, session, DkgRitualEvents.CERTIFICATE, session.userPublicKey)
+                }
             }
 
             val certificate = session.certificate ?: return
@@ -1201,27 +1231,33 @@ object ChillDkgRitualManager {
         participantPublicKey = session.userPublicKey.lowercase()
     )
 
+    private fun DkgSession.isTerminal(): Boolean =
+        stage == DkgRitualStage.COMPLETE || stage == DkgRitualStage.FAILED
+
     /**
      * Applies [transform] to the *stored* session and returns what was written.
      *
-     * Callers hold a session across several steps, each of which may write; going
-     * back to the row means a later write cannot silently undo an earlier one by
-     * copying from a stale snapshot.
+     * Runs inside a write transaction so nonterminal updates never race against
+     * atomic terminal transitions (`completeIfRunning` / `failIfRunning`), and
+     * refuses to overwrite an already-terminal row.
      */
     private suspend fun update(
         database: GizaDatabase,
         session: DkgSession,
         transform: (DkgSession) -> DkgSession
     ): DkgSession {
-        val current = database.dkgSessionDao().getSessionById(session.id) ?: session
-        val updated = transform(current)
+        beforeNonterminalUpdateForTest?.invoke(session)
+        return database.withWriteTransaction {
+            val current = database.dkgSessionDao().getSessionById(session.id) ?: session
+            if (current.isTerminal()) return@withWriteTransaction current
 
-        if (updated == current) return current
+            val updated = transform(current)
+            if (updated == current) return@withWriteTransaction current
 
-        val stamped = updated.copy(updatedAt = Clock.System.now())
-        database.dkgSessionDao().upsert(stamped)
-
-        return stamped
+            val stamped = updated.copy(updatedAt = Clock.System.now())
+            database.dkgSessionDao().upsert(stamped)
+            stamped
+        }
     }
 
     /**
@@ -1446,10 +1482,18 @@ object ChillDkgRitualManager {
         session: DkgSession,
         step: DkgApprovalStep
     ) {
-        val asked = current(database, session).approvalRequestedThrough
-        if (asked != null && asked.ordinal >= step.ordinal) return
-
-        update(database, session) { it.copy(approvalRequestedThrough = step) }
+        var recorded = false
+        update(database, session) { current ->
+            recorded = false
+            val asked = current.approvalRequestedThrough
+            if (asked != null && asked.ordinal >= step.ordinal) {
+                current
+            } else {
+                recorded = true
+                current.copy(approvalRequestedThrough = step)
+            }
+        }
+        if (!recorded) return
 
         val (messageType, content) = when (step) {
             DkgApprovalStep.HOST_KEY -> ChatMessage.TYPE_DKG_APPROVAL_NEEDED_HOST_KEY to

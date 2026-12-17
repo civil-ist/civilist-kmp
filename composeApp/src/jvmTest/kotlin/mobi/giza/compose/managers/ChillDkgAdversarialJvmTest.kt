@@ -446,6 +446,58 @@ class ChillDkgAdversarialJvmTest {
                 releaseAbandon.complete(Unit)
                 ChillDkgRitualManager.beforeCompleteCommitForTest = null
                 ChillDkgRitualManager.beforeFailCommitForTest = null
+                ChillDkgRitualManager.beforeNonterminalUpdateForTest = null
+            }
+        }
+    }
+
+    @Test
+    fun `concurrent nonterminal update cannot overwrite completion or reopen failure`(): Unit = runBlocking {
+        CeremonyNetwork.nip17(size = 2).use { network ->
+            val (ceremony, finalRound2) = readyToFinalize(network)
+            val coordinator = network.coordinator
+            val updateEntered = CompletableDeferred<Unit>()
+            val releaseUpdate = CompletableDeferred<Unit>()
+            ChillDkgRitualManager.beforeNonterminalUpdateForTest = { session ->
+                if (session.id == ceremony.id && session.userPublicKey == coordinator.publicKey) {
+                    ChillDkgRitualManager.beforeNonterminalUpdateForTest = null
+                    updateEntered.complete(Unit)
+                    releaseUpdate.await()
+                }
+            }
+
+            try {
+                val stalledAdvance = async(Dispatchers.Default) {
+                    process(network, coordinator, finalRound2)
+                }
+                updateEntered.await()
+
+                val completingAdvance = async(Dispatchers.Default) {
+                    process(network, coordinator, finalRound2)
+                }
+                completingAdvance.await()
+
+                val completed = assertNotNull(network.session(coordinator, ceremony.id))
+                assertEquals(DkgRitualStage.COMPLETE, completed.stage, completed.failureReason)
+                val completedShare = assertNotNull(completed.secretShare)
+
+                releaseUpdate.complete(Unit)
+                stalledAdvance.await()
+
+                val afterUpdate = assertNotNull(network.session(coordinator, ceremony.id))
+                assertEquals(DkgRitualStage.COMPLETE, afterUpdate.stage, afterUpdate.failureReason)
+                assertEquals(completedShare, afterUpdate.secretShare)
+                assertEquals(completed, afterUpdate)
+
+                assertFalse(ChillDkgRitualManager.abandon(coordinator.db, network.room(coordinator), ceremony.id))
+                assertEquals(completed, network.session(coordinator, ceremony.id))
+                assertEquals(1, transcriptCount(network, coordinator, ceremony.id, ChatMessage.TYPE_DKG_COMPLETE))
+                assertEquals(0, transcriptCount(network, coordinator, ceremony.id, ChatMessage.TYPE_DKG_FAILED))
+            } finally {
+                releaseUpdate.complete(Unit)
+                ChillDkgRitualManager.beforeCompleteCommitForTest = null
+                ChillDkgRitualManager.beforeFailCommitForTest = null
+                ChillDkgRitualManager.beforeNonterminalUpdateForTest = null
             }
         }
     }

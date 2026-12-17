@@ -173,6 +173,9 @@ object ShareRepairManager {
                 )
                 processRepairPayload(database, room, event, userPublicKey, nostrPrivateKey)
             } else if (existing.stage == ShareRepairStage.COLLECTING) {
+                if (existing.chatRoomId != room.chatRoom.id) return@forEach
+                val key = database.dkgSessionDao().getSessionById(existing.dkgSessionId) ?: return@forEach
+                if (key.chatRoomId != room.chatRoom.id) return@forEach
                 replayStoredMessages(database, existing)
                 advance(database, room, existing.id, nostrPrivateKey)
             }
@@ -221,6 +224,11 @@ object ShareRepairManager {
         val nParticipants = tag(ShareRepairEvents.N_TAG)?.let { it.toIntOrNull() ?: return null }
         val tableSize = shares.publicShares?.size ?: return null
         val previous = nParticipants?.let { ShareGenerations.at(database, key, generation - 1) }
+        val previousSize = previous?.publicShares?.size
+        // A member enrolled via handover at `generation` holds no DKG table or prior-generation
+        // record, so only devices that existed prior to `generation` can validate `previous`.
+        val joinedAtThisGeneration = key.publicShares == null && key.recoveryData == null &&
+            (generation == 1 || previous == null)
 
         val reason = when {
             shares.generation != generation -> "it repairs into generation $generation, and this device is at ${shares.generation}"
@@ -228,8 +236,11 @@ object ShareRepairManager {
                 "it names existing participant id $targetId as a new enrollment"
             nParticipants != null && (
                 nParticipants != targetId || tableSize != targetId + 1 ||
-                    previous == null || previous.publicShares?.size != nParticipants ||
-                    previous.roster.any { it.participantId == targetId }
+                    shares.roster.map { it.participantId }.toSet() != (0..targetId).toSet() ||
+                    (!joinedAtThisGeneration && (
+                        previous == null || previousSize == null || previousSize !in key.participantCount..nParticipants ||
+                            previous.roster.any { it.participantId == targetId }
+                        ))
                 ) ->
                 "it enrolls id $targetId with n = $nParticipants without extending the immediately preceding generation"
             entry == null -> "id $targetId is not in the key"
@@ -312,11 +323,13 @@ object ShareRepairManager {
 
     private suspend fun advance(database: GizaDatabase, localChatRoom: LocalChatRoom, sessionId: String, nostrPrivateKey: ByteArray) {
         var session = database.shareRepairDao().getSessionById(sessionId) ?: return
+        if (session.chatRoomId != localChatRoom.chatRoom.id) return
         session = bindingCheck(database, session)
         if (session.stage != ShareRepairStage.COLLECTING) return
 
         try {
             val key = database.dkgSessionDao().getSessionById(session.dkgSessionId) ?: return
+            if (key.chatRoomId != localChatRoom.chatRoom.id) return
             val shares = ShareGenerations.at(database, key, session.generation) ?: return
             val table = shares.publicShares ?: return
             val thresholdPublicKey = PublicKey(ByteVector(requireNotNull(key.thresholdPublicKey).hexToByteArray()))
@@ -424,6 +437,7 @@ object ShareRepairManager {
     /** Approves helping with a repair, and moves on. */
     suspend fun approve(database: GizaDatabase, localChatRoom: LocalChatRoom, sessionId: String, nostrPrivateKey: ByteArray) {
         val session = database.shareRepairDao().getSessionById(sessionId) ?: return
+        if (session.chatRoomId != localChatRoom.chatRoom.id) return
         if (session.helpApprovedAt != null) return
         update(database, session) { it.copy(helpApprovedAt = Clock.System.now()) }
         advance(database, localChatRoom, sessionId, nostrPrivateKey)

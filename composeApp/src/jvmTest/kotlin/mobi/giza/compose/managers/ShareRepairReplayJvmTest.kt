@@ -15,6 +15,7 @@ import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.DkgParticipantMessage
 import mobi.giza.compose.database.model.DkgSession
 import mobi.giza.compose.database.model.KeyShareGeneration
 import mobi.giza.compose.database.model.KeyShareMember
@@ -26,6 +27,7 @@ import mobi.giza.compose.database.model.types.ShareGenerationState
 import mobi.giza.compose.database.model.types.ShareRepairStage
 import mobi.giza.compose.database.model.types.ShareStanding
 import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.nostr.dkg.DkgRitualEvents
 import mobi.giza.compose.nostr.frost.PromotionEvents
 import mobi.giza.compose.nostr.frost.ShareRepairEvents
 
@@ -81,6 +83,20 @@ class ShareRepairReplayJvmTest {
                 publicShares = listOf(pk, pk, pk).joinToString(","),
             )
         )
+        listOf(
+            alice.hex to aliceHost,
+            "b".repeat(64) to ("02" + "2".repeat(64)),
+            "c".repeat(64) to ("02" + "3".repeat(64)),
+        ).forEach { (memberHex, memberHost) ->
+            db.dkgSessionDao().upsert(
+                DkgParticipantMessage(
+                    sessionId = keyId,
+                    participantPublicKey = memberHex,
+                    kind = DkgRitualEvents.HOST_KEY,
+                    payload = memberHost,
+                ),
+            )
+        }
         // Initially only 3 entries in the table (pre-promotion table).
         db.keyShareDao().upsert(
             KeyShareGeneration(

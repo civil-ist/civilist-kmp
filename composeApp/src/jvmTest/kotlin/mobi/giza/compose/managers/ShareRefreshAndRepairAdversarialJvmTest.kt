@@ -941,4 +941,92 @@ class ShareRefreshAndRepairAdversarialJvmTest {
         assertNull(helper.db.shareRepairDao().getSessionById(repair.id))
         assertTrue(outbox(helper).none { ShareRepairEvents.parseSessionId(it.tags) == repair.id })
     }
+
+    @Test
+    fun `two sequential promotions in one generation enroll without another refresh`() = runBlocking<Unit> {
+        val (group, originals, firstJoined) = enrollNextId()
+        val afterFirst = originals + firstJoined
+        val secondKeyPair = KeyPair()
+        val secondJoined = stranger(group, secondKeyPair)
+        val secondHost = ChillDkgRitualManager.deriveHostPublicKey(secondKeyPair.privKey!!).value.toHex()
+        val secondId = group.members.size + 1
+
+        bindNextId(afterFirst, secondJoined.publicKey, secondHost)
+        PromotionManager.takeHandover(
+            secondJoined.db,
+            secondJoined.room,
+            secondJoined.publicKey,
+            secondJoined.privateKey,
+            handoverFrom(originals[0], secondJoined.publicKey),
+        )
+        pump(afterFirst + secondJoined)
+
+        assertEquals(1, secondJoined.active().generation)
+        val secondShare = assertNotNull(secondJoined.active().secretShare)
+        assertEquals(secondJoined.active().publicShares!![secondId], secondShare.publicKey())
+        (afterFirst + secondJoined).forEach { device ->
+            assertEquals(
+                ShareStanding.LIVE,
+                device.active().roster.single { it.participantId == secondId }.standing,
+                "device ${device.index}",
+            )
+        }
+        originals.forEach { device ->
+            val session = assertNotNull(
+                device.db.shareRepairDao().getSessionsForKey(ceremonyId).singleOrNull { it.targetId == secondId },
+            )
+            assertEquals(secondId, session.nParticipants)
+            assertNull(session.helpApprovedAt)
+            assertTrue(!session.approvalRequested)
+        }
+    }
+
+    @Test
+    fun `replayPending ignores a colliding repair request filed in an unrelated room`() = runBlocking<Unit> {
+        val (group, all) = rotatedWithout(2)
+        val target = all[2]
+        val repair = ShareRepairManager.requestRepair(
+            target.db,
+            target.room,
+            target.publicKey,
+            target.privateKey,
+            target.key(),
+        )
+        pump(all)
+
+        val helper = all[0]
+        val helperSessionBefore = assertNotNull(helper.db.shareRepairDao().getSessionById(repair.id))
+        assertEquals(ShareRepairStage.COLLECTING, helperSessionBefore.stage)
+        val request = outbox(target).single { it.kind == ShareRepairEvents.REQUEST }
+
+        val wrongChatRoom = ChatRoom(
+            id = "f".repeat(64),
+            userPublicKey = helper.publicKey,
+            subject = "wrong room",
+            description = null,
+            mlsGroupState = "00",
+        )
+        helper.db.chatRoomDao().upsert(wrongChatRoom)
+        helper.db.marmotInnerEventDao().upsert(
+            request.copy(
+                id = "e1".repeat(32),
+                chatRoomId = wrongChatRoom.id,
+            ),
+        )
+
+        ShareRepairManager.replayPending(helper.db, helper.publicKey, helper.privateKey)
+
+        assertTrue(
+            helper.db.marmotInnerEventDao()
+                .getByChatRoomAndKinds(wrongChatRoom.id, ShareRepairEvents.ALL.toList())
+                .none { it.publicKey == helper.publicKey },
+        )
+        assertEquals(helperSessionBefore, helper.db.shareRepairDao().getSessionById(repair.id))
+
+        approveRepairs(all)
+        all.forEach { device ->
+            assertEquals(ShareRepairStage.COMPLETE, device.db.shareRepairDao().getSessionById(repair.id)?.stage)
+        }
+        assertNotNull(target.active().secretShare)
+    }
 }
