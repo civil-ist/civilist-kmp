@@ -191,6 +191,9 @@ interface GroupInboxDao {
     @Query("SELECT * FROM GroupInboxMessage ORDER BY receivedAt ASC, chatRoomId ASC, rumorId ASC LIMIT 1")
     suspend fun nextGlobalMessageToEvict(): GroupInboxMessage?
 
+    @Query("UPDATE GroupInboxWrap SET wrapJson = '' WHERE id = :wrapId")
+    suspend fun blankWrap(wrapId: HexKey)
+
     @Query("DELETE FROM GroupInboxMessage WHERE chatRoomId = :chatRoomId AND rumorId = :rumorId")
     suspend fun deleteMessage(chatRoomId: String, rumorId: HexKey): Int
 
@@ -208,6 +211,7 @@ interface GroupInboxDao {
     private suspend fun pruneMessageRoom(chatRoomId: String, maxRows: Int, maxBytes: Long) {
         while (roomMessageCount(chatRoomId) > maxRows || roomMessageBytes(chatRoomId) > maxBytes) {
             val row = nextRoomMessageToEvict(chatRoomId) ?: return
+            row.wrapId?.let { blankWrap(it) }
             deleteMessage(row.chatRoomId, row.rumorId)
         }
     }
@@ -215,6 +219,7 @@ interface GroupInboxDao {
     private suspend fun pruneMessageGlobal(maxRows: Int, maxBytes: Long) {
         while (globalMessageCount() > maxRows || globalMessageBytes() > maxBytes) {
             val row = nextGlobalMessageToEvict() ?: return
+            row.wrapId?.let { blankWrap(it) }
             deleteMessage(row.chatRoomId, row.rumorId)
         }
     }

@@ -153,6 +153,13 @@ object GroupInboxManager {
             is InboxSeal.OpenResult.Ok -> result.opened
         }
         val rumor = opened.rumor
+        val expired = DisappearingMessages.expirationOf(rumor.tags, rumor.createdAt)
+            ?.let { DisappearingMessages.isExpired(it, Clock.System.now().epochSeconds) } == true
+        if (expired && (rumor.kind == ConfederationSigningEvents.CARRIED || rumor.kind == ConfederationRitualEvents.CARRIED)) {
+            database.groupInboxDao().markOpened(wrap.id, key.generation)
+            database.disappearingDao().blankInboxWrap(wrap.id)
+            return null
+        }
         // A confederation's signing, carried here by another group's admin: the confederation's to
         // act on, not a conversation in the inbox (docs/confederation-room-removal.md, D4).
         if (rumor.kind == ConfederationSigningEvents.CARRIED) {
@@ -191,8 +198,9 @@ object GroupInboxManager {
             return null
         }
         // NIP-40: a message already past its expiry is not filed; the ledger keeps the wrap's id
-        // but not its words (docs/disappearing-messages.md, D6).
-        if (DisappearingMessages.expirationOf(rumor.tags, rumor.createdAt)?.let { DisappearingMessages.isExpired(it, Clock.System.now().epochSeconds) } == true) {
+        // but not its words (docs/disappearing-messages.md, D6). Statements above are the record
+        // of a proposal, whose own expiry decides what counts rather than whether it may arrive.
+        if (expired) {
             database.groupInboxDao().markOpened(wrap.id, key.generation)
             database.disappearingDao().blankInboxWrap(wrap.id)
             return null
@@ -214,7 +222,13 @@ object GroupInboxManager {
         )
         database.groupInboxDao().insertMessage(message, limits)
         database.groupInboxDao().markOpened(wrap.id, key.generation)
-        return database.groupInboxDao().getMessage(roomId, rumor.id)
+        val stored = database.groupInboxDao().getMessage(roomId, rumor.id)
+        if (stored?.wrapId != wrap.id) {
+            // A duplicate, or a wrap whose message could not be kept, has no row that the expiry
+            // sweep can use to find it. Erase it now while retaining its opened id for replay.
+            database.disappearingDao().blankInboxWrap(wrap.id)
+        }
+        return stored
     }
 
     /**
