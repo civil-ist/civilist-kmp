@@ -1,5 +1,19 @@
 # FROST share refresh and re-enrollment
 
+## Current contract addendum (2026-12-18)
+
+The refresh proposal's tags are `refresh_session`, `refresh_recipients`, and `refresh_withheld`.
+`refresh_session` is present on every refresh message; key, base generation, recipients, and
+withheld are proposal-only. Recipients are sorted numeric signer ids in one comma-separated tag,
+and withheld entries are comma-separated `id:stale|retired` pairs. They are not Nostr `p` tags and
+there is no `refresh_id` tag.
+
+Shares and ceremony randomness are no longer plaintext hex at rest: `RowSecretCodec` encrypts the
+relevant DKG and key-share columns with XChaCha20-Poly1305. Android has
+`android:allowBackup="false"`. The plaintext-storage and platform-backup assumptions below are
+historical preconditions, and remaining whole-database encryption questions must not be read as
+saying these columns are still plaintext.
+
 The goal: give every member of a group a new share of the **same** threshold key, so the group
 signs as it always has (same key, same room, same certificates) while the shares it held before
 stop being useful. Those old shares may be a lost phone's, a removed member's, or a database a

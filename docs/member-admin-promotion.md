@@ -1,5 +1,20 @@
 # Making a member an admin, and back
 
+## Current contract addendum (2026-12-18)
+
+At `27fb609e`, the three rules have two important qualifications:
+
+- **The base admin floor is two, not three.** New rooms use `max(2, t)` through
+  `Quorum.minimumAdmins`. `AdminGovernance.adminFloor` also respects the room's persisted
+  governance-marker floor, so an older room can retain a higher floor such as three.
+- **Only a non-admin member's own `SelfRemove` is exempt from group authorization.** An active
+  admin's self-removal changes the governing set and is handled as a governed removal; it must
+  satisfy the admin floor. A member's own key update remains exempt.
+
+Stepping down through `PromotionManager.requestStepDown` is built. Direct keyed-room admin leave
+through `AdminGovernance.adminLeave` remains unavailable. The three-person rule and broader leave
+exemption below are preserved as the plan's history, not the current contract.
+
 A plan for promoting a member of a group to admin and demoting an admin back to
 member. It also covers the jobs that need the same machinery: removing an admin, an
 admin stepping down, and an admin leaving.
@@ -93,7 +108,7 @@ Changing who is an admin needs nothing new. In a current-profile group it is an
 marmot-kmp 2.2.1 stages it (`MlsGroupManager.stageAppDataUpdate`), checks it
 (`MarmotGroupPermissions.canPromote` / `canDemote`), and refuses one that leaves no
 admin (`MarmotGroupPolicy.enforceNoAdminDepletion`). The app even receives one today:
-[ConvergenceForkJvmTest.kt:186](../composeApp/src/jvmTest/kotlin/mobi/giza/compose/managers/ConvergenceForkJvmTest.kt:186)
+[ConvergenceForkJvmTest.kt:186](../composeApp/src/jvmTest/kotlin/mobi/giza/compose/managers/ConvergenceForkJvmTest.kt#L186)
 has a stand-in member promote the app over the wire.
 
 R2 is the hard part: every device has to refuse a commit the group did not sign. The
@@ -116,7 +131,7 @@ Everything that needs is public and already in the app's hands:
 
 | what the envelope needs | where it is |
 |---|---|
-| one place every inbound group event passes through, before the engine applies it | `NostrDao.indexCurrentProfileGroupEvent` calls `engine.processGroupEvent` and nothing else does ([NostrDao.kt:1419](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/NostrDao.kt:1419)) |
+| one place every inbound group event passes through, before the engine applies it | `NostrDao.indexCurrentProfileGroupEvent` calls `engine.processGroupEvent` and nothing else does ([NostrDao.kt:1419](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/NostrDao.kt#L1419)) |
 | telling a commit from a message without processing it | after the Marmot outer layer, an MLS `PrivateMessage` or `PublicMessage` carries its `contentType` in the clear; `MarmotInboundManager.tryDecryptOuterLayer` already does the outer half |
 | running a commit without applying it | `MlsGroup.restore(state, policy)` and `processFramedCommit` are public, and a policy passed to the copy is handed the commit's real proposals |
 | applying a commit the app was handed rather than received | the inner kind:445 is a complete signed event; `engine.processGroupEvent` takes it like any other, and convergence sees it as it would any commit |
@@ -132,14 +147,14 @@ pick the same branch everywhere when two signed commits race.
 
 | fact | where | why it matters here |
 |---|---|---|
-| The app has no control for promoting or demoting, but [MarmotOutboundDao.leave](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/MarmotOutboundDao.kt:950) tells an admin who presses **Leave group** to "hand over admin first" or "make another member an admin, or disband the group" | — | an admin today can disband a group but cannot leave it |
-| That message is thrown inside `viewModelScope.launch` in [ChatRoomDetailViewModel.leaveGroup](../composeApp/src/commonMain/kotlin/mobi/giza/compose/ui/view/model/ChatRoomDetailViewModel.kt:197), and nothing catches it | — | the person is never shown it, and on Android an uncaught coroutine exception is a crash. Fixed at the top of Phase 10 |
-| `Participant.adminAt` is a cache of the group's admin set, written on each applied commit and, for keyed rooms only, at creation | [MarmotInboundManager.kt:132](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotInboundManager.kt:132), [MarmotGroupCreation.kt:227](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotGroupCreation.kt:227) | it is wrong on the creating device of every convenient room and DM until the first commit. Phase 1 |
-| Removing a member stages a bare `Remove`, so a removed admin's key stays in `0x8003` | [MarmotOutboundDao.kt:853](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/MarmotOutboundDao.kt:853) | **a removed admin who is invited back is an admin again**, with no caption. `AdminPolicyV1` says the key must go in the same commit. Phases 6 and 9 |
+| The app has no control for promoting or demoting, but [MarmotOutboundDao.leave](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/MarmotOutboundDao.kt#L950) tells an admin who presses **Leave group** to "hand over admin first" or "make another member an admin, or disband the group" | — | an admin today can disband a group but cannot leave it |
+| That message is thrown inside `viewModelScope.launch` in [ChatRoomDetailViewModel.leaveGroup](../composeApp/src/commonMain/kotlin/mobi/giza/compose/ui/view/model/ChatRoomDetailViewModel.kt#L197), and nothing catches it | — | the person is never shown it, and on Android an uncaught coroutine exception is a crash. Fixed at the top of Phase 10 |
+| `Participant.adminAt` is a cache of the group's admin set, written on each applied commit and, for keyed rooms only, at creation | [MarmotInboundManager.kt:132](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotInboundManager.kt#L132), [MarmotGroupCreation.kt:227](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotGroupCreation.kt#L227) | it is wrong on the creating device of every convenient room and DM until the first commit. Phase 1 |
+| Removing a member stages a bare `Remove`, so a removed admin's key stays in `0x8003` | [MarmotOutboundDao.kt:853](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/MarmotOutboundDao.kt#L853) | **a removed admin who is invited back is an admin again**, with no caption. `AdminPolicyV1` says the key must go in the same commit. Phases 6 and 9 |
 | Removal and disband are one admin's commit through the publish gate | `MarmotOutboundDao.removeMember`, `disband` | under R2 that changes in keyed rooms. Phase 5 |
-| Repair already runs `FrostReducedEnrollment` for an existing id (`newId < n`) | [ShareRepairManager.kt:268](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/ShareRepairManager.kt:268) | promotion is the same primitive at `newId = n`, which nothing builds yet ([frost-share-refresh.md](./frost-share-refresh.md) 10c; [submodule-refresh.md](./submodule-refresh.md) Phase 6). Phase 8 |
+| Repair already runs `FrostReducedEnrollment` for an existing id (`newId < n`) | [ShareRepairManager.kt:268](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/ShareRepairManager.kt#L268) | promotion is the same primitive at `newId = n`, which nothing builds yet ([frost-share-refresh.md](./frost-share-refresh.md) 10c; [submodule-refresh.md](./submodule-refresh.md) Phase 6). Phase 8 |
 | A refresh that withholds a removed member is built | `ChatRepository.rotateSharesWithout`, frost-share-refresh Phase 9 | demotion's share half. Phase 9 |
-| The group's key state carries the id-to-member table, `MemberBinding(participantId, memberPublicKey, hostPublicKey)`, signed by the group | [GroupKeyStateEvent.kt:163](../composeApp/src/commonMain/kotlin/mobi/giza/compose/nostr/frost/GroupKeyStateEvent.kt:163) | the authenticated table an enrollment reads its expected public share from |
+| The group's key state carries the id-to-member table, `MemberBinding(participantId, memberPublicKey, hostPublicKey)`, signed by the group | [GroupKeyStateEvent.kt:163](../composeApp/src/commonMain/kotlin/mobi/giza/compose/nostr/frost/GroupKeyStateEvent.kt#L163) | the authenticated table an enrollment reads its expected public share from |
 | Enrollment, refresh and repair sit behind `ExperimentalFeatures.shareRefresh`, off in release, until upstream drops "experimental" | frost-share-refresh D4 | **R1 cannot ship to release users before that.** R2 and R3 can. See *Ship order* |
 | `CommitProcessed` names the epoch and not the committer | marmot-kmp `MarmotInboundProcessor.kt:75` | captions are unattributed, as the membership lines are. A keyed room's lines can name the proposer instead, from the signed statement (Phase 2) |
 
@@ -151,7 +166,7 @@ pick the same branch everywhere when two signed commits race.
 
 Every check that decides an action reads `currentAdminIdentities()` and the tree off
 the live group, as `SubgroupManager` already does
-([SubgroupManager.kt:107](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/SubgroupManager.kt:107)).
+([SubgroupManager.kt:107](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/SubgroupManager.kt#L107)).
 `adminAt` is for display and caption diffs only. Phase 1 makes it accurate enough for
 those.
 
@@ -351,10 +366,10 @@ stands on it.
    `initiateChatRoomDetail`.
 4. Captions get their own prior admin set, never the cache. On a confirmed own commit
    that is `obligation.priorState` in
-   [MarmotEngine.confirmPublished](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotEngine.kt:209).
+   [MarmotEngine.confirmPublished](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotEngine.kt#L209).
    On an inbound commit it is the live group's `currentAdminIdentities()`, copied
    before `engine.processGroupEvent` at
-   [NostrDao.kt:1413](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/NostrDao.kt:1413).
+   [NostrDao.kt:1413](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/NostrDao.kt#L1413).
    It is passed in as `priorAdmins`. With no `priorAdmins`, there is no admin
    caption.
 5. Fix the KDoc on `ChatRoomType.kt:8` (the enum has since gone, [remove-convenient-groups.md](./remove-convenient-groups.md)).
@@ -370,10 +385,10 @@ first invite in a convenient room writes "joined" and no admin line.
 **Half a day.**
 
 Add `TYPE_ADMIN_ADDED` and `TYPE_ADMIN_REMOVED` beside the membership lines in
-[ChatMessage.kt:569](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/model/ChatMessage.kt:569).
+[ChatMessage.kt:569](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/model/ChatMessage.kt#L569).
 Add both to `MEMBERSHIP_TYPES`, since a type missing from it renders as a chat bubble.
 Give them an icon in `ChatTranscript`'s `when`
-([ChatTranscript.kt:882](../composeApp/src/commonMain/kotlin/mobi/giza/compose/ui/composable/widgets/chat/ChatTranscript.kt:882)),
+([ChatTranscript.kt:882](../composeApp/src/commonMain/kotlin/mobi/giza/compose/ui/composable/widgets/chat/ChatTranscript.kt#L882)),
 or they fall through to `PanTool`, the icon for a request.
 
 They are written in `processGroupMembershipChanges` from the Phase 1 diff, in the

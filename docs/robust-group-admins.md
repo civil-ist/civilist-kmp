@@ -1,5 +1,12 @@
 # Every founding member of a robust group is its admin
 
+## Current contract addendum (2026-12-18)
+
+A keyed room is recognized by the shared-key derivation path recorded in its description, through
+`KeyedRoomPathParser` and `AdminGovernance.isKeyedRoom`. A local `GroupKeyState` supplies the key
+and threshold binding when present, but it is not the basic room-type marker. Statements below
+that make it the marker describe the original plan's model.
+
 A robust group promises, on the screen that makes it, that "everyone administers the
 group together". This note is the plan that made the promise true on every device from
 the moment the group exists: what "founding member" means, the four places the promise

@@ -1,5 +1,14 @@
 # Resending a signing session
 
+## Current contract addendum (2026-12-18)
+
+Resend is built in `FrostSigningManager.resend`, including coordinator staging, cooldown, and its
+transcript announcement. It is no longer the only recovery for an MLS skipped-key failure:
+retained `UNRESOLVED_MARMOT_TYPES` rows are retried by `autoReplayUnresolvedMarmotGroupEvents`
+after epoch advancement in bounded slices of 100. Manual resend remains the fallback when the
+outer event or required epoch material is unavailable. The pre-replay statements below are kept as
+the plan's original failure analysis.
+
 A proposer can ask the group to sign something and never hear back from a member
 who would have agreed, because the message asking them never arrived. Today there
 is nothing to do about it. The session sits in `COLLECTING_NONCES` until somebody
