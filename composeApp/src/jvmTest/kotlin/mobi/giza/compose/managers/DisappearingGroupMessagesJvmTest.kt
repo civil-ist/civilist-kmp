@@ -1,6 +1,7 @@
 package mobi.giza.compose.managers
 
 import androidx.room3.Room
+import androidx.room3.useWriterConnection
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -18,8 +19,14 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.crypto.FrostSigningStateAuth
@@ -63,6 +70,8 @@ class DisappearingGroupMessagesJvmTest {
     fun closeDb() {
         GroupDmScrubStorage.verifyScrub = { it.scrubFreedPagesAndVacuumVerified() }
         GroupDmSender.beforeWrapWriteForTest = null
+        GroupDmSender.afterProposeBeforeRecordForTest = null
+        ExperimentalFeatures.groupDirectMessagesOverride = null
         db.close()
     }
 
@@ -540,5 +549,153 @@ class DisappearingGroupMessagesJvmTest {
         val groupDmSeal = runSignatureDelivery("group-dm-during-removal-0002", SealEvent.KIND, emptyArray(), "sealed group dm")
         assertEquals(FrostSigningStage.COMPLETE, db.frostSigningSessionDao().getSessionById("group-dm-during-removal-0002")?.stage)
         assertNull(db.groupSignedEventDao().getById(groupDmSeal.id))
+    }
+
+    @Test
+    fun `cold completed-session recovery skips expired or admin-removed group DM seals while recovering non-DM sessions`(): Unit = runBlocking {
+        seed()
+        val signerKey = KeyPair()
+        val thresholdPublicKey = PrivateKey(signerKey.privKey!!).publicKey().value.toHex()
+        val dkgId = "dkg-cold-recovery-check"
+        db.dkgSessionDao().upsert(
+            DkgSession(
+                id = dkgId,
+                chatRoomId = group,
+                coordinatorPublicKey = user,
+                userPublicKey = user,
+                threshold = 1,
+                participantCount = 1,
+                stage = DkgRitualStage.COMPLETE,
+                hostPublicKey = "02" + "1".repeat(64),
+                round1Random = "00".repeat(32),
+                round2AuxRandom = "00".repeat(32),
+                thresholdPublicKey = thresholdPublicKey,
+            )
+        )
+
+        suspend fun seedCompleted(sessionId: String, kind: Int, content: String): Event {
+            val signed = NostrSignerSync(signerKey).sign<Event>(createdAt, kind, emptyArray(), content)
+            val unsignedJson = RumorAssembler.assembleRumor<Event>(
+                pubKey = signed.pubKey,
+                ev = EventTemplate(signed.createdAt, signed.kind, signed.tags, signed.content),
+            ).toJson()
+            val session = signingSession(sessionId, FrostSigningStage.COMPLETE).copy(dkgSessionId = dkgId)
+            val item = FrostSigningItem(
+                sessionId = sessionId,
+                itemIndex = 0,
+                unsignedEventJson = unsignedJson,
+                eventId = signed.id,
+                nonceRandom = FrostSigningStateAuth.WIPED_NONCE_SENTINEL,
+                signature = signed.sig,
+            )
+            db.frostSigningSessionDao().upsertSessionAndItems(session, listOf(item))
+            return signed
+        }
+
+        // Case 1: EXPIRY scrub job suppresses cold recovery and signature broadcast of a COMPLETE group-DM session.
+        val expiredSessionId = "cold-recovery-expired-dm"
+        val expiredSeal = seedCompleted(expiredSessionId, SealEvent.KIND, "expired seal")
+        val expiredRumor = rumor(14, group, createdAt + HOUR)
+        db.groupDmDao().insertMessage(
+            GroupDmMessage(
+                rumorId = expiredRumor.id,
+                chatRoomId = group,
+                conversationId = alice,
+                senderPublicKey = group,
+                rumorJson = expiredRumor.toJson(),
+                createdAt = Instant.fromEpochSeconds(createdAt),
+                outgoing = true,
+                signingSessionId = expiredSessionId,
+            )
+        )
+        db.groupDmScrubJobDao().enqueueDue(Instant.fromEpochSeconds(createdAt + HOUR))
+        FrostSigningManager.resumeCompleted(db, user)
+        FrostSigningManager.broadcastCompletedSignatureIfMissing(db, expiredSessionId)
+        assertNull(db.groupSignedEventDao().getById(expiredSeal.id))
+        assertEquals(emptyList(), db.groupDmDao().getOutbound(expiredSessionId))
+        assertEquals(0, db.giftWrapPayloadDao().getByChatRoomAndKinds(group, listOf(FrostSigningEvents.SIGNATURE)).size)
+
+        // Case 2: Pending ADMIN_REMOVAL suppresses a COMPLETE group-DM seal, while a non-DM COMPLETE session still recovers.
+        db.groupDmScrubJobDao().enqueueAdminRemoval(group)
+        val removalDmSessionId = "cold-recovery-removal-dm"
+        val removalSeal = seedCompleted(removalDmSessionId, SealEvent.KIND, "admin removal seal")
+        val nonDmSessionId = "cold-recovery-non-dm"
+        val nonDmEvent = seedCompleted(nonDmSessionId, 1, "recovered governance or note")
+
+        FrostSigningManager.resumeCompleted(db, user)
+        FrostSigningManager.broadcastCompletedSignatureIfMissing(db, removalDmSessionId)
+        FrostSigningManager.broadcastCompletedSignatureIfMissing(db, nonDmSessionId)
+
+        assertNull(db.groupSignedEventDao().getById(removalSeal.id))
+        assertNotNull(db.groupSignedEventDao().getById(nonDmEvent.id))
+        val broadcasts = db.giftWrapPayloadDao().getByChatRoomAndKinds(group, listOf(FrostSigningEvents.SIGNATURE))
+        assertEquals(listOf(nonDmSessionId), broadcasts.mapNotNull { FrostSigningEvents.parseSessionId(it.tags) })
+    }
+
+    @Test
+    fun `admin removal fences an in-flight group DM session caught between propose and record`(): Unit = runBlocking {
+        ExperimentalFeatures.groupDirectMessagesOverride = true
+        val net = GroupDmNetwork(n = 3, t = 2)
+        val recipient = KeyPair()
+        val r = recipient.pubKey.toHexKey()
+        val proposePaused = CompletableDeferred<String>()
+        val allowRecord = CompletableDeferred<Unit>()
+        try {
+            net.admins = net.members.toSet()
+            net.install()
+            net.all()
+            net.openMessages()
+            val a = net.devices[0]
+            val profile = NostrSignerSync(recipient).sign<Event>(1_700_000_000, 0, emptyArray(), """{"name":"recipient"}""")
+            val inbox = NostrSignerSync(recipient).sign<Event>(1_700_000_000, 10050, arrayOf(arrayOf("relay", "wss://r.example")), "")
+            net.devices.forEach { dev ->
+                dev.db.nostrEventDao().upsert(NostrEvent(id = profile.id, pubKey = profile.pubKey, kind = profile.kind, tags = profile.tags, content = profile.content, sig = profile.sig, createdAt = Instant.fromEpochSeconds(profile.createdAt)))
+                dev.db.nostrEventDao().upsert(NostrEvent(id = inbox.id, pubKey = inbox.pubKey, kind = inbox.kind, tags = inbox.tags, content = inbox.content, sig = inbox.sig, createdAt = Instant.fromEpochSeconds(inbox.createdAt)))
+            }
+            // Prepare ECDH conversation key first so the test send hits proposeSigningBatch directly.
+            val prep = GroupDmSender.send(a.db, a.room, a.publicKey, a.privateKey, listOf(r), "prep")
+            if (prep is GroupDmSender.Outcome.Preparing) net.pump()
+
+            GroupDmSender.afterProposeBeforeRecordForTest = { sessionId ->
+                proposePaused.complete(sessionId)
+                allowRecord.await()
+            }
+            val sendJob = async(Dispatchers.IO) {
+                GroupDmSender.send(a.db, a.room, a.publicKey, a.privateKey, listOf(r), "in-flight secret")
+            }
+            val sessionId = withTimeout(10.seconds) { proposePaused.await() }
+
+            // Strip any queued MarmotInnerEvent proposal so only FrostSigningSession + FrostSigningItem exist.
+            a.db.useWriterConnection { conn ->
+                conn.usePrepared("DELETE FROM MarmotInnerEvent WHERE chatRoomId = '${net.roomId}' AND kind = ${FrostSigningEvents.PROPOSAL}") { it.step() }
+            }
+            assertTrue(a.db.groupDmDao().getOutbound(sessionId).isEmpty())
+
+            // Admin removal runs to completion while send() is still paused before record().
+            net.admins = net.members.drop(1).toSet()
+            assertTrue(GroupDmReceiver.forgetIfRemoved(a.db, net.roomId, a.publicKey))
+            assertFalse(a.db.groupDmScrubJobDao().hasPendingAdminRemoval(net.roomId))
+            assertTrue(a.db.groupDmScrubJobDao().hasSigningSession(sessionId))
+            assertEquals(FrostSigningStage.FAILED, a.db.frostSigningSessionDao().getSessionById(sessionId)?.stage)
+            assertEquals("", Event.fromJsonOrNull(a.db.frostSigningSessionDao().getItems(sessionId).single().unsignedEventJson)?.content)
+
+            // Resuming send() and running recovery passes must leave all artifacts erased and unfenced.
+            allowRecord.complete(Unit)
+            withTimeout(10.seconds) { sendJob.await() }
+            FrostSigningManager.resumeCompleted(a.db, a.publicKey)
+            FrostSigningManager.resumeAnswered(a.db, a.room)
+            FrostSigningManager.broadcastCompletedSignatureIfMissing(a.db, sessionId)
+
+            assertEquals(FrostSigningStage.FAILED, a.db.frostSigningSessionDao().getSessionById(sessionId)?.stage)
+            assertEquals("", Event.fromJsonOrNull(a.db.frostSigningSessionDao().getItems(sessionId).single().unsignedEventJson)?.content)
+            assertTrue(a.db.groupDmDao().getMessages(net.roomId).none { it.signingSessionId == sessionId })
+            assertTrue(a.db.groupDmDao().getOutbound(sessionId).isEmpty())
+            assertTrue(a.db.groupSignedEventDao().getByFrostSigningSessionId(sessionId).isEmpty())
+        } finally {
+            allowRecord.complete(Unit)
+            GroupDmSender.afterProposeBeforeRecordForTest = null
+            ExperimentalFeatures.groupDirectMessagesOverride = null
+            net.close()
+        }
     }
 }

@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
+import mobi.giza.compose.bunker.BunkerSanitizer
 import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.ask_again
 import mobi.giza.compose.resources.asked_again
@@ -221,7 +222,7 @@ fun FrostSigningScreen(
                     // A confederation event's terms and what this device could not check
                     // about it, for the member to weigh. docs/confederation.md, D6.
                     state.proposalNotes.forEach { note ->
-                        Text(text = note, style = MaterialTheme.typography.bodySmall)
+                        Text(text = BunkerSanitizer.clean(note), style = MaterialTheme.typography.bodySmall)
                     }
 
                     HorizontalDivider()

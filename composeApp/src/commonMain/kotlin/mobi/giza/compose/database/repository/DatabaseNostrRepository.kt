@@ -343,6 +343,7 @@ class DatabaseNostrRepository(
         // a message arriving mid-sweep is not acted on twice at once.
         return storeNostrEventMutex.withLock {
             val userPublicKey = activeKeyPair.pubKey.toHexKey()
+            FrostSigningManager.resumeCompleted(database, userPublicKey)
             ChillDkgRitualManager.resumeRunning(
                 database = database,
                 userPublicKey = userPublicKey,

@@ -241,6 +241,11 @@ object InboxKeyRitualManager {
             return null
         }
 
+        val admins = RoomAdmins.of(database, roomId)?.admins ?: run {
+            logger.w("Inbox key proposal ${sessionId.take(8)} arrived without a readable admin policy; waiting")
+            return null
+        }
+
         val base = InboxKeyCeremony(
             id = sessionId,
             chatRoomId = roomId,
@@ -267,13 +272,8 @@ object InboxKeyRitualManager {
         // ceremony over anyone else would hand the group's mail to whoever the coordinator
         // put in it, or leave an admin without it. An admin the proposal left out says so as
         // loudly as a named one does.
-        val admins = RoomAdmins.of(database, roomId)?.admins
-        val mismatch = when {
-            admins == null -> null // nothing to compare with; the others will
-            admins.toSet() != participants.toSet() -> describeMismatch(admins, participants)
-            else -> null
-        }
-        if (mismatch != null && (userPublicKey in participants || userPublicKey in admins.orEmpty())) {
+        val mismatch = if (admins != participants.toSet()) describeMismatch(admins, participants) else null
+        if (mismatch != null && (userPublicKey in participants || userPublicKey in admins)) {
             logger.w("Inbox key ceremony ${sessionId.take(8)}: $mismatch")
             fail(database, mine, mismatch, userPublicKey)
             broadcast(database, localChatRoom, mine, InboxKeyRitualEvents.FAILURE, mismatch)
@@ -343,6 +343,7 @@ object InboxKeyRitualManager {
                 // and learn the key the admins made -- which is what lets it check the
                 // group's announcement of that key before signing it (D5).
                 if (!ceremony.isParticipant()) {
+                    var completedWatcher: InboxKeyCeremony? = null
                     database.withWriteTransaction {
                         val current = database.inboxKeyDao().getCeremony(ceremony.id) ?: return@withWriteTransaction
                         if (!current.isRunning) return@withWriteTransaction
@@ -350,6 +351,12 @@ object InboxKeyRitualManager {
                         val done = current.copy(stage = InboxKeyCeremonyStage.COMPLETE, inboxPublicKey = watched, updatedAt = Clock.System.now())
                         database.inboxKeyDao().upsertCeremony(done)
                         announce(database, done, ChatMessage.TYPE_INBOX_KEY_COMPLETE, "The group's admins finished making its inbox key.", done.coordinatorPublicKey)
+                        completedWatcher = done
+                    }
+                    completedWatcher?.let { done ->
+                        database.chatRoomDao().findChatRoomById(done.chatRoomId)?.let { room ->
+                            FrostSigningManager.resumeInboxAnnouncements(database, room, done.userPublicKey)
+                        }
                     }
                 }
             }

@@ -31,6 +31,20 @@ import androidx.sqlite.execSQL
 @RenameColumn(tableName = "ConfederationCeremony", fromColumnName = "openingJson", toColumnName = "basisJson")
 class ConfederationSupergroupMigration : AutoMigrationSpec {
     override suspend fun onPostMigrate(connection: SQLiteConnection) {
+        connection.execSQL("DROP TABLE IF EXISTS `old_confederation_signing_session`")
+        connection.execSQL("CREATE TEMP TABLE `old_confederation_signing_session` AS SELECT `sessionId` AS `id` FROM `ConfederationSigning`")
+        val transport = "EXISTS (SELECT 1 FROM json_each(`tags`) AS `tag` WHERE " +
+            "json_extract(`tag`.`value`, '$[0]') = 'frost_session' AND " +
+            "json_extract(`tag`.`value`, '$[1]') IN (SELECT `id` FROM `old_confederation_signing_session`))"
+        ForeignKeyCascade.dropWithDependents(connection, "GiftWrapPayload", transport)
+        ForeignKeyCascade.dropWithDependents(connection, "MarmotInnerEvent", transport)
+        connection.execSQL("DELETE FROM `ChatMessage` WHERE `frostSigningSessionId` IN (SELECT `id` FROM `old_confederation_signing_session`)")
+        connection.execSQL("DELETE FROM `GroupSignedEvent` WHERE `frostSigningSessionId` IN (SELECT `id` FROM `old_confederation_signing_session`)")
+        connection.execSQL("DELETE FROM `ConfederationSigning` WHERE `sessionId` IN (SELECT `id` FROM `old_confederation_signing_session`)")
+        connection.execSQL("DELETE FROM `FrostSignerMessage` WHERE `sessionId` IN (SELECT `id` FROM `old_confederation_signing_session`)")
+        connection.execSQL("DELETE FROM `FrostSigningItem` WHERE `sessionId` IN (SELECT `id` FROM `old_confederation_signing_session`)")
+        connection.execSQL("DELETE FROM `FrostSigningSession` WHERE `id` IN (SELECT `id` FROM `old_confederation_signing_session`)")
+        connection.execSQL("DROP TABLE `old_confederation_signing_session`")
         connection.execSQL("DELETE FROM ConfederationSigningMessage")
         connection.execSQL("DELETE FROM ConfederationSigningAttempt")
         connection.execSQL("DELETE FROM ConfederationMember")

@@ -11,22 +11,32 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
+import androidx.compose.ui.test.swipeUp
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.Nip01Crypto
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.FrostSigningItem
+import mobi.giza.compose.database.model.FrostSigningSession
 import mobi.giza.compose.database.model.GroupSignedEvent
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
+import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.managers.ConfederationStatementFixture
 import mobi.giza.compose.nostr.GroupNostrProfile
 import mobi.giza.compose.nostr.confederation.ConfederationChangeStatus
+import mobi.giza.compose.nostr.confederation.ConfederationCharterEvent
+import mobi.giza.compose.nostr.confederation.ConfederationKinds
 import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements
 import mobi.giza.compose.repository.ChatRepository
 import mobi.giza.compose.repository.ConfederationRepository
+import mobi.giza.compose.repository.FrostSigningRepository
 import mobi.giza.compose.repository.ChangeProblem
 import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
 import mobi.giza.compose.ui.theme.GizaTheme
@@ -34,6 +44,7 @@ import mobi.giza.compose.ui.view.model.ConfederationChangeViewModel
 import mobi.giza.compose.ui.view.state.ConfederationChangeUIState
 import mobi.giza.compose.ui.view.state.ConfederationUIState
 import mobi.giza.compose.ui.view.state.EditConfederationProfileUIState
+import mobi.giza.compose.ui.view.state.FrostSigningUIState
 
 /**
  * A confederation's screen, its profile form and a proposal for it to sign something, as a member
@@ -46,6 +57,7 @@ class ConfederationProfileScreensJvmTest {
     private val atlasKey = ConfederationStatementFixture.key(9)
     private val atlas = ConfederationStatementFixture.npub(atlasKey)
     private val now = 1_790_000_000L
+    private val user = "a".repeat(64)
 
     private val localChatRoom = LocalChatRoom(
         chatRoom = ChatRoom(id = agora, userPublicKey = "a".repeat(64), subject = "Agora", description = null, mlsGroupState = "state")
@@ -210,6 +222,17 @@ class ConfederationProfileScreensJvmTest {
     }
 
     @Test
+    fun `a group outside the change is offered no answer`() = renderChange(
+        changeState(change(by = polis)).copy(
+            localChatRoom = localChatRoom.copy(chatRoom = localChatRoom.chatRoom.copy(id = ConfederationStatementFixture.npub(4)))
+        )
+    ) {
+        onAllNodesWithText("Endorse").assertCountEquals(0)
+        onAllNodesWithText("Object").assertCountEquals(0)
+        onAllNodesWithText("Withdraw the proposal").assertCountEquals(0)
+    }
+
+    @Test
     fun `another group's post is shown as its words, and answered the same way`() =
         renderChange(changeState(change(by = polis, content = "Words for the record", kind = 1))) {
             onNodeWithText("Proposal").assertIsDisplayed()
@@ -230,6 +253,66 @@ class ConfederationProfileScreensJvmTest {
     fun `while an answer is being signed, the buttons give way to it`() = renderChange(changeState(change(by = polis), pending = "s".repeat(64))) {
         onNodeWithText("Waiting for the group to sign its answer").assertIsDisplayed()
         onAllNodesWithText("Endorse").assertCountEquals(0)
+    }
+
+    @Test
+    fun `proposal text strips controls and bidi marks without changing the proposed event`() {
+        val content = """{"name":"Atlas\n\u0007\u202E","about":"About\n\u202E"}"""
+        val proposed = change(by = polis, content = content)
+        val state = changeState(proposed).copy(
+            confederationName = "Atlas\n\u202E",
+            names = mapOf(agora to "This group", polis to "Polis\n\u0007\u202E"),
+        )
+        renderChange(state) {
+            onNodeWithText("{{Atlas}}").assertIsDisplayed()
+            onNodeWithText("Proposed by Polis").assertIsDisplayed()
+            onNodeWithText("Becomes: Atlas").assertIsDisplayed()
+            onNodeWithText("Becomes: About").assertIsDisplayed()
+        }
+        assertEquals(content, proposed.event.content)
+    }
+
+    @Test
+    fun `charter approval exposes content tags and sanitized notes before enabling sign`() {
+        val sessionId = "5".repeat(64)
+        val victim = ConfederationStatementFixture.npub(7)
+        val content = "misleading\u0007 content\u202E\n" + "x".repeat(10_000)
+        val personTag = arrayOf("p", victim, "", "person")
+        val tags = ConfederationCharterEvent.assembleTags("Atlas", listOf(agora, polis), 2) + personTag
+        val id = EventHasher.hashId(atlas, now, ConfederationKinds.CHARTER, tags, content)
+        val event = Event(id, atlas, now, ConfederationKinds.CHARTER, tags, content, "")
+        val item = FrostSigningItem(sessionId, 0, event.toJson(), id, "c".repeat(64))
+        val session = FrostSigningSession(
+            id = sessionId,
+            chatRoomId = agora,
+            coordinatorPublicKey = user,
+            userPublicKey = user,
+            dkgSessionId = "6".repeat(64),
+            threshold = 2,
+            participantCount = 2,
+            signerId = 0,
+            stage = FrostSigningStage.COLLECTING_NONCES,
+        )
+        val state = FrostSigningUIState.Loaded(
+            localChatRoom = localChatRoom,
+            session = session,
+            items = listOf(item),
+            proposalNotes = listOf("Groups: Polis\n\u0007\u202E"),
+        )
+        renderSigning(state) {
+            onAllNodesWithText("Inspect full event").assertCountEquals(0)
+            onNodeWithText("Groups: Polis").assertExists()
+            onNodeWithText(fullTagText(listOf("p", victim, "", "person"))).assertExists()
+            onNodeWithText("Sign").assertIsNotEnabled()
+            onNodeWithText("Sign").performScrollTo()
+            onNodeWithText("Don't sign").performScrollTo()
+            onNodeWithText("Sign").performTouchInput { repeat(3) { swipeUp() } }
+            onNodeWithText("Sign").assertIsEnabled()
+            onAllNodesWithText("misleading content", substring = true).assertCountEquals(1)
+        }
+        assertEquals(event.toJson(), item.unsignedEventJson)
+        assertEquals(content, event.content)
+        assertEquals(victim, event.tags.last()[1])
     }
 
     // ---- the form ----------------------------------------------------------------------------------
@@ -279,6 +362,28 @@ class ConfederationProfileScreensJvmTest {
             onNavigateToRouteAndPopUpInclusive = {}, onNavigateBack = {},
         )
     }
+
+    private fun renderSigning(state: FrostSigningUIState, assertions: ComposeUiTest.() -> Unit) =
+        runDesktopComposeUiTest(width = 400, height = 600) {
+            setContent {
+                GizaTheme {
+                    ProvideSnackbarHost {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            FrostSigningScreen(
+                                activeUserPublicKey = user,
+                                chatRoomId = agora,
+                                sessionId = "5".repeat(64),
+                                initialFrostSigningUIState = state,
+                                chatRepository = ChatRepository.NO_OP_CHAT_REPOSITORY,
+                                frostSigningRepository = FrostSigningRepository.NO_OP_FROST_SIGNING_REPOSITORY,
+                                onNavigateBack = {},
+                            )
+                        }
+                    }
+                }
+            }
+            assertions()
+        }
 
     private fun render(assertions: ComposeUiTest.() -> Unit, content: @androidx.compose.runtime.Composable () -> Unit) =
         runDesktopComposeUiTest(width = 400, height = 3000) {

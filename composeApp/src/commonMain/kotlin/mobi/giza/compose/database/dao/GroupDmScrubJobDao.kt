@@ -7,6 +7,7 @@ import androidx.room3.Query
 import androidx.room3.Transaction
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Instant
+import mobi.giza.compose.database.model.FrostSigningItem
 import mobi.giza.compose.database.model.GroupDmMessage
 import mobi.giza.compose.database.model.GroupDmScrubJob
 import mobi.giza.compose.database.model.GroupDmScrubJob.Companion.ADMIN_REMOVAL_ROOM
@@ -14,6 +15,7 @@ import mobi.giza.compose.database.model.GroupDmScrubJob.Companion.adminRemovalSe
 import mobi.giza.compose.database.model.GroupDmScrubReason
 import mobi.giza.compose.database.model.GroupDmWrap
 import mobi.giza.compose.database.model.MarmotInnerEvent
+import mobi.giza.compose.managers.GroupDmRefusal
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.nostr.groupdm.GroupDmManifest
 
@@ -73,6 +75,32 @@ abstract class GroupDmScrubJobDao {
         manifestTag: String,
     ): List<MarmotInnerEvent>
 
+    @Query("SELECT * FROM MarmotInnerEvent WHERE chatRoomId = :chatRoomId AND kind = :proposalKind")
+    protected abstract suspend fun signingProposals(chatRoomId: HexKey, proposalKind: Int): List<MarmotInnerEvent>
+
+    @Query(
+        "SELECT i.* FROM FrostSigningItem i " +
+            "INNER JOIN FrostSigningSession s ON s.id = i.sessionId " +
+            "WHERE s.chatRoomId = :chatRoomId"
+    )
+    protected abstract suspend fun signingItemsForRoom(chatRoomId: HexKey): List<FrostSigningItem>
+
+    private suspend fun groupDmSigningSessions(chatRoomId: HexKey): Set<String> {
+        val nonGroupDmProposals = signingProposals(chatRoomId, FrostSigningEvents.PROPOSAL)
+            .filterNot { GroupDmManifest.isCarriedBy(it.tags) }
+            .mapNotNull { FrostSigningEvents.parseSessionId(it.tags) }
+            .toSet()
+        return signingItemsForRoom(chatRoomId)
+            .groupBy { it.sessionId }
+            .filter { (sessionId, items) ->
+                sessionId !in nonGroupDmProposals && GroupDmRefusal.involvesItems(items)
+            }
+            .keys
+    }
+
+    open suspend fun hasUnscrubbedGroupDmSigningSession(chatRoomId: HexKey): Boolean =
+        groupDmSigningSessions(chatRoomId).any { !hasSigningSession(it) }
+
     @Query(
         "UPDATE GroupDmScrubJob SET wrapId = :wrapId, signingSessionId = :signingSessionId, " +
             "expiresAt = NULL, reason = 'ADMIN_REMOVAL', generation = generation + 1, " +
@@ -93,8 +121,9 @@ abstract class GroupDmScrubJobDao {
         val proposalSessions = groupDmProposals(chatRoomId, FrostSigningEvents.PROPOSAL, GroupDmManifest.MANIFEST_TAG)
             .filter { GroupDmManifest.isCarriedBy(it.tags) }
             .mapNotNull { FrostSigningEvents.parseSessionId(it.tags) }
+        val signingSessions = groupDmSigningSessions(chatRoomId)
         val sessionIds = (messages.mapNotNull { it.signingSessionId } + outboundSessionIds(chatRoomId) +
-            existing.mapNotNull { it.signingSessionId } + proposalSessions).distinct()
+            existing.mapNotNull { it.signingSessionId } + proposalSessions + signingSessions).distinct()
         val jobs = sessionIds.map { sessionId ->
             val message = messages.firstOrNull { it.signingSessionId == sessionId }
             val previous = existing.firstOrNull { it.signingSessionId == sessionId }

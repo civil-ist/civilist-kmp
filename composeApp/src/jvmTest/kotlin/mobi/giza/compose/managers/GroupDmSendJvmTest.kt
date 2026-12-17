@@ -457,4 +457,20 @@ class GroupDmSendJvmTest {
         assertTrue(FrostSigningManager.isAwaitingApproval(session, b.db.frostSigningSessionDao().getItems(id)))
         assertEquals("fine", Event.fromJson(assertNotNull(b.db.groupDmDao().getMessageBySigningSession(id)).rumorJson).content)
     }
+
+    @Test
+    fun `completed recovery keeps the original group DM wrap and publish state`(): Unit = runBlocking {
+        send(listOf(r), "stable wrap"); net.pump()
+        val sessionId = sendWhenReady(listOf(r), "stable wrap")
+        net.pump()
+        FrostSigningManager.approve(b.db, b.room, sessionId)
+        net.pump()
+        a.db.groupDmDao().markPublished(sessionId, a.db.groupDmDao().getOutbound(sessionId).single().sealId, Clock.System.now())
+        val before = a.db.groupDmDao().getOutbound(sessionId).single()
+        assertNotNull(before.wrapJson)
+
+        repeat(2) { FrostSigningManager.resumeCompleted(a.db, a.publicKey) }
+
+        assertEquals(before, a.db.groupDmDao().getOutbound(sessionId).single())
+    }
 }

@@ -1,10 +1,13 @@
 package mobi.giza.compose.managers
 
 import androidx.room3.Room
+import androidx.room3.useWriterConnection
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import com.vitorpamplona.quartz.nip01Core.crypto.Nip01Crypto
+import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import fr.acinq.bitcoin.ByteVector
 import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.PrivateKey
@@ -15,6 +18,7 @@ import fr.acinq.bitcoin.crypto.frost.SecretNonce
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -97,6 +101,10 @@ class FrostSigningResendJvmTest {
 
     @AfterTest
     fun closeDatabase() {
+        FrostSigningManager.beforeCompleteCommitForTest = null
+        FrostSigningManager.afterCompletionCommitForTest = null
+        FrostSigningManager.beforeFailureCommitForTest = null
+        FrostSigningManager.afterFailurePersistForTest = null
         if (::db.isInitialized) db.close()
     }
 
@@ -381,6 +389,21 @@ class FrostSigningResendJvmTest {
         val after = queued(kind).filter { it.id !in before }
         assertEquals(1, after.size, "expected exactly one new queued row of kind $kind")
         return after.single()
+    }
+
+    private fun validSignature(eventId: HexKey): String {
+        val derived = SharedKeyDerivation.derive(thresholdPublicKey)
+        val groupSecret = PrivateKey(ByteVector32("1c0ffee0000000000000000000000000000000000000000000000000000000a1"))
+        val tweakedSecret = derived.tweaks.fold(groupSecret) { key, tweak ->
+            val evenKey = if (key.publicKey().isEven()) key else -key
+            evenKey + PrivateKey(tweak)
+        }
+        return Nip01Crypto.sign(eventId.hexToByteArray(), tweakedSecret.value.toByteArray()).toHex()
+    }
+
+    private suspend fun signStoredItem(sessionId: String) {
+        val item = db.frostSigningSessionDao().getItems(sessionId).single()
+        db.frostSigningSessionDao().upsertItems(listOf(item.copy(signature = validSignature(item.eventId))))
     }
 
     // ---- the coordinator's half -------------------------------------------
@@ -1423,5 +1446,115 @@ class FrostSigningResendJvmTest {
             db.frostSigningSessionDao().getMessage(poisoned.id, FrostSigningEvents.PARTIAL_SIGNATURE, alice),
             "Poisoned session must fail closed and never emit a PARTIAL_SIGNATURE",
         )
+    }
+
+    @Test
+    fun `a proposal and its whole item batch roll back together`() = runBlocking<Unit> {
+        openDevice()
+        db.useWriterConnection { conn ->
+            conn.usePrepared(
+                "CREATE TEMP TRIGGER fail_second_signing_item BEFORE INSERT ON FrostSigningItem " +
+                    "WHEN NEW.itemIndex = 1 BEGIN SELECT RAISE(ABORT, 'second item failed'); END"
+            ) { it.step() }
+        }
+        assertFailsWith<Throwable> {
+            FrostSigningManager.proposeSigningBatch(
+                db,
+                room,
+                alice,
+                events = listOf(
+                    EventTemplate<Event>(Clock.System.now().epochSeconds, 1, emptyArray(), "one"),
+                    EventTemplate<Event>(Clock.System.now().epochSeconds, 1, emptyArray(), "two"),
+                ),
+            )
+        }
+        assertEquals(emptyList(), db.frostSigningSessionDao().getSessionIdsForChatRoom(roomId))
+        assertTrue(queued(FrostSigningEvents.PROPOSAL).isEmpty())
+        db.useWriterConnection { conn -> conn.usePrepared("DROP TRIGGER temp.fail_second_signing_item") { it.step() } }
+    }
+
+    @Test
+    fun `completed artifacts and effects resume once from the original signed bytes`() = runBlocking {
+        openDevice()
+        val proposed = propose()
+        signStoredItem(proposed.id)
+        FrostSigningManager.afterCompletionCommitForTest = { throw IllegalStateException("death after COMPLETE") }
+        FrostSigningManager.resumeAnswered(db, room)
+
+        assertEquals(FrostSigningStage.COMPLETE, session(proposed.id).stage)
+        val signed = db.frostSigningSessionDao().getItems(proposed.id).single().signature
+        assertNotNull(signed)
+        assertEquals(1, db.groupSignedEventDao().getByFrostSigningSessionId(proposed.id).size)
+        assertTrue(transcript(ChatMessage.TYPE_GROUP_POST_SIGNED).isEmpty())
+        assertTrue(transcript(ChatMessage.TYPE_FROST_COMPLETE).isEmpty())
+
+        FrostSigningManager.afterCompletionCommitForTest = null
+        repeat(2) { FrostSigningManager.resumeAnswered(db, room) }
+        assertEquals(1, db.groupSignedEventDao().getByFrostSigningSessionId(proposed.id).size)
+        assertEquals(1, transcript(ChatMessage.TYPE_GROUP_POST_SIGNED).size)
+        assertEquals(1, transcript(ChatMessage.TYPE_FROST_COMPLETE).size)
+        assertEquals(signed, db.frostSigningSessionDao().getItems(proposed.id).single().signature)
+
+        db.useWriterConnection { conn ->
+            conn.usePrepared("DELETE FROM GroupSignedEvent WHERE frostSigningSessionId = '${proposed.id}'") { it.step() }
+        }
+        FrostSigningManager.resumeAnswered(db, room)
+        assertEquals(1, db.groupSignedEventDao().getByFrostSigningSessionId(proposed.id).size)
+        assertEquals(1, transcript(ChatMessage.TYPE_GROUP_POST_SIGNED).size)
+        assertEquals(1, transcript(ChatMessage.TYPE_FROST_COMPLETE).size)
+    }
+
+    @Test
+    fun `a failure committed at the completion boundary wins without signed artifacts`() = runBlocking {
+        openDevice()
+        val proposed = propose()
+        signStoredItem(proposed.id)
+        FrostSigningManager.beforeCompleteCommitForTest = { target ->
+            if (target.id == proposed.id) {
+                db.frostSigningSessionDao().upsert(target.copy(stage = FrostSigningStage.FAILED, failureReason = "racing abort"))
+            }
+        }
+        FrostSigningManager.resumeAnswered(db, room)
+
+        assertEquals(FrostSigningStage.FAILED, session(proposed.id).stage)
+        assertTrue(db.groupSignedEventDao().getByFrostSigningSessionId(proposed.id).isEmpty())
+        assertTrue(transcript(ChatMessage.TYPE_FROST_COMPLETE).isEmpty())
+        assertTrue(transcript(ChatMessage.TYPE_FROST_FAILED).isEmpty())
+    }
+
+    @Test
+    fun `completion committed inside the failure boundary wins without a failure effect`() = runBlocking {
+        openDevice()
+        val proposed = propose()
+        FrostSigningManager.beforeFailureCommitForTest = { target ->
+            if (target.id == proposed.id) {
+                signStoredItem(proposed.id)
+                FrostSigningManager.resumeAnswered(db, room)
+            }
+        }
+        receive(proposed.id, FrostSigningEvents.FAILURE, bob, "racing abort")
+
+        assertEquals(FrostSigningStage.COMPLETE, session(proposed.id).stage)
+        assertEquals(1, db.groupSignedEventDao().getByFrostSigningSessionId(proposed.id).size)
+        assertTrue(transcript(ChatMessage.TYPE_FROST_FAILED).isEmpty())
+        assertEquals(1, transcript(ChatMessage.TYPE_FROST_COMPLETE).size)
+    }
+
+    @Test
+    fun `failure and its outbound write roll back and retry once`() = runBlocking {
+        openDevice()
+        val proposed = propose()
+        FrostSigningManager.afterFailurePersistForTest = { throw IllegalStateException("death after FAILURE queue") }
+        assertFailsWith<Throwable> { receive(proposed.id, FrostSigningEvents.NONCE, bob, "not hex") }
+
+        assertEquals(FrostSigningStage.COLLECTING_NONCES, session(proposed.id).stage)
+        assertTrue(queued(FrostSigningEvents.FAILURE).isEmpty())
+        assertTrue(transcript(ChatMessage.TYPE_FROST_FAILED).isEmpty())
+
+        FrostSigningManager.afterFailurePersistForTest = null
+        repeat(2) { FrostSigningManager.resumeAnswered(db, room) }
+        assertEquals(FrostSigningStage.FAILED, session(proposed.id).stage)
+        assertEquals(1, queued(FrostSigningEvents.FAILURE).size)
+        assertEquals(1, transcript(ChatMessage.TYPE_FROST_FAILED).size)
     }
 }

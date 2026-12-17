@@ -11,6 +11,7 @@ import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.Nip01Crypto
+import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip01Core.tags.people.PTag
@@ -56,6 +57,7 @@ import mobi.giza.compose.database.model.types.ShareGenerationState
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.nostr.dkg.DkgRitualEvents
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import mobi.giza.compose.nostr.inbox.InboxAnnouncement
 import mobi.giza.compose.nostr.inbox.InboxReplyManifest
 import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
 import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
@@ -168,6 +170,11 @@ object FrostSigningManager {
 
     private val sessionLocksGuard = Mutex()
     private val sessionLocks = mutableMapOf<String, SessionLockEntry>()
+
+    internal var beforeCompleteCommitForTest: (suspend (FrostSigningSession) -> Unit)? = null
+    internal var afterCompletionCommitForTest: (suspend (FrostSigningSession) -> Unit)? = null
+    internal var beforeFailureCommitForTest: (suspend (FrostSigningSession) -> Unit)? = null
+    internal var afterFailurePersistForTest: (() -> Unit)? = null
 
     private suspend fun <T> withSessionLock(sessionId: String, block: suspend () -> T): T {
         val entry = sessionLocksGuard.withLock {
@@ -428,8 +435,7 @@ object FrostSigningManager {
             // proposals leave signApprovedAt null so the bunker host must explicitly approve.
             signApprovedAt = if (autoApproveCoordinator) Clock.System.now() else null
         )
-        database.frostSigningSessionDao().upsert(session)
-        database.frostSigningSessionDao().upsertItems(itemsOver(sessionId, unsignedEvents))
+        database.frostSigningSessionDao().upsertSessionAndItems(session, itemsOver(sessionId, unsignedEvents))
         announceStarted(database, session)
 
         logger.i(
@@ -639,12 +645,13 @@ object FrostSigningManager {
     ) {
         if (session.stage == FrostSigningStage.COMPLETE || session.stage == FrostSigningStage.FAILED) return
         logger.w("Signing session ${session.id} references dealt key ${session.dkgSessionId} belonging to another group; failing locally")
-        update(database, session) {
-            it.copy(
-                stage = FrostSigningStage.FAILED,
-                failureReason = "A stored key belonging to another group",
-            )
-        }
+        val failed = settleSession(
+            database = database,
+            session = session,
+            stage = FrostSigningStage.FAILED,
+            failureReason = "A stored key belonging to another group",
+        )
+        if (failed != null) database.scrubFreedPages()
     }
 
     /**
@@ -777,8 +784,7 @@ object FrostSigningManager {
             logger.w("Signing proposal $sessionId $why; declining")
             val declined = newSession(sessionId, localChatRoom, innerEvent, userPublicKey, key, signerId, path, generation ?: 0, participantCount = n)
                 .copy(signDeclinedAt = Clock.System.now())
-            database.frostSigningSessionDao().upsert(declined)
-            database.frostSigningSessionDao().upsertItems(itemsOver(sessionId, unsignedEvents))
+            database.frostSigningSessionDao().upsertSessionAndItems(declined, itemsOver(sessionId, unsignedEvents))
             announceStarted(database, declined)
             return declined
         }
@@ -792,8 +798,7 @@ object FrostSigningManager {
             logger.w("Signing proposal $sessionId $why; declining")
             val declined = newSession(sessionId, localChatRoom, innerEvent, userPublicKey, key, signerId, path, generation ?: 0, participantCount = n)
                 .copy(signDeclinedAt = Clock.System.now())
-            database.frostSigningSessionDao().upsert(declined)
-            database.frostSigningSessionDao().upsertItems(itemsOver(sessionId, unsignedEvents))
+            database.frostSigningSessionDao().upsertSessionAndItems(declined, itemsOver(sessionId, unsignedEvents))
             announceStarted(database, declined)
             return declined
         }
@@ -804,8 +809,7 @@ object FrostSigningManager {
             logger.w("Signing proposal $sessionId $why; declining")
             val declined = newSession(sessionId, localChatRoom, innerEvent, userPublicKey, key, signerId, path, generation ?: 0, participantCount = n)
                 .copy(signDeclinedAt = Clock.System.now())
-            database.frostSigningSessionDao().upsert(declined)
-            database.frostSigningSessionDao().upsertItems(itemsOver(sessionId, unsignedEvents))
+            database.frostSigningSessionDao().upsertSessionAndItems(declined, itemsOver(sessionId, unsignedEvents))
             announceStarted(database, declined)
             return declined
         }
@@ -821,8 +825,7 @@ object FrostSigningManager {
                     logger.w("Signing proposal $sessionId: a message from the group ${verdict.why}; declining")
                     val declined = newSession(sessionId, localChatRoom, innerEvent, userPublicKey, key, signerId, path, generation ?: 0, participantCount = n)
                         .copy(signDeclinedAt = Clock.System.now())
-                    database.frostSigningSessionDao().upsert(declined)
-                    database.frostSigningSessionDao().upsertItems(itemsOver(sessionId, unsignedEvents))
+                    database.frostSigningSessionDao().upsertSessionAndItems(declined, itemsOver(sessionId, unsignedEvents))
                     announceStarted(database, declined)
                     return declined
                 }
@@ -843,8 +846,7 @@ object FrostSigningManager {
                 logger.w("Signing proposal $sessionId carries a change that is refused: $why; declining")
                 val declined = newSession(sessionId, localChatRoom, innerEvent, userPublicKey, key, signerId, path, generation ?: 0, participantCount = n)
                     .copy(signDeclinedAt = Clock.System.now())
-                database.frostSigningSessionDao().upsert(declined)
-                database.frostSigningSessionDao().upsertItems(itemsOver(sessionId, unsignedEvents))
+                database.frostSigningSessionDao().upsertSessionAndItems(declined, itemsOver(sessionId, unsignedEvents))
                 announceStarted(database, declined)
                 return declined
             }
@@ -864,8 +866,7 @@ object FrostSigningManager {
             logger.w("Signing proposal $sessionId: $why")
             val declined = newSession(sessionId, localChatRoom, innerEvent, userPublicKey, key, signerId, path, generation ?: 0, participantCount = n)
                 .copy(signDeclinedAt = Clock.System.now())
-            database.frostSigningSessionDao().upsert(declined)
-            database.frostSigningSessionDao().upsertItems(itemsOver(sessionId, unsignedEvents))
+            database.frostSigningSessionDao().upsertSessionAndItems(declined, itemsOver(sessionId, unsignedEvents))
             ConfederationRefusal.remember(database, sessionId, confederation, why)
             announceStarted(database, declined)
             return declined
@@ -878,15 +879,17 @@ object FrostSigningManager {
         // approval can read the reply again and the signed seals can be sent. A confederation's
         // statement carries one too, and is the confederation's refusal's to read, above.
         if (confederation == null && InboxRefusal.involves(unsignedEvents)) {
-            InboxRefusal.of(database, localChatRoom, userPublicKey, unsignedEvents, inboxManifest)?.let { why ->
-                logger.w("Signing proposal $sessionId: $why")
-                val declined = newSession(sessionId, localChatRoom, innerEvent, userPublicKey, key, signerId, path, generation ?: 0, participantCount = n)
-                    .copy(signDeclinedAt = Clock.System.now())
-                database.frostSigningSessionDao().upsert(declined)
-                database.frostSigningSessionDao().upsertItems(itemsOver(sessionId, unsignedEvents))
-                InboxRefusal.remember(database, sessionId, localChatRoom.chatRoom.id, why, inboxManifest)
-                announceStarted(database, declined)
-                return declined
+            when (val verdict = InboxRefusal.check(database, localChatRoom, userPublicKey, unsignedEvents, inboxManifest)) {
+                is InboxRefusal.Verdict.Refuse -> {
+                    logger.w("Signing proposal $sessionId: ${verdict.reason}")
+                    val declined = newSession(sessionId, localChatRoom, innerEvent, userPublicKey, key, signerId, path, generation ?: 0, participantCount = n)
+                        .copy(signDeclinedAt = Clock.System.now())
+                    database.frostSigningSessionDao().upsertSessionAndItems(declined, itemsOver(sessionId, unsignedEvents))
+                    InboxRefusal.remember(database, sessionId, localChatRoom.chatRoom.id, verdict.reason, inboxManifest)
+                    announceStarted(database, declined)
+                    return declined
+                }
+                InboxRefusal.Verdict.Allow, InboxRefusal.Verdict.Pending -> Unit
             }
         }
 
@@ -915,8 +918,7 @@ object FrostSigningManager {
             // share this device holds, and the decline says why.
             val declined = newSession(sessionId, localChatRoom, innerEvent, userPublicKey, key, signerId, path, generation ?: -1, participantCount = n)
                 .copy(signDeclinedAt = Clock.System.now())
-            database.frostSigningSessionDao().upsert(declined)
-            database.frostSigningSessionDao().upsertItems(itemsOver(sessionId, unsignedEvents))
+            database.frostSigningSessionDao().upsertSessionAndItems(declined, itemsOver(sessionId, unsignedEvents))
             announceStarted(database, declined)
             return declined
         }
@@ -930,8 +932,7 @@ object FrostSigningManager {
         }
 
         val session = newSession(sessionId, localChatRoom, innerEvent, userPublicKey, key, signerId, path, generation ?: 0, participantCount = n)
-        database.frostSigningSessionDao().upsert(session)
-        database.frostSigningSessionDao().upsertItems(itemsOver(sessionId, unsignedEvents))
+        database.frostSigningSessionDao().upsertSessionAndItems(session, itemsOver(sessionId, unsignedEvents))
         confederation?.let { ConfederationRefusal.remember(database, sessionId, it, null) }
         // Read, so filed: every admin's device sees what the group is sending (D12).
         groupDm?.let { GroupDmSender.record(database, session, localChatRoom.chatRoom.id, it.rumor, it.manifest) }
@@ -945,7 +946,6 @@ object FrostSigningManager {
                 "(${unsignedEvents.joinToString { it.id.take(8) }}); awaiting approval"
         )
 
-        announceApprovalNeeded(database, session)
         replayStoredMessages(database, localChatRoom, session)
 
         return session
@@ -1267,18 +1267,17 @@ object FrostSigningManager {
         return InboxRefusal.vouchesFor(database, room, current, database.frostSigningSessionDao().getItems(current.id))
     }
 
-    /** The inbox refusal that applies to [session] now. docs/group-inbox.md, D5. */
-    private suspend fun inboxRefusalNow(
+    private suspend fun inboxVerdictNow(
         database: GizaDatabase,
         localChatRoom: LocalChatRoom,
         session: FrostSigningSession,
         items: List<FrostSigningItem>
-    ): String? {
+    ): InboxRefusal.Verdict? {
         if (session.subject != FrostSigningSubject.EVENTS) return null
         val events = items.mapNotNull { Event.fromJsonOrNull(it.unsignedEventJson) }
         if (!InboxRefusal.involves(events)) return null
         if (ConfederationRefusal.isStatementSession(database, session.id)) return null
-        return InboxRefusal.of(database, localChatRoom, session.userPublicKey, events, database.groupInboxDao().getSigning(session.id)?.manifest)
+        return InboxRefusal.check(database, localChatRoom, session.userPublicKey, events, database.groupInboxDao().getSigning(session.id)?.manifest)
     }
 
     /** Whether [session] is waiting on this device and is a wallet's to sign. */
@@ -1418,7 +1417,10 @@ object FrostSigningManager {
             // already answered.
             if (session.signApprovedAt == null) {
                 if (session.signDeclinedAt == null) {
-                    announceApprovalNeeded(database, session)
+                    val items = database.frostSigningSessionDao().getItems(session.id)
+                    if (inboxVerdictNow(database, localChatRoom, session, items) != InboxRefusal.Verdict.Pending) {
+                        announceApprovalNeeded(database, session)
+                    }
                 } else if (ownMessage(database, session, FrostSigningEvents.DECLINE) == null) {
                     publishDecline(database, localChatRoom, session)
                     session = current(database, session)
@@ -1681,12 +1683,7 @@ object FrostSigningManager {
             throw e
         } catch (e: Throwable) {
             logger.e("Signing session $sessionId failed", e)
-            failAndBroadcastOnce(
-                database = database,
-                localChatRoom = localChatRoom,
-                session = session,
-                reason = e.message ?: e::class.simpleName ?: "Unknown error",
-            )
+            failOut(database, localChatRoom, session, e.message ?: e::class.simpleName ?: "Unknown error")
         }
     }
 
@@ -1834,13 +1831,24 @@ object FrostSigningManager {
      * has been queued yet (e.g. after a crash between governance commit confirmation or
      * signature aggregation and the outbound broadcast).
      */
+    private suspend fun isGroupDmScrubbedOrRemovedAdmin(
+        database: GizaDatabase,
+        session: FrostSigningSession,
+        items: List<FrostSigningItem>,
+    ): Boolean = database.groupDmScrubJobDao().hasSigningSession(session.id) ||
+        (GroupDmRefusal.involvesItems(items) && (
+            database.groupDmScrubJobDao().hasPendingAdminRemoval(session.chatRoomId) ||
+                RoomAdmins.of(database, session.chatRoomId)?.admins?.let { session.userPublicKey !in it } == true
+            ))
+
     suspend fun broadcastCompletedSignatureIfMissing(
         database: GizaDatabase,
         sessionId: String,
     ) {
         val session = database.frostSigningSessionDao().getSessionById(sessionId) ?: return
-        if (database.groupDmScrubJobDao().hasSigningSession(sessionId)) return
         if (session.stage != FrostSigningStage.COMPLETE || !session.isCoordinator()) return
+        val items = database.frostSigningSessionDao().getItems(sessionId)
+        if (isGroupDmScrubbedOrRemovedAdmin(database, session, items)) return
         val key = database.dkgSessionDao().getSessionById(session.dkgSessionId)
         if (key != null && isCrossRoomDealtKey(key, session.chatRoomId)) {
             logger.w("Completed session $sessionId references dealt key ${session.dkgSessionId} from another group; not broadcasting")
@@ -1848,6 +1856,50 @@ object FrostSigningManager {
         }
         val localChatRoom = database.chatRoomDao().findChatRoomById(session.chatRoomId) ?: return
         coordinatorSignatureBroadcastIfMissing(database, localChatRoom, session)?.invoke()
+    }
+
+    /** Atomically claims a session's terminal state, its nonce wipe, and that transition's durable writes. */
+    private suspend fun settleSession(
+        database: GizaDatabase,
+        session: FrostSigningSession,
+        stage: FrostSigningStage,
+        failureReason: String? = null,
+        expectedItems: List<FrostSigningItem>? = null,
+        onCommitted: suspend (FrostSigningSession) -> Unit = {},
+    ): FrostSigningSession? = database.withMonotonicStateAdvance(shouldAdvance = { it != null }) {
+        val current = database.frostSigningSessionDao().getSessionById(session.id) ?: return@withMonotonicStateAdvance null
+        if (current.stage == FrostSigningStage.COMPLETE || current.stage == FrostSigningStage.FAILED) {
+            return@withMonotonicStateAdvance null
+        }
+        val currentItems = database.frostSigningSessionDao().getItems(current.id)
+        if (expectedItems != null && (
+            currentItems.size != expectedItems.size ||
+                currentItems.zip(expectedItems).any { (currentItem, expected) ->
+                    currentItem.eventId != expected.eventId || currentItem.signature != expected.signature
+                }
+            )
+        ) {
+            return@withMonotonicStateAdvance null
+        }
+        val next = current.copy(stage = stage, failureReason = failureReason ?: current.failureReason, updatedAt = Clock.System.now())
+        val wiped = currentItems.map {
+            it.copy(
+                nonceRandom = FrostSigningStateAuth.WIPED_NONCE_SENTINEL,
+                signature = if (stage == FrostSigningStage.FAILED) null else it.signature,
+            )
+        }
+        database.frostSigningSessionDao().upsertSessionAndItems(next, wiped)
+        onCommitted(next)
+        next
+    }
+
+    private fun verifiedSignedEvents(items: List<FrostSigningItem>): List<Event> = items.map { item ->
+        val signature = item.signature ?: throw IllegalStateException("A completed session has an unsigned item")
+        val signedEvent = signedEvent(item, signature)
+        check(signedEvent.id == item.eventId && signedEvent.verify()) {
+            "The aggregated signature does not verify against ${item.eventId}"
+        }
+        signedEvent
     }
 
     private suspend fun complete(
@@ -1866,46 +1918,43 @@ object FrostSigningManager {
         // Every signature is checked before any event is applied. A batch is
         // all-or-nothing, so a bad one anywhere has to fail the session rather
         // than leave some of its events already filed.
-        val signedEvents = items.map { item ->
-            val signedEvent = signedEvent(item, item.signature!!)
-            val verified = Nip01Crypto.verify(
-                signature = item.signature.hexToByteArray(),
-                hash = item.eventId.hexToByteArray(),
-                pubKey = signedEvent.pubKey.hexToByteArray()
-            )
-            if (!verified) {
-                throw IllegalStateException(
-                    "The aggregated signature does not verify against ${item.eventId}"
-                )
-            }
-            signedEvent
-        }
+        val signedEvents = verifiedSignedEvents(items)
 
-        val completed = update(database, session) { current ->
-            if (current.stage == FrostSigningStage.FAILED) current else current.copy(stage = FrostSigningStage.COMPLETE)
-        }
-        if (completed.stage == FrostSigningStage.FAILED) {
-            logger.i("Signing session ${session.id} was failed before completion; skipping artifact recording")
+        beforeCompleteCommitForTest?.invoke(session)
+        val shouldSuppressGroupDm = expiredGroupDm || isGroupDmScrubbedOrRemovedAdmin(database, session, items)
+        val committed = settleSession(
+            database = database,
+            session = session,
+            stage = FrostSigningStage.COMPLETE,
+            expectedItems = items,
+            onCommitted = { committedSession ->
+                if (!shouldSuppressGroupDm && !isGroupDmScrubbedOrRemovedAdmin(database, committedSession, items)) {
+                    val storedKey = database.dkgSessionDao().getSessionById(committedSession.dkgSessionId)
+                        ?.takeIf { it.origin == KeyOrigin.DEALT }?.id
+                    recordSignedEvents(database, committedSession, signedEvents, storedKey)
+                }
+            },
+        ) ?: return
+        database.scrubFreedPages()
+        if (shouldSuppressGroupDm || isGroupDmScrubbedOrRemovedAdmin(database, committed, items)) {
+            logger.i("Signing session ${committed.id} finished after its group message expired or admin removal began; leaving its artifacts for the scrub job")
             return
         }
-        if (expiredGroupDm || database.groupDmScrubJobDao().hasSigningSession(session.id) ||
-            (GroupDmRefusal.involvesItems(items) && database.groupDmScrubJobDao().hasPendingAdminRemoval(session.chatRoomId))
-        ) {
-            logger.i("Signing session ${session.id} finished after its group message expired or admin removal began; leaving its artifacts for the scrub job")
-            return
-        }
+        afterCompletionCommitForTest?.invoke(committed)
+        followThroughCompleted(database, committed, signedEvents, deferredSignatureBroadcast)
+    }
 
-        // The group's own statement, filed before anything is derived from it.
-        // What the batch is applied *into* is a reading of these events -- an
-        // artifact keeps some of its fields, a contributor list keeps none --
-        // and the reading is the part that can be wrong or, for a kind this
-        // build has no arm for, missing entirely. So the events are kept as
-        // signed, and the rows made from them point back at these.
+    /** Replays every effect of a committed signature; each durable ledger absorbs a repeat. */
+    private suspend fun followThroughCompleted(
+        database: GizaDatabase,
+        session: FrostSigningSession,
+        signedEvents: List<Event>,
+        deferredSignatureBroadcast: (suspend () -> Unit)? = null,
+    ) {
         // A stored nsec's signature is that key's, not the room's: filed under its secret id
         // and never read as something the room said (docs/group-stored-secrets.md, D8).
         val storedKey = database.dkgSessionDao().getSessionById(session.dkgSessionId)
             ?.takeIf { it.origin == KeyOrigin.DEALT }?.id
-        val recorded = recordSignedEvents(database, session, signedEvents, storedKey)
 
         // A signature exists to be used. Every device has the event and the
         // signature by now, so each applies the result itself rather than
@@ -1915,7 +1964,7 @@ object FrostSigningManager {
         // travel as an inner event anyway, because the outbound pipeline
         // re-authors rumors as their sender and would strip the group's
         // signature off.
-        if (storedKey == null) signedEvents.forEach { applySignedEvent(database, session, it, recorded) }
+        if (storedKey == null) applySignedEvents(database, session, signedEvents)
 
         // A change to a governed room this device proposed: now it can be sent.
         // Swallowed like the rest -- the signature is made either way.
@@ -1977,40 +2026,27 @@ object FrostSigningManager {
             logger.e("Signed session ${session.id} but could not wrap its message", e)
         }
 
-        announce(
-            database = database,
-            session = session,
-            messageType = ChatMessage.TYPE_FROST_COMPLETE,
-            content = "The group signed ${describe(signedEvents.size)}. It took " +
-                "${session.threshold} of ${session.participantCount} members.",
-            actor = session.coordinatorPublicKey
-        )
+        if (database.chatMessageDao().countSessionLines(session.id, ChatMessage.TYPE_FROST_COMPLETE) == 0) {
+            announce(
+                database = database,
+                session = session,
+                messageType = ChatMessage.TYPE_FROST_COMPLETE,
+                content = "The group signed ${describe(signedEvents.size)}. It took " +
+                    "${session.threshold} of ${session.participantCount} members.",
+                actor = session.coordinatorPublicKey
+            )
+        }
 
         logger.i("Signing session ${session.id} complete")
     }
 
-    /**
-     * Files the batch as [GroupSignedEvent] rows, and says whether it landed.
-     *
-     * One write for the batch, because that is how it was signed: a session's
-     * events are one decision by one quorum, and half of them on file is a state
-     * no reader should have to reason about. The path comes from the session
-     * rather than from the events, since it is the session that resolved it from
-     * the room -- see [signingPath], and note that a null there means the
-     * untweaked threshold key rather than an unknown path.
-     *
-     * A failure is logged and swallowed, like [applySignedEvent]'s: the
-     * signature is made and valid either way, and a ceremony that succeeded must
-     * not be reported as failed because this device could not write it down.
-     * What the caller loses is the id to point the derived rows at, which is why
-     * this returns a boolean rather than nothing.
-     */
+    /** Files the original signed bytes, merging rather than replacing anything already known. */
     private suspend fun recordSignedEvents(
         database: GizaDatabase,
         session: FrostSigningSession,
         signedEvents: List<Event>,
         signerKeyId: String? = null,
-    ): Boolean = try {
+    ) {
         database.groupSignedEventDao().recordAll(
             signedEvents.map { signedEvent ->
                 GroupSignedEvent.fromEvent(
@@ -2022,48 +2058,42 @@ object FrostSigningManager {
                 )
             }
         )
-        true
-    } catch (e: Throwable) {
-        logger.e("Signed session ${session.id} but could not record its events", e)
-        false
     }
 
     /**
-     * Turns the signed event into whatever it is: a dialect, an artifact, a
-     * chapter.
-     *
-     * Reuses the inbound path's dispatch rather than repeating it, with no group
-     * event and no inner event behind the row -- there is neither, and both
-     * columns are nullable for exactly this kind of locally-derived record. What
-     * the row does get is the [GroupSignedEvent] it was made from, when
-     * [recorded] says one is on file; a row pointing at an event that is not
-     * there would be worse than one pointing at nothing.
-     *
-     * A failure here is not the session's: the signature is made and valid, and
-     * saying otherwise would tell the group to abandon a ceremony that
-     * succeeded. It is logged and the session still completes.
+     * Applies signed events through the inbound dispatcher, consuming existing session-tagged lines
+     * so a completed-session replay adds only effects missing after an interrupted earlier pass.
      */
-    private suspend fun applySignedEvent(
+    private suspend fun applySignedEvents(
         database: GizaDatabase,
         session: FrostSigningSession,
-        signedEvent: Event,
-        recorded: Boolean
+        signedEvents: List<Event>,
     ) {
-        if (signedEvent.kind == ChatEvent.KIND) return
-        try {
-            ChatMessage.applyInnerEvent(
-                database = database,
-                groupId = session.chatRoomId,
-                event = signedEvent,
-                marmotGroupEventId = null,
-                marmotInnerEventId = null,
-                senderPublicKey = session.coordinatorPublicKey,
-                isUserMessage = session.isCoordinator(),
-                createdAt = Clock.System.now(),
-                groupSignedEventId = signedEvent.id.takeIf { recorded }
-            )?.let { database.chatMessageDao().upsert(it) }
-        } catch (e: Throwable) {
-            logger.e("Signed ${signedEvent.id} but could not apply it locally", e)
+        val unmatched = database.chatMessageDao().getLinesForSigningSession(session.id).toMutableList()
+        signedEvents.forEach { signedEvent ->
+            if (signedEvent.kind == ChatEvent.KIND) return@forEach
+            try {
+                ChatMessage.applyInnerEvent(
+                    database = database,
+                    groupId = session.chatRoomId,
+                    event = signedEvent,
+                    marmotGroupEventId = null,
+                    marmotInnerEventId = null,
+                    senderPublicKey = session.coordinatorPublicKey,
+                    isUserMessage = session.isCoordinator(),
+                    createdAt = Clock.System.now(),
+                )?.let { message ->
+                    val tagged = message.copy(frostSigningSessionId = session.id)
+                    val known = unmatched.indexOfFirst {
+                        it.chatRoomId == tagged.chatRoomId && it.messageType == tagged.messageType &&
+                            it.senderPublicKey == tagged.senderPublicKey && it.content == tagged.content
+                    }
+                    if (known >= 0) unmatched.removeAt(known) else database.chatMessageDao().upsert(tagged)
+                }
+            } catch (e: Throwable) {
+                if (e is CancellationException) throw e
+                logger.e("Signed ${signedEvent.id} but could not apply it locally", e)
+            }
         }
     }
 
@@ -2856,16 +2886,25 @@ object FrostSigningManager {
         reason: String,
         culprit: HexKey = session.userPublicKey,
         content: String = "abandoned the signature. Nothing was signed, and it is safe to ask again."
+    ) = failOnce(database, null, session, reason, culprit, content, null)
+
+    /** Ends a local fault and queues its announcement in the same transaction. */
+    private suspend fun failOut(
+        database: GizaDatabase,
+        localChatRoom: LocalChatRoom,
+        session: FrostSigningSession,
+        reason: String,
+    ) = failOnce(database, localChatRoom, session, reason, session.userPublicKey, content = "abandoned the signature. Nothing was signed, and it is safe to ask again.", wireReason = reason)
+
+    private suspend fun failOnce(
+        database: GizaDatabase,
+        localChatRoom: LocalChatRoom?,
+        session: FrostSigningSession,
+        reason: String,
+        culprit: HexKey,
+        content: String,
+        wireReason: String?,
     ) {
-        // Read before writing so the notice goes out once. A session can be failed
-        // from two directions -- a FAILURE message from a member, and a fault
-        // raised locally -- and the group does not need to be told twice.
-        //
-        // A signature the group has made is not abandoned by anything that
-        // arrives afterwards. A member who refused before their device had seen
-        // the signature has refused something that no longer needed them, and
-        // marking a signed session failed on their say-so would be reporting
-        // a signature that exists as one that does not.
         val current = database.frostSigningSessionDao().getSessionById(session.id) ?: session
         if (current.stage == FrostSigningStage.FAILED || current.stage == FrostSigningStage.COMPLETE) return
         if (hasVerifiedSignatures(database, current)) {
@@ -2877,16 +2916,33 @@ object FrostSigningManager {
             return
         }
 
-        update(database, current) {
-            it.copy(stage = FrostSigningStage.FAILED, failureReason = reason)
-        }
-        announce(
+        beforeFailureCommitForTest?.invoke(current)
+        val failed = settleSession(
             database = database,
             session = current,
-            messageType = ChatMessage.TYPE_FROST_FAILED,
-            content = content,
-            actor = culprit
+            stage = FrostSigningStage.FAILED,
+            failureReason = reason,
+            onCommitted = { committed ->
+                if (localChatRoom != null && wireReason != null &&
+                    database.frostSigningSessionDao().getMessagesByKind(committed.id, FrostSigningEvents.FAILURE).isEmpty()
+                ) {
+                    check(broadcast(database, localChatRoom, committed, FrostSigningEvents.FAILURE, wireReason)) {
+                        "Could not queue the signing failure"
+                    }
+                    database.frostSigningSessionDao().upsert(
+                        FrostSignerMessage(
+                            sessionId = committed.id,
+                            signerPublicKey = committed.userPublicKey,
+                            kind = FrostSigningEvents.FAILURE,
+                            payload = wireReason,
+                        )
+                    )
+                    afterFailurePersistForTest?.invoke()
+                }
+                announce(database, committed, ChatMessage.TYPE_FROST_FAILED, content, culprit)
+            },
         )
+        if (failed != null) database.scrubFreedPages()
     }
 
     /**
@@ -2998,6 +3054,10 @@ object FrostSigningManager {
         // waiting for, or a refusal nobody is counting.
         if (items.isNotEmpty() && items.all { it.isSigned() }) return false
 
+        if (session.approvalRequestedAt == null && items.any {
+            Event.fromJsonOrNull(it.unsignedEventJson)?.kind == InboxAnnouncement.KEY_KIND
+        }) return false
+
         // Either answer is an answer. A member who refused is not asked again,
         // even though the session is still open around them: the question was
         // theirs to answer once, and it has been.
@@ -3073,12 +3133,19 @@ object FrostSigningManager {
 
         // And the inbox's, checked again: a newer key can be made, or the admins change,
         // while a member decides. docs/group-inbox.md, D5.
-        inboxRefusalNow(database, localChatRoom, session, items)?.let { why ->
-            logger.w("Session $sessionId: $why")
-            InboxRefusal.remember(database, sessionId, localChatRoom.chatRoom.id, why)
-            update(database, session) { it.copy(signDeclinedAt = Clock.System.now()) }
-            advance(database, localChatRoom, sessionId)
-            return
+        when (val verdict = inboxVerdictNow(database, localChatRoom, session, items)) {
+            is InboxRefusal.Verdict.Refuse -> {
+                logger.w("Session $sessionId: ${verdict.reason}")
+                InboxRefusal.remember(database, sessionId, localChatRoom.chatRoom.id, verdict.reason)
+                update(database, session) { it.copy(signDeclinedAt = Clock.System.now()) }
+                advance(database, localChatRoom, sessionId)
+                return
+            }
+            InboxRefusal.Verdict.Pending -> {
+                logger.i("Session $sessionId is waiting for its inbox key ceremony; ignoring approval")
+                return
+            }
+            InboxRefusal.Verdict.Allow, null -> Unit
         }
 
         // And a stored secret's, checked again: a holder can decline the deal, or the
@@ -3518,17 +3585,68 @@ object FrostSigningManager {
                     session.stage != FrostSigningStage.FAILED &&
                     (session.signApprovedAt != null ||
                         session.signDeclinedAt != null ||
+                        session.approvalRequestedAt == null ||
                         isSigned(database, session) ||
                         session.isCoordinator())
-                if (resumable) {
+                if (session.stage == FrostSigningStage.COMPLETE) {
+                    resumeCompletedSession(database, session.id)
+                } else if (resumable) {
                     advance(database, localChatRoom, session.id)
                 }
             } catch (e: DatabaseSecretDecryptionException) {
                 logger.e("Session $sessionId failed integrity verification during resume; skipping", e)
             } catch (e: DatabaseSecretKeyException) {
                 logger.e("Session $sessionId failed secret key verification during resume; skipping", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logger.e("Session $sessionId could not be recovered; skipping", e)
             }
         }
+    }
+
+    /** Replays completed signatures whose artifacts or effects were interrupted after the terminal commit. */
+    suspend fun resumeCompleted(database: GizaDatabase, userPublicKey: HexKey) {
+        database.frostSigningSessionDao().getCompletedSessionIdsForUser(userPublicKey).forEach { sessionId ->
+            try {
+                resumeCompletedSession(database, sessionId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logger.e("Session $sessionId could not be recovered; skipping", e)
+            }
+        }
+    }
+
+    private suspend fun resumeCompletedSession(database: GizaDatabase, sessionId: String) = withSessionLock(sessionId) {
+        val session = database.frostSigningSessionDao().getSessionById(sessionId)
+            ?.takeIf { it.stage == FrostSigningStage.COMPLETE && it.subject == FrostSigningSubject.EVENTS } ?: return@withSessionLock
+        if (database.groupDmScrubJobDao().hasSigningSession(session.id)) {
+            logger.i("Completed signing session ${session.id} has a scrub job; skipping cold recovery")
+            return@withSessionLock
+        }
+        val room = database.chatRoomDao().findChatRoomById(session.chatRoomId) ?: return@withSessionLock
+        val items = database.frostSigningSessionDao().getItems(session.id).sortedBy { it.itemIndex }
+        if (items.isEmpty()) return@withSessionLock
+        if (isGroupDmScrubbedOrRemovedAdmin(database, session, items)) {
+            logger.i("Completed signing session ${session.id} has an expiry or admin-removal scrub job; skipping cold recovery")
+            return@withSessionLock
+        }
+        val key = database.dkgSessionDao().getSessionById(session.dkgSessionId)
+        if (key != null && isCrossRoomDealtKey(key, session.chatRoomId)) {
+            logger.w("Completed session ${session.id} references dealt key ${session.dkgSessionId} from another group; skipping cold recovery")
+            return@withSessionLock
+        }
+        val signedEvents = verifiedSignedEvents(items)
+        val storedKey = key?.takeIf { it.origin == KeyOrigin.DEALT }?.id
+        recordSignedEvents(database, session, signedEvents, storedKey)
+
+        val deferred = if (hasOwnSigningGovernanceProposal(database, session.id)) {
+            coordinatorSignatureBroadcastIfMissing(database, room, session)
+        } else {
+            null
+        }
+        followThroughCompleted(database, session, signedEvents, deferred)
     }
 
     /**

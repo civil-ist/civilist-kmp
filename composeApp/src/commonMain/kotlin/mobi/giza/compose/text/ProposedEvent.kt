@@ -64,6 +64,7 @@ object ProposedEvent {
     fun hasHiddenDetails(event: Event): Boolean {
         val cleanedContent = BunkerSanitizer.clean(event.content)
         return when (event.kind) {
+            ConfederationKinds.CHARTER -> true
             GroupKeyStateEvent.KIND,
             SubgroupBirthCertificateEvent.KIND,
             GovernanceStatementEvent.KIND,
@@ -202,14 +203,14 @@ object ProposedEvent {
         // reads as what it is.
         ConfederationKinds.PROPOSAL -> ConfederationStatements.parseProposal(event)?.let { proposal ->
             Summary(
-                label = "A confederation, ${proposal.name}",
+                label = "A confederation, ${BunkerSanitizer.clean(proposal.name)}",
                 detail = "Proposed with ${proposal.groups.size} groups · " +
                     "${proposal.threshold} of ${proposal.groups.size} groups to act",
             )
         } ?: Summary(label = "A confederation that cannot be read", detail = "")
 
         ConfederationKinds.CHARTER -> ConfederationCharterEvent.parse(event)?.let { charter ->
-            Summary(label = "The confederation's charter", detail = "${charter.name}, naming its ${charter.groups.size} groups")
+            Summary(label = "The confederation's charter", detail = "${BunkerSanitizer.clean(charter.name)}, naming its ${charter.groups.size} groups")
         } ?: Summary(label = "A charter that cannot be read", detail = "")
 
         ConfederationKinds.ACCEPTANCE -> Summary(
@@ -217,9 +218,9 @@ object ProposedEvent {
             detail = "Shows this group's admins and threshold to the other groups",
         )
 
-        ConfederationKinds.REJECTION -> Summary(label = "Declining a confederation", detail = event.content)
+        ConfederationKinds.REJECTION -> Summary(label = "Declining a confederation", detail = BunkerSanitizer.clean(event.content))
 
-        ConfederationKinds.WITHDRAWAL -> Summary(label = "Withdrawing a confederation proposal", detail = event.content)
+        ConfederationKinds.WITHDRAWAL -> Summary(label = "Withdrawing a confederation proposal", detail = BunkerSanitizer.clean(event.content))
 
         // What makes a group's proposal for its confederation to sign something -- a profile, a
         // post, its charter -- or its endorsement of one, something the confederation can act on

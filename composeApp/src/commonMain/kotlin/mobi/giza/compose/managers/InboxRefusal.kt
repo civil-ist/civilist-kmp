@@ -62,11 +62,13 @@ object InboxRefusal {
 
     private fun isReplySeal(event: Event): Boolean = event.kind == InboxSeal.KIND && InboxSeal.encryptionKeyOf(event.tags) != null
 
-    /**
-     * Why this device declines to sign [events] in [localChatRoom] as [userPublicKey] sees it, or
-     * null when it would sign them.
-     */
-    suspend fun of(
+    sealed interface Verdict {
+        data object Allow : Verdict
+        data object Pending : Verdict
+        data class Refuse(val reason: String) : Verdict
+    }
+
+    suspend fun check(
         database: GizaDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
@@ -74,47 +76,45 @@ object InboxRefusal {
         /** A reply's sealed manifest, as its proposal carried it (D11). */
         manifest: String? = null,
         now: Long = Clock.System.now().epochSeconds,
-    ): String? {
+    ): Verdict {
         if (events.any {
             (it.kind == InboxAnnouncement.KEY_KIND || it.kind == InboxAnnouncement.RELAYS_KIND) &&
                 InboxAnnouncement.overFutureSkew(it.createdAt, now)
-        }) return ANNOUNCEMENT_TIME
+        }) return Verdict.Refuse(ANNOUNCEMENT_TIME)
         if (events.any(::isReplySeal)) {
             return replyRefusal(database, localChatRoom.chatRoom.id, userPublicKey, events, manifest, now)
+                ?.let { Verdict.Refuse(it) } ?: Verdict.Allow
         }
+        var pending = false
         for (event in events) {
             when (event.kind) {
                 InboxAnnouncement.RELAYS_KIND ->
-                    if (InboxAnnouncement.groupRelaysOf(event) == null) return RELAYS_SHAPE
+                    if (InboxAnnouncement.groupRelaysOf(event) == null) return Verdict.Refuse(RELAYS_SHAPE)
                 InboxAnnouncement.KEY_KIND -> {
-                    val key = InboxAnnouncement.groupKeyOf(event) ?: return KEY_SHAPE
-                    keyRefusal(database, localChatRoom, userPublicKey, key)?.let { return it }
+                    val key = InboxAnnouncement.groupKeyOf(event) ?: return Verdict.Refuse(KEY_SHAPE)
+                    when (val verdict = keyVerdict(database, localChatRoom, userPublicKey, key)) {
+                        is Verdict.Refuse -> return verdict
+                        Verdict.Pending -> pending = true
+                        Verdict.Allow -> Unit
+                    }
                 }
             }
         }
-        return null
+        return if (pending) Verdict.Pending else Verdict.Allow
     }
 
-    /**
-     * D5's three checks on the key a 10044 names: it is what a ceremony in this room made, the
-     * newest one, and that ceremony was run over the admins the room has now.
-     */
-    private suspend fun keyRefusal(database: GizaDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey, key: HexKey): String? {
+    private suspend fun keyVerdict(database: GizaDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey, key: HexKey): Verdict {
         val roomId = localChatRoom.chatRoom.id
         val completed = database.inboxKeyDao().getCompletedCeremonies(roomId, userPublicKey)
         val maker = completed.firstOrNull { keyOf(database, it) == key }
         if (maker == null) {
-            // The coordinator asks for the announcement the moment its own copy of the key is
-            // made, which is routinely before this device has finished the same ceremony. Not a
-            // refusal yet: the session waits, approval checks again, and the ceremony finishing
-            // here asks again ([FrostSigningManager.resumeInboxAnnouncements]).
             val running = database.inboxKeyDao().getRunningCeremoniesIn(roomId).any { it.userPublicKey == userPublicKey }
-            return if (running) null else KEY_NOT_MADE
+            return if (running) Verdict.Pending else Verdict.Refuse(KEY_NOT_MADE)
         }
-        if (completed.any { it.generation > maker.generation }) return KEY_NOT_NEWEST
-        val admins = RoomAdmins.of(database, roomId)?.admins ?: return null
-        if (admins != maker.participants().toSet()) return KEY_NOT_ADMINS
-        return null
+        if (completed.any { it.generation > maker.generation }) return Verdict.Refuse(KEY_NOT_NEWEST)
+        val admins = RoomAdmins.of(database, roomId)?.admins ?: return Verdict.Pending
+        if (admins != maker.participants().toSet()) return Verdict.Refuse(KEY_NOT_ADMINS)
+        return Verdict.Allow
     }
 
     /** What a signer reads a reply with: the key that opened its manifest, the manifest, and the one rumor. */
@@ -238,7 +238,7 @@ object InboxRefusal {
     suspend fun vouchesFor(database: GizaDatabase, localChatRoom: LocalChatRoom, session: FrostSigningSession, items: List<FrostSigningItem>): Boolean {
         val events = items.mapNotNull { Event.fromJsonOrNull(it.unsignedEventJson) }
         val announcement = events.singleOrNull()?.takeIf { it.kind == InboxAnnouncement.KEY_KIND } ?: return false
-        if (of(database, localChatRoom, session.userPublicKey, events) != null) return false
+        if (check(database, localChatRoom, session.userPublicKey, events) != Verdict.Allow) return false
         val key = InboxAnnouncement.groupKeyOf(announcement) ?: return false
         val roomId = localChatRoom.chatRoom.id
         // Never on the strength of a ceremony still running: the refusal lets one wait, and

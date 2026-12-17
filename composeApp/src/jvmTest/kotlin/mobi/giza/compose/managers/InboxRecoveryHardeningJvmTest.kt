@@ -1,6 +1,7 @@
 package mobi.giza.compose.managers
 
 import androidx.room3.Room
+import androidx.room3.useWriterConnection
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
@@ -26,6 +27,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -47,7 +49,10 @@ import mobi.giza.compose.database.model.InboxKeyState
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.repository.DatabaseGroupInboxRepository
+import mobi.giza.compose.database.repository.DisappearingSettingsStore
+import mobi.giza.compose.nostr.DisappearingMessages
 import mobi.giza.compose.repository.GroupInboxRepository
+import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.nostr.inbox.InboxAnnouncement
 import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
 import mobi.giza.compose.nostr.inbox.InboxSeal
@@ -60,9 +65,11 @@ class InboxRecoveryHardeningJvmTest {
 
     @AfterTest
     fun close() {
+        RoomAdmins.override = null
         InboxKeyRitualManager.beforeCompletionCommitForTest = null
         InboxKeyRitualManager.afterCompletionForTest = null
         InboxFollowThrough.beforeAnnouncementProposalForTest = null
+        InboxReplies.nowSecondsForTest = null
         harness.close()
     }
 
@@ -581,6 +588,135 @@ class InboxRecoveryHardeningJvmTest {
         } finally {
             messageCollector.cancelAndJoin()
             routeCollector.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun `completed announcement replay preserves publication metadata`() = runBlocking {
+        val (alice, bob, _) = group()
+        announceFirstKey(alice, bob)
+        val session = singleSession(alice)
+        val dao = alice.db.groupInboxDao()
+        val first = dao.getPublicationsFor(session.id).minBy { it.eventId }
+        dao.markAttempted(first.eventId, Clock.System.now())
+        dao.markPublished(first.eventId, Clock.System.now())
+        val before = dao.getPublicationsFor(session.id).sortedBy { it.eventId }
+
+        repeat(2) { FrostSigningManager.resumeCompleted(alice.db, alice.publicKey) }
+
+        assertEquals(before, dao.getPublicationsFor(session.id).sortedBy { it.eventId })
+    }
+
+    @Test
+    fun `completed reply replay reuses wraps and repairs only a missing publication`() = runBlocking {
+        val (alice, bob, _) = group()
+        announceFirstKey(alice, bob)
+        val inboxKey = alice.keys().single()
+        assertNotNull(GroupInboxManager.receive(alice.db, mailTo(inboxKey.publicKey, "Reply to this"), alice.publicKey))
+        val conversation = alice.db.groupInboxDao().getMessages(harness.roomId).single().conversationId
+        val reply = InboxReplies.propose(alice.db, alice.room(), alice.publicKey, conversation, "Recovered reply")
+        harness.pump()
+        FrostSigningManager.approve(bob.db, bob.room(), reply.id)
+        harness.pump()
+        assertEquals(FrostSigningStage.COMPLETE, alice.db.frostSigningSessionDao().getSessionById(reply.id)?.stage)
+
+        val dao = alice.db.groupInboxDao()
+        val before = dao.getPublicationsFor(reply.id).sortedBy { it.eventId }
+        assertEquals(2, before.size)
+        repeat(2) { FrostSigningManager.resumeCompleted(alice.db, alice.publicKey) }
+        assertEquals(before, dao.getPublicationsFor(reply.id).sortedBy { it.eventId })
+
+        val surviving = before[0]
+        val missing = before[1]
+        alice.db.useWriterConnection { conn ->
+            conn.usePrepared("DELETE FROM GroupInboxPublication WHERE eventId = '${missing.eventId}'") { it.step() }
+        }
+        FrostSigningManager.resumeCompleted(alice.db, alice.publicKey)
+        val after = dao.getPublicationsFor(reply.id).sortedBy { it.eventId }
+        assertEquals(2, after.size)
+        assertEquals(surviving, after.single { it.eventId == surviving.eventId })
+        assertEquals(before.map { it.recipientPublicKey }.toSet(), after.map { it.recipientPublicKey }.toSet())
+        assertEquals(1, alice.db.groupInboxDao().getMessages(harness.roomId).count { it.signingSessionId == reply.id && it.outgoing })
+    }
+
+    @Test
+    fun `an unapproved coordinator with pending inbox refusal still aggregates a peer quorum`() = runBlocking<Unit> {
+        val (alice, bob, carol) = group()
+        InboxKeyRitualManager.propose(alice.db, alice.room(), alice.publicKey, alice.secret)
+        harness.pump()
+        val key = alice.keys().single().publicKey
+        val template = InboxAnnouncement.keyTemplate(key, Clock.System.now().epochSeconds)
+
+        val session = FrostSigningManager.proposeSigning(
+            alice.db,
+            alice.room(),
+            alice.publicKey,
+            kind = template.kind,
+            tags = template.tags,
+            content = template.content,
+            autoApproveCoordinator = false,
+        )
+        assertNull(assertNotNull(alice.db.frostSigningSessionDao().getSessionById(session.id)).signApprovedAt)
+
+        // Deliver PROPOSAL so Bob and Carol approve while admin policy is available, then make Alice's verdict Pending
+        // by clearing admin policy before pumping Bob and Carol's commitments & partials to Alice.
+        harness.pump(alice, bob, carol)
+        FrostSigningManager.approve(bob.db, bob.room(), session.id)
+        FrostSigningManager.approve(carol.db, carol.room(), session.id)
+
+        RoomAdmins.override = { null }
+        harness.pump(alice, bob, carol)
+
+        val finished = assertNotNull(alice.db.frostSigningSessionDao().getSessionById(session.id))
+        assertEquals(FrostSigningStage.COMPLETE, finished.stage)
+        assertNull(finished.signApprovedAt)
+        assertTrue(
+            alice.db.frostSigningSessionDao().getMessagesByKind(session.id, FrostSigningEvents.NONCE)
+                .none { it.signerPublicKey == alice.publicKey },
+        )
+        assertTrue(
+            alice.db.frostSigningSessionDao().getMessagesByKind(session.id, FrostSigningEvents.PARTIAL_SIGNATURE)
+                .none { it.signerPublicKey == alice.publicKey },
+        )
+        assertEquals(key, alice.keys().single().publicKey)
+    }
+
+    @Test
+    fun `expired disappearing inbox reply is not resurrected by resume or sendAgain`() = runBlocking<Unit> {
+        val (alice, bob, _) = group()
+        announceFirstKey(alice, bob)
+        val inboxKey = alice.keys().single()
+        assertNotNull(GroupInboxManager.receive(alice.db, mailTo(inboxKey.publicKey, "Ephemeral thread"), alice.publicKey))
+        val conversation = alice.db.groupInboxDao().getMessages(harness.roomId).single().conversationId
+
+        DisappearingSettingsStore(alice.db).saveOverride(harness.roomId, DisappearingMessages.HOUR)
+        val reply = InboxReplies.propose(alice.db, alice.room(), alice.publicKey, conversation, "Self-destructing reply")
+        harness.pump()
+        FrostSigningManager.approve(bob.db, bob.room(), reply.id)
+        harness.pump()
+        assertEquals(FrostSigningStage.COMPLETE, alice.db.frostSigningSessionDao().getSessionById(reply.id)?.stage)
+
+        val dao = alice.db.groupInboxDao()
+        assertTrue(dao.getPublicationsFor(reply.id).isNotEmpty())
+        val storedReply = dao.getMessages(harness.roomId).single { it.signingSessionId == reply.id && it.outgoing }
+        val rumor = Event.fromJson(storedReply.rumorJson)
+        val expiry = assertNotNull(DisappearingMessages.expirationOf(rumor.tags, rumor.createdAt))
+
+        try {
+            InboxReplies.nowSecondsForTest = { expiry + 1 }
+            DisappearingMessageSweeper.sweep(alice.db, ProtocolRetention, now = Instant.fromEpochSeconds(expiry + 1))
+
+            assertTrue(dao.getPublicationsFor(reply.id).isEmpty())
+            assertTrue(dao.getMessages(harness.roomId).none { it.signingSessionId == reply.id })
+
+            FrostSigningManager.resumeCompleted(alice.db, alice.publicKey)
+            FrostSigningManager.resumeAnswered(alice.db, alice.room())
+            assertFalse(InboxReplies.sendAgain(alice.db, reply.id))
+
+            assertTrue(dao.getPublicationsFor(reply.id).isEmpty())
+            assertTrue(dao.getMessages(harness.roomId).none { it.signingSessionId == reply.id })
+        } finally {
+            InboxReplies.nowSecondsForTest = null
         }
     }
 }

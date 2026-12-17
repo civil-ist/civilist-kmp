@@ -25,6 +25,7 @@ import mobi.giza.compose.managers.ConfederationStatementFixture.npub
 import mobi.giza.compose.managers.ConfederationStatementFixture.seal
 import mobi.giza.compose.nostr.confederation.ConfederationCharterEvent
 import mobi.giza.compose.nostr.confederation.ConfederationKinds
+import mobi.giza.compose.nostr.confederation.ConfederationChangeState
 import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements
 import mobi.giza.compose.notifications.NotificationClassifier
 
@@ -101,6 +102,28 @@ class ConfederationProfileReceiveJvmTest {
         )
         assertEquals("${ConfederationManager.nameOf(db, npub(ekklesia))} objected to ${ConfederationManager.nameOf(db, npub(agora))}'s change to {{Atlas}}'s profile: Not that name", polisLines[1].content)
         assertEquals("This group objected to ${ConfederationManager.nameOf(db, npub(agora))}'s change to {{Atlas}}'s profile: Not that name", lines(ekklesia).single { it.messageType == ChatMessage.TYPE_CONFEDERATION_PROFILE_OBJECTED }.content)
+    }
+
+    @Test
+    fun `statements from outside the confederation are rejected when its membership is known`() = runBlocking<Unit> {
+        ConfederationProfileManager.recordStatement(db, changeRumor, seal(agora, changeRumor), npub(polis))
+        val objection = ConfederationChangeStatements.objection(npub(key(4)), change, "Outside", now + 5)
+        assertEquals(false, ConfederationProfileManager.recordStatement(db, objection, seal(key(4), objection), npub(polis)))
+
+        val outsideChange = ConfederationChangeStatements.change(
+            npub(key(4)), listOf(npub(agora), npub(polis), npub(ekklesia)), atlas, 2, null, emptyArray(), """{"name":"Outside"}""", now, now + 1000,
+        )
+        assertEquals(false, ConfederationProfileManager.recordStatement(db, outsideChange, seal(key(4), outsideChange), npub(polis)))
+        assertEquals(ConfederationChangeState.OPEN, ConfederationProfileManager.status(db, change.id)?.state)
+    }
+
+    @Test
+    fun `an outside answer before its change is rejected and never gets a line`() = runBlocking<Unit> {
+        val objection = ConfederationChangeStatements.objection(npub(key(4)), change, "Outside", now + 5)
+        assertEquals(false, ConfederationProfileManager.recordStatement(db, objection, seal(key(4), objection), npub(polis)))
+        ConfederationProfileManager.recordStatement(db, changeRumor, seal(agora, changeRumor), npub(polis))
+        assertEquals(ConfederationChangeState.OPEN, ConfederationProfileManager.status(db, change.id)?.state)
+        assertEquals(listOf(ChatMessage.TYPE_CONFEDERATION_PROFILE_PROPOSED), lines(polis).map { it.messageType })
     }
 
     @Test

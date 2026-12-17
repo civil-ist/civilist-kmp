@@ -256,9 +256,16 @@ today. confederation-profile.md's test "a role holder who is no longer an admin 
 for B's seat on B's voucher" stays true.
 
 A founder **removed** from A is no longer in A's room and hears nothing more about the
-confederation, so their seat goes quiet. This is the one change from today, where they would
-still be in the confederation's room. A group that removes someone has said that person no
-longer speaks for it, so this is the intended outcome, not a loss.
+confederation. The seat is revoked independently of any other seats its holder has: their device
+answers no for it, a device whose live MLS membership proves the removal does not accept its later
+rounds for that seat, and an already-fixed selection containing it fails so a new attempt, with a
+new id and fresh nonces, can select from the remaining seats. A person removed from one group but
+still present in another keeps signing for the other seat.
+
+This is a local, per-seat boundary. A device that does not hold A's live group state cannot prove
+an A seat's removal and still relies on the formation roster and the room transport; it does not
+fail closed on groups it cannot read. Demotion is different from removal: a demoted founder is
+still a current member and keeps the seat.
 
 Admins who joined A after formation still hold no seat. Re-seating people is governance of the
 roster, which is out of scope here as it was before (confederation.md Phase 15).

@@ -19,6 +19,7 @@ import mobi.giza.compose.database.model.FrostSigningSession
 import mobi.giza.compose.database.model.GroupSignedEvent
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.model.InboxKeyState
+import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.repository.DatabaseGroupInboxRepository
 import mobi.giza.compose.network.dto.RelayDTO
@@ -27,6 +28,7 @@ import mobi.giza.compose.network.relays.NostrPublishResult
 import mobi.giza.compose.network.sockets.NostrIncomingMessage
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.nostr.inbox.InboxAnnouncement
+import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
 import mobi.giza.compose.text.ProposedEvent
 
 /**
@@ -69,6 +71,18 @@ class InboxAnnouncementJvmTest {
     private suspend fun GroupInboxHarness.Device.awaiting(session: FrostSigningSession): Boolean {
         val current = assertNotNull(db.frostSigningSessionDao().getSessionById(session.id))
         return FrostSigningManager.isAwaitingApproval(current, db.frostSigningSessionDao().getItems(session.id))
+    }
+
+    private suspend fun deliver(row: MarmotInnerEvent, to: GroupInboxHarness.Device) {
+        check(to.received.add(row.id))
+        to.db.marmotInnerEventDao().upsert(row.copy())
+        val event = Event(row.id, row.publicKey, row.createdAt.epochSeconds, row.kind, row.tags, row.content, "")
+        when {
+            FrostSigningEvents.isFrostSigningKind(row.kind) ->
+                FrostSigningManager.processSigningPayload(to.db, to.room(), event, to.publicKey)
+            InboxKeyRitualEvents.isInboxKeyKind(row.kind) ->
+                InboxKeyRitualManager.process(to.db, to.room(), event, to.publicKey, to.secret)
+        }
     }
 
     /** Makes the first key and has Bob approve its announcement. */
@@ -125,6 +139,96 @@ class InboxAnnouncementJvmTest {
             assertNotNull(keys[1].secretKey, "a retired key is kept, to open with")
         }
         assertTrue(alice.lines(setOf(ChatMessage.TYPE_INBOX_ANNOUNCED)).any { it.content.startsWith("The group changed its inbox key") })
+    }
+
+    @Test
+    fun `an unrelated key cannot be approved while any ceremony is running`() = runBlocking<Unit> {
+        val (alice, bob, carol) = group()
+        InboxKeyRitualManager.propose(alice.db, alice.room(), alice.publicKey, alice.secret)
+        harness.pump(except = setOf(carol))
+        val session = proposeByHand(alice, InboxAnnouncement.keyTemplate("e".repeat(64), now))
+        harness.pump(except = setOf(carol))
+
+        val pending = assertNotNull(bob.db.frostSigningSessionDao().getSessionById(session.id))
+        val items = bob.db.frostSigningSessionDao().getItems(session.id)
+        assertNull(pending.approvalRequestedAt)
+        assertFalse(bob.awaiting(session))
+        assertFalse(InboxRefusal.vouchesFor(bob.db, bob.room(), pending, items))
+
+        FrostSigningManager.approve(bob.db, bob.room(), session.id)
+        harness.pump(except = setOf(carol))
+
+        val after = assertNotNull(bob.db.frostSigningSessionDao().getSessionById(session.id))
+        assertNull(after.signApprovedAt)
+        assertNull(after.signDeclinedAt)
+        val ownSigningMessages = bob.db.marmotInnerEventDao()
+            .getByChatRoomAndKinds(harness.roomId, listOf(FrostSigningEvents.NONCE, FrostSigningEvents.PARTIAL_SIGNATURE))
+            .filter { it.publicKey == bob.publicKey }
+        assertEquals(emptyList(), ownSigningMessages)
+    }
+
+    @Test
+    fun `a held rotation key is not vouched for without admin policy`() = runBlocking<Unit> {
+        val (alice, bob, _) = group()
+        announced(alice, bob)
+        InboxKeyRitualManager.propose(bob.db, bob.room(), bob.publicKey, bob.secret)
+        harness.pump()
+        val rotatedKey = bob.keys().first { it.generation == 1 }.publicKey
+        val session = proposeByHand(alice, InboxAnnouncement.keyTemplate(rotatedKey, now))
+        RoomAdmins.override = { null }
+        harness.pump()
+
+        val stored = assertNotNull(bob.db.frostSigningSessionDao().getSessionById(session.id))
+        val items = bob.db.frostSigningSessionDao().getItems(session.id)
+        assertFalse(InboxRefusal.vouchesFor(bob.db, bob.room(), stored, items))
+    }
+
+    @Test
+    fun `a legitimate early announcement becomes actionable when its ceremony completes`() = runBlocking<Unit> {
+        val (alice, bob, carol) = group()
+        val ceremony = InboxKeyRitualManager.propose(alice.db, alice.room(), alice.publicKey, alice.secret)
+        while (alice.keys().isEmpty()) {
+            var moved = false
+            for (from in listOf(alice, bob, carol)) for (to in listOf(alice, bob, carol)) {
+                if (from === to) continue
+                val rows = from.db.marmotInnerEventDao()
+                    .getByChatRoomAndKinds(harness.roomId, InboxKeyRitualEvents.ALL.toList())
+                    .filter { it.publicKey == from.publicKey }
+                    .sortedWith(compareBy({ it.createdAt }, { it.kind }))
+                for (row in rows) {
+                    if (row.id in to.received || (row.kind == InboxKeyRitualEvents.CERTIFICATE && to === bob)) continue
+                    deliver(row, to)
+                    moved = true
+                }
+            }
+            assertTrue(moved, "Alice can finish without Bob receiving the certificate")
+        }
+        assertTrue(assertNotNull(bob.ceremony(ceremony.id)).isRunning)
+        val announcement = alice.sessions().single()
+        val proposal = alice.db.marmotInnerEventDao()
+            .getByChatRoomAndKinds(harness.roomId, listOf(FrostSigningEvents.PROPOSAL))
+            .single { FrostSigningEvents.parseSessionId(it.tags) == announcement.id }
+
+        deliver(proposal, bob)
+
+        val pending = assertNotNull(bob.db.frostSigningSessionDao().getSessionById(announcement.id))
+        assertNull(pending.approvalRequestedAt)
+        assertFalse(bob.awaiting(announcement))
+        val certificate = alice.db.marmotInnerEventDao()
+            .getByChatRoomAndKinds(harness.roomId, listOf(InboxKeyRitualEvents.CERTIFICATE))
+            .single()
+
+        deliver(certificate, bob)
+
+        val ready = assertNotNull(bob.db.frostSigningSessionDao().getSessionById(announcement.id))
+        assertNotNull(ready.approvalRequestedAt)
+        assertTrue(bob.awaiting(announcement))
+        FrostSigningManager.approve(bob.db, bob.room(), announcement.id)
+        harness.pump()
+        assertEquals(FrostSigningStage.COMPLETE, alice.db.frostSigningSessionDao().getSessionById(announcement.id)?.stage)
+        assertEquals(FrostSigningStage.COMPLETE, bob.db.frostSigningSessionDao().getSessionById(announcement.id)?.stage)
+        assertEquals(InboxKeyState.ANNOUNCED, bob.keys().single().state)
+        assertEquals(ceremony.id, bob.keys().single().ceremonyId)
     }
 
     private suspend fun proposeByHand(from: GroupInboxHarness.Device, vararg templates: EventTemplate<Event>): FrostSigningSession =
