@@ -1889,7 +1889,7 @@ object FrostSigningManager {
             return
         }
         if (expiredGroupDm || database.groupDmScrubJobDao().hasSigningSession(session.id) ||
-            database.groupDmScrubJobDao().hasPendingAdminRemoval(session.chatRoomId)
+            (GroupDmRefusal.involvesItems(items) && database.groupDmScrubJobDao().hasPendingAdminRemoval(session.chatRoomId))
         ) {
             logger.i("Signing session ${session.id} finished after its group message expired or admin removal began; leaving its artifacts for the scrub job")
             return

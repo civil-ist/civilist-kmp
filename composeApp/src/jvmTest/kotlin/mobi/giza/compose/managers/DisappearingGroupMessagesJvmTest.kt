@@ -9,6 +9,7 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip44Encryption.Nip44v2
 import com.vitorpamplona.quartz.nip59Giftwrap.rumors.RumorAssembler
 import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
+import fr.acinq.bitcoin.PrivateKey
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,6 +24,7 @@ import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.crypto.FrostSigningStateAuth
 import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.DkgSession
 import mobi.giza.compose.database.model.FrostSigningItem
 import mobi.giza.compose.database.model.FrostSigningSession
 import mobi.giza.compose.database.model.GroupConversationKey
@@ -38,6 +40,7 @@ import mobi.giza.compose.database.model.MarmotGroupEvent
 import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Profile
+import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.nostr.DisappearingMessages.DAY
@@ -477,5 +480,65 @@ class DisappearingGroupMessagesJvmTest {
         val job = assertNotNull(db.groupDmScrubJobDao().get(group, sent.id))
         assertNotNull(job.artifactsDeletedAt)
         assertNotNull(job.storageScrubbedAt)
+    }
+
+    @Test
+    fun `pending admin removal suppresses group DM completion without dropping non-DM sessions`(): Unit = runBlocking {
+        seed()
+        val signerKey = KeyPair()
+        val thresholdPublicKey = PrivateKey(signerKey.privKey!!).publicKey().value.toHex()
+        val dkgId = "dkg-pending-removal-check"
+        db.dkgSessionDao().upsert(
+            DkgSession(
+                id = dkgId,
+                chatRoomId = group,
+                coordinatorPublicKey = user,
+                userPublicKey = user,
+                threshold = 1,
+                participantCount = 1,
+                stage = DkgRitualStage.COMPLETE,
+                hostPublicKey = "02" + "1".repeat(64),
+                round1Random = "00".repeat(32),
+                round2AuxRandom = "00".repeat(32),
+                thresholdPublicKey = thresholdPublicKey,
+            )
+        )
+        db.groupDmScrubJobDao().enqueueAdminRemoval(group)
+        assertTrue(db.groupDmScrubJobDao().hasPendingAdminRemoval(group))
+
+        val room = assertNotNull(db.chatRoomDao().findChatRoomById(group))
+        suspend fun runSignatureDelivery(sessionId: String, kind: Int, tags: Array<Array<String>>, content: String): Event {
+            val signed = NostrSignerSync(signerKey).sign<Event>(createdAt, kind, tags, content)
+            val unsignedJson = RumorAssembler.assembleRumor<Event>(
+                pubKey = signed.pubKey,
+                ev = EventTemplate(signed.createdAt, signed.kind, signed.tags, signed.content),
+            ).toJson()
+            val session = signingSession(sessionId, FrostSigningStage.COLLECTING_PARTIAL_SIGNATURES).copy(
+                dkgSessionId = dkgId,
+            )
+            val item = FrostSigningItem(
+                sessionId = sessionId,
+                itemIndex = 0,
+                unsignedEventJson = unsignedJson,
+                eventId = signed.id,
+                nonceRandom = "",
+                signature = null,
+            )
+            db.frostSigningSessionDao().upsertSessionAndItems(session, listOf(item))
+            val sigEvent = RumorAssembler.assembleRumor<Event>(
+                pubKey = user,
+                ev = EventTemplate(createdAt, FrostSigningEvents.SIGNATURE, FrostSigningEvents.assembleTags(sessionId), signed.sig),
+            )
+            FrostSigningManager.processSigningPayload(db, room, sigEvent, user)
+            return signed
+        }
+
+        val nonDmEvent = runSignatureDelivery("non-dm-during-removal-0001", 1, emptyArray(), "governance or group note")
+        assertEquals(FrostSigningStage.COMPLETE, db.frostSigningSessionDao().getSessionById("non-dm-during-removal-0001")?.stage)
+        assertNotNull(db.groupSignedEventDao().getById(nonDmEvent.id))
+
+        val groupDmSeal = runSignatureDelivery("group-dm-during-removal-0002", SealEvent.KIND, emptyArray(), "sealed group dm")
+        assertEquals(FrostSigningStage.COMPLETE, db.frostSigningSessionDao().getSessionById("group-dm-during-removal-0002")?.stage)
+        assertNull(db.groupSignedEventDao().getById(groupDmSeal.id))
     }
 }
