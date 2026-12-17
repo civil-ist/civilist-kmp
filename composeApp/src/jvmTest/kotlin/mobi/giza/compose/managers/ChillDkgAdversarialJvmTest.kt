@@ -203,20 +203,33 @@ class ChillDkgAdversarialJvmTest {
             val receiver = network.devices[1]
             val before = snapshot(receiver, ceremony.id)
             val ownHost = ChillDkgRitualManager.deriveHostPublicKey(receiver.privateKey).value.toHex()
+            val validPinA = "1".repeat(64)
+            val validPinB = "2".repeat(64)
 
-            ingress(
-                network,
-                receiver,
-                ritualEvent(
-                    pubKey = receiver.publicKey,
-                    kind = DkgRitualEvents.HOST_KEY,
-                    tags = DkgRitualEvents.assembleTags(ceremony.id) +
-                        arrayOf(DkgKeyPackageTag.TAG_NAME, "not-a-key-package"),
-                    content = ownHost,
+            listOf(
+                arrayOf(arrayOf(DkgKeyPackageTag.TAG_NAME, "not-a-key-package")),
+                arrayOf(
+                    DkgKeyPackageTag.assemble(validPinA),
+                    arrayOf(DkgKeyPackageTag.TAG_NAME, "not-a-key-package"),
                 ),
-            )
+                arrayOf(
+                    DkgKeyPackageTag.assemble(validPinA),
+                    DkgKeyPackageTag.assemble(validPinB),
+                ),
+            ).forEach { extraTags ->
+                ingress(
+                    network,
+                    receiver,
+                    ritualEvent(
+                        pubKey = receiver.publicKey,
+                        kind = DkgRitualEvents.HOST_KEY,
+                        tags = DkgRitualEvents.assembleTags(ceremony.id) + extraTags,
+                        content = ownHost,
+                    ),
+                )
 
-            assertEquals(before, snapshot(receiver, ceremony.id))
+                assertEquals(before, snapshot(receiver, ceremony.id))
+            }
         }
     }
 
@@ -557,6 +570,91 @@ class ChillDkgAdversarialJvmTest {
                 ChillDkgRitualManager.beforeCompleteCommitForTest = null
                 ChillDkgRitualManager.beforeFailCommitForTest = null
                 ChillDkgRitualManager.beforeNonterminalUpdateForTest = null
+                ChillDkgRitualManager.beforePublishOwnForTest = null
+            }
+        }
+    }
+
+    @Test
+    fun `concurrent proposeRitual folds into one proposal and abandon at publishHostKey suppresses host key`(): Unit = runBlocking {
+        CeremonyNetwork.nip17(size = 2).use { network ->
+            val alice = network.coordinator
+            val gate = CompletableDeferred<Unit>()
+            val firstAttempt = async(Dispatchers.Default) {
+                gate.await()
+                network.propose(threshold = 2, subject = "Folded")
+            }
+            val secondAttempt = async(Dispatchers.Default) {
+                gate.await()
+                network.propose(threshold = 2, subject = "Folded")
+            }
+            gate.complete(Unit)
+            val s1 = firstAttempt.await()
+            val s2 = secondAttempt.await()
+
+            assertEquals(s1.id, s2.id)
+            assertEquals(1, alice.db.dkgSessionDao().getOwnSessionsForChatRoom(network.roomId).size)
+            assertEquals(
+                1,
+                network.sent(alice, DkgRitualEvents.PROPOSAL).count {
+                    DkgRitualEvents.parseSessionId(it.tags) == s1.id
+                },
+            )
+            assertEquals(
+                1,
+                network.sent(alice, DkgRitualEvents.HOST_KEY).count {
+                    DkgRitualEvents.parseSessionId(it.tags) == s1.id
+                },
+            )
+            assertEquals(1, transcriptCount(network, alice, s1.id, ChatMessage.TYPE_DKG_STARTED))
+        }
+
+        CeremonyNetwork.nip17(size = 2).use { network ->
+            val alice = network.coordinator
+            val publishEntered = CompletableDeferred<String>()
+            val releasePublish = CompletableDeferred<Unit>()
+            ChillDkgRitualManager.beforePublishOwnForTest = { session, kind ->
+                if (kind == DkgRitualEvents.HOST_KEY) {
+                    ChillDkgRitualManager.beforePublishOwnForTest = null
+                    publishEntered.complete(session.id)
+                    releasePublish.await()
+                }
+            }
+
+            try {
+                val proposing = async(Dispatchers.Default) {
+                    network.propose(threshold = 2, subject = "Aborted")
+                }
+                val sessionId = publishEntered.await()
+
+                assertEquals(
+                    1,
+                    network.sent(alice, DkgRitualEvents.PROPOSAL).count {
+                        DkgRitualEvents.parseSessionId(it.tags) == sessionId
+                    },
+                )
+                assertTrue(ChillDkgRitualManager.abandon(alice.db, network.room(alice), sessionId))
+
+                releasePublish.complete(Unit)
+                val proposed = proposing.await()
+                assertEquals(sessionId, proposed.id)
+                assertEquals(DkgRitualStage.FAILED, network.session(alice, sessionId)?.stage)
+                assertTrue(
+                    network.sent(alice, DkgRitualEvents.HOST_KEY).none {
+                        DkgRitualEvents.parseSessionId(it.tags) == sessionId
+                    },
+                )
+                assertNull(
+                    alice.db.dkgSessionDao().getMessage(sessionId, DkgRitualEvents.HOST_KEY, alice.publicKey.lowercase()),
+                )
+                assertEquals(
+                    1,
+                    network.sent(alice, DkgRitualEvents.FAILURE).count {
+                        DkgRitualEvents.parseSessionId(it.tags) == sessionId
+                    },
+                )
+            } finally {
+                releasePublish.complete(Unit)
                 ChillDkgRitualManager.beforePublishOwnForTest = null
             }
         }

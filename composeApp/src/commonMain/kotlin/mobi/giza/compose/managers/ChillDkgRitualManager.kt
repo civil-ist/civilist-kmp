@@ -246,144 +246,149 @@ object ChillDkgRitualManager {
         //
         // Checked before the threshold is, because a running ritual makes the
         // requested threshold moot -- it settled that question when it opened.
-        val running = if (parentChatRoomId == null) {
-            // Still running, under the name asked for. A different name is a
-            // different group (D1). A row from before `subject` existed is named
-            // by its room, which is what it was named by when it opened.
-            val asked = (requestedSubject ?: roomSubject)?.let(::sameName)
-            database.dkgSessionDao()
-                .getRunningOwnSessionsFor(localChatRoom.chatRoom.id)
-                .firstOrNull { (it.subject ?: roomSubject)?.let(::sameName) == asked }
-        } else {
-            // Same parent, same admins -- and still running. A *completed* one is
-            // deliberately not a reason to refuse: it means that subgroup was
-            // made, and a group is entitled to a second one run by the same
-            // people. That was impossible while the ceremony room was derived
-            // from the admins, since asking again handed back the first
-            // ceremony's key and the "new" subgroup was the old one renamed.
-            database.dkgSessionDao().getLatestSubgroupSessionFor(
-                chatRoomId = localChatRoom.chatRoom.id,
-                parentChatRoomId = parentChatRoomId,
-                participantPublicKeys = DkgSession.formatParticipants(members).orEmpty()
-            )?.takeIf {
-                it.stage != DkgRitualStage.FAILED && it.stage != DkgRitualStage.COMPLETE
+        val (session, created) = database.withWriteTransaction {
+            val running = if (parentChatRoomId == null) {
+                // Still running, under the name asked for. A different name is a
+                // different group (D1). A row from before `subject` existed is named
+                // by its room, which is what it was named by when it opened.
+                val asked = (requestedSubject ?: roomSubject)?.let(::sameName)
+                database.dkgSessionDao()
+                    .getRunningOwnSessionsFor(localChatRoom.chatRoom.id)
+                    .firstOrNull { (it.subject ?: roomSubject)?.let(::sameName) == asked }
+            } else {
+                // Same parent, same admins -- and still running. A *completed* one is
+                // deliberately not a reason to refuse: it means that subgroup was
+                // made, and a group is entitled to a second one run by the same
+                // people. That was impossible while the ceremony room was derived
+                // from the admins, since asking again handed back the first
+                // ceremony's key and the "new" subgroup was the old one renamed.
+                database.dkgSessionDao().getLatestSubgroupSessionFor(
+                    chatRoomId = localChatRoom.chatRoom.id,
+                    parentChatRoomId = parentChatRoomId,
+                    participantPublicKeys = DkgSession.formatParticipants(members).orEmpty()
+                )?.takeIf {
+                    it.stage != DkgRitualStage.FAILED && it.stage != DkgRitualStage.COMPLETE
+                }
             }
-        }
 
-        if (running != null) {
-            logger.i(
-                "Room ${localChatRoom.chatRoom.id} is already running ritual " +
-                    "${running.id}; not opening another"
+            if (running != null) {
+                logger.i(
+                    "Room ${localChatRoom.chatRoom.id} is already running ritual " +
+                        "${running.id}; not opening another"
+                )
+                return@withWriteTransaction running to false
+            }
+
+            // Everyone in a ceremony has to be able to hear it. In a NIP-17 room a
+            // gift wrap is sealed per p-tag so this was true by construction; in a
+            // Marmot room a message reaches the MLS tree and nobody else, so a
+            // participant outside it is an `n` that can never be met. Checked here
+            // because `SubgroupManager.refuseSubgroup` checking it is a screen not
+            // drawing something, which is not a guard.
+            val room = memberPublicKeys(localChatRoom) + localChatRoom.chatRoom.userPublicKey.lowercase()
+            require(room.containsAll(members)) {
+                "A ceremony in ${localChatRoom.chatRoom.id} cannot include " +
+                    "${(members - room).joinToString { it.take(8) }}, who are not in it"
+            }
+
+            // A Marmot room's id is derived from the key it already has, so a ceremony
+            // of its own would make a key the room could never answer to. It hosts its
+            // subgroups' ceremonies and nothing else. The screens stopped offering one
+            // here, and this is what makes that a rule rather than a screen not drawing
+            // a button -- see docs/ceremony-creation.md.
+            require(parentChatRoomId != null || !isMarmotRoom(localChatRoom)) {
+                "${localChatRoom.chatRoom.id} is a Marmot room; it can only host a subgroup's ceremony"
+            }
+
+            require(members.size >= MINIMUM_PARTICIPANTS) {
+                "A shared key needs at least $MINIMUM_PARTICIPANTS members, this ceremony has ${members.size}"
+            }
+            require(threshold in Quorum.range(members.size)) {
+                "Quorum $threshold is outside ${Quorum.range(members.size)} for ${members.size} members"
+            }
+
+            // A subgroup is named by whoever is making it. Falling back to the room
+            // there would name a child after its parent, which is the one name it
+            // must not have -- the certificate the parent signs is over this string.
+            //
+            // A group's own ceremony falls back to the room's name only when the room
+            // holds no other group: the room keeps its first group's name (D3), so a
+            // second group named by it would be the first one's namesake, and the room
+            // its key makes would be another `&Ekklesia`. The screens that open one
+            // always name it; reaching this without a name is a bug in the caller.
+            val holdsAnotherGroup = parentChatRoomId == null && database.dkgSessionDao()
+                .getOwnSessionsForChatRoom(localChatRoom.chatRoom.id)
+                .any { it.stage != DkgRitualStage.FAILED }
+
+            require(parentChatRoomId != null || requestedSubject != null || !holdsAnotherGroup) {
+                "${localChatRoom.chatRoom.id} already holds a group of its own; another needs a name of its own"
+            }
+
+            val ceremonySubject = requestedSubject
+                ?: roomSubject?.takeIf { parentChatRoomId == null && !holdsAnotherGroup }
+
+            val sessionId = RandomInstance.bytes(32).toHex()
+
+            val createdSession = DkgSession(
+                id = sessionId,
+                chatRoomId = localChatRoom.chatRoom.id,
+                coordinatorPublicKey = userPublicKey,
+                userPublicKey = userPublicKey,
+                threshold = threshold,
+                // The `n` every other device will derive from this proposal's p-tags,
+                // which `broadcast` assembles from exactly this set.
+                participantCount = members.size,
+                // And the set itself, because the room can no longer be asked: a
+                // subgroup's ceremony runs in the parent's room over a subset of it.
+                participantPublicKeys = DkgSession.formatParticipants(members),
+                subject = ceremonySubject,
+                hostPublicKey = deriveHostPublicKey(nostrPrivateKey).value.toHex(),
+                // Fresh per session. Persisted because participantStep1/2 are pure in
+                // it, which is what makes the whole ritual restart-safe.
+                round1Random = RandomInstance.bytes(32).toHex(),
+                round2AuxRandom = RandomInstance.bytes(32).toHex(),
+                // Opening a ceremony is already the act of agreeing to be in it, so this
+                // member is never asked about it: joining is the only approval a
+                // ceremony asks for, and this is it.
+                hostKeyApprovedAt = Clock.System.now(),
+                // What this ceremony is for, if it is for anything in particular. The
+                // coordinator's own copy of the claim they are about to put on the
+                // proposal -- unverified there and unverified here, and read for
+                // nothing but a screen's title and a way back into an unfinished
+                // subgroup flow. See `DkgSession.parentChatRoomId`.
+                parentChatRoomId = parentChatRoomId
             )
-            return running
+            database.dkgSessionDao().upsert(createdSession)
+            announceStarted(database, createdSession)
+
+            logger.i("Proposing DKG ritual $sessionId: $threshold-of-${members.size}")
+
+            broadcast(
+                database = database,
+                localChatRoom = localChatRoom,
+                session = createdSession,
+                kind = DkgRitualEvents.PROPOSAL,
+                content = "",
+                includeThreshold = true,
+                // Only on the proposal. Every later message belongs to a session the
+                // receiver already has both of these on, so repeating them would be
+                // bytes per round to say something already settled -- and would give a
+                // later message a say in what an opened ceremony is for.
+                includeParent = true,
+                // What the room this key derives is to be called. For a group's own
+                // ceremony that is the NIP-17 room's name, which until this tag
+                // existed reached nobody but its creator --
+                // `NostrDao.getOrCreateNip17ChatRoom` has always read a subject off
+                // the payload that first tells it about a room, and a ritual proposal
+                // is routinely that payload. For a subgroup it is the only way the
+                // name travels at all, since the child has no room yet and the room
+                // this runs in is the parent's.
+                subject = ceremonySubject
+            )
+            createdSession to true
         }
 
-        // Everyone in a ceremony has to be able to hear it. In a NIP-17 room a
-        // gift wrap is sealed per p-tag so this was true by construction; in a
-        // Marmot room a message reaches the MLS tree and nobody else, so a
-        // participant outside it is an `n` that can never be met. Checked here
-        // because `SubgroupManager.refuseSubgroup` checking it is a screen not
-        // drawing something, which is not a guard.
-        val room = memberPublicKeys(localChatRoom) + localChatRoom.chatRoom.userPublicKey.lowercase()
-        require(room.containsAll(members)) {
-            "A ceremony in ${localChatRoom.chatRoom.id} cannot include " +
-                "${(members - room).joinToString { it.take(8) }}, who are not in it"
-        }
-
-        // A Marmot room's id is derived from the key it already has, so a ceremony
-        // of its own would make a key the room could never answer to. It hosts its
-        // subgroups' ceremonies and nothing else. The screens stopped offering one
-        // here, and this is what makes that a rule rather than a screen not drawing
-        // a button -- see docs/ceremony-creation.md.
-        require(parentChatRoomId != null || !isMarmotRoom(localChatRoom)) {
-            "${localChatRoom.chatRoom.id} is a Marmot room; it can only host a subgroup's ceremony"
-        }
-
-        require(members.size >= MINIMUM_PARTICIPANTS) {
-            "A shared key needs at least $MINIMUM_PARTICIPANTS members, this ceremony has ${members.size}"
-        }
-        require(threshold in Quorum.range(members.size)) {
-            "Quorum $threshold is outside ${Quorum.range(members.size)} for ${members.size} members"
-        }
-
-        // A subgroup is named by whoever is making it. Falling back to the room
-        // there would name a child after its parent, which is the one name it
-        // must not have -- the certificate the parent signs is over this string.
-        //
-        // A group's own ceremony falls back to the room's name only when the room
-        // holds no other group: the room keeps its first group's name (D3), so a
-        // second group named by it would be the first one's namesake, and the room
-        // its key makes would be another `&Ekklesia`. The screens that open one
-        // always name it; reaching this without a name is a bug in the caller.
-        val holdsAnotherGroup = parentChatRoomId == null && database.dkgSessionDao()
-            .getOwnSessionsForChatRoom(localChatRoom.chatRoom.id)
-            .any { it.stage != DkgRitualStage.FAILED }
-
-        require(parentChatRoomId != null || requestedSubject != null || !holdsAnotherGroup) {
-            "${localChatRoom.chatRoom.id} already holds a group of its own; another needs a name of its own"
-        }
-
-        val ceremonySubject = requestedSubject
-            ?: roomSubject?.takeIf { parentChatRoomId == null && !holdsAnotherGroup }
-
-        val sessionId = RandomInstance.bytes(32).toHex()
-
-        val session = DkgSession(
-            id = sessionId,
-            chatRoomId = localChatRoom.chatRoom.id,
-            coordinatorPublicKey = userPublicKey,
-            userPublicKey = userPublicKey,
-            threshold = threshold,
-            // The `n` every other device will derive from this proposal's p-tags,
-            // which `broadcast` assembles from exactly this set.
-            participantCount = members.size,
-            // And the set itself, because the room can no longer be asked: a
-            // subgroup's ceremony runs in the parent's room over a subset of it.
-            participantPublicKeys = DkgSession.formatParticipants(members),
-            subject = ceremonySubject,
-            hostPublicKey = deriveHostPublicKey(nostrPrivateKey).value.toHex(),
-            // Fresh per session. Persisted because participantStep1/2 are pure in
-            // it, which is what makes the whole ritual restart-safe.
-            round1Random = RandomInstance.bytes(32).toHex(),
-            round2AuxRandom = RandomInstance.bytes(32).toHex(),
-            // Opening a ceremony is already the act of agreeing to be in it, so this
-            // member is never asked about it: joining is the only approval a
-            // ceremony asks for, and this is it.
-            hostKeyApprovedAt = Clock.System.now(),
-            // What this ceremony is for, if it is for anything in particular. The
-            // coordinator's own copy of the claim they are about to put on the
-            // proposal -- unverified there and unverified here, and read for
-            // nothing but a screen's title and a way back into an unfinished
-            // subgroup flow. See `DkgSession.parentChatRoomId`.
-            parentChatRoomId = parentChatRoomId
-        )
-        database.dkgSessionDao().upsert(session)
-        announceStarted(database, session)
-
-        logger.i("Proposing DKG ritual $sessionId: $threshold-of-${members.size}")
-
-        broadcast(
-            database = database,
-            localChatRoom = localChatRoom,
-            session = session,
-            kind = DkgRitualEvents.PROPOSAL,
-            content = "",
-            includeThreshold = true,
-            // Only on the proposal. Every later message belongs to a session the
-            // receiver already has both of these on, so repeating them would be
-            // bytes per round to say something already settled -- and would give a
-            // later message a say in what an opened ceremony is for.
-            includeParent = true,
-            // What the room this key derives is to be called. For a group's own
-            // ceremony that is the NIP-17 room's name, which until this tag
-            // existed reached nobody but its creator --
-            // `NostrDao.getOrCreateNip17ChatRoom` has always read a subject off
-            // the payload that first tells it about a room, and a ritual proposal
-            // is routinely that payload. For a subgroup it is the only way the
-            // name travels at all, since the child has no room yet and the room
-            // this runs in is the parent's.
-            subject = ceremonySubject
-        )
+        if (!created) return session
 
         publishHostKey(database, localChatRoom, session)
 
@@ -628,20 +633,25 @@ object ChillDkgRitualManager {
             // signature turns up two steps later, on the birth certificate.
             parentChatRoomId = DkgRitualEvents.parseParentChatRoomId(innerEvent.tags)
         )
-        database.dkgSessionDao().upsert(session)
-        announceStarted(database, session)
+        val (storedSession, inserted) = database.withWriteTransaction {
+            database.dkgSessionDao().getSessionById(sessionId)?.let { return@withWriteTransaction it to false }
+            database.dkgSessionDao().upsert(session)
+            announceStarted(database, session)
+            // Deliberately publishes nothing. This used to put the device's host key on
+            // the wire, which meant a relay delivering an event was enough to enrol its
+            // owner in the group's permanent signing quorum. The session is recorded so
+            // the ritual can be shown and stored messages replayed; [advance] sends
+            // nothing until [approve] has been called.
+            announceApprovalNeeded(database, session, DkgApprovalStep.HOST_KEY)
+            session to true
+        }
+        if (!inserted) return storedSession
 
         logger.i("Recorded DKG ritual $sessionId ($threshold-of-${members.size}); awaiting approval")
 
-        // Deliberately publishes nothing. This used to put the device's host key on
-        // the wire, which meant a relay delivering an event was enough to enrol its
-        // owner in the group's permanent signing quorum. The session is recorded so
-        // the ritual can be shown and stored messages replayed; [advance] sends
-        // nothing until [approve] has been called.
-        announceApprovalNeeded(database, session, DkgApprovalStep.HOST_KEY)
-        replayStoredMessages(database, localChatRoom, session)
+        replayStoredMessages(database, localChatRoom, storedSession)
 
-        return session
+        return storedSession
     }
 
     /**
@@ -747,17 +757,18 @@ object ChillDkgRitualManager {
                     return true
                 }
 
-                val keyPackageEventId = if (innerEvent.kind == DkgRitualEvents.HOST_KEY) {
-                    DkgRitualEvents.parseKeyPackageEventId(innerEvent.tags)
+                val keyPackageTags = if (innerEvent.kind == DkgRitualEvents.HOST_KEY) {
+                    innerEvent.tags.filter { it.firstOrNull() == DkgKeyPackageTag.TAG_NAME }
                 } else {
-                    null
+                    emptyList()
                 }
-                if (
-                    innerEvent.kind == DkgRitualEvents.HOST_KEY &&
-                    innerEvent.tags.any { it.firstOrNull() == DkgKeyPackageTag.TAG_NAME } &&
-                    keyPackageEventId == null
-                ) {
-                    logger.w("Ritual ${session.id}: HOST_KEY has a malformed KeyPackage pin; ignoring")
+                val keyPackageEventId = when (keyPackageTags.size) {
+                    0 -> null
+                    1 -> DkgKeyPackageTag.parse(keyPackageTags.single())?.keyPackageEventId
+                    else -> null
+                }
+                if (keyPackageTags.isNotEmpty() && keyPackageEventId == null) {
+                    logger.w("Ritual ${session.id}: HOST_KEY has malformed or duplicate KeyPackage pin(s); ignoring")
                     return true
                 }
 
