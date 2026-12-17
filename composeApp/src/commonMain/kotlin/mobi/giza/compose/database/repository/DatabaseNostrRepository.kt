@@ -72,6 +72,7 @@ import mobi.giza.compose.managers.ConfederationActor
 import mobi.giza.compose.managers.ConfederationRitualManager
 import mobi.giza.compose.managers.ConfederationSigningManager
 import mobi.giza.compose.managers.FrostSigningManager
+import mobi.giza.compose.managers.InboxFollowThrough
 import mobi.giza.compose.managers.ShareRefreshManager
 import mobi.giza.compose.managers.StoredSecretManager
 import mobi.giza.compose.managers.InboxKeyRitualManager
@@ -344,6 +345,7 @@ class DatabaseNostrRepository(
         return storeNostrEventMutex.withLock {
             val userPublicKey = activeKeyPair.pubKey.toHexKey()
             FrostSigningManager.resumeCompleted(database, userPublicKey)
+            InboxFollowThrough.resumeCompleted(database, userPublicKey)
             ChillDkgRitualManager.resumeRunning(
                 database = database,
                 userPublicKey = userPublicKey,

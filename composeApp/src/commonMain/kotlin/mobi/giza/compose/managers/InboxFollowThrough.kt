@@ -53,7 +53,9 @@ object InboxFollowThrough {
                     } else {
                         FrostSigningManager.resumeInboxAnnouncements(database, room, userPublicKey)
                     }
-                    FrostSigningManager.resumeAnswered(database, room)
+                    if (key.state == InboxKeyState.HELD) {
+                        FrostSigningManager.resumeAnswered(database, room)
+                    }
                     GroupInboxManager.reopen(database, key.chatRoomId, userPublicKey)
                 }.onFailure {
                     if (it is CancellationException) throw it

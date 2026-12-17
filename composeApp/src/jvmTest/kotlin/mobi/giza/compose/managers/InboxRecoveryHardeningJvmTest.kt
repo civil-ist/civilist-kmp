@@ -29,14 +29,18 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
@@ -759,6 +763,57 @@ class InboxRecoveryHardeningJvmTest {
             assertTrue(dao.getMessages(harness.roomId).none { it.signingSessionId == reply.id })
         } finally {
             InboxReplies.nowSecondsForTest = null
+        }
+    }
+
+    @Test
+    fun `GovernanceFollowThrough observe settles without looping on an announced inbox key with completed sessions`() = runBlocking<Unit> {
+        val (alice, bob, _) = group()
+        announceFirstKey(alice, bob)
+        val inboxKey = alice.keys().single()
+        assertEquals(InboxKeyState.ANNOUNCED, inboxKey.state)
+
+        // Add a completed reply session under the same group as another completed session present on disk.
+        assertNotNull(GroupInboxManager.receive(alice.db, mailTo(inboxKey.publicKey, "Trigger check"), alice.publicKey))
+        val conversation = alice.db.groupInboxDao().getMessages(harness.roomId).single().conversationId
+        val reply = InboxReplies.propose(alice.db, alice.room(), alice.publicKey, conversation, "Ack")
+        harness.pump()
+        FrostSigningManager.approve(bob.db, bob.room(), reply.id)
+        harness.pump()
+        assertEquals(FrostSigningStage.COMPLETE, alice.db.frostSigningSessionDao().getSessionById(reply.id)?.stage)
+
+        val beforeUpdatedAt = alice.db.groupSignedEventDao().getByKind(InboxAnnouncement.KEY_KIND).associate { it.id to it.updatedAt }
+        assertTrue(beforeUpdatedAt.isNotEmpty())
+
+        val emissions = Channel<List<GroupSignedEvent>>(Channel.UNLIMITED)
+        val watcher = launch {
+            alice.db.groupSignedEventDao().observeByKind(InboxAnnouncement.KEY_KIND).collect { emissions.send(it) }
+        }
+        val observerJob = launch(Dispatchers.Default) {
+            GovernanceFollowThrough.observe(alice.db, KeyPair(alice.secret), alice.secret)
+        }
+
+        try {
+            // Wait for the initial Room emission and initial GovernanceFollowThrough.observe pass.
+            withTimeout(2_000) { emissions.receive() }
+            delay(300)
+            while (emissions.tryReceive().isSuccess) {
+                // drain any startup emission before asserting steadiness
+            }
+
+            // Drive InboxRotation.pass and InboxFollowThrough.resumeCompleted directly while observe() runs.
+            InboxRotation.pass(alice.db, alice.publicKey, alice.secret)
+            InboxFollowThrough.resumeCompleted(alice.db, alice.publicKey)
+
+            assertNull(
+                withTimeoutOrNull(500) { emissions.receive() },
+                "GovernanceFollowThrough.observe + InboxFollowThrough must not re-emit GroupSignedEvent rows in a loop"
+            )
+            val afterUpdatedAt = alice.db.groupSignedEventDao().getByKind(InboxAnnouncement.KEY_KIND).associate { it.id to it.updatedAt }
+            assertEquals(beforeUpdatedAt, afterUpdatedAt)
+        } finally {
+            observerJob.cancelAndJoin()
+            watcher.cancelAndJoin()
         }
     }
 }
