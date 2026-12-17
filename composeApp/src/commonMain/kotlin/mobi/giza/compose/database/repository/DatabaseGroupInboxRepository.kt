@@ -26,6 +26,7 @@ import mobi.giza.compose.managers.InboxAnnouncements
 import mobi.giza.compose.managers.InboxKeyRitualManager
 import mobi.giza.compose.managers.InboxReplies
 import mobi.giza.compose.managers.InboxRotation
+import mobi.giza.compose.nostr.inbox.InboxAnnouncement
 import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
 import mobi.giza.compose.repository.GroupInboxRepository
 
@@ -42,10 +43,17 @@ class DatabaseGroupInboxRepository(
         database.groupInboxDao().markPublished(eventId, at)
 
     override fun observeRoutes(userPublicKey: HexKey): Flow<List<GroupInboxRepository.Route>> =
-        database.inboxKeyDao().observeHeldKeys(userPublicKey)
+        combine(
+            database.inboxKeyDao().observeHeldKeys(userPublicKey),
+            database.groupSignedEventDao().observeByKind(InboxAnnouncement.RELAYS_KIND),
+            database.groupSignedEventDao().observeByKind(InboxAnnouncement.KEY_KIND),
+            database.nostrEventDao().observeNostrEvents(arrayOf(InboxAnnouncement.KEY_KIND)),
+        ) { keys, _, _, _ -> keys }
             .map { keys -> keys.groupBy({ it.chatRoomId }, { it.publicKey }).entries.sortedBy { it.key }.associate { it.key to it.value } }
-            .distinctUntilChanged()
+            // A sender's newly stored 10044 is what can open mail previously pending on that key.
+            .map { byRoom -> byRoom.keys.forEach { GroupInboxManager.reopen(database, it, userPublicKey) }; byRoom }
             .map { byRoom -> byRoom.map { (room, keys) -> GroupInboxRepository.Route(room, keys, InboxAnnouncements.relaysOf(database, room)) } }
+            .distinctUntilChanged()
 
     override suspend fun receive(wrap: Event, userPublicKey: HexKey, nostrPrivateKey: ByteArray?): GroupInboxMessage? {
         val matchingIdentity = activeIdentity.value

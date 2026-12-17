@@ -318,7 +318,7 @@ class ConfederationStorageJvmTest {
         val first = signedAnnouncement(agora, npub(91), createdAt = 1_795_400_000)
         val second = signedAnnouncement(agora, npub(92), createdAt = 1_795_400_000)
         listOf(first, second).forEach { db.nostrEventDao().upsert(NostrEvent.fromEvent(it)!!) }
-        val expected = listOf(first, second).maxBy { it.id }
+        val expected = listOf(first, second).minBy { it.id }
 
         assertEquals(expected.let { InboxAnnouncement.announcedKeyOf(it) }, InboxReplies.recipientOf(db, npub(1)).encryptionKey)
     }

@@ -114,17 +114,15 @@ object InboxReplies {
         kind: Int,
         valid: (Event) -> Boolean,
     ): Event? {
-        val newestFirst = compareBy<Event>({ it.createdAt }, { it.id })
         val fromRelays = database.nostrEventDao().getNostrEventsByPublicKeyAndKind(publicKey, kind)
             .mapNotNull { runCatching { it.toEvent() }.getOrNull() }
-            .filter { it.verify() && valid(it) }
-            .maxWithOrNull(newestFirst)
         val fromOwnGroup = database.groupSignedEventDao().getByChatRoomIdAndKind(publicKey, kind)
             .filter { it.publicKey.equals(publicKey, ignoreCase = true) }
             .mapNotNull { runCatching { it.toEvent() }.getOrNull() }
-            .filter { it.verify() && valid(it) }
-            .maxWithOrNull(newestFirst)
-        return listOfNotNull(fromRelays, fromOwnGroup).maxWithOrNull(newestFirst)
+        return InboxAnnouncement.newest(
+            (fromRelays + fromOwnGroup).filter { it.verify() && valid(it) },
+            createdAt = { it.createdAt }, id = { it.id },
+        )
     }
 
     /** Whether [publicKey] has said, with a 10044, which key reads their mail (D13's warning when not). */

@@ -9,6 +9,7 @@ import kotlin.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import mobi.giza.compose.database.GizaDatabase
+import mobi.giza.compose.database.dao.GroupInboxWrapLimits
 import mobi.giza.compose.database.model.GiftWrapPayload
 import mobi.giza.compose.nostr.DisappearingMessages
 
@@ -61,6 +62,8 @@ object DisappearingMessageSweeper {
             if (payload.giftWrapSealId == null && DisappearingMessages.classOf(payload.kind) == DisappearingMessages.ExpiryClass.Written) unsent += 1
         }
         val groupMessages = dao.sweepGroupMessages(now)
+        val expiredInboxWraps = database.groupInboxDao().deleteExpiredWraps(now - GroupInboxWrapLimits().recoveryWindow)
+        if (expiredInboxWraps > 0) database.scrubFreedPages()
         val expiredReactions = dao.deleteExpiredChatReactions(now)
         // A confederation's signing rounds, kept while their attempt runs and for the signing floor
         // when this device holds none for them (docs/confederation-room-removal.md, Phase 1).

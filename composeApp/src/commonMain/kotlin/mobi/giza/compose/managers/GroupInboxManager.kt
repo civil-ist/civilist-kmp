@@ -1,17 +1,21 @@
 package mobi.giza.compose.managers
 
+import androidx.room3.withWriteTransaction
 import mobi.giza.compose.nostr.DirectMessagePeerSync
 import mobi.giza.compose.nostr.DisappearingMessages
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import kotlin.time.Clock
+import kotlin.time.Instant
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.GroupInboxMessage
 import mobi.giza.compose.database.model.GroupInboxWrap
 import mobi.giza.compose.database.model.InboxKey
+import mobi.giza.compose.database.dao.GroupInboxWrapLimits
 import mobi.giza.compose.nostr.confederation.ConfederationKinds
 import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
 import mobi.giza.compose.nostr.confederation.ConfederationStatements
@@ -33,6 +37,7 @@ import mobi.giza.compose.nostr.inbox.InboxWrap
  */
 object GroupInboxManager {
     private val logger = Logger.withTag("GroupInboxManager")
+    internal const val REOPEN_BATCH_SIZE = 32
 
     /** The secrets this identity can open [chatRoomId]'s mail with, newest generation first. */
     private suspend fun openers(database: GizaDatabase, chatRoomId: String, userPublicKey: HexKey): List<InboxKey> =
@@ -51,8 +56,10 @@ object GroupInboxManager {
         nostrPrivateKey: ByteArray? = null,
         /** Optional async actor for remote-signer identities when [nostrPrivateKey] is null. */
         actor: ConfederationActor? = null,
+        limits: GroupInboxWrapLimits = GroupInboxWrapLimits(),
+        now: Instant = Clock.System.now(),
     ): GroupInboxMessage? {
-        if (wrap.kind != InboxWrap.KIND) return null
+        if (wrap.kind != InboxWrap.KIND || !wrap.verify()) return null
         val tagged = InboxWrap.recipientOf(wrap)?.lowercase() ?: return null
         // The group's npub, as #2361 has it; or one of its inbox keys, as an app that only
         // encrypts to the announced key tags it.
@@ -64,11 +71,14 @@ object GroupInboxManager {
         val keys = openers(database, roomId, userPublicKey)
         if (keys.isEmpty()) return null
 
-        val inserted = database.groupInboxDao().insertWrap(
-            GroupInboxWrap(id = wrap.id, chatRoomId = roomId, wrapJson = wrap.toJson(), wrapCreatedAt = wrap.createdAt)
+        val row = GroupInboxWrap(
+            id = wrap.id, chatRoomId = roomId, wrapJson = wrap.toJson(), wrapCreatedAt = wrap.createdAt, receivedAt = now,
         )
-        if (inserted < 0 && database.groupInboxDao().getWrap(wrap.id)?.openedGeneration != null) return null
-        return open(database, roomId, userPublicKey, wrap, keys, actor ?: nostrPrivateKey?.let(ConfederationActor::local))
+        // Every duplicate, including one no key opens, is a no-op. A later key uses reopen below.
+        if (database.groupInboxDao().insertWrap(row, limits, now) < 0) return null
+        return open(
+            database, roomId, userPublicKey, wrap, keys, actor ?: nostrPrivateKey?.let(ConfederationActor::local), limits, now,
+        )
     }
 
     /**
@@ -76,13 +86,32 @@ object GroupInboxManager {
      * that arrives after the mail -- a ceremony finishing, a restore -- is for. Returns how many
      * it opened.
      */
-    suspend fun reopen(database: GizaDatabase, chatRoomId: String, userPublicKey: HexKey): Int {
+    suspend fun reopen(
+        database: GizaDatabase,
+        chatRoomId: String,
+        userPublicKey: HexKey,
+        limits: GroupInboxWrapLimits = GroupInboxWrapLimits(),
+        now: Instant = Clock.System.now(),
+    ): Int {
         val keys = openers(database, chatRoomId, userPublicKey)
         if (keys.isEmpty()) return 0
-        return database.groupInboxDao().getUnopenedWraps(chatRoomId).count { row ->
-            val wrap = Event.fromJsonOrNull(row.wrapJson) ?: return@count false
-            open(database, chatRoomId, userPublicKey, wrap, keys) != null
+        database.groupInboxDao().deleteExpiredWraps(now - limits.recoveryWindow)
+        var afterId = ""
+        var opened = 0
+        while (true) {
+            val batch = database.groupInboxDao().getUnopenedWrapsAfter(chatRoomId, afterId, REOPEN_BATCH_SIZE)
+            if (batch.isEmpty()) break
+            afterId = batch.last().id
+            batch.forEach { row ->
+                val wrap = Event.fromJsonOrNull(row.wrapJson)
+                if (wrap == null || wrap.id != row.id || wrap.kind != InboxWrap.KIND || !wrap.verify()) {
+                    database.groupInboxDao().markWrapTerminalInvalid(row.id)
+                } else if (open(database, chatRoomId, userPublicKey, wrap, keys, limits = limits, now = now) != null) {
+                    opened++
+                }
+            }
         }
+        return opened
     }
 
     private suspend fun open(
@@ -92,18 +121,36 @@ object GroupInboxManager {
         wrap: Event,
         keys: List<InboxKey>,
         actor: ConfederationActor? = null,
+        limits: GroupInboxWrapLimits = GroupInboxWrapLimits(),
+        now: Instant = Clock.System.now(),
     ): GroupInboxMessage? {
         val secrets = keys.map { it.secretKey!!.hexToByteArray() }
-        val (index, seal) = InboxWrap.open(wrap, secrets) ?: return null
+        val unwrapped = when (val result = InboxWrap.openWithResult(wrap, secrets)) {
+            InboxWrap.OpenResult.Invalid -> {
+                database.groupInboxDao().markWrapTerminalInvalid(wrap.id)
+                return null
+            }
+            InboxWrap.OpenResult.Unreadable -> return null
+            is InboxWrap.OpenResult.Ok -> result
+        }
+        val index = unwrapped.index
+        val seal = unwrapped.seal
         val key = keys[index]
 
         // The sender's own 10044, if this device has heard it, for a seal from a decoupled
         // sender whose app wrote no `n` tag.
-        val senderAnnounced = database.nostrEventDao().getNostrEventByPublicKeyAndKind(seal.pubKey, InboxAnnouncement.KEY_KIND)
-            ?.let { InboxAnnouncement.announcedKeyOf(it.toEvent()) }
-        val opened = InboxSeal.open(seal, secrets[index], senderAnnounced) ?: run {
-            logger.w("Wrap ${wrap.id.take(8)} to ${roomId.take(8)} opened, but its seal did not; leaving it counted")
-            return null
+        val senderAnnounced = InboxReplies.recipientOf(database, seal.pubKey).announcement
+            ?.let { InboxAnnouncement.announcedKeyOf(it) }
+        val opened = when (val result = InboxSeal.openWithResult(seal, secrets[index], senderAnnounced)) {
+            InboxSeal.OpenResult.Invalid -> {
+                database.groupInboxDao().markWrapTerminalInvalid(wrap.id)
+                return null
+            }
+            InboxSeal.OpenResult.Unreadable -> {
+                logger.w("Wrap ${wrap.id.take(8)} to ${roomId.take(8)} opened, but its seal did not; leaving it pending")
+                return null
+            }
+            is InboxSeal.OpenResult.Ok -> result.opened
         }
         val rumor = opened.rumor
         // A confederation's signing, carried here by another group's admin: the confederation's to
@@ -163,8 +210,9 @@ object GroupInboxManager {
             createdAt = rumor.createdAt,
             generation = key.generation,
             outgoing = rumor.pubKey.equals(roomId, ignoreCase = true),
+            receivedAt = now,
         )
-        database.groupInboxDao().insertMessage(message)
+        database.groupInboxDao().insertMessage(message, limits)
         database.groupInboxDao().markOpened(wrap.id, key.generation)
         return database.groupInboxDao().getMessage(roomId, rumor.id)
     }
@@ -177,23 +225,33 @@ object GroupInboxManager {
      */
     suspend fun forgetIfNotAdmin(database: GizaDatabase, chatRoomId: String, userPublicKey: HexKey, stillAdmin: Boolean) {
         if (stillAdmin) return
-        if (openers(database, chatRoomId, userPublicKey).isEmpty()) return
-        database.inboxKeyDao().wipeKeys(chatRoomId, userPublicKey, Clock.System.now())
-        database.groupInboxDao().deleteMessages(chatRoomId)
-        database.groupInboxDao().deleteWraps(chatRoomId)
+        val hasState = database.inboxKeyDao().getKeys(chatRoomId, userPublicKey).isNotEmpty() ||
+            database.inboxKeyDao().getLatestCeremony(chatRoomId, userPublicKey) != null ||
+            database.groupInboxDao().getMessages(chatRoomId).isNotEmpty() ||
+            database.groupInboxDao().newestWrapCreatedAt(chatRoomId) != null
+        if (!hasState) return
+        val alreadySaid = database.chatMessageDao().getChatMessagesByChatRoomId(chatRoomId)
+            .any { it.chatMessage.messageType == ChatMessage.TYPE_INBOX_FORGOTTEN }
+        database.withWriteTransaction {
+            database.inboxKeyDao().wipeKeys(chatRoomId, userPublicKey, Clock.System.now())
+            database.groupInboxDao().deleteMessages(chatRoomId)
+            database.groupInboxDao().deleteWraps(chatRoomId)
+            if (!alreadySaid) {
+                database.chatMessageDao().upsert(
+                    ChatMessage(
+                        senderPublicKey = userPublicKey,
+                        isUserMessage = true,
+                        giftWrapPayloadId = null,
+                        marmotGroupEventId = null,
+                        marmotInnerEventId = null,
+                        chatRoomId = chatRoomId,
+                        content = "This device forgot the group's inbox key and its mail, since you are no longer an admin.",
+                        messageType = ChatMessage.TYPE_INBOX_FORGOTTEN,
+                    )
+                )
+            }
+        }
         database.scrubFreedPages()
-        database.chatMessageDao().upsert(
-            ChatMessage(
-                senderPublicKey = userPublicKey,
-                isUserMessage = true,
-                giftWrapPayloadId = null,
-                marmotGroupEventId = null,
-                marmotInnerEventId = null,
-                chatRoomId = chatRoomId,
-                content = "This device forgot the group's inbox key and its mail, since you are no longer an admin.",
-                messageType = ChatMessage.TYPE_INBOX_FORGOTTEN,
-            )
-        )
         logger.i("Forgot the inbox of ${chatRoomId.take(8)}: no longer an admin")
     }
 

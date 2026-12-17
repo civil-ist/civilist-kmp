@@ -10,6 +10,7 @@ import com.vitorpamplona.quartz.nip59Giftwrap.rumors.RumorAssembler
 import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import fr.acinq.bitcoin.Crypto
+import java.math.BigInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -17,10 +18,16 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import mobi.giza.compose.database.dao.GroupInboxWrapLimits
 import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.GroupInboxWrap
 import mobi.giza.compose.database.model.InboxKeyState
+import mobi.giza.compose.database.model.NostrEvent
+import mobi.giza.compose.nostr.inbox.InboxAnnouncement
 import mobi.giza.compose.nostr.inbox.InboxConversation
 import mobi.giza.compose.nostr.inbox.InboxSeal
 import mobi.giza.compose.nostr.inbox.InboxWire
@@ -64,6 +71,8 @@ class GroupInboxReadJvmTest {
 
     private suspend fun GroupInboxHarness.Device.receive(wrap: Event) = GroupInboxManager.receive(db, wrap, publicKey)
 
+    private fun Event.withSignature(signature: String) = Event(id, pubKey, createdAt, kind, tags, content, signature)
+
     @Test
     fun `mail written to the group opens on every admin's device and on nobody else's`() = runBlocking<Unit> {
         val (alice, bob, carol, dineo) = keyed()
@@ -92,6 +101,18 @@ class GroupInboxReadJvmTest {
         // announcement, and not #2361, sends.
         val wrap = GiftWrapEvent.create(event = seal(rumor("Tagged to the key"), e), recipientPubKey = e)
         assertEquals("Tagged to the key", Event.fromJson(assertNotNull(alice.receive(wrap)).rumorJson).content)
+    }
+
+    @Test
+    fun `a wrap with an invalid outer signature is not stored`() = runBlocking<Unit> {
+        val (alice, _, _, _) = keyed()
+        val e = alice.inboxKey()
+        val valid = InboxWrap.wrap(seal(rumor("Forged wrap"), e), harness.roomId, e)
+        val invalid = valid.withSignature("0".repeat(128))
+
+        assertNull(alice.receive(invalid))
+        assertNull(alice.db.groupInboxDao().getWrap(invalid.id))
+        assertEquals(emptyList(), alice.db.groupInboxDao().getMessages(harness.roomId))
     }
 
     @Test
@@ -144,12 +165,202 @@ class GroupInboxReadJvmTest {
         alice.db.inboxKeyDao().upsertKey(held.copy(secretKey = null))
         assertNull(alice.receive(wrap))
         assertEquals(1, alice.db.groupInboxDao().observeUnopenedCount(harness.roomId).first())
+        val pending = assertNotNull(alice.db.groupInboxDao().getWrap(wrap.id))
+        assertNull(alice.receive(wrap), "pending redelivery does not retry or replace the row")
+        assertEquals(pending, alice.db.groupInboxDao().getWrap(wrap.id))
 
-        // The key arrives -- a ceremony finishing runs exactly this.
+        // The key arrives -- a ceremony finishing runs exactly this. Redelivery is still a no-op.
         alice.db.inboxKeyDao().upsertKey(held)
+        assertNull(alice.receive(wrap))
+        assertEquals(1, alice.db.groupInboxDao().observeUnopenedCount(harness.roomId).first())
         assertEquals(1, GroupInboxManager.reopen(alice.db, harness.roomId, alice.publicKey))
         assertEquals(0, alice.db.groupInboxDao().observeUnopenedCount(harness.roomId).first())
         assertEquals(listOf("Written before the key reached this device"), alice.db.groupInboxDao().getMessages(harness.roomId).map { Event.fromJson(it.rumorJson).content })
+    }
+
+    @Test
+    fun `bad seals and authors are terminal but an unknown sender key remains recoverable`() = runBlocking<Unit> {
+        val (alice, _, _, _) = keyed()
+        val e = alice.inboxKey()
+        val dao = alice.db.groupInboxDao()
+
+        suspend fun assertTerminal(wrap: Event) {
+            assertNull(alice.receive(wrap))
+            val row = assertNotNull(dao.getWrap(wrap.id))
+            assertEquals(GroupInboxWrap.TERMINAL_INVALID, row.openedGeneration)
+            assertEquals("", row.wrapJson)
+        }
+
+        val badSignature = seal(rumor("Bad seal signature"), e).withSignature("0".repeat(128))
+        assertTerminal(InboxWrap.wrap(badSignature, harness.roomId, e))
+
+        val other = KeyPair(Crypto.sha256("not Zola".encodeToByteArray()))
+        val forged = RumorAssembler.assembleRumor<Event>(
+            pubKey = other.pubKey.toHexKey(),
+            ev = EventTemplate(1_700_000_000L, 14, arrayOf(arrayOf("p", harness.roomId)), "Wrong author"),
+        )
+        val badAuthor = NostrSignerSync(zola).sign<SealEvent>(
+            1_700_000_000L, 13, emptyArray(),
+            InboxWire.encrypt(InboxSeal.rumorJson(forged), InboxWire.conversationKey(zola.privKey!!, e)),
+        )
+        assertTerminal(InboxWrap.wrap(badAuthor, harness.roomId, e))
+        assertEquals(0, dao.observeUnopenedCount(harness.roomId).first())
+        assertEquals(0, GroupInboxManager.reopen(alice.db, harness.roomId, alice.publicKey))
+
+        val senderEncryption = KeyPair(Crypto.sha256("Zola's separate encryption key".encodeToByteArray()))
+        val senderEncryptionKey = senderEncryption.pubKey.toHexKey()
+        val waitingMessage = rumor("Readable after the announcement")
+        val waitingSeal = NostrSignerSync(zola).sign<SealEvent>(
+            1_700_000_001L, 13, emptyArray(),
+            InboxWire.encrypt(
+                InboxSeal.rumorJson(waitingMessage),
+                InboxWire.conversationKey(senderEncryption.privKey!!, e),
+            ),
+        )
+        val waitingWrap = InboxWrap.wrap(waitingSeal, harness.roomId, e)
+        assertNull(alice.receive(waitingWrap))
+        assertNull(assertNotNull(dao.getWrap(waitingWrap.id)).openedGeneration)
+        assertEquals(1, dao.observeUnopenedCount(harness.roomId).first())
+
+        val announcement = NostrSignerSync(zola).sign(
+            InboxAnnouncement.keyTemplate(senderEncryptionKey, 1_700_000_002L),
+        )
+        alice.db.nostrEventDao().upsert(assertNotNull(NostrEvent.fromEvent(announcement)))
+        assertEquals(1, GroupInboxManager.reopen(alice.db, harness.roomId, alice.publicKey))
+        assertEquals(0, dao.observeUnopenedCount(harness.roomId).first())
+        assertEquals(
+            listOf("Readable after the announcement"),
+            dao.getMessages(harness.roomId).map { Event.fromJson(it.rumorJson).content },
+        )
+    }
+
+    @Test
+    fun `an authenticated non-seal is terminal but undecryptable mail remains recoverable`() = runBlocking<Unit> {
+        val (alice, _, _, _) = keyed()
+        val e = alice.inboxKey()
+        val dao = alice.db.groupInboxDao()
+        val notSeal = NostrSignerSync(zola).sign<Event>(
+            1_700_000_000L, 14, emptyArray(), "authenticated, but not a seal",
+        )
+        val invalid = InboxWrap.wrap(notSeal, harness.roomId, e)
+
+        assertNull(alice.receive(invalid))
+        val terminal = assertNotNull(dao.getWrap(invalid.id))
+        assertEquals(GroupInboxWrap.TERMINAL_INVALID, terminal.openedGeneration)
+        assertEquals("", terminal.wrapJson)
+
+        val waiting = InboxWrap.wrap(seal(rumor("Still waiting for a key"), e), harness.roomId, harness.roomId)
+        assertNull(alice.receive(waiting))
+        assertNull(assertNotNull(dao.getWrap(waiting.id)).openedGeneration)
+        assertEquals(0, GroupInboxManager.reopen(alice.db, harness.roomId, alice.publicKey))
+        assertNull(assertNotNull(dao.getWrap(waiting.id)).openedGeneration)
+        assertEquals(1, dao.observeUnopenedCount(harness.roomId).first())
+    }
+
+    @Test
+    fun `reopen crosses batches and retires a malformed legacy row`() = runBlocking<Unit> {
+        val (alice, _, _, _) = keyed()
+        val e = alice.inboxKey()
+        val dao = alice.db.groupInboxDao()
+        val now = Clock.System.now()
+        val unknown = (0..GroupInboxManager.REOPEN_BATCH_SIZE).map { index ->
+            InboxWrap.wrap(
+                seal(rumor("Unknown key $index"), harness.roomId),
+                harness.roomId,
+                harness.roomId,
+            )
+        }
+        val known = InboxWrap.wrap(seal(rumor("Known key"), e), harness.roomId, e)
+        // The greatest of 33 ids is beyond the first 32-row batch regardless of random id values.
+        val malformedId = unknown.maxBy { it.id }.id
+
+        (unknown + known).forEach { wrap ->
+            assertTrue(
+                dao.insertWrapRow(
+                    GroupInboxWrap(
+                        id = wrap.id,
+                        chatRoomId = harness.roomId,
+                        wrapJson = if (wrap.id == malformedId) "not json" else wrap.toJson(),
+                        wrapCreatedAt = wrap.createdAt,
+                        receivedAt = now,
+                    ),
+                ) > 0,
+            )
+        }
+
+        assertEquals(1, GroupInboxManager.reopen(alice.db, harness.roomId, alice.publicKey, now = now))
+        val malformed = assertNotNull(dao.getWrap(malformedId))
+        assertEquals(GroupInboxWrap.TERMINAL_INVALID, malformed.openedGeneration)
+        assertEquals("", malformed.wrapJson)
+        assertEquals(unknown.size - 1, dao.observeUnopenedCount(harness.roomId).first())
+        assertTrue(unknown.filterNot { it.id == malformedId }.all { dao.getWrap(it.id)?.openedGeneration == null })
+        assertEquals(listOf("Known key"), dao.getMessages(harness.roomId).map { Event.fromJson(it.rumorJson).content })
+    }
+
+    @Test
+    fun `reopen reads every 32 row batch beyond 512 and opens the recoverable wrap`() = runBlocking<Unit> {
+        val (alice, _, _, _) = keyed()
+        val e = alice.inboxKey()
+        val dao = alice.db.groupInboxDao()
+        val now = Clock.System.now()
+        val known = InboxWrap.wrap(seal(rumor("Recoverable after 512", 1_700_000_099L), e), harness.roomId, e)
+        val knownNumber = BigInteger(known.id, 16)
+        assertTrue(knownNumber > BigInteger.valueOf(512))
+        val first = knownNumber.subtract(BigInteger.valueOf(512))
+        val malformedIds = (0 until 512).map { offset ->
+            first.add(BigInteger.valueOf(offset.toLong())).toString(16).padStart(64, '0')
+        }
+
+        malformedIds.forEach { id ->
+            assertTrue(
+                dao.insertWrapRow(
+                    GroupInboxWrap(id, harness.roomId, "not json", now.epochSeconds, receivedAt = now),
+                ) > 0,
+            )
+        }
+        assertTrue(
+            dao.insertWrapRow(
+                GroupInboxWrap(known.id, harness.roomId, known.toJson(), known.createdAt, receivedAt = now),
+            ) > 0,
+        )
+
+        assertEquals(1, GroupInboxManager.reopen(alice.db, harness.roomId, alice.publicKey, now = now))
+        assertEquals(0, dao.getUnopenedWraps(harness.roomId).size)
+        assertEquals("", dao.getWrap(malformedIds.first())?.wrapJson)
+        assertEquals("", dao.getWrap(malformedIds.last())?.wrapJson)
+        assertEquals(0, dao.getWrap(known.id)?.openedGeneration)
+        assertEquals(listOf("Recoverable after 512"), dao.getMessages(harness.roomId).map { Event.fromJson(it.rumorJson).content })
+    }
+
+    @Test
+    fun `a nonexpiring flood evicts the oldest wraps and messages deterministically`() = runBlocking<Unit> {
+        val (alice, _, _, _) = keyed()
+        val e = alice.inboxKey()
+        val dao = alice.db.groupInboxDao()
+        val limits = GroupInboxWrapLimits(
+            roomRows = 2,
+            roomBytes = 1024 * 1024L,
+            globalRows = 2,
+            globalBytes = 2 * 1024 * 1024L,
+        )
+        val now = Clock.System.now()
+        val wraps = (0 until 4).map { index ->
+            InboxWrap.wrap(seal(rumor("Flood $index", 1_700_000_000L + index), e), harness.roomId, e)
+        }
+
+        wraps.forEachIndexed { index, wrap ->
+            GroupInboxManager.receive(alice.db, wrap, alice.publicKey, limits = limits, now = now + index.seconds)
+            assertTrue(dao.roomWrapCount(harness.roomId) <= 2)
+            assertTrue(dao.globalWrapCount() <= 2)
+            assertTrue(dao.roomMessageCount(harness.roomId) <= 2)
+            assertTrue(dao.globalMessageCount() <= 2)
+        }
+
+        assertNull(dao.getWrap(wraps[0].id))
+        assertNull(dao.getWrap(wraps[1].id))
+        assertNotNull(dao.getWrap(wraps[2].id))
+        assertNotNull(dao.getWrap(wraps[3].id))
+        assertEquals(listOf("Flood 3", "Flood 2"), dao.getMessages(harness.roomId).map { Event.fromJson(it.rumorJson).content })
     }
 
     @Test

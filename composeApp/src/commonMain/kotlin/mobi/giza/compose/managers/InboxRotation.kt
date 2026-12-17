@@ -49,6 +49,7 @@ object InboxRotation {
      */
     suspend fun pass(database: GizaDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray): Int {
         if (!ExperimentalFeatures.groupInbox) return 0
+        InboxFollowThrough.resumeCompleted(database, userPublicKey)
         var started = 0
         database.inboxKeyDao().getHeldKeys(userPublicKey).map { it.chatRoomId }.distinct().forEach { roomId ->
             val room = database.chatRoomDao().findChatRoomById(roomId) ?: return@forEach
