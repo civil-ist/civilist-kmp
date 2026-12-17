@@ -1,5 +1,16 @@
 # Deriving keys from a group's shared key
 
+## Current behavior addendum (2026-12-18)
+
+`Derived` also exposes `tweaks`: the ordered x-only scalars applied by its `TweakCache`. APIs such as
+confederation signing consume that list directly rather than the cache, reaching exactly the same
+derived key.
+
+`SharedKeyDerivation.parsePathString` now exists through `KeyedRoomPathParser`. It accepts decimal
+`m/…` paths with nonempty segments in `0..0xFFFFFFFF` and rejects hardened, malformed, negative, or
+out-of-range segments. `parsePath` reads the same path from a room description's `Shared key path: `
+marker line.
+
 > **Since [giza-wallet-removal.md](./giza-wallet-removal.md):** The wallet derivations that were built on this note's rule are gone from Giza. The rule itself, and the room-key derivation it protects, are unchanged.
 
 `SharedKeyDerivation` turns a group's ChillDKG threshold key into further keys the

@@ -8,6 +8,16 @@ the smallest subgroup therefore has threshold range `2..2`. The picker initializ
 to `Quorum.MINIMUM`, not the majority-based `Quorum.default`. The three-admin rule below is the
 original plan, superseded by the two-person governed-group change.
 
+The optional parent-identity line proposed for `SharedKeyDerivation.describe` was not built. The
+description contains purpose and path only; parentage is resolved from local
+`GroupKeyState.parentChatRoomId`. A late joiner without that key state receives no parent identity
+or link, rather than the “Parent group: …” hint described below.
+
+The skipped-key objection is closed: mls-kmp carries skipped keys into saved state, and
+`MarmotEngine.processGroupEvent` persists that state after application messages. Prior-epoch
+application messages remain a separate boundary: `RetainedEpochAppGuard` rejects them rather than
+permitting unverified decryption.
+
 > **Since [giza-wallet-removal.md](./giza-wallet-removal.md):** Giza certifies plain subgroups only. The wallet policy and guardian keys a certificate can carry are Bennu's: Giza writes neither, does not offer a subgroup under a parent whose certificate says `wallet=guarded`, and does not join a guarded subgroup's ceremony.
 
 A group makes another group, and the child can prove where it came from. This is

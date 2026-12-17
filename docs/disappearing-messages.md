@@ -35,7 +35,9 @@ Logical row deletion is not universally verified physical erasure. Ready Group D
 the verified checkpoint→`VACUUM`→checkpoint completion barrier, with five attempts and 25/50/75/100
 ms retry delays; ordinary payload and inbox sweeps do not inherit that guarantee. See
 [storage-security.md](./storage-security.md) for the exact cipher, migration, ledger, and replay
-contracts. Conflicting absolute claims below are retained only as the plan's history.
+contracts. For thread, quote, mention, and reaction tags and their storage-id relationships, see
+[chat-wire.md](./chat-wire.md). Conflicting absolute claims below are retained only as the plan's
+history.
 
 A plan to give every NIP-17 event Giza sends a NIP-40 `expiration`, with no exceptions. That
 includes what a person writes, what a group sends, and every ceremony round, signing round,

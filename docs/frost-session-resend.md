@@ -9,6 +9,16 @@ after epoch advancement in bounded slices of 100. Manual resend remains the fall
 outer event or required epoch material is unavailable. The pre-replay statements below are kept as
 the plan's original failure analysis.
 
+`membersOwing` supplies the silent set to the UI. While collecting nonces, every holder is asked and
+any answer counts. While collecting partial signatures, only chosen signers are asked and only
+`PARTIAL_SIGNATURE` or `DECLINE` counts as an answer; a nonce from the previous stage does not make
+someone current. A member who declined is never asked again.
+
+`ProposalListScreen` now has per-row **Ask again** and filtered **Ask all again** controls. Bulk
+resend acts only on the visible askable sessions, keeps them pending for the whole run, and spaces
+sessions by one second so rows cannot be sent twice through the row and bulk paths. The existing
+`resend` API contract remains that its result reports whether anything was queued.
+
 A proposer can ask the group to sign something and never hear back from a member
 who would have agreed, because the message asking them never arrived. Today there
 is nothing to do about it. The session sits in `COLLECTING_NONCES` until somebody

@@ -1,5 +1,14 @@
 # Marmot v2: bringing the group layer onto the current profile
 
+## Current behavior addendum (2026-12-18)
+
+The skipped-key persistence gap is closed. mls-kmp carries the secret tree's skipped keys into
+saved state, and `MarmotEngine.processGroupEvent` writes that state after application messages, so
+restart/Room restoration no longer depends only on the engine keeping a live group in memory.
+`SkippedGenerationJvmTest` covers byte restoration and Room persistence. Prior-epoch messages are a
+separate limitation: `RetainedEpochAppGuard` rejects them unless full sender context and signature
+verification are available.
+
 quartz 1.15.2 implements the restructured Marmot protocol -- what its own comments
 call the *current profile*, against the *legacy* MIP-era profile this app speaks --
 and bumping the version gives the app almost none of it. The pipeline that decides
@@ -166,7 +175,7 @@ decision in here that cannot be reversed once a v2 room exists.
   with a header saying why the library dropped it. It goes again in Phase 5.
 - `GroupEventResult` gained `AppMessageOnCandidateBranch` and `RefusedByLifecycle`,
   and the exhaustive `when` in
-  [ChatMessage.fromGroupEventResult](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/model/ChatMessage.kt:777)
+  [ChatMessage.fromGroupEventResult](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/model/ChatMessage.kt#L777)
   now returns `null` for both. Neither is a delivery, and until Phase 5 the app never
   constructs either.
 
@@ -190,7 +199,7 @@ with Amethyst users starts, since Amethyst still joins legacy groups. Nothing it
 
 Seventeen call sites read `currentMarmotData()`, which is the `0xF2EE` extension
 and is null on a v2 group. Ten of them read `nostrGroupId`, and the Welcome path in
-[NostrDao.kt:701](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/NostrDao.kt:701)
+[NostrDao.kt:701](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/NostrDao.kt#L701)
 throws `MarmotMissingNostrGroupDataExtension` when it gets null -- so today a v2
 Welcome is not a room the app cannot read but an exception it cannot get past.
 
@@ -216,12 +225,12 @@ fun MlsGroup.retentionSeconds(): Long? =
 
 and point the seventeen sites at those, `currentNostrGroupId()` and
 `currentAdminIdentities()`. The two that matter most are
-[SubgroupManager.kt:123](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/SubgroupManager.kt:123),
+[SubgroupManager.kt:123](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/SubgroupManager.kt#L123),
 which decides who may open a subgroup ceremony, and
-[MarmotInboundManager.processGroupMembershipChanges](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotInboundManager.kt:104),
+[MarmotInboundManager.processGroupMembershipChanges](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotInboundManager.kt#L104),
 which stamps `adminAt`. On a v2 group both currently see no admins at all, so a
 member who is an admin is shown as none, and a subgroup cannot be started.
-[MarmotInnerEvent.disappearingExpiration](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/model/MarmotInnerEvent.kt:117)
+[MarmotInnerEvent.disappearingExpiration](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/model/MarmotInnerEvent.kt#L117)
 gets the same treatment; the library's own outbound processor had precisely this
 bug -- it read only `0xF2EE` and disappearing messages silently did not disappear in
 v2 groups -- and fixed it the same way.
@@ -230,14 +239,14 @@ v2 groups -- and fixed it the same way.
 
 A current-profile kind:30443's content is not a bare `KeyPackage` but an
 `MLSMessage{KEY_PACKAGE}` around one.
-[MarmotOutboundDao.inviteMember](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/MarmotOutboundDao.kt:453)
+[MarmotOutboundDao.inviteMember](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/MarmotOutboundDao.kt#L453)
 does `MlsKeyPackage.decodeTls(TlsReader(bytes))` on whatever the ingest stored,
 which reads the framing's version and wire-format words as the KeyPackage's own
 and fails. `KeyPackageUtils.decodeKeyPackage(bytes)` sniffs the first four bytes
 and handles both; use it there.
 
 While in the ingest at
-[NostrDao.kt:429](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/NostrDao.kt:429):
+[NostrDao.kt:429](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/NostrDao.kt#L429):
 nothing validates a KeyPackage today. Run `KeyPackageUtils.isValid(event)` and
 `isCryptographicallyValid(event)` before storing one. The second now checks the
 leaf's lifetime and, for a current-profile package, the identity proof -- which is
@@ -247,7 +256,7 @@ for that.
 
 ### Payloads without a signature
 
-In [MarmotInboundManager.processPrivateMessage](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotInboundManager.kt:289)
+In [MarmotInboundManager.processPrivateMessage](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotInboundManager.kt#L289)
 the author check reads `Event.fromJsonOrNull(innerJson)`. That accepts a canonical
 payload by accident -- the deserialiser defaults `sig` -- but it also accepts
 payloads the spec says to refuse: duplicate keys, unknown members, an id that does
@@ -292,7 +301,7 @@ asserting the member lands. That is the Amethyst-user case, end to end.
 
 ### What goes out
 
-In [encryptAndSendMarmotInnerEvent](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/MarmotOutboundDao.kt:735)
+In [encryptAndSendMarmotInnerEvent](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/MarmotOutboundDao.kt#L735)
 the plaintext is `innerEvent.toJson().encodeToByteArray()`, which carries
 `"sig":""`. The library's outbound processor is explicit about why that is refused
 by a conformant peer rather than merely untidy: a payload with a real signature
@@ -332,7 +341,7 @@ accepts it.
 A kind:1059 wrap is signed -- by a throwaway key, but signed -- and its `pubkey`
 is that key, not the sender's. Under v2 it is refused twice over: for the `sig`
 member and for the author mismatch. The carve-out in
-[mip03Rejection](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotInboundManager.kt:88)
+[mip03Rejection](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotInboundManager.kt#L88)
 that admits it is exactly what other clients do not have, and the direct-message
 note already says those clients drop these as impersonation.
 
@@ -389,7 +398,7 @@ kind:30443 anyway -- the notary returns before signing anything for it, so the
 bundle is never attempted, as [the npub sign-in note](./npub-sign-in.md) records.
 
 Replace
-[DatabaseMarmotRepository.generateKeyPackage](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/repository/DatabaseMarmotRepository.kt:164)
+[DatabaseMarmotRepository.generateKeyPackage](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/repository/DatabaseMarmotRepository.kt#L164)
 and `buildKeyPackageLeafNode` with `CurrentProfileGroupFactory.createKeyPackage(signer, lastResort = true)`,
 and the event with `KeyPackageEvent.buildCurrentProfileFrom(bundle.keyPackage, dTagSlot, clientName = "curare")`.
 The event's tags change shape -- `mls_extensions` names `0x0006`, `mls_proposals`
@@ -475,7 +484,7 @@ app creates on the current profile gets a fresh `RandomInstance.bytes(32)` as it
 routing id and keeps `SharedKeyDerivation.marmotGroupId` as its `ChatRoom.id`.
 
 The lookups that change are the ones keyed by the `h` tag:
-[NostrDao.kt:441](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/NostrDao.kt:441),
+[NostrDao.kt:441](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/NostrDao.kt#L441),
 where an inbound kind:445's `groupId()` becomes the room via the table;
 `getMarmotGroupNostrEventsByChatRoomId`, whose `LIKE` on the tag narrows by the
 room's routing ids; the `#h` filter `LiveSubscriptionManager` keeps open, which
@@ -494,7 +503,7 @@ group's private traffic to its public work with one string comparison.
 
 ### Creating one
 
-[MarmotGroupCreation.create](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotGroupCreation.kt:105)
+[MarmotGroupCreation.create](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/MarmotGroupCreation.kt#L105)
 and
 `SelectChatRoomTypeViewModel.createMarmotChatRoom` (since removed with the
 convenient group, [remove-convenient-groups.md](./remove-convenient-groups.md))
@@ -594,7 +603,7 @@ group whose current state it never retained.
 
 ### Inbound
 
-[NostrDao.indexMarmotGroupEvent](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/NostrDao.kt:1311)
+[NostrDao.indexMarmotGroupEvent](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/NostrDao.kt#L1311)
 replaces its `MlsGroupCache.withGroup { MarmotInboundManager.processGroupEvent(...) }`
 with `engine.inbound.processGroupEvent(groupEvent)`. Everything after the result --
 `ChatMessage.fromGroupEventResult`, the FROST and DKG dispatch, membership changes
@@ -689,7 +698,7 @@ second because a `Disbanding` or `Leaving` gate must survive a restart.
 `MarmotCommitResult` stays as the Welcome half; it already holds the framed commit,
 the Welcome bytes and the pre-commit exporter secret.
 
-[inviteMember](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/MarmotOutboundDao.kt:453)
+[inviteMember](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/MarmotOutboundDao.kt#L453)
 becomes: `stageAddMembers` on the manager (a clone; the live group keeps its
 pending proposals) -> `buildCommitEvent(routingId, staged.framedCommitBytes, staged.preCommitExporterSecret)`
 -> `gate.prepare(groupId, staged, outboundBytes, recipientScope = relays)`, which is
@@ -699,7 +708,7 @@ goes to the inbound processor at the same time, because the gate does not tell
 convergence about our own commits and a fork we are half of would otherwise look
 like an orphan.
 
-[DatabaseNostrRepository.broadcastProcessed](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/repository/DatabaseNostrRepository.kt:473)
+[DatabaseNostrRepository.broadcastProcessed](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/repository/DatabaseNostrRepository.kt#L473)
 is already the place a relay OK arrives and already turns it into the deferred
 Welcome. It gains `gate.resolve(obligationId, CONFIRMED)` first, which installs the
 pending state, and only then delivers the Welcome -- which is the MIP-02 ordering
@@ -738,7 +747,7 @@ welcome goes out` with the order it asserts made strict.
 
 ### Leaving
 
-[leaveChatRoom](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/repository/DatabaseChatRepository.kt:655)
+[leaveChatRoom](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/repository/DatabaseChatRepository.kt#L655)
 sets `leftGroupAt` and sends the text "Left group". The group does not learn of
 it: the leaf stays in the tree, holding the group's keys. v2 leaving is a
 `SelfRemove` proposal published as a `PublicMessage` kind:445, which the app already

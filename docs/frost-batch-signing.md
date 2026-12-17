@@ -1,5 +1,13 @@
 # Batch signing with FROST
 
+## Current behavior addendum (2026-12-18)
+
+Current event callers include `GovernanceManager.propose`, Group DM recipient-seal batching, and
+`InboxReplies.propose`; the removed group wallet's spends are not current callers. The standalone
+`GroupKeyStateManager` method still does not batch, but there is one intentional exception:
+`PromotionManager.propose` supplies the new generation's key state as `alsoSign`, so the promotion
+statement and its key state are signed atomically as one decision by one quorum.
+
 > **Since [giza-wallet-removal.md](./giza-wallet-removal.md):** The transaction half of this note -- a spend as a batch of inputs -- is gone from Giza: a transaction proposal is filed declined on arrival, unread, and only events are signed.
 
 How to have a group sign several events in one ceremony instead of one at a
@@ -337,8 +345,8 @@ suspend fun proposeSigningBatch(
 ```
 
 `proposeSigning` stays, as the one-element call into it, so
-[AddDialectViewModel](../composeApp/src/commonMain/kotlin/mobi/giza/compose/ui/view/model/AddDialectViewModel.kt),
-[AddArtifactViewModel](../composeApp/src/commonMain/kotlin/mobi/giza/compose/ui/view/model/AddArtifactViewModel.kt)
+`AddDialectViewModel`,
+`AddArtifactViewModel`
 and
 [GroupKeyStateManager.propose](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/GroupKeyStateManager.kt)
 need no edit at all. `GroupKeyStateManager` in particular should never batch: a

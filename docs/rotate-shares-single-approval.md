@@ -1,5 +1,13 @@
 # Taking part is the only approval
 
+## Current behavior addendum (2026-12-18)
+
+Abandon is available only before the refresh reaches `COMPLETE`. The subsequent key-state signing
+card is informational: `signingNewGeneration` sets `canAbandon = false`, `waitingOn = emptyList()`,
+and `since = open.createdAt`. Because its waiter list is empty, `GroupSharesScreen` omits the
+waiting-on line rather than naming the key-state session's missing signers or using the newest
+refresh message timestamp.
+
 A plan to make a share rotation run by itself once a member has agreed to take
 part. The member decides one thing: whether to take part in this rotation, with
 these members withheld. Their device does everything after that. It deals its

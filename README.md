@@ -96,6 +96,11 @@ lists the UI conventions the audit enforces.
 
 - [composeApp](./composeApp/src) is the shared app. `commonMain` holds most of the code, and
   `androidMain`, `iosMain` and `jvmMain` hold each platform's own parts.
+- [giza-marmot-core](./giza-marmot-core/src) is the shared Marmot protocol and verification
+  module used by both the app and the bridge: governed commits, room identity, keyed-room paths,
+  and retained-epoch checks. See [its module note](docs/marmot-core.md).
+- [giza-agent-bridge](./giza-agent-bridge/src) is the JVM daemon for headless Hermes profiles,
+  with Unix-socket IPC and durable profile state. See [the bridge and Hermes operations note](docs/agent-bridge-and-hermes.md).
 - [iosApp](./iosApp) is the iOS entry point.
 - [lightning-kmp-app](https://github.com/kngako/lightning-kmp-app) is a submodule. Giza takes
   only its key and preference storage from it, and the threshold crypto (FROST, ChillDKG) from
