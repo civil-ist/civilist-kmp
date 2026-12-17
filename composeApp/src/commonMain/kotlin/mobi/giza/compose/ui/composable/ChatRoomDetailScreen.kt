@@ -2222,6 +2222,7 @@ private fun GroupBunkerCard(
                     OutlinedButton(
                         onClick = {
                             clipboard.setText(AnnotatedString(activeBunker.bunkerUri))
+                            ClipboardExpiry.clearLater(clipboard, activeBunker.bunkerUri)
                             bunkerNotifier(copiedMsg)
                         },
                     ) {
@@ -2230,7 +2231,7 @@ private fun GroupBunkerCard(
                         Text(text = stringResource(Res.string.group_bunker_copy_uri))
                     }
                     TextButton(
-                        onClick = { groupBunkerManager.stopBunker(chatRoomId) },
+                        onClick = { bunkerScope.launch { groupBunkerManager.stopBunker(chatRoomId) } },
                     ) {
                         Text(text = stringResource(Res.string.group_bunker_stop))
                     }

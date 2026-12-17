@@ -16,17 +16,20 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.identity.remote.KtorWebsocketBuilder
 import mobi.giza.compose.network.RemoteMediaPolicy
 import mobi.giza.compose.nostr.Relays
 import mobi.giza.compose.repository.ChatRepository
@@ -74,7 +77,7 @@ class GroupBunkerManager(
     private val allowInsecureRelaysForTest: Boolean = false,
     private val clientFactory: () -> INostrClient = {
         NostrClient(
-            KtorWebsocketBuilder(scope),
+            GroupBunkerWebsocketBuilder(scope),
             scope,
         )
     },
@@ -82,18 +85,44 @@ class GroupBunkerManager(
     private val logger = Logger.withTag(TAG)
 
     private val client: INostrClient by lazy {
-        clientFactory().also { it.connect() }
+        GroupBunkerResponseClient(clientFactory()) { transportPublicKey ->
+            runningBunkers.value.values.firstOrNull {
+                it.responseGate.transportPublicKey == transportPublicKey
+            }?.responseGate
+        }.also { it.connect() }
     }
 
     private data class RunningBunker(
         val job: Job,
         val authorizer: GroupBunkerAuthorizer,
+        val responseGate: GroupBunkerResponseGate,
         val active: ActiveGroupBunker,
     )
 
     private val runningBunkers = MutableStateFlow<Map<String, RunningBunker>>(emptyMap())
-    private val _activeBunkers = MutableStateFlow<Map<String, ActiveGroupBunker>>(emptyMap())
-    val activeBunkers: StateFlow<Map<String, ActiveGroupBunker>> = _activeBunkers.asStateFlow()
+
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+    val activeBunkers: StateFlow<Map<String, ActiveGroupBunker>> =
+        object : StateFlow<Map<String, ActiveGroupBunker>> {
+            override val replayCache: List<Map<String, ActiveGroupBunker>>
+                get() = listOf(value)
+
+            override val value: Map<String, ActiveGroupBunker>
+                get() = runningBunkers.value.mapValues { it.value.active }
+
+            override suspend fun collect(collector: FlowCollector<Map<String, ActiveGroupBunker>>): Nothing {
+                var hasEmitted = false
+                var lastEmitted: Map<String, ActiveGroupBunker> = emptyMap()
+                runningBunkers.collect { current ->
+                    val mapped = current.mapValues { it.value.active }
+                    if (!hasEmitted || mapped != lastEmitted) {
+                        hasEmitted = true
+                        lastEmitted = mapped
+                        collector.emit(mapped)
+                    }
+                }
+            }
+        }
 
     /**
      * Starts a NIP-46 bunker listener for [chatRoomId] (whose room id is the group's
@@ -131,8 +160,14 @@ class GroupBunkerManager(
         )
 
         lateinit var authorizer: GroupBunkerAuthorizer
+        lateinit var groupSigner: FrostGroupNostrSigner
+        lateinit var responseGate: GroupBunkerResponseGate
         authorizer = GroupBunkerAuthorizer(
             initialSecret = initialSecret,
+            onClientRevoked = { revokedClient ->
+                responseGate.revoke()
+                if (revokedClient == null) groupSigner.abortAll() else groupSigner.abortClient(revokedClient)
+            },
             onSecretRotated = { freshSecret ->
                 val rotatedUri = buildBunkerUri(
                     transportPubKey = transportPubKey,
@@ -144,7 +179,16 @@ class GroupBunkerManager(
                 }
             },
         )
-        val groupSigner = FrostGroupNostrSigner(
+        responseGate = GroupBunkerResponseGate(
+            transportPublicKey = transportPubKey,
+            currentGeneration = authorizer::authorizationGeneration,
+            onDenied = {
+                updateBunker(chatRoomId, authorizer) { current ->
+                    current.copy(lastStatus = "Blocked a revoked or stale signing response")
+                }
+            },
+        )
+        groupSigner = FrostGroupNostrSigner(
             groupSigningPubKey = chatRoomId,
             proposeExternalSigning = { createdAt, kind, tags, content ->
                 val latestRoom = chatRepository.getChatRoomByIdentifier(chatRoomId)
@@ -163,6 +207,19 @@ class GroupBunkerManager(
                 val items = frostSigningRepository.getItems(sessionId)
                 frostSigningRepository.signedEvents(items).firstOrNull()
             },
+            abortExternalSigning = { sessionId, reason ->
+                chatRepository.getChatRoomByIdentifier(chatRoomId)?.let { latestRoom ->
+                    frostSigningRepository.abortExternalSigning(latestRoom, sessionId, reason)
+                }
+            },
+            authorizeSignedResponse = { requesterPubKey ->
+                val requester = requesterPubKey
+                    ?: throw IllegalStateException("Missing requester for signed response")
+                val correlation = authorizer.responseCorrelation()
+                    ?: throw IllegalStateException("Missing NIP-46 request id for signed response")
+                responseGate.authorizeReturn(correlation)
+            },
+            discardResponseCorrelation = { callerJob -> authorizer.discardResponseCorrelation(callerJob) },
             resolveRequester = { createdAt, kind, tags, content ->
                 authorizer.consumePendingSignClient(
                     createdAt = createdAt,
@@ -202,7 +259,12 @@ class GroupBunkerManager(
         )
         val service = NostrConnectSignerService(
             client = client,
-            transportSigner = transportSigner,
+            transportSigner = GroupBunkerTransportSigner(
+                delegate = transportSigner,
+                gate = responseGate,
+                responseCorrelation = { authorizer.responseCorrelation() },
+                completeCorrelation = { correlation -> authorizer.completeResponse(correlation) },
+            ),
             processor = processor,
             relays = normalizedRelays,
             maxQueue = MAX_QUEUE,
@@ -253,22 +315,27 @@ class GroupBunkerManager(
                 updateBunker(chatRoomId, authorizer) { it.copy(lastStatus = "Stopped: ${e.message ?: "error"}") }
             } finally {
                 pairedJob.cancel()
-                val afterCleanup = runningBunkers.updateAndGet { map ->
-                    if (map[chatRoomId]?.authorizer === authorizer) map - chatRoomId else map
+                try {
+                    withContext(NonCancellable) {
+                        responseGate.close()
+                    }
+                } finally {
+                    runningBunkers.update { map ->
+                        if (map[chatRoomId]?.authorizer === authorizer) map - chatRoomId else map
+                    }
                 }
-                _activeBunkers.value = afterCleanup.mapValues { it.value.active }
             }
         }
-        val candidate = RunningBunker(job = job, authorizer = authorizer, active = initial)
+        val candidate = RunningBunker(job = job, authorizer = authorizer, responseGate = responseGate, active = initial)
         val afterInsert = runningBunkers.updateAndGet { map ->
             if (chatRoomId in map) map else map + (chatRoomId to candidate)
         }
         val winner = afterInsert[chatRoomId]
         if (winner?.authorizer !== authorizer) {
+            responseGate.close()
             job.cancel()
             return Result.success(winner?.active ?: initial)
         }
-        _activeBunkers.value = afterInsert.mapValues { it.value.active }
         job.start()
         logger.i("Started group NIP-46 bunker for room ${chatRoomId.take(12)} on ${normalizedRelays.size} relay(s)")
         return Result.success(initial)
@@ -282,23 +349,25 @@ class GroupBunkerManager(
         }
     }
 
-    fun stopBunker(chatRoomId: String) {
+    suspend fun stopBunker(chatRoomId: String) {
         var removed: RunningBunker? = null
-        val after = runningBunkers.updateAndGet { map ->
+        runningBunkers.updateAndGet { map ->
             removed = map[chatRoomId]
             if (removed == null) map else map - chatRoomId
         }
-        _activeBunkers.value = after.mapValues { it.value.active }
+        removed?.responseGate?.close()
         removed?.job?.cancel()
         if (removed != null) {
             logger.i("Stopped group NIP-46 bunker for room ${chatRoomId.take(12)}")
         }
     }
 
-    fun stopAll() {
+    suspend fun stopAll() {
         val previous = runningBunkers.getAndUpdate { emptyMap() }
-        _activeBunkers.value = emptyMap()
-        previous.values.forEach { it.job.cancel() }
+        previous.values.forEach {
+            it.responseGate.close()
+            it.job.cancel()
+        }
     }
 
     private fun updateBunker(
@@ -306,7 +375,7 @@ class GroupBunkerManager(
         expectedAuthorizer: GroupBunkerAuthorizer,
         transform: (ActiveGroupBunker) -> ActiveGroupBunker,
     ) {
-        val after = runningBunkers.updateAndGet { map ->
+        runningBunkers.update { map ->
             val current = map[chatRoomId]
             if (current == null || current.authorizer !== expectedAuthorizer) {
                 map
@@ -314,7 +383,6 @@ class GroupBunkerManager(
                 map + (chatRoomId to current.copy(active = transform(current.active)))
             }
         }
-        _activeBunkers.value = after.mapValues { it.value.active }
     }
 
     companion object {

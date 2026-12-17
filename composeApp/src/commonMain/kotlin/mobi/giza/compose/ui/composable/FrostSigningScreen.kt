@@ -52,6 +52,8 @@ import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.ask_again
 import mobi.giza.compose.resources.asked_again
 import mobi.giza.compose.resources.asked_again_recently
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import mobi.giza.compose.resources.asked_again_to_sign
 import mobi.giza.compose.resources.declined_to_sign
 import mobi.giza.compose.resources.don_t_sign
@@ -544,6 +546,9 @@ private fun WhatIsBeingSigned(
     }
 }
 
+/** Full signed tag text: summaries are bounded separately, but inspection never drops a suffix. */
+internal fun fullTagText(tag: List<String>): String = JsonArray(tag.map(::JsonPrimitive)).toString()
+
 /** One event of the batch, described as the thing it is plus full sanitized event inspection. */
 @Composable
 private fun OneThingBeingSigned(event: Event) {
@@ -593,7 +598,7 @@ private fun OneThingBeingSigned(event: Event) {
                         )
                         inspection.sanitizedTags.forEach { tag ->
                             Text(
-                                text = tag.joinToString(", ", prefix = "[", postfix = "]"),
+                                text = fullTagText(tag),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
