@@ -78,6 +78,7 @@ class ShareRepairReplayJvmTest {
                 round1Random = "00".repeat(32),
                 round2AuxRandom = "00".repeat(32),
                 thresholdPublicKey = pk,
+                publicShares = listOf(pk, pk, pk).joinToString(","),
             )
         )
         // Initially only 3 entries in the table (pre-promotion table).

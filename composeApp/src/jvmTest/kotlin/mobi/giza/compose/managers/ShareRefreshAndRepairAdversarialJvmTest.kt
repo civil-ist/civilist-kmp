@@ -35,6 +35,7 @@ import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.model.types.ShareRefreshApprovalStep
 import mobi.giza.compose.database.model.types.ShareGenerationState
 import mobi.giza.compose.database.model.types.ShareRefreshStage
+import mobi.giza.compose.database.model.types.ShareRepairStage
 import mobi.giza.compose.database.model.types.ShareStanding
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.nostr.dkg.DkgRitualEvents
@@ -42,6 +43,7 @@ import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.nostr.frost.GovernanceChange
 import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
 import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
+import mobi.giza.compose.nostr.frost.PromotionEvents
 import mobi.giza.compose.nostr.frost.ShareRefreshEvents
 import mobi.giza.compose.nostr.frost.ShareRepairEvents
 
@@ -87,8 +89,8 @@ class ShareRefreshAndRepairAdversarialJvmTest {
         val index: Int,
         val db: GizaDatabase,
         val room: LocalChatRoom,
+        val keyPair: KeyPair = group.keyPairs[index],
     ) {
-        val keyPair: KeyPair = group.keyPairs[index]
         val publicKey: HexKey = keyPair.pubKey.toHexKey()
         val privateKey: ByteArray = keyPair.privKey!!
         val received = mutableSetOf<String>()
@@ -281,6 +283,92 @@ class ShareRefreshAndRepairAdversarialJvmTest {
         approveRefreshes(all, refresh.id)
         approveSigning(all)
         return group to all
+    }
+
+    private suspend fun stranger(group: Group, keyPair: KeyPair): Device {
+        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        val publicKey = keyPair.pubKey.toHexKey()
+        (group.members + publicKey).forEach { member ->
+            val nostrEventId = "e$member".take(64)
+            db.nostrEventDao().upsert(
+                NostrEvent(
+                    id = nostrEventId,
+                    pubKey = member,
+                    kind = 0,
+                    tags = emptyArray(),
+                    content = "{}",
+                    sig = "0".repeat(128),
+                ),
+            )
+            db.profileDao().upsert(Profile(publicKey = member, nostrEventId = nostrEventId))
+        }
+        val chatRoom = ChatRoom(
+            id = group.roomId,
+            userPublicKey = publicKey,
+            subject = "Ekklesia",
+            description = SharedKeyDerivation.describe("Admins."),
+            mlsGroupState = "00",
+        )
+        db.chatRoomDao().upsert(chatRoom)
+        return Device(group, -1, db, LocalChatRoom(chatRoom = chatRoom), keyPair).also { devices += it }
+    }
+
+    private suspend fun bindNextId(all: List<Device>, member: HexKey, host: HexKey) {
+        val alice = all[0]
+        val table = alice.active().publicShares!!
+        val binding = GroupKeyStateEvent.MemberBinding(table.size, member, host)
+        val template = GroupKeyStateManager.generationTemplate(
+            alice.db,
+            alice.room,
+            alice.key(),
+            refreshId = null,
+            newBinding = binding,
+            publicShares = PromotionManager.extended(table, alice.key().threshold),
+        )
+        FrostSigningManager.proposeSigning(
+            alice.db,
+            alice.room,
+            alice.publicKey,
+            template.kind,
+            template.tags,
+            template.content,
+            alice.key(),
+            template.createdAt,
+        )
+        pump(all)
+        approveSigning(all)
+        pump(all)
+    }
+
+    private suspend fun handoverFrom(from: Device, to: HexKey): MarmotInnerEvent = MarmotInnerEvent(
+        id = "f".repeat(64),
+        publicKey = from.publicKey,
+        kind = PromotionEvents.HANDOVER,
+        tags = PromotionEvents.handoverTags(from.group.roomId, to),
+        content = assertNotNull(PromotionManager.handoverContent(from.db, from.group.roomId)),
+        chatRoomId = from.group.roomId,
+    )
+
+    private suspend fun enrollNextId(): Triple<Group, List<Device>, Device> {
+        val group = Group(3, 2)
+        val all = devicesFor(group)
+        val refresh = propose(all[0])
+        pump(all)
+        approveRefreshes(all, refresh.id)
+        approveSigning(all)
+        val keyPair = KeyPair()
+        val joining = stranger(group, keyPair)
+        val host = ChillDkgRitualManager.deriveHostPublicKey(keyPair.privKey!!).value.toHex()
+        bindNextId(all, joining.publicKey, host)
+        PromotionManager.takeHandover(
+            joining.db,
+            joining.room,
+            joining.publicKey,
+            joining.privateKey,
+            handoverFrom(all[0], joining.publicKey),
+        )
+        pump(all + joining)
+        return Triple(group, all, joining)
     }
 
     private fun admins(group: Group, vararg removed: HexKey, governed: Boolean = true) {
@@ -677,6 +765,156 @@ class ShareRefreshAndRepairAdversarialJvmTest {
     }
 
     @Test
+    fun `a genuinely new id is enrolled without helper approval`() = runBlocking<Unit> {
+        val (group, originals, joining) = enrollNextId()
+        val newId = group.members.size
+        val share = assertNotNull(joining.active().secretShare)
+
+        assertEquals(joining.active().publicShares!![newId], share.publicKey())
+        (originals + joining).forEach { device ->
+            assertEquals(
+                ShareStanding.LIVE,
+                device.active().roster.single { it.participantId == newId }.standing,
+                "device ${device.index}",
+            )
+        }
+        originals.forEach { device ->
+            val session = assertNotNull(
+                device.db.shareRepairDao().getSessionsForKey(ceremonyId).singleOrNull { it.targetId == newId },
+            )
+            assertEquals(newId, session.nParticipants)
+            assertNull(session.helpApprovedAt)
+            assertTrue(!session.approvalRequested)
+        }
+    }
+
+    @Test
+    fun `a previously enrolled id carried stale into a later refresh cannot reuse enrollment approval`() = runBlocking<Unit> {
+        val (group, originals, joining) = enrollNextId()
+        val everyone = originals + joining
+        val newId = group.members.size
+        val refresh = propose(originals[0], mapOf(newId to ShareStanding.STALE))
+        pump(everyone)
+        approveRefreshes(everyone, refresh.id)
+        approveSigning(everyone)
+        assertEquals(2, joining.active().generation)
+        assertEquals(
+            ShareStanding.STALE,
+            joining.active().roster.single { it.participantId == newId }.standing,
+        )
+
+        val forged = ShareRepairManager.requestRepair(
+            joining.db,
+            joining.room,
+            joining.publicKey,
+            joining.privateKey,
+            joining.key(),
+            targetId = newId,
+            nParticipants = newId,
+        )
+        val request = outbox(joining).single {
+            it.kind == ShareRepairEvents.REQUEST && ShareRepairEvents.parseSessionId(it.tags) == forged.id
+        }
+        assertEquals(newId.toString(), ShareRepairEvents.value(request.tags, ShareRepairEvents.N_TAG))
+        val helper = originals.first { group.idOf[it.index] in forged.helperIdList() }
+        val previous = assertNotNull(ShareGenerations.at(helper.db, helper.key(), 1))
+        assertTrue(previous.roster.any { it.participantId == newId })
+        val before = wire(helper)
+
+        ShareRepairManager.processRepairPayload(
+            helper.db,
+            helper.room,
+            request.toEvent(),
+            helper.publicKey,
+            helper.privateKey,
+        )
+
+        assertNull(helper.db.shareRepairDao().getSessionById(forged.id))
+        assertEquals(before, wire(helper))
+    }
+
+    @Test
+    fun `repair replay through an unrelated room changes nothing for any repair kind`() = runBlocking<Unit> {
+        val (group, all) = rotatedWithout(2)
+        val target = all[2]
+        val repair = ShareRepairManager.requestRepair(
+            target.db,
+            target.room,
+            target.publicKey,
+            target.privateKey,
+            target.key(),
+        )
+        pump(all)
+        approveRepairs(all, hold = { it.kind == ShareRepairEvents.DONE })
+        val known = all.flatMap { outbox(it) }.filter {
+            ShareRepairEvents.parseSessionId(it.tags) == repair.id && it.kind in ShareRepairEvents.ALL
+        }
+        assertEquals(ShareRepairEvents.ALL, known.map { it.kind }.toSet())
+        val share = known.single { it.kind == ShareRepairEvents.SHARE }
+        val helper = all.first { it.publicKey == ShareRepairEvents.value(share.tags, ShareRepairEvents.TO_TAG) }
+        assertEquals(
+            ShareRepairStage.COLLECTING,
+            helper.db.shareRepairDao().getSessionById(repair.id)?.stage,
+        )
+        val wrongChatRoom = ChatRoom(
+            id = "f".repeat(64),
+            userPublicKey = helper.publicKey,
+            subject = "wrong room",
+            description = null,
+            mlsGroupState = "00",
+        )
+        helper.db.chatRoomDao().upsert(wrongChatRoom)
+        val wrongRoom = LocalChatRoom(chatRoom = wrongChatRoom)
+        val beforeSession = helper.db.shareRepairDao().getSessionById(repair.id)
+        val beforeMessages = ShareRepairEvents.ALL.flatMap { kind ->
+            helper.db.shareRepairDao().getMessagesByKind(repair.id, kind)
+        }.sortedWith(compareBy({ it.senderPublicKey }, { it.kind }, { it.recipientPublicKey }))
+        val beforeRoster = helper.active().roster
+        val beforePublicShares = helper.active().publicShares
+        val beforeTranscript = helper.db.marmotInnerEventDao().getByKinds(ShareRepairEvents.ALL.toList())
+            .filter { ShareRepairEvents.parseSessionId(it.tags) == repair.id }
+            .sortedWith(compareBy({ it.id }, { it.kind }))
+            .map { "${it.id}:${it.kind}:${it.content}:${it.tags.contentDeepToString()}" }
+        val beforeChat = listOf(group.roomId, wrongChatRoom.id).map { roomId ->
+            helper.db.chatMessageDao().getChatMessagesByChatRoomId(roomId).map { it.chatMessage }
+        }
+
+        listOf(
+            ShareRepairEvents.REQUEST,
+            ShareRepairEvents.SHARE,
+            ShareRepairEvents.SIGMA,
+            ShareRepairEvents.DONE,
+        ).forEach { kind ->
+            known.filter { it.kind == kind }.forEach { replay ->
+                ShareRepairManager.processRepairPayload(
+                    helper.db,
+                    wrongRoom,
+                    replay.toEvent(),
+                    helper.publicKey,
+                    helper.privateKey,
+                )
+            }
+        }
+
+        assertEquals(beforeSession, helper.db.shareRepairDao().getSessionById(repair.id))
+        val afterMessages = ShareRepairEvents.ALL.flatMap { kind ->
+            helper.db.shareRepairDao().getMessagesByKind(repair.id, kind)
+        }.sortedWith(compareBy({ it.senderPublicKey }, { it.kind }, { it.recipientPublicKey }))
+        assertEquals(beforeMessages, afterMessages)
+        assertEquals(beforeRoster, helper.active().roster)
+        assertEquals(beforePublicShares, helper.active().publicShares)
+        val afterTranscript = helper.db.marmotInnerEventDao().getByKinds(ShareRepairEvents.ALL.toList())
+            .filter { ShareRepairEvents.parseSessionId(it.tags) == repair.id }
+            .sortedWith(compareBy({ it.id }, { it.kind }))
+            .map { "${it.id}:${it.kind}:${it.content}:${it.tags.contentDeepToString()}" }
+        assertEquals(beforeTranscript, afterTranscript)
+        val afterChat = listOf(group.roomId, wrongChatRoom.id).map { roomId ->
+            helper.db.chatMessageDao().getChatMessagesByChatRoomId(roomId).map { it.chatMessage }
+        }
+        assertEquals(beforeChat, afterChat)
+    }
+
+    @Test
     fun `an existing last id cannot masquerade as enrollment to bypass helper approval`() = runBlocking<Unit> {
         val (group, all) = rotatedWithout()
         val targetId = group.members.lastIndex
@@ -700,10 +938,7 @@ class ShareRefreshAndRepairAdversarialJvmTest {
             helper.privateKey,
         )
 
-        val accepted = helper.db.shareRepairDao().getSessionById(repair.id)
-        assertTrue(
-            accepted == null || ShareRepairManager.isAwaitingApproval(helper.db, accepted),
-            "repairing an existing id must be refused as enrollment or wait for the helper's approval",
-        )
+        assertNull(helper.db.shareRepairDao().getSessionById(repair.id))
+        assertTrue(outbox(helper).none { ShareRepairEvents.parseSessionId(it.tags) == repair.id })
     }
 }

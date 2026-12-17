@@ -130,13 +130,14 @@ object ShareRepairManager {
         nostrPrivateKey: ByteArray,
     ) {
         val sessionId = ShareRepairEvents.parseSessionId(innerEvent.tags) ?: return
-        val session = if (innerEvent.kind == ShareRepairEvents.REQUEST) {
-            acceptRequest(database, localChatRoom, innerEvent, sessionId, userPublicKey)?.also {
-                replayStoredMessages(database, it)
-            }
+        val isRequest = innerEvent.kind == ShareRepairEvents.REQUEST
+        val session = if (isRequest) {
+            acceptRequest(database, localChatRoom, innerEvent, sessionId, userPublicKey)
         } else {
             database.shareRepairDao().getSessionById(sessionId)
         } ?: return
+        if (session.chatRoomId != localChatRoom.chatRoom.id) return
+        if (isRequest) replayStoredMessages(database, session)
         if (session.stage == ShareRepairStage.FAILED || session.stage == ShareRepairStage.COMPLETE) return
 
         record(database, session, innerEvent)
@@ -219,13 +220,18 @@ object ShareRepairManager {
         // was added to it (docs/member-admin-promotion.md, Phase 8).
         val nParticipants = tag(ShareRepairEvents.N_TAG)?.let { it.toIntOrNull() ?: return null }
         val tableSize = shares.publicShares?.size ?: return null
+        val previous = nParticipants?.let { ShareGenerations.at(database, key, generation - 1) }
 
         val reason = when {
+            shares.generation != generation -> "it repairs into generation $generation, and this device is at ${shares.generation}"
             nParticipants != null && targetId < key.participantCount ->
                 "it names existing participant id $targetId as a new enrollment"
-            nParticipants != null && (nParticipants != targetId || tableSize != targetId + 1) ->
-                "it enrolls id $targetId with n = $nParticipants, and this device's table has $tableSize entries"
-            shares.generation != generation -> "it repairs into generation $generation, and this device is at ${shares.generation}"
+            nParticipants != null && (
+                nParticipants != targetId || tableSize != targetId + 1 ||
+                    previous == null || previous.publicShares?.size != nParticipants ||
+                    previous.roster.any { it.participantId == targetId }
+                ) ->
+                "it enrolls id $targetId with n = $nParticipants without extending the immediately preceding generation"
             entry == null -> "id $targetId is not in the key"
             entry.standing != ShareStanding.STALE -> "id $targetId is ${entry.standing.name.lowercase()}"
             helpers != helpers.sorted() || helpers.toSet().size != helpers.size -> "the helpers are not a set"
