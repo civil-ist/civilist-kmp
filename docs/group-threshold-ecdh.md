@@ -603,7 +603,7 @@ fails on a call that sums `λᵢ·sᵢ` as scalars. It is crude, and it is the r
 
 - `GroupEcdhEvents`: kind 30400, whose payload maps each admin's host key to a NIP-44
   ciphertext of
-  `{"v":1,"generation":g,"from":id,"items":[{"point","purpose","evidence"?,"partial","proof"}]}`;
+  `{"v":2,"generation":g,"from":id,"items":[{"point","purpose","evidence"?,"partial","proof"}]}`;
   and kind 30401, a round's failure naming a participant whose proof failed.
 - `GroupDmWrap.open(wrap, convKey)`, `GroupDmSeal.open(seal, convKey)`, and
   `GroupDmSeal.build(rumor, convKey, createdAt)`, unsigned.

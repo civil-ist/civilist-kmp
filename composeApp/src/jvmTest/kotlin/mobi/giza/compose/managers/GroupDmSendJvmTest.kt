@@ -211,6 +211,50 @@ class GroupDmSendJvmTest {
     }
 
     @Test
+    fun `publisher interrupts a thirty-minute backoff to send a newly queued five-minute message immediately`() = runTest {
+        var current = Clock.System.now()
+        val slow = publisherRow(nextAttemptAt = current + 30.minutes).copy(attempts = 5)
+        a.db.groupDmDao().upsertOutbound(slow)
+        val transport = Transport(accepted = true)
+        val repository = PublisherRepository(slow, DatabaseGroupDmRepository(a.db))
+        backgroundScope.launch(StandardTestDispatcher(testScheduler)) {
+            GroupDmPublisher(repository, transport, now = { current }).run()
+        }
+        runCurrent()
+        assertTrue(transport.sent.isEmpty(), "slow row is in 30-minute backoff")
+
+        current += 1.minutes
+        advanceTimeBy(1.minutes)
+        runCurrent()
+        assertTrue(transport.sent.isEmpty())
+
+        val urgentWrap = NostrSignerSync(KeyPair()).sign<Event>(
+            current.epochSeconds,
+            1059,
+            arrayOf(arrayOf("expiration", (current + 5.minutes).epochSeconds.toString())),
+            "urgent five minute dm",
+        )
+        val urgent = GroupDmOutbound(
+            signingSessionId = "publisher-urgent",
+            sealId = "2".repeat(64),
+            chatRoomId = net.roomId,
+            recipient = r,
+            relays = "wss://urgent.example",
+            wrapJson = urgentWrap.toJson(),
+            nextAttemptAt = null,
+        ).also { a.db.groupDmDao().insertOutbound(it) }
+        repository.rows.value = repository.rows.value + urgent
+        runCurrent()
+
+        assertEquals(1, transport.sent.size, "urgent message must not wait for 30-minute backoff")
+        assertEquals(urgentWrap.id, transport.sent.single().first.id)
+        val remainingSlow = repository.rows.value.single()
+        assertEquals(slow.sealId, remainingSlow.sealId)
+        assertEquals(5, remainingSlow.attempts)
+        assertEquals(slow.nextAttemptAt, remainingSlow.nextAttemptAt)
+    }
+
+    @Test
     fun `a message proposed by A and signed by B reaches the recipient as stock NIP-17`(): Unit = runBlocking {
         assertIs<GroupDmSender.Outcome.Preparing>(send(listOf(r), "hello from the group"), "the admins compute R's key first")
         net.pump()

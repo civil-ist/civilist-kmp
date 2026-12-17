@@ -1,5 +1,6 @@
 package mobi.giza.compose.managers
 
+import androidx.room3.withWriteTransaction
 import mobi.giza.compose.nostr.DisappearingMessages
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -178,8 +179,10 @@ object GroupDmReceiver {
                 // words, so a re-sync does not open it again (docs/disappearing-messages.md, D6).
                 dao.upsertWrap(ledger.copy(state = GroupDmWrapState.OPENED, wrapJson = "", sealJson = null, rumorId = rumor.id))
             } else {
-                file(database, context.roomId, rumor, wrapId = ledger.id)
-                dao.upsertWrap(ledger.copy(state = GroupDmWrapState.OPENED, rumorId = rumor.id))
+                database.withWriteTransaction {
+                    file(database, context.roomId, rumor, wrapId = ledger.id)
+                    dao.upsertWrap(ledger.copy(state = GroupDmWrapState.OPENED, rumorId = rumor.id))
+                }
             }
             changed = true
         }

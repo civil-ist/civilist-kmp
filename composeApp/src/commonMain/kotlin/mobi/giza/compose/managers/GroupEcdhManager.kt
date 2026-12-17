@@ -213,6 +213,11 @@ object GroupEcdhManager {
 
         val sealed = AdminSeal.Sealed(innerEvent.content, AdminSeal.parseSlots(innerEvent.tags))
         val payload = context.open(sealed, senderHost)?.let(GroupEcdhPayload::decode) ?: return
+        if (payload.version != GroupEcdhPayload.VERSION) {
+            // Retire legacy v1 messages cleanly without verifying under v2 context or blaming honest peers.
+            logger.w { "Ignoring legacy GroupEcdhPayload v${payload.version} from $senderId in ${context.roomId.take(8)}" }
+            return
+        }
         if (payload.from != senderId) return
         // Partials of two generations never combine, and this device answers only with its
         // active share. A sender behind or ahead restarts its rounds when it catches up.
@@ -304,16 +309,29 @@ object GroupEcdhManager {
 
     private suspend fun restartOverTaken(database: GizaDatabase, context: RoomContext) {
         val dao = database.groupDmDao()
-        dao.getOpenRounds(context.roomId).filter { it.generation != context.generation }.forEach { stale ->
+        dao.getOpenRounds(context.roomId).forEach { stale ->
+            val expectedId = GroupEcdhPayload.roundId(
+                context.roomId,
+                context.generation,
+                stale.point,
+                stale.purpose,
+                stale.ref,
+            )
+            if (stale.generation == context.generation && stale.id == expectedId) return@forEach
             dao.upsertRound(stale.copy(state = GroupEcdhRoundState.FAILED))
-            if (stale.generation < context.generation && ThresholdEcdh.pointOf(stale.point) != null) {
-                dao.insertRound(
-                    stale.copy(
-                        id = GroupEcdhPayload.roundId(context.roomId, context.generation, stale.point, stale.purpose, stale.ref),
-                        generation = context.generation, state = GroupEcdhRoundState.OPEN,
-                        partialSentAt = null, openedAt = Clock.System.now(), combinedAt = null,
+            if (stale.generation <= context.generation && ThresholdEcdh.pointOf(stale.point) != null) {
+                if (dao.getRound(expectedId) == null) {
+                    dao.insertRound(
+                        stale.copy(
+                            id = expectedId,
+                            generation = context.generation,
+                            state = GroupEcdhRoundState.OPEN,
+                            partialSentAt = null,
+                            openedAt = Clock.System.now(),
+                            combinedAt = null,
+                        )
                     )
-                )
+                }
             }
         }
     }

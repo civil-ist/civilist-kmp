@@ -12,6 +12,7 @@ import mobi.giza.compose.database.model.GroupDmScrubJob
 import mobi.giza.compose.database.model.GroupDmScrubJob.Companion.ADMIN_REMOVAL_ROOM
 import mobi.giza.compose.database.model.GroupDmScrubJob.Companion.adminRemovalSession
 import mobi.giza.compose.database.model.GroupDmScrubReason
+import mobi.giza.compose.database.model.GroupDmWrap
 import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.nostr.groupdm.GroupDmManifest
@@ -185,6 +186,37 @@ abstract class GroupDmScrubJobDao {
             "SELECT id FROM GroupDmWrap WHERE chatRoomId = :chatRoomId AND (rumorId = :rumorId OR id = :wrapId))"
     )
     protected abstract suspend fun deleteWrapRounds(chatRoomId: HexKey, rumorId: HexKey, wrapId: HexKey?): Int
+
+    @Query(
+        "SELECT * FROM GroupDmWrap WHERE chatRoomId = :chatRoomId " +
+            "AND state = 'OPENED' AND rumorId IS NULL AND (wrapJson != '' OR sealJson IS NOT NULL)"
+    )
+    abstract suspend fun legacyUnattributedWraps(chatRoomId: HexKey): List<GroupDmWrap>
+
+    @Query(
+        "SELECT * FROM GroupDmWrap WHERE state = 'OPENED' AND rumorId IS NULL AND (wrapJson != '' OR sealJson IS NOT NULL)"
+    )
+    abstract suspend fun allLegacyUnattributedWraps(): List<GroupDmWrap>
+
+    @Query("UPDATE GroupDmWrap SET rumorId = :rumorId WHERE id = :wrapId AND rumorId IS NULL")
+    abstract suspend fun attributeLegacyWrap(wrapId: HexKey, rumorId: HexKey): Int
+
+    @Query(
+        "DELETE FROM GroupEcdhPartial WHERE roundId IN (" +
+            "SELECT id FROM GroupEcdhRound WHERE chatRoomId = :chatRoomId AND ref = :wrapId AND purpose = 'WRAP')"
+    )
+    protected abstract suspend fun deleteLegacyWrapPartials(chatRoomId: HexKey, wrapId: HexKey): Int
+
+    @Query("DELETE FROM GroupEcdhRound WHERE chatRoomId = :chatRoomId AND ref = :wrapId AND purpose = 'WRAP'")
+    protected abstract suspend fun deleteLegacyWrapRounds(chatRoomId: HexKey, wrapId: HexKey): Int
+
+    @Transaction
+    open suspend fun blankLegacyWrapAndRounds(chatRoomId: HexKey, wrapId: HexKey, rumorId: HexKey) {
+        attributeLegacyWrap(wrapId, rumorId)
+        deleteLegacyWrapPartials(chatRoomId, wrapId)
+        deleteLegacyWrapRounds(chatRoomId, wrapId)
+        blankWrap(wrapId)
+    }
 
     @Transaction
     open suspend fun deleteVisibleArtifacts(job: GroupDmScrubJob, at: Instant, artifactsClean: Boolean): Boolean {

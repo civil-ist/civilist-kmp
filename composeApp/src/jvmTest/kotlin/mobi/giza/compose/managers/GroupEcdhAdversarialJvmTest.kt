@@ -27,6 +27,7 @@ import mobi.giza.compose.cryptography.threshold.Dleq
 import mobi.giza.compose.cryptography.threshold.EcdhPartial
 import mobi.giza.compose.cryptography.threshold.NpubTweak
 import mobi.giza.compose.cryptography.threshold.ThresholdEcdh
+import mobi.giza.compose.database.model.GroupEcdhRound
 import mobi.giza.compose.database.model.GroupEcdhRoundState
 import mobi.giza.compose.database.model.KeyShareGeneration
 import mobi.giza.compose.database.model.KeyShareMember
@@ -464,5 +465,60 @@ class GroupEcdhAdversarialJvmTest {
         assertNull(b.db.groupDmDao().getRound(roundId(peer, generation = 0)))
         assertTrue(net.outbox(b, listOf(GroupEcdhEvents.PARTIALS)).isEmpty())
         assertNull(b.db.groupDmDao().getConversationKey(net.roomId, peer.pubKey.toHexKey()))
+    }
+
+    @Test
+    fun `legacy v1 payloads are ignored without blame and legacy open rounds upgrade to v2`(): Unit = runBlocking {
+        val peer = peer("legacy-v1-upgrade")
+        val peerPub = peer.pubKey.toHexKey()
+        val ev = evidence(peer)
+        val senderId = net.idOf[0]
+        val p = point(peer)
+        val partial = EcdhPartial.compute(net.keyMaterial.secretShares[senderId], p)
+        val legacyProof = Dleq.prove(
+            net.keyMaterial.secretShares[senderId],
+            net.keyMaterial.publicShares[senderId],
+            p,
+            partial,
+            Dleq.context(net.roomId, 0, senderId),
+            aux,
+        )
+        val legacyPayload = GroupEcdhPayload(
+            generation = 0,
+            from = senderId,
+            items = listOf(GroupEcdhPayload.Item(peerPub, EcdhPurpose.RECIPIENT, evidence = ev, partial = partial, proof = legacyProof)),
+            version = GroupEcdhPayload.LEGACY_VERSION,
+        )
+        deliver(a, b, legacyPayload)
+
+        val v2RoundId = roundId(peer, generation = 0)
+        assertNull(b.db.groupDmDao().getRound(v2RoundId))
+        assertTrue(net.outbox(b, listOf(GroupEcdhEvents.FAILURE)).isEmpty(), "legacy peer must not be blamed")
+
+        val legacyRoundId = Crypto.sha256(net.roomId.hexToByteArray() + "0".encodeToByteArray() + peerPub.hexToByteArray()).toHex()
+        b.db.groupDmDao().insertRound(
+            GroupEcdhRound(
+                id = legacyRoundId,
+                chatRoomId = net.roomId,
+                generation = 0,
+                point = peerPub,
+                purpose = EcdhPurpose.RECIPIENT,
+                evidenceJson = ev.toJson(),
+                state = GroupEcdhRoundState.OPEN,
+            )
+        )
+        GroupEcdhManager.advance(b.db, b.context()!!)
+
+        assertEquals(GroupEcdhRoundState.FAILED, b.db.groupDmDao().getRound(legacyRoundId)?.state)
+        assertEquals(GroupEcdhRoundState.OPEN, b.db.groupDmDao().getRound(v2RoundId)?.state)
+        val sentEvent = net.outbox(b, listOf(GroupEcdhEvents.PARTIALS)).single()
+        val opened = AdminSeal.open(
+            AdminSeal.Sealed(sentEvent.content, AdminSeal.parseSlots(sentEvent.tags)),
+            ChillDkgRitualManager.deriveHostSecretKey(a.privateKey),
+            net.hostKeys[a.index],
+            net.hostKeys[b.index],
+        )
+        val sentPayload = assertNotNull(opened?.let(GroupEcdhPayload::decode))
+        assertEquals(GroupEcdhPayload.VERSION, sentPayload.version)
     }
 }
