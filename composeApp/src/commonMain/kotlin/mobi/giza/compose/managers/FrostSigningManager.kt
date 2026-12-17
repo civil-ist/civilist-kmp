@@ -3421,7 +3421,7 @@ object FrostSigningManager {
 
         // The proposal first, so a device that has nothing has somewhere to file
         // what follows it.
-        broadcast(
+        var sent = broadcast(
             database = database,
             localChatRoom = localChatRoom,
             session = session,
@@ -3437,7 +3437,7 @@ object FrostSigningManager {
                 val chosen = session.signerIdList()
                 val aggregated = items.map { it.aggregatedNonce }
                 if (chosen != null && aggregated.all { it != null }) {
-                    broadcast(
+                    val extraSent = broadcast(
                         database = database,
                         localChatRoom = localChatRoom,
                         session = session,
@@ -3445,23 +3445,30 @@ object FrostSigningManager {
                         content = joinPayload(aggregated.map { it!! }),
                         signerIds = chosen
                     )
+                    sent = sent || extraSent
                 }
             }
 
             FrostSigningStage.COMPLETE -> {
                 val signatures = items.map { it.signature }
                 if (signatures.all { it != null }) {
-                    broadcast(
+                    val extraSent = broadcast(
                         database = database,
                         localChatRoom = localChatRoom,
                         session = session,
                         kind = FrostSigningEvents.SIGNATURE,
                         content = joinPayload(signatures.map { it!! })
                     )
+                    sent = sent || extraSent
                 }
             }
 
             FrostSigningStage.COLLECTING_NONCES, FrostSigningStage.FAILED -> Unit
+        }
+
+        if (!sent) {
+            logger.w("Session $sessionId: no resend could be queued; leaving its resend state unchanged")
+            return false
         }
 
         update(database, session) { it.copy(resentAt = now) }

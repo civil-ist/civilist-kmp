@@ -6,6 +6,7 @@ import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.Nip01Crypto
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import fr.acinq.bitcoin.ByteVector
@@ -24,6 +25,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -585,6 +587,48 @@ class FrostSigningResendJvmTest {
         assertTrue(resend(session.id))
         assertEquals(3, queued(FrostSigningEvents.PROPOSAL).size)
         assertEquals(2, transcript(ChatMessage.TYPE_FROST_RESENT).size)
+    }
+
+    @Test
+    fun `a resend reports success only when a broadcast is queued`() = runBlocking {
+        openDevice(alice, marmot = true)
+        val session = propose()
+
+        // Positive control: the ordinary path queues, timestamps and announces.
+        val resent = queuedInnerBy(FrostSigningEvents.PROPOSAL) { assertTrue(resend(session.id)) }
+        assertNotNull(session(session.id).resentAt)
+        assertEquals(1, transcript(ChatMessage.TYPE_FROST_RESENT).size)
+
+        val beforeFailure = session(session.id).copy(
+            resentAt = Instant.fromEpochSeconds(
+                (Clock.System.now() - FrostSigningManager.RESEND_COOLDOWN * 2).epochSeconds
+            )
+        )
+        db.frostSigningSessionDao().upsert(beforeFailure)
+
+        // Fill every four-second search window the next resend can start in. The real broadcast
+        // must exhaust MAX_ID_SEARCH rather than overwriting an already-queued inner event.
+        val start = Clock.System.now().epochSeconds
+        (start..start + 7).forEach { at ->
+            val id = EventHasher.hashId(alice, at, resent.kind, resent.tags, resent.content)
+            db.marmotInnerEventDao().upsert(
+                MarmotInnerEvent(
+                    id = id,
+                    publicKey = alice,
+                    kind = resent.kind,
+                    createdAt = Instant.fromEpochSeconds(at),
+                    tags = resent.tags,
+                    content = resent.content,
+                    chatRoomId = roomId,
+                )
+            )
+        }
+        val queuedBefore = queuedInner(FrostSigningEvents.PROPOSAL).size
+
+        assertFalse(resend(session.id))
+        assertEquals(queuedBefore, queuedInner(FrostSigningEvents.PROPOSAL).size)
+        assertEquals(beforeFailure.resentAt, session(session.id).resentAt)
+        assertEquals(1, transcript(ChatMessage.TYPE_FROST_RESENT).size)
     }
 
     @Test
