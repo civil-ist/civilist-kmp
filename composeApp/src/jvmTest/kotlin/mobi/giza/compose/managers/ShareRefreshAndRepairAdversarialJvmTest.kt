@@ -19,7 +19,11 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
@@ -59,6 +63,7 @@ class ShareRefreshAndRepairAdversarialJvmTest {
     fun resetOverrides() {
         ExperimentalFeatures.shareRefreshOverride = true
         RoomAdmins.override = null
+        ShareRepairManager.beforeEnrollmentEffectForTest = null
     }
 
     @AfterTest
@@ -66,6 +71,7 @@ class ShareRefreshAndRepairAdversarialJvmTest {
         devices.forEach { it.db.close() }
         ExperimentalFeatures.shareRefreshOverride = null
         RoomAdmins.override = null
+        ShareRepairManager.beforeEnrollmentEffectForTest = null
     }
 
     private inner class Group(n: Int, val t: Int) {
@@ -1201,5 +1207,152 @@ class ShareRefreshAndRepairAdversarialJvmTest {
             assertEquals(ShareStanding.STALE, device.active().roster.single { it.participantId == newId }.standing)
         }
         assertEquals(ShareStanding.STALE, joining.active().roster.single { it.participantId == newId }.standing)
+    }
+
+    @Test
+    fun `enrollment helper refuses durable SHARE and SIGMA if target is demoted after initial admin check`() = runBlocking<Unit> {
+        val group = Group(3, 2)
+        val originals = devicesFor(group)
+        val refresh = propose(originals[0])
+        pump(originals)
+        approveRefreshes(originals, refresh.id)
+        approveSigning(originals)
+        val keyPair = KeyPair()
+        val joining = stranger(group, keyPair)
+        val host = ChillDkgRitualManager.deriveHostPublicKey(keyPair.privKey!!).value.toHex()
+        bindNextId(originals, joining.publicKey, host)
+        val newId = group.members.size
+
+        RoomAdmins.override = { RoomAdmins(group.members.toSet() + joining.publicKey, true) }
+        PromotionManager.takeHandover(
+            joining.db,
+            joining.room,
+            joining.publicKey,
+            joining.privateKey,
+            handoverFrom(originals[0], joining.publicKey),
+        )
+        val repairSession = assertNotNull(joining.db.shareRepairDao().getSessionsForKey(ceremonyId).singleOrNull { it.targetId == newId })
+        val request = outbox(joining).single { it.kind == ShareRepairEvents.REQUEST }
+        val helper0 = originals.first { group.idOf[it.index] == 0 }
+
+        var hookFired = 0
+        ShareRepairManager.beforeEnrollmentEffectForTest = { sessionId, kind ->
+            if (sessionId == repairSession.id && kind == ShareRepairEvents.SHARE) {
+                hookFired += 1
+                // Simulate demotion landing after advance()'s initial check and secret computation, right before publishing SHARE.
+                RoomAdmins.override = { RoomAdmins(group.members.toSet(), true) }
+            }
+        }
+        deliver(request, helper0)
+
+        assertEquals(1, hookFired)
+        assertEquals(ShareRepairStage.FAILED, helper0.db.shareRepairDao().getSessionById(repairSession.id)?.stage)
+        assertTrue(outbox(helper0).none { it.kind in setOf(ShareRepairEvents.SHARE, ShareRepairEvents.SIGMA) })
+        assertNull(joining.active().secretShare)
+    }
+
+    @Test
+    fun `enrollment target refuses storeShare if demoted after reconstruction and before durable commit`() = runBlocking<Unit> {
+        val group = Group(3, 2)
+        val originals = devicesFor(group)
+        val refresh = propose(originals[0])
+        pump(originals)
+        approveRefreshes(originals, refresh.id)
+        approveSigning(originals)
+        val keyPair = KeyPair()
+        val joining = stranger(group, keyPair)
+        val host = ChillDkgRitualManager.deriveHostPublicKey(keyPair.privKey!!).value.toHex()
+        bindNextId(originals, joining.publicKey, host)
+        val newId = group.members.size
+
+        RoomAdmins.override = { RoomAdmins(group.members.toSet() + joining.publicKey, true) }
+        PromotionManager.takeHandover(
+            joining.db,
+            joining.room,
+            joining.publicKey,
+            joining.privateKey,
+            handoverFrom(originals[0], joining.publicKey),
+        )
+        pump(originals + joining, hold = { it.kind == ShareRepairEvents.SIGMA })
+        val repairSession = assertNotNull(joining.db.shareRepairDao().getSessionsForKey(ceremonyId).singleOrNull { it.targetId == newId })
+        assertEquals(2, originals.sumOf { outbox(it).count { msg -> msg.kind == ShareRepairEvents.SIGMA } })
+
+        var hookFired = 0
+        ShareRepairManager.beforeEnrollmentEffectForTest = { sessionId, kind ->
+            if (sessionId == repairSession.id && kind == ShareRepairEvents.DONE) {
+                hookFired += 1
+                // Simulate demotion landing after SIGMA verification & share reconstruction, right before storeShare/DONE.
+                RoomAdmins.override = { RoomAdmins(group.members.toSet(), true) }
+            }
+        }
+        pump(originals + joining)
+
+        assertEquals(1, hookFired)
+        assertEquals(ShareRepairStage.FAILED, joining.db.shareRepairDao().getSessionById(repairSession.id)?.stage)
+        assertNull(joining.active().secretShare)
+        assertTrue(outbox(joining).none { it.kind == ShareRepairEvents.DONE })
+        assertEquals(ShareStanding.STALE, joining.active().roster.single { it.participantId == newId }.standing)
+    }
+
+    @Test
+    fun `replayPending enrollment effect serializes on stateTransitionLock against concurrent demotion`() = runBlocking<Unit> {
+        withTimeout(10_000) {
+            val group = Group(3, 2)
+            val originals = devicesFor(group)
+            val refresh = propose(originals[0])
+            pump(originals)
+            approveRefreshes(originals, refresh.id)
+            approveSigning(originals)
+            val keyPair = KeyPair()
+            val joining = stranger(group, keyPair)
+            val host = ChillDkgRitualManager.deriveHostPublicKey(keyPair.privKey!!).value.toHex()
+            bindNextId(originals, joining.publicKey, host)
+            val newId = group.members.size
+
+            RoomAdmins.override = { RoomAdmins(group.members.toSet() + joining.publicKey, true) }
+            PromotionManager.takeHandover(
+                joining.db,
+                joining.room,
+                joining.publicKey,
+                joining.privateKey,
+                handoverFrom(originals[0], joining.publicKey),
+            )
+            // Helpers accept REQUEST and helper 0 emits SHARE while helper 1 has not received SHARE yet.
+            pump(originals + joining, hold = { it.kind == ShareRepairEvents.SHARE || it.kind == ShareRepairEvents.SIGMA })
+            val repairSession = assertNotNull(joining.db.shareRepairDao().getSessionsForKey(ceremonyId).singleOrNull { it.targetId == newId })
+            val helper0 = originals.first { group.idOf[it.index] == 0 }
+            val helper1 = originals.first { group.idOf[it.index] == 1 }
+            val request = outbox(joining).single { it.kind == ShareRepairEvents.REQUEST }
+            val shareFrom0 = outbox(helper0).single { it.kind == ShareRepairEvents.SHARE }
+            helper1.db.marmotInnerEventDao().upsert(request.copy(chatRoomId = helper1.group.roomId))
+            helper1.db.marmotInnerEventDao().upsert(shareFrom0.copy(chatRoomId = helper1.group.roomId))
+
+            val reachedEffect = CompletableDeferred<Unit>()
+            val lockAcquired = CompletableDeferred<Unit>()
+            ShareRepairManager.beforeEnrollmentEffectForTest = { sessionId, kind ->
+                if (sessionId == repairSession.id && kind == ShareRepairEvents.SIGMA) {
+                    reachedEffect.complete(Unit)
+                    lockAcquired.await()
+                }
+            }
+
+            val replayer = launch {
+                ShareRepairManager.replayPending(helper1.db, helper1.publicKey, helper1.privateKey)
+            }
+            reachedEffect.await()
+
+            helper1.db.marmotEngine.withStateTransition {
+                lockAcquired.complete(Unit)
+                delay(50)
+                // replayPending must still be blocked waiting to acquire withStateTransition before publishing SIGMA.
+                assertTrue(replayer.isActive)
+                assertTrue(outbox(helper1).none { it.kind == ShareRepairEvents.SIGMA })
+                RoomAdmins.override = { RoomAdmins(group.members.toSet(), true) }
+            }
+            replayer.join()
+
+            assertEquals(ShareRepairStage.FAILED, helper1.db.shareRepairDao().getSessionById(repairSession.id)?.stage)
+            assertTrue(outbox(helper1).none { it.kind == ShareRepairEvents.SIGMA })
+        }
     }
 }

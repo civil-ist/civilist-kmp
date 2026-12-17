@@ -653,6 +653,12 @@ object PromotionManager {
 
     // ---- 5. the new admin's device ----------------------------------------------------------------------------------
 
+    internal suspend fun ensureAdminsReady(database: GizaDatabase) {
+        if (RoomAdmins.override == null) {
+            runCatching { database.marmotEngine.ensureRestored() }
+        }
+    }
+
     internal suspend fun currentAdminsForHandover(database: GizaDatabase, chatRoomId: String): Set<HexKey>? {
         RoomAdmins.of(database, chatRoomId)?.let { return it.admins.map { k -> k.lowercase() }.toSet() }
         val group = resolveRoomAndGroupOrNull(database, chatRoomId)?.second ?: return null
@@ -771,75 +777,73 @@ object PromotionManager {
         }
 
         val now = Clock.System.now()
-        val key = database.withWriteTransaction<DkgSession?> {
+        ensureAdminsReady(database)
+        val accepted = database.marmotEngine.withStateTransition {
             val adminsNow = currentAdminsForHandover(database, localChatRoom.chatRoom.id)
             if (adminsNow == null || handover.publicKey.lowercase() !in adminsNow || normalizedMe !in adminsNow) {
-                return@withWriteTransaction null
+                return@withStateTransition false
             }
-            val key = database.dkgSessionDao().getSessionById(keyId) ?: DkgSession(
-                id = keyId,
-                chatRoomId = localChatRoom.chatRoom.id,
-                coordinatorPublicKey = handover.publicKey,
-                userPublicKey = me,
-                threshold = threshold,
-                participantCount = newId,
-                stage = DkgRitualStage.COMPLETE,
-                hostPublicKey = myHost,
-                round1Random = "00".repeat(32),
-                round2AuxRandom = "00".repeat(32),
-                thresholdPublicKey = thresholdPublicKey,
-            ).also { database.dkgSessionDao().upsert(it) }
-            val currentGen = database.keyShareDao().getGeneration(keyId, generation)
-            if (currentGen == null) {
-                database.keyShareDao().upsert(
-                    KeyShareGeneration(
-                        dkgSessionId = keyId,
-                        generation = generation,
-                        secretShare = null,
-                        publicShares = table.joinToString(",") { it.value.toHex() },
-                        state = ShareGenerationState.ACTIVE,
-                        activatedAt = now,
-                    )
-                )
-                database.keyShareDao().insertIfAbsent(roster)
-            } else {
-                val existingSize = currentGen.publicShares?.split(",")?.count { it.isNotBlank() } ?: 0
-                if (existingSize < table.size) {
+            val key = database.withWriteTransaction {
+                val key = database.dkgSessionDao().getSessionById(keyId) ?: DkgSession(
+                    id = keyId,
+                    chatRoomId = localChatRoom.chatRoom.id,
+                    coordinatorPublicKey = handover.publicKey,
+                    userPublicKey = me,
+                    threshold = threshold,
+                    participantCount = newId,
+                    stage = DkgRitualStage.COMPLETE,
+                    hostPublicKey = myHost,
+                    round1Random = "00".repeat(32),
+                    round2AuxRandom = "00".repeat(32),
+                    thresholdPublicKey = thresholdPublicKey,
+                ).also { database.dkgSessionDao().upsert(it) }
+                val currentGen = database.keyShareDao().getGeneration(keyId, generation)
+                if (currentGen == null) {
                     database.keyShareDao().upsert(
-                        currentGen.copy(
+                        KeyShareGeneration(
+                            dkgSessionId = keyId,
+                            generation = generation,
+                            secretShare = null,
                             publicShares = table.joinToString(",") { it.value.toHex() },
-                            updatedAt = now,
+                            state = ShareGenerationState.ACTIVE,
+                            activatedAt = now,
+                        )
+                    )
+                    database.keyShareDao().insertIfAbsent(roster)
+                } else {
+                    val existingSize = currentGen.publicShares?.split(",")?.count { it.isNotBlank() } ?: 0
+                    if (existingSize < table.size) {
+                        database.keyShareDao().upsert(
+                            currentGen.copy(
+                                publicShares = table.joinToString(",") { it.value.toHex() },
+                                updatedAt = now,
+                            )
+                        )
+                    }
+                    database.keyShareDao().insertIfAbsent(
+                        listOf(
+                            KeyShareMember(
+                                dkgSessionId = keyId,
+                                generation = generation,
+                                participantId = newId,
+                                memberPublicKey = me,
+                                hostPublicKey = myHost,
+                                standing = ShareStanding.STALE,
+                            )
                         )
                     )
                 }
-                database.keyShareDao().insertIfAbsent(
-                    listOf(
-                        KeyShareMember(
-                            dkgSessionId = keyId,
-                            generation = generation,
-                            participantId = newId,
-                            memberPublicKey = me,
-                            hostPublicKey = myHost,
-                            standing = ShareStanding.STALE,
-                        )
-                    )
-                )
+                GroupKeyStateManager.record(database, localChatRoom.chatRoom.id, keyStateEvent)
+                ShareRepairManager.requestRepairLocked(database, localChatRoom, me, nostrPrivateKey, key, targetId = newId, nParticipants = newId)
+                key
             }
-            GroupKeyStateManager.record(database, localChatRoom.chatRoom.id, keyStateEvent)
-            key
+            key != null
         }
-        if (key == null) {
+        if (!accepted) {
             logger.w("Refusing an unauthorized handover in ${localChatRoom.chatRoom.id}")
             announce(database, localChatRoom.chatRoom.id, me, ChatMessage.TYPE_CHANGE_NOT_APPLIED, "Couldn't take a share of the group's key: its sender or recipient is not a current admin")
             return
         }
-        val adminsBeforeRepair = currentAdminsForHandover(database, localChatRoom.chatRoom.id)
-        if (adminsBeforeRepair == null || handover.publicKey.lowercase() !in adminsBeforeRepair || normalizedMe !in adminsBeforeRepair) {
-            logger.w("Refusing an unauthorized handover in ${localChatRoom.chatRoom.id}")
-            announce(database, localChatRoom.chatRoom.id, me, ChatMessage.TYPE_CHANGE_NOT_APPLIED, "Couldn't take a share of the group's key: its sender or recipient is not a current admin")
-            return
-        }
-        ShareRepairManager.requestRepair(database, localChatRoom, me, nostrPrivateKey, key, targetId = newId, nParticipants = newId)
     }
 
     /**
