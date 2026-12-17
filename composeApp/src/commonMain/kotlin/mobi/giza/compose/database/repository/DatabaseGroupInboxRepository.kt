@@ -46,8 +46,9 @@ class DatabaseGroupInboxRepository(
         combine(
             database.inboxKeyDao().observeHeldKeys(userPublicKey),
             database.groupSignedEventDao().observeByKind(InboxAnnouncement.RELAYS_KIND),
+            database.groupSignedEventDao().observeByKind(InboxAnnouncement.KEY_KIND),
             database.nostrEventDao().observeNostrEvents(arrayOf(InboxAnnouncement.KEY_KIND)),
-        ) { keys, _, _ -> keys }
+        ) { keys, _, _, _ -> keys }
             .map { keys -> keys.groupBy({ it.chatRoomId }, { it.publicKey }).entries.sortedBy { it.key }.associate { it.key to it.value } }
             // A sender's newly stored 10044 is what can open mail previously pending on that key.
             .map { byRoom -> byRoom.keys.forEach { GroupInboxManager.reopen(database, it, userPublicKey) }; byRoom }

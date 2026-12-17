@@ -31,7 +31,6 @@ import mobi.giza.compose.nostr.confederation.ConfederationKinds
 import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
 import mobi.giza.compose.nostr.confederation.ConfederationRosterBuilder
 import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
 import mobi.giza.compose.nostr.inbox.InboxSeal
 import mobi.giza.compose.nostr.inbox.InboxWire
 import mobi.giza.compose.nostr.inbox.InboxWrap
@@ -305,8 +304,5 @@ object ConfederationBridge {
 
     /** Where [group] reads its inbox: the relays it announced in its 10050, or the app's defaults. */
     private suspend fun relaysOf(database: GizaDatabase, group: HexKey): List<NormalizedRelayUrl> =
-        InboxReplies.announcedRelaysOf(database, group).ifEmpty { null }
-            ?: database.nostrEventDao().getNostrEventByPublicKeyAndKind(group, InboxAnnouncement.RELAYS_KIND)
-                ?.toEvent()?.let { InboxAnnouncement.announcedRelaysOf(it) }?.ifEmpty { null }
-            ?: Relays.DefaultDMRelayList
+        InboxReplies.announcedRelaysOf(database, group).ifEmpty { Relays.DefaultDMRelayList }
 }

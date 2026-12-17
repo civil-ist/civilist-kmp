@@ -8,6 +8,8 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.FrostSigningItem
 import mobi.giza.compose.database.model.FrostSigningSession
@@ -30,6 +32,12 @@ import mobi.giza.compose.nostr.inbox.InboxAnnouncement
  */
 object InboxFollowThrough {
     private val logger = Logger.withTag("InboxFollowThrough")
+    private val announcementLocksGuard = Mutex()
+    private val announcementLocks = mutableMapOf<Pair<String, HexKey>, Mutex>()
+    internal var beforeAnnouncementProposalForTest: (suspend () -> Unit)? = null
+
+    private suspend fun announcementLock(roomId: String, inboxKey: HexKey): Mutex =
+        announcementLocksGuard.withLock { announcementLocks.getOrPut(roomId to inboxKey) { Mutex() } }
 
     /** Replays completed work whose process died after the key/complete commit but before its effects. */
     suspend fun resumeCompleted(database: GizaDatabase, userPublicKey: HexKey) {
@@ -57,51 +65,57 @@ object InboxFollowThrough {
     /** Called on every participant's device when [ceremony] has made its key; safe to repeat. */
     suspend fun onKeyMade(database: GizaDatabase, localChatRoom: LocalChatRoom, ceremony: InboxKeyCeremony) {
         if (!ceremony.isCoordinator()) return
-        val key = database.inboxKeyDao().getKey(ceremony.chatRoomId, ceremony.userPublicKey, ceremony.generation) ?: return
+        val key = database.inboxKeyDao().getKey(ceremony.chatRoomId, ceremony.userPublicKey, ceremony.generation)
+            ?.takeIf { it.secretKey != null && it.state != InboxKeyState.WIPED } ?: return
 
-        val existing = announcementSession(database, localChatRoom, key.publicKey)
-        if (existing != null) {
-            val items = database.frostSigningSessionDao().getItems(existing.id)
-            val signed = if (existing.stage == FrostSigningStage.COMPLETE) signedEvents(items) else null
-            if (signed != null) {
-                database.groupSignedEventDao().recordAll(
-                    signed.map {
-                        GroupSignedEvent.fromEvent(
-                            it, localChatRoom.chatRoom.id, derivationPath = existing.derivationPath, frostSigningSessionId = existing.id,
-                        )
-                    },
-                )
-                InboxAnnouncements.onSigned(database, existing, signed)
-            } else {
-                FrostSigningManager.resumeInboxAnnouncements(database, localChatRoom, ceremony.userPublicKey)
-                FrostSigningManager.resumeAnswered(database, localChatRoom)
+        announcementLock(ceremony.chatRoomId, key.publicKey).withLock {
+            val currentKey = database.inboxKeyDao().getKey(ceremony.chatRoomId, ceremony.userPublicKey, ceremony.generation)
+                ?.takeIf { it.secretKey != null && it.state != InboxKeyState.WIPED } ?: return@withLock
+            val existing = announcementSession(database, localChatRoom, currentKey.publicKey)
+            if (existing != null) {
+                val items = database.frostSigningSessionDao().getItems(existing.id)
+                val signed = if (existing.stage == FrostSigningStage.COMPLETE) signedEvents(items) else null
+                if (signed != null) {
+                    database.groupSignedEventDao().recordAll(
+                        signed.map {
+                            GroupSignedEvent.fromEvent(
+                                it, localChatRoom.chatRoom.id, derivationPath = existing.derivationPath, frostSigningSessionId = existing.id,
+                            )
+                        },
+                    )
+                    InboxAnnouncements.onSigned(database, existing, signed)
+                } else {
+                    FrostSigningManager.resumeInboxAnnouncements(database, localChatRoom, ceremony.userPublicKey)
+                    FrostSigningManager.resumeAnswered(database, localChatRoom)
+                }
+                return@withLock
             }
-            return
-        }
-        if (key.state == InboxKeyState.ANNOUNCED) return
+            if (currentKey.state == InboxKeyState.ANNOUNCED) return@withLock
 
-        val previous = database.groupSignedEventDao().getByChatRoomIdAndKind(ceremony.chatRoomId, InboxAnnouncement.KEY_KIND).map { it.toEvent() }
-        val previousTime = InboxAnnouncement.newest(previous, createdAt = { it.createdAt }, id = { it.id })?.createdAt
-        val wallTime = Clock.System.now().epochSeconds
-        val now = maxOf(wallTime, (previousTime ?: 0L) + 1)
-        if (InboxAnnouncement.overFutureSkew(now, wallTime)) return
-        val events = buildList<EventTemplate<Event>> {
-            add(InboxAnnouncement.keyTemplate(key.publicKey, now))
-            if (InboxAnnouncements.announcedKey(database, ceremony.chatRoomId) == null) {
-                val chosen = ceremony.announceRelays.orEmpty().split(",")
-                    .mapNotNull { RelayUrlNormalizer.normalizeOrNull(it.trim()) }
-                add(InboxAnnouncement.relaysTemplate(chosen.ifEmpty { Relays.DefaultDMRelayList }, now))
+            val previous = database.groupSignedEventDao().getByChatRoomIdAndKind(ceremony.chatRoomId, InboxAnnouncement.KEY_KIND).map { it.toEvent() }
+            val previousTime = InboxAnnouncement.newest(previous, createdAt = { it.createdAt }, id = { it.id })?.createdAt
+            val wallTime = Clock.System.now().epochSeconds
+            val now = maxOf(wallTime, (previousTime ?: 0L) + 1)
+            if (InboxAnnouncement.overFutureSkew(now, wallTime)) return@withLock
+            val events = buildList<EventTemplate<Event>> {
+                add(InboxAnnouncement.keyTemplate(currentKey.publicKey, now))
+                if (InboxAnnouncements.announcedKey(database, ceremony.chatRoomId) == null) {
+                    val chosen = ceremony.announceRelays.orEmpty().split(",")
+                        .mapNotNull { RelayUrlNormalizer.normalizeOrNull(it.trim()) }
+                    add(InboxAnnouncement.relaysTemplate(chosen.ifEmpty { Relays.DefaultDMRelayList }, now))
+                }
             }
-        }
 
-        try {
-            val session = FrostSigningManager.proposeSigningBatch(database, localChatRoom, ceremony.userPublicKey, events = events)
-            logger.i("Asked the group to announce inbox key generation ${ceremony.generation} in session ${session.id.take(8)}")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            // The committed key is recovered by resumeCompleted on the next startup/rotation pass.
-            logger.e("Made inbox key generation ${ceremony.generation} but could not ask the group to announce it", e)
+            try {
+                beforeAnnouncementProposalForTest?.invoke()
+                val session = FrostSigningManager.proposeSigningBatch(database, localChatRoom, ceremony.userPublicKey, events = events)
+                logger.i("Asked the group to announce inbox key generation ${ceremony.generation} in session ${session.id.take(8)}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // The committed key is recovered by resumeCompleted on the next startup/rotation pass.
+                logger.e("Made inbox key generation ${ceremony.generation} but could not ask the group to announce it", e)
+            }
         }
     }
 

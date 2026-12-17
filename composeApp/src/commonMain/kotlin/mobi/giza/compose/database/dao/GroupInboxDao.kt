@@ -16,7 +16,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 
-/** Storage limits for the wrap ledger and the recovery window for ciphertext not opened yet. */
+/** Storage limits for wraps and messages, and the recovery window for ciphertext not opened yet. */
 data class GroupInboxWrapLimits(
     val roomRows: Int = 512,
     val roomBytes: Long = 8 * 1024 * 1024L,
@@ -139,10 +139,85 @@ interface GroupInboxDao {
 
     /** Keyed by room and rumor: two wraps of one rumor are one message, and the first is kept. */
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertMessage(message: GroupInboxMessage): Long
+    suspend fun insertMessageRow(message: GroupInboxMessage): Long
+
+    @Transaction
+    suspend fun insertMessage(
+        message: GroupInboxMessage,
+        limits: GroupInboxWrapLimits = GroupInboxWrapLimits(),
+    ): Long {
+        if (getMessage(message.chatRoomId, message.rumorId) != null) return -1
+        val bytes = messageBytes(message)
+        if (bytes > minOf(limits.roomBytes, limits.globalBytes)) return -1
+        val inserted = insertMessageRow(message)
+        if (inserted < 0) return inserted
+        pruneMessageRoom(message.chatRoomId, limits.roomRows, limits.roomBytes)
+        pruneMessageGlobal(limits.globalRows, limits.globalBytes)
+        return if (getMessage(message.chatRoomId, message.rumorId) == null) -1 else inserted
+    }
 
     @Query("SELECT * FROM GroupInboxMessage WHERE chatRoomId = :chatRoomId AND rumorId = :rumorId")
     suspend fun getMessage(chatRoomId: String, rumorId: HexKey): GroupInboxMessage?
+
+    @Query("SELECT COUNT(*) FROM GroupInboxMessage WHERE chatRoomId = :chatRoomId")
+    suspend fun roomMessageCount(chatRoomId: String): Int
+
+    @Query("SELECT COUNT(*) FROM GroupInboxMessage")
+    suspend fun globalMessageCount(): Int
+
+    @Query(
+        "SELECT COALESCE(SUM(" +
+            "LENGTH(CAST(chatRoomId AS BLOB)) + LENGTH(CAST(rumorId AS BLOB)) + " +
+            "COALESCE(LENGTH(CAST(wrapId AS BLOB)), 0) + LENGTH(CAST(conversationId AS BLOB)) + " +
+            "LENGTH(CAST(participants AS BLOB)) + LENGTH(CAST(senderPublicKey AS BLOB)) + " +
+            "LENGTH(CAST(rumorJson AS BLOB)) + COALESCE(LENGTH(CAST(signingSessionId AS BLOB)), 0)" +
+            "), 0) FROM GroupInboxMessage WHERE chatRoomId = :chatRoomId"
+    )
+    suspend fun roomMessageBytes(chatRoomId: String): Long
+
+    @Query(
+        "SELECT COALESCE(SUM(" +
+            "LENGTH(CAST(chatRoomId AS BLOB)) + LENGTH(CAST(rumorId AS BLOB)) + " +
+            "COALESCE(LENGTH(CAST(wrapId AS BLOB)), 0) + LENGTH(CAST(conversationId AS BLOB)) + " +
+            "LENGTH(CAST(participants AS BLOB)) + LENGTH(CAST(senderPublicKey AS BLOB)) + " +
+            "LENGTH(CAST(rumorJson AS BLOB)) + COALESCE(LENGTH(CAST(signingSessionId AS BLOB)), 0)" +
+            "), 0) FROM GroupInboxMessage"
+    )
+    suspend fun globalMessageBytes(): Long
+
+    @Query("SELECT * FROM GroupInboxMessage WHERE chatRoomId = :chatRoomId ORDER BY receivedAt ASC, rumorId ASC LIMIT 1")
+    suspend fun nextRoomMessageToEvict(chatRoomId: String): GroupInboxMessage?
+
+    @Query("SELECT * FROM GroupInboxMessage ORDER BY receivedAt ASC, chatRoomId ASC, rumorId ASC LIMIT 1")
+    suspend fun nextGlobalMessageToEvict(): GroupInboxMessage?
+
+    @Query("DELETE FROM GroupInboxMessage WHERE chatRoomId = :chatRoomId AND rumorId = :rumorId")
+    suspend fun deleteMessage(chatRoomId: String, rumorId: HexKey): Int
+
+    private fun messageBytes(message: GroupInboxMessage): Long = listOfNotNull(
+        message.chatRoomId,
+        message.rumorId,
+        message.wrapId,
+        message.conversationId,
+        message.participants,
+        message.senderPublicKey,
+        message.rumorJson,
+        message.signingSessionId,
+    ).sumOf { it.encodeToByteArray().size.toLong() }
+
+    private suspend fun pruneMessageRoom(chatRoomId: String, maxRows: Int, maxBytes: Long) {
+        while (roomMessageCount(chatRoomId) > maxRows || roomMessageBytes(chatRoomId) > maxBytes) {
+            val row = nextRoomMessageToEvict(chatRoomId) ?: return
+            deleteMessage(row.chatRoomId, row.rumorId)
+        }
+    }
+
+    private suspend fun pruneMessageGlobal(maxRows: Int, maxBytes: Long) {
+        while (globalMessageCount() > maxRows || globalMessageBytes() > maxBytes) {
+            val row = nextGlobalMessageToEvict() ?: return
+            deleteMessage(row.chatRoomId, row.rumorId)
+        }
+    }
 
     @Query("SELECT * FROM GroupInboxMessage WHERE chatRoomId = :chatRoomId ORDER BY createdAt DESC")
     fun observeMessages(chatRoomId: String): Flow<List<GroupInboxMessage>>

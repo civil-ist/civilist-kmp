@@ -76,7 +76,9 @@ object GroupInboxManager {
         )
         // Every duplicate, including one no key opens, is a no-op. A later key uses reopen below.
         if (database.groupInboxDao().insertWrap(row, limits, now) < 0) return null
-        return open(database, roomId, userPublicKey, wrap, keys, actor ?: nostrPrivateKey?.let(ConfederationActor::local))
+        return open(
+            database, roomId, userPublicKey, wrap, keys, actor ?: nostrPrivateKey?.let(ConfederationActor::local), limits, now,
+        )
     }
 
     /**
@@ -95,20 +97,16 @@ object GroupInboxManager {
         if (keys.isEmpty()) return 0
         database.groupInboxDao().deleteExpiredWraps(now - limits.recoveryWindow)
         var afterId = ""
-        var remaining = limits.roomRows
         var opened = 0
-        while (remaining > 0) {
-            val batch = database.groupInboxDao().getUnopenedWrapsAfter(
-                chatRoomId, afterId, minOf(REOPEN_BATCH_SIZE, remaining),
-            )
+        while (true) {
+            val batch = database.groupInboxDao().getUnopenedWrapsAfter(chatRoomId, afterId, REOPEN_BATCH_SIZE)
             if (batch.isEmpty()) break
             afterId = batch.last().id
-            remaining -= batch.size
             batch.forEach { row ->
                 val wrap = Event.fromJsonOrNull(row.wrapJson)
                 if (wrap == null || wrap.id != row.id || wrap.kind != InboxWrap.KIND || !wrap.verify()) {
                     database.groupInboxDao().markWrapTerminalInvalid(row.id)
-                } else if (open(database, chatRoomId, userPublicKey, wrap, keys) != null) {
+                } else if (open(database, chatRoomId, userPublicKey, wrap, keys, limits = limits, now = now) != null) {
                     opened++
                 }
             }
@@ -123,9 +121,20 @@ object GroupInboxManager {
         wrap: Event,
         keys: List<InboxKey>,
         actor: ConfederationActor? = null,
+        limits: GroupInboxWrapLimits = GroupInboxWrapLimits(),
+        now: Instant = Clock.System.now(),
     ): GroupInboxMessage? {
         val secrets = keys.map { it.secretKey!!.hexToByteArray() }
-        val (index, seal) = InboxWrap.open(wrap, secrets) ?: return null
+        val unwrapped = when (val result = InboxWrap.openWithResult(wrap, secrets)) {
+            InboxWrap.OpenResult.Invalid -> {
+                database.groupInboxDao().markWrapTerminalInvalid(wrap.id)
+                return null
+            }
+            InboxWrap.OpenResult.Unreadable -> return null
+            is InboxWrap.OpenResult.Ok -> result
+        }
+        val index = unwrapped.index
+        val seal = unwrapped.seal
         val key = keys[index]
 
         // The sender's own 10044, if this device has heard it, for a seal from a decoupled
@@ -201,8 +210,9 @@ object GroupInboxManager {
             createdAt = rumor.createdAt,
             generation = key.generation,
             outgoing = rumor.pubKey.equals(roomId, ignoreCase = true),
+            receivedAt = now,
         )
-        database.groupInboxDao().insertMessage(message)
+        database.groupInboxDao().insertMessage(message, limits)
         database.groupInboxDao().markOpened(wrap.id, key.generation)
         return database.groupInboxDao().getMessage(roomId, rumor.id)
     }

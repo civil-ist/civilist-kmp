@@ -167,6 +167,122 @@ class InboxStorageJvmTest {
     }
 
     @Test
+    fun `wrap and message row budgets evict deterministically across rooms`() = runBlocking<Unit> {
+        seedRoom()
+        val otherRoom = "e".repeat(64)
+        seedRoom(otherRoom)
+        val dao = db.groupInboxDao()
+        val now = Instant.fromEpochSeconds(2_000_000_000)
+        val limits = GroupInboxWrapLimits(
+            roomRows = 2,
+            roomBytes = 1024 * 1024L,
+            globalRows = 3,
+            globalBytes = 4 * 1024 * 1024L,
+        )
+
+        fun id(value: Int) = value.toString(16).padStart(64, '0')
+        fun roomOf(value: Int) = if (value <= 3) room else otherRoom
+        fun wrap(value: Int) = GroupInboxWrap(
+            id = id(value),
+            chatRoomId = roomOf(value),
+            wrapJson = "{}",
+            wrapCreatedAt = now.epochSeconds,
+            receivedAt = now + value.seconds,
+        )
+        fun message(value: Int) = GroupInboxMessage(
+            chatRoomId = roomOf(value),
+            rumorId = id(100 + value),
+            wrapId = id(value),
+            conversationId = "conversation-$value",
+            participants = "b".repeat(64),
+            senderPublicKey = "b".repeat(64),
+            kind = 14,
+            rumorJson = "{\"value\":$value}",
+            createdAt = value.toLong(),
+            generation = 0,
+            outgoing = false,
+            receivedAt = now + value.seconds,
+        )
+
+        (1..5).forEach { value ->
+            assertTrue(dao.insertWrap(wrap(value), limits, now) > 0)
+            assertTrue(dao.insertMessage(message(value), limits) > 0)
+            assertTrue(dao.roomWrapCount(roomOf(value)) <= 2)
+            assertTrue(dao.globalWrapCount() <= 3)
+            assertTrue(dao.roomMessageCount(roomOf(value)) <= 2)
+            assertTrue(dao.globalMessageCount() <= 3)
+        }
+
+        assertNull(dao.getWrap(id(1)))
+        assertNull(dao.getWrap(id(2)))
+        assertNotNull(dao.getWrap(id(3)))
+        assertNotNull(dao.getWrap(id(4)))
+        assertNotNull(dao.getWrap(id(5)))
+        assertEquals(setOf(id(103)), dao.getMessages(room).map { it.rumorId }.toSet())
+        assertEquals(setOf(id(104), id(105)), dao.getMessages(otherRoom).map { it.rumorId }.toSet())
+    }
+
+    @Test
+    fun `message UTF8 budgets cover complete rows and reject an oversized field`() = runBlocking<Unit> {
+        seedRoom()
+        val otherRoom = "e".repeat(64)
+        seedRoom(otherRoom)
+        val dao = db.groupInboxDao()
+        val now = Instant.fromEpochSeconds(2_000_000_000)
+
+        fun id(value: Int) = value.toString(16).padStart(64, '0')
+        fun message(value: Int, roomId: String = room) = GroupInboxMessage(
+            chatRoomId = roomId,
+            rumorId = id(100 + value),
+            wrapId = id(value),
+            conversationId = "conversation",
+            participants = "é",
+            senderPublicKey = "b".repeat(64),
+            kind = 14,
+            rumorJson = "éé",
+            createdAt = value.toLong(),
+            generation = 0,
+            outgoing = false,
+            signingSessionId = "signing",
+            receivedAt = now + value.seconds,
+        )
+        fun bytes(message: GroupInboxMessage) = listOfNotNull(
+            message.chatRoomId,
+            message.rumorId,
+            message.wrapId,
+            message.conversationId,
+            message.participants,
+            message.senderPublicKey,
+            message.rumorJson,
+            message.signingSessionId,
+        ).sumOf { it.encodeToByteArray().size.toLong() }
+
+        val unit = bytes(message(10))
+        val limits = GroupInboxWrapLimits(
+            roomRows = 10,
+            roomBytes = unit * 2,
+            globalRows = 10,
+            globalBytes = unit * 3,
+        )
+        val oversized = message(200).copy(participants = "é".repeat(unit.toInt()))
+        assertEquals(-1L, dao.insertMessage(oversized, limits))
+        assertNull(dao.getMessage(room, oversized.rumorId))
+
+        assertTrue(dao.insertMessage(message(10), limits) > 0)
+        assertEquals(unit, dao.roomMessageBytes(room))
+        assertTrue(dao.insertMessage(message(11), limits) > 0)
+        assertTrue(dao.insertMessage(message(12), limits) > 0)
+        assertTrue(dao.insertMessage(message(13, otherRoom), limits) > 0)
+        assertTrue(dao.insertMessage(message(14, otherRoom), limits) > 0)
+
+        assertEquals(setOf(id(112)), dao.getMessages(room).map { it.rumorId }.toSet())
+        assertEquals(setOf(id(113), id(114)), dao.getMessages(otherRoom).map { it.rumorId }.toSet())
+        assertEquals(unit, dao.roomMessageBytes(room))
+        assertEquals(unit * 2, dao.roomMessageBytes(otherRoom))
+        assertEquals(unit * 3, dao.globalMessageBytes())
+    }
+
+    @Test
     fun `a wipe loses the secret and keeps the key's name`() = runBlocking {
         completedCeremonyAndKey()
         db.inboxKeyDao().wipeKeys(room, admin, Clock.System.now())
