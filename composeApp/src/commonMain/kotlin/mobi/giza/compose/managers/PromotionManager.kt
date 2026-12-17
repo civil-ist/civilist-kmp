@@ -653,6 +653,12 @@ object PromotionManager {
 
     // ---- 5. the new admin's device ----------------------------------------------------------------------------------
 
+    private suspend fun currentAdminsForHandover(database: GizaDatabase, chatRoomId: String): Set<HexKey>? {
+        RoomAdmins.of(database, chatRoomId)?.let { return it.admins.map { k -> k.lowercase() }.toSet() }
+        val group = resolveRoomAndGroupOrNull(database, chatRoomId)?.second ?: return null
+        return group.currentAdminIdentities().map { it.lowercase() }.toSet()
+    }
+
     /** Handovers to [me] this device has not acted on: no active enrollment of its own for that (key, generation, id) yet. */
     suspend fun handoversToMe(database: GizaDatabase, me: HexKey): List<MarmotInnerEvent> =
         database.marmotInnerEventDao().getByKinds(listOf(PromotionEvents.HANDOVER)).filter { handover ->
@@ -662,8 +668,7 @@ object PromotionManager {
             ) {
                 return@filter false
             }
-            val group = resolveRoomAndGroupOrNull(database, handover.chatRoomId)?.second ?: return@filter false
-            val currentAdmins = group.currentAdminIdentities().map { it.lowercase() }.toSet()
+            val currentAdmins = currentAdminsForHandover(database, handover.chatRoomId) ?: return@filter false
             if (handover.publicKey.lowercase() !in currentAdmins || normalizedMe !in currentAdmins) {
                 return@filter false
             }
@@ -699,13 +704,11 @@ object PromotionManager {
             announce(database, localChatRoom.chatRoom.id, me, ChatMessage.TYPE_CHANGE_NOT_APPLIED, "Couldn't take a share of the group's key: self-handover is not allowed")
             return
         }
-        resolveRoomAndGroupOrNull(database, localChatRoom.chatRoom.id)?.second?.let { group ->
-            val currentAdmins = group.currentAdminIdentities().map { it.lowercase() }.toSet()
-            if (handover.publicKey.lowercase() !in currentAdmins || normalizedMe !in currentAdmins) {
-                logger.w("Refusing an unauthorized handover in ${localChatRoom.chatRoom.id}")
-                announce(database, localChatRoom.chatRoom.id, me, ChatMessage.TYPE_CHANGE_NOT_APPLIED, "Couldn't take a share of the group's key: its sender or recipient is not a current admin")
-                return
-            }
+        val currentAdmins = currentAdminsForHandover(database, localChatRoom.chatRoom.id)
+        if (currentAdmins == null || handover.publicKey.lowercase() !in currentAdmins || normalizedMe !in currentAdmins) {
+            logger.w("Refusing an unauthorized handover in ${localChatRoom.chatRoom.id}")
+            announce(database, localChatRoom.chatRoom.id, me, ChatMessage.TYPE_CHANGE_NOT_APPLIED, "Couldn't take a share of the group's key: its sender or recipient is not a current admin")
+            return
         }
         val json = Json.parseToJsonElement(handover.content).jsonObject
         val keyId = json["key"]!!.jsonPrimitive.content
@@ -738,10 +741,14 @@ object PromotionManager {
         val establishedAuthenticated = existingGen != null || (0 until newId).all { id ->
             val entry = roster.getOrNull(id) ?: return@all false
             val signedBinding = signedBindings[id] ?: return@all false
-            val expectedStanding = if (id in signedRetired) ShareStanding.RETIRED else ShareStanding.LIVE
+            val standingValid = if (id in signedRetired) {
+                entry.standing == ShareStanding.RETIRED
+            } else {
+                entry.standing == ShareStanding.LIVE || entry.standing == ShareStanding.STALE
+            }
             entry.memberPublicKey.equals(signedBinding.memberPublicKey, ignoreCase = true) &&
                 entry.hostPublicKey.equals(signedBinding.hostPublicKey, ignoreCase = true) &&
-                entry.standing == expectedStanding
+                standingValid
         }
         val refusal = when {
             state == null -> "its key state is not one this room signed"

@@ -115,43 +115,27 @@ interface ChatMessageDao {
     ): List<HexKey>
 
     @Query(
-        "SELECT MAX(id) FROM ChatMessage " +
+        "SELECT MAX(updatedAt) FROM ChatMessage " +
             "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
             "AND messageType IN (:unresolvedTypes) " +
             "AND NOT (marmotInnerEventId IS NOT NULL AND directMessageRecipientPublicKey IS NOT NULL)"
     )
-    suspend fun getMaxUnresolvedOuterMarmotEventId(
+    suspend fun getMaxUnresolvedOuterMarmotUpdatedAt(
         chatRoomId: String,
         unresolvedTypes: Collection<String>,
-    ): Long?
+    ): Instant?
 
     @Query(
         "SELECT marmotGroupEventId, createdAt, id FROM ChatMessage " +
             "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
             "AND messageType IN (:unresolvedTypes) " +
             "AND NOT (marmotInnerEventId IS NOT NULL AND directMessageRecipientPublicKey IS NOT NULL) " +
-            "AND id > :afterId " +
-            "ORDER BY id ASC LIMIT :limit"
-    )
-    suspend fun getUnresolvedOuterMarmotGroupEventsAfterId(
-        chatRoomId: String,
-        unresolvedTypes: Collection<String>,
-        afterId: Long,
-        limit: Int,
-    ): List<UnresolvedOuterMarmotEvent>
-
-    @Query(
-        "SELECT marmotGroupEventId, createdAt, id FROM ChatMessage " +
-            "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
-            "AND messageType IN (:unresolvedTypes) " +
-            "AND NOT (marmotInnerEventId IS NOT NULL AND directMessageRecipientPublicKey IS NOT NULL) " +
-            "AND id > :afterId " +
+            "AND updatedAt <= createdAt " +
             "ORDER BY createdAt DESC, id DESC LIMIT :limit"
     )
-    suspend fun getUnresolvedOuterMarmotGroupEventsAfterIdByCreatedAtDesc(
+    suspend fun getUntriedUnresolvedOuterMarmotGroupEvents(
         chatRoomId: String,
         unresolvedTypes: Collection<String>,
-        afterId: Long,
         limit: Int,
     ): List<UnresolvedOuterMarmotEvent>
 
@@ -160,19 +144,29 @@ interface ChatMessageDao {
             "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
             "AND messageType IN (:unresolvedTypes) " +
             "AND NOT (marmotInnerEventId IS NOT NULL AND directMessageRecipientPublicKey IS NOT NULL) " +
-            "AND id <= :maxId " +
-            "AND (:beforeCreatedAt IS NULL OR createdAt < :beforeCreatedAt " +
-            "OR (createdAt = :beforeCreatedAt AND id < :beforeId)) " +
-            "ORDER BY createdAt DESC, id DESC LIMIT :limit"
+            "AND updatedAt > createdAt " +
+            "ORDER BY updatedAt ASC, id ASC LIMIT :limit"
     )
-    suspend fun getUnresolvedOuterMarmotGroupEventPage(
+    suspend fun getTriedUnresolvedOuterMarmotGroupEvents(
         chatRoomId: String,
         unresolvedTypes: Collection<String>,
-        maxId: Long,
-        beforeCreatedAt: Instant?,
-        beforeId: Long,
         limit: Int,
     ): List<UnresolvedOuterMarmotEvent>
+
+    @Query(
+        "UPDATE ChatMessage " +
+            "SET updatedAt = CASE WHEN :attemptedAt > createdAt THEN :attemptedAt ELSE createdAt + 1 END " +
+            "WHERE chatRoomId = :chatRoomId " +
+            "AND marmotGroupEventId IN (:marmotGroupEventIds) " +
+            "AND messageType IN (:unresolvedTypes) " +
+            "AND NOT (marmotInnerEventId IS NOT NULL AND directMessageRecipientPublicKey IS NOT NULL)"
+    )
+    suspend fun markUnresolvedOuterMarmotEventsAttempted(
+        chatRoomId: String,
+        marmotGroupEventIds: List<HexKey>,
+        unresolvedTypes: Collection<String>,
+        attemptedAt: Instant,
+    ): Int
 
     @Query(
         "SELECT DISTINCT cm.chatRoomId FROM ChatMessage cm " +

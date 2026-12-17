@@ -377,7 +377,8 @@ object GroupKeyStateManager {
                 // Bindings already in force at this generation stay said, so a later state
                 // does not quietly undo them; when introducing/rebinding a member binding,
                 // sign the complete active roster so fresh recipients do not trust unauthenticated
-                // handover JSON. Pure rotation states keep `bindings` empty to stay auto-vouchable.
+                // handover JSON. New-generation pure rotations keep `bindings` empty to stay auto-vouchable,
+                // while same-generation updates without `newBinding` preserve prior bindings at that generation.
                 bindings = if (newBinding != null) {
                     val rosterBindings = shares.roster.map { entry ->
                         GroupKeyStateEvent.MemberBinding(

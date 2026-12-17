@@ -360,6 +360,7 @@ class ShareRefreshAndRepairAdversarialJvmTest {
         val joining = stranger(group, keyPair)
         val host = ChillDkgRitualManager.deriveHostPublicKey(keyPair.privKey!!).value.toHex()
         bindNextId(all, joining.publicKey, host)
+        RoomAdmins.override = { RoomAdmins(group.members.toSet() + joining.publicKey, true) }
         PromotionManager.takeHandover(
             joining.db,
             joining.room,
@@ -952,6 +953,7 @@ class ShareRefreshAndRepairAdversarialJvmTest {
         val secondId = group.members.size + 1
 
         bindNextId(afterFirst, secondJoined.publicKey, secondHost)
+        RoomAdmins.override = { RoomAdmins(group.members.toSet() + firstJoined.publicKey + secondJoined.publicKey, true) }
         PromotionManager.takeHandover(
             secondJoined.db,
             secondJoined.room,

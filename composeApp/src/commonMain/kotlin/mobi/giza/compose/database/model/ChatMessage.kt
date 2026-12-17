@@ -924,6 +924,7 @@ data class ChatMessage(
 
             return fresh.copy(
                 id = existing.id,
+                updatedAt = if (freshIsPlaceholder && existingIsPlaceholder) existing.updatedAt else fresh.updatedAt,
                 savedAt = existing.savedAt,
                 viewedAt = existing.viewedAt,
             )

@@ -129,18 +129,6 @@ private data class IndexGroupEventOutcome(
     val epochAdvanced: Boolean = false,
 )
 
-private data class AutoReplayCursorKey(
-    val chatRoomId: String,
-    val userPublicKey: HexKey,
-)
-
-private data class AutoReplayCursor(
-    val headAfterId: Long,
-    val backlogUpperRowId: Long,
-    val backlogBeforeCreatedAt: Instant?,
-    val backlogBeforeId: Long,
-)
-
 @Dao
 abstract class NostrDao(
     private val database: mobi.giza.compose.database.GizaDatabase,
@@ -150,7 +138,6 @@ abstract class NostrDao(
     internal var afterProtocolDispatchForTest: ((Event) -> Unit)? = null
     internal var beforeAutoReplaySweepForTest: ((String) -> Unit)? = null
     internal var autoReplayCandidatesForTest: ((List<HexKey>) -> Unit)? = null
-    private val autoReplayCursors = mutableMapOf<AutoReplayCursorKey, AutoReplayCursor>()
 
     val profileEventKinds = arrayOf(
         MetadataEvent.KIND,
@@ -2441,17 +2428,16 @@ abstract class NostrDao(
         signer: NostrSigner? = null,
     ): List<PendingMarmotDirectMessage> {
         val userPublicKey = activeKeyPair.pubKey.toHex()
-        val cursorKey = AutoReplayCursorKey(chatRoomId, userPublicKey)
-        val cursor = autoReplayCursors[cursorKey]
-
-        val initialMaxId = database.chatMessageDao().getMaxUnresolvedOuterMarmotEventId(
+        val hasAnyUnresolved = database.chatMessageDao().getUntriedUnresolvedOuterMarmotGroupEvents(
             chatRoomId = chatRoomId,
             unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
-        )
-        if (initialMaxId == null) {
-            autoReplayCursors.remove(cursorKey)
-            return emptyList()
-        }
+            limit = 1,
+        ).isNotEmpty() || database.chatMessageDao().getTriedUnresolvedOuterMarmotGroupEvents(
+            chatRoomId = chatRoomId,
+            unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+            limit = 1,
+        ).isNotEmpty()
+        if (!hasAnyUnresolved) return emptyList()
         beforeAutoReplaySweepForTest?.invoke(chatRoomId)
 
         val chatRoom = database.chatRoomDao().findChatRoomById(chatRoomId)?.chatRoom ?: return emptyList()
@@ -2480,111 +2466,26 @@ abstract class NostrDao(
             else -> MarmotInboundManager.forgetPendingCommits(chatRoomId)
         }
 
-        val snapshotMaxId = database.chatMessageDao().getMaxUnresolvedOuterMarmotEventId(
+        val untried = database.chatMessageDao().getUntriedUnresolvedOuterMarmotGroupEvents(
             chatRoomId = chatRoomId,
             unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+            limit = MAX_AUTO_REPLAY_EVENTS,
         )
-        if (snapshotMaxId == null) {
-            autoReplayCursors.remove(cursorKey)
-            return emptyList()
-        }
-
-        val selectedRows: List<UnresolvedOuterMarmotEvent>
-        val nextCursor: AutoReplayCursor?
-        if (cursor == null) {
-            val page = database.chatMessageDao().getUnresolvedOuterMarmotGroupEventPage(
-                chatRoomId = chatRoomId,
-                unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
-                maxId = snapshotMaxId,
-                beforeCreatedAt = null,
-                beforeId = 0,
-                limit = MAX_AUTO_REPLAY_EVENTS + 1,
-            )
-            if (page.isEmpty()) {
-                autoReplayCursors.remove(cursorKey)
-                return emptyList()
-            }
-            selectedRows = page.take(MAX_AUTO_REPLAY_EVENTS)
-            val hasMore = page.size > MAX_AUTO_REPLAY_EVENTS
-            nextCursor = if (hasMore) {
-                AutoReplayCursor(
-                    headAfterId = snapshotMaxId,
-                    backlogUpperRowId = snapshotMaxId,
-                    backlogBeforeCreatedAt = selectedRows.last().createdAt,
-                    backlogBeforeId = selectedRows.last().id,
-                )
-            } else {
-                null
-            }
+        val tried = database.chatMessageDao().getTriedUnresolvedOuterMarmotGroupEvents(
+            chatRoomId = chatRoomId,
+            unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+            limit = MAX_AUTO_REPLAY_EVENTS,
+        )
+        val freshTarget = if (tried.isEmpty()) MAX_AUTO_REPLAY_EVENTS else MAX_AUTO_REPLAY_EVENTS / 2
+        val freshSelected = untried.take(freshTarget)
+        val backlogSelected = tried.take((MAX_AUTO_REPLAY_EVENTS - freshSelected.size).coerceAtLeast(0))
+        val extraFresh = if (freshSelected.size + backlogSelected.size < MAX_AUTO_REPLAY_EVENTS) {
+            untried.drop(freshSelected.size).take(MAX_AUTO_REPLAY_EVENTS - freshSelected.size - backlogSelected.size)
         } else {
-            val halfFreshBudget = MAX_AUTO_REPLAY_EVENTS / 4
-            val freshHead = database.chatMessageDao().getUnresolvedOuterMarmotGroupEventsAfterIdByCreatedAtDesc(
-                chatRoomId = chatRoomId,
-                unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
-                afterId = cursor.headAfterId,
-                limit = halfFreshBudget,
-            )
-            val freshFifo = database.chatMessageDao().getUnresolvedOuterMarmotGroupEventsAfterId(
-                chatRoomId = chatRoomId,
-                unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
-                afterId = cursor.headAfterId,
-                limit = halfFreshBudget,
-            )
-            val fresh = (freshHead + freshFifo).distinctBy { it.marmotGroupEventId }
-            val nextHeadAfterId = if (freshFifo.size < halfFreshBudget) {
-                snapshotMaxId
-            } else {
-                freshFifo.last().id
-            }
-
-            val backlogBudget = (MAX_AUTO_REPLAY_EVENTS - fresh.size).coerceAtLeast(0)
-            var backlogUpperId = cursor.backlogUpperRowId
-            var backlogPage = if (backlogBudget > 0) {
-                database.chatMessageDao().getUnresolvedOuterMarmotGroupEventPage(
-                    chatRoomId = chatRoomId,
-                    unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
-                    maxId = backlogUpperId,
-                    beforeCreatedAt = cursor.backlogBeforeCreatedAt,
-                    beforeId = cursor.backlogBeforeId,
-                    limit = backlogBudget + 1,
-                )
-            } else {
-                emptyList()
-            }
-            if (backlogPage.isEmpty() && backlogBudget > 0 && cursor.backlogBeforeCreatedAt != null) {
-                backlogUpperId = snapshotMaxId
-                backlogPage = database.chatMessageDao().getUnresolvedOuterMarmotGroupEventPage(
-                    chatRoomId = chatRoomId,
-                    unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
-                    maxId = backlogUpperId,
-                    beforeCreatedAt = null,
-                    beforeId = 0,
-                    limit = backlogBudget + 1,
-                )
-            }
-            val backlogSelected = backlogPage.take(backlogBudget)
-            val backlogHasMore = backlogPage.size > backlogBudget
-            selectedRows = (fresh + backlogSelected).distinctBy { it.marmotGroupEventId }
-            nextCursor = when {
-                backlogHasMore && backlogSelected.isNotEmpty() -> AutoReplayCursor(
-                    headAfterId = nextHeadAfterId,
-                    backlogUpperRowId = backlogUpperId,
-                    backlogBeforeCreatedAt = backlogSelected.last().createdAt,
-                    backlogBeforeId = backlogSelected.last().id,
-                )
-                nextHeadAfterId < snapshotMaxId -> AutoReplayCursor(
-                    headAfterId = nextHeadAfterId,
-                    backlogUpperRowId = snapshotMaxId,
-                    backlogBeforeCreatedAt = null,
-                    backlogBeforeId = 0,
-                )
-                else -> null
-            }
-            if (selectedRows.isEmpty()) {
-                if (nextCursor == null) autoReplayCursors.remove(cursorKey) else autoReplayCursors[cursorKey] = nextCursor
-                return emptyList()
-            }
+            emptyList()
         }
+        val selectedRows = (freshSelected + backlogSelected + extraFresh).distinctBy { it.marmotGroupEventId }
+        if (selectedRows.isEmpty()) return emptyList()
 
         val candidates = selectedRows
             .map { it.marmotGroupEventId }
@@ -2602,14 +2503,37 @@ abstract class NostrDao(
             }
             .sortedWith(CommitOrdering.comparator)
 
+        val candidateIds = candidates.map { it.id }.toSet()
+        val unindexableIds = selectedRows.map { it.marmotGroupEventId }.filterNot { it in candidateIds }
+
+        suspend fun rotateAttempted(ids: Collection<HexKey>) {
+            if (ids.isEmpty()) return
+            val maxUpdated = database.chatMessageDao().getMaxUnresolvedOuterMarmotUpdatedAt(
+                chatRoomId = chatRoomId,
+                unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+            )
+            val nextStamp = Instant.fromEpochSeconds(
+                maxOf(Clock.System.now().epochSeconds, (maxUpdated?.epochSeconds ?: 0L) + 1L)
+            )
+            ids.toList().distinct().chunked(500).forEach { chunk ->
+                database.chatMessageDao().markUnresolvedOuterMarmotEventsAttempted(
+                    chatRoomId = chatRoomId,
+                    marmotGroupEventIds = chunk,
+                    unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+                    attemptedAt = nextStamp,
+                )
+            }
+        }
+
         autoReplayCandidatesForTest?.invoke(candidates.map { it.id })
         if (candidates.isEmpty()) {
-            if (nextCursor == null) autoReplayCursors.remove(cursorKey) else autoReplayCursors[cursorKey] = nextCursor
+            rotateAttempted(unindexableIds)
             return emptyList()
         }
 
         val deferredDirectMessages = mutableListOf<PendingMarmotDirectMessage>()
         val deferredEventIds = mutableSetOf<HexKey>()
+        val attemptedIds = mutableSetOf<HexKey>()
 
         MarmotReindexSweep.run(
             stored = candidates.size,
@@ -2626,6 +2550,7 @@ abstract class NostrDao(
                         return@replay
                     }
                 }
+                attemptedIds.add(groupEvent.id)
                 if (replayStoredProtocolMarkerIfPresent(groupEvent.id, chatRoomId, activeKeyPair, hostKeySeed, signer)) {
                     return@replay
                 }
@@ -2645,7 +2570,7 @@ abstract class NostrDao(
                 groupEvent.id !in deferredEventIds && isUnresolvedMarmotGroupEvent(groupEvent.id)
             },
         )
-        if (nextCursor == null) autoReplayCursors.remove(cursorKey) else autoReplayCursors[cursorKey] = nextCursor
+        rotateAttempted(attemptedIds + unindexableIds)
         return deferredDirectMessages
     }
 

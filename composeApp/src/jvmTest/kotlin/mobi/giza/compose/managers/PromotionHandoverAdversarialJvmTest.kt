@@ -21,6 +21,7 @@ import kotlinx.serialization.json.put
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
+import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.DkgSession
 import mobi.giza.compose.database.model.KeyShareGeneration
 import mobi.giza.compose.database.model.KeyShareMember
@@ -117,6 +118,7 @@ class PromotionHandoverAdversarialJvmTest {
 
     private fun signedKeyState(
         bindings: List<GroupKeyStateEvent.MemberBinding> = listOf(GroupKeyStateEvent.MemberBinding(3, me, myHost)),
+        retiredIds: List<Int> = emptyList(),
     ): Event {
         return GroupFixtures.signedAsRoom(
             material = material,
@@ -128,7 +130,7 @@ class PromotionHandoverAdversarialJvmTest {
                     generation = 1,
                     publicSharesHash = ShareGenerations.publicSharesHash(extendedTable),
                     refreshId = null,
-                    retiredIds = emptyList(),
+                    retiredIds = retiredIds,
                     bindings = bindings,
                 ),
             ),
@@ -141,6 +143,7 @@ class PromotionHandoverAdversarialJvmTest {
         sender: String,
         roster: List<KeyShareMember>,
         bindings: List<GroupKeyStateEvent.MemberBinding> = completeBindings(),
+        retiredIds: List<Int> = emptyList(),
     ): MarmotInnerEvent {
         val content = buildJsonObject {
             put("key", keyId)
@@ -156,7 +159,7 @@ class PromotionHandoverAdversarialJvmTest {
                     add(JsonPrimitive(entry.standing.name))
                 }
             }))
-            put("keyState", signedKeyState(bindings).toJson())
+            put("keyState", signedKeyState(bindings, retiredIds).toJson())
         }.toString()
         return MarmotInnerEvent(
             id = id.toString().repeat(64),
@@ -343,5 +346,75 @@ class PromotionHandoverAdversarialJvmTest {
         assertTrue(PromotionManager.handoversToMe(db, me).isEmpty())
         PromotionManager.takeHandover(db, room, me, myKeys.privKey!!, demotedHandover)
         assertTrue(db.shareRepairDao().getSessionsForKey(keyId).isEmpty())
+    }
+
+    @Test
+    fun `fresh device accepts handover with STALE non-retired established entry and enforces retired standing`() = runBlocking {
+        val freshDb = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        try {
+            val freshRoom = GroupFixtures.signingRoom(freshDb, material, members = listOf(admin, me), holdsShare = false)
+            // Non-retired id marked STALE while roster mistakenly marks it RETIRED -> reject.
+            val falseRetiredRoster = honestRoster().map { entry ->
+                if (entry.participantId == 1) entry.copy(standing = ShareStanding.RETIRED) else entry
+            }
+            PromotionManager.takeHandover(
+                freshDb,
+                freshRoom,
+                me,
+                myKeys.privKey!!,
+                handover('m', admin, falseRetiredRoster, retiredIds = emptyList()),
+            )
+            assertNull(freshDb.dkgSessionDao().getSessionById(keyId))
+
+            // Retired id marked STALE (not RETIRED) -> reject.
+            val staleForRetiredRoster = honestRoster().map { entry ->
+                if (entry.participantId == 1) entry.copy(standing = ShareStanding.STALE) else entry
+            }
+            PromotionManager.takeHandover(
+                freshDb,
+                freshRoom,
+                me,
+                myKeys.privKey!!,
+                handover('n', admin, staleForRetiredRoster, retiredIds = listOf(1)),
+            )
+            assertNull(freshDb.dkgSessionDao().getSessionById(keyId))
+
+            // Genuine withheld non-retired established participant is STALE while threshold (2) remains LIVE -> fresh device accepts handover.
+            val withheldRoster = honestRoster().map { entry ->
+                if (entry.participantId == 1) entry.copy(standing = ShareStanding.STALE) else entry
+            }
+            val valid = handover('o', admin, withheldRoster, retiredIds = emptyList())
+            freshDb.marmotInnerEventDao().upsert(valid)
+            assertEquals(listOf(valid.id), PromotionManager.handoversToMe(freshDb, me).map { it.id })
+            PromotionManager.takeHandover(freshDb, freshRoom, me, myKeys.privKey!!, valid)
+            assertNotNull(freshDb.dkgSessionDao().getSessionById(keyId))
+            assertEquals(ShareStanding.STALE, freshDb.keyShareDao().getMembers(keyId, 1).single { it.participantId == 1 }.standing)
+            assertEquals(ShareStanding.LIVE, freshDb.keyShareDao().getMembers(keyId, 1).single { it.participantId == 2 }.standing)
+            assertEquals(1, freshDb.shareRepairDao().getSessionsForKey(keyId).size)
+        } finally {
+            freshDb.close()
+        }
+    }
+
+    @Test
+    fun `handoversToMe and takeHandover fail closed when MLS group state cannot be resolved`() = runBlocking {
+        val ungroupedDb = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        try {
+            GroupFixtures.seedProfile(ungroupedDb, admin)
+            GroupFixtures.seedProfile(ungroupedDb, me)
+            ungroupedDb.chatRoomDao().upsert(
+                ChatRoom(id = roomId, userPublicKey = me, subject = "NoMLS", description = null, mlsGroupState = null)
+            )
+            val ungroupedRoom = ungroupedDb.chatRoomDao().findChatRoomById(roomId)!!
+            val incoming = handover('p', admin, honestRoster())
+            ungroupedDb.marmotInnerEventDao().upsert(incoming)
+
+            assertTrue(PromotionManager.handoversToMe(ungroupedDb, me).isEmpty())
+            PromotionManager.takeHandover(ungroupedDb, ungroupedRoom, me, myKeys.privKey!!, incoming)
+            assertNull(ungroupedDb.dkgSessionDao().getSessionById(keyId))
+            assertTrue(ungroupedDb.shareRepairDao().getSessionsForKey(keyId).isEmpty())
+        } finally {
+            ungroupedDb.close()
+        }
     }
 }
