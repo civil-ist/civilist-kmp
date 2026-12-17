@@ -2486,7 +2486,10 @@ abstract class NostrDao(
             var added = 0
             for (row in rows) {
                 if (selected.size >= MAX_AUTO_REPLAY_EVENTS || added >= count) break
-                if (selected.putIfAbsent(row.marmotGroupEventId, row) == null) added += 1
+                if (row.marmotGroupEventId !in selected) {
+                    selected[row.marmotGroupEventId] = row
+                    added += 1
+                }
             }
         }
         addUpTo(untriedNewest, MAX_AUTO_REPLAY_EVENTS / 4)

@@ -653,7 +653,7 @@ object PromotionManager {
 
     // ---- 5. the new admin's device ----------------------------------------------------------------------------------
 
-    private suspend fun currentAdminsForHandover(database: GizaDatabase, chatRoomId: String): Set<HexKey>? {
+    internal suspend fun currentAdminsForHandover(database: GizaDatabase, chatRoomId: String): Set<HexKey>? {
         RoomAdmins.of(database, chatRoomId)?.let { return it.admins.map { k -> k.lowercase() }.toSet() }
         val group = resolveRoomAndGroupOrNull(database, chatRoomId)?.second ?: return null
         return group.currentAdminIdentities().map { it.lowercase() }.toSet()
@@ -771,7 +771,11 @@ object PromotionManager {
         }
 
         val now = Clock.System.now()
-        val key = database.withWriteTransaction {
+        val key = database.withWriteTransaction<DkgSession?> {
+            val adminsNow = currentAdminsForHandover(database, localChatRoom.chatRoom.id)
+            if (adminsNow == null || handover.publicKey.lowercase() !in adminsNow || normalizedMe !in adminsNow) {
+                return@withWriteTransaction null
+            }
             val key = database.dkgSessionDao().getSessionById(keyId) ?: DkgSession(
                 id = keyId,
                 chatRoomId = localChatRoom.chatRoom.id,
@@ -823,6 +827,17 @@ object PromotionManager {
             }
             GroupKeyStateManager.record(database, localChatRoom.chatRoom.id, keyStateEvent)
             key
+        }
+        if (key == null) {
+            logger.w("Refusing an unauthorized handover in ${localChatRoom.chatRoom.id}")
+            announce(database, localChatRoom.chatRoom.id, me, ChatMessage.TYPE_CHANGE_NOT_APPLIED, "Couldn't take a share of the group's key: its sender or recipient is not a current admin")
+            return
+        }
+        val adminsBeforeRepair = currentAdminsForHandover(database, localChatRoom.chatRoom.id)
+        if (adminsBeforeRepair == null || handover.publicKey.lowercase() !in adminsBeforeRepair || normalizedMe !in adminsBeforeRepair) {
+            logger.w("Refusing an unauthorized handover in ${localChatRoom.chatRoom.id}")
+            announce(database, localChatRoom.chatRoom.id, me, ChatMessage.TYPE_CHANGE_NOT_APPLIED, "Couldn't take a share of the group's key: its sender or recipient is not a current admin")
+            return
         }
         ShareRepairManager.requestRepair(database, localChatRoom, me, nostrPrivateKey, key, targetId = newId, nParticipants = newId)
     }

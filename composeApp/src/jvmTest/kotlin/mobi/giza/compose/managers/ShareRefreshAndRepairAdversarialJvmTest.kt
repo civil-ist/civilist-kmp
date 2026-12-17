@@ -918,6 +918,7 @@ class ShareRefreshAndRepairAdversarialJvmTest {
     @Test
     fun `an existing last id cannot masquerade as enrollment to bypass helper approval`() = runBlocking<Unit> {
         val (group, all) = rotatedWithout()
+        admins(group)
         val targetId = group.members.lastIndex
         val target = all.first { group.idOf[it.index] == targetId }
         val helper = all.first { it.index != target.index }
@@ -1084,5 +1085,121 @@ class ShareRefreshAndRepairAdversarialJvmTest {
             assertEquals(ShareRepairStage.COMPLETE, device.db.shareRepairDao().getSessionById(repair.id)?.stage)
         }
         assertNotNull(target.active().secretShare)
+    }
+
+    @Test
+    fun `enrollment refuses helpers and share storage if target is demoted after handover`() = runBlocking<Unit> {
+        val group = Group(3, 2)
+        val originals = devicesFor(group)
+        val refresh = propose(originals[0])
+        pump(originals)
+        approveRefreshes(originals, refresh.id)
+        approveSigning(originals)
+        val keyPair = KeyPair()
+        val joining = stranger(group, keyPair)
+        val host = ChillDkgRitualManager.deriveHostPublicKey(keyPair.privKey!!).value.toHex()
+        bindNextId(originals, joining.publicKey, host)
+        val newId = group.members.size
+
+        // Target takes the handover and emits REQUEST while still an admin, then is demoted before helpers see REQUEST.
+        RoomAdmins.override = { RoomAdmins(group.members.toSet() + joining.publicKey, true) }
+        PromotionManager.takeHandover(
+            joining.db,
+            joining.room,
+            joining.publicKey,
+            joining.privateKey,
+            handoverFrom(originals[0], joining.publicKey),
+        )
+        assertEquals(1, outbox(joining).count { it.kind == ShareRepairEvents.REQUEST })
+
+        RoomAdmins.override = { RoomAdmins(group.members.toSet(), true) }
+        pump(originals + joining)
+
+        originals.forEach { device ->
+            assertTrue(device.db.shareRepairDao().getSessionsForKey(ceremonyId).none { it.targetId == newId })
+            assertTrue(outbox(device).none { it.kind in setOf(ShareRepairEvents.SHARE, ShareRepairEvents.SIGMA) })
+        }
+        assertNull(joining.active().secretShare)
+        assertEquals(ShareStanding.STALE, joining.active().roster.single { it.participantId == newId }.standing)
+    }
+
+    @Test
+    fun `enrollment helper refuses SIGMA release if target is demoted mid-protocol`() = runBlocking<Unit> {
+        val group = Group(3, 2)
+        val originals = devicesFor(group)
+        val refresh = propose(originals[0])
+        pump(originals)
+        approveRefreshes(originals, refresh.id)
+        approveSigning(originals)
+        val keyPair = KeyPair()
+        val joining = stranger(group, keyPair)
+        val host = ChillDkgRitualManager.deriveHostPublicKey(keyPair.privKey!!).value.toHex()
+        bindNextId(originals, joining.publicKey, host)
+        val newId = group.members.size
+
+        RoomAdmins.override = { RoomAdmins(group.members.toSet() + joining.publicKey, true) }
+        PromotionManager.takeHandover(
+            joining.db,
+            joining.room,
+            joining.publicKey,
+            joining.privateKey,
+            handoverFrom(originals[0], joining.publicKey),
+        )
+        // Helpers accept REQUEST (and helper 0 emits SHARE), but hold SHARE & SIGMA before helper 1 receives SHARE.
+        pump(originals + joining, hold = { it.kind == ShareRepairEvents.SHARE || it.kind == ShareRepairEvents.SIGMA })
+        val repairSession = assertNotNull(joining.db.shareRepairDao().getSessionsForKey(ceremonyId).singleOrNull { it.targetId == newId })
+        val helper1 = originals.first { group.idOf[it.index] == 1 }
+        assertEquals(ShareRepairStage.COLLECTING, helper1.db.shareRepairDao().getSessionById(repairSession.id)?.stage)
+        assertTrue(outbox(helper1).none { it.kind == ShareRepairEvents.SIGMA })
+
+        // Demote target before helper 1 receives SHARE and computes SIGMA.
+        RoomAdmins.override = { RoomAdmins(group.members.toSet(), true) }
+        pump(originals)
+
+        assertEquals(ShareRepairStage.FAILED, helper1.db.shareRepairDao().getSessionById(repairSession.id)?.stage)
+        assertTrue(outbox(helper1).none { it.kind == ShareRepairEvents.SIGMA })
+        assertTrue(outbox(joining).none { it.kind == ShareRepairEvents.DONE })
+        assertNull(joining.active().secretShare)
+        assertEquals(ShareStanding.STALE, joining.active().roster.single { it.participantId == newId }.standing)
+    }
+
+    @Test
+    fun `enrollment target refuses to store reconstructed share if demoted before receiving SIGMA`() = runBlocking<Unit> {
+        val group = Group(3, 2)
+        val originals = devicesFor(group)
+        val refresh = propose(originals[0])
+        pump(originals)
+        approveRefreshes(originals, refresh.id)
+        approveSigning(originals)
+        val keyPair = KeyPair()
+        val joining = stranger(group, keyPair)
+        val host = ChillDkgRitualManager.deriveHostPublicKey(keyPair.privKey!!).value.toHex()
+        bindNextId(originals, joining.publicKey, host)
+        val newId = group.members.size
+
+        RoomAdmins.override = { RoomAdmins(group.members.toSet() + joining.publicKey, true) }
+        PromotionManager.takeHandover(
+            joining.db,
+            joining.room,
+            joining.publicKey,
+            joining.privateKey,
+            handoverFrom(originals[0], joining.publicKey),
+        )
+        // Helpers finish computing SIGMA while target is still an admin, but hold SIGMA delivery to target.
+        pump(originals + joining, hold = { it.kind == ShareRepairEvents.SIGMA })
+        val repairSession = assertNotNull(joining.db.shareRepairDao().getSessionsForKey(ceremonyId).singleOrNull { it.targetId == newId })
+        assertEquals(2, originals.sumOf { outbox(it).count { msg -> msg.kind == ShareRepairEvents.SIGMA } })
+
+        // Demote target before SIGMAs reach the target device.
+        RoomAdmins.override = { RoomAdmins(group.members.toSet(), true) }
+        pump(originals + joining)
+
+        assertEquals(ShareRepairStage.FAILED, joining.db.shareRepairDao().getSessionById(repairSession.id)?.stage)
+        assertNull(joining.active().secretShare)
+        assertTrue(outbox(joining).none { it.kind == ShareRepairEvents.DONE })
+        originals.forEach { device ->
+            assertEquals(ShareStanding.STALE, device.active().roster.single { it.participantId == newId }.standing)
+        }
+        assertEquals(ShareStanding.STALE, joining.active().roster.single { it.participantId == newId }.standing)
     }
 }

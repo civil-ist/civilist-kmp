@@ -37,7 +37,10 @@ class ShareRepairReplayJvmTest {
     private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
 
     @AfterTest
-    fun closeDb() = db.close()
+    fun closeDb() {
+        RoomAdmins.override = null
+        db.close()
+    }
 
     @Test
     fun `replayPending accepts REQUEST once table extends and replays out-of-order SHARE`() = runBlocking {
@@ -158,6 +161,7 @@ class ShareRepairReplayJvmTest {
         )
 
         val room = assertNotNull(db.chatRoomDao().findChatRoomById(roomId))
+        RoomAdmins.override = { RoomAdmins(setOf(alice.hex, bob.hex), true) }
         // Initially dropped because table has 3 entries instead of 4.
         ShareRepairManager.processRepairPayload(
             db,

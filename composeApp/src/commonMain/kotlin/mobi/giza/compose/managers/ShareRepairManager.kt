@@ -76,6 +76,11 @@ object ShareRepairManager {
         check(ExperimentalFeatures.shareRefresh) { "This build does not repair shares" }
         require(key.stage == DkgRitualStage.COMPLETE) { "Ceremony ${key.id} has not produced a key" }
         val shares = ShareGenerations.active(database, key)
+        if (nParticipants != null) {
+            check(isCurrentEnrollmentAdmin(database, localChatRoom.chatRoom.id, userPublicKey)) {
+                "Only a current admin may request enrollment"
+            }
+        }
         val id = targetId ?: shares.roster.firstOrNull { it.memberPublicKey == userPublicKey }?.participantId
             ?: throw IllegalStateException("This identity holds no id in the key; name the id to be repaired")
         val entry = shares.roster.firstOrNull { it.participantId == id } ?: throw IllegalStateException("Id $id is not in the key")
@@ -120,6 +125,15 @@ object ShareRepairManager {
 
     private fun isBound(entry: ShareGenerations.RosterEntry, memberPublicKey: HexKey, hostPublicKey: HexKey): Boolean =
         entry.memberPublicKey == memberPublicKey && entry.hostPublicKey.equals(hostPublicKey, ignoreCase = true)
+
+    private suspend fun isCurrentEnrollmentAdmin(
+        database: GizaDatabase,
+        chatRoomId: String,
+        targetPublicKey: HexKey,
+    ): Boolean {
+        val currentAdmins = PromotionManager.currentAdminsForHandover(database, chatRoomId) ?: return false
+        return targetPublicKey.lowercase() in currentAdmins
+    }
 
     /** Feeds one inbound repair message in and advances. Safe to call twice. */
     suspend fun processRepairPayload(
@@ -243,6 +257,8 @@ object ShareRepairManager {
                         ))
                 ) ->
                 "it enrolls id $targetId with n = $nParticipants without extending the immediately preceding generation"
+            nParticipants != null && !isCurrentEnrollmentAdmin(database, localChatRoom.chatRoom.id, event.pubKey) ->
+                "the enrollment target is not a current admin"
             entry == null -> "id $targetId is not in the key"
             entry.standing != ShareStanding.STALE -> "id $targetId is ${entry.standing.name.lowercase()}"
             helpers != helpers.sorted() || helpers.toSet().size != helpers.size -> "the helpers are not a set"
@@ -346,6 +362,9 @@ object ShareRepairManager {
 
             // ---- every device: the target's proof makes the id live here ----
             database.shareRepairDao().getMessagesByKind(session.id, ShareRepairEvents.DONE).firstOrNull()?.let { done ->
+                if (session.nParticipants != null && !isCurrentEnrollmentAdmin(database, localChatRoom.chatRoom.id, session.targetPublicKey)) {
+                    throw IllegalStateException("the enrollment target is no longer a current admin")
+                }
                 val proof = runCatching { ByteVector64(done.payload) }.getOrNull()
                 val expected = table[session.targetId]
                 if (proof == null || !Crypto.verifySignatureSchnorr(sid, proof, expected.xOnly())) {
@@ -358,6 +377,9 @@ object ShareRepairManager {
 
             // ---- a helper ----
             if (myId != null && myId in helpers && session.userPublicKey != session.targetPublicKey) {
+                if (session.nParticipants != null && !isCurrentEnrollmentAdmin(database, localChatRoom.chatRoom.id, session.targetPublicKey)) {
+                    throw IllegalStateException("the enrollment target is no longer a current admin")
+                }
                 // An enrollment needs no approval of its own: the group signed the
                 // binding that makes the new member the holder of this id, and that
                 // signature was every helper's chance to say no.
@@ -390,6 +412,9 @@ object ShareRepairManager {
                     val aggregated = FrostReducedEnrollment.aggregateShares(rows.kept, inbox, thresholdPublicKey, helperIds, myId.toUInt(), session.targetId.toUInt(), n, t, sid).right
                     when (aggregated) {
                         is ReducedShareAggregation.Aggregated -> {
+                            if (session.nParticipants != null && !isCurrentEnrollmentAdmin(database, localChatRoom.chatRoom.id, session.targetPublicKey)) {
+                                throw IllegalStateException("the enrollment target is no longer a current admin")
+                            }
                             val payload = seal(aggregated.message, hostSecretKey, session.targetHostPublicKey)
                             publishOwn(database, localChatRoom, session, ShareRepairEvents.SIGMA, session.targetPublicKey, payload)
                         }
@@ -402,6 +427,9 @@ object ShareRepairManager {
 
             // ---- the target ----
             if (session.userPublicKey == session.targetPublicKey) {
+                if (session.nParticipants != null && !isCurrentEnrollmentAdmin(database, localChatRoom.chatRoom.id, session.targetPublicKey)) {
+                    throw IllegalStateException("this device is no longer a current admin")
+                }
                 val sigmas = database.shareRepairDao().getMessagesByKind(session.id, ShareRepairEvents.SIGMA)
                     .filter { it.recipientPublicKey == session.userPublicKey }
                     .mapNotNull { message ->
@@ -416,6 +444,9 @@ object ShareRepairManager {
                 val expected = table[session.targetId]
                 val repaired = FrostReducedEnrollment.generateSecretShare(sigmas, thresholdPublicKey, helperIds, session.targetId.toUInt(), n, t, sid, expected)
                 val share = repaired.right ?: throw IllegalStateException("the repaired share does not match the group's public share: ${repaired.left?.message}")
+                if (session.nParticipants != null && !isCurrentEnrollmentAdmin(database, localChatRoom.chatRoom.id, session.targetPublicKey)) {
+                    throw IllegalStateException("this device is no longer a current admin")
+                }
                 storeShare(database, key, session, share)
                 val proof = Crypto.signSchnorr(sid, share, null)
                 broadcast(database, localChatRoom, session.userPublicKey, ShareRepairEvents.DONE, proof.toHex(), arrayOf(arrayOf(ShareRepairEvents.SESSION_TAG, session.id)))
