@@ -343,6 +343,7 @@ object InboxKeyRitualManager {
                 // and learn the key the admins made -- which is what lets it check the
                 // group's announcement of that key before signing it (D5).
                 if (!ceremony.isParticipant()) {
+                    var completedWatcher: InboxKeyCeremony? = null
                     database.withWriteTransaction {
                         val current = database.inboxKeyDao().getCeremony(ceremony.id) ?: return@withWriteTransaction
                         if (!current.isRunning) return@withWriteTransaction
@@ -350,6 +351,12 @@ object InboxKeyRitualManager {
                         val done = current.copy(stage = InboxKeyCeremonyStage.COMPLETE, inboxPublicKey = watched, updatedAt = Clock.System.now())
                         database.inboxKeyDao().upsertCeremony(done)
                         announce(database, done, ChatMessage.TYPE_INBOX_KEY_COMPLETE, "The group's admins finished making its inbox key.", done.coordinatorPublicKey)
+                        completedWatcher = done
+                    }
+                    completedWatcher?.let { done ->
+                        database.chatRoomDao().findChatRoomById(done.chatRoomId)?.let { room ->
+                            FrostSigningManager.resumeInboxAnnouncements(database, room, done.userPublicKey)
+                        }
                     }
                 }
             }

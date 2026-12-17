@@ -34,6 +34,7 @@ import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.Confederation
+import mobi.giza.compose.database.model.ConfederationSigningHeard
 import mobi.giza.compose.database.model.ConfederationSigningStage
 import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.NostrEvent
@@ -1116,6 +1117,100 @@ class ConfederationSigningJvmTest {
             )
         }
         assertEquals(null, retryTooEarly, "operational failure backoff must survive sweepHeard() (${failedAttempt.id})")
+    }
+
+    @Test
+    fun `a removed founder FAILURE via record-only hear or pre-removal backlog replay cannot abort signing while a demoted founder stays eligible`() = runBlocking<Unit> {
+        val targetDevice = devices.getValue(npub(secret(13)))
+        val now = Clock.System.now().epochSeconds
+
+        fun signedFailure(attemptId: HexKey, reason: String): Event {
+            val tags = arrayOf(
+                ConfederationSigningEvents.sessionTag(attemptId),
+                ConfederationSigningEvents.confederationTag(confederation.id),
+            )
+            val id = com.vitorpamplona.quartz.nip01Core.crypto.EventHasher.hashId(
+                targetDevice.person, now, ConfederationSigningEvents.FAILURE, tags, reason,
+            )
+            val sig = com.vitorpamplona.quartz.nip01Core.crypto.Nip01Crypto.sign(id.hexToByteArray(), targetDevice.nsec).toHex()
+            return Event(id, targetDevice.person, now, ConfederationSigningEvents.FAILURE, tags, reason, sig)
+        }
+
+        // Case 1: Record-only hear after founder 13 has been removed from Agora.
+        val attempt1 = propose()
+        val postRemovalFailure = signedFailure(attempt1.id, "post-removal forged abort")
+        val envelope1 = Event(
+            id = "e1".padEnd(64, '0'),
+            pubKey = targetDevice.person,
+            createdAt = now,
+            kind = ConfederationSigningEvents.CARRIED,
+            tags = arrayOf(ConfederationSigningEvents.confederationTag(confederation.id)),
+            content = ConfederationSigningEvents.encodeCarried(listOf(postRemovalFailure)),
+            sig = "",
+        )
+        network.removed[0] = setOf(13)
+        network.withGroupRooms()
+
+        ConfederationSigningManager.receiveFromInbox(
+            proposer.db, groups[0], envelope1, proposer.person, actor = null,
+        )
+        assertTrue(proposer.db.confederationCeremonyDao().getHeardForSession(attempt1.id).none { it.id == postRemovalFailure.id })
+        ConfederationSigningManager.drainHeard(proposer.db, proposer.person, ConfederationActor.local(proposer.nsec))
+        assertTrue(
+            proposer.db.confederationCeremonyDao().getAttempt(attempt1.id)?.stage !in setOf(
+                null,
+                ConfederationSigningStage.FAILED,
+                ConfederationSigningStage.COMPLETE,
+            ),
+        )
+
+        // Case 2: Pre-removal FAILURE stored in ConfederationSigningHeard BEFORE removal must not apply on drainHeard after removal.
+        val backlogFailure = signedFailure(attempt1.id, "pre-removal backlog abort")
+        proposer.db.confederationCeremonyDao().insertHeard(
+            ConfederationSigningHeard(
+                backlogFailure.id, confederation.id, attempt1.id, backlogFailure.kind, backlogFailure.pubKey, backlogFailure.toJson(),
+            )
+        )
+        ConfederationSigningManager.drainHeard(proposer.db, proposer.person, ConfederationActor.local(proposer.nsec))
+        assertTrue(
+            proposer.db.confederationCeremonyDao().getAttempt(attempt1.id)?.stage !in setOf(
+                null,
+                ConfederationSigningStage.FAILED,
+                ConfederationSigningStage.COMPLETE,
+            ),
+        )
+        pump()
+        stagesOf(attempt1.id, devices.values.filter { it !== targetDevice }).forEach { (_, said) ->
+            assertEquals(ConfederationSigningStage.COMPLETE, said?.first)
+        }
+
+        // Case 3: Demoted-but-still-member founder remains eligible and their FAILURE aborts the attempt.
+        network.removed.clear()
+        network.demoted[0] = setOf(13)
+        network.withGroupRooms()
+        val change2 = endorsedChange(content = "Demoted founder remains eligible", kind = TextNoteEvent.KIND)
+        val vouchers2 = listOf(0, 1, 2).map { voucher(change2, it) }
+        devices.values.forEach { d -> vouchers2.forEach { ConfederationProfileManager.recordVoucher(d.db, it) } }
+        val attempt2 = ConfederationSigningManager.propose(
+            proposer.db, confederation.id, proposer.person, TextNoteEvent.KIND, emptyArray(),
+            change2.event.content, proposer.nsec, change2.event.createdAt, vouchers2, changeId = change2.id,
+        )
+        val demotedFailure = signedFailure(attempt2.id, "demoted member legitimate abort")
+        val envelope2 = Event(
+            id = "e2".padEnd(64, '0'),
+            pubKey = targetDevice.person,
+            createdAt = now,
+            kind = ConfederationSigningEvents.CARRIED,
+            tags = arrayOf(ConfederationSigningEvents.confederationTag(confederation.id)),
+            content = ConfederationSigningEvents.encodeCarried(listOf(demotedFailure)),
+            sig = "",
+        )
+        ConfederationSigningManager.receiveFromInbox(
+            proposer.db, groups[0], envelope2, proposer.person, actor = null,
+        )
+        assertTrue(proposer.db.confederationCeremonyDao().getHeardForSession(attempt2.id).any { it.id == demotedFailure.id })
+        ConfederationSigningManager.drainHeard(proposer.db, proposer.person, ConfederationActor.local(proposer.nsec))
+        assertEquals(ConfederationSigningStage.FAILED, proposer.db.confederationCeremonyDao().getAttempt(attempt2.id)?.stage)
     }
 
     private companion object {

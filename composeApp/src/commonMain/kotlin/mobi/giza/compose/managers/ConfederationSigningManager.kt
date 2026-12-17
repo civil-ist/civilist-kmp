@@ -662,7 +662,8 @@ object ConfederationSigningManager {
         if (ConfederationSigningEvents.parseConfederation(signed.tags) != confederationId) return
         val attemptId = ConfederationSigningEvents.parseSessionId(signed.tags) ?: return
         val held = held(database, confederationId) ?: return
-        if (held.plan.seatsOf(signed.pubKey).isEmpty()) return
+        val authorSeats = held.plan.seatsOf(signed.pubKey)
+        if (authorSeats.isEmpty() || authorSeats.all { isKnownNonmember(database, it) }) return
         database.confederationCeremonyDao().insertHeard(
             ConfederationSigningHeard(signed.id, held.confederation.id, attemptId, signed.kind, signed.pubKey, signed.toJson())
         )
@@ -845,6 +846,7 @@ object ConfederationSigningManager {
     private suspend fun record(database: GizaDatabase, held: Held, attempt: ConfederationSigningAttempt, innerEvent: Event): Boolean {
         val sender = innerEvent.pubKey
         val seats = held.plan.seatsOf(sender)
+        if (seats.isEmpty() || seats.all { isKnownNonmember(database, it) }) return true
         val groups = seats.map { it.group }.toSet()
         val removedGroups = seats.filter { isKnownNonmember(database, it) }.map { it.group }.toSet()
         when (innerEvent.kind) {

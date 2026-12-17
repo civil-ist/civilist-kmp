@@ -302,7 +302,7 @@ class ConfederationProfileScreensJvmTest {
         renderSigning(state) {
             onAllNodesWithText("Inspect full event").assertCountEquals(0)
             onNodeWithText("Groups: Polis").assertExists()
-            onNodeWithText("[p, $victim, , person]").assertExists()
+            onNodeWithText(fullTagText(listOf("p", victim, "", "person"))).assertExists()
             onNodeWithText("Sign").assertIsNotEnabled()
             onNodeWithText("Sign").performScrollTo()
             onNodeWithText("Don't sign").performScrollTo()

@@ -2,6 +2,8 @@ package mobi.giza.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
@@ -27,7 +29,9 @@ import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Profile
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.nostr.Relays
+import mobi.giza.compose.nostr.confederation.ConfederationKinds
 import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
+import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
 import mobi.giza.compose.nostr.inbox.InboxAnnouncement
 
 class ConfederationBridgeHardeningJvmTest {
@@ -201,5 +205,33 @@ class ConfederationBridgeHardeningJvmTest {
                 db.close()
             }
         }
+    }
+
+    @Test
+    fun `envelopes fits an exact max-byte sole event without phantom comma inflation`() {
+        val signer = KeyPair()
+        val pubKey = signer.pubKey.toHexKey()
+        val createdAt = 1_790_000_000L
+        fun eventWithContentLen(len: Int): Event {
+            val content = "x".repeat(len)
+            val tags = emptyArray<Array<String>>()
+            val id = EventHasher.hashId(pubKey, createdAt, ConfederationRitualEvents.HOST_KEYS, tags, content)
+            return Event(id, pubKey, createdAt, ConfederationRitualEvents.HOST_KEYS, tags, content, "0".repeat(128))
+        }
+        val baseSize = eventWithContentLen(0).toJson().encodeToByteArray().size
+        val exactLen = ConfederationKinds.MAX_CARRIED_BYTES - 2 - baseSize
+        val exact = eventWithContentLen(exactLen)
+        val encoded = ConfederationSigningEvents.encodeCarried(listOf(exact))
+        assertEquals(ConfederationKinds.MAX_CARRIED_BYTES, encoded.encodeToByteArray().size)
+
+        val batched = ConfederationBridge.envelopes(listOf(exact))
+        assertEquals(listOf(listOf(exact)), batched)
+        assertEquals(
+            listOf(exact.toJson()),
+            ConfederationSigningEvents.decodeCarried(ConfederationSigningEvents.encodeCarried(batched.single()))?.map { it.toJson() },
+        )
+
+        val oneOver = eventWithContentLen(exactLen + 1)
+        assertEquals(emptyList(), ConfederationBridge.envelopes(listOf(oneOver)))
     }
 }

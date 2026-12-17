@@ -49,6 +49,7 @@ import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.repository.DatabaseGroupInboxRepository
 import mobi.giza.compose.repository.GroupInboxRepository
+import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.nostr.inbox.InboxAnnouncement
 import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
 import mobi.giza.compose.nostr.inbox.InboxSeal
@@ -61,6 +62,7 @@ class InboxRecoveryHardeningJvmTest {
 
     @AfterTest
     fun close() {
+        RoomAdmins.override = null
         InboxKeyRitualManager.beforeCompletionCommitForTest = null
         InboxKeyRitualManager.afterCompletionForTest = null
         InboxFollowThrough.beforeAnnouncementProposalForTest = null
@@ -631,5 +633,47 @@ class InboxRecoveryHardeningJvmTest {
         assertEquals(surviving, after.single { it.eventId == surviving.eventId })
         assertEquals(before.map { it.recipientPublicKey }.toSet(), after.map { it.recipientPublicKey }.toSet())
         assertEquals(1, alice.db.groupInboxDao().getMessages(harness.roomId).count { it.signingSessionId == reply.id && it.outgoing })
+    }
+
+    @Test
+    fun `an unapproved coordinator with pending inbox refusal still aggregates a peer quorum`() = runBlocking<Unit> {
+        val (alice, bob, carol) = group()
+        InboxKeyRitualManager.propose(alice.db, alice.room(), alice.publicKey, alice.secret)
+        harness.pump()
+        val key = alice.keys().single().publicKey
+        val template = InboxAnnouncement.keyTemplate(key, Clock.System.now().epochSeconds)
+
+        val session = FrostSigningManager.proposeSigning(
+            alice.db,
+            alice.room(),
+            alice.publicKey,
+            kind = template.kind,
+            tags = template.tags,
+            content = template.content,
+            autoApproveCoordinator = false,
+        )
+        assertNull(assertNotNull(alice.db.frostSigningSessionDao().getSessionById(session.id)).signApprovedAt)
+
+        // Deliver PROPOSAL so Bob and Carol approve while admin policy is available, then make Alice's verdict Pending
+        // by clearing admin policy before pumping Bob and Carol's commitments & partials to Alice.
+        harness.pump(alice, bob, carol)
+        FrostSigningManager.approve(bob.db, bob.room(), session.id)
+        FrostSigningManager.approve(carol.db, carol.room(), session.id)
+
+        RoomAdmins.override = { null }
+        harness.pump(alice, bob, carol)
+
+        val finished = assertNotNull(alice.db.frostSigningSessionDao().getSessionById(session.id))
+        assertEquals(FrostSigningStage.COMPLETE, finished.stage)
+        assertNull(finished.signApprovedAt)
+        assertTrue(
+            alice.db.frostSigningSessionDao().getMessagesByKind(session.id, FrostSigningEvents.NONCE)
+                .none { it.signerPublicKey == alice.publicKey },
+        )
+        assertTrue(
+            alice.db.frostSigningSessionDao().getMessagesByKind(session.id, FrostSigningEvents.PARTIAL_SIGNATURE)
+                .none { it.signerPublicKey == alice.publicKey },
+        )
+        assertEquals(key, alice.keys().single().publicKey)
     }
 }

@@ -209,13 +209,10 @@ object ConfederationBridge {
             envelopes(eligible.map { it.second }).forEach { events ->
                 val carried = runCatching {
                     if (direction == ConfederationCarry.OUT) carryOut(database, groupRoomId, scope, events, userPublicKey, signer, now)
-                    else carryIn(database, groupRoomId, scope, events, userPublicKey)
+                    else carryIn(database, groupRoomId, scope, events, userPublicKey, now)
                 }.onFailure { if (it is CancellationException) throw it; logger.w(throwable = it) { "Could not carry ${events.size} event(s) for ${groupRoomId.take(8)}" } }
                     .getOrDefault(false)
-                if (carried) {
-                    if (direction != ConfederationCarry.OUT) events.forEach { markCarried(database, it.id, groupRoomId, scope, direction, now) }
-                    sent++
-                }
+                if (carried) sent++
             }
         }
         sent
@@ -231,18 +228,19 @@ object ConfederationBridge {
         var current = mutableListOf<Event>()
         var bytes = 2
         events.forEach { event ->
-            val size = event.toJson().encodeToByteArray().size + 1
-            if (size + 2 > ConfederationKinds.MAX_CARRIED_BYTES) {
-                logger.w("A carried event ${event.id.take(8)} is $size bytes, over the budget on its own; leaving it unsent")
+            val eventBytes = event.toJson().encodeToByteArray().size
+            if (eventBytes + 2 > ConfederationKinds.MAX_CARRIED_BYTES) {
+                logger.w("A carried event ${event.id.take(8)} is $eventBytes bytes, over the budget on its own; leaving it unsent")
                 return@forEach
             }
-            if (current.isNotEmpty() && (bytes + size > ConfederationKinds.MAX_CARRIED_BYTES || current.size >= ConfederationSigningEvents.MAX_CARRIED)) {
+            val addedBytes = if (current.isEmpty()) eventBytes else eventBytes + 1
+            if (current.isNotEmpty() && (bytes + addedBytes > ConfederationKinds.MAX_CARRIED_BYTES || current.size >= ConfederationSigningEvents.MAX_CARRIED)) {
                 out += current
                 current = mutableListOf()
                 bytes = 2
             }
+            bytes += if (current.isEmpty()) eventBytes else eventBytes + 1
             current += event
-            bytes += size
         }
         if (current.isNotEmpty()) out += current
         return out
@@ -302,14 +300,27 @@ object ConfederationBridge {
     }
 
     /** One envelope into [groupRoomId]'s room, from this person, for its seated members who read no inbox. */
-    private suspend fun carryIn(database: GizaDatabase, groupRoomId: String, scope: CarryScope, events: List<Event>, userPublicKey: HexKey): Boolean {
-        database.chatRoomDao().findChatRoomById(groupRoomId)?.takeIf { it.chatRoom.mlsGroupState != null } ?: return false
-        when (scope) {
-            is CarryScope.Signing -> ConfederationSigningManager.queueEnvelope(database, groupRoomId, scope.id, userPublicKey, events)
-            is CarryScope.Ceremony -> ConfederationRitualManager.queueEnvelope(database, groupRoomId, scope.id, userPublicKey, events)
+    private suspend fun carryIn(
+        database: GizaDatabase,
+        groupRoomId: String,
+        scope: CarryScope,
+        events: List<Event>,
+        userPublicKey: HexKey,
+        completedAt: Instant,
+    ): Boolean {
+        var queued = false
+        database.withWriteTransaction {
+            val innerQueued = when (scope) {
+                is CarryScope.Signing -> ConfederationSigningManager.queueEnvelope(database, groupRoomId, scope.id, userPublicKey, events)
+                is CarryScope.Ceremony -> ConfederationRitualManager.queueEnvelope(database, groupRoomId, scope.id, userPublicKey, events)
+            }
+            if (innerQueued) {
+                events.forEach { markCarried(database, it.id, groupRoomId, scope, ConfederationCarry.IN, completedAt) }
+                queued = true
+            }
         }
-        logger.i("Carried ${events.size} event(s) of ${scope.name.lowercase()} ${scope.id.take(8)} into ${groupRoomId.take(8)}'s room")
-        return true
+        if (queued) logger.i("Carried ${events.size} event(s) of ${scope.name.lowercase()} ${scope.id.take(8)} into ${groupRoomId.take(8)}'s room")
+        return queued
     }
 
     /** The key [group]'s inbox reads with: its own announcement, signed by the group, as this device last heard it. */

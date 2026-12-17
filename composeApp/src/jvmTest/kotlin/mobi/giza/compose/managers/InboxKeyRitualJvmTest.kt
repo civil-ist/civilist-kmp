@@ -1,5 +1,6 @@
 package mobi.giza.compose.managers
 
+import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -13,6 +14,8 @@ import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.InboxKeyCeremonyStage
 import mobi.giza.compose.database.model.InboxKeyState
+import mobi.giza.compose.database.model.types.FrostSigningStage
+import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
 import mobi.giza.compose.nostr.inbox.InboxWire
 
@@ -25,7 +28,10 @@ class InboxKeyRitualJvmTest {
     private val harness = GroupInboxHarness(watchers = listOf("dineo"))
 
     @AfterTest
-    fun close() = harness.close()
+    fun close() {
+        RoomAdmins.override = null
+        harness.close()
+    }
 
     private suspend fun group() = listOf("alice", "bob", "carol", "dineo").map { harness.device(it) }
 
@@ -228,5 +234,74 @@ class InboxKeyRitualJvmTest {
         assertEquals(here, InboxKeyRitualManager.deriveHostPublicKey(secret, harness.roomId))
         assertTrue(here != InboxKeyRitualManager.deriveHostPublicKey(secret, "1".repeat(64)))
         assertTrue(here != ChillDkgRitualManager.deriveHostPublicKey(secret), "not the signing ceremony's host key")
+    }
+
+    @Test
+    fun `a watcher shareholder with a pending announcement becomes actionable on certificate and cold resume recovers never-requested sessions`() = runBlocking<Unit> {
+        val (alice, bob, carol, _) = group()
+        RoomAdmins.override = { RoomAdmins(setOf(alice.publicKey, bob.publicKey), governed = false) }
+        val ceremony = InboxKeyRitualManager.propose(alice.db, alice.room(), alice.publicKey, alice.secret)
+
+        // Alice and Bob complete the ceremony and propose the FROST key announcement; Carol is not online yet.
+        harness.pump(alice, bob)
+        val certRow = alice.db.marmotInnerEventDao()
+            .getByChatRoomAndKinds(harness.roomId, listOf(InboxKeyRitualEvents.CERTIFICATE))
+            .single()
+        val frostProposalRow = alice.db.marmotInnerEventDao()
+            .getByChatRoomAndKinds(harness.roomId, listOf(FrostSigningEvents.PROPOSAL))
+            .single()
+
+        // Carol receives the ceremony proposal and pre-certificate messages (no CERTIFICATE yet), then receives the FROST proposal.
+        val preCertKinds = listOf(
+            InboxKeyRitualEvents.PROPOSAL,
+            InboxKeyRitualEvents.HOST_KEY,
+            InboxKeyRitualEvents.ROUND_1,
+            InboxKeyRitualEvents.COORDINATOR_ROUND_1,
+            InboxKeyRitualEvents.ROUND_2,
+        )
+        val preCertRows = alice.db.marmotInnerEventDao().getByChatRoomAndKinds(harness.roomId, preCertKinds) +
+            bob.db.marmotInnerEventDao().getByChatRoomAndKinds(harness.roomId, preCertKinds)
+        preCertRows.distinctBy { it.id }.sortedBy { it.kind }.forEach { row ->
+            carol.db.marmotInnerEventDao().upsert(row.copy())
+            InboxKeyRitualManager.process(
+                carol.db, carol.room(),
+                Event(row.id, row.publicKey, row.createdAt.epochSeconds, row.kind, row.tags, row.content, ""),
+                carol.publicKey, carol.secret,
+            )
+        }
+        assertTrue(assertNotNull(carol.ceremony(ceremony.id)).isRunning)
+
+        // Carol receives the FROST key announcement while her watched ceremony is still running -> Pending with approvalRequestedAt == null.
+        carol.db.marmotInnerEventDao().upsert(frostProposalRow.copy())
+        val frostProposalEvent = Event(
+            frostProposalRow.id, frostProposalRow.publicKey, frostProposalRow.createdAt.epochSeconds,
+            frostProposalRow.kind, frostProposalRow.tags, frostProposalRow.content, "",
+        )
+        FrostSigningManager.processSigningPayload(carol.db, carol.room(), frostProposalEvent, carol.publicKey)
+        val sessionId = assertNotNull(FrostSigningEvents.parseSessionId(frostProposalEvent.tags))
+        val session = assertNotNull(carol.db.frostSigningSessionDao().getSessionById(sessionId))
+        assertNull(session.approvalRequestedAt)
+
+        // Cold resume while still running keeps Pending safely.
+        FrostSigningManager.resumeAnswered(carol.db, carol.room())
+        assertNull(assertNotNull(carol.db.frostSigningSessionDao().getSessionById(session.id)).approvalRequestedAt)
+
+        // Delivering CERTIFICATE to watcher Carol marks ceremony COMPLETE AND immediately makes the pending announcement actionable.
+        carol.db.marmotInnerEventDao().upsert(certRow.copy())
+        InboxKeyRitualManager.process(
+            carol.db, carol.room(),
+            Event(certRow.id, certRow.publicKey, certRow.createdAt.epochSeconds, certRow.kind, certRow.tags, certRow.content, ""),
+            carol.publicKey, carol.secret,
+        )
+        assertEquals(InboxKeyCeremonyStage.COMPLETE, carol.ceremony(ceremony.id)?.stage)
+        val actionable = assertNotNull(carol.db.frostSigningSessionDao().getSessionById(session.id))
+        assertNotNull(actionable.approvalRequestedAt)
+
+        // Also verify cold resume recovers a never-requested session (approvalRequestedAt == null) once watched key is COMPLETE.
+        carol.db.frostSigningSessionDao().upsert(actionable.copy(approvalRequestedAt = null))
+        FrostSigningManager.resumeAnswered(carol.db, carol.room())
+        val recovered = assertNotNull(carol.db.frostSigningSessionDao().getSessionById(session.id))
+        assertNotNull(recovered.approvalRequestedAt)
+        assertEquals(FrostSigningStage.COLLECTING_NONCES, recovered.stage)
     }
 }

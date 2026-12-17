@@ -1418,8 +1418,9 @@ object FrostSigningManager {
             if (session.signApprovedAt == null) {
                 if (session.signDeclinedAt == null) {
                     val items = database.frostSigningSessionDao().getItems(session.id)
-                    if (inboxVerdictNow(database, localChatRoom, session, items) == InboxRefusal.Verdict.Pending) return
-                    announceApprovalNeeded(database, session)
+                    if (inboxVerdictNow(database, localChatRoom, session, items) != InboxRefusal.Verdict.Pending) {
+                        announceApprovalNeeded(database, session)
+                    }
                 } else if (ownMessage(database, session, FrostSigningEvents.DECLINE) == null) {
                     publishDecline(database, localChatRoom, session)
                     session = current(database, session)
@@ -3566,6 +3567,7 @@ object FrostSigningManager {
                     session.stage != FrostSigningStage.FAILED &&
                     (session.signApprovedAt != null ||
                         session.signDeclinedAt != null ||
+                        session.approvalRequestedAt == null ||
                         isSigned(database, session) ||
                         session.isCoordinator())
                 if (session.stage == FrostSigningStage.COMPLETE) {
