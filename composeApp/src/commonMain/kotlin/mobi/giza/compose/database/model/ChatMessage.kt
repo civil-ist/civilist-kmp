@@ -1254,18 +1254,30 @@ data class ChatMessage(
                             event.kind in ConfederationSigningEvents.ALL
                     )
 
-                    database.marmotInnerEventDao().upsert(
-                        MarmotInnerEvent(
-                            id = event.id,
-                            publicKey = event.pubKey,
-                            marmotGroupEventId = groupEvent.id,
-                            tags = event.tags,
-                            content = event.content,
-                            chatRoomId = groupEventResult.groupId,
-                            kind = event.kind,
-                            createdAt = Instant.fromEpochSeconds(event.createdAt)
-                        )
+                    // A stored-secret DEAL has one inner row but may arrive in many outer events.
+                    // Delegate to StoredSecretManager.fileDealTransport so previous outer copies are
+                    // erased and terminal secrets / already-sanitized rows stay scrubbed.
+                    val filedInner = MarmotInnerEvent(
+                        id = event.id,
+                        publicKey = event.pubKey,
+                        marmotGroupEventId = groupEvent.id,
+                        tags = event.tags,
+                        content = event.content,
+                        chatRoomId = groupEventResult.groupId,
+                        kind = event.kind,
+                        createdAt = Instant.fromEpochSeconds(event.createdAt)
                     )
+                    if (event.kind == mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.DEAL) {
+                        mobi.giza.compose.managers.StoredSecretManager.fileDealTransport(
+                            database = database,
+                            innerEvent = filedInner,
+                            outerEvent = null,
+                            outerGroupEvent = null,
+                            outerGroupEventId = groupEvent.id,
+                        )
+                    } else {
+                        database.marmotInnerEventDao().upsert(filedInner)
+                    }
 
                     if (isProtocolMessage) return null
 

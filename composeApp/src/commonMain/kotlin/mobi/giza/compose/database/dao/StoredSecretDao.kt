@@ -135,6 +135,20 @@ interface StoredSecretDao {
     ): Int
 
     @Query(
+        "UPDATE StoredSecretRecovery SET state = :closedState, walScrubPending = 1, " +
+            "walScrubGeneration = walScrubGeneration + 1, updatedAt = :now " +
+            "WHERE id = :id AND requesterPublicKey = :requesterPublicKey AND state IN (:requestedState, :openedState)"
+    )
+    suspend fun closeRecoveryForRevealIfRevealable(
+        id: String,
+        requesterPublicKey: String,
+        now: Instant,
+        closedState: StoredSecretRecoveryState = StoredSecretRecoveryState.CLOSED,
+        requestedState: StoredSecretRecoveryState = StoredSecretRecoveryState.REQUESTED,
+        openedState: StoredSecretRecoveryState = StoredSecretRecoveryState.OPENED,
+    ): Int
+
+    @Query(
         "UPDATE StoredSecretRecovery SET state = :declinedState, updatedAt = :now " +
             "WHERE id = :id AND state = :requestedState"
     )

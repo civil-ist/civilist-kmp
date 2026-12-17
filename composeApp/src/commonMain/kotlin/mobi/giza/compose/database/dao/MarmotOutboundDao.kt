@@ -1676,44 +1676,53 @@ abstract class MarmotOutboundDao(
         }
         logger.d("groupEvent: id=${groupEvent.id.take(8)}… kind=${groupEvent.kind}")
 
-        database.nostrEventDao().upsert(
-            NostrEvent(
-                id = groupEvent.id,
-                tags = groupEvent.tags,
-                createdAt = Instant.fromEpochSeconds(groupEvent.createdAt),
-                content = groupEvent.content,
-                sig = groupEvent.sig,
-                kind = groupEvent.kind,
-                pubKey = groupEvent.pubKey
-            )
+        val outerEvent = NostrEvent(
+            id = groupEvent.id,
+            tags = groupEvent.tags,
+            createdAt = Instant.fromEpochSeconds(groupEvent.createdAt),
+            content = groupEvent.content,
+            sig = groupEvent.sig,
+            kind = groupEvent.kind,
+            pubKey = groupEvent.pubKey
         )
 
-        database.marmotGroupEventDao().upsert(
-            MarmotGroupEvent(
-                id = groupEvent.id,
-                createdAt = Instant.fromEpochSeconds(groupEvent.createdAt),
-                expiresAt = groupEvent.expiration()?.let { Instant.fromEpochSeconds(it) },
-                encryptedContent = groupEvent.encryptedContent(),
-                chatRoomId = localChatRoom.chatRoom.id,
-                userPublicKey = groupEvent.pubKey,
-                publicKey = groupEvent.pubKey,
-                signature = groupEvent.sig,
-            )
+        val outerGroupEvent = MarmotGroupEvent(
+            id = groupEvent.id,
+            createdAt = Instant.fromEpochSeconds(groupEvent.createdAt),
+            expiresAt = groupEvent.expiration()?.let { Instant.fromEpochSeconds(it) },
+            encryptedContent = groupEvent.encryptedContent(),
+            chatRoomId = localChatRoom.chatRoom.id,
+            userPublicKey = groupEvent.pubKey,
+            publicKey = groupEvent.pubKey,
+            signature = groupEvent.sig,
         )
 
-        database.marmotInnerEventDao().upsert(
-            marmotInnerEvent.copy(
-                marmotGroupEventId = groupEvent.id,
-                // A direct message's plaintext is already on its ChatMessage row, which is
-                // the sender's only copy of it. A second one here would be cleartext left
-                // in a table that otherwise holds nothing but wire events.
-                content = if (marmotInnerEvent.directMessageRecipientPublicKey != null) {
-                    ""
-                } else {
-                    marmotInnerEvent.content
-                }
+        if (marmotInnerEvent.kind == mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.DEAL) {
+            val shouldBroadcast = mobi.giza.compose.managers.StoredSecretManager.fileDealTransport(
+                database = database,
+                innerEvent = marmotInnerEvent,
+                outerEvent = outerEvent,
+                outerGroupEvent = outerGroupEvent,
+                outerGroupEventId = groupEvent.id,
             )
-        )
+            if (!shouldBroadcast) return groupEvent
+        } else {
+            database.nostrEventDao().upsert(outerEvent)
+            database.marmotGroupEventDao().upsert(outerGroupEvent)
+            database.marmotInnerEventDao().upsert(
+                marmotInnerEvent.copy(
+                    marmotGroupEventId = groupEvent.id,
+                    // A direct message's plaintext is already on its ChatMessage row, which is
+                    // the sender's only copy of it. A second one here would be cleartext left
+                    // in a table that otherwise holds nothing but wire events.
+                    content = if (marmotInnerEvent.directMessageRecipientPublicKey != null) {
+                        ""
+                    } else {
+                        marmotInnerEvent.content
+                    }
+                )
+            )
+        }
 
         // Keyed on the queued row, not on `innerEvent.id`. For a direct message those
         // differ -- the row is the rumor, the wire event is the wrap built around it --

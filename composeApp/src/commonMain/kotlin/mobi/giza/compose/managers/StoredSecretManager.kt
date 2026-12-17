@@ -24,7 +24,9 @@ import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.DkgParticipantMessage
 import mobi.giza.compose.database.model.DkgSession
+import mobi.giza.compose.database.model.MarmotGroupEvent
 import mobi.giza.compose.database.model.MarmotInnerEvent
+import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.StoredSecret
 import mobi.giza.compose.database.model.StoredSecretHolder
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
@@ -66,6 +68,9 @@ internal object StoredSecretWalScrub {
  */
 object StoredSecretManager {
     private val logger = Logger.withTag("StoredSecretManager")
+
+    /** Deterministic crash point after a refusal commits and before its DECLINE is broadcast. */
+    internal var beforeDeclineBroadcastForTest: (suspend () -> Unit)? = null
 
     /** The largest label, in characters: it is a name, not a note. */
     const val MAX_LABEL_LENGTH = 80
@@ -222,7 +227,15 @@ object StoredSecretManager {
         nostrPrivateKey: ByteArray,
     ) {
         val secretId = StoredSecretEvents.parseSecretId(event.tags) ?: return
-        if (database.storedSecretDao().getById(secretId) != null) return
+        val existing = database.storedSecretDao().getById(secretId)
+        if (existing != null) {
+            if (existing.state == StoredSecretState.RETIRED || existing.state == StoredSecretState.FAILED) {
+                // Inbound filing happens before dispatch. A terminal tombstone must erase a
+                // redelivered DEAL again rather than leaving its sealed shares beside the row.
+                wipeShare(database, secretId)
+            }
+            return
+        }
         // The id is the dealer's to choose, and a dealt key is filed under it beside the room's
         // own: one that names a key this device already holds -- the room's, above all -- is
         // refused before anything is written, or the upsert below would replace that key's share.
@@ -287,24 +300,47 @@ object StoredSecretManager {
         }
         if (reason != null) {
             logger.w("Declining stored secret ${secretId.take(8)}: $reason")
-            // A holder that read the deal keeps a record of declining it, so its page can say why.
+            // A refusal is terminal at its first write: a crash before the DECLINE is sent must
+            // never leave a shareless DEALING row that resume cannot distinguish from a live deal.
             if (myId >= 0 && deal.secret == secretId) {
-                database.storedSecretDao().upsert(
-                    StoredSecret(
-                        id = secretId,
-                        chatRoomId = localChatRoom.chatRoom.id,
-                        userPublicKey = userPublicKey,
-                        type = type,
-                        label = deal.label.take(MAX_LABEL_LENGTH),
-                        thresholdPublicKey = deal.thresholdPublicKey,
-                        threshold = deal.threshold,
-                        dealerPublicKey = event.pubKey,
-                        dealEventId = event.id,
-                        dealHash = StoredSecretDeal.hashOf(plaintext),
+                val now = Clock.System.now()
+                database.withWriteTransaction {
+                    database.storedSecretDao().upsert(
+                        StoredSecret(
+                            id = secretId,
+                            chatRoomId = localChatRoom.chatRoom.id,
+                            userPublicKey = userPublicKey,
+                            type = type,
+                            label = deal.label.take(MAX_LABEL_LENGTH),
+                            thresholdPublicKey = deal.thresholdPublicKey,
+                            threshold = deal.threshold,
+                            dealerPublicKey = event.pubKey,
+                            dealEventId = event.id,
+                            dealHash = StoredSecretDeal.hashOf(plaintext),
+                            state = StoredSecretState.FAILED,
+                            failureReason = reason,
+                        )
                     )
-                )
-                database.storedSecretDao().upsertHolders(
-                    deal.holders.mapIndexed { id, holder -> StoredSecretHolder(secretId, id, holder.member, holder.host) }
+                    database.storedSecretDao().upsertHolders(
+                        deal.holders.mapIndexed { id, holder ->
+                            StoredSecretHolder(
+                                secretId = secretId,
+                                participantId = id,
+                                memberPublicKey = holder.member,
+                                hostPublicKey = holder.host,
+                                declinedAt = if (id == myId) now else null,
+                                declineReason = if (id == myId) reason else null,
+                            )
+                        }
+                    )
+                }
+                announceOnce(
+                    database,
+                    localChatRoom.chatRoom.id,
+                    ChatMessage.TYPE_STORED_SECRET_FAILED,
+                    "“${deal.label.take(MAX_LABEL_LENGTH)}” couldn't be stored: $reason",
+                    userPublicKey,
+                    userPublicKey,
                 )
             }
             return refuse(reason)
@@ -562,6 +598,7 @@ object StoredSecretManager {
 
     /** Declines a deal out loud, and fails it here too if this device had kept anything of it. */
     private suspend fun decline(database: GizaDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, userPublicKey: HexKey, reason: String) {
+        beforeDeclineBroadcastForTest?.invoke()
         val already = database.marmotInnerEventDao()
             .getByChatRoomAndKinds(localChatRoom.chatRoom.id, listOf(StoredSecretEvents.DECLINE))
             .any { it.publicKey == userPublicKey && StoredSecretEvents.parseSecretId(it.tags) == secretId }
@@ -642,6 +679,7 @@ object StoredSecretManager {
             if (database.keyShareDao().getGenerations(key.id).any { it.secretShare != null || it.state != ShareGenerationState.WIPED }) return true
         }
         val secret = database.storedSecretDao().getById(secretId) ?: return false
+        if (dealRows(database, secret).any { it.content.isNotEmpty() || StoredSecretEvents.parseShares(it.tags).isNotEmpty() }) return true
         val recoveries = database.storedSecretDao().getRecoveries(secretId)
         if (recoveries.any { it.state != StoredSecretRecoveryState.CLOSED && it.state != StoredSecretRecoveryState.DECLINED }) return true
         if (recoveries.any { it.walScrubPending }) return true
@@ -650,6 +688,85 @@ object StoredSecretManager {
         return database.marmotInnerEventDao()
             .getByChatRoomAndKinds(secret.chatRoomId, listOf(StoredSecretEvents.RECOVERY_PARTIAL))
             .any { StoredSecretEvents.parseRequestId(it.tags) in requestIds }
+    }
+
+    private suspend fun dealRows(database: GizaDatabase, secret: StoredSecret): List<MarmotInnerEvent> =
+        database.marmotInnerEventDao()
+            .getByKinds(listOf(StoredSecretEvents.DEAL))
+            .filter { StoredSecretEvents.parseSecretId(it.tags) == secret.id }
+
+    /**
+     * Atomically files an inbound or outbound `DEAL` inner row and its [outerGroupEventId] link:
+     * erases any replaced outer transport/replay copies and immediately sanitizes (and returns
+     * `false` to skip outbound broadcast) if the secret is already terminal or the row was already
+     * sanitized.
+     */
+    internal suspend fun fileDealTransport(
+        database: GizaDatabase,
+        innerEvent: MarmotInnerEvent,
+        outerEvent: NostrEvent?,
+        outerGroupEvent: MarmotGroupEvent?,
+        outerGroupEventId: HexKey,
+    ): Boolean = database.withWriteTransaction {
+        val existing = database.marmotInnerEventDao().getById(innerEvent.id)
+        val previousOuterId = existing?.marmotGroupEventId?.takeIf { it != outerGroupEventId }
+        if (previousOuterId != null) {
+            database.marmotInnerEventDao().sanitizeOuterGroupEventsByIds(listOf(previousOuterId))
+            database.marmotInnerEventDao().sanitizeOuterNostrEventsByIds(listOf(previousOuterId))
+        }
+        val secretId = StoredSecretEvents.parseSecretId(innerEvent.tags)
+            ?: existing?.let { StoredSecretEvents.parseSecretId(it.tags) }
+        val storedSecret = secretId?.let { database.storedSecretDao().getById(it) }
+        val isTerminal = storedSecret?.let {
+            it.state == StoredSecretState.RETIRED || it.state == StoredSecretState.FAILED
+        } == true
+        val alreadySanitized = existing != null &&
+            existing.content.isEmpty() &&
+            StoredSecretEvents.parseShares(existing.tags).isEmpty()
+        val sanitizeNow = isTerminal || alreadySanitized
+        if (outerEvent != null) {
+            database.nostrEventDao().upsert(if (sanitizeNow) outerEvent.copy(content = "") else outerEvent)
+        }
+        if (outerGroupEvent != null) {
+            database.marmotGroupEventDao().upsert(
+                if (sanitizeNow) outerGroupEvent.copy(encryptedContent = "") else outerGroupEvent
+            )
+        }
+        if (sanitizeNow) {
+            if (outerEvent == null) {
+                database.marmotInnerEventDao().sanitizeOuterNostrEventsByIds(listOf(outerGroupEventId))
+            }
+            if (outerGroupEvent == null) {
+                database.marmotInnerEventDao().sanitizeOuterGroupEventsByIds(listOf(outerGroupEventId))
+            }
+            database.marmotInnerEventDao().upsert(
+                innerEvent.copy(
+                    marmotGroupEventId = outerGroupEventId,
+                    content = "",
+                    tags = emptyArray(),
+                )
+            )
+            false
+        } else {
+            database.marmotInnerEventDao().upsert(
+                innerEvent.copy(marmotGroupEventId = outerGroupEventId)
+            )
+            true
+        }
+    }
+
+    /** Erases inner shares and both encrypted outer copies, retaining only id-only replay shells. */
+    private suspend fun sanitizeDealRows(database: GizaDatabase, secret: StoredSecret): Boolean {
+        val rows = dealRows(database, secret)
+        if (rows.isEmpty()) return false
+        val innerIds = rows.map { it.id }
+        val outerIds = rows.mapNotNull { it.marmotGroupEventId }.distinct()
+        innerIds.chunked(500).forEach { database.marmotInnerEventDao().sanitizePayloadsByIds(it) }
+        outerIds.chunked(500).forEach { ids ->
+            database.marmotInnerEventDao().sanitizeOuterGroupEventsByIds(ids)
+            database.marmotInnerEventDao().sanitizeOuterNostrEventsByIds(ids)
+        }
+        return true
     }
 
     private suspend fun clearShareRows(database: GizaDatabase, secretId: HexKey): Boolean {
@@ -670,6 +787,7 @@ object StoredSecretManager {
         }
         val secret = database.storedSecretDao().getById(secretId)
         if (secret != null) {
+            if (sanitizeDealRows(database, secret)) modified = true
             val recoveries = database.storedSecretDao().getRecoveries(secretId)
             val requestIds = recoveries.mapTo(HashSet()) { it.id }
             if (requestIds.isNotEmpty()) {
@@ -787,6 +905,26 @@ object StoredSecretManager {
         val before = database.storedSecretDao().getById(secret.id) ?: return false
         val recoveryCleaned = StoredSecretRecoveryManager.resumeCleanup(database, secret.id, userPublicKey)
         if (before.state == StoredSecretState.RETIRED || before.state == StoredSecretState.FAILED) {
+            var declineRepublished = false
+            if (before.state == StoredSecretState.FAILED) {
+                val mine = database.storedSecretDao().getHolders(secret.id).firstOrNull { it.memberPublicKey == userPublicKey }
+                if (mine?.declinedAt != null) {
+                    val alreadySent = database.marmotInnerEventDao()
+                        .getByChatRoomAndKinds(room.chatRoom.id, listOf(StoredSecretEvents.DECLINE))
+                        .any { it.publicKey == userPublicKey && StoredSecretEvents.parseSecretId(it.tags) == secret.id }
+                    if (!alreadySent) {
+                        broadcast(
+                            database,
+                            room,
+                            userPublicKey,
+                            StoredSecretEvents.DECLINE,
+                            mine.declineReason ?: before.failureReason.orEmpty(),
+                            arrayOf(arrayOf(StoredSecretEvents.SECRET_TAG, secret.id)),
+                        )
+                        declineRepublished = true
+                    }
+                }
+            }
             val shareWiped = if (hasUnwipedShare(database, secret.id)) {
                 wipeShare(database, secret.id)
             } else {
@@ -797,7 +935,7 @@ object StoredSecretManager {
                     false
                 }
             }
-            return shareWiped || recoveryCleaned
+            return shareWiped || recoveryCleaned || declineRepublished
         }
         if (before.state == StoredSecretState.DEALING) {
             val mine = database.storedSecretDao().getHolders(secret.id).firstOrNull { it.memberPublicKey == userPublicKey }
@@ -807,7 +945,7 @@ object StoredSecretManager {
             }
             database.marmotInnerEventDao()
                 .getByChatRoomAndKinds(room.chatRoom.id, listOf(StoredSecretEvents.ACK, StoredSecretEvents.DECLINE))
-                .filter { StoredSecretEvents.parseSecretId(it.tags) == secret.id && it.publicKey != userPublicKey }
+                .filter { StoredSecretEvents.parseSecretId(it.tags) == secret.id }
                 .forEach { process(database, room, it.toEvent(), userPublicKey, ByteArray(0)) }
             settleIfAllAcked(database, room, secret.id, userPublicKey)
         }
