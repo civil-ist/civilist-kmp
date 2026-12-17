@@ -366,4 +366,97 @@ class StoredSecretScreensJvmTest {
         assertEquals(treasury1.npub, listLoaded.proposals.single { it.session.id == session1.id }.signsAsPubKey)
         assertEquals(treasury2.npub, listLoaded.proposals.single { it.session.id == session2.id }.signsAsPubKey)
     }
+
+    @Test
+    fun `ON_STOP while still Loading forgets an existing own OPENED recovery`() = runBlocking<Unit> {
+        val (alice, bob) = network.all()
+        val secret = StoredSecretManager.deal(
+            alice.db, alice.room, alice.publicKey, alice.privateKey,
+            StoredSecretType.OPAQUE, "Loading hide", "loading plaintext",
+        )
+        network.pump()
+        network.approveAllSigning()
+        val request = StoredSecretRecoveryManager.request(
+            bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "",
+        )
+        network.pump()
+        StoredSecretRecoveryManager.approve(alice.db, alice.room, alice.publicKey, alice.privateKey, request.id)
+        network.pump()
+        assertEquals(StoredSecretRecoveryState.OPENED, bob.db.storedSecretDao().getRecovery(request.id)!!.state)
+
+        // Never call initiate(): uiState remains GroupSecretUIState.Loading when ON_STOP invokes hide().
+        val vm = GroupSecretViewModel(
+            network.roomId,
+            secret.id,
+            GroupSecretUIState.Loading,
+            chatRepository(bob.room),
+            nostrRepository(),
+            DatabaseFrostSigningRepository(bob.db, scope),
+            recoveryRepository(bob),
+        )
+        assertTrue(vm.uiState is GroupSecretUIState.Loading)
+
+        vm.hide()
+
+        awaitRecoveryState(bob, request.id, StoredSecretRecoveryState.CLOSED)
+        assertNoPartials(bob, request.id)
+        assertNull(vm.revealed)
+    }
+
+    @Test
+    fun `requestRecovery racing ON_STOP is fenced and forgotten after it commits`() = runBlocking<Unit> {
+        val (alice, bob) = network.all()
+        val secret = StoredSecretManager.deal(
+            alice.db, alice.room, alice.publicKey, alice.privateKey,
+            StoredSecretType.OPAQUE, "Ask race", "race plaintext",
+        )
+        network.pump()
+        network.approveAllSigning()
+
+        val requestEntered = CompletableDeferred<Unit>()
+        val releaseRequest = CompletableDeferred<Unit>()
+        val real = DatabaseStoredSecretRepository(bob.db, MutableStateFlow(null))
+        val repo = object : StoredSecretRepository by real {
+            override val activeUserPublicKey: HexKey = bob.publicKey
+            override suspend fun requestRecovery(
+                localChatRoom: LocalChatRoom,
+                secretId: String,
+                reason: String,
+            ) = runCatching {
+                requestEntered.complete(Unit)
+                releaseRequest.await()
+                StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secretId, reason)
+            }
+        }
+        val vm = GroupSecretViewModel(
+            network.roomId,
+            secret.id,
+            GroupSecretUIState.Loading,
+            chatRepository(bob.room),
+            nostrRepository(),
+            DatabaseFrostSigningRepository(bob.db, scope),
+            repo,
+        ).also { it.initiate() }
+        eventually({ vm.uiState as? GroupSecretUIState.Loaded }) { it.secret.id == secret.id }
+
+        val done = CompletableDeferred<Boolean>()
+        vm.requestRecovery("needed") { ok -> done.complete(ok) }
+        withTimeout(2_000) { requestEntered.await() }
+
+        vm.hide()
+        releaseRequest.complete(Unit)
+        assertTrue(withTimeout(2_000) { done.await() })
+
+        val req = withTimeout(5_000) {
+            while (true) {
+                val found = bob.db.storedSecretDao().getRecoveries(secret.id).singleOrNull()
+                if (found != null && found.state == StoredSecretRecoveryState.CLOSED && !found.walScrubPending) {
+                    return@withTimeout found
+                }
+                delay(20)
+            }
+            error("unreachable")
+        }
+        assertNoPartials(bob, req.id)
+    }
 }

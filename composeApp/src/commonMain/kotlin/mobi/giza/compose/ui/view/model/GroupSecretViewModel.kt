@@ -53,6 +53,7 @@ class GroupSecretViewModel(
         private set
 
     private var revealJob: Job? = null
+    private var actionJob: Job? = null
     private var revealGeneration: Long = 0L
 
     // ON_STOP and disposal both cancel UI work. Erasure must outlive either callback.
@@ -138,7 +139,7 @@ class GroupSecretViewModel(
         val loaded = uiState as? GroupSecretUIState.Loaded ?: return
         if (isActionPending.value) return
         isActionPending.value = true
-        viewModelScope.launch(Dispatchers.IO) {
+        actionJob = viewModelScope.launch(Dispatchers.IO) {
             val ok = block(loaded).isSuccess
             viewModelScope.launch(Dispatchers.Main) { onDone(ok) }
             isActionPending.value = false
@@ -159,7 +160,7 @@ class GroupSecretViewModel(
         val loaded = uiState as? GroupSecretUIState.Loaded ?: return
         if (isActionPending.value) return
         isActionPending.value = true
-        viewModelScope.launch(Dispatchers.IO) {
+        actionJob = viewModelScope.launch(Dispatchers.IO) {
             val session = storedSecretRepository.retire(loaded.localChatRoom, secretId).getOrNull()
             viewModelScope.launch(Dispatchers.Main) { onDone(session) }
             isActionPending.value = false
@@ -185,7 +186,7 @@ class GroupSecretViewModel(
     }
 
     fun hide() {
-        val recoveryIds = buildSet {
+        val explicitIds = buildSet {
             revealed?.first?.let(::add)
             addAll(touchedRecoveryIds)
             (uiState as? GroupSecretUIState.Loaded)?.recoveries.orEmpty()
@@ -196,11 +197,19 @@ class GroupSecretViewModel(
                 .forEach { add(it.recovery.id) }
         }
         revealGeneration++
-        revealJob?.cancel()
+        val pendingReveal = revealJob
+        val pendingAction = actionJob
+        pendingReveal?.cancel()
         revealJob = null
         revealed = null
-        recoveryIds.forEach { requestId ->
-            cleanupScope.launch { runCatching { storedSecretRepository.forget(requestId) } }
+        cleanupScope.launch {
+            runCatching { storedSecretRepository.forgetForSecret(secretId) }
+            explicitIds.forEach { requestId ->
+                runCatching { storedSecretRepository.forget(requestId) }
+            }
+            runCatching { pendingReveal?.join() }
+            runCatching { pendingAction?.join() }
+            runCatching { storedSecretRepository.forgetForSecret(secretId) }
         }
     }
 

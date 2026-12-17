@@ -310,6 +310,80 @@ class StoredSecretResumeJvmTest {
     }
 
     @Test
+    fun `an abandoned own OPENED recovery left by a crash before hide is closed and scrubbed on restart`() = runBlocking<Unit> {
+        val appDir = Files.createTempDirectory("stored-secret-opened-restart").toFile()
+        val passphrase = "test-passphrase-for-opened-restart"
+        var firstDb: mobi.giza.compose.database.GizaDatabase? = null
+        var reopenedDb: mobi.giza.compose.database.GizaDatabase? = null
+        var bobDevice: StoredSecretNetwork.Device? = null
+        val config = PlatformDatabaseBuilder.getPersistentDatabaseConfig(PlatformContext(appDir))
+        fun openDb() = getRoomDatabase(
+            builder = config.builder,
+            secretKeySource = DatabaseSecretKeySource.PlatformKeyStore(config.keyDirectory),
+        )
+        try {
+            JvmKeyStore.lock()
+            JvmKeyStore.unlock(passphrase.toCharArray(), appDir)
+            ExperimentalFeatures.storedSecretsOverride = true
+            val db = openDb()
+            firstDb = db
+            val alice = network.device(0)
+            val bob = network.device(1, db)
+            val carol = network.device(2)
+            bobDevice = bob
+            val holders = listOf(alice, bob, carol)
+
+            val secret = StoredSecretManager.deal(
+                alice.db, alice.room, alice.publicKey, alice.privateKey,
+                StoredSecretType.OPAQUE, "Restart test", "opened plaintext",
+            )
+            network.pump(between = holders)
+            network.approveAllSigning(holders)
+
+            val req = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "")
+            network.pump(between = holders)
+            StoredSecretRecoveryManager.approve(alice.db, alice.room, alice.publicKey, alice.privateKey, req.id)
+            network.pump(between = holders)
+
+            assertEquals(StoredSecretRecoveryState.OPENED, db.storedSecretDao().getRecovery(req.id)!!.state)
+            assertEquals("opened plaintext", StoredSecretRecoveryManager.open(db, req.id, bob.publicKey, bob.privateKey))
+
+            // Simulate process death before GroupSecretViewModel.hide() commits.
+            val bobPub = bob.publicKey
+            val bobPriv = bob.privateKey
+            db.close()
+            firstDb = null
+            network.devices.remove(bob)
+            bobDevice = null
+            JvmKeyStore.lock()
+            JvmKeyStore.unlock(passphrase.toCharArray(), appDir)
+
+            val reopened = openDb()
+            reopenedDb = reopened
+            assertEquals(StoredSecretRecoveryState.OPENED, reopened.storedSecretDao().getRecovery(req.id)!!.state)
+
+            assertTrue(StoredSecretManager.resume(reopened, bobPub, bobPriv) >= 1)
+            val cleaned = reopened.storedSecretDao().getRecovery(req.id)!!
+            assertEquals(StoredSecretRecoveryState.CLOSED, cleaned.state)
+            assertFalse(cleaned.walScrubPending)
+            assertTrue(
+                reopened.marmotInnerEventDao()
+                    .getByChatRoomAndKinds(network.roomId, listOf(StoredSecretEvents.RECOVERY_PARTIAL))
+                    .none { StoredSecretEvents.parseRequestId(it.tags) == req.id }
+            )
+            assertNull(StoredSecretRecoveryManager.open(reopened, req.id, bobPub, bobPriv))
+            assertNull(StoredSecretRecoveryManager.reveal(reopened, req.id, bobPub, bobPriv))
+            assertEquals(0, StoredSecretManager.resume(reopened, bobPub, bobPriv))
+        } finally {
+            bobDevice?.let(network.devices::remove)
+            firstDb?.close()
+            reopenedDb?.close()
+            JvmKeyStore.lock()
+            appDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `concurrent partial deletion preserves walScrubPending when an earlier scrub finishes`() = runBlocking<Unit> {
         val secret = held(StoredSecretType.OPAQUE)
         val (alice, bob, carol) = network.devices

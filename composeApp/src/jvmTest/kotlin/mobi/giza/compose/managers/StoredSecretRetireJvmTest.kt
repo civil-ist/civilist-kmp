@@ -2,10 +2,14 @@ package mobi.giza.compose.managers
 
 import androidx.room3.withWriteTransaction
 import com.vitorpamplona.marmot.GroupEventResult
+import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
+import com.vitorpamplona.marmot.mip01Groups.MarmotGroupData
+import com.vitorpamplona.mls.group.MlsGroup
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
-import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip44Encryption.Nip44
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -24,6 +28,7 @@ import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
 import mobi.giza.compose.database.model.types.StoredSecretState
 import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.nostr.Relays
 import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
 import mobi.giza.compose.nostr.storedsecret.StoredSecretType
 
@@ -338,5 +343,76 @@ class StoredSecretRetireJvmTest {
             assertNull(openOwnShare(bob, purged))
             assertOuterPurged(bob, outerId)
         }
+    }
+
+    @Test
+    fun `outbound DEAL relinking erases replaced outer copies and skips broadcast after retirement`() = runBlocking<Unit> {
+        val secret = held(StoredSecretType.OPAQUE)
+        val alice = network.devices.first()
+        val dealRow = dealsAt(alice, secret.id).single()
+
+        val mlsGroup = MlsGroup.create(
+            identity = alice.publicKey.hexToByteArray(),
+            initialExtensions = listOf(
+                MarmotGroupData.bootstrap(
+                    nostrGroupId = network.roomId,
+                    creatorPubKey = alice.publicKey,
+                    outboxRelays = Relays.DefaultDMRelayList.map { it.url },
+                ).toExtension()
+            ),
+            policy = MarmotGroupPolicy,
+        )
+        val updatedRoom = alice.room.chatRoom.copy(mlsGroupState = mlsGroup.saveState().encodeTls().toHex())
+        alice.db.chatRoomDao().upsert(updatedRoom)
+        val localRoom = alice.room.copy(chatRoom = updatedRoom)
+
+        val bob = network.devices[1]
+        val liveInner = dealRow.copy(id = "71".repeat(32), publicKey = bob.publicKey, marmotGroupEventId = null)
+        alice.db.marmotInnerEventDao().upsert(liveInner)
+        val firstOuter = alice.db.marmotOutboundDao().encryptAndSendMarmotInnerEvent(
+            localChatRoom = localRoom,
+            mlsGroup = mlsGroup,
+            marmotInnerEvent = liveInner,
+            nostrSignerSync = NostrSignerSync(alice.keyPair),
+        )
+        assertTrue(firstOuter.encryptedContent().isNotEmpty())
+        val firstBroadcasts = alice.db.broadcastNostrEventRequestDao()
+            .getBroadcastNostrEventRequestsByNostrEventId(firstOuter.id)
+        assertTrue(firstBroadcasts.isNotEmpty())
+
+        // Second outbound relink while secret is still HELD must sanitize the replaced outer copy.
+        val secondOuter = alice.db.marmotOutboundDao().encryptAndSendMarmotInnerEvent(
+            localChatRoom = localRoom,
+            mlsGroup = mlsGroup,
+            marmotInnerEvent = liveInner,
+            nostrSignerSync = NostrSignerSync(alice.keyPair),
+        )
+        assertTrue(secondOuter.id != firstOuter.id)
+        assertOuterPurged(alice, firstOuter.id)
+
+        // Retire the secret, clearing live inner + secondOuter ciphertext.
+        StoredSecretManager.proposeRetire(alice.db, alice.room, alice.publicKey, secret.id)
+        network.pump()
+        network.approveAllSigning()
+        assertEquals(StoredSecretState.RETIRED, alice.secret(secret.id)!!.state)
+        assertDealPurged(alice, liveInner.copy(marmotGroupEventId = secondOuter.id))
+
+        // Stale outbound send carrying the captured raw DEAL must not restore plaintext or queue broadcast.
+        val postOuter = alice.db.marmotOutboundDao().encryptAndSendMarmotInnerEvent(
+            localChatRoom = localRoom,
+            mlsGroup = mlsGroup,
+            marmotInnerEvent = liveInner,
+            nostrSignerSync = NostrSignerSync(alice.keyPair),
+        )
+        assertOuterPurged(alice, postOuter.id)
+        val purgedRow = requireNotNull(alice.db.marmotInnerEventDao().getById(liveInner.id))
+        assertEquals("", purgedRow.content)
+        assertTrue(StoredSecretEvents.parseShares(purgedRow.tags).isEmpty())
+        assertNull(openOwnShare(alice, purgedRow))
+        assertTrue(
+            alice.db.broadcastNostrEventRequestDao()
+                .getBroadcastNostrEventRequestsByNostrEventId(postOuter.id)
+                .isEmpty()
+        )
     }
 }

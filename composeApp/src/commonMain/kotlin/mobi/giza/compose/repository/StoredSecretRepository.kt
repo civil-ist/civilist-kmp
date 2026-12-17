@@ -47,6 +47,9 @@ interface StoredSecretRepository {
     /** Forgets this device's OPENED recovery and every partial that could open it again. */
     suspend fun forget(requestId: String)
 
+    /** Forgets every locally requested/opened recovery for [secretId] directly from persistent storage. */
+    suspend fun forgetForSecret(secretId: String)
+
     val activeUserPublicKey: HexKey?
 
     companion object {
@@ -70,6 +73,7 @@ interface StoredSecretRepository {
                 Result.failure(IllegalStateException("Nothing can be retired here"))
             override suspend fun reveal(requestId: String): String? = null
             override suspend fun forget(requestId: String) = Unit
+            override suspend fun forgetForSecret(secretId: String) = Unit
             override val activeUserPublicKey: HexKey? = null
         }
     }

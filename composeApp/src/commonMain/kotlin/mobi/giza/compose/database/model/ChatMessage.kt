@@ -1255,29 +1255,29 @@ data class ChatMessage(
                     )
 
                     // A stored-secret DEAL has one inner row but may arrive in many outer events.
-                    // Erase the previous outer copy before replacing its only link; terminal
-                    // erasure can then discover every still-live transport copy without a schema bump.
-                    val previousOuterId = if (event.kind == mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.DEAL) {
-                        database.marmotInnerEventDao().getById(event.id)?.marmotGroupEventId
-                    } else {
-                        null
-                    }
-                    if (previousOuterId != null && previousOuterId != groupEvent.id) {
-                        database.marmotInnerEventDao().sanitizeOuterGroupEventsByIds(listOf(previousOuterId))
-                        database.marmotInnerEventDao().sanitizeOuterNostrEventsByIds(listOf(previousOuterId))
-                    }
-                    database.marmotInnerEventDao().upsert(
-                        MarmotInnerEvent(
-                            id = event.id,
-                            publicKey = event.pubKey,
-                            marmotGroupEventId = groupEvent.id,
-                            tags = event.tags,
-                            content = event.content,
-                            chatRoomId = groupEventResult.groupId,
-                            kind = event.kind,
-                            createdAt = Instant.fromEpochSeconds(event.createdAt)
-                        )
+                    // Delegate to StoredSecretManager.fileDealTransport so previous outer copies are
+                    // erased and terminal secrets / already-sanitized rows stay scrubbed.
+                    val filedInner = MarmotInnerEvent(
+                        id = event.id,
+                        publicKey = event.pubKey,
+                        marmotGroupEventId = groupEvent.id,
+                        tags = event.tags,
+                        content = event.content,
+                        chatRoomId = groupEventResult.groupId,
+                        kind = event.kind,
+                        createdAt = Instant.fromEpochSeconds(event.createdAt)
                     )
+                    if (event.kind == mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.DEAL) {
+                        mobi.giza.compose.managers.StoredSecretManager.fileDealTransport(
+                            database = database,
+                            innerEvent = filedInner,
+                            outerEvent = null,
+                            outerGroupEvent = null,
+                            outerGroupEventId = groupEvent.id,
+                        )
+                    } else {
+                        database.marmotInnerEventDao().upsert(filedInner)
+                    }
 
                     if (isProtocolMessage) return null
 

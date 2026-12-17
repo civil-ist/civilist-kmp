@@ -24,7 +24,9 @@ import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.DkgParticipantMessage
 import mobi.giza.compose.database.model.DkgSession
+import mobi.giza.compose.database.model.MarmotGroupEvent
 import mobi.giza.compose.database.model.MarmotInnerEvent
+import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.StoredSecret
 import mobi.giza.compose.database.model.StoredSecretHolder
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
@@ -332,6 +334,14 @@ object StoredSecretManager {
                         }
                     )
                 }
+                announceOnce(
+                    database,
+                    localChatRoom.chatRoom.id,
+                    ChatMessage.TYPE_STORED_SECRET_FAILED,
+                    "“${deal.label.take(MAX_LABEL_LENGTH)}” couldn't be stored: $reason",
+                    userPublicKey,
+                    userPublicKey,
+                )
             }
             return refuse(reason)
         }
@@ -684,6 +694,66 @@ object StoredSecretManager {
         database.marmotInnerEventDao()
             .getByKinds(listOf(StoredSecretEvents.DEAL))
             .filter { StoredSecretEvents.parseSecretId(it.tags) == secret.id }
+
+    /**
+     * Atomically files an inbound or outbound `DEAL` inner row and its [outerGroupEventId] link:
+     * erases any replaced outer transport/replay copies and immediately sanitizes (and returns
+     * `false` to skip outbound broadcast) if the secret is already terminal or the row was already
+     * sanitized.
+     */
+    internal suspend fun fileDealTransport(
+        database: GizaDatabase,
+        innerEvent: MarmotInnerEvent,
+        outerEvent: NostrEvent?,
+        outerGroupEvent: MarmotGroupEvent?,
+        outerGroupEventId: HexKey,
+    ): Boolean = database.withWriteTransaction {
+        val existing = database.marmotInnerEventDao().getById(innerEvent.id)
+        val previousOuterId = existing?.marmotGroupEventId?.takeIf { it != outerGroupEventId }
+        if (previousOuterId != null) {
+            database.marmotInnerEventDao().sanitizeOuterGroupEventsByIds(listOf(previousOuterId))
+            database.marmotInnerEventDao().sanitizeOuterNostrEventsByIds(listOf(previousOuterId))
+        }
+        val secretId = StoredSecretEvents.parseSecretId(innerEvent.tags)
+            ?: existing?.let { StoredSecretEvents.parseSecretId(it.tags) }
+        val storedSecret = secretId?.let { database.storedSecretDao().getById(it) }
+        val isTerminal = storedSecret?.let {
+            it.state == StoredSecretState.RETIRED || it.state == StoredSecretState.FAILED
+        } == true
+        val alreadySanitized = existing != null &&
+            existing.content.isEmpty() &&
+            StoredSecretEvents.parseShares(existing.tags).isEmpty()
+        val sanitizeNow = isTerminal || alreadySanitized
+        if (outerEvent != null) {
+            database.nostrEventDao().upsert(if (sanitizeNow) outerEvent.copy(content = "") else outerEvent)
+        }
+        if (outerGroupEvent != null) {
+            database.marmotGroupEventDao().upsert(
+                if (sanitizeNow) outerGroupEvent.copy(encryptedContent = "") else outerGroupEvent
+            )
+        }
+        if (sanitizeNow) {
+            if (outerEvent == null) {
+                database.marmotInnerEventDao().sanitizeOuterNostrEventsByIds(listOf(outerGroupEventId))
+            }
+            if (outerGroupEvent == null) {
+                database.marmotInnerEventDao().sanitizeOuterGroupEventsByIds(listOf(outerGroupEventId))
+            }
+            database.marmotInnerEventDao().upsert(
+                innerEvent.copy(
+                    marmotGroupEventId = outerGroupEventId,
+                    content = "",
+                    tags = emptyArray(),
+                )
+            )
+            false
+        } else {
+            database.marmotInnerEventDao().upsert(
+                innerEvent.copy(marmotGroupEventId = outerGroupEventId)
+            )
+            true
+        }
+    }
 
     /** Erases inner shares and both encrypted outer copies, retaining only id-only replay shells. */
     private suspend fun sanitizeDealRows(database: GizaDatabase, secret: StoredSecret): Boolean {

@@ -366,18 +366,42 @@ object StoredSecretRecoveryManager {
         if (scrubGeneration != null) scrubRecoveryIfVerified(database, requestId, scrubGeneration)
     }
 
+    /**
+     * Forgets every active or pending-scrub local recovery for [secretId] requested by [userPublicKey].
+     * Reads directly from the database so UI lifecycle transitions cannot miss rows during loading.
+     */
+    internal suspend fun forgetForSecret(database: GizaDatabase, secretId: HexKey, userPublicKey: HexKey) {
+        val candidates = database.storedSecretDao().getRecoveries(secretId)
+            .filter {
+                it.requesterPublicKey == userPublicKey &&
+                    (it.state == StoredSecretRecoveryState.REQUESTED ||
+                        it.state == StoredSecretRecoveryState.OPENED ||
+                        it.walScrubPending)
+            }
+        for (recovery in candidates) {
+            forget(database, recovery.id, userPublicKey)
+        }
+    }
+
     /** Finishes any partial deletion or WAL scrub left incomplete by a crash before restart. */
     internal suspend fun resumeCleanup(database: GizaDatabase, secretId: HexKey, userPublicKey: HexKey): Boolean {
         val secret = database.storedSecretDao().getById(secretId) ?: return false
         val isTerminalSecret = secret.state == StoredSecretState.RETIRED || secret.state == StoredSecretState.FAILED
         var moved = false
         for (recovery in database.storedSecretDao().getRecoveries(secretId)) {
-            if (recovery.state != StoredSecretRecoveryState.CLOSED && !isTerminalSecret) continue
+            val isOwnOpened = recovery.state == StoredSecretRecoveryState.OPENED &&
+                recovery.requesterPublicKey == userPublicKey
+            if (recovery.state != StoredSecretRecoveryState.CLOSED && !isTerminalSecret && !isOwnOpened && !recovery.walScrubPending) {
+                continue
+            }
             val (changedInTx, scrubGeneration) = database.withWriteTransaction<Pair<Boolean, Long?>> {
                 val current = database.storedSecretDao().getRecovery(recovery.id) ?: return@withWriteTransaction false to null
                 val targetUser = if (isTerminalSecret) null else userPublicKey
                 val deleted = deletePartialsForRequest(database, secret.chatRoomId, current.id, targetUser)
-                val closeState = if (isTerminalSecret && current.state != StoredSecretRecoveryState.CLOSED && current.state != StoredSecretRecoveryState.DECLINED) {
+                val closeState = if (
+                    (isTerminalSecret && current.state != StoredSecretRecoveryState.CLOSED && current.state != StoredSecretRecoveryState.DECLINED) ||
+                        (current.state == StoredSecretRecoveryState.OPENED && current.requesterPublicKey == userPublicKey)
+                ) {
                     StoredSecretRecoveryState.CLOSED
                 } else {
                     current.state

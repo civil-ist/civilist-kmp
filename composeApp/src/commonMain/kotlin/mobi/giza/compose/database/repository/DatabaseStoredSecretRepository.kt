@@ -93,4 +93,9 @@ class DatabaseStoredSecretRepository(
         val localOwner = database.storedSecretDao().getById(recovery.secretId)?.userPublicKey ?: return
         StoredSecretRecoveryManager.forget(database, requestId, localOwner)
     }
+
+    override suspend fun forgetForSecret(secretId: String) {
+        val localOwner = database.storedSecretDao().getById(secretId)?.userPublicKey ?: return
+        StoredSecretRecoveryManager.forgetForSecret(database, secretId, localOwner)
+    }
 }
