@@ -107,6 +107,16 @@ abstract class GroupSignedEventDao {
             savedAt = known?.savedAt ?: groupSignedEvent.savedAt,
         )
 
+        // Nothing changed at all -- do not bump updatedAt or trigger Room table invalidations
+        // that would re-fire observeByKind collectors (e.g. GovernanceFollowThrough.observe).
+        if (
+            known != null &&
+            known.tags.contentDeepEquals(merged.tags) &&
+            merged.copy(tags = known.tags, updatedAt = known.updatedAt) == known
+        ) {
+            return known
+        }
+
         upsert(merged)
 
         return merged
