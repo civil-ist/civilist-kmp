@@ -109,6 +109,7 @@ object ConfederationRitualManager {
     internal var beforeCompleteCommitForTest: (suspend (ConfederationCeremony) -> Unit)? = null
     internal var afterCompletionCommitForTest: (suspend (ConfederationCeremony) -> Unit)? = null
     internal var afterFailurePersistForTest: (() -> Unit)? = null
+    internal var beforeMessageCommitForTest: (suspend () -> Unit)? = null
 
     // ---- what a ceremony is built from ------------------------------------------------------
 
@@ -221,15 +222,19 @@ object ConfederationRitualManager {
 
     /**
      * The person whose dealings message is the largest this roster makes, and its size in bytes as a
-     * signed event: one role's 30382 value is exactly `2 · (210 + 33T + Σ_g (4 + 33(t_g − 1)) + 32R) + 89`
+     * signed event: one role's 30382 value is exactly `2 · (205 + 33T + Σ_g (4 + 33(t_g − 1)) + 32R) + 99`
      * bytes (docs/confederation-dkg-inboxes.md, Phase 0, check 3), a person sends one for each seat, and
      * the event around them, its id, key, signature and three tags, is under 600.
      */
     internal fun largestMessageBytes(plan: Plan): Pair<HexKey, Int> {
-        val roles = plan.seats.size
-        val inner = plan.groups.sumOf { 4 + 33 * (plan.adminLists.getValue(it).threshold - 1) }
-        val perRole = 2 * (210 + 33 * plan.proposal.threshold + inner + 32 * roles) + 89
+        val sizes = dealingSizes(plan)
+        val perRole = 2 * (sizes.first + sizes.second) + 99
         return plan.people.map { person -> person to plan.seatsOf(person).size * perRole + 600 }.maxBy { it.second }
+    }
+
+    private fun dealingSizes(plan: Plan): Pair<Int, Int> {
+        val inner = plan.groups.sumOf { 4 + 33 * (plan.adminLists.getValue(it).threshold - 1) }
+        return (205 + 33 * plan.proposal.threshold + inner) to 32 * plan.seats.size
     }
 
     // ---- joining, and trying again ----------------------------------------------------------
@@ -621,7 +626,8 @@ object ConfederationRitualManager {
                 }
                 val keys = when (innerEvent.kind) {
                     ConfederationRitualEvents.HOST_KEYS -> {
-                        val hostKeys = ConfederationRitualEvents.HostKeys.decode(innerEvent.content) ?: return true
+                        val hostKeys = ConfederationRitualEvents.HostKeys.decode(innerEvent.content)
+                            ?: return malformed(database, ceremony, innerEvent, actor)
                         if (hostKeys.attestation != ceremony.attestationRef) {
                             // D3: somebody built the roster from other statements than this device holds.
                             val differing = plan.acceptanceIds.filter { (group, id) -> hostKeys.statements[group] != id }.keys
@@ -635,24 +641,32 @@ object ConfederationRitualManager {
                         }
                         hostKeys.keys.keys
                     }
-                    ConfederationRitualEvents.DEALINGS -> ConfederationRitualEvents.decodeDealings(innerEvent.content)?.keys
+                    ConfederationRitualEvents.DEALINGS -> {
+                        val dealings = ConfederationRitualEvents.decodeDealings(innerEvent.content)
+                            ?: return malformed(database, ceremony, innerEvent, actor)
+                        val sizes = dealingSizes(plan)
+                        if (dealings.values.any { it.record.length / 2 != sizes.first || it.ciphertexts.length / 2 != sizes.second }) {
+                            return malformed(database, ceremony, innerEvent, actor)
+                        }
+                        dealings.keys
+                    }
                     ConfederationRitualEvents.AUTHORIZATIONS -> ConfederationRitualEvents.Authorizations.decode(innerEvent.content)?.values?.keys
-                    else -> ConfederationRitualEvents.decodeByGroup(innerEvent.content)?.keys
+                        ?: return malformed(database, ceremony, innerEvent, actor)
+                    else -> ConfederationRitualEvents.decodeAcknowledgments(innerEvent.content)?.keys
+                        ?: return malformed(database, ceremony, innerEvent, actor)
                 }
                 if (keys != groups) {
                     logger.w("Ceremony ${ceremony.id}: kind ${innerEvent.kind} from ${sender.take(8)} is not one value per role; ignoring")
                     return true
                 }
-                // One message per person per step, and a person's message is the same bytes each time
-                // it is sent. Two different ones, each signed, are proof the person said two things.
-                val held = database.confederationCeremonyDao().getMessage(ceremony.id, sender, innerEvent.kind)
-                if (held != null && held.payload != innerEvent.content) {
+                beforeMessageCommitForTest?.invoke()
+                val conflict = database.confederationCeremonyDao().insertMessageOrConflict(
+                    ConfederationCeremonyMessage(ceremony.id, sender, innerEvent.kind, innerEvent.content)
+                )
+                if (conflict != null) {
                     failOut(database, ceremony, describeEquivocation(database, ceremony, sender, innerEvent), culprit = sender, actor)
                     return false
                 }
-                database.confederationCeremonyDao().insertMessage(
-                    ConfederationCeremonyMessage(ceremony.id, sender, innerEvent.kind, innerEvent.content)
-                )
             }
 
             ConfederationRitualEvents.FAILURE -> {
@@ -662,6 +676,28 @@ object ConfederationRitualManager {
             }
         }
         return true
+    }
+
+    private suspend fun malformed(
+        database: GizaDatabase,
+        ceremony: ConfederationCeremony,
+        event: Event,
+        actor: ConfederationActor,
+    ): Boolean {
+        val step = when (event.kind) {
+            ConfederationRitualEvents.HOST_KEYS -> "host keys"
+            ConfederationRitualEvents.DEALINGS -> "dealings"
+            ConfederationRitualEvents.AUTHORIZATIONS -> "authorizations"
+            else -> "acknowledgments"
+        }
+        failOut(
+            database,
+            ceremony,
+            "${ConfederationManager.nameOf(database, event.pubKey)} sent malformed $step",
+            culprit = event.pubKey,
+            actor,
+        )
+        return false
     }
 
     // ---- the rounds ----------------------------------------------------------------------------
@@ -944,7 +980,10 @@ object ConfederationRitualManager {
     }
 
     private suspend fun moveTo(database: GizaDatabase, ceremony: ConfederationCeremony, stage: ConfederationCeremonyStage) {
-        if (ceremony.stage != stage) update(database, ceremony) { it.copy(stage = stage) }
+        if (ceremony.stage == stage) return
+        update(database, ceremony) { current ->
+            if (!current.isRunning || current.stage.ordinal >= stage.ordinal) current else current.copy(stage = stage)
+        }
     }
 
     /** Signs first, then durably ends the ceremony and queues its failure in one transaction. */

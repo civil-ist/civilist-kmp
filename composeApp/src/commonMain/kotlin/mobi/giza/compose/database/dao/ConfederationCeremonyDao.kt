@@ -56,6 +56,13 @@ interface ConfederationCeremonyDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMessage(message: ConfederationCeremonyMessage): Long
 
+    @Transaction
+    suspend fun insertMessageOrConflict(message: ConfederationCeremonyMessage): ConfederationCeremonyMessage? {
+        if (insertMessage(message) != -1L) return null
+        return getMessage(message.sessionId, message.senderPublicKey, message.kind)
+            ?.takeIf { it.payload != message.payload }
+    }
+
     @Query("SELECT * FROM Confederation WHERE id = :id")
     suspend fun getConfederation(id: HexKey): mobi.giza.compose.database.model.Confederation?
 

@@ -2,6 +2,8 @@ package mobi.giza.compose.text
 
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.ByteVector32
+import mobi.giza.compose.nostr.confederation.ConfederationCharterEvent
+import mobi.giza.compose.nostr.confederation.ConfederationKinds
 import mobi.giza.compose.nostr.frost.GovernanceChange
 import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
 import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
@@ -170,6 +172,32 @@ class ProposedEventTest {
         assertTrue(ProposedEvent.hasHiddenDetails(event(1617, content = "Subject\n+patch line")))
         assertFalse(ProposedEvent.hasHiddenDetails(event(TextNoteEvent.KIND, content = "Short clean post")))
         assertFalse(ProposedEvent.hasHiddenDetails(event(GovernanceStatementEvent.KIND)))
+    }
+
+    @Test
+    fun `a charter forces full sanitized content and every tag without changing its bytes`() {
+        val first = PrivateKey(ByteVector32("02".repeat(32))).publicKey().xOnly().value.toHex()
+        val second = PrivateKey(ByteVector32("03".repeat(32))).publicKey().xOnly().value.toHex()
+        val victim = PrivateKey(ByteVector32("04".repeat(32))).publicKey().xOnly().value.toHex()
+        val content = "misleading\u0007 content\u202E"
+        val personTag = arrayOf("p", victim, "", "person")
+        val charter = Event(
+            id = "a".repeat(64),
+            pubKey = first,
+            createdAt = 1_700_000_000,
+            kind = ConfederationKinds.CHARTER,
+            tags = ConfederationCharterEvent.assembleTags("Atlas\u202E", listOf(first, second), 2) + personTag,
+            content = content,
+            sig = "c".repeat(128),
+        )
+
+        assertTrue(ProposedEvent.hasHiddenDetails(charter))
+        val inspection = ProposedEvent.inspect(charter)
+        assertEquals("misleading content", inspection.sanitizedContent)
+        assertEquals(personTag.toList(), inspection.sanitizedTags.last())
+        assertFalse(ProposedEvent.summarize(charter).detail.contains('\u202E'))
+        assertEquals(content, charter.content)
+        assertEquals(victim, charter.tags.last()[1])
     }
 
     private fun event(

@@ -74,6 +74,8 @@ class ConfederationCeremonyInboxMigrationJvmTest {
             payload(connection, "4".repeat(64), foundersRoom, 14)
             insert(connection, "ChatRoom", mapOf("id" to ceremonyRoom, "userPublicKey" to user, "mlsGroupState" to null, "initialGiftWrapPayloadId" to "1".repeat(64)))
             insert(connection, "ChatRoom", mapOf("id" to foundersRoom, "userPublicKey" to user, "mlsGroupState" to null, "initialGiftWrapPayloadId" to "3".repeat(64)))
+            insert(connection, "ChatRoom", mapOf("id" to sweptRoom, "userPublicKey" to user, "mlsGroupState" to null, "initialGiftWrapPayloadId" to null))
+            insert(connection, "ChatRoom", mapOf("id" to sweptFoundersRoom, "userPublicKey" to user, "mlsGroupState" to null, "initialGiftWrapPayloadId" to null))
             listOf(ceremonyRoom, foundersRoom).forEachIndexed { i, room ->
                 insert(connection, "Participant", mapOf("id" to (i + 1).toLong(), "participantPublicKey" to other, "chatRoomId" to room))
             }
@@ -81,6 +83,9 @@ class ConfederationCeremonyInboxMigrationJvmTest {
             line(connection, 2, foundersRoom, "confederationCeremonyComplete", isUser = false, payload = null)
             line(connection, 3, foundersRoom, "text", isUser = true, payload = null)
             line(connection, 4, foundersRoom, "text", isUser = true, payload = "4".repeat(64))
+            line(connection, 5, sweptRoom, "confederationCeremonyStarted", isUser = false, payload = null)
+            line(connection, 6, sweptFoundersRoom, "confederationCeremonyFailed", isUser = false, payload = null)
+            line(connection, 7, sweptFoundersRoom, "text", isUser = true, payload = null)
             insert(
                 connection, "ConfederationCeremony",
                 mapOf("id" to ceremony, "chatRoomId" to ceremonyRoom, "proposalId" to proposal, "userPublicKey" to user, "basisJson" to "{}", "stage" to "DEALING"),
@@ -103,6 +108,8 @@ class ConfederationCeremonyInboxMigrationJvmTest {
     private val foundersRoom = "8".repeat(64)
     private val ceremony = "9".repeat(64)
     private val proposal = "6".repeat(64)
+    private val sweptRoom = "0".repeat(64)
+    private val sweptFoundersRoom = "5".repeat(64)
 
     private fun payload(connection: SQLiteConnection, id: String, room: String, kind: Long) = insert(
         connection, "GiftWrapPayload",
@@ -167,6 +174,24 @@ class ConfederationCeremonyInboxMigrationJvmTest {
             val kept = assertNotNull(database.confederationCeremonyDao().getCeremony(ceremony), "the ceremony survives its room")
             assertEquals(proposal, kept.proposalId)
             assertNotNull(database.confederationCeremonyDao().getConfederation(confederation), "and the confederation's record is untouched")
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun `ceremony lines find rooms whose payloads retention already swept without taking a shared chat`(): Unit = runBlocking {
+        writeV53()
+
+        val database = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
+        try {
+            assertNull(database.chatRoomDao().findChatRoomById(sweptRoom), "the otherwise-empty ceremony room is gone")
+            assertNotNull(database.chatRoomDao().findChatRoomById(sweptFoundersRoom), "the shared founders' chat stays")
+            assertEquals(
+                listOf(7L),
+                database.chatMessageDao().getChatMessagesByChatRoomId(sweptFoundersRoom).map { it.chatMessage.id },
+                "only its written message remains",
+            )
         } finally {
             database.close()
         }

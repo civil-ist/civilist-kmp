@@ -60,6 +60,37 @@ class ConfederationDkgInboxesPremiseJvmTest {
         assertTrue(30379 !in RetiredKinds.WALLET)
     }
 
+    @Test
+    fun `ritual payload decoders reject malformed cryptographic encodings`() {
+        val host = author.publicKey().toHex()
+        val hostKeys = ConfederationRitualEvents.HostKeys(
+            keys = mapOf(group to host),
+            seed = "aa".repeat(32),
+            attestation = "bb".repeat(32),
+            statements = mapOf(group to "cc".repeat(32)),
+        )
+        listOf("0", "gg", "02").forEach { bad ->
+            assertNull(ConfederationRitualEvents.HostKeys.decode(hostKeys.copy(keys = mapOf(group to bad)).encode()))
+        }
+        val authorizations = ConfederationRitualEvents.Authorizations(mapOf(group to "dd".repeat(64)), "ee".repeat(32))
+        listOf("0", "gg", "00").forEach { bad ->
+            assertNull(ConfederationRitualEvents.Authorizations.decode(authorizations.copy(values = mapOf(group to bad)).encode()))
+            assertNull(ConfederationRitualEvents.decodeAcknowledgments(ConfederationRitualEvents.encodeByGroup(mapOf(group to bad))))
+        }
+        val dealing = mapOf(group to ConfederationRitualEvents.Dealing("00", "11"))
+        listOf("0", "gg").forEach { bad ->
+            assertNull(ConfederationRitualEvents.decodeDealings(ConfederationRitualEvents.encodeDealings(
+                mapOf(group to ConfederationRitualEvents.Dealing(bad, "11"))
+            )))
+            assertNull(ConfederationRitualEvents.decodeDealings(ConfederationRitualEvents.encodeDealings(
+                mapOf(group to ConfederationRitualEvents.Dealing("00", bad))
+            )))
+        }
+        assertNotNull(ConfederationRitualEvents.decodeDealings(ConfederationRitualEvents.encodeDealings(dealing)))
+        assertNull(ConfederationRitualEvents.decodeByGroup("{\"$group\":1}"))
+        assertNull(ConfederationRitualEvents.decodeDealings("{\"$group\":{\"record\":\"00\",\"ciphertexts\":\"11\",\"extra\":\"12\"}}"))
+    }
+
     // ---- checks 2 and 3: how big a dealings round is, and what it fits in ------------------
 
     /** A plan of [groupCount] groups of [admins] admins each, `T` = [threshold], each group's `t_g` = [inner]. */

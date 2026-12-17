@@ -1,5 +1,7 @@
 package mobi.giza.compose.managers
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.async
 import androidx.room3.Room
@@ -75,6 +77,7 @@ class ConfederationCeremonyJvmTest {
         ConfederationRitualManager.beforeCompleteCommitForTest = null
         ConfederationRitualManager.afterCompletionCommitForTest = null
         ConfederationRitualManager.afterFailurePersistForTest = null
+        ConfederationRitualManager.beforeMessageCommitForTest = null
         ConfederationFormation.afterConfederationWriteForTest = null
         people?.close()
     }
@@ -484,6 +487,115 @@ class ConfederationCeremonyJvmTest {
         assertTrue(ceremony.failureReason!!.contains("sent two different dealings, both signed"), ceremony.failureReason)
         assertTrue(ceremony.failureReason!!.contains(second.id.take(12)) && ceremony.failureReason!!.contains(dealing.id.take(12)), ceremony.failureReason)
     }
+
+    @Test
+    fun `concurrent conflicting dealings always prove equivocation`() {
+        setUp()
+        val liar = notFirstAdmin(1)
+        val target = network.device(11)
+        joinAll()
+        pump(hold = from(liar, ConfederationRitualEvents.DEALINGS), noCarry = setOf(liar))
+        val dealing = own(liar, ConfederationRitualEvents.DEALINGS)
+        val dealings = ConfederationRitualEvents.decodeDealings(dealing.content)!!
+        val changed = dealings.mapValues { (_, d) ->
+            d.copy(ciphertexts = d.ciphertexts.dropLast(1) + if (d.ciphertexts.last() == '0') "1" else "0")
+        }
+        val second = resigned(dealing, liar, ConfederationRitualEvents.encodeDealings(changed))
+        val arrived = CountDownLatch(2)
+        ConfederationRitualManager.beforeMessageCommitForTest = {
+            arrived.countDown()
+            check(arrived.await(30, TimeUnit.SECONDS))
+        }
+        try {
+            runBlocking {
+                listOf(dealing, second).map { event ->
+                    async(Dispatchers.IO) {
+                        ConfederationRitualManager.receiveFromInbox(
+                            target.db,
+                            groups[network.groupsOf(target).first()],
+                            envelope(listOf(event)),
+                            target.person,
+                            target.nsec,
+                        )
+                    }
+                }.awaitAll()
+            }
+        } finally {
+            ConfederationRitualManager.beforeMessageCommitForTest = null
+        }
+        val ceremony = ceremonies().getValue(target.person)!!
+        assertEquals(ConfederationCeremonyStage.FAILED, ceremony.stage, ceremony.failureReason)
+        assertEquals(liar.person, ceremony.culprit)
+        assertTrue(ceremony.failureReason!!.contains(dealing.id.take(12)), ceremony.failureReason)
+        assertTrue(ceremony.failureReason!!.contains(second.id.take(12)), ceremony.failureReason)
+        runBlocking {
+            val heard = target.db.confederationCeremonyDao().getCeremonyHeardForSession(ceremony.id)
+                .filter { it.pubKey == liar.person && it.kind == ConfederationRitualEvents.DEALINGS }
+                .map { it.id }
+                .toSet()
+            assertEquals(setOf(dealing.id, second.id), heard)
+        }
+    }
+
+    private fun assertMalformedRound(kind: Int, malformedContent: (Event) -> String) {
+        setUp()
+        val author = notFirstAdmin(1)
+        val target = network.device(12)
+        joinAll()
+        pump(hold = from(author, kind), noCarry = setOf(author))
+        val signed = own(author, kind)
+        val malformed = resigned(signed, author, malformedContent(signed))
+        deliverTo(target, listOf(malformed))
+        val failed = ceremonies().getValue(target.person)!!
+        assertEquals(ConfederationCeremonyStage.FAILED, failed.stage, failed.failureReason)
+        assertEquals(author.person, failed.culprit)
+        assertTrue(failed.failureReason!!.contains("malformed"), failed.failureReason)
+        runBlocking {
+            assertNull(target.db.confederationCeremonyDao().getMessage(failed.id, author.person, kind))
+        }
+        deliverTo(target, listOf(malformed))
+        assertEquals(failed.failureReason, ceremonies().getValue(target.person)!!.failureReason)
+        runBlocking {
+            assertEquals(
+                1,
+                target.db.confederationCeremonyDao().getCeremonyHeardForSession(failed.id).count { it.id == malformed.id },
+            )
+        }
+    }
+
+    @Test
+    fun `a short signed host key fails once without protocol persistence`() =
+        assertMalformedRound(ConfederationRitualEvents.HOST_KEYS) { event ->
+            val decoded = ConfederationRitualEvents.HostKeys.decode(event.content)!!
+            val group = decoded.keys.keys.first()
+            decoded.copy(keys = decoded.keys + (group to "02")).encode()
+        }
+
+    @Test
+    fun `a wrong-length signed dealing fails once without protocol persistence`() =
+        assertMalformedRound(ConfederationRitualEvents.DEALINGS) { event ->
+            val decoded = ConfederationRitualEvents.decodeDealings(event.content)!!
+            val group = decoded.keys.first()
+            ConfederationRitualEvents.encodeDealings(
+                decoded + (group to decoded.getValue(group).copy(record = decoded.getValue(group).record.dropLast(2)))
+            )
+        }
+
+    @Test
+    fun `a wrong-length signed authorization fails once without protocol persistence`() =
+        assertMalformedRound(ConfederationRitualEvents.AUTHORIZATIONS) { event ->
+            val decoded = ConfederationRitualEvents.Authorizations.decode(event.content)!!
+            val group = decoded.values.keys.first()
+            decoded.copy(values = decoded.values + (group to "00".repeat(63))).encode()
+        }
+
+    @Test
+    fun `a non-hex signed acknowledgment fails once without protocol persistence`() =
+        assertMalformedRound(ConfederationRitualEvents.ACKNOWLEDGMENTS) { event ->
+            val decoded = ConfederationRitualEvents.decodeByGroup(event.content)!!
+            val group = decoded.keys.first()
+            ConfederationRitualEvents.encodeByGroup(decoded + (group to "not hex"))
+        }
 
     // ---- docs/confederation-dkg-inboxes.md, Phases 1 and 5: no room, pinned and flipped -----------
 
