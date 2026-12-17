@@ -534,6 +534,24 @@ internal class EncryptedDkgSessionDao(
     override suspend fun getSessionById(sessionId: String): DkgSession? =
         delegate.getSessionById(sessionId)?.let { RowSecretCodec.decryptDkgSession(holder.requireCipher(), it) }
 
+    override suspend fun completeIfRunning(
+        sessionId: String,
+        thresholdPublicKey: HexKey?,
+        secretShare: HexKey?,
+        publicShares: String?,
+        recoveryData: HexKey?,
+        updatedAt: kotlin.time.Instant,
+    ): Int = delegate.completeIfRunning(
+        sessionId = sessionId,
+        thresholdPublicKey = thresholdPublicKey,
+        secretShare = secretShare?.let {
+            holder.ensureReady(database).encryptText(it, "DkgSession", "secretShare", sessionId)
+        },
+        publicShares = publicShares,
+        recoveryData = recoveryData,
+        updatedAt = updatedAt,
+    )
+
     override fun observeSessionById(sessionId: String): Flow<DkgSession?> =
         delegate.observeSessionById(sessionId).map { row ->
             row?.let { RowSecretCodec.decryptDkgSession(holder.requireCipher(), it) }

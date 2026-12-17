@@ -130,13 +130,14 @@ object ShareRepairManager {
         nostrPrivateKey: ByteArray,
     ) {
         val sessionId = ShareRepairEvents.parseSessionId(innerEvent.tags) ?: return
-        val session = if (innerEvent.kind == ShareRepairEvents.REQUEST) {
-            acceptRequest(database, localChatRoom, innerEvent, sessionId, userPublicKey)?.also {
-                replayStoredMessages(database, it)
-            }
+        val isRequest = innerEvent.kind == ShareRepairEvents.REQUEST
+        val session = if (isRequest) {
+            acceptRequest(database, localChatRoom, innerEvent, sessionId, userPublicKey)
         } else {
             database.shareRepairDao().getSessionById(sessionId)
         } ?: return
+        if (session.chatRoomId != localChatRoom.chatRoom.id) return
+        if (isRequest) replayStoredMessages(database, session)
         if (session.stage == ShareRepairStage.FAILED || session.stage == ShareRepairStage.COMPLETE) return
 
         record(database, session, innerEvent)
@@ -172,6 +173,9 @@ object ShareRepairManager {
                 )
                 processRepairPayload(database, room, event, userPublicKey, nostrPrivateKey)
             } else if (existing.stage == ShareRepairStage.COLLECTING) {
+                if (existing.chatRoomId != room.chatRoom.id) return@forEach
+                val key = database.dkgSessionDao().getSessionById(existing.dkgSessionId) ?: return@forEach
+                if (!FrostSigningManager.isRoomCeremonyKey(database, room.chatRoom.id, key)) return@forEach
                 replayStoredMessages(database, existing)
                 advance(database, room, existing.id, nostrPrivateKey)
             }
@@ -206,7 +210,8 @@ object ShareRepairManager {
         database.shareRepairDao().getSessionById(sessionId)?.let { return it }
         if (!ExperimentalFeatures.shareRefresh) return null
         val tag = { name: String -> ShareRepairEvents.value(event.tags, name) }
-        val key = tag(ShareRepairEvents.KEY_TAG)?.let { database.dkgSessionDao().getSessionById(it) }?.takeIf { it.stage == DkgRitualStage.COMPLETE } ?: return null
+        val key = tag(ShareRepairEvents.KEY_TAG)?.let { database.dkgSessionDao().getSessionById(it) }
+            ?.takeIf { FrostSigningManager.isRoomCeremonyKey(database, localChatRoom.chatRoom.id, it) } ?: return null
         val generation = tag(ShareRepairEvents.GENERATION_TAG)?.toIntOrNull() ?: return null
         val targetId = tag(ShareRepairEvents.TARGET_TAG)?.toIntOrNull() ?: return null
         val hostKey = tag(ShareRepairEvents.HOST_KEY_TAG)?.takeIf { it.length == 66 }?.lowercase() ?: return null
@@ -218,11 +223,26 @@ object ShareRepairManager {
         // was added to it (docs/member-admin-promotion.md, Phase 8).
         val nParticipants = tag(ShareRepairEvents.N_TAG)?.let { it.toIntOrNull() ?: return null }
         val tableSize = shares.publicShares?.size ?: return null
+        val previous = nParticipants?.let { ShareGenerations.at(database, key, generation - 1) }
+        val previousSize = previous?.publicShares?.size
+        // A member enrolled via handover at `generation` holds no DKG table or prior-generation
+        // record, so only devices that existed prior to `generation` can validate `previous`.
+        val joinedAtThisGeneration = key.publicShares == null && key.recoveryData == null &&
+            (generation == 1 || previous == null)
 
         val reason = when {
-            nParticipants != null && (nParticipants != targetId || tableSize != targetId + 1) ->
-                "it enrolls id $targetId with n = $nParticipants, and this device's table has $tableSize entries"
             shares.generation != generation -> "it repairs into generation $generation, and this device is at ${shares.generation}"
+            nParticipants != null && targetId < key.participantCount ->
+                "it names existing participant id $targetId as a new enrollment"
+            nParticipants != null && (
+                nParticipants != targetId || tableSize != targetId + 1 ||
+                    shares.roster.map { it.participantId }.toSet() != (0..targetId).toSet() ||
+                    (!joinedAtThisGeneration && (
+                        previous == null || previousSize == null || previousSize !in key.participantCount..nParticipants ||
+                            previous.roster.any { it.participantId == targetId }
+                        ))
+                ) ->
+                "it enrolls id $targetId with n = $nParticipants without extending the immediately preceding generation"
             entry == null -> "id $targetId is not in the key"
             entry.standing != ShareStanding.STALE -> "id $targetId is ${entry.standing.name.lowercase()}"
             helpers != helpers.sorted() || helpers.toSet().size != helpers.size -> "the helpers are not a set"
@@ -303,11 +323,13 @@ object ShareRepairManager {
 
     private suspend fun advance(database: GizaDatabase, localChatRoom: LocalChatRoom, sessionId: String, nostrPrivateKey: ByteArray) {
         var session = database.shareRepairDao().getSessionById(sessionId) ?: return
+        if (session.chatRoomId != localChatRoom.chatRoom.id) return
         session = bindingCheck(database, session)
         if (session.stage != ShareRepairStage.COLLECTING) return
 
         try {
             val key = database.dkgSessionDao().getSessionById(session.dkgSessionId) ?: return
+            if (!FrostSigningManager.isRoomCeremonyKey(database, localChatRoom.chatRoom.id, key)) return
             val shares = ShareGenerations.at(database, key, session.generation) ?: return
             val table = shares.publicShares ?: return
             val thresholdPublicKey = PublicKey(ByteVector(requireNotNull(key.thresholdPublicKey).hexToByteArray()))
@@ -415,6 +437,7 @@ object ShareRepairManager {
     /** Approves helping with a repair, and moves on. */
     suspend fun approve(database: GizaDatabase, localChatRoom: LocalChatRoom, sessionId: String, nostrPrivateKey: ByteArray) {
         val session = database.shareRepairDao().getSessionById(sessionId) ?: return
+        if (session.chatRoomId != localChatRoom.chatRoom.id) return
         if (session.helpApprovedAt != null) return
         update(database, session) { it.copy(helpApprovedAt = Clock.System.now()) }
         advance(database, localChatRoom, sessionId, nostrPrivateKey)
