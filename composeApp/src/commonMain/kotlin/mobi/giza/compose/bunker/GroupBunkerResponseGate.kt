@@ -4,13 +4,18 @@ import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.relay.client.INostrClient
+import com.vitorpamplona.quartz.nip01Core.relay.client.reqs.SubscriptionListener
+import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip46RemoteSigner.NostrConnectEvent
 import com.vitorpamplona.quartz.nip57Zaps.PrivateZapEvent
 import com.vitorpamplona.quartz.nip57Zaps.ZapRequestEvent
+import kotlin.time.Clock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.exceptions.SigningRejectedException
 
 internal data class GroupBunkerResponseCorrelation(
@@ -25,6 +30,12 @@ internal class GroupBunkerResponseGate(
     private val currentGeneration: (HexKey) -> Long?,
     private val onDenied: () -> Unit = {},
     private val maxPendingResponses: Int = 64,
+    private val maxUnpairedRequestsPerAuthor: Int = 10,
+    private val maxUnpairedRequestsTotal: Int = 100,
+    private val unpairedWindowSeconds: Long = 60L,
+    private val maxTrackedUnpairedAuthors: Int = 512,
+    private val seenUnpairedCap: Int = 1024,
+    private val nowSeconds: () -> Long = { Clock.System.now().epochSeconds },
 ) {
     private data class RequestKey(val requestId: String, val client: HexKey)
     private sealed interface Admission {
@@ -39,8 +50,15 @@ internal class GroupBunkerResponseGate(
         val revoking: Boolean = false,
         val closed: Boolean = false,
     )
+    private data class RateWindow(var startedAtSeconds: Long, var count: Int)
 
     private val state = MutableStateFlow(State())
+    private val intakeMutex = Mutex()
+    private val totalUnpairedWindow = RateWindow(0L, 0)
+    private val authorUnpairedWindows = LinkedHashMap<HexKey, RateWindow>()
+    private val seenUnpairedEventIds = LinkedHashSet<String>()
+
+    internal var beforePublishCasForTest: (() -> Unit)? = null
 
     fun authorizeReturn(correlation: GroupBunkerResponseCorrelation) {
         val client = correlation.clientPubKey.lowercase()
@@ -64,7 +82,11 @@ internal class GroupBunkerResponseGate(
     ) {
         state.update { current ->
             if (correlation == null) {
-                return@update current.copy(admissions = current.admissions + (eventId to Admission.Unsigned(null)))
+                return@update if (current.closed || current.admissions.size >= maxPendingResponses) {
+                    current
+                } else {
+                    current.copy(admissions = current.admissions + (eventId to Admission.Unsigned(null)))
+                }
             }
             val client = correlation.clientPubKey.lowercase()
             val key = RequestKey(correlation.requestId, client)
@@ -84,6 +106,68 @@ internal class GroupBunkerResponseGate(
         if (correlation != null) completeRequest(correlation)
     }
 
+    suspend fun admitIncomingRequest(eventId: String, authorPubKey: HexKey): Boolean {
+        if (state.value.closed) return false
+        val author = authorPubKey.lowercase()
+        if (currentGeneration(author) != null) return true
+
+        return intakeMutex.withLock {
+            if (state.value.closed) return@withLock false
+            if (currentGeneration(author) != null) return@withLock true
+            if (eventId in seenUnpairedEventIds) return@withLock false
+
+            val now = nowSeconds()
+            if (totalUnpairedWindow.count == 0 || now - totalUnpairedWindow.startedAtSeconds >= unpairedWindowSeconds) {
+                totalUnpairedWindow.startedAtSeconds = now
+                totalUnpairedWindow.count = 0
+            }
+
+            var authorWindow = authorUnpairedWindows[author]
+            if (authorWindow != null && now - authorWindow.startedAtSeconds >= unpairedWindowSeconds) {
+                authorWindow.startedAtSeconds = now
+                authorWindow.count = 0
+            }
+
+            val currentAuthorCount = authorWindow?.count ?: 0
+            if (currentAuthorCount >= maxUnpairedRequestsPerAuthor || totalUnpairedWindow.count >= maxUnpairedRequestsTotal) {
+                return@withLock false
+            }
+
+            if (authorWindow == null) {
+                if (authorUnpairedWindows.size >= maxTrackedUnpairedAuthors) {
+                    val iter = authorUnpairedWindows.entries.iterator()
+                    while (iter.hasNext()) {
+                        val entry = iter.next()
+                        if (now - entry.value.startedAtSeconds >= unpairedWindowSeconds) {
+                            iter.remove()
+                        }
+                    }
+                    if (authorUnpairedWindows.size >= maxTrackedUnpairedAuthors) {
+                        val eldest = authorUnpairedWindows.entries.iterator()
+                        if (eldest.hasNext()) {
+                            eldest.next()
+                            eldest.remove()
+                        }
+                    }
+                }
+                authorWindow = RateWindow(now, 0)
+                authorUnpairedWindows[author] = authorWindow
+            }
+
+            authorWindow.count++
+            totalUnpairedWindow.count++
+            seenUnpairedEventIds.add(eventId)
+            while (seenUnpairedEventIds.size > seenUnpairedCap) {
+                val eldest = seenUnpairedEventIds.iterator()
+                if (eldest.hasNext()) {
+                    eldest.next()
+                    eldest.remove()
+                }
+            }
+            true
+        }
+    }
+
     suspend fun revoke() {
         state.update { it.copy(revoking = true) }
         try {
@@ -101,28 +185,39 @@ internal class GroupBunkerResponseGate(
 
     fun publish(eventId: String, clientPubKey: HexKey, publish: () -> Unit): Boolean {
         val client = clientPubKey.lowercase()
-        var admission: Admission? = null
-        state.update { current ->
+        var admitted: Admission? = null
+        while (true) {
+            val current = state.value
             val candidate = current.admissions[eventId]
-            if (current.closed || current.revoking || candidate == null) {
-                current.copy(admissions = current.admissions - eventId)
-            } else {
-                admission = candidate
-                current.copy(
+            val canAdmit = !current.closed && !current.revoking && candidate != null
+            val next = when {
+                canAdmit -> current.copy(
                     admissions = current.admissions - eventId,
                     activePublications = current.activePublications + 1,
                 )
+                candidate != null -> current.copy(admissions = current.admissions - eventId)
+                else -> break
+            }
+            beforePublishCasForTest?.invoke()
+            if (state.compareAndSet(current, next)) {
+                if (canAdmit) admitted = candidate
+                break
             }
         }
-        val allowed = when (val current = admission) {
-            is Admission.Unsigned -> current.client == null || current.client == client
-            is Admission.Signed -> current.client == client && currentGeneration(client) == current.generation
-            is Admission.Deny, null -> false
+        val activeAdmission = admitted
+        if (activeAdmission == null) {
+            onDenied()
+            return false
+        }
+        val allowed = when (activeAdmission) {
+            is Admission.Unsigned -> activeAdmission.client == null || activeAdmission.client == client
+            is Admission.Signed -> activeAdmission.client == client && currentGeneration(client) == activeAdmission.generation
+            is Admission.Deny -> false
         }
         try {
             if (allowed) publish()
         } finally {
-            if (admission != null) state.update { it.copy(activePublications = it.activePublications - 1) }
+            state.update { it.copy(activePublications = it.activePublications - 1) }
         }
         if (!allowed) onDenied()
         return allowed
@@ -176,6 +271,35 @@ internal class GroupBunkerResponseClient(
     private val gateFor: (transportPublicKey: HexKey) -> GroupBunkerResponseGate?,
 ) : INostrClient by delegate {
     private val logger = Logger.withTag("GroupBunkerResponseClient")
+
+    override fun subscribe(
+        subId: String,
+        filters: Map<NormalizedRelayUrl, List<Filter>>,
+        listener: SubscriptionListener?,
+    ) {
+        if (listener == null) {
+            delegate.subscribe(subId, filters, null)
+            return
+        }
+        val gatedListener = object : SubscriptionListener by listener {
+            override suspend fun onEvent(
+                event: Event,
+                isLiveEvent: Boolean,
+                relay: NormalizedRelayUrl,
+                forFilters: List<Filter>?,
+            ) {
+                if (event is NostrConnectEvent) {
+                    val gate = event.verifiedRecipientPubKey()?.let(gateFor)
+                    if (gate != null && !gate.admitIncomingRequest(event.id, event.pubKey)) {
+                        logger.w("Dropped rate-limited unpaired NIP-46 request from ${event.pubKey.take(12)}")
+                        return
+                    }
+                }
+                listener.onEvent(event, isLiveEvent, relay, forFilters)
+            }
+        }
+        delegate.subscribe(subId, filters, gatedListener)
+    }
 
     override fun publish(event: Event, relayList: Set<NormalizedRelayUrl>) {
         if (event !is NostrConnectEvent) {

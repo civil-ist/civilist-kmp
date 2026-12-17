@@ -11,6 +11,8 @@ import com.vitorpamplona.quartz.nip01Core.relay.sockets.WebSocketListener
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip46RemoteSigner.BunkerRequestConnect
 import com.vitorpamplona.quartz.nip46RemoteSigner.BunkerRequestLogout
+import com.vitorpamplona.quartz.nip46RemoteSigner.BunkerRequestPing
+import com.vitorpamplona.quartz.nip46RemoteSigner.BunkerResponse
 import com.vitorpamplona.quartz.nip46RemoteSigner.NostrConnectEvent
 import com.vitorpamplona.quartz.nip46RemoteSigner.NostrConnectURI
 import io.ktor.websocket.CloseReason
@@ -226,6 +228,58 @@ class GroupBunkerResourceBoundsJvmTest {
     }
 
     @Test
+    fun `paired client sustains request burst above unpaired intake limit`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val client = LoopbackNostrClient()
+        val frostRepository = object : FrostSigningRepository by FrostSigningRepository.NO_OP_FROST_SIGNING_REPOSITORY {
+            override suspend fun canSign(chatRoomId: String): Boolean = true
+        }
+        val manager = GroupBunkerManager(
+            chatRepository = ChatRepository.NO_OP_CHAT_REPOSITORY,
+            frostSigningRepository = frostRepository,
+            activeUserPublicKeyProvider = { "a".repeat(64) },
+            scope = scope,
+            clientFactory = { client },
+        )
+        val roomId = "b".repeat(64)
+        val relay = NormalizedRelayUrl("wss://relay.twentyone.ist")
+        val externalSigner = NostrSignerInternal(KeyPair())
+
+        try {
+            val active = manager.startBunker(roomId, listOf(relay.url)).getOrThrow()
+            withTimeout(10_000) { client.subscribed.await() }
+            val parsed = checkNotNull(NostrConnectURI.parseBunker(active.bunkerUri))
+            suspend fun deliver(request: com.vitorpamplona.quartz.nip46RemoteSigner.BunkerRequest) {
+                val envelope = NostrConnectEvent.create(request, active.transportPublicKey, externalSigner)
+                client.deliver(envelope, relay)
+            }
+
+            deliver(BunkerRequestConnect(id = "pair", remoteKey = active.transportPublicKey, secret = parsed.secret))
+            withTimeout(10_000) {
+                manager.activeBunkers.first { it[roomId]?.pairedClientCount == 1 }
+            }
+            val connectEvent = withTimeout(10_000) { client.published.receive() } as NostrConnectEvent
+            assertEquals("pair", (connectEvent.decryptMessage(externalSigner) as BunkerResponse).id)
+
+            repeat(15) { index ->
+                deliver(BunkerRequestPing(id = "ping-$index"))
+            }
+            val pingIds = mutableSetOf<String>()
+            withTimeout(10_000) {
+                while (pingIds.size < 15) {
+                    val event = client.published.receive() as NostrConnectEvent
+                    val response = event.decryptMessage(externalSigner) as BunkerResponse
+                    pingIds += response.id
+                }
+            }
+            assertEquals((0 until 15).map { "ping-$it" }.toSet(), pingIds)
+        } finally {
+            manager.stopAll()
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `logout and revoke all immediately restore Quartz unpaired intake limits`() = runBlocking {
         assertRevokedClientLosesPrivilegedIntake(logout = false)
         assertRevokedClientLosesPrivilegedIntake(logout = true)
@@ -260,6 +314,14 @@ class GroupBunkerResourceBoundsJvmTest {
             deliver(BunkerRequestConnect(id = "pair", remoteKey = active.transportPublicKey, secret = parsed.secret))
             withTimeout(10_000) {
                 manager.activeBunkers.first { it[roomId]?.pairedClientCount == 1 }
+            }
+            deliver(BunkerRequestPing(id = "warm-known-paired"))
+            withTimeout(10_000) {
+                while (true) {
+                    val event = client.published.receive() as NostrConnectEvent
+                    val response = event.decryptMessage(externalSigner) as BunkerResponse
+                    if (response.id == "warm-known-paired") break
+                }
             }
             if (logout) {
                 deliver(BunkerRequestLogout(id = "logout"))

@@ -17,6 +17,7 @@ import com.vitorpamplona.quartz.nip46RemoteSigner.NostrConnectEvent
 import com.vitorpamplona.quartz.nip46RemoteSigner.NostrConnectURI
 import kotlin.test.Test
 import kotlin.coroutines.coroutineContext
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -290,6 +291,94 @@ class GroupBunkerRevocationJvmTest {
             releaseLoad.complete(Unit)
             manager.stopAll()
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun `publish CAS retry rejects concurrent close without underflowing activePublications`() = runBlocking {
+        val client = "a".repeat(64)
+        val gate = GroupBunkerResponseGate("b".repeat(64), currentGeneration = { 0L })
+        val correlation = GroupBunkerResponseCorrelation("request-cas-close", client, 0L)
+        gate.authorizeReturn(correlation)
+        gate.onResponseSigned("response-cas-close", correlation) {}
+
+        val casEntered = CompletableDeferred<Unit>()
+        val proceedCas = CountDownLatch(1)
+        var triggered = false
+        gate.beforePublishCasForTest = {
+            if (!triggered) {
+                triggered = true
+                casEntered.complete(Unit)
+                proceedCas.await()
+            }
+        }
+
+        var publishCallbacks = 0
+        val publication = async(Dispatchers.IO) {
+            gate.publish("response-cas-close", client) {
+                publishCallbacks++
+            }
+        }
+        withTimeout(10_000) { casEntered.await() }
+        withTimeout(10_000) { gate.close() }
+        proceedCas.countDown()
+
+        assertFalse(withTimeout(10_000) { publication.await() })
+        assertEquals(0, publishCallbacks)
+        withTimeout(10_000) { gate.close() }
+    }
+
+    @Test
+    fun `publish CAS retry rejects concurrent revoke without hanging revoke or close`() = runBlocking {
+        val client = "a".repeat(64)
+        val gate = GroupBunkerResponseGate("b".repeat(64), currentGeneration = { 0L })
+        val siblingCorrelation = GroupBunkerResponseCorrelation("request-sibling", client, 0L)
+        val targetCorrelation = GroupBunkerResponseCorrelation("request-cas-revoke", client, 0L)
+        gate.authorizeReturn(siblingCorrelation)
+        gate.authorizeReturn(targetCorrelation)
+        gate.onResponseSigned("response-sibling", siblingCorrelation) {}
+        gate.onResponseSigned("response-cas-revoke", targetCorrelation) {}
+
+        val siblingEntered = CompletableDeferred<Unit>()
+        val releaseSibling = CountDownLatch(1)
+        val siblingPublication = async(Dispatchers.IO) {
+            gate.publish("response-sibling", client) {
+                siblingEntered.complete(Unit)
+                releaseSibling.await()
+            }
+        }
+        withTimeout(10_000) { siblingEntered.await() }
+
+        val casEntered = CompletableDeferred<Unit>()
+        val proceedCas = CountDownLatch(1)
+        var triggered = false
+        gate.beforePublishCasForTest = {
+            if (!triggered) {
+                triggered = true
+                casEntered.complete(Unit)
+                proceedCas.await()
+            }
+        }
+
+        var targetCallbacks = 0
+        val targetPublication = async(Dispatchers.IO) {
+            gate.publish("response-cas-revoke", client) {
+                targetCallbacks++
+            }
+        }
+        withTimeout(10_000) { casEntered.await() }
+        val revoking = async(Dispatchers.Unconfined) { gate.revoke() }
+        assertFalse(revoking.isCompleted)
+        proceedCas.countDown()
+
+        assertFalse(withTimeout(10_000) { targetPublication.await() })
+        assertEquals(0, targetCallbacks)
+
+        releaseSibling.countDown()
+        withTimeout(10_000) {
+            siblingPublication.await()
+            revoking.await()
+            gate.close()
         }
     }
 }

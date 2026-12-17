@@ -16,15 +16,19 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.network.RemoteMediaPolicy
 import mobi.giza.compose.nostr.Relays
@@ -96,8 +100,29 @@ class GroupBunkerManager(
     )
 
     private val runningBunkers = MutableStateFlow<Map<String, RunningBunker>>(emptyMap())
-    private val _activeBunkers = MutableStateFlow<Map<String, ActiveGroupBunker>>(emptyMap())
-    val activeBunkers: StateFlow<Map<String, ActiveGroupBunker>> = _activeBunkers.asStateFlow()
+
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+    val activeBunkers: StateFlow<Map<String, ActiveGroupBunker>> =
+        object : StateFlow<Map<String, ActiveGroupBunker>> {
+            override val replayCache: List<Map<String, ActiveGroupBunker>>
+                get() = listOf(value)
+
+            override val value: Map<String, ActiveGroupBunker>
+                get() = runningBunkers.value.mapValues { it.value.active }
+
+            override suspend fun collect(collector: FlowCollector<Map<String, ActiveGroupBunker>>): Nothing {
+                var hasEmitted = false
+                var lastEmitted: Map<String, ActiveGroupBunker> = emptyMap()
+                runningBunkers.collect { current ->
+                    val mapped = current.mapValues { it.value.active }
+                    if (!hasEmitted || mapped != lastEmitted) {
+                        hasEmitted = true
+                        lastEmitted = mapped
+                        collector.emit(mapped)
+                    }
+                }
+            }
+        }
 
     /**
      * Starts a NIP-46 bunker listener for [chatRoomId] (whose room id is the group's
@@ -245,8 +270,6 @@ class GroupBunkerManager(
             maxQueue = MAX_QUEUE,
             maxRequestAgeSeconds = MAX_REQUEST_AGE_SECONDS,
             maxConcurrentHandles = MAX_CONCURRENT_HANDLES,
-            // Revalidate every author so logout/revocation immediately restores unpaired intake limits.
-            maxKnownPairedAuthors = 0,
             onServiced = { request, clientPubKey, _ ->
                 val safeMethod = BunkerSanitizer.cleanBound(request.method, 32).ifEmpty { "request" }
                 val safeClient = BunkerSanitizer.cleanBound(clientPubKey, 12)
@@ -292,11 +315,15 @@ class GroupBunkerManager(
                 updateBunker(chatRoomId, authorizer) { it.copy(lastStatus = "Stopped: ${e.message ?: "error"}") }
             } finally {
                 pairedJob.cancel()
-                responseGate.close()
-                val afterCleanup = runningBunkers.updateAndGet { map ->
-                    if (map[chatRoomId]?.authorizer === authorizer) map - chatRoomId else map
+                try {
+                    withContext(NonCancellable) {
+                        responseGate.close()
+                    }
+                } finally {
+                    runningBunkers.update { map ->
+                        if (map[chatRoomId]?.authorizer === authorizer) map - chatRoomId else map
+                    }
                 }
-                _activeBunkers.value = afterCleanup.mapValues { it.value.active }
             }
         }
         val candidate = RunningBunker(job = job, authorizer = authorizer, responseGate = responseGate, active = initial)
@@ -309,7 +336,6 @@ class GroupBunkerManager(
             job.cancel()
             return Result.success(winner?.active ?: initial)
         }
-        _activeBunkers.value = afterInsert.mapValues { it.value.active }
         job.start()
         logger.i("Started group NIP-46 bunker for room ${chatRoomId.take(12)} on ${normalizedRelays.size} relay(s)")
         return Result.success(initial)
@@ -325,11 +351,10 @@ class GroupBunkerManager(
 
     suspend fun stopBunker(chatRoomId: String) {
         var removed: RunningBunker? = null
-        val after = runningBunkers.updateAndGet { map ->
+        runningBunkers.updateAndGet { map ->
             removed = map[chatRoomId]
             if (removed == null) map else map - chatRoomId
         }
-        _activeBunkers.value = after.mapValues { it.value.active }
         removed?.responseGate?.close()
         removed?.job?.cancel()
         if (removed != null) {
@@ -339,7 +364,6 @@ class GroupBunkerManager(
 
     suspend fun stopAll() {
         val previous = runningBunkers.getAndUpdate { emptyMap() }
-        _activeBunkers.value = emptyMap()
         previous.values.forEach {
             it.responseGate.close()
             it.job.cancel()
@@ -351,7 +375,7 @@ class GroupBunkerManager(
         expectedAuthorizer: GroupBunkerAuthorizer,
         transform: (ActiveGroupBunker) -> ActiveGroupBunker,
     ) {
-        val after = runningBunkers.updateAndGet { map ->
+        runningBunkers.update { map ->
             val current = map[chatRoomId]
             if (current == null || current.authorizer !== expectedAuthorizer) {
                 map
@@ -359,7 +383,6 @@ class GroupBunkerManager(
                 map + (chatRoomId to current.copy(active = transform(current.active)))
             }
         }
-        _activeBunkers.value = after.mapValues { it.value.active }
     }
 
     companion object {
