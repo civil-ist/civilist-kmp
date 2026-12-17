@@ -37,6 +37,8 @@ import mobi.giza.compose.nostr.groupdm.GroupDmSeal
 object GroupDmSender {
     private val logger = Logger.withTag("GroupDmSender")
 
+    internal var beforeWrapWriteForTest: (suspend (String) -> Unit)? = null
+
     private const val TWO_DAYS = 2L * 24 * 60 * 60
 
     sealed interface Outcome {
@@ -197,7 +199,7 @@ object GroupDmSender {
         }
         val rows = wrapOwed(database, signingSessionId, signed)
         database.groupDmDao().getOutbound(signingSessionId).filter { it.publishedAt == null && it.wrapJson != null }.forEach {
-            database.groupDmDao().upsertOutbound(it.copy(attempts = 0, nextAttemptAt = null))
+            database.groupDmDao().resetOutboundRetryIfActive(signingSessionId, it.sealId)
         }
         return rows > 0 || database.groupDmDao().getOutbound(signingSessionId).any { it.publishedAt == null }
     }
@@ -216,8 +218,8 @@ object GroupDmSender {
             val signed = signedEvents.firstOrNull { it.id == row.sealId }?.takeIf { it.verify() } ?: return@forEach
             // Ordinary NIP-59: a fresh key of this device's, no group secret involved.
             val wrap = GiftWrapEvent.create(event = signed, recipientPubKey = row.recipient, expirationDelta = lifetime)
-            dao.upsertOutbound(row.copy(wrapJson = wrap.toJson()))
-            wrapped += 1
+            beforeWrapWriteForTest?.invoke(signingSessionId)
+            if (dao.setOutboundWrapIfActive(signingSessionId, row.sealId, wrap.toJson()) == 1) wrapped += 1
         }
         if (wrapped > 0) logger.i { "Wrapped $wrapped seal(s) of $signingSessionId for their recipients" }
         return wrapped

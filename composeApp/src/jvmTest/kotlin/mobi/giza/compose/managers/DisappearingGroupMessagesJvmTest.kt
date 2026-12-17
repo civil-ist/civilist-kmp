@@ -59,6 +59,7 @@ class DisappearingGroupMessagesJvmTest {
     @AfterTest
     fun closeDb() {
         GroupDmScrubStorage.verifyScrub = { it.scrubFreedPagesAndVacuumVerified() }
+        GroupDmSender.beforeWrapWriteForTest = null
         db.close()
     }
 
@@ -417,5 +418,64 @@ class DisappearingGroupMessagesJvmTest {
 
         assertNull(db.groupInboxDao().getMessage(group, reply.id))
         assertNotNull(db.groupInboxDao().getMessage(group, statement.id), "a statement went with the conversation's messages")
+    }
+
+    @Test
+    fun `concurrent expiry scrub during wrapOwed never resurrects an outbound row`(): Unit = runBlocking {
+        seed()
+        val sessionId = "concurrent-wrap-scrub-0004"
+        val signerKey = KeyPair()
+        val signedSeal = NostrSignerSync(signerKey).sign<Event>(createdAt, SealEvent.KIND, emptyArray(), "sealed ciphertext")
+        val item = FrostSigningItem(
+            sessionId = sessionId,
+            itemIndex = 0,
+            unsignedEventJson = signedSeal.toJson(),
+            eventId = signedSeal.id,
+            nonceRandom = "",
+            signature = signedSeal.sig,
+        )
+        val session = signingSession(sessionId, FrostSigningStage.COMPLETE)
+        db.frostSigningSessionDao().upsertSessionAndItems(session, listOf(item))
+        val sent = rumor(14, signerKey.pubKey.toHexKey(), createdAt + HOUR)
+        db.groupDmDao().insertMessage(
+            GroupDmMessage(
+                rumorId = sent.id,
+                chatRoomId = group,
+                conversationId = alice,
+                senderPublicKey = group,
+                rumorJson = sent.toJson(),
+                createdAt = Instant.fromEpochSeconds(createdAt),
+                outgoing = true,
+                signingSessionId = sessionId,
+            )
+        )
+        db.groupDmDao().insertOutbound(
+            GroupDmOutbound(
+                signingSessionId = sessionId,
+                sealId = signedSeal.id,
+                chatRoomId = group,
+                recipient = alice,
+                relays = "wss://relay.example",
+                wrapJson = null,
+            )
+        )
+
+        var hookCalls = 0
+        GroupDmSender.beforeWrapWriteForTest = { id ->
+            if (id == sessionId) {
+                hookCalls += 1
+                DisappearingMessageSweeper.sweep(db, ProtocolRetention, now = Instant.fromEpochSeconds(createdAt + HOUR))
+            }
+        }
+
+        GroupDmSender.onSigned(db, session, listOf(signedSeal))
+        assertEquals(1, hookCalls)
+        assertFalse(GroupDmSender.sendAgain(db, sessionId))
+        assertEquals(emptyList(), db.groupDmDao().getOutbound(sessionId))
+        assertEquals(emptyList(), db.groupDmDao().getOwed())
+        assertNull(db.groupDmDao().getMessage(group, sent.id))
+        val job = assertNotNull(db.groupDmScrubJobDao().get(group, sent.id))
+        assertNotNull(job.artifactsDeletedAt)
+        assertNotNull(job.storageScrubbedAt)
     }
 }

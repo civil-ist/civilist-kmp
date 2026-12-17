@@ -1302,6 +1302,8 @@ internal class EncryptedGroupDmDao(
     override fun observeNewestWrapTimes(): Flow<Instant?> = delegate.observeNewestWrapTimes()
     override suspend fun newestWrapCreatedAt(chatRoomId: HexKey): Instant? = delegate.newestWrapCreatedAt(chatRoomId)
     override suspend fun insertWrap(wrap: GroupDmWrap): Long = delegate.insertWrap(wrap)
+    override suspend fun insertWrapIfQueueHasRoom(wrap: GroupDmWrap, maxQueued: Int): Long =
+        delegate.insertWrapIfQueueHasRoom(wrap, maxQueued)
     override suspend fun upsertWrap(wrap: GroupDmWrap) = delegate.upsertWrap(wrap)
     override suspend fun getMessage(chatRoomId: HexKey, rumorId: HexKey): GroupDmMessage? =
         delegate.getMessage(chatRoomId, rumorId)?.let { RowSecretCodec.decryptGroupDmMessage(holder.requireCipher(), it) }
@@ -1333,6 +1335,10 @@ internal class EncryptedGroupDmDao(
         delegate.markPublished(signingSessionId, sealId, at)
     override suspend fun markAttempt(signingSessionId: String, sealId: HexKey, next: Instant) =
         delegate.markAttempt(signingSessionId, sealId, next)
+    override suspend fun setOutboundWrapIfActive(signingSessionId: String, sealId: HexKey, wrapJson: String): Int =
+        delegate.setOutboundWrapIfActive(signingSessionId, sealId, wrapJson)
+    override suspend fun resetOutboundRetryIfActive(signingSessionId: String, sealId: HexKey): Int =
+        delegate.resetOutboundRetryIfActive(signingSessionId, sealId)
     override suspend fun getOutbound(signingSessionId: String): List<GroupDmOutbound> =
         delegate.getOutbound(signingSessionId)
     override fun observeOutbound(chatRoomId: HexKey): Flow<List<GroupDmOutbound>> =

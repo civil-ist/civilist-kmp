@@ -1881,9 +1881,17 @@ object FrostSigningManager {
             signedEvent
         }
 
-        update(database, session) { it.copy(stage = FrostSigningStage.COMPLETE) }
-        if (expiredGroupDm) {
-            logger.i("Signing session ${session.id} finished after its group message expired; leaving its artifacts for the scrub job")
+        val completed = update(database, session) { current ->
+            if (current.stage == FrostSigningStage.FAILED) current else current.copy(stage = FrostSigningStage.COMPLETE)
+        }
+        if (completed.stage == FrostSigningStage.FAILED) {
+            logger.i("Signing session ${session.id} was failed before completion; skipping artifact recording")
+            return
+        }
+        if (expiredGroupDm || database.groupDmScrubJobDao().hasSigningSession(session.id) ||
+            database.groupDmScrubJobDao().hasPendingAdminRemoval(session.chatRoomId)
+        ) {
+            logger.i("Signing session ${session.id} finished after its group message expired or admin removal began; leaving its artifacts for the scrub job")
             return
         }
 

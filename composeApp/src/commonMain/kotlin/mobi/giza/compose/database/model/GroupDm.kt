@@ -21,8 +21,8 @@ import mobi.giza.compose.nostr.groupdm.EcdhPurpose
 enum class GroupEcdhRoundState { OPEN, COMBINED, FAILED }
 
 /**
- * One point the admins are multiplying their shares by: `(room, generation, P)`, its id a hash
- * of the three, so two devices that open a round for the same wrap open the same round (D11).
+ * One point the admins are multiplying their shares by: `(room, generation, point, purpose, ref)`,
+ * so two devices that open a round for the same purpose and reference open the same round (D11).
  */
 @Entity(
     foreignKeys = [

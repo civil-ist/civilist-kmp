@@ -157,6 +157,25 @@ abstract class GroupDmDao {
     @Query("UPDATE GroupDmOutbound SET attempts = attempts + 1, nextAttemptAt = :next WHERE signingSessionId = :signingSessionId AND sealId = :sealId")
     abstract suspend fun markAttempt(signingSessionId: String, sealId: HexKey, next: Instant)
 
+    @Query(
+        "UPDATE GroupDmOutbound SET wrapJson = :wrapJson " +
+            "WHERE signingSessionId = :signingSessionId AND sealId = :sealId AND wrapJson IS NULL " +
+            "AND NOT EXISTS (SELECT 1 FROM GroupDmScrubJob WHERE signingSessionId = :signingSessionId) " +
+            "AND NOT EXISTS (SELECT 1 FROM GroupDmScrubJob WHERE chatRoomId = GroupDmOutbound.chatRoomId " +
+            "AND reason = 'ADMIN_REMOVAL' AND storageScrubbedAt IS NULL)"
+    )
+    abstract suspend fun setOutboundWrapIfActive(signingSessionId: String, sealId: HexKey, wrapJson: String): Int
+
+    @Query(
+        "UPDATE GroupDmOutbound SET attempts = 0, nextAttemptAt = NULL " +
+            "WHERE signingSessionId = :signingSessionId AND sealId = :sealId " +
+            "AND publishedAt IS NULL AND wrapJson IS NOT NULL " +
+            "AND NOT EXISTS (SELECT 1 FROM GroupDmScrubJob WHERE signingSessionId = :signingSessionId) " +
+            "AND NOT EXISTS (SELECT 1 FROM GroupDmScrubJob WHERE chatRoomId = GroupDmOutbound.chatRoomId " +
+            "AND reason = 'ADMIN_REMOVAL' AND storageScrubbedAt IS NULL)"
+    )
+    abstract suspend fun resetOutboundRetryIfActive(signingSessionId: String, sealId: HexKey): Int
+
     @Query("SELECT * FROM GroupDmOutbound WHERE signingSessionId = :signingSessionId")
     abstract suspend fun getOutbound(signingSessionId: String): List<GroupDmOutbound>
 
