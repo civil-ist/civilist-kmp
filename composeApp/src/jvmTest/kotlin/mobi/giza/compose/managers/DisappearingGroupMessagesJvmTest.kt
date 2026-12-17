@@ -541,4 +541,84 @@ class DisappearingGroupMessagesJvmTest {
         assertEquals(FrostSigningStage.COMPLETE, db.frostSigningSessionDao().getSessionById("group-dm-during-removal-0002")?.stage)
         assertNull(db.groupSignedEventDao().getById(groupDmSeal.id))
     }
+
+    @Test
+    fun `cold completed-session recovery skips expired or admin-removed group DM seals while recovering non-DM sessions`(): Unit = runBlocking {
+        seed()
+        val signerKey = KeyPair()
+        val thresholdPublicKey = PrivateKey(signerKey.privKey!!).publicKey().value.toHex()
+        val dkgId = "dkg-cold-recovery-check"
+        db.dkgSessionDao().upsert(
+            DkgSession(
+                id = dkgId,
+                chatRoomId = group,
+                coordinatorPublicKey = user,
+                userPublicKey = user,
+                threshold = 1,
+                participantCount = 1,
+                stage = DkgRitualStage.COMPLETE,
+                hostPublicKey = "02" + "1".repeat(64),
+                round1Random = "00".repeat(32),
+                round2AuxRandom = "00".repeat(32),
+                thresholdPublicKey = thresholdPublicKey,
+            )
+        )
+
+        suspend fun seedCompleted(sessionId: String, kind: Int, content: String): Event {
+            val signed = NostrSignerSync(signerKey).sign<Event>(createdAt, kind, emptyArray(), content)
+            val unsignedJson = RumorAssembler.assembleRumor<Event>(
+                pubKey = signed.pubKey,
+                ev = EventTemplate(signed.createdAt, signed.kind, signed.tags, signed.content),
+            ).toJson()
+            val session = signingSession(sessionId, FrostSigningStage.COMPLETE).copy(dkgSessionId = dkgId)
+            val item = FrostSigningItem(
+                sessionId = sessionId,
+                itemIndex = 0,
+                unsignedEventJson = unsignedJson,
+                eventId = signed.id,
+                nonceRandom = FrostSigningStateAuth.WIPED_NONCE_SENTINEL,
+                signature = signed.sig,
+            )
+            db.frostSigningSessionDao().upsertSessionAndItems(session, listOf(item))
+            return signed
+        }
+
+        // Case 1: EXPIRY scrub job suppresses cold recovery and signature broadcast of a COMPLETE group-DM session.
+        val expiredSessionId = "cold-recovery-expired-dm"
+        val expiredSeal = seedCompleted(expiredSessionId, SealEvent.KIND, "expired seal")
+        val expiredRumor = rumor(14, group, createdAt + HOUR)
+        db.groupDmDao().insertMessage(
+            GroupDmMessage(
+                rumorId = expiredRumor.id,
+                chatRoomId = group,
+                conversationId = alice,
+                senderPublicKey = group,
+                rumorJson = expiredRumor.toJson(),
+                createdAt = Instant.fromEpochSeconds(createdAt),
+                outgoing = true,
+                signingSessionId = expiredSessionId,
+            )
+        )
+        db.groupDmScrubJobDao().enqueueDue(Instant.fromEpochSeconds(createdAt + HOUR))
+        FrostSigningManager.resumeCompleted(db, user)
+        FrostSigningManager.broadcastCompletedSignatureIfMissing(db, expiredSessionId)
+        assertNull(db.groupSignedEventDao().getById(expiredSeal.id))
+        assertEquals(emptyList(), db.groupDmDao().getOutbound(expiredSessionId))
+        assertEquals(0, db.giftWrapPayloadDao().getByChatRoomAndKinds(group, listOf(FrostSigningEvents.SIGNATURE)).size)
+
+        // Case 2: Pending ADMIN_REMOVAL suppresses a COMPLETE group-DM seal, while a non-DM COMPLETE session still recovers.
+        db.groupDmScrubJobDao().enqueueAdminRemoval(group)
+        val removalDmSessionId = "cold-recovery-removal-dm"
+        val removalSeal = seedCompleted(removalDmSessionId, SealEvent.KIND, "admin removal seal")
+        val nonDmSessionId = "cold-recovery-non-dm"
+        val nonDmEvent = seedCompleted(nonDmSessionId, 1, "recovered governance or note")
+
+        FrostSigningManager.resumeCompleted(db, user)
+        FrostSigningManager.broadcastCompletedSignatureIfMissing(db, removalDmSessionId)
+
+        assertNull(db.groupSignedEventDao().getById(removalSeal.id))
+        assertNotNull(db.groupSignedEventDao().getById(nonDmEvent.id))
+        val broadcasts = db.giftWrapPayloadDao().getByChatRoomAndKinds(group, listOf(FrostSigningEvents.SIGNATURE))
+        assertEquals(listOf(nonDmSessionId), broadcasts.mapNotNull { FrostSigningEvents.parseSessionId(it.tags) })
+    }
 }

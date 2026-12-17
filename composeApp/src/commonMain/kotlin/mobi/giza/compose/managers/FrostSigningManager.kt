@@ -1838,6 +1838,8 @@ object FrostSigningManager {
         val session = database.frostSigningSessionDao().getSessionById(sessionId) ?: return
         if (database.groupDmScrubJobDao().hasSigningSession(sessionId)) return
         if (session.stage != FrostSigningStage.COMPLETE || !session.isCoordinator()) return
+        val items = database.frostSigningSessionDao().getItems(sessionId)
+        if (GroupDmRefusal.involvesItems(items) && database.groupDmScrubJobDao().hasPendingAdminRemoval(session.chatRoomId)) return
         val key = database.dkgSessionDao().getSessionById(session.dkgSessionId)
         if (key != null && isCrossRoomDealtKey(key, session.chatRoomId)) {
             logger.w("Completed session $sessionId references dealt key ${session.dkgSessionId} from another group; not broadcasting")
@@ -3603,9 +3605,19 @@ object FrostSigningManager {
     private suspend fun resumeCompletedSession(database: GizaDatabase, sessionId: String) = withSessionLock(sessionId) {
         val session = database.frostSigningSessionDao().getSessionById(sessionId)
             ?.takeIf { it.stage == FrostSigningStage.COMPLETE && it.subject == FrostSigningSubject.EVENTS } ?: return@withSessionLock
+        if (database.groupDmScrubJobDao().hasSigningSession(session.id)) {
+            logger.i("Completed signing session ${session.id} has a scrub job; skipping cold recovery")
+            return@withSessionLock
+        }
         val room = database.chatRoomDao().findChatRoomById(session.chatRoomId) ?: return@withSessionLock
         val items = database.frostSigningSessionDao().getItems(session.id).sortedBy { it.itemIndex }
         if (items.isEmpty()) return@withSessionLock
+        if (database.groupDmScrubJobDao().hasSigningSession(session.id) ||
+            (GroupDmRefusal.involvesItems(items) && database.groupDmScrubJobDao().hasPendingAdminRemoval(session.chatRoomId))
+        ) {
+            logger.i("Completed signing session ${session.id} has an expiry or admin-removal scrub job; skipping cold recovery")
+            return@withSessionLock
+        }
         val signedEvents = verifiedSignedEvents(items)
         val storedKey = database.dkgSessionDao().getSessionById(session.dkgSessionId)
             ?.takeIf { it.origin == KeyOrigin.DEALT }?.id
