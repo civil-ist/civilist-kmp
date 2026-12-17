@@ -28,6 +28,9 @@ The current proof, payload, and refusal contract is:
 The stored wrap state includes `QUEUED`, and current construction is `GroupDmSender.send`; shared
 proposal notes are `proposalNotes`. The older storage and symbol names below remain plan-era.
 
+For GZE3 encryption, exact AAD row keys, and the v66 two-stage expiry/admin-removal scrub ledger,
+see [storage-security.md](./storage-security.md).
+
 A plan for a group to send and receive NIP-17 direct messages as its own npub, with
 nothing on the wire that a stock NIP-17 client would not send or expect:
 

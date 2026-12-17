@@ -36,6 +36,9 @@ The merged protocol differs from the plan in these load-bearing details:
   characters, and recovery request/decline reasons at most 280 characters. The plaintext cap remains
   8 KiB.
 
+For generation-CAS WAL cleanup, terminal DEAL replay fences, and verified physical scrubbing, see
+[storage-security.md](./storage-security.md).
+
 A plan for one member to hand a secret they already have to their group. The secret is
 split by a trusted dealer so that no device ever holds it whole again:
 
