@@ -144,6 +144,20 @@ interface ChatMessageDao {
             "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
             "AND messageType IN (:unresolvedTypes) " +
             "AND NOT (marmotInnerEventId IS NOT NULL AND directMessageRecipientPublicKey IS NOT NULL) " +
+            "AND updatedAt <= createdAt " +
+            "ORDER BY id ASC LIMIT :limit"
+    )
+    suspend fun getOldestUntriedUnresolvedOuterMarmotGroupEvents(
+        chatRoomId: String,
+        unresolvedTypes: Collection<String>,
+        limit: Int,
+    ): List<UnresolvedOuterMarmotEvent>
+
+    @Query(
+        "SELECT marmotGroupEventId, createdAt, id FROM ChatMessage " +
+            "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
+            "AND messageType IN (:unresolvedTypes) " +
+            "AND NOT (marmotInnerEventId IS NOT NULL AND directMessageRecipientPublicKey IS NOT NULL) " +
             "AND updatedAt > createdAt " +
             "ORDER BY updatedAt ASC, id ASC LIMIT :limit"
     )

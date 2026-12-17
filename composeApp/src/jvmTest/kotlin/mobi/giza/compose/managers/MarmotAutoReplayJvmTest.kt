@@ -691,7 +691,6 @@ class MarmotAutoReplayJvmTest {
         assertEquals(initialEpoch + 1, db.marmotEngine.groupFor(routingId)!!.epoch)
         assertEquals(1, candidatePages.size)
         assertEquals(100, candidatePages.single().size)
-        assertFalse(recoverable.id in candidatePages.single())
         assertEquals(
             ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
             transcript(routingId).single { it.marmotGroupEventId == recoverable.id }.messageType,
@@ -703,7 +702,6 @@ class MarmotAutoReplayJvmTest {
         assertEquals(2, candidatePages.size)
         assertTrue(candidatePages.all { it.size <= 100 })
         assertEquals(102, candidatePages.flatten().toSet().size)
-        assertTrue(recoverable.id in candidatePages[1])
         assertTrue(
             transcript(routingId).any {
                 it.marmotGroupEventId == recoverable.id &&
@@ -2003,5 +2001,93 @@ class MarmotAutoReplayJvmTest {
             runCatching { fileDb1.close() }
             JvmKeyStore.lock()
         }
+    }
+
+    @Test
+    fun `sustained floods of over 100 new untried arrivals per sweep cannot starve an older untried recoverable event`() = runBlocking {
+        val routingId = setupRoom(governed = false)
+        val initialEpoch = db.marmotEngine.groupFor(routingId)!!.epoch
+        val replayBase = db.chatRoomDao().findChatRoomById(routingId)!!.chatRoom.joinedGroupAt!!.epochSeconds + 10
+
+        val (c1, p1) = commitAddPeer(routingId)
+        val commit1 = dana.outbound.buildCommitEvent(routingId, c1.framedCommitBytes, c1.preCommitExporterSecret).signedEvent
+        dana.manager.installState(routingId, p1)
+
+        val (c2, p2) = commitAddPeer(routingId)
+        val commit2 = dana.outbound.buildCommitEvent(routingId, c2.framedCommitBytes, c2.preCommitExporterSecret).signedEvent
+        dana.manager.installState(routingId, p2)
+
+        suspend fun seedNoise(prefix: String, count: Int, baseCreatedAt: Long) {
+            repeat(count) { index ->
+                val id = (prefix + index.toString(16).padStart(4, '0')).padEnd(64, '0')
+                val createdAt = Instant.fromEpochSeconds(baseCreatedAt + index)
+                db.nostrEventDao().upsert(
+                    NostrEvent(
+                        id = id,
+                        pubKey = dana.hex,
+                        kind = GroupEvent.KIND,
+                        tags = arrayOf(arrayOf("h", routingId)),
+                        content = "flood-$prefix-$index",
+                        sig = "0".repeat(128),
+                        createdAt = createdAt,
+                    )
+                )
+                db.marmotGroupEventDao().upsert(
+                    MarmotGroupEvent(
+                        id = id,
+                        userPublicKey = userHex,
+                        publicKey = dana.hex,
+                        chatRoomId = routingId,
+                        signature = "0".repeat(128),
+                        encryptedContent = "flood-$prefix-$index",
+                        createdAt = createdAt,
+                        expiresAt = null,
+                    )
+                )
+                db.chatMessageDao().upsert(
+                    ChatMessage(
+                        content = "Undecryptable Message",
+                        messageType = ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+                        chatRoomId = routingId,
+                        senderPublicKey = dana.hex,
+                        isUserMessage = false,
+                        giftWrapPayloadId = null,
+                        marmotGroupEventId = id,
+                        marmotInnerEventId = null,
+                        createdAt = createdAt,
+                    )
+                )
+            }
+        }
+
+        // Seed 30 older noise rows, then recoverable (row #31), then 110 newer noise rows.
+        seedNoise("a", 30, replayBase)
+        val recoverable = buildChatGroupEvent(routingId, "older untried under >100 arrival flood", createdAt = replayBase + 50L)
+        MarmotStandIn.storeInApp(db, user, recoverable)
+        seedNoise("b", 110, replayBase + 100L)
+
+        val candidatePages = mutableListOf<List<HexKey>>()
+        db.nostrDao().autoReplayCandidatesForTest = { candidatePages.add(it) }
+
+        MarmotStandIn.storeInApp(db, user, commit1)
+        assertEquals(initialEpoch + 1, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(1, candidatePages.size)
+        assertEquals(100, candidatePages[0].size)
+        assertFalse(recoverable.id in candidatePages[0])
+
+        // Flood another 110 even newer untried arrivals before the next sweep + epoch advance.
+        seedNoise("c", 110, replayBase + 500L)
+        MarmotStandIn.storeInApp(db, user, commit2)
+        assertEquals(initialEpoch + 2, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(2, candidatePages.size)
+        assertEquals(100, candidatePages[1].size)
+        assertTrue(recoverable.id in candidatePages[1], "oldest-untried FIFO slice must reach row #31 despite >100 new arrivals")
+        assertTrue(
+            transcript(routingId).any {
+                it.marmotGroupEventId == recoverable.id &&
+                    it.messageType == ChatMessage.TYPE_MESSAGE &&
+                    it.content == "older untried under >100 arrival flood"
+            }
+        )
     }
 }

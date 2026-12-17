@@ -2466,7 +2466,12 @@ abstract class NostrDao(
             else -> MarmotInboundManager.forgetPendingCommits(chatRoomId)
         }
 
-        val untried = database.chatMessageDao().getUntriedUnresolvedOuterMarmotGroupEvents(
+        val untriedNewest = database.chatMessageDao().getUntriedUnresolvedOuterMarmotGroupEvents(
+            chatRoomId = chatRoomId,
+            unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+            limit = MAX_AUTO_REPLAY_EVENTS,
+        )
+        val untriedOldest = database.chatMessageDao().getOldestUntriedUnresolvedOuterMarmotGroupEvents(
             chatRoomId = chatRoomId,
             unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
             limit = MAX_AUTO_REPLAY_EVENTS,
@@ -2476,15 +2481,21 @@ abstract class NostrDao(
             unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
             limit = MAX_AUTO_REPLAY_EVENTS,
         )
-        val freshTarget = if (tried.isEmpty()) MAX_AUTO_REPLAY_EVENTS else MAX_AUTO_REPLAY_EVENTS / 2
-        val freshSelected = untried.take(freshTarget)
-        val backlogSelected = tried.take((MAX_AUTO_REPLAY_EVENTS - freshSelected.size).coerceAtLeast(0))
-        val extraFresh = if (freshSelected.size + backlogSelected.size < MAX_AUTO_REPLAY_EVENTS) {
-            untried.drop(freshSelected.size).take(MAX_AUTO_REPLAY_EVENTS - freshSelected.size - backlogSelected.size)
-        } else {
-            emptyList()
+        val selected = LinkedHashMap<HexKey, UnresolvedOuterMarmotEvent>(MAX_AUTO_REPLAY_EVENTS)
+        fun addUpTo(rows: List<UnresolvedOuterMarmotEvent>, count: Int) {
+            var added = 0
+            for (row in rows) {
+                if (selected.size >= MAX_AUTO_REPLAY_EVENTS || added >= count) break
+                if (selected.putIfAbsent(row.marmotGroupEventId, row) == null) added += 1
+            }
         }
-        val selectedRows = (freshSelected + backlogSelected + extraFresh).distinctBy { it.marmotGroupEventId }
+        addUpTo(untriedNewest, MAX_AUTO_REPLAY_EVENTS / 4)
+        addUpTo(untriedOldest, MAX_AUTO_REPLAY_EVENTS / 4)
+        addUpTo(tried, MAX_AUTO_REPLAY_EVENTS / 2)
+        addUpTo(untriedNewest, MAX_AUTO_REPLAY_EVENTS)
+        addUpTo(untriedOldest, MAX_AUTO_REPLAY_EVENTS)
+        addUpTo(tried, MAX_AUTO_REPLAY_EVENTS)
+        val selectedRows = selected.values.toList()
         if (selectedRows.isEmpty()) return emptyList()
 
         val candidates = selectedRows
