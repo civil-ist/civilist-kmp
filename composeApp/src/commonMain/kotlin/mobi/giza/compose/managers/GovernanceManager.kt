@@ -450,7 +450,7 @@ object GovernanceManager {
             }
             onCommitConfirmed?.invoke()
         }
-        sendEnvelope(
+        return sendEnvelope(
             database = database,
             chatRoomId = currentProposal.chatRoomId,
             routingId = routingId,
@@ -466,14 +466,17 @@ object GovernanceManager {
             shouldPrepare = {
                 database.governanceProposalDao().getById(currentProposal.id)?.stage == GovernanceProposalStage.SIGNING
             },
-            beforeCommit = {
+            beforeCommit = { carrierEventId ->
                 val current = database.governanceProposalDao().getById(currentProposal.id) ?: currentProposal
                 database.governanceProposalDao().upsert(
-                    current.copy(stage = GovernanceProposalStage.PUBLISHED, updatedAt = Clock.System.now())
+                    current.copy(
+                        commitEventId = carrierEventId,
+                        stage = GovernanceProposalStage.PUBLISHED,
+                        updatedAt = Clock.System.now(),
+                    )
                 )
             },
         )
-        return true
     }
 
     /**
@@ -553,8 +556,8 @@ object GovernanceManager {
         relays: List<String>,
         onConfirmed: (suspend () -> Unit)? = null,
         shouldPrepare: (suspend () -> Boolean)? = null,
-        beforeCommit: (suspend () -> Unit)? = null,
-    ) {
+        beforeCommit: (suspend (HexKey) -> Unit)? = null,
+    ): Boolean {
         val engine = database.marmotEngine
         val payload = MarmotAppEvent.build(
             pubKey = me,
@@ -563,7 +566,7 @@ object GovernanceManager {
             createdAt = Clock.System.now().epochSeconds,
             tags = carrierTags,
         ).encodeToPayload()
-        engine.prepareEnvelopeObligation(
+        return engine.prepareEnvelopeObligation(
             routingId = routingId,
             staged = staged,
             payload = payload,
@@ -589,9 +592,9 @@ object GovernanceManager {
                     commitRow.copy(id = carrier.id, obligationId = obligation.obligationId, createdAt = Instant.fromEpochSeconds(carrier.createdAt))
                 )
                 database.broadcastNostrEventRequestDao().insert(relays.map { BroadcastNostrEventRequest(nostrEventId = carrier.id, relayURL = it) })
-                beforeCommit?.invoke()
+                beforeCommit?.invoke(carrier.id)
             },
-        )
+        ) != null
     }
 
     // --- The changes, as the proposals a copy of the group is given ----------------

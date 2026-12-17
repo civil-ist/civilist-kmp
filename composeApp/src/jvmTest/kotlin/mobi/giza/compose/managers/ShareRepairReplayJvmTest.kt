@@ -1,6 +1,7 @@
 package mobi.giza.compose.managers
 
 import androidx.room3.Room
+import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -36,7 +37,10 @@ class ShareRepairReplayJvmTest {
     private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
 
     @AfterTest
-    fun closeDb() = db.close()
+    fun closeDb() {
+        RoomAdmins.override = null
+        db.close()
+    }
 
     @Test
     fun `replayPending accepts REQUEST once table extends and replays out-of-order SHARE`() = runBlocking {
@@ -157,6 +161,7 @@ class ShareRepairReplayJvmTest {
         )
 
         val room = assertNotNull(db.chatRoomDao().findChatRoomById(roomId))
+        RoomAdmins.override = { RoomAdmins(setOf(alice.hex, bob.hex), true) }
         // Initially dropped because table has 3 entries instead of 4.
         ShareRepairManager.processRepairPayload(
             db,
@@ -197,13 +202,27 @@ class ShareRepairReplayJvmTest {
         MarmotStandIn.seedProfile(db, alice.hex, "Alice")
         MarmotStandIn.seedProfile(db, bob.hex, "Bob")
         val roomId = alice.createGroup("governed")
+        val bobBundle = bob.makeBundle()
+        alice.commitLocally(roomId) {
+            alice.manager.addMember(roomId, bobBundle.keyPackage.toTlsBytes())
+        }
+        alice.commitLocally(roomId) {
+            val staged = alice.manager.stageAppDataUpdate(
+                roomId,
+                AdminPolicyV1.COMPONENT_ID,
+                AdminPolicyV1.ofHex(listOf(alice.hex, bob.hex)).encode(),
+            )
+            alice.manager.installState(roomId, staged.pendingState)
+            staged.result
+        }
+        val stateHex = assertNotNull(alice.manager.getGroup(roomId)).saveState().encodeTls().toHex()
         db.chatRoomDao().upsert(
             ChatRoom(
                 id = roomId,
                 userPublicKey = bob.hex,
                 subject = "governed",
                 description = null,
-                mlsGroupState = null,
+                mlsGroupState = stateHex,
             )
         )
 
@@ -244,6 +263,17 @@ class ShareRepairReplayJvmTest {
 
         val handoverId = "2".repeat(64)
         val fiveSharesJson = listOf(pk, pk, pk, pk, pk).joinToString(",") { "\"$it\"" }
+        db.marmotInnerEventDao().upsert(
+            MarmotInnerEvent(
+                id = "4".repeat(64),
+                publicKey = alice.hex,
+                kind = PromotionEvents.OFFER,
+                createdAt = Instant.fromEpochSeconds(199L),
+                tags = PromotionEvents.offerTags(roomId, bob.hex),
+                content = "",
+                chatRoomId = roomId,
+            )
+        )
         db.marmotInnerEventDao().upsert(
             MarmotInnerEvent(
                 id = handoverId,

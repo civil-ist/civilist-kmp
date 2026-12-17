@@ -274,7 +274,22 @@ class MarmotEngine(
             }
         }
     }
+    @kotlin.concurrent.Volatile
     private var restored = false
+
+    internal var beforeEnvelopePreparationRecheckForTest: (suspend () -> Unit)? = null
+
+    /**
+     * Runs [block] serialized against live MLS state transitions ([processGroupEvent],
+     * [prepareGatedCommit], [confirmPublished], etc.) under the global lock order:
+     * `Room writer connection -> stateTransitionMutex -> stateEpochMutex`.
+     *
+     * Callers outside a Room transaction that may read live MLS state should call
+     * [ensureRestored] first (when no `RoomAdmins.override` is active) so `restoreMutex`
+     * is never acquired inside a writer connection.
+     */
+    internal suspend fun <T> withStateTransition(block: suspend () -> T): T =
+        withStateTransitionLock { block() }
 
     internal fun cancelForWipe() {
         scope.cancel()
@@ -287,6 +302,7 @@ class MarmotEngine(
      * retained, so a restored group is tracked before its first inbound commit.
      */
     suspend fun ensureRestored() {
+        if (restored) return
         restoreMutex.withLock {
             if (restored) return
             groupManager.restoreAll()
@@ -540,6 +556,9 @@ class MarmotEngine(
             var preparedObligationId: HexKey? = null
             val prepared = try {
                 database.withMonotonicStateAdvance(shouldAdvance = { it != null }) {
+                    if (shouldPrepare != null) {
+                        beforeEnvelopePreparationRecheckForTest?.invoke()
+                    }
                     if (shouldPrepare != null && !shouldPrepare()) {
                         return@withMonotonicStateAdvance null
                     }

@@ -137,6 +137,7 @@ abstract class NostrDao(
     internal var beforeProtocolDispatchForTest: ((Event) -> Unit)? = null
     internal var afterProtocolDispatchForTest: ((Event) -> Unit)? = null
     internal var beforeAutoReplaySweepForTest: ((String) -> Unit)? = null
+    internal var autoReplayCandidatesForTest: ((List<HexKey>) -> Unit)? = null
 
     val profileEventKinds = arrayOf(
         MetadataEvent.KIND,
@@ -2426,15 +2427,19 @@ abstract class NostrDao(
         hostKeySeed: ByteArray? = null,
         signer: NostrSigner? = null,
     ): List<PendingMarmotDirectMessage> {
-        val unresolvedIds = database.chatMessageDao().getUnresolvedOuterMarmotGroupEventIds(
+        val userPublicKey = activeKeyPair.pubKey.toHex()
+        val hasAnyUnresolved = database.chatMessageDao().getUntriedUnresolvedOuterMarmotGroupEvents(
             chatRoomId = chatRoomId,
             unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
-            limit = MAX_AUTO_REPLAY_EVENTS,
-        )
-        if (unresolvedIds.isEmpty()) return emptyList()
+            limit = 1,
+        ).isNotEmpty() || database.chatMessageDao().getTriedUnresolvedOuterMarmotGroupEvents(
+            chatRoomId = chatRoomId,
+            unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+            limit = 1,
+        ).isNotEmpty()
+        if (!hasAnyUnresolved) return emptyList()
         beforeAutoReplaySweepForTest?.invoke(chatRoomId)
 
-        val userPublicKey = activeKeyPair.pubKey.toHex()
         val chatRoom = database.chatRoomDao().findChatRoomById(chatRoomId)?.chatRoom ?: return emptyList()
         val routingIds = database.marmotRoutingDao().findByChatRoomId(chatRoomId).map { it.routingId }.ifEmpty { listOf(chatRoomId) }
 
@@ -2461,14 +2466,44 @@ abstract class NostrDao(
             else -> MarmotInboundManager.forgetPendingCommits(chatRoomId)
         }
 
-        val remainingUnresolvedIds = database.chatMessageDao().getUnresolvedOuterMarmotGroupEventIds(
+        val untriedNewest = database.chatMessageDao().getUntriedUnresolvedOuterMarmotGroupEvents(
             chatRoomId = chatRoomId,
             unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
             limit = MAX_AUTO_REPLAY_EVENTS,
         )
-        if (remainingUnresolvedIds.isEmpty()) return emptyList()
+        val untriedOldest = database.chatMessageDao().getOldestUntriedUnresolvedOuterMarmotGroupEvents(
+            chatRoomId = chatRoomId,
+            unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+            limit = MAX_AUTO_REPLAY_EVENTS,
+        )
+        val tried = database.chatMessageDao().getTriedUnresolvedOuterMarmotGroupEvents(
+            chatRoomId = chatRoomId,
+            unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+            limit = MAX_AUTO_REPLAY_EVENTS,
+        )
+        val selected = LinkedHashMap<HexKey, UnresolvedOuterMarmotEvent>(MAX_AUTO_REPLAY_EVENTS)
+        fun addUpTo(rows: List<UnresolvedOuterMarmotEvent>, count: Int) {
+            var added = 0
+            for (row in rows) {
+                if (selected.size >= MAX_AUTO_REPLAY_EVENTS || added >= count) break
+                if (row.marmotGroupEventId !in selected) {
+                    selected[row.marmotGroupEventId] = row
+                    added += 1
+                }
+            }
+        }
+        addUpTo(untriedNewest, MAX_AUTO_REPLAY_EVENTS / 4)
+        addUpTo(untriedOldest, MAX_AUTO_REPLAY_EVENTS / 4)
+        addUpTo(tried, MAX_AUTO_REPLAY_EVENTS / 2)
+        addUpTo(untriedNewest, MAX_AUTO_REPLAY_EVENTS)
+        addUpTo(untriedOldest, MAX_AUTO_REPLAY_EVENTS)
+        addUpTo(tried, MAX_AUTO_REPLAY_EVENTS)
+        val selectedRows = selected.values.toList()
+        if (selectedRows.isEmpty()) return emptyList()
 
-        val candidates = remainingUnresolvedIds
+        val candidates = selectedRows
+            .map { it.marmotGroupEventId }
+            .distinct()
             .chunked(500)
             .flatMap { chunk -> database.nostrEventDao().getNostrEventsByIds(chunk) }
             .distinctBy { it.id }
@@ -2482,10 +2517,37 @@ abstract class NostrDao(
             }
             .sortedWith(CommitOrdering.comparator)
 
-        if (candidates.isEmpty()) return emptyList()
+        val candidateIds = candidates.map { it.id }.toSet()
+        val unindexableIds = selectedRows.map { it.marmotGroupEventId }.filterNot { it in candidateIds }
+
+        suspend fun rotateAttempted(ids: Collection<HexKey>) {
+            if (ids.isEmpty()) return
+            val maxUpdated = database.chatMessageDao().getMaxUnresolvedOuterMarmotUpdatedAt(
+                chatRoomId = chatRoomId,
+                unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+            )
+            val nextStamp = Instant.fromEpochSeconds(
+                maxOf(Clock.System.now().epochSeconds, (maxUpdated?.epochSeconds ?: 0L) + 1L)
+            )
+            ids.toList().distinct().chunked(500).forEach { chunk ->
+                database.chatMessageDao().markUnresolvedOuterMarmotEventsAttempted(
+                    chatRoomId = chatRoomId,
+                    marmotGroupEventIds = chunk,
+                    unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+                    attemptedAt = nextStamp,
+                )
+            }
+        }
+
+        autoReplayCandidatesForTest?.invoke(candidates.map { it.id })
+        if (candidates.isEmpty()) {
+            rotateAttempted(unindexableIds)
+            return emptyList()
+        }
 
         val deferredDirectMessages = mutableListOf<PendingMarmotDirectMessage>()
         val deferredEventIds = mutableSetOf<HexKey>()
+        val attemptedIds = mutableSetOf<HexKey>()
 
         MarmotReindexSweep.run(
             stored = candidates.size,
@@ -2502,6 +2564,7 @@ abstract class NostrDao(
                         return@replay
                     }
                 }
+                attemptedIds.add(groupEvent.id)
                 if (replayStoredProtocolMarkerIfPresent(groupEvent.id, chatRoomId, activeKeyPair, hostKeySeed, signer)) {
                     return@replay
                 }
@@ -2521,6 +2584,7 @@ abstract class NostrDao(
                 groupEvent.id !in deferredEventIds && isUnresolvedMarmotGroupEvent(groupEvent.id)
             },
         )
+        rotateAttempted(attemptedIds + unindexableIds)
         return deferredDirectMessages
     }
 

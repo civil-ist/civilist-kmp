@@ -1435,6 +1435,7 @@ class ShareRefreshRitualJvmTest {
             assertEquals(ShareStanding.STALE, entry.standing, "id 3 waits for its share")
         }
 
+        RoomAdmins.override = { RoomAdmins(all[0].group.members.toSet() + erin.publicKey, true) }
         PromotionManager.takeHandover(erin.db, erin.room, erin.publicKey, erin.privateKey, handoverFrom(alice, erin.publicKey))
         val everyone = all + erin
         pump(everyone)
@@ -1471,6 +1472,7 @@ class ShareRefreshRitualJvmTest {
         val swapped = kotlinx.serialization.json.JsonArray(listOf(shares[1], shares[0]) + shares.drop(2))
         val forged = honest.copy(content = kotlinx.serialization.json.JsonObject(json + ("publicShares" to swapped)).toString())
 
+        RoomAdmins.override = { RoomAdmins(all[0].group.members.toSet() + erin.publicKey, true) }
         PromotionManager.takeHandover(erin.db, erin.room, erin.publicKey, erin.privateKey, forged)
 
         assertNull(erin.db.dkgSessionDao().getSessionById(ceremonyId), "a key was filed from a forged handover")
@@ -1781,6 +1783,7 @@ class ShareRefreshRitualJvmTest {
         assertNull(ShareRefreshManager.rotationHold(bob.db, bob.room, bob.key()))
 
         // A completed one too.
+        RoomAdmins.override = { RoomAdmins(all[0].group.members.toSet() + erin.publicKey, true) }
         PromotionManager.takeHandover(erin.db, erin.room, erin.publicKey, erin.privateKey, handoverFrom(alice, erin.publicKey))
         pump(all + erin)
         assertNull(ShareRefreshManager.rotationHold(alice.db, alice.room, alice.key()))
@@ -1813,6 +1816,7 @@ class ShareRefreshRitualJvmTest {
         bindNextId(all, erin.publicKey, ChillDkgRitualManager.deriveHostPublicKey(erinKeys.privKey!!).value.toHex())
         assertFailsWith<IllegalStateException> { propose(alice) }
 
+        RoomAdmins.override = { RoomAdmins(all[0].group.members.toSet() + erin.publicKey, true) }
         PromotionManager.takeHandover(erin.db, erin.room, erin.publicKey, erin.privateKey, handoverFrom(alice, erin.publicKey))
         val everyone = all + erin
         pump(everyone)
