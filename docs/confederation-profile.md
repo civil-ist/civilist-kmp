@@ -1,5 +1,22 @@
 # A confederation's profile, decided by its groups
 
+## Current contract addendum (2026-12-18)
+
+A change is expired **at or after** `expiresAt`; an answer counts only when its `createdAt` is
+**strictly before** that boundary, and expiry is evaluated before endorsement or decline. Profile
+supersession uses both time and id: another signed kind:0 wins with a later `created_at`, or with
+the same timestamp and a lexicographically smaller event id. Any other signed charter supersedes a
+charter; a post is not superseded by this rule.
+
+Availability is not “yes wherever the group vouched” alone. A seat answers yes only when its group
+vouched, the seat remains a current member, and this device can open that seat's recovery package
+with `shareOf`. A person with no remaining usable seat does not join or answer a new attempt.
+
+An endorsed running attempt fails after **ten minutes without activity relevant to its current
+stage**. `ConfederationChangeFollowThrough` sweeps every minute, then applies the existing
+ten-minute-per-place delay and exponential backoff capped at two hours. These are the current
+timeout and retry rules for the proposal flow below.
+
 A plan to run a formed confederation's nostr profile (its kind:0) from the place where people
 already understand a confederation: the group's own screen. From there, an admin opens
 the confederation's screen, edits its profile, and the edit goes out as a **proposal from their group
