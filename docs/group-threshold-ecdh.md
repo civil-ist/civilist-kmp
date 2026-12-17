@@ -1,5 +1,33 @@
 # The group's direct messages, by threshold ECDH
 
+## Current contract addendum (2026-12-18)
+
+The current proof, payload, and refusal contract is:
+
+- DLEQ context appends the lowercase purpose wire value (`wrap`, `seal`, or `recipient`) to room,
+  generation, and participant id. Proving and verification both supply it, and points are validated
+  before a device answers.
+- The v2 item shape is `point`, `purpose`, optional `ref`, optional `evidence`, `partial`, `proof`,
+  and required `have`. Wrap/seal items require `ref` and forbid whole evidence; recipient items
+  require evidence and forbid `ref`. Canonical decoding requires `have`, and production drops v1
+  even though its decoder remains recognizable. Transport is one NIP-44 content with per-admin
+  `slot` tags, not a separately encrypted full payload for each admin.
+- A proposer must belong to the current active-generation admin set, and repeated recipients are
+  refused. The signed rumor carries room-policy `expiration`, with signer-enforced lifetime from
+  five minutes through 365 days. Rumor and seal timestamps allow two days plus ten minutes backward
+  and ten minutes forward.
+- Recipient fallback routing is the event publish set **plus** default DM relays. Personal NIP-17
+  routing elsewhere in the app now also uses verified recipient kind:10050 relays, so this is no
+  longer an unimplemented personal-path exception.
+- Background operation is conditional, not categorically absent: `BackgroundSyncPass` starts the
+  same engines, whose Group DM sweep runs every 20 seconds, subject to the `backgroundSync` flag,
+  platform pass bounds, and local-key availability.
+- `GroupDmOutbound` is for message seals. A signed 10050 is published as `GroupInboxPublication`,
+  not carried in that outbound row.
+
+The stored wrap state includes `QUEUED`, and current construction is `GroupDmSender.send`; shared
+proposal notes are `proposalNotes`. The older storage and symbol names below remain plan-era.
+
 A plan for a group to send and receive NIP-17 direct messages as its own npub, with
 nothing on the wire that a stock NIP-17 client would not send or expect:
 
