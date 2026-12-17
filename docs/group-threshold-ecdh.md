@@ -317,9 +317,11 @@ admin's own DM list. So the group's mail has its own path, and writes no `GiftWr
 1. **Subscribe.** `LiveSubscriptionManager` holds `live-group-dm` while the flag is on: kind
    1059, `#p` = the npub of every room where this device's member is a current admin and
    the group has signed a 10050, on those 10050s' relays and the app's DM relays. Catch-up
-   uses `since` = the newest wrap seen minus two days, since NIP-59 back-dates wraps.
+   uses `since` = the newest locally received wrap minus two days, since NIP-59 back-dates wraps.
+   The wire `created_at` stays metadata and cannot move the watermark into the future.
 2. **Ledger.** Every wrap goes into `GroupDmWrap`, keyed by id, with its state. Redelivery
-   is a no-op.
+   is a no-op. A room retains at most 64 waiting or queued wraps; overflow is declined before
+   persistence, and each receive pass handles at most 64 entries.
 3. **Wrap round.** For a new wrap, the device opens a round for `W` (D11) and sends its own
    partial at once. The partial names the wrap by its id rather than carrying it (Phase 0,
    check 6): every admin's device subscribes to the same wraps, and one wrap of a long
@@ -330,8 +332,9 @@ admin's own DM list. So the group's mail has its own path, and writes no `GiftWr
 5. **Seal round.** If `conv(group, S)` is kept, use it. Otherwise open a round for `S`,
    carrying the seal as evidence.
 6. **Open the seal.** Check the rumor's pubkey is `S`, and file it in `GroupDmMessage`:
-   rumor id (unique), wrap id, sender, the rumor JSON, its time, and a conversation id (the
-   sorted set of the sender and the rumor's `p` tags, without the group, as NIP-17 defines
+   rumor id (unique within the room), wrap id, sender, the DEK-encrypted rumor JSON, its
+   time, and a conversation id (the sorted set of the sender and the rumor's `p` tags,
+   without the group, as NIP-17 defines
    a chat). A rumor that is not kind 14 is filed as one this screen cannot show yet, not
    dropped.
 
@@ -371,13 +374,15 @@ key so their other devices see it. Here that would mean ECDH with the group's ow
 which D5 forbids. It is not needed either: the signing session reaches every admin's device
 through the room, and that is where the group's sent messages are read from (D12).
 
-### D11. Rounds are keyed by the point, and settle themselves
+### D11. Rounds are keyed by purpose and evidence, and settle themselves
 
-A round is `(room, generation, P)`. Its id is a hash of those three, so two devices that
-open a round for the same wrap open the same round. A partial message carries, per item,
-the round's point, the purpose, the evidence's reference, `Dᵢ` and the proof. A wrap and a
-seal are referenced by the wrap's id: every admin's device holds the wrap, and opens the
-same seal from it. Only a recipient's evidence (D10) is carried, since it is a small event
+A wrap or seal round is `(room, generation, purpose, P, ref)`; a recipient round is
+`(room, generation, RECIPIENT, P)`. Its id hashes those fields, with `ref` set to the wrap id
+for both wrap and seal rounds. Reusing an ephemeral point therefore cannot strand a second
+wrap, and identical wrap and seal points still produce distinct rounds. A partial message
+carries, per item, the round's point, the purpose, the evidence's reference, `Dᵢ` and the proof.
+A wrap and a seal are referenced by the wrap's id: every admin's device holds the wrap, and opens
+the same seal from it. Only a recipient's evidence (D10) is carried, since it is a small event
 no other device need have. Each device:
 
 - **batches**: every point it owes a partial for goes into one message per sync pass, not
@@ -428,9 +433,10 @@ and `ConfederationRefusal` in the four places: `acceptProposal`, the `approve` b
    proposer's round for `R`. **Until it has them, the approval waits rather than
    declining**, and the screen says it is waiting for the admins to compute the key;
 5. opens every seal and checks they hold the **same** rumor, byte for byte: kind 14,
-   pubkey the room, no signature, non-blank content, and `p` tags exactly the manifest's
-   recipients;
-6. checks each `created_at` is within two days before now and not in the future.
+   pubkey the room, no signature, non-blank content, `p` tags exactly the manifest's
+   recipients, and a reply `e` tag exactly matching `replying_to`;
+6. checks the rumor's and each seal's `created_at` is within two days before now and not in
+   the future.
 
 A proposer who wrote one thing to one recipient and another thing to another, sealed to a
 key that is not the recipient's, or named a recipient the rumor does not, is declined by
@@ -442,9 +448,10 @@ recipients by name.
 - **A removal or demotion** takes effect for reading at once (D4), and for signing when the
   share rotation the change already owes completes
   ([admin-change-rotation.md](./admin-change-rotation.md)). When a device sees itself
-  removed, it wipes its kept conversation keys and opened messages for the room, and writes
-  a transcript line saying so. That is cooperation, not enforcement: what a removed admin
-  already read, they keep.
+  removed, it durably schedules erasure of its kept conversation keys, messages, wrap/seal
+  transport, signing artifacts, rounds and partials for the room, then writes a transcript
+  line only after verified storage scrubbing. That is cooperation, not enforcement: what a
+  removed admin already read, they keep.
 - **A promotion** gives the new admin a share at an id (member-admin-promotion), and with it
   the ability to answer and combine. Their device fetches the wraps still on the group's
   relays and opens them like any others, so the group's history comes with the role.
@@ -596,7 +603,7 @@ fails on a call that sums `λᵢ·sᵢ` as scalars. It is crude, and it is the r
 
 - `GroupEcdhEvents`: kind 30400, whose payload maps each admin's host key to a NIP-44
   ciphertext of
-  `{"v":1,"generation":g,"from":id,"items":[{"point","purpose","evidence"?,"partial","proof"}]}`;
+  `{"v":2,"generation":g,"from":id,"items":[{"point","purpose","evidence"?,"partial","proof"}]}`;
   and kind 30401, a round's failure naming a participant whose proof failed.
 - `GroupDmWrap.open(wrap, convKey)`, `GroupDmSeal.open(seal, convKey)`, and
   `GroupDmSeal.build(rumor, convKey, createdAt)`, unsigned.
@@ -626,7 +633,7 @@ Additive: an `AutoMigration(44, 45)` with its comment, the exported
 | `GroupEcdhPartial` | `(round, participant id)` | `Dᵢ`, the proof, verified or not, received at |
 | `GroupConversationKey` | `(room, peer)` | the NIP-44 conversation key, computed at, the round it came from |
 | `GroupDmWrap` | wrap id | room, received at, state (`WAITING`, `OPENED`, `UNREADABLE`), the round |
-| `GroupDmMessage` | rumor id | room, wrap id or signing session, conversation id, sender, rumor JSON, created at, outgoing or not |
+| `GroupDmMessage` | `(room, rumor id)` | room, wrap id or signing session, conversation id, sender, DEK-encrypted rumor JSON, created at, outgoing or not |
 | `GroupDmOutbound` | `(signing session, seal id)` | recipient, relays, the wrap once built, `publishedAt`, the backoff |
 
 `GroupConversationKey` holds secrets and is wiped as shares are. `GroupDmStorageJvmTest`:
@@ -680,8 +687,11 @@ messages.
 - `DirectMessagePeerSync` fetches the 10050 and kind 0 of each correspondent, for D10's
   relays, D5's evidence, and names on the screen.
 - **Rate.** Anyone can make the group's admins do work by sending wraps. The receiver opens
-  at most 60 new wrap rounds per room per hour, two batches' worth at Phase 0's size. Beyond that, wraps wait in the ledger, newest first, and the inbox says some
-  are queued. The group's 10050 relays are its first line here, which the setup screen says.
+  at most 60 new wrap rounds per room per hour, two batches' worth at Phase 0's size. Beyond
+  that, wraps wait in the ledger by local receipt time, newest first, and the inbox says some
+  are queued. Waiting and queued storage is capped at 64 wraps per room; further arrivals are
+  not persisted. Each pass examines at most 64 pending entries, and redelivery does no new work.
+  The group's 10050 relays are its first line here, which the setup screen says.
 - Tests (`GroupDmReceiveJvmTest`):
   - a message from an outside identity, wrapped by quartz's stock code, opens on all three
     admin devices once two have answered;

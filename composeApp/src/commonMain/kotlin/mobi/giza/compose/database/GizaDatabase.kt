@@ -48,6 +48,7 @@ import mobi.giza.compose.database.dao.GiftWrapMessageDao
 import mobi.giza.compose.database.dao.GiftWrapPayloadDao
 import mobi.giza.compose.database.dao.GiftWrapSealDao
 import mobi.giza.compose.database.dao.GroupDmDao
+import mobi.giza.compose.database.dao.GroupDmScrubJobDao
 import mobi.giza.compose.database.dao.GroupKeyStateDao
 import mobi.giza.compose.database.dao.GroupSignedEventDao
 import mobi.giza.compose.database.dao.GroupInboxDao
@@ -106,6 +107,7 @@ import mobi.giza.compose.database.model.ExpiredGiftWrap
 import mobi.giza.compose.database.model.GroupConversationKey
 import mobi.giza.compose.database.model.GroupDmMessage
 import mobi.giza.compose.database.model.GroupDmOutbound
+import mobi.giza.compose.database.model.GroupDmScrubJob
 import mobi.giza.compose.database.model.GroupDmWrap
 import mobi.giza.compose.database.model.GroupEcdhPartial
 import mobi.giza.compose.database.model.GroupEcdhRound
@@ -226,6 +228,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         GroupConversationKey::class,
         GroupDmMessage::class,
         GroupDmOutbound::class,
+        GroupDmScrubJob::class,
         GroupDmWrap::class,
         GroupEcdhPartial::class,
         GroupEcdhRound::class,
@@ -280,7 +283,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         UnsignedNostrEvent::class,
         Zap::class
     ],
-    version = 65,
+    version = 66,
     autoMigrations = [
         // v2 only adds the DkgSession/DkgParticipantMessage tables, so Room can
         // generate the migration itself — nothing existing changes shape.
@@ -645,6 +648,8 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         AutoMigration(from = 63, to = 64),
         // v65 adds nullable `ChatMessage.replyToEventId` for inline quoted replies across Marmot and NIP-17 rooms.
         AutoMigration(from = 64, to = 65),
+        // v66 adds the durable group-DM expiry ledger. Existing messages are enrolled by the sweeper.
+        AutoMigration(from = 65, to = 66),
     ]
 )
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -799,6 +804,8 @@ abstract class GizaDatabase: RoomDatabase() {
 
     internal abstract fun rawGroupDmDao(): GroupDmDao
     fun groupDmDao(): GroupDmDao = encryptedGroupDmDao
+
+    abstract fun groupDmScrubJobDao(): GroupDmScrubJobDao
 
     abstract fun groupKeyStateDao(): GroupKeyStateDao
 
@@ -975,6 +982,45 @@ abstract class GizaDatabase: RoomDatabase() {
         pendingWalScrub = true
         co.touchlab.kermit.Logger.withTag("GizaDatabase").w(
             "wal_checkpoint(TRUNCATE) did not cleanly truncate after $attempts attempt(s); WAL frames remain busy",
+        )
+        return false
+    }
+
+    /**
+     * Compacts pages released by an expiry scrub as well as truncating their WAL frames. The job
+     * ledger stays pending until both checkpoints and the VACUUM between them have succeeded.
+     */
+    suspend fun scrubFreedPagesAndVacuumVerified(maxAttempts: Int = 5): Boolean {
+        val attempts = maxAttempts.coerceAtLeast(1)
+        for (attempt in 1..attempts) {
+            try {
+                if (scrubFreedPagesVerified(maxAttempts = 1)) {
+                    val deferred = useWriterConnection { transactor ->
+                        if (transactor.inTransaction()) {
+                            true
+                        } else {
+                            transactor.usePrepared("VACUUM") { it.step() }
+                            false
+                        }
+                    }
+                    if (deferred) {
+                        pendingWalScrub = true
+                    } else if (scrubFreedPagesVerified(maxAttempts = 1)) {
+                        return true
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                co.touchlab.kermit.Logger.withTag("GizaDatabase").w(e) {
+                    "WAL/VACUUM expiry scrub failed on attempt $attempt"
+                }
+            }
+            if (attempt < attempts) kotlinx.coroutines.delay(25L * attempt)
+        }
+        pendingWalScrub = true
+        co.touchlab.kermit.Logger.withTag("GizaDatabase").w(
+            "WAL/VACUUM expiry scrub did not complete after $attempts attempt(s)",
         )
         return false
     }

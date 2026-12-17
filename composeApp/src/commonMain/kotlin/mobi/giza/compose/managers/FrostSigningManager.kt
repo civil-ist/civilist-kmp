@@ -474,6 +474,12 @@ object FrostSigningManager {
             logger.w("FROST payload ${innerEvent.id} has no session tag; dropping")
             return
         }
+        if (database.groupDmScrubJobDao().hasSigningSession(sessionId) &&
+            database.frostSigningSessionDao().getSessionById(sessionId) == null
+        ) {
+            logger.i("Signing session $sessionId carries an expired group message; ignoring its replayed proposal")
+            return
+        }
 
         val session = if (innerEvent.kind == FrostSigningEvents.PROPOSAL) {
             acceptProposal(
@@ -1833,6 +1839,7 @@ object FrostSigningManager {
         sessionId: String,
     ) {
         val session = database.frostSigningSessionDao().getSessionById(sessionId) ?: return
+        if (database.groupDmScrubJobDao().hasSigningSession(sessionId)) return
         if (session.stage != FrostSigningStage.COMPLETE || !session.isCoordinator()) return
         val key = database.dkgSessionDao().getSessionById(session.dkgSessionId)
         if (key != null && isCrossRoomDealtKey(key, session.chatRoomId)) {
@@ -1848,6 +1855,7 @@ object FrostSigningManager {
         session: FrostSigningSession,
         deferredSignatureBroadcast: (suspend () -> Unit)? = null,
     ) {
+        val expiredGroupDm = database.groupDmScrubJobDao().hasSigningSession(session.id)
         val items = database.frostSigningSessionDao().getItems(session.id)
         if (items.isEmpty() || items.any { !it.isSigned() }) return
 
@@ -1873,7 +1881,19 @@ object FrostSigningManager {
             signedEvent
         }
 
-        update(database, session) { it.copy(stage = FrostSigningStage.COMPLETE) }
+        val completed = update(database, session) { current ->
+            if (current.stage == FrostSigningStage.FAILED) current else current.copy(stage = FrostSigningStage.COMPLETE)
+        }
+        if (completed.stage == FrostSigningStage.FAILED) {
+            logger.i("Signing session ${session.id} was failed before completion; skipping artifact recording")
+            return
+        }
+        if (expiredGroupDm || database.groupDmScrubJobDao().hasSigningSession(session.id) ||
+            (GroupDmRefusal.involvesItems(items) && database.groupDmScrubJobDao().hasPendingAdminRemoval(session.chatRoomId))
+        ) {
+            logger.i("Signing session ${session.id} finished after its group message expired or admin removal began; leaving its artifacts for the scrub job")
+            return
+        }
 
         // The group's own statement, filed before anything is derived from it.
         // What the batch is applied *into* is a reading of these events -- an
@@ -2710,6 +2730,23 @@ object FrostSigningManager {
     }
 
     /**
+     * Fails a nonterminal group-DM signing session cleanly inside the monotonic state guard so
+     * disappearing-message expiry and admin removal never leave live nonces or ciphertext behind.
+     */
+    suspend fun failForGroupDmScrub(database: GizaDatabase, sessionId: String, reason: String): Boolean {
+        val current = database.frostSigningSessionDao().getSessionById(sessionId) ?: return true
+        if (current.stage == FrostSigningStage.COMPLETE || current.stage == FrostSigningStage.FAILED) return true
+        val updated = update(database, current) { latest ->
+            if (latest.stage == FrostSigningStage.COMPLETE || latest.stage == FrostSigningStage.FAILED) {
+                latest
+            } else {
+                latest.copy(stage = FrostSigningStage.FAILED, failureReason = reason)
+            }
+        }
+        return updated.stage == FrostSigningStage.COMPLETE || updated.stage == FrostSigningStage.FAILED
+    }
+
+    /**
      * Moves the progress label forward, never back. Stages are declared in the
      * order the session runs them, so a message arriving out of order cannot
      * walk the UI back down the ladder.
@@ -3234,6 +3271,10 @@ object FrostSigningManager {
         sessionId: String
     ): Boolean {
         val session = database.frostSigningSessionDao().getSessionById(sessionId) ?: return false
+        if (database.groupDmScrubJobDao().hasSigningSession(sessionId)) {
+            logger.i("Session $sessionId carried an expired group message; not resending it")
+            return false
+        }
         if (session.chatRoomId != localChatRoom.chatRoom.id) {
             logger.w("Signing session $sessionId belongs to room ${session.chatRoomId}, not ${localChatRoom.chatRoom.id}; not resending")
             return false

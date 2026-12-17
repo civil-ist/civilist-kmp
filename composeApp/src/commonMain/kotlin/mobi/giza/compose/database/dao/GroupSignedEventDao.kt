@@ -65,6 +65,9 @@ abstract class GroupSignedEventDao {
     @Query("SELECT * FROM GroupSignedEvent WHERE frostSigningSessionId = :sessionId ORDER BY createdAt ASC, id ASC")
     abstract suspend fun getByFrostSigningSessionId(sessionId: String): List<GroupSignedEvent>
 
+    @Query("DELETE FROM GroupSignedEvent WHERE frostSigningSessionId = :sessionId AND kind = :sealKind")
+    abstract suspend fun deleteGroupDmSeals(sessionId: String, sealKind: Kind): Int
+
     /** Whether this device holds any of a room's signed work. */
     @Query("SELECT COUNT(*) FROM GroupSignedEvent WHERE chatRoomId = :chatRoomId")
     abstract suspend fun countByChatRoomId(chatRoomId: String): Int
