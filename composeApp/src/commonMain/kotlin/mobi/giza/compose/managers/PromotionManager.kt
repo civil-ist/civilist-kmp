@@ -1,5 +1,6 @@
 package mobi.giza.compose.managers
 
+import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
@@ -38,6 +39,7 @@ import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.database.model.types.ShareGenerationState
+import mobi.giza.compose.database.model.types.ShareRepairStage
 import mobi.giza.compose.database.model.types.ShareStanding
 import mobi.giza.compose.exceptions.MarmotMissingChatGroupException
 import mobi.giza.compose.extensions.toHex
@@ -255,9 +257,10 @@ object PromotionManager {
         chatRoomId: String,
     ): Pair<LocalChatRoom, MlsGroup>? {
         val room = database.chatRoomDao().findChatRoomById(chatRoomId) ?: return null
-        val group = (if (room.routings.isNotEmpty()) database.marmotEngine.groupFor(room.routingId) else null)
-            ?: room.chatRoom.toMlsGroup()
-            ?: return null
+        val group = runCatching {
+            (if (room.routings.isNotEmpty()) database.marmotEngine.groupFor(room.routingId) else null)
+                ?: room.chatRoom.toMlsGroup()
+        }.getOrNull() ?: return null
         return room to group
     }
 
@@ -650,22 +653,21 @@ object PromotionManager {
 
     // ---- 5. the new admin's device ----------------------------------------------------------------------------------
 
-    /** Handovers to [me] this device has not acted on: no enrollment of its own for that (key, generation, id) yet. */
+    /** Handovers to [me] this device has not acted on: no active enrollment of its own for that (key, generation, id) yet. */
     suspend fun handoversToMe(database: GizaDatabase, me: HexKey): List<MarmotInnerEvent> =
         database.marmotInnerEventDao().getByKinds(listOf(PromotionEvents.HANDOVER)).filter { handover ->
-            if (PromotionEvents.value(handover.tags, PromotionEvents.TARGET_TAG) != me || handover.publicKey == me) {
+            val normalizedMe = me.lowercase()
+            if (PromotionEvents.value(handover.tags, PromotionEvents.TARGET_TAG)?.lowercase() != normalizedMe ||
+                handover.publicKey.equals(normalizedMe, ignoreCase = true)
+            ) {
                 return@filter false
             }
-            val offered = database.marmotInnerEventDao()
-                .getByChatRoomAndKinds(handover.chatRoomId, listOf(PromotionEvents.OFFER))
-                .any { offer ->
-                    offer.publicKey == handover.publicKey && PromotionEvents.value(offer.tags, PromotionEvents.TARGET_TAG) == me
-                }
-            val currentAdmin = !offered && resolveRoomAndGroupOrNull(database, handover.chatRoomId)
-                ?.second
-                ?.currentAdminIdentities()
-                ?.contains(handover.publicKey) == true
-            (offered || currentAdmin) && runCatching {
+            val group = resolveRoomAndGroupOrNull(database, handover.chatRoomId)?.second ?: return@filter false
+            val currentAdmins = group.currentAdminIdentities().map { it.lowercase() }.toSet()
+            if (handover.publicKey.lowercase() !in currentAdmins || normalizedMe !in currentAdmins) {
+                return@filter false
+            }
+            runCatching {
                 val json = Json.parseToJsonElement(handover.content).jsonObject
                 val keyId = json["key"]!!.jsonPrimitive.content
                 val generation = json["generation"]!!.jsonPrimitive.int
@@ -674,7 +676,10 @@ object PromotionManager {
             }.getOrNull()?.let { (keyId, genAndId) ->
                 val (generation, newId) = genAndId
                 database.shareRepairDao().getSessionsForKey(keyId).none {
-                    it.targetPublicKey == me && it.generation == generation && it.targetId == newId
+                    it.targetPublicKey.equals(normalizedMe, ignoreCase = true) &&
+                        it.generation == generation &&
+                        it.targetId == newId &&
+                        it.stage != ShareRepairStage.FAILED
                 }
             } == true
         }
@@ -685,9 +690,23 @@ object PromotionManager {
      * and the signed key state -- and asks to be enrolled at its id. Nothing in it is
      * taken on the sender's word: the key state has to be one the room signed and
      * that derives the room, the table has to hash to what it names, and it has to
-     * bind the next id to this account under this device's host key.
+     * bind every roster entry (both established holders and the new id) from signed state.
      */
     suspend fun takeHandover(database: GizaDatabase, localChatRoom: LocalChatRoom, me: HexKey, nostrPrivateKey: ByteArray, handover: MarmotInnerEvent) {
+        val normalizedMe = me.lowercase()
+        if (handover.publicKey.equals(normalizedMe, ignoreCase = true)) {
+            logger.w("Refusing a self-issued handover in ${localChatRoom.chatRoom.id}")
+            announce(database, localChatRoom.chatRoom.id, me, ChatMessage.TYPE_CHANGE_NOT_APPLIED, "Couldn't take a share of the group's key: self-handover is not allowed")
+            return
+        }
+        resolveRoomAndGroupOrNull(database, localChatRoom.chatRoom.id)?.second?.let { group ->
+            val currentAdmins = group.currentAdminIdentities().map { it.lowercase() }.toSet()
+            if (handover.publicKey.lowercase() !in currentAdmins || normalizedMe !in currentAdmins) {
+                logger.w("Refusing an unauthorized handover in ${localChatRoom.chatRoom.id}")
+                announce(database, localChatRoom.chatRoom.id, me, ChatMessage.TYPE_CHANGE_NOT_APPLIED, "Couldn't take a share of the group's key: its sender or recipient is not a current admin")
+                return
+            }
+        }
         val json = Json.parseToJsonElement(handover.content).jsonObject
         val keyId = json["key"]!!.jsonPrimitive.content
         val generation = json["generation"]!!.jsonPrimitive.int
@@ -700,7 +719,7 @@ object PromotionManager {
                 dkgSessionId = keyId,
                 generation = generation,
                 participantId = cells[0].jsonPrimitive.int,
-                memberPublicKey = cells[1].jsonPrimitive.content,
+                memberPublicKey = cells[1].jsonPrimitive.content.lowercase(),
                 hostPublicKey = cells[2].jsonPrimitive.content.lowercase(),
                 standing = ShareStanding.valueOf(cells[3].jsonPrimitive.content),
             )
@@ -711,17 +730,31 @@ object PromotionManager {
         val newEntry = roster.getOrNull(newId)
 
         val state = GroupKeyStateManager.stateFrom(localChatRoom.chatRoom.id, keyStateEvent)
-        val binding = GroupKeyStateEvent.MemberBinding.decodeAll(state?.memberBindings).firstOrNull { it.participantId == newId }
+        val signedGen = GroupKeyStateEvent.parseShareGeneration(keyStateEvent.tags).getOrNull()
+        val signedBindings = signedGen?.bindings.orEmpty().associateBy { it.participantId }
+        val signedRetired = signedGen?.retiredIds.orEmpty().toSet()
+        val binding = signedBindings[newId]
+        val existingGen = database.keyShareDao().getGeneration(keyId, generation)
+        val establishedAuthenticated = existingGen != null || (0 until newId).all { id ->
+            val entry = roster.getOrNull(id) ?: return@all false
+            val signedBinding = signedBindings[id] ?: return@all false
+            val expectedStanding = if (id in signedRetired) ShareStanding.RETIRED else ShareStanding.LIVE
+            entry.memberPublicKey.equals(signedBinding.memberPublicKey, ignoreCase = true) &&
+                entry.hostPublicKey.equals(signedBinding.hostPublicKey, ignoreCase = true) &&
+                entry.standing == expectedStanding
+        }
         val refusal = when {
             state == null -> "its key state is not one this room signed"
             state.dkgSessionId != keyId || state.generation != generation -> "its key state is for another key or generation"
             !state.thresholdPublicKey.equals(thresholdPublicKey, ignoreCase = true) -> "its key is not the room's"
             ShareGenerations.publicSharesHash(table) != state.publicSharesHash -> "its table is not the one the group signed"
-            binding == null || binding.memberPublicKey != me || !binding.hostPublicKey.equals(myHost, ignoreCase = true) -> "the group did not bind the new id to this device"
+            binding == null || !binding.memberPublicKey.equals(normalizedMe, ignoreCase = true) ||
+                !binding.hostPublicKey.equals(myHost, ignoreCase = true) -> "the group did not bind the new id to this device"
             roster.map { it.participantId } != table.indices.toList() -> "its roster does not match its table"
-            newEntry == null || binding == null || newEntry.memberPublicKey != binding.memberPublicKey ||
+            newEntry == null || !newEntry.memberPublicKey.equals(binding.memberPublicKey, ignoreCase = true) ||
                 !newEntry.hostPublicKey.equals(binding.hostPublicKey, ignoreCase = true) || newEntry.standing != ShareStanding.STALE ->
                 "its new roster entry does not match the signed binding"
+            !establishedAuthenticated -> "its established roster entries are not authenticated by the signed key state"
             else -> null
         }
         if (refusal != null) {
@@ -731,56 +764,59 @@ object PromotionManager {
         }
 
         val now = Clock.System.now()
-        val key = database.dkgSessionDao().getSessionById(keyId) ?: DkgSession(
-            id = keyId,
-            chatRoomId = localChatRoom.chatRoom.id,
-            coordinatorPublicKey = handover.publicKey,
-            userPublicKey = me,
-            threshold = threshold,
-            participantCount = newId,
-            stage = DkgRitualStage.COMPLETE,
-            hostPublicKey = myHost,
-            round1Random = "00".repeat(32),
-            round2AuxRandom = "00".repeat(32),
-            thresholdPublicKey = thresholdPublicKey,
-        ).also { database.dkgSessionDao().upsert(it) }
-        val existingGen = database.keyShareDao().getGeneration(keyId, generation)
-        if (existingGen == null) {
-            database.keyShareDao().upsert(
-                KeyShareGeneration(
-                    dkgSessionId = keyId,
-                    generation = generation,
-                    secretShare = null,
-                    publicShares = table.joinToString(",") { it.value.toHex() },
-                    state = ShareGenerationState.ACTIVE,
-                    activatedAt = now,
-                )
-            )
-            database.keyShareDao().insertIfAbsent(roster)
-        } else {
-            val existingSize = existingGen.publicShares?.split(",")?.count { it.isNotBlank() } ?: 0
-            if (existingSize < table.size) {
+        val key = database.withWriteTransaction {
+            val key = database.dkgSessionDao().getSessionById(keyId) ?: DkgSession(
+                id = keyId,
+                chatRoomId = localChatRoom.chatRoom.id,
+                coordinatorPublicKey = handover.publicKey,
+                userPublicKey = me,
+                threshold = threshold,
+                participantCount = newId,
+                stage = DkgRitualStage.COMPLETE,
+                hostPublicKey = myHost,
+                round1Random = "00".repeat(32),
+                round2AuxRandom = "00".repeat(32),
+                thresholdPublicKey = thresholdPublicKey,
+            ).also { database.dkgSessionDao().upsert(it) }
+            val currentGen = database.keyShareDao().getGeneration(keyId, generation)
+            if (currentGen == null) {
                 database.keyShareDao().upsert(
-                    existingGen.copy(
+                    KeyShareGeneration(
+                        dkgSessionId = keyId,
+                        generation = generation,
+                        secretShare = null,
                         publicShares = table.joinToString(",") { it.value.toHex() },
-                        updatedAt = now,
+                        state = ShareGenerationState.ACTIVE,
+                        activatedAt = now,
+                    )
+                )
+                database.keyShareDao().insertIfAbsent(roster)
+            } else {
+                val existingSize = currentGen.publicShares?.split(",")?.count { it.isNotBlank() } ?: 0
+                if (existingSize < table.size) {
+                    database.keyShareDao().upsert(
+                        currentGen.copy(
+                            publicShares = table.joinToString(",") { it.value.toHex() },
+                            updatedAt = now,
+                        )
+                    )
+                }
+                database.keyShareDao().insertIfAbsent(
+                    listOf(
+                        KeyShareMember(
+                            dkgSessionId = keyId,
+                            generation = generation,
+                            participantId = newId,
+                            memberPublicKey = me,
+                            hostPublicKey = myHost,
+                            standing = ShareStanding.STALE,
+                        )
                     )
                 )
             }
-            database.keyShareDao().insertIfAbsent(
-                listOf(
-                    KeyShareMember(
-                        dkgSessionId = keyId,
-                        generation = generation,
-                        participantId = newId,
-                        memberPublicKey = me,
-                        hostPublicKey = myHost,
-                        standing = ShareStanding.STALE,
-                    )
-                )
-            )
+            GroupKeyStateManager.record(database, localChatRoom.chatRoom.id, keyStateEvent)
+            key
         }
-        GroupKeyStateManager.record(database, localChatRoom.chatRoom.id, keyStateEvent)
         ShareRepairManager.requestRepair(database, localChatRoom, me, nostrPrivateKey, key, targetId = newId, nParticipants = newId)
     }
 

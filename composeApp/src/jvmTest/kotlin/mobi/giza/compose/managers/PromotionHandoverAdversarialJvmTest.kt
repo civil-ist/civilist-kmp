@@ -9,6 +9,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
@@ -109,8 +110,14 @@ class PromotionHandoverAdversarialJvmTest {
         standing = ShareStanding.STALE,
     )
 
-    private fun signedKeyState(): Event {
-        val binding = GroupKeyStateEvent.MemberBinding(3, me, myHost)
+    private fun completeBindings(): List<GroupKeyStateEvent.MemberBinding> =
+        establishedRoster.map {
+            GroupKeyStateEvent.MemberBinding(it.participantId, it.memberPublicKey, it.hostPublicKey)
+        } + GroupKeyStateEvent.MemberBinding(3, me, myHost)
+
+    private fun signedKeyState(
+        bindings: List<GroupKeyStateEvent.MemberBinding> = listOf(GroupKeyStateEvent.MemberBinding(3, me, myHost)),
+    ): Event {
         return GroupFixtures.signedAsRoom(
             material = material,
             kind = GroupKeyStateEvent.KIND,
@@ -122,14 +129,19 @@ class PromotionHandoverAdversarialJvmTest {
                     publicSharesHash = ShareGenerations.publicSharesHash(extendedTable),
                     refreshId = null,
                     retiredIds = emptyList(),
-                    bindings = listOf(binding),
+                    bindings = bindings,
                 ),
             ),
             content = thresholdPublicKey,
         )
     }
 
-    private fun handover(id: Char, sender: String, roster: List<KeyShareMember>): MarmotInnerEvent {
+    private fun handover(
+        id: Char,
+        sender: String,
+        roster: List<KeyShareMember>,
+        bindings: List<GroupKeyStateEvent.MemberBinding> = completeBindings(),
+    ): MarmotInnerEvent {
         val content = buildJsonObject {
             put("key", keyId)
             put("generation", 1)
@@ -144,7 +156,7 @@ class PromotionHandoverAdversarialJvmTest {
                     add(JsonPrimitive(entry.standing.name))
                 }
             }))
-            put("keyState", signedKeyState().toJson())
+            put("keyState", signedKeyState(bindings).toJson())
         }.toString()
         return MarmotInnerEvent(
             id = id.toString().repeat(64),
@@ -236,5 +248,100 @@ class PromotionHandoverAdversarialJvmTest {
         assertNotNull(db.keyShareDao().getMembers(keyId, 1).singleOrNull { it.participantId == 3 })
         assertEquals(1, db.shareRepairDao().getSessionsForKey(keyId).size)
         assertTrue(PromotionManager.handoversToMe(db, me).isEmpty())
+    }
+
+    @Test
+    fun `fresh device rejects unauthenticated established roster on existingGen == null and accepts complete signed state`() = runBlocking {
+        val freshDb = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        try {
+            val freshRoom = GroupFixtures.signingRoom(freshDb, material, members = listOf(admin, me), holdsShare = false)
+            val attackerHost = ChillDkgRitualManager.deriveHostPublicKey(nonAdminKeys.privKey!!).value.toHex()
+
+            // 1. KeyState omits established member bindings -> fail closed with zero DB writes.
+            val missingEstablishedBindings = handover(
+                id = 'f',
+                sender = admin,
+                roster = honestRoster(),
+                bindings = listOf(GroupKeyStateEvent.MemberBinding(3, me, myHost)),
+            )
+            PromotionManager.takeHandover(freshDb, freshRoom, me, myKeys.privKey!!, missingEstablishedBindings)
+            assertNull(freshDb.dkgSessionDao().getSessionById(keyId))
+            assertNull(freshDb.keyShareDao().getGeneration(keyId, 1))
+            assertTrue(freshDb.keyShareDao().getMembers(keyId, 1).isEmpty())
+            assertTrue(freshDb.shareRepairDao().getSessionsForKey(keyId).isEmpty())
+
+            // 2. Complete signed bindings present, but handover JSON tampers established member -> fail closed, zero writes.
+            val tamperedRoster = honestRoster().map { entry ->
+                if (entry.participantId == 0) {
+                    entry.copy(memberPublicKey = nonAdmin, hostPublicKey = attackerHost, standing = ShareStanding.RETIRED)
+                } else {
+                    entry
+                }
+            }
+            PromotionManager.takeHandover(
+                freshDb,
+                freshRoom,
+                me,
+                myKeys.privKey!!,
+                handover('g', admin, tamperedRoster, bindings = completeBindings()),
+            )
+            assertNull(freshDb.dkgSessionDao().getSessionById(keyId))
+            assertNull(freshDb.keyShareDao().getGeneration(keyId, 1))
+            assertTrue(freshDb.keyShareDao().getMembers(keyId, 1).isEmpty())
+            assertTrue(freshDb.shareRepairDao().getSessionsForKey(keyId).isEmpty())
+
+            // 3. Subsequent authentic handover with matching complete signed roster heals and succeeds.
+            val authentic = handover('h', admin, honestRoster(), bindings = completeBindings())
+            freshDb.marmotInnerEventDao().upsert(authentic)
+            val pending = PromotionManager.handoversToMe(freshDb, me)
+            assertEquals(listOf(authentic.id), pending.map { it.id })
+            PromotionManager.takeHandover(freshDb, freshRoom, me, myKeys.privKey!!, pending.single())
+            assertEquals(4, freshDb.keyShareDao().getMembers(keyId, 1).size)
+            assertEquals(1, freshDb.shareRepairDao().getSessionsForKey(keyId).size)
+        } finally {
+            freshDb.close()
+        }
+    }
+
+    @Test
+    fun `historical or self-issued OFFER from non-admin or demoted admin never authorizes a handover`() = runBlocking {
+        // 1. Self-issued OFFER from nonAdmin does not authorize nonAdmin's handover.
+        db.marmotInnerEventDao().upsert(
+            MarmotInnerEvent(
+                id = "1".repeat(64),
+                publicKey = nonAdmin,
+                kind = PromotionEvents.OFFER,
+                createdAt = Instant.fromEpochSeconds(50),
+                tags = PromotionEvents.offerTags(roomId, me),
+                content = "",
+                chatRoomId = roomId,
+            )
+        )
+        val nonAdminHandover = handover('j', nonAdmin, honestRoster())
+        deliver(nonAdminHandover)
+        assertTrue(PromotionManager.handoversToMe(db, me).isEmpty())
+        PromotionManager.takeHandover(db, room, me, myKeys.privKey!!, nonAdminHandover)
+        assertTrue(db.shareRepairDao().getSessionsForKey(keyId).isEmpty())
+
+        // 2. Historical OFFER from an ex-admin after demotion/removal does not authorize handover.
+        val exAdminKeys = KeyPair()
+        val exAdmin = exAdminKeys.pubKey.toHexKey()
+        GroupFixtures.seedProfile(db, exAdmin)
+        db.marmotInnerEventDao().upsert(
+            MarmotInnerEvent(
+                id = "2".repeat(64),
+                publicKey = exAdmin,
+                kind = PromotionEvents.OFFER,
+                createdAt = Instant.fromEpochSeconds(60),
+                tags = PromotionEvents.offerTags(roomId, me),
+                content = "",
+                chatRoomId = roomId,
+            )
+        )
+        val demotedHandover = handover('k', exAdmin, honestRoster())
+        deliver(demotedHandover)
+        assertTrue(PromotionManager.handoversToMe(db, me).isEmpty())
+        PromotionManager.takeHandover(db, room, me, myKeys.privKey!!, demotedHandover)
+        assertTrue(db.shareRepairDao().getSessionsForKey(keyId).isEmpty())
     }
 }

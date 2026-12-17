@@ -1,6 +1,7 @@
 package mobi.giza.compose.managers
 
 import androidx.room3.Room
+import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -197,13 +198,27 @@ class ShareRepairReplayJvmTest {
         MarmotStandIn.seedProfile(db, alice.hex, "Alice")
         MarmotStandIn.seedProfile(db, bob.hex, "Bob")
         val roomId = alice.createGroup("governed")
+        val bobBundle = bob.makeBundle()
+        alice.commitLocally(roomId) {
+            alice.manager.addMember(roomId, bobBundle.keyPackage.toTlsBytes())
+        }
+        alice.commitLocally(roomId) {
+            val staged = alice.manager.stageAppDataUpdate(
+                roomId,
+                AdminPolicyV1.COMPONENT_ID,
+                AdminPolicyV1.ofHex(listOf(alice.hex, bob.hex)).encode(),
+            )
+            alice.manager.installState(roomId, staged.pendingState)
+            staged.result
+        }
+        val stateHex = assertNotNull(alice.manager.getGroup(roomId)).saveState().encodeTls().toHex()
         db.chatRoomDao().upsert(
             ChatRoom(
                 id = roomId,
                 userPublicKey = bob.hex,
                 subject = "governed",
                 description = null,
-                mlsGroupState = null,
+                mlsGroupState = stateHex,
             )
         )
 
