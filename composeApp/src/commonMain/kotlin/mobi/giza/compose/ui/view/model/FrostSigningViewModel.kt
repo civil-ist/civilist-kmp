@@ -23,12 +23,15 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import mobi.giza.compose.bunker.Nip34ContextLookup
+import mobi.giza.compose.bunker.Nip34RelayEnricher
 import mobi.giza.compose.bunker.Nip34RepositoryState
+import mobi.giza.compose.bunker.Nip34TrustedGroupKeys
 import mobi.giza.compose.database.model.FrostSignerMessage
 import mobi.giza.compose.database.model.FrostSigningItem
 import mobi.giza.compose.database.model.FrostSigningSession
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
 import mobi.giza.compose.repository.ChatRepository
+import mobi.giza.compose.repository.ConfederationRepository
 import mobi.giza.compose.repository.FrostSigningRepository
 import mobi.giza.compose.ui.view.state.FrostSigningUIState
 
@@ -39,6 +42,14 @@ class FrostSigningViewModel(
     initialFrostSigningUIState: FrostSigningUIState,
     val chatRepository: ChatRepository,
     val frostSigningRepository: FrostSigningRepository,
+    val confederationRepository: ConfederationRepository = ConfederationRepository.NO_OP_CONFEDERATION_REPOSITORY,
+    private val nip34RelayEnricher: Nip34RelayEnricher = { preview, proposedEvent, trustedAttestationSigners ->
+        Nip34ContextLookup.enrichFromRelays(
+            preview = preview,
+            proposedEvent = proposedEvent,
+            trustedAttestationSigners = trustedAttestationSigners,
+        )
+    },
 ): ViewModel() {
 
     var frostSigningUIState: FrostSigningUIState by mutableStateOf(initialFrostSigningUIState)
@@ -177,12 +188,14 @@ class FrostSigningViewModel(
             if (localPreviews.isEmpty()) return@launch
             nip34PreviewsFlow.value = localPreviews
 
+            val trustedAttestationSigners = Nip34TrustedGroupKeys.resolve(
+                chatRoomId = chatRoomId,
+                chatRepository = chatRepository,
+                confederationRepository = confederationRepository,
+            )
             for (event in repoStateEvents) {
                 val basePreview = localPreviews[event.id] ?: continue
-                val enriched = Nip34ContextLookup.enrichFromRelays(
-                    preview = basePreview,
-                    proposedEvent = event,
-                )
+                val enriched = nip34RelayEnricher(basePreview, event, trustedAttestationSigners)
                 nip34PreviewsFlow.update { current -> current + (event.id to enriched) }
             }
         }
@@ -280,6 +293,7 @@ class FrostSigningViewModel(
             initialFrostSigningUIState: FrostSigningUIState = FrostSigningUIState.Loading,
             chatRepository: ChatRepository,
             frostSigningRepository: FrostSigningRepository,
+            confederationRepository: ConfederationRepository,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 FrostSigningViewModel(
@@ -288,7 +302,8 @@ class FrostSigningViewModel(
                     activeUserPublicKey = activeUserPublicKey,
                     initialFrostSigningUIState = initialFrostSigningUIState,
                     chatRepository = chatRepository,
-                    frostSigningRepository = frostSigningRepository
+                    frostSigningRepository = frostSigningRepository,
+                    confederationRepository = confederationRepository,
                 )
             }
         }

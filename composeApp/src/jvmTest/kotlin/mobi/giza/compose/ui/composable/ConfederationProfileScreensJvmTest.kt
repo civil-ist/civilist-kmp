@@ -358,6 +358,75 @@ class ConfederationProfileScreensJvmTest {
         }
     }
 
+    @Test
+    fun `nip34 renders a verified known-group attestation with its trust boundary`() {
+        val sessionId = "7".repeat(64)
+        val sha = "a".repeat(40)
+        val tags = arrayOf(
+            arrayOf("d", "repo"),
+            arrayOf("HEAD", "ref: refs/heads/main"),
+            arrayOf("refs/heads/main", sha),
+        )
+        val id = EventHasher.hashId(agora, now, Nip34RepositoryState.KIND_REPO_STATE, tags, "")
+        val event = Event(id, agora, now, Nip34RepositoryState.KIND_REPO_STATE, tags, "", "")
+        val attestation = Nip34RepositoryState.Nip34MatchedAttestation(
+            eventId = "b".repeat(64),
+            signerPubKey = polis,
+            repo = "civil-ist/repo",
+            pr = "42",
+            commitSha = sha,
+            verdict = "approve",
+            createdAt = now,
+        )
+        val preview = Nip34RepositoryState.buildPreview(
+            proposed = event,
+            previousState = null,
+            repoAnnouncement = null,
+            lookup = Nip34RepositoryState.Nip34LookupResult(
+                matchedAttestations = listOf(attestation),
+                isComplete = true,
+            ),
+        )!!
+        val state = nip34SigningState(sessionId, event, preview)
+
+        renderSigning(state) {
+            onNodeWithText("Known-group review attestations").performScrollTo().assertIsDisplayed()
+            onNodeWithText(
+                "Verified approval from a known group (civil-ist/repo #42 aaaaaaa · signer ${polis.take(8)})",
+            ).assertIsDisplayed()
+            onNodeWithText(
+                "Known groups come from local governance records, not a designated reviewer allowlist.",
+            ).assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `nip34 empty attestation result keeps the direct-push warning without a trust badge`() {
+        val sessionId = "7".repeat(64)
+        val sha = "a".repeat(40)
+        val tags = arrayOf(
+            arrayOf("d", "repo"),
+            arrayOf("HEAD", "ref: refs/heads/main"),
+            arrayOf("refs/heads/main", sha),
+        )
+        val id = EventHasher.hashId(agora, now, Nip34RepositoryState.KIND_REPO_STATE, tags, "")
+        val event = Event(id, agora, now, Nip34RepositoryState.KIND_REPO_STATE, tags, "", "")
+        val preview = Nip34RepositoryState.buildPreview(
+            proposed = event,
+            previousState = null,
+            repoAnnouncement = null,
+            lookup = Nip34RepositoryState.Nip34LookupResult(isComplete = true),
+        )!!
+
+        renderSigning(nip34SigningState(sessionId, event, preview)) {
+            onNodeWithText(
+                "Direct push — no published PR or patch on queried relays matched these commit SHAs.",
+            ).performScrollTo().assertIsDisplayed()
+            onAllNodesWithText("Known-group review attestations").assertCountEquals(0)
+            onAllNodesWithText("Verified approval from a known group", substring = true).assertCountEquals(0)
+        }
+    }
+
     // ---- the form ----------------------------------------------------------------------------------
 
     private fun form(groups: List<String>) = EditConfederationProfileUIState.Loaded(
@@ -406,6 +475,31 @@ class ConfederationProfileScreensJvmTest {
         )
     }
 
+    private fun nip34SigningState(
+        sessionId: String,
+        event: Event,
+        preview: Nip34RepositoryState.Nip34SigningPreview,
+    ): FrostSigningUIState.Loaded {
+        val item = FrostSigningItem(sessionId, 0, event.toJson(), event.id, "d".repeat(64))
+        val session = FrostSigningSession(
+            id = sessionId,
+            chatRoomId = agora,
+            coordinatorPublicKey = user,
+            userPublicKey = user,
+            dkgSessionId = "8".repeat(64),
+            threshold = 2,
+            participantCount = 2,
+            signerId = 0,
+            stage = FrostSigningStage.COLLECTING_NONCES,
+        )
+        return FrostSigningUIState.Loaded(
+            localChatRoom = localChatRoom,
+            session = session,
+            items = listOf(item),
+            nip34Previews = mapOf(event.id to preview),
+        )
+    }
+
     private fun renderSigning(state: FrostSigningUIState, assertions: ComposeUiTest.() -> Unit) =
         runDesktopComposeUiTest(width = 400, height = 600) {
             setContent {
@@ -419,6 +513,7 @@ class ConfederationProfileScreensJvmTest {
                                 initialFrostSigningUIState = state,
                                 chatRepository = ChatRepository.NO_OP_CHAT_REPOSITORY,
                                 frostSigningRepository = FrostSigningRepository.NO_OP_FROST_SIGNING_REPOSITORY,
+                                confederationRepository = ConfederationRepository.NO_OP_CONFEDERATION_REPOSITORY,
                                 onNavigateBack = {},
                             )
                         }

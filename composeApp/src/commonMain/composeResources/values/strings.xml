@@ -1332,7 +1332,9 @@
     <string name="nip34_checking_relays">Checking relays for matching PR or review…</string>
     <string name="nip34_matched_prs">Matching pull requests</string>
     <string name="nip34_matched_patches">Matching patches</string>
-    <string name="nip34_matched_attestations">Quorum review attestations</string>
+    <string name="nip34_matched_attestations">Known-group review attestations</string>
+    <string name="nip34_known_group_attestation">Verified approval from a known group (%1$s · signer %2$s)</string>
+    <string name="nip34_known_group_notice">Known groups come from local governance records, not a designated reviewer allowlist.</string>
     <string name="nip34_advisory_notice">Relay context is advisory. For unreviewed direct pushes, commit contents may not be published until this event is signed.</string>
     <string name="nip34_direct_push_warning">Direct push — no published PR or patch on queried relays matched these commit SHAs.</string>
     <string name="nip34_unexpected_content_warning">Warning: this state event includes unexpected non-empty content. Inspect the raw event before signing.</string>

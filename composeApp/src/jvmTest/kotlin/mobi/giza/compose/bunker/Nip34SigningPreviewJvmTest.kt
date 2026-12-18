@@ -296,6 +296,104 @@ class Nip34SigningPreviewJvmTest {
     }
 
     @Test
+    fun `relay attestation lookup accepts only intact trusted current-commit approvals`() = runBlocking {
+        val repoOwner = NostrSignerInternal(KeyPair())
+        val reviewer = NostrSignerInternal(KeyPair())
+        val untrusted = NostrSignerInternal(KeyPair())
+        val currentSha = "a".repeat(40)
+        val staleSha = "b".repeat(40)
+        val proposedEvent = signedEvent(
+            signer = repoOwner,
+            kind = Nip34RepositoryState.KIND_REPO_STATE,
+            tags = arrayOf(
+                arrayOf("d", "test-repo"),
+                arrayOf("HEAD", "ref: refs/heads/main"),
+                arrayOf("refs/heads/main", currentSha),
+            ),
+        )
+        val preview = assertNotNull(
+            Nip34RepositoryState.buildPreview(proposedEvent, previousState = null, repoAnnouncement = null),
+        )
+
+        suspend fun attestation(signer: NostrSignerInternal, sha: String): Event = signedEvent(
+            signer = signer,
+            kind = Nip34RepositoryState.KIND_PR_ATTESTATION,
+            tags = arrayOf(
+                arrayOf("d", "civil-ist/test-repo#42:$sha"),
+                arrayOf("repo", "civil-ist/test-repo"),
+                arrayOf("pr", "42"),
+                arrayOf("commit", sha),
+                arrayOf("verdict", "approve"),
+            ),
+        )
+
+        val valid = attestation(reviewer, currentSha)
+        val fromUntrusted = attestation(untrusted, currentSha)
+        val stale = attestation(reviewer, staleSha)
+        val badSignature = Event(
+            id = valid.id,
+            pubKey = valid.pubKey,
+            createdAt = valid.createdAt,
+            kind = valid.kind,
+            tags = valid.tags,
+            content = valid.content,
+            sig = "0".repeat(128),
+        )
+        val badEventId = Event(
+            id = "0".repeat(64),
+            pubKey = valid.pubKey,
+            createdAt = valid.createdAt,
+            kind = valid.kind,
+            tags = valid.tags,
+            content = valid.content,
+            sig = valid.sig,
+        )
+        val fetched = listOf(valid, fromUntrusted, stale, badSignature, badEventId)
+        var attestationFilters = -1
+        var queriedAuthors: List<String> = emptyList()
+
+        val enriched = Nip34ContextLookup.enrichFromRelays(
+            preview = preview,
+            proposedEvent = proposedEvent,
+            trustedAttestationSigners = setOf(reviewer.pubKey),
+            fetchEvents = { _, filters ->
+                attestationFilters = filters.count {
+                    Nip34RepositoryState.KIND_PR_ATTESTATION in it.kinds.orEmpty()
+                }
+                queriedAuthors = filters.firstOrNull {
+                    Nip34RepositoryState.KIND_PR_ATTESTATION in it.kinds.orEmpty()
+                }?.authors.orEmpty()
+                fetched
+            },
+        )
+
+        assertEquals(valid.id, enriched.lookup.matchedAttestations.single().eventId)
+        assertEquals(currentSha, enriched.lookup.matchedAttestations.single().commitSha)
+        assertEquals(1, attestationFilters)
+        assertEquals(listOf(reviewer.pubKey), queriedAuthors)
+
+        val emptyTrust = Nip34ContextLookup.enrichFromRelays(
+            preview = preview,
+            proposedEvent = proposedEvent,
+            trustedAttestationSigners = emptySet(),
+            fetchEvents = { _, filters ->
+                assertTrue(filters.none { Nip34RepositoryState.KIND_PR_ATTESTATION in it.kinds.orEmpty() })
+                fetched
+            },
+        )
+        assertTrue(emptyTrust.lookup.matchedAttestations.isEmpty())
+
+        val untrustedOnly = Nip34ContextLookup.enrichFromRelays(
+            preview = preview,
+            proposedEvent = proposedEvent,
+            trustedAttestationSigners = setOf(untrusted.pubKey),
+            fetchEvents = { _, _ -> fetched },
+        )
+        assertEquals(fromUntrusted.id, untrustedOnly.lookup.matchedAttestations.single().eventId)
+        assertTrue(untrustedOnly.lookup.matchedAttestations.none { it.eventId == valid.id })
+    }
+
+    @Test
     fun `Nip34ContextLookup combines Room local signed history with relay enrichment`() = runBlocking {
         val groupSigner = NostrSignerInternal(KeyPair())
         val contributor = NostrSignerInternal(KeyPair())
