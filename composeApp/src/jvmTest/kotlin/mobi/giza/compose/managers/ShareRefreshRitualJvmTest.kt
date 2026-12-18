@@ -16,6 +16,7 @@ import kotlin.test.Test
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -24,6 +25,9 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
+import mobi.giza.compose.bunker.GroupBunkerKeyLifecycle
+import mobi.giza.compose.bunker.GroupBunkerManager
+import mobi.giza.compose.bunker.GroupBunkerResponseGate
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatMessage
@@ -787,11 +791,24 @@ class ShareRefreshRitualJvmTest {
     }
 
     @Test
-    fun `a withheld member ends with the new table and no share, and declines to sign`() = runBlocking<Unit> {
+    fun `a withheld member activates without a share, revokes its bunker, and declines to sign`() = runBlocking<Unit> {
         val group = Group(3, 2)
         val all = devicesFor(group)
         val withheldDevice = all[2]
         val withheldId = group.idOf[2]
+        lateinit var bunkerRegistration: GroupBunkerKeyLifecycle.Registration
+        val bunkerGate = GroupBunkerResponseGate(
+            transportPublicKey = withheldDevice.publicKey,
+            currentGeneration = { 0L },
+            isKeyAlive = { bunkerRegistration.isKeyAlive() },
+        )
+        var bunkerRevocations = 0
+        bunkerRegistration = assertNotNull(
+            GroupBunkerKeyLifecycle.register(
+                GroupBunkerManager.bunkerKey(group.roomId, signAs = null),
+                bunkerGate,
+            ) { bunkerRevocations++ },
+        )
         val refresh = propose(all[0], mapOf(withheldId to ShareStanding.STALE))
         pump(all)
         approveAll(all, refresh.id)
@@ -805,6 +822,8 @@ class ShareRefreshRitualJvmTest {
         assertEquals(ShareStanding.STALE, onWithheld.roster.single { it.participantId == withheldId }.standing)
         assertEquals(all[0].active().publicShares, onWithheld.publicShares)
         assertNull(FrostSigningManager.completedKey(withheldDevice.db, group.roomId))
+        assertEquals(1, bunkerRevocations, "Production activation must revoke the withheld device's bunker")
+        assertFalse(bunkerRegistration.isKeyAlive())
 
         val session = FrostSigningManager.proposeSigning(all[0].db, all[0].room, all[0].publicKey, kind = 1, tags = arrayOf(), content = "Without them")
         pump(all)

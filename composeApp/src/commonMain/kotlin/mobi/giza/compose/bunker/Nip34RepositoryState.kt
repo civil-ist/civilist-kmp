@@ -541,7 +541,7 @@ object Nip34RepositoryState {
         return if (full.length <= SUMMARY_MAX_CHARS) {
             full
         } else {
-            full.take(SUMMARY_MAX_CHARS - 1) + "…"
+            BunkerSanitizer.truncatePreservingSurrogates(full, SUMMARY_MAX_CHARS - 1) + "…"
         }
     }
 

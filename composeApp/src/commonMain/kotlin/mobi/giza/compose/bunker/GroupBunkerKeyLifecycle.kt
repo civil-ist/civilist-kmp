@@ -54,6 +54,8 @@ internal object GroupBunkerKeyLifecycle {
 
     private val state = MutableStateFlow<Map<String, KeyState>>(emptyMap())
 
+    internal var beforeRevocationCasForTest: (() -> Unit)? = null
+
     fun register(
         bunkerKey: String,
         gate: GroupBunkerResponseGate,
@@ -88,12 +90,14 @@ internal object GroupBunkerKeyLifecycle {
     ): T {
         val keys = bunkerKeys.distinct().sorted()
         if (keys.isEmpty()) return block()
-        val detached = ArrayList<Handle>()
-        state.update { map ->
+        val detached: List<Handle>
+        while (true) {
+            val map = state.value
+            val detachedForAttempt = ArrayList<Handle>()
             var updated = map
             for (key in keys) {
                 val current = updated[key] ?: KeyState()
-                detached.addAll(current.handles)
+                detachedForAttempt.addAll(current.handles)
                 val next = KeyState(
                     epoch = current.epoch + 1L,
                     revokingCount = current.revokingCount + 1,
@@ -101,7 +105,11 @@ internal object GroupBunkerKeyLifecycle {
                 )
                 updated = updated + (key to next)
             }
-            updated
+            beforeRevocationCasForTest?.invoke()
+            if (state.compareAndSet(map, updated)) {
+                detached = detachedForAttempt
+                break
+            }
         }
         return try {
             for (handle in detached) {
