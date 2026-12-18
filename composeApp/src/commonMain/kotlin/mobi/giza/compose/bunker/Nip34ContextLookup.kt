@@ -297,7 +297,7 @@ object Nip34ContextLookup {
             val collected = LinkedHashMap<HexKey, Event>()
             while (true) {
                 val next = eventsChannel.tryReceive().getOrNull() ?: break
-                collected.putIfAbsent(next.id, next)
+                if (next.id !in collected) collected[next.id] = next
             }
             collected.values.toList()
         } finally {
