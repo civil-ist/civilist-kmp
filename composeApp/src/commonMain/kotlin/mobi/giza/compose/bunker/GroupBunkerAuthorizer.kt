@@ -29,6 +29,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.extensions.toHex
 
+/** Metadata recorded for a client paired with a group bunker. */
+data class PairedBunkerClient(
+    val clientPubKey: HexKey,
+    val name: String? = null,
+    val url: String? = null,
+    val relays: Set<String> = emptySet(),
+)
+
 /**
  * NIP-46 request authorizer for a Giza FROST threshold group bunker.
  *
@@ -61,6 +69,8 @@ class GroupBunkerAuthorizer(
     private var currentSecret: String = initialSecret
     private val _pairedClients = MutableStateFlow<Set<HexKey>>(emptySet())
     val pairedClients: StateFlow<Set<HexKey>> = _pairedClients.asStateFlow()
+    private val _pairedClientDetails = MutableStateFlow<List<PairedBunkerClient>>(emptyList())
+    val pairedClientDetails: StateFlow<List<PairedBunkerClient>> = _pairedClientDetails.asStateFlow()
 
     // Per-client sliding window of accepted `sign_event` timestamps (epoch ms).
     private val signTimestamps = mutableMapOf<HexKey, ArrayDeque<Long>>()
@@ -163,6 +173,7 @@ class GroupBunkerAuthorizer(
                 return@withLock Nip46ConnectDecision.Reject("Maximum connected clients reached for this group bunker")
             }
             _pairedClients.update { it + normalized }
+            upsertClientDetailLocked(PairedBunkerClient(clientPubKey = normalized))
             authorizationGenerations.update { it + (normalized to nextAuthorizationGeneration) }
             nextAuthorizationGeneration++
             if (rotateSecretOnPair) {
@@ -176,6 +187,39 @@ class GroupBunkerAuthorizer(
         }
         rotatedTo?.let { onSecretRotated?.invoke(it) }
         return decision
+    }
+
+    /**
+     * Pairs an external app via client-initiated `nostrconnect://` approval without rotating
+     * the bunker's own `bunker://` pairing secret.
+     */
+    suspend fun pairClientInitiated(client: PairedBunkerClient): Result<Long> = mutex.withLock {
+        val normalized = client.clientPubKey.lowercase()
+        val current = _pairedClients.value
+        val existingGeneration = authorizationGenerations.value[normalized]
+        if (normalized !in current && current.size >= maxPairedClients) {
+            return@withLock Result.failure(
+                IllegalStateException("Maximum connected clients reached for this group bunker"),
+            )
+        }
+        val generation = if (existingGeneration != null) {
+            existingGeneration
+        } else {
+            val next = nextAuthorizationGeneration
+            nextAuthorizationGeneration++
+            authorizationGenerations.update { it + (normalized to next) }
+            next
+        }
+        _pairedClients.update { it + normalized }
+        upsertClientDetailLocked(client.copy(clientPubKey = normalized))
+        Result.success(generation)
+    }
+
+    private fun upsertClientDetailLocked(detail: PairedBunkerClient) {
+        _pairedClientDetails.update { list ->
+            val filtered = list.filterNot { it.clientPubKey == detail.clientPubKey }
+            filtered + detail
+        }
     }
 
     override suspend fun authorize(
@@ -331,6 +375,7 @@ class GroupBunkerAuthorizer(
         val normalized = clientPubKey.lowercase()
         mutex.withLock {
             _pairedClients.update { it - normalized }
+            _pairedClientDetails.update { list -> list.filterNot { it.clientPubKey == normalized } }
             signTimestamps.remove(normalized)
             val mapIter = pendingSignRequesters.entries.iterator()
             while (mapIter.hasNext()) {
@@ -341,6 +386,8 @@ class GroupBunkerAuthorizer(
                 queue.removeAll { it.clientPubKey == normalized }
                 if (queue.isEmpty()) mapIter.remove()
             }
+            consumedSignRequests.entries.removeAll { it.value.clientPubKey == normalized }
+            outstandingRequests.removeAll { it.clientPubKey == normalized }
             authorizationGenerations.update { it - normalized }
         }
         onClientRevoked(normalized)
@@ -349,6 +396,7 @@ class GroupBunkerAuthorizer(
     suspend fun revokeAll() {
         mutex.withLock {
             _pairedClients.value = emptySet()
+            _pairedClientDetails.value = emptyList()
             signTimestamps.clear()
             pendingSignRequesters.values.forEach { queue ->
                 queue.forEach {
@@ -356,6 +404,8 @@ class GroupBunkerAuthorizer(
                 }
             }
             pendingSignRequesters.clear()
+            consumedSignRequests.clear()
+            outstandingRequests.clear()
             authorizationGenerations.value = emptyMap()
         }
         onClientRevoked(null)

@@ -2,17 +2,23 @@ package mobi.giza.compose.bunker
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
+import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.relay.client.INostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
+import com.vitorpamplona.quartz.nip01Core.relay.client.accessories.publishAndConfirm
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
+import com.vitorpamplona.quartz.nip46RemoteSigner.BunkerResponse
+import com.vitorpamplona.quartz.nip46RemoteSigner.NostrConnectEvent
 import com.vitorpamplona.quartz.nip46RemoteSigner.server.BunkerRequestProcessor
 import com.vitorpamplona.quartz.nip46RemoteSigner.server.NostrConnectSignerService
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -21,14 +27,18 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.network.RemoteMediaPolicy
 import mobi.giza.compose.nostr.Relays
@@ -43,6 +53,7 @@ data class ActiveGroupBunker(
     val bunkerUri: String,
     val relays: List<String>,
     val pairedClientCount: Int = 0,
+    val connectedClients: List<PairedBunkerClient> = emptyList(),
     val pendingSessionIds: Set<String> = emptySet(),
     val lastStatus: String? = null,
 ) {
@@ -81,8 +92,12 @@ class GroupBunkerManager(
             scope,
         )
     },
+    private val publishConnectAck: suspend (INostrClient, Event, Set<NormalizedRelayUrl>) -> Boolean = { nostrClient, event, relays ->
+        defaultPublishConnectAck(nostrClient, event, relays)
+    },
 ) {
     private val logger = Logger.withTag(TAG)
+    private val bunkerMutex = Mutex()
 
     private val client: INostrClient by lazy {
         GroupBunkerResponseClient(clientFactory()) { transportPublicKey ->
@@ -92,10 +107,19 @@ class GroupBunkerManager(
         }.also { it.connect() }
     }
 
+    private class ServiceJobRef(
+        @Volatile var job: Job,
+    )
+
     private data class RunningBunker(
-        val job: Job,
+        val transportPubKey: HexKey,
+        val gatedTransportSigner: GroupBunkerTransportSigner,
+        val processor: BunkerRequestProcessor,
         val authorizer: GroupBunkerAuthorizer,
         val responseGate: GroupBunkerResponseGate,
+        val currentRelays: MutableStateFlow<Set<NormalizedRelayUrl>>,
+        val serviceJobRef: ServiceJobRef,
+        val pairedCollectorJob: Job,
         val active: ActiveGroupBunker,
     )
 
@@ -132,10 +156,6 @@ class GroupBunkerManager(
         chatRoomId: String,
         relayUrls: List<String> = DEFAULT_BUNKER_RELAYS,
     ): Result<ActiveGroupBunker> {
-        runningBunkers.value[chatRoomId]?.let { existing ->
-            return Result.success(existing.active)
-        }
-
         val userPublicKey = activeUserPublicKeyProvider()
             ?: return Result.failure(IllegalStateException("No active signing identity"))
 
@@ -147,8 +167,193 @@ class GroupBunkerManager(
             relayUrls = relayUrls,
             allowInsecureForTest = allowInsecureRelaysForTest,
         ).getOrElse { return Result.failure(it) }
-        val relayUrlStrings = normalizedRelays.map { it.url }
 
+        return bunkerMutex.withLock {
+            runningBunkers.value[chatRoomId]?.let { existing ->
+                return@withLock Result.success(existing.active)
+            }
+            val started = startBunkerLocked(
+                chatRoomId = chatRoomId,
+                userPublicKey = userPublicKey,
+                normalizedRelays = normalizedRelays,
+            )
+            Result.success(started.first.active)
+        }
+    }
+
+    /**
+     * Connects an external app via client-initiated `nostrconnect://` URI parsing and
+     * approval. Starts the group bunker on [rawUri]'s validated relays if idle, or merges
+     * them into the running bunker's relay set (capped at [MAX_BUNKER_RELAYS]) without
+     * rotating the transport keypair, then sends the signed NIP-46 `connect` response.
+     */
+    suspend fun connectNostrConnect(
+        chatRoomId: String,
+        rawUri: String,
+    ): Result<ActiveGroupBunker> {
+        val parsed = GroupBunkerNostrConnectUri.parse(
+            rawUri = rawUri,
+            allowInsecureRelaysForTest = allowInsecureRelaysForTest,
+        ).getOrElse { return Result.failure(it) }
+        return connectNostrConnect(chatRoomId, parsed)
+    }
+
+    suspend fun connectNostrConnect(
+        chatRoomId: String,
+        uri: GroupBunkerNostrConnectUri,
+    ): Result<ActiveGroupBunker> {
+        val userPublicKey = activeUserPublicKeyProvider()
+            ?: return Result.failure(IllegalStateException("No active signing identity"))
+
+        if (!frostSigningRepository.canSign(chatRoomId)) {
+            return Result.failure(IllegalStateException("This group has no active FROST key to sign with"))
+        }
+
+        val uriRelays = uri.relays.toSet()
+        if (uriRelays.isEmpty() || uriRelays.size > MAX_BUNKER_RELAYS) {
+            return Result.failure(IllegalArgumentException("At most $MAX_BUNKER_RELAYS bunker relays are allowed"))
+        }
+
+        lateinit var entry: RunningBunker
+        var startedFresh = false
+        lateinit var listeningDeferred: CompletableDeferred<Unit>
+        var rollbackTarget: RunningBunker? = null
+        var pairFailure: Throwable? = null
+        bunkerMutex.withLock {
+            val clientDetail = PairedBunkerClient(
+                clientPubKey = uri.clientPubKey,
+                name = uri.name,
+                url = uri.url,
+                relays = uriRelays.mapTo(linkedSetOf()) { it.url },
+            )
+            val existing = runningBunkers.value[chatRoomId]
+            if (existing == null) {
+                val (created, listening) = startBunkerLocked(
+                    chatRoomId = chatRoomId,
+                    userPublicKey = userPublicKey,
+                    normalizedRelays = uriRelays,
+                )
+                entry = created
+                startedFresh = true
+                listeningDeferred = listening
+                entry.authorizer.pairClientInitiated(clientDetail).onFailure { err ->
+                    pairFailure = err
+                    if (!entry.authorizer.hasPairedClients()) {
+                        rollbackTarget = detachBunkerLocked(chatRoomId, entry.authorizer)
+                    }
+                }
+            } else {
+                val mergedRelays = (existing.currentRelays.value + uriRelays)
+                if (mergedRelays.size > MAX_BUNKER_RELAYS) {
+                    return Result.failure(
+                        IllegalStateException("Adding this app would exceed the $MAX_BUNKER_RELAYS relay limit for this bunker"),
+                    )
+                }
+                // Check capacity & pair BEFORE restarting serviceJob on mergedRelays so
+                // maxPairedClients overflow never disrupts existing connections or relays.
+                existing.authorizer.pairClientInitiated(clientDetail).onFailure { err ->
+                    return Result.failure(err)
+                }
+                listeningDeferred = if (mergedRelays != existing.currentRelays.value) {
+                    expandBunkerRelaysLocked(chatRoomId, existing, mergedRelays)
+                } else {
+                    CompletableDeferred<Unit>().apply { complete(Unit) }
+                }
+                entry = existing
+            }
+        }
+        pairFailure?.let { err ->
+            closeDetachedBunker(rollbackTarget)
+            return Result.failure(err)
+        }
+
+        // Wait until the relay subscription is installed before sending the connect ack so fast
+        // external apps do not race ahead with get_public_key/sign_event before Giza listens.
+        val listeningReady = runCatching {
+            withTimeout(LISTENING_WAIT_TIMEOUT_MS) { listeningDeferred.await() }
+        }
+        if (listeningReady.isFailure) {
+            rollbackClientInitiatedPairing(chatRoomId, entry, uri.clientPubKey, startedFresh)
+            return Result.failure(
+                IllegalStateException("Group bunker did not start listening in time", listeningReady.exceptionOrNull()),
+            )
+        }
+
+        val ackResult = uri.secret.ifBlank { BunkerRequestProcessor.ACK }
+        val ackResponse = BunkerResponse(
+            id = RandomInstance.bytes(16).toHex(),
+            result = ackResult,
+            error = null,
+        )
+        val wireEvent = runCatching {
+            NostrConnectEvent.create(ackResponse, uri.clientPubKey, entry.gatedTransportSigner)
+        }.getOrElse { err ->
+            rollbackClientInitiatedPairing(chatRoomId, entry, uri.clientPubKey, startedFresh)
+            return Result.failure(err)
+        }
+
+        if (
+            entry.responseGate.isClosedOrRevoking() ||
+            !entry.authorizer.isPaired(uri.clientPubKey) ||
+            runningBunkers.value[chatRoomId]?.authorizer !== entry.authorizer
+        ) {
+            rollbackClientInitiatedPairing(chatRoomId, entry, uri.clientPubKey, startedFresh)
+            return Result.failure(IllegalStateException("Group bunker stopped before sending connect confirmation"))
+        }
+
+        if (!client.isActive()) client.connect()
+        val published = runCatching {
+            publishConnectAck(client, wireEvent, uriRelays)
+        }.getOrDefault(false)
+
+        if (!published || entry.responseGate.isClosedOrRevoking() || !entry.authorizer.isPaired(uri.clientPubKey)) {
+            rollbackClientInitiatedPairing(chatRoomId, entry, uri.clientPubKey, startedFresh)
+            return Result.failure(IllegalStateException("Could not publish Nostr Connect confirmation to the requested relays"))
+        }
+
+        val label = uri.name ?: "${uri.clientPubKey.take(8)}…"
+        val details = entry.authorizer.pairedClientDetails.value
+        updateBunker(chatRoomId, entry.authorizer) { current ->
+            current.copy(
+                pairedClientCount = details.size,
+                connectedClients = details,
+                lastStatus = "Connected $label",
+            )
+        }
+        return Result.success(runningBunkers.value[chatRoomId]?.active ?: entry.active)
+    }
+
+    private suspend fun rollbackClientInitiatedPairing(
+        chatRoomId: String,
+        entry: RunningBunker,
+        clientPubKey: HexKey,
+        startedFresh: Boolean,
+    ) {
+        var detached: RunningBunker? = null
+        bunkerMutex.withLock {
+            if (runningBunkers.value[chatRoomId]?.authorizer === entry.authorizer) {
+                entry.authorizer.revokeClient(clientPubKey)
+                val details = entry.authorizer.pairedClientDetails.value
+                updateBunker(chatRoomId, entry.authorizer) { current ->
+                    current.copy(
+                        pairedClientCount = details.size,
+                        connectedClients = details,
+                    )
+                }
+                if (startedFresh && !entry.authorizer.hasPairedClients()) {
+                    detached = detachBunkerLocked(chatRoomId, entry.authorizer)
+                }
+            }
+        }
+        closeDetachedBunker(detached)
+    }
+
+    private suspend fun startBunkerLocked(
+        chatRoomId: String,
+        userPublicKey: HexKey,
+        normalizedRelays: Set<NormalizedRelayUrl>,
+    ): Pair<RunningBunker, CompletableDeferred<Unit>> {
+        val relayUrlStrings = normalizedRelays.map { it.url }
         val transportKeyPair = KeyPair()
         val transportSigner = NostrSignerInternal(transportKeyPair)
         val transportPubKey = transportKeyPair.pubKey.toHexKey()
@@ -158,6 +363,7 @@ class GroupBunkerManager(
             relays = relayUrlStrings,
             secret = initialSecret,
         )
+        val currentRelays = MutableStateFlow(normalizedRelays)
 
         lateinit var authorizer: GroupBunkerAuthorizer
         lateinit var groupSigner: FrostGroupNostrSigner
@@ -171,7 +377,7 @@ class GroupBunkerManager(
             onSecretRotated = { freshSecret ->
                 val rotatedUri = buildBunkerUri(
                     transportPubKey = transportPubKey,
-                    relays = relayUrlStrings,
+                    relays = currentRelays.value.map { it.url },
                     secret = freshSecret,
                 )
                 updateBunker(chatRoomId, authorizer) { current ->
@@ -213,8 +419,9 @@ class GroupBunkerManager(
                 }
             },
             authorizeSignedResponse = { requesterPubKey ->
-                val requester = requesterPubKey
-                    ?: throw IllegalStateException("Missing requester for signed response")
+                if (requesterPubKey == null) {
+                    throw IllegalStateException("Missing requester for signed response")
+                }
                 val correlation = authorizer.responseCorrelation()
                     ?: throw IllegalStateException("Missing NIP-46 request id for signed response")
                 responseGate.authorizeReturn(correlation)
@@ -252,21 +459,117 @@ class GroupBunkerManager(
             },
         )
 
+        val gatedTransportSigner = GroupBunkerTransportSigner(
+            delegate = transportSigner,
+            gate = responseGate,
+            responseCorrelation = { authorizer.responseCorrelation() },
+            completeCorrelation = { correlation -> authorizer.completeResponse(correlation) },
+        )
         val processor = BunkerRequestProcessor(
             signer = groupSigner,
-            relays = { normalizedRelays },
+            relays = { currentRelays.value },
             authorizer = authorizer,
         )
+
+        val initial = ActiveGroupBunker(
+            chatRoomId = chatRoomId,
+            groupSigningPubKey = chatRoomId,
+            transportPublicKey = transportPubKey,
+            bunkerUri = bunkerUri,
+            relays = relayUrlStrings,
+            lastStatus = "Listening for NIP-46 clients",
+        )
+
+        val pairedJob = scope.launch {
+            authorizer.pairedClientDetails.collect { details ->
+                updateBunker(chatRoomId, authorizer) { current ->
+                    current.copy(
+                        pairedClientCount = details.size,
+                        connectedClients = details,
+                    )
+                }
+            }
+        }
+
+        val (serviceJob, listeningDeferred) = launchServiceJob(
+            chatRoomId = chatRoomId,
+            relays = normalizedRelays,
+            gatedTransportSigner = gatedTransportSigner,
+            processor = processor,
+            authorizer = authorizer,
+            responseGate = responseGate,
+            pairedJob = pairedJob,
+        )
+
+        val entry = RunningBunker(
+            transportPubKey = transportPubKey,
+            gatedTransportSigner = gatedTransportSigner,
+            processor = processor,
+            authorizer = authorizer,
+            responseGate = responseGate,
+            currentRelays = currentRelays,
+            serviceJobRef = ServiceJobRef(serviceJob),
+            pairedCollectorJob = pairedJob,
+            active = initial,
+        )
+        runningBunkers.update { it + (chatRoomId to entry) }
+        serviceJob.start()
+        logger.i("Started group NIP-46 bunker for room ${chatRoomId.take(12)} on ${normalizedRelays.size} relay(s)")
+        return entry to listeningDeferred
+    }
+
+    private suspend fun expandBunkerRelaysLocked(
+        chatRoomId: String,
+        entry: RunningBunker,
+        mergedRelays: Set<NormalizedRelayUrl>,
+    ): CompletableDeferred<Unit> {
+        val previousJob = entry.serviceJobRef.job
+        entry.currentRelays.value = mergedRelays
+        val relayStrings = mergedRelays.map { it.url }
+        val updatedUri = buildBunkerUri(
+            transportPubKey = entry.transportPubKey,
+            relays = relayStrings,
+            secret = entry.authorizer.currentPairingSecret(),
+        )
+        updateBunker(chatRoomId, entry.authorizer) { current ->
+            current.copy(
+                bunkerUri = updatedUri,
+                relays = relayStrings,
+            )
+        }
+        val (nextJob, listeningDeferred) = launchServiceJob(
+            chatRoomId = chatRoomId,
+            relays = mergedRelays,
+            gatedTransportSigner = entry.gatedTransportSigner,
+            processor = entry.processor,
+            authorizer = entry.authorizer,
+            responseGate = entry.responseGate,
+            pairedJob = entry.pairedCollectorJob,
+        )
+        // Swap serviceJob BEFORE cancelling previousJob so previousJob's finally block sees
+        // `isReplaced == true` and does not close responseGate or evict the bunker.
+        entry.serviceJobRef.job = nextJob
+        previousJob.cancelAndJoin()
+        nextJob.start()
+        return listeningDeferred
+    }
+
+    private fun launchServiceJob(
+        chatRoomId: String,
+        relays: Set<NormalizedRelayUrl>,
+        gatedTransportSigner: GroupBunkerTransportSigner,
+        processor: BunkerRequestProcessor,
+        authorizer: GroupBunkerAuthorizer,
+        responseGate: GroupBunkerResponseGate,
+        pairedJob: Job,
+    ): Pair<Job, CompletableDeferred<Unit>> {
+        val listeningDeferred = CompletableDeferred<Unit>()
+        lateinit var job: Job
         val service = NostrConnectSignerService(
             client = client,
-            transportSigner = GroupBunkerTransportSigner(
-                delegate = transportSigner,
-                gate = responseGate,
-                responseCorrelation = { authorizer.responseCorrelation() },
-                completeCorrelation = { correlation -> authorizer.completeResponse(correlation) },
-            ),
+            transportSigner = gatedTransportSigner,
             processor = processor,
-            relays = normalizedRelays,
+            relays = relays,
             maxQueue = MAX_QUEUE,
             maxRequestAgeSeconds = MAX_REQUEST_AGE_SECONDS,
             maxConcurrentHandles = MAX_CONCURRENT_HANDLES,
@@ -283,90 +586,112 @@ class GroupBunkerManager(
             },
             onListening = { activeRelays ->
                 logger.i("Group bunker listening on ${activeRelays.joinToString { it.url }}")
+                listeningDeferred.complete(Unit)
                 updateBunker(chatRoomId, authorizer) { current ->
                     current.copy(lastStatus = "Listening on ${activeRelays.size} relay(s)")
                 }
             },
         )
 
-        val initial = ActiveGroupBunker(
-            chatRoomId = chatRoomId,
-            groupSigningPubKey = chatRoomId,
-            transportPublicKey = transportPubKey,
-            bunkerUri = bunkerUri,
-            relays = relayUrlStrings,
-            lastStatus = "Listening for NIP-46 clients",
-        )
-
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            val pairedJob = launch {
-                authorizer.pairedClients.collect { paired ->
-                    updateBunker(chatRoomId, authorizer) { current ->
-                        current.copy(pairedClientCount = paired.size)
-                    }
-                }
-            }
+        job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 service.run()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
+                listeningDeferred.completeExceptionally(e)
                 logger.e("Group bunker for ${chatRoomId.take(12)} stopped with error: ${e.message}", e)
                 updateBunker(chatRoomId, authorizer) { it.copy(lastStatus = "Stopped: ${e.message ?: "error"}") }
             } finally {
-                pairedJob.cancel()
-                try {
-                    withContext(NonCancellable) {
-                        responseGate.close()
-                    }
-                } finally {
-                    runningBunkers.update { map ->
-                        if (map[chatRoomId]?.authorizer === authorizer) map - chatRoomId else map
+                // Only clean up bunker state if THIS job is still the active service job (i.e. not
+                // being intentionally replaced during dynamic relay expansion).
+                val isReplaced = runningBunkers.value[chatRoomId]?.let { current ->
+                    current.authorizer === authorizer && current.serviceJobRef.job !== job
+                } ?: false
+                if (!isReplaced) {
+                    pairedJob.cancel()
+                    try {
+                        withContext(NonCancellable) {
+                            responseGate.close()
+                        }
+                    } finally {
+                        runningBunkers.update { map ->
+                            if (map[chatRoomId]?.authorizer === authorizer) map - chatRoomId else map
+                        }
                     }
                 }
             }
         }
-        val candidate = RunningBunker(job = job, authorizer = authorizer, responseGate = responseGate, active = initial)
-        val afterInsert = runningBunkers.updateAndGet { map ->
-            if (chatRoomId in map) map else map + (chatRoomId to candidate)
+        return job to listeningDeferred
+    }
+
+    suspend fun revokeClient(chatRoomId: String, clientPubKey: HexKey) {
+        val entry = bunkerMutex.withLock { runningBunkers.value[chatRoomId] } ?: return
+        entry.authorizer.revokeClient(clientPubKey)
+        val details = entry.authorizer.pairedClientDetails.value
+        updateBunker(chatRoomId, entry.authorizer) { current ->
+            current.copy(
+                pairedClientCount = details.size,
+                connectedClients = details,
+                lastStatus = "Revoked app ${clientPubKey.take(8)}…",
+            )
         }
-        val winner = afterInsert[chatRoomId]
-        if (winner?.authorizer !== authorizer) {
-            responseGate.close()
-            job.cancel()
-            return Result.success(winner?.active ?: initial)
-        }
-        job.start()
-        logger.i("Started group NIP-46 bunker for room ${chatRoomId.take(12)} on ${normalizedRelays.size} relay(s)")
-        return Result.success(initial)
     }
 
     suspend fun revokeAllClients(chatRoomId: String) {
-        val entry = runningBunkers.value[chatRoomId] ?: return
+        val entry = bunkerMutex.withLock { runningBunkers.value[chatRoomId] } ?: return
         entry.authorizer.revokeAll()
         updateBunker(chatRoomId, entry.authorizer) { current ->
-            current.copy(lastStatus = "Revoked all connected clients")
+            current.copy(
+                pairedClientCount = 0,
+                connectedClients = emptyList(),
+                lastStatus = "Revoked all connected clients",
+            )
         }
     }
 
     suspend fun stopBunker(chatRoomId: String) {
-        var removed: RunningBunker? = null
-        runningBunkers.updateAndGet { map ->
-            removed = map[chatRoomId]
-            if (removed == null) map else map - chatRoomId
+        val removed = bunkerMutex.withLock {
+            detachBunkerLocked(chatRoomId, expectedAuthorizer = null)
         }
-        removed?.responseGate?.close()
-        removed?.job?.cancel()
+        closeDetachedBunker(removed)
         if (removed != null) {
             logger.i("Stopped group NIP-46 bunker for room ${chatRoomId.take(12)}")
         }
     }
 
+    private fun detachBunkerLocked(
+        chatRoomId: String,
+        expectedAuthorizer: GroupBunkerAuthorizer?,
+    ): RunningBunker? {
+        var removed: RunningBunker? = null
+        runningBunkers.update { map ->
+            val current = map[chatRoomId]
+            if (current == null || (expectedAuthorizer != null && current.authorizer !== expectedAuthorizer)) {
+                map
+            } else {
+                removed = current
+                map - chatRoomId
+            }
+        }
+        return removed
+    }
+
+    private suspend fun closeDetachedBunker(target: RunningBunker?) {
+        if (target == null) return
+        target.responseGate.close()
+        target.pairedCollectorJob.cancel()
+        target.serviceJobRef.job.cancelAndJoin()
+    }
+
     suspend fun stopAll() {
-        val previous = runningBunkers.getAndUpdate { emptyMap() }
+        val previous = bunkerMutex.withLock {
+            runningBunkers.getAndUpdate { emptyMap() }
+        }
         previous.values.forEach {
             it.responseGate.close()
-            it.job.cancel()
+            it.pairedCollectorJob.cancel()
+            it.serviceJobRef.job.cancel()
         }
     }
 
@@ -392,6 +717,30 @@ class GroupBunkerManager(
         const val MAX_QUEUE = 64
         const val MAX_CONCURRENT_HANDLES = 16
         const val MAX_REQUEST_AGE_SECONDS = 60L
+        private const val LISTENING_WAIT_TIMEOUT_MS = 5_000L
+        private const val CONNECT_ACK_TIMEOUT_SECONDS = 5L
+        private const val CONNECT_ACK_ATTEMPTS = 2
+        private const val CONNECT_ACK_RETRY_DELAY_MS = 250L
+
+        internal suspend fun defaultPublishConnectAck(
+            nostrClient: INostrClient,
+            event: Event,
+            relays: Set<NormalizedRelayUrl>,
+        ): Boolean {
+            repeat(CONNECT_ACK_ATTEMPTS) { attempt ->
+                val confirmed = nostrClient.publishAndConfirm(
+                    event = event,
+                    relayList = relays,
+                    timeoutInSeconds = CONNECT_ACK_TIMEOUT_SECONDS,
+                    untilFirstAccept = true,
+                )
+                if (confirmed) return true
+                if (attempt + 1 < CONNECT_ACK_ATTEMPTS) {
+                    delay(CONNECT_ACK_RETRY_DELAY_MS)
+                }
+            }
+            return false
+        }
 
         val DEFAULT_BUNKER_RELAYS: List<String> = listOf(
             "wss://relay.twentyone.ist",

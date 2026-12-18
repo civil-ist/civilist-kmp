@@ -1,0 +1,420 @@
+package mobi.giza.compose.ui.composable.widgets.dialogs
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.font.FontFamily
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import kotlinx.coroutines.launch
+import mobi.giza.compose.bunker.GroupBunkerManager
+import mobi.giza.compose.bunker.GroupBunkerNostrConnectUri
+import mobi.giza.compose.managers.MarmotGroupName
+import mobi.giza.compose.repository.ChatRepository
+import mobi.giza.compose.repository.FrostSigningRepository
+import mobi.giza.compose.resources.Res
+import mobi.giza.compose.resources.an_unnamed_group
+import mobi.giza.compose.resources.cancel
+import mobi.giza.compose.resources.close
+import mobi.giza.compose.resources.group_bunker_connect_app_label
+import mobi.giza.compose.resources.group_bunker_connect_client_key_label
+import mobi.giza.compose.resources.group_bunker_connect_confirm
+import mobi.giza.compose.resources.group_bunker_connect_group_label
+import mobi.giza.compose.resources.group_bunker_connect_no_keyed_groups
+import mobi.giza.compose.resources.group_bunker_connect_permissions_label
+import mobi.giza.compose.resources.group_bunker_connect_relays_label
+import mobi.giza.compose.resources.group_bunker_connect_retry
+import mobi.giza.compose.resources.group_bunker_connect_signing_notice
+import mobi.giza.compose.resources.group_bunker_connect_subtitle
+import mobi.giza.compose.resources.group_bunker_connect_title
+import mobi.giza.compose.resources.group_bunker_connect_unsupported_perms
+import mobi.giza.compose.resources.group_bunker_paste_invalid
+import mobi.giza.compose.resources.group_bunker_paste_label
+import mobi.giza.compose.resources.group_bunker_paste_title
+import mobi.giza.compose.resources.group_bunker_unnamed_app
+import mobi.giza.compose.resources.next
+import mobi.giza.compose.resources.paste
+import mobi.giza.compose.ui.composable.widgets.Decorative
+import mobi.giza.compose.ui.theme.spacing
+import org.jetbrains.compose.resources.stringResource
+
+private data class KeyedGroupChoice(
+    val chatRoomId: String,
+    val name: String,
+)
+
+/**
+ * Confirmation dialog for a parsed client-initiated `nostrconnect://` pairing request.
+ *
+ * When [fixedChatRoomId] is supplied (opened from a group's detail screen), pairs into that
+ * group directly; when null (opened from an OS deep link), lists the active identity's keyed
+ * groups so the user picks which group will sign for the app.
+ */
+@Composable
+fun NostrConnectApprovalDialog(
+    parsedUri: GroupBunkerNostrConnectUri,
+    groupBunkerManager: GroupBunkerManager,
+    fixedChatRoomId: String? = null,
+    fixedGroupName: String? = null,
+    activeUserPublicKey: HexKey? = null,
+    chatRepository: ChatRepository? = null,
+    frostSigningRepository: FrostSigningRepository? = null,
+    onConnected: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val unnamedGroup = stringResource(Res.string.an_unnamed_group)
+    var choices by remember(fixedChatRoomId, activeUserPublicKey) {
+        mutableStateOf(
+            if (fixedChatRoomId != null) {
+                listOf(
+                    KeyedGroupChoice(
+                        chatRoomId = fixedChatRoomId,
+                        name = fixedGroupName?.takeIf { it.isNotBlank() } ?: unnamedGroup,
+                    ),
+                )
+            } else {
+                emptyList()
+            },
+        )
+    }
+    var loadingGroups by remember(fixedChatRoomId, activeUserPublicKey) {
+        mutableStateOf(fixedChatRoomId == null)
+    }
+    var selectedRoomId by remember(fixedChatRoomId) { mutableStateOf(fixedChatRoomId) }
+    var isConnecting by remember { mutableStateOf(false) }
+    var errorMessage by remember(parsedUri) { mutableStateOf<String?>(null) }
+
+    if (fixedChatRoomId == null && activeUserPublicKey != null && chatRepository != null && frostSigningRepository != null) {
+        LaunchedEffect(activeUserPublicKey, parsedUri) {
+            loadingGroups = true
+            val keyed = runCatching {
+                chatRepository.getChatRoomListByPublicKey(activeUserPublicKey)
+                    .filter { local -> frostSigningRepository.canSign(local.chatRoom.id) }
+                    .map { local ->
+                        val title = local.chatRoom.subject?.takeIf { it.isNotBlank() }
+                            ?.let(MarmotGroupName::display)
+                            ?: unnamedGroup
+                        KeyedGroupChoice(chatRoomId = local.chatRoom.id, name = title)
+                    }
+            }.getOrDefault(emptyList())
+            choices = keyed
+            selectedRoomId = keyed.firstOrNull()?.chatRoomId
+            loadingGroups = false
+        }
+    }
+
+    val shortKey = "${parsedUri.clientPubKey.take(12)}…"
+    val appTitle = parsedUri.name ?: stringResource(Res.string.group_bunker_unnamed_app, shortKey)
+    val relaySummary = parsedUri.relays.joinToString("\n") { it.url }
+    val unsupportedPerms = parsedUri.requestedPermissions.filterNot { it.supportedByGroupBunker }
+    val permissionSummary = parsedUri.requestedPermissions.joinToString(", ") { perm ->
+        if (perm.kind != null) "${perm.method}:${perm.kind}" else perm.method
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isConnecting) onDismiss() },
+        title = { Text(text = stringResource(Res.string.group_bunker_connect_title)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
+            ) {
+                Text(
+                    text = stringResource(Res.string.group_bunker_connect_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                DetailLine(
+                    label = stringResource(Res.string.group_bunker_connect_app_label),
+                    value = appTitle,
+                )
+                parsedUri.url?.let { appUrl ->
+                    Text(
+                        text = appUrl,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                DetailLine(
+                    label = stringResource(Res.string.group_bunker_connect_client_key_label),
+                    value = shortKey,
+                    monospace = true,
+                )
+                DetailLine(
+                    label = stringResource(Res.string.group_bunker_connect_relays_label),
+                    value = relaySummary,
+                    monospace = true,
+                )
+
+                if (parsedUri.requestedPermissions.isNotEmpty()) {
+                    DetailLine(
+                        label = stringResource(Res.string.group_bunker_connect_permissions_label),
+                        value = permissionSummary,
+                    )
+                    if (unsupportedPerms.isNotEmpty()) {
+                        Text(
+                            text = stringResource(Res.string.group_bunker_connect_unsupported_perms),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+
+                Text(
+                    text = stringResource(Res.string.group_bunker_connect_signing_notice),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Text(
+                    text = stringResource(Res.string.group_bunker_connect_group_label),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+
+                when {
+                    loadingGroups -> {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    choices.isEmpty() -> {
+                        Text(
+                            text = stringResource(Res.string.group_bunker_connect_no_keyed_groups),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    choices.size == 1 && fixedChatRoomId != null -> {
+                        Text(
+                            text = choices.single().name,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    else -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap)) {
+                            choices.forEach { choice ->
+                                val selected = choice.chatRoomId == selectedRoomId
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .clickable(enabled = !isConnecting) { selectedRoomId = choice.chatRoomId },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
+                                ) {
+                                    RadioButton(
+                                        selected = selected,
+                                        onClick = if (!isConnecting) {
+                                            { selectedRoomId = choice.chatRoomId }
+                                        } else {
+                                            null
+                                        },
+                                    )
+                                    Text(
+                                        text = choice.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                errorMessage?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            val targetId = selectedRoomId
+            Button(
+                enabled = !isConnecting && !loadingGroups && targetId != null,
+                onClick = {
+                    val roomId = targetId ?: return@Button
+                    errorMessage = null
+                    isConnecting = true
+                    scope.launch {
+                        groupBunkerManager.connectNostrConnect(roomId, parsedUri)
+                            .onSuccess {
+                                isConnecting = false
+                                onConnected()
+                            }
+                            .onFailure { err ->
+                                isConnecting = false
+                                errorMessage = err.message
+                            }
+                    }
+                },
+            ) {
+                Text(
+                    text = stringResource(
+                        if (errorMessage != null) Res.string.group_bunker_connect_retry else Res.string.group_bunker_connect_confirm,
+                    ),
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !isConnecting,
+                onClick = onDismiss,
+            ) {
+                Text(text = stringResource(Res.string.cancel))
+            }
+        },
+    )
+}
+
+/** Dialog allowing desktop or mobile users to paste and validate a `nostrconnect://` URI. */
+@Composable
+fun PasteNostrConnectDialog(
+    allowInsecureRelaysForTest: Boolean = false,
+    onParsed: (GroupBunkerNostrConnectUri) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val clipboard = LocalClipboardManager.current
+    val invalidFallback = stringResource(Res.string.group_bunker_paste_invalid)
+    var uriText by remember { mutableStateOf("") }
+    var parseError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(Res.string.group_bunker_paste_title)) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
+            ) {
+                OutlinedTextField(
+                    modifier = Modifier.fillMaxWidth(),
+                    value = uriText,
+                    onValueChange = {
+                        uriText = it
+                        parseError = null
+                    },
+                    label = { Text(text = stringResource(Res.string.group_bunker_paste_label)) },
+                    isError = parseError != null,
+                    maxLines = 4,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                )
+                parseError?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        clipboard.getText()?.text?.let { pasted ->
+                            uriText = pasted
+                            parseError = null
+                        }
+                    },
+                ) {
+                    Icon(Icons.Default.ContentPaste, contentDescription = Decorative)
+                    Spacer(Modifier.width(MaterialTheme.spacing.itemGap))
+                    Text(text = stringResource(Res.string.paste))
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = uriText.isNotBlank(),
+                onClick = {
+                    GroupBunkerNostrConnectUri.parse(
+                        rawUri = uriText,
+                        allowInsecureRelaysForTest = allowInsecureRelaysForTest,
+                    ).onSuccess(onParsed)
+                        .onFailure { err -> parseError = err.message ?: invalidFallback }
+                },
+            ) {
+                Text(text = stringResource(Res.string.next))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(Res.string.cancel))
+            }
+        },
+    )
+}
+
+/** Shown when an external `nostrconnect://` deep link fails validation. */
+@Composable
+fun InvalidNostrConnectDialog(
+    reason: String,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(Res.string.group_bunker_connect_title)) },
+        text = { Text(text = reason) },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(Res.string.close))
+            }
+        },
+    )
+}
+
+@Composable
+private fun DetailLine(
+    label: String,
+    value: String,
+    monospace: Boolean = false,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = if (monospace) {
+                MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+            } else {
+                MaterialTheme.typography.bodySmall
+            },
+        )
+    }
+}

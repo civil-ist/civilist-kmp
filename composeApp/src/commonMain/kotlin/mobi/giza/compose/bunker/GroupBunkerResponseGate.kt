@@ -168,6 +168,8 @@ internal class GroupBunkerResponseGate(
         }
     }
 
+    internal fun isClosedOrRevoking(): Boolean = state.value.let { it.closed || it.revoking }
+
     suspend fun revoke() {
         state.update { it.copy(revoking = true) }
         try {

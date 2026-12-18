@@ -99,6 +99,11 @@ struct iOSApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .onOpenURL { url in
+                    if url.scheme?.lowercased() == "nostrconnect" {
+                        NostrConnectDeepLinks_iosKt.onNostrConnectUrl(url: url.absoluteString)
+                    }
+                }
         }
         .onChange(of: scenePhase) { phase in
             if phase == .background {
