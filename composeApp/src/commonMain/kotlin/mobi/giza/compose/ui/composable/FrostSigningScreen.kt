@@ -45,8 +45,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -239,6 +241,7 @@ fun FrostSigningScreen(
                 val listed = if (isWallet) 1 else proposed.size
 
                 val scrollState = rememberScrollState()
+                val visibleRawInspectionIds = remember { mutableStateMapOf<HexKey, Boolean>() }
 
                 Column(
                     modifier = Modifier
@@ -258,6 +261,10 @@ fun FrostSigningScreen(
                             signsAsPubKey = state.signsAsPubKey,
                             nip34Previews = state.nip34Previews,
                             onRefreshNip34 = { frostSigningViewModel.refreshNip34Context() },
+                            onRawInspectionVisibilityChanged = { eventId, visible ->
+                                if (visible) visibleRawInspectionIds[eventId] = true
+                                else visibleRawInspectionIds.remove(eventId)
+                            },
                             onNotify = notify,
                         )
                     }
@@ -449,13 +456,24 @@ fun FrostSigningScreen(
 
                         // A batch (or an event whose summary truncates or omits fields)
                         // can hide content below the fold: the Sign button waits until
-                        // the full event inspection has been scrolled to the end.
+                        // any required raw inspection is visible and scrolled to the end.
+                        val requiredRawEvents = proposed.filter { ev ->
+                            if (ev.kind == Nip34RepositoryState.KIND_REPO_STATE) {
+                                val preview = state.nip34Previews[ev.id]
+                                preview == null || Nip34RepositoryState.requiresMandatoryRawInspection(ev, preview.state)
+                            } else {
+                                ProposedEvent.hasHiddenDetails(ev)
+                            }
+                        }
+                        val allRequiredRawVisible = requiredRawEvents.all { ev ->
+                            visibleRawInspectionIds[ev.id] == true
+                        }
                         val requiresScrollInspection =
-                            listed > 1 || proposed.any(ProposedEvent::hasHiddenDetails)
+                            listed > 1 || requiredRawEvents.isNotEmpty()
                         val seenEverything = !requiresScrollInspection ||
                             (scrollState.maxValue != Int.MAX_VALUE && scrollState.value >= scrollState.maxValue)
 
-                        if (readable && !seenEverything) {
+                        if (readable && (!seenEverything || !allRequiredRawVisible)) {
                             Text(
                                 text = stringResource(Res.string.read_to_the_end_of_the_list_to_sign),
                                 style = MaterialTheme.typography.bodySmall,
@@ -469,7 +487,7 @@ fun FrostSigningScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Button(
-                                enabled = readable && seenEverything &&
+                                enabled = readable && seenEverything && allRequiredRawVisible &&
                                     !frostSigningViewModel.isActionPending.value,
                                 onClick = { frostSigningViewModel.approve(onNavigateBack) }
                             ) {
@@ -528,6 +546,7 @@ private fun WhatIsBeingSigned(
     signsAsPubKey: HexKey? = null,
     nip34Previews: Map<HexKey, Nip34RepositoryState.Nip34SigningPreview> = emptyMap(),
     onRefreshNip34: () -> Unit = {},
+    onRawInspectionVisibilityChanged: (HexKey, Boolean) -> Unit = { _, _ -> },
     onNotify: (String) -> Unit = {},
 ) {
     if (expected == 0 || events.size != expected) {
@@ -576,6 +595,7 @@ private fun WhatIsBeingSigned(
                 event = event,
                 nip34Preview = nip34Previews[event.id],
                 onRefreshNip34 = onRefreshNip34,
+                onRawInspectionVisibilityChanged = onRawInspectionVisibilityChanged,
                 onNotify = onNotify,
             )
         }
@@ -607,29 +627,23 @@ private fun OneThingBeingSigned(
     event: Event,
     nip34Preview: Nip34RepositoryState.Nip34SigningPreview? = null,
     onRefreshNip34: () -> Unit = {},
+    onRawInspectionVisibilityChanged: (HexKey, Boolean) -> Unit = { _, _ -> },
     onNotify: (String) -> Unit = {},
 ) {
     val summary = ProposedEvent.summarize(event)
     val inspection = remember(event.id) { ProposedEvent.inspect(event) }
     val hasStructuredNip34 = nip34Preview != null
-    val shouldAutoExpandRaw = hasStructuredNip34 && (
-        event.content.isNotEmpty() ||
-            nip34Preview.state.hasUnsafeIdentifiers ||
-            nip34Preview.state.hasExtraTags
-        )
-    val initialExpandRaw = remember(event.id) {
-        if (event.kind == Nip34RepositoryState.KIND_REPO_STATE) {
-            event.content.isNotEmpty() ||
-                (nip34Preview?.state?.hasUnsafeIdentifiers == true) ||
-                (nip34Preview?.state?.hasExtraTags == true)
-        } else {
-            ProposedEvent.hasHiddenDetails(event)
-        }
+    val mandatoryRaw = if (event.kind == Nip34RepositoryState.KIND_REPO_STATE) {
+        nip34Preview == null || Nip34RepositoryState.requiresMandatoryRawInspection(event, nip34Preview.state)
+    } else {
+        ProposedEvent.hasHiddenDetails(event)
     }
-    var showFullEvent by remember(event.id) { mutableStateOf(initialExpandRaw) }
-    LaunchedEffect(event.id, shouldAutoExpandRaw) {
-        if (shouldAutoExpandRaw) {
-            showFullEvent = true
+    var showFullEvent by remember(event.id) { mutableStateOf(mandatoryRaw) }
+    val rawVisible = mandatoryRaw || showFullEvent
+    DisposableEffect(event.id, rawVisible) {
+        onRawInspectionVisibilityChanged(event.id, rawVisible)
+        onDispose {
+            onRawInspectionVisibilityChanged(event.id, false)
         }
     }
 
@@ -646,7 +660,7 @@ private fun OneThingBeingSigned(
             )
         }
 
-        if (hasStructuredNip34 || !ProposedEvent.hasHiddenDetails(event)) {
+        if (!mandatoryRaw) {
             TextButton(onClick = { showFullEvent = !showFullEvent }) {
                 Text(
                     if (hasStructuredNip34) {
@@ -661,7 +675,7 @@ private fun OneThingBeingSigned(
             }
         }
 
-        if (showFullEvent || (!hasStructuredNip34 && ProposedEvent.hasHiddenDetails(event))) {
+        if (rawVisible) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.surfaceVariant,
@@ -836,9 +850,9 @@ private fun Nip34RepoStateSection(
                     val headSuffix = if (diff.isHead) " (HEAD)" else ""
                     val shaSummary = when {
                         diff.previousSha != null && diff.newSha != null && diff.previousSha != diff.newSha ->
-                            "${diff.previousSha.take(7)} → ${diff.newSha.take(7)}"
-                        diff.newSha != null -> diff.newSha.take(12)
-                        diff.previousSha != null -> "${diff.previousSha.take(7)} → deleted"
+                            "${diff.previousSha} → ${diff.newSha}"
+                        diff.newSha != null -> diff.newSha
+                        diff.previousSha != null -> "${diff.previousSha} → deleted"
                         else -> ""
                     }
                     val badgeColor = when (diff.changeType) {

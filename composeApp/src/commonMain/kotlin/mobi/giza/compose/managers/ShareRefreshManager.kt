@@ -877,6 +877,34 @@ object ShareRefreshManager {
      * before becomes retiring -- its share is deleted in Phase 8, once the group has
      * signed with the new one.
      */
+    internal suspend fun affectedBunkerKeysForRefresh(
+        database: GizaDatabase,
+        key: DkgSession,
+        session: ShareRefreshSession,
+    ): List<String> {
+        val signAsId = if (key.origin == mobi.giza.compose.database.model.types.KeyOrigin.DEALT) key.id else null
+        val affectedRoomIds = linkedSetOf(session.chatRoomId, key.chatRoomId)
+        if (signAsId == null) {
+            key.thresholdPublicKey?.let { thresholdPubKey ->
+                runCatching { SharedKeyDerivation.marmotGroupId(thresholdPubKey) }
+                    .getOrNull()
+                    ?.let(affectedRoomIds::add)
+            }
+            val knownRoomIds = linkedSetOf<String>().apply {
+                addAll(database.chatRoomDao().getChatRoomListByUserPublicKey(session.userPublicKey).map { it.chatRoom.id })
+                addAll(database.chatRoomDao().getChatRoomIdsWithMlsState())
+            }
+            for (roomId in knownRoomIds) {
+                if (roomId !in affectedRoomIds && FrostSigningManager.isRoomCeremonyKey(database, roomId, key)) {
+                    affectedRoomIds += roomId
+                }
+            }
+        }
+        return affectedRoomIds.map { roomId ->
+            mobi.giza.compose.bunker.GroupBunkerManager.bunkerKey(roomId, signAsId)
+        }
+    }
+
     private suspend fun activate(database: GizaDatabase, key: DkgSession, base: ShareGenerations.Shares, session: ShareRefreshSession, recovery: ByteVector, isRecipient: Boolean) {
         val now = Clock.System.now()
         val next = session.baseGeneration + 1
@@ -888,8 +916,8 @@ object ShareRefreshManager {
         } else {
             val public = FrostRefresh.publicRecover(recovery)
             if (!public.fault.isOk) throw IllegalStateException("the certified recovery data does not recover")
-            val signAsId = if (key.origin == mobi.giza.compose.database.model.types.KeyOrigin.DEALT) key.id else null
-            GroupBunkerKeyLifecycle.withKeyRevoked(chatRoomId = key.chatRoomId, signAs = signAsId) {
+            val bunkerKeys = affectedBunkerKeysForRefresh(database, key, session)
+            GroupBunkerKeyLifecycle.withKeysRevoked(bunkerKeys) {
                 dao.upsert(
                     KeyShareGeneration(
                         dkgSessionId = key.id,

@@ -79,16 +79,16 @@ class Nip34SigningPreviewJvmTest {
         assertTrue(state.hasUnsafeIdentifiers)
         assertTrue(state.hasExtraTags)
         assertEquals("refs/heads/main", state.headRef)
-        assertEquals("main", state.shortHeadRef)
+        assertEquals("heads/main", state.shortHeadRef)
         assertTrue(state.hasNonEmptyContent)
         assertEquals(2, state.refs.size)
         assertEquals(listOf(ancestorMain), state.refs[0].ancestors)
-        assertEquals("tag:v1.0.0", state.refs[1].shortRef)
+        assertEquals("tags/v1.0.0", state.refs[1].shortRef)
         assertEquals(Nip34RepositoryState.RefKind.TAG, state.refs[1].kind)
 
         val summary = ProposedEvent.summarize(event)
         assertEquals("Git repository state (NIP-34)", summary.label)
-        assertEquals("test-repo-\\u202Enip-46 · main → d9672fa", summary.detail)
+        assertEquals("test-repo-\\u202Enip-46 · heads/main → d9672fa", summary.detail)
     }
 
     @Test
@@ -544,7 +544,7 @@ class Nip34SigningPreviewJvmTest {
         assertEquals(2, parsed.refs.size, "bidi ref must not collide with clean refs/heads/main")
         assertEquals(setOf("refs/heads/main", spoofRef), parsed.refs.map { it.ref }.toSet())
         val spoofEntry = parsed.refs.single { it.ref == spoofRef }
-        assertEquals("ma\\u202Ein", spoofEntry.shortRef)
+        assertEquals("heads/ma\\u202Ein", spoofEntry.shortRef)
         assertEquals(spoofSha, spoofEntry.commitSha)
     }
 
@@ -726,5 +726,113 @@ class Nip34SigningPreviewJvmTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test
+    fun `default-ignorable U+2060, injective backslash escaping, tag vs branch refs, conflicting a tags, and over 160 summary gating`() = runBlocking {
+        val owner = NostrSignerInternal(KeyPair())
+        val sha1 = "5".repeat(40)
+        val sha2 = "6".repeat(40)
+        val sha3 = "7".repeat(40)
+
+        // 1. Default-ignorable U+2060 WORD JOINER, U+00AD SOFT HYPHEN, U+00A0 NBSP edge space
+        val wjEvent = Event(
+            id = "e1".padEnd(64, '0'),
+            pubKey = owner.pubKey,
+            createdAt = 500L,
+            kind = 30618,
+            tags = arrayOf(
+                arrayOf("d", "repo\u2060\u00AD\u00A0"),
+                arrayOf("HEAD", "ref: refs/heads/ma\u2060in"),
+                arrayOf("refs/heads/ma\u2060in", sha2),
+            ),
+            content = "",
+            sig = "0".repeat(128),
+        )
+        val wjState = assertNotNull(Nip34RepositoryState.parseState(wjEvent))
+        assertTrue(wjState.hasUnsafeIdentifiers)
+        assertEquals("repo\\u2060\\u00AD\\u00A0", wjState.displayRepoId)
+        assertEquals("heads/ma\\u2060in", wjState.shortHeadRef)
+        assertTrue(Nip34RepositoryState.requiresMandatoryRawInspection(wjEvent, wjState))
+
+        // 2. Injectivity: actual U+202E vs literal `\u202E` + refs/tags/v1 vs refs/heads/tag:v1 vs refs/v1
+        val realBidiEvent = Event(
+            id = "e2".padEnd(64, '0'),
+            pubKey = owner.pubKey,
+            createdAt = 500L,
+            kind = 30618,
+            tags = arrayOf(
+                arrayOf("d", "repo"),
+                arrayOf("refs/heads/ma\u202Ein", sha1),
+                arrayOf("refs/tags/v1", sha2),
+                arrayOf("refs/heads/tag:v1", sha3),
+            ),
+            content = "",
+            sig = "0".repeat(128),
+        )
+        val literalEscapeEvent = Event(
+            id = "e3".padEnd(64, '0'),
+            pubKey = owner.pubKey,
+            createdAt = 500L,
+            kind = 30618,
+            tags = arrayOf(
+                arrayOf("d", "repo"),
+                arrayOf("refs/heads/ma\\u202Ein", sha1),
+                arrayOf("refs/v1", sha2),
+            ),
+            content = "",
+            sig = "0".repeat(128),
+        )
+        val realParsed = assertNotNull(Nip34RepositoryState.parseState(realBidiEvent))
+        val literalParsed = assertNotNull(Nip34RepositoryState.parseState(literalEscapeEvent))
+        assertTrue(literalParsed.hasUnsafeIdentifiers, "Literal backslash escape in identifier must flag unsafe")
+        assertNotEquals(
+            realParsed.refs.first { it.ref.contains("ma") }.shortRef,
+            literalParsed.refs.first { it.ref.contains("ma") }.shortRef,
+        )
+        assertEquals("heads/ma\\u202Ein", realParsed.refs.first { it.ref.contains("ma") }.shortRef)
+        assertEquals("heads/ma\\\\u202Ein", literalParsed.refs.first { it.ref.contains("ma") }.shortRef)
+        assertEquals("tags/v1", realParsed.refs[1].shortRef)
+        assertEquals("heads/tag:v1", realParsed.refs[2].shortRef)
+        assertEquals("refs/v1", literalParsed.refs[1].shortRef)
+
+        // 3. >160 char summarizeState forces mandatory raw inspection without double-escaping
+        val longCleanRepo = "r".repeat(155)
+        val longSummaryEvent = Event(
+            id = "e4".padEnd(64, '0'),
+            pubKey = owner.pubKey,
+            createdAt = 500L,
+            kind = 30618,
+            tags = arrayOf(
+                arrayOf("d", longCleanRepo),
+                arrayOf("HEAD", "ref: refs/heads/main"),
+                arrayOf("refs/heads/main", sha1),
+            ),
+            content = "",
+            sig = "0".repeat(128),
+        )
+        val longParsed = assertNotNull(Nip34RepositoryState.parseState(longSummaryEvent))
+        assertFalse(longParsed.hasUnsafeIdentifiers)
+        assertFalse(longParsed.hasExtraTags)
+        assertTrue(Nip34RepositoryState.summarizeState(longSummaryEvent).endsWith("…"))
+        assertTrue(Nip34RepositoryState.requiresMandatoryRawInspection(longSummaryEvent, longParsed))
+
+        // 4. Conflicting duplicate `a` tags reject PR match
+        val attackerPr = signedEvent(
+            signer = NostrSignerInternal(KeyPair()),
+            kind = 1618,
+            tags = arrayOf(
+                arrayOf("a", "30617:${owner.pubKey}:repo"),
+                arrayOf("a", "30617:${owner.pubKey}:other-repo"),
+                arrayOf("subject", "Conflicting repo coord"),
+                arrayOf("c", sha1),
+            ),
+        )
+        val dupLookup = Nip34RepositoryState.extractMatches(
+            proposed = realParsed,
+            fetchedEvents = listOf(attackerPr),
+            queriedRelays = listOf("wss://relay.ngit.dev/"),
+        )
+        assertTrue(dupLookup.matchedPrs.isEmpty(), "Conflicting duplicate `a` tags must reject PR coordinate match")
     }
 }

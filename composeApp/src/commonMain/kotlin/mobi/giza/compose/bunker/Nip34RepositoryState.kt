@@ -60,12 +60,12 @@ object Nip34RepositoryState {
         val headRef: String?,
         val refs: List<Nip34RefEntry>,
         val hasNonEmptyContent: Boolean,
-        val displayRepoId: String = BunkerSanitizer.escapeControlOrBidi(repoId, 128),
+        val displayRepoId: String = BunkerSanitizer.escapeIdentifier(repoId),
         val hasUnsafeIdentifiers: Boolean = false,
         val hasExtraTags: Boolean = false,
     ) {
         val shortHeadRef: String?
-            get() = headRef?.let { BunkerSanitizer.escapeControlOrBidi(shortenRef(it), 256) }
+            get() = headRef?.let { BunkerSanitizer.escapeIdentifier(shortenRef(it)) }
 
         val targetCommitShas: Set<String>
             get() = refs.mapTo(linkedSetOf()) { it.commitSha }
@@ -522,24 +522,42 @@ object Nip34RepositoryState {
         )
     }
 
-    fun summarizeState(event: Event): String {
+    private const val SUMMARY_MAX_CHARS = 160
+
+    fun summarizeStateFull(event: Event): String {
         val state = parseState(event) ?: return BunkerSanitizer.escapeIdentifier(
             rawTagValue(event.tags, "d") ?: event.content,
-            160,
         )
         val primaryRef = state.refs.firstOrNull { it.ref == state.headRef } ?: state.refs.firstOrNull()
-        val rawSummary = if (primaryRef != null) {
+        return if (primaryRef != null) {
             "${state.displayRepoId} · ${primaryRef.shortRef} → ${primaryRef.commitSha.take(7)}"
         } else {
             state.displayRepoId
         }
-        return BunkerSanitizer.escapeControlOrBidi(rawSummary, 160, appendEllipsisOnTruncate = true)
     }
 
+    fun summarizeState(event: Event): String {
+        val full = summarizeStateFull(event)
+        return if (full.length <= SUMMARY_MAX_CHARS) {
+            full
+        } else {
+            full.take(SUMMARY_MAX_CHARS - 1) + "…"
+        }
+    }
+
+    fun requiresMandatoryRawInspection(
+        event: Event,
+        parsed: Nip34ParsedState? = parseState(event),
+    ): Boolean = parsed == null ||
+        event.content.isNotEmpty() ||
+        parsed.hasUnsafeIdentifiers ||
+        parsed.hasExtraTags ||
+        summarizeStateFull(event).length > SUMMARY_MAX_CHARS
+
     private fun shortenRef(ref: String): String = when {
-        ref.startsWith("refs/heads/") -> ref.removePrefix("refs/heads/")
-        ref.startsWith("refs/tags/") -> "tag:${ref.removePrefix("refs/tags/")}"
-        else -> ref.removePrefix("refs/")
+        ref.startsWith("refs/heads/") -> "heads/${ref.removePrefix("refs/heads/")}"
+        ref.startsWith("refs/tags/") -> "tags/${ref.removePrefix("refs/tags/")}"
+        else -> ref
     }
 
     private fun classifyRef(ref: String): RefKind = when {
@@ -562,18 +580,17 @@ object Nip34RepositoryState {
         expectedRepoId: String,
     ): Boolean {
         if (!RemoteSignerConfig.isValidPublicKey(expectedOwnerPubKey)) return false
-        return rawTagValues(event.tags, "a").any { coord ->
-            val firstColon = coord.indexOf(':')
-            if (firstColon <= 0) return@any false
-            val secondColon = coord.indexOf(':', startIndex = firstColon + 1)
-            if (secondColon <= firstColon + 1) return@any false
-            val kindPart = coord.substring(0, firstColon)
-            val pubKeyPart = coord.substring(firstColon + 1, secondColon)
-            val dTagPart = coord.substring(secondColon + 1)
-            kindPart == KIND_REPO_ANNOUNCEMENT.toString() &&
-                pubKeyPart.equals(expectedOwnerPubKey, ignoreCase = true) &&
-                dTagPart == expectedRepoId
-        }
+        val coord = singleRawTagValue(event.tags, "a") ?: return false
+        val firstColon = coord.indexOf(':')
+        if (firstColon <= 0) return false
+        val secondColon = coord.indexOf(':', startIndex = firstColon + 1)
+        if (secondColon <= firstColon + 1) return false
+        val kindPart = coord.substring(0, firstColon)
+        val pubKeyPart = coord.substring(firstColon + 1, secondColon)
+        val dTagPart = coord.substring(secondColon + 1)
+        return kindPart == KIND_REPO_ANNOUNCEMENT.toString() &&
+            pubKeyPart.equals(expectedOwnerPubKey, ignoreCase = true) &&
+            dTagPart == expectedRepoId
     }
 
     private fun sanitizePublicHttpsUrl(raw: String): String? {
@@ -585,7 +602,10 @@ object Nip34RepositoryState {
     }
 
     private fun isUnsafeIdentifier(value: String): Boolean =
-        BunkerSanitizer.hasControlOrBidi(value) || value != value.trim()
+        BunkerSanitizer.hasControlOrBidi(value) ||
+            value.contains('\\') ||
+            value.firstOrNull()?.let(BunkerSanitizer::isEdgeSpace) == true ||
+            value.lastOrNull()?.let(BunkerSanitizer::isEdgeSpace) == true
 
     private fun rawTagValue(tags: Array<Array<String>>, name: String): String? =
         tags.firstOrNull { it.size >= 2 && it[0] == name }?.get(1)?.takeIf { it.isNotEmpty() }

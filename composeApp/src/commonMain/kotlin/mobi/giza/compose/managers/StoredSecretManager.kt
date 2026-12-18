@@ -640,6 +640,10 @@ object StoredSecretManager {
 
     /** The deal is over: nothing is held, and this device's share of it is wiped atomically with the transition. */
     private suspend fun fail(database: GizaDatabase, secret: StoredSecret, reason: String, actor: HexKey) {
+        val currentBeforeRevoke = database.storedSecretDao().getById(secret.id) ?: return
+        if (currentBeforeRevoke.state == StoredSecretState.HELD || currentBeforeRevoke.state == StoredSecretState.RETIRED) {
+            return
+        }
         val (transitioned, scrubGeneration) = GroupBunkerKeyLifecycle.withKeyRevoked(
             chatRoomId = secret.chatRoomId,
             signAs = secret.id,

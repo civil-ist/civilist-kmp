@@ -43,16 +43,23 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import mobi.giza.compose.ExperimentalFeatures
+import mobi.giza.compose.database.model.DkgSession
 import mobi.giza.compose.database.model.FrostSigningItem
 import mobi.giza.compose.database.model.FrostSigningSession
+import mobi.giza.compose.database.model.ShareRefreshSession
 import mobi.giza.compose.database.model.StoredSecret
+import mobi.giza.compose.database.model.StoredSecretHolder
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
+import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.database.model.types.FrostSigningStage
+import mobi.giza.compose.database.model.types.KeyOrigin
 import mobi.giza.compose.database.model.types.StoredSecretState
 import mobi.giza.compose.database.repository.DatabaseFrostSigningRepository
 import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.managers.ShareRefreshManager
 import mobi.giza.compose.managers.StoredSecretManager
 import mobi.giza.compose.managers.StoredSecretNetwork
+import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
 import mobi.giza.compose.nostr.storedsecret.StoredSecretType
 import mobi.giza.compose.repository.ChatRepository
 import mobi.giza.compose.repository.FrostSigningRepository
@@ -666,5 +673,168 @@ class GroupBunkerStoredSecretJvmTest {
             assertTrue(callbackFired)
             assertFalse(reg.isKeyAlive())
         }
+    }
+
+    @Test
+    fun `share refresh activation fences governed Marmot room bunker when ceremony room differs`() = runBlocking<Unit> {
+        network.all()
+        val alice = network.devices.first()
+        val bob = network.devices[1]
+        val ceremonyRoomId = "ceremony-" + KeyPair().pubKey.toHexKey()
+        val governedRoomId = KeyPair().pubKey.toHexKey()
+        val key = DkgSession(
+            id = "dkg-governed",
+            chatRoomId = ceremonyRoomId,
+            coordinatorPublicKey = alice.publicKey,
+            userPublicKey = alice.publicKey,
+            threshold = 2,
+            participantCount = 3,
+            stage = DkgRitualStage.COMPLETE,
+            hostPublicKey = network.hostKeys.first(),
+            round1Random = "1".repeat(64),
+            round2AuxRandom = "2".repeat(64),
+            origin = KeyOrigin.CEREMONY,
+        )
+        val refreshSession = ShareRefreshSession(
+            id = "refresh-governed",
+            chatRoomId = governedRoomId,
+            dkgSessionId = key.id,
+            coordinatorPublicKey = alice.publicKey,
+            userPublicKey = alice.publicKey,
+            baseGeneration = 0,
+            recipientIds = "1,2",
+            withheld = "0:RETIRED",
+            round1Random = "1".repeat(64),
+            auxRandom = "2".repeat(64),
+        )
+
+        val client = "c".repeat(64)
+        lateinit var gate: GroupBunkerResponseGate
+        val regRef = CompletableDeferred<GroupBunkerKeyLifecycle.Registration>()
+        gate = GroupBunkerResponseGate(
+            transportPublicKey = KeyPair().pubKey.toHexKey(),
+            currentGeneration = { 0L },
+            isKeyAlive = { regRef.getCompleted().isKeyAlive() },
+        )
+        var callbackFired = false
+        val reg = assertNotNull(
+            GroupBunkerKeyLifecycle.register(
+                GroupBunkerManager.bunkerKey(governedRoomId, signAs = null),
+                gate,
+            ) {
+                callbackFired = true
+            },
+        )
+        regRef.complete(reg)
+
+        val enteredPublish = CompletableDeferred<Unit>()
+        val releasePublish = CountDownLatch(1)
+        val correlation = GroupBunkerResponseCorrelation("req-gov", client, 0L)
+        gate.authorizeReturn(correlation)
+        gate.onResponseSigned("resp-gov", correlation) {}
+        val publishJob = async(Dispatchers.IO) {
+            gate.publish("resp-gov", client) {
+                enteredPublish.complete(Unit)
+                releasePublish.await(5, TimeUnit.SECONDS)
+            }
+        }
+        withTimeout(5.seconds) { enteredPublish.await() }
+
+        val affectedKeys = ShareRefreshManager.affectedBunkerKeysForRefresh(alice.db, key, refreshSession)
+        assertTrue(governedRoomId in affectedKeys, "Governed room bunker must be included even when ceremonyRoomId differs")
+        assertTrue(ceremonyRoomId in affectedKeys)
+
+        val wipeExecuted = CompletableDeferred<Unit>()
+        val retireJob = async(Dispatchers.IO) {
+            GroupBunkerKeyLifecycle.withKeysRevoked(affectedKeys) {
+                wipeExecuted.complete(Unit)
+            }
+        }
+        withTimeout(5.seconds) {
+            while (reg.isKeyAlive() || !gate.isClosedOrRevoking()) {
+                yield()
+            }
+        }
+        assertFalse(wipeExecuted.isCompleted)
+        releasePublish.countDown()
+        assertTrue(withTimeout(5.seconds) { publishJob.await() })
+        withTimeout(5.seconds) {
+            retireJob.await()
+            wipeExecuted.await()
+        }
+        assertTrue(callbackFired)
+        assertFalse(reg.isKeyAlive())
+    }
+
+    @Test
+    fun `late decline after stored secret is held does not detach healthy bunker`() = runBlocking<Unit> {
+        network.all()
+        val alice = network.devices.first()
+        val bob = network.devices[1]
+        val secretKey = KeyPair()
+        val secretId = KeyPair().pubKey.toHexKey()
+        alice.db.storedSecretDao().upsert(
+            StoredSecret(
+                id = secretId,
+                chatRoomId = network.roomId,
+                userPublicKey = alice.publicKey,
+                type = StoredSecretType.NSEC,
+                label = "Treasury",
+                thresholdPublicKey = secretKey.pubKey.toHexKey(),
+                npub = secretKey.pubKey.toHexKey(),
+                threshold = 2,
+                dealerPublicKey = alice.publicKey,
+                dealEventId = "d".repeat(64),
+                dealHash = "e".repeat(64),
+                state = StoredSecretState.HELD,
+            ),
+        )
+        alice.db.storedSecretDao().upsertHolders(
+            listOf(
+                StoredSecretHolder(
+                    secretId = secretId,
+                    participantId = 1,
+                    memberPublicKey = bob.publicKey,
+                    hostPublicKey = network.hostKeys[1],
+                ),
+            ),
+        )
+        val regRef = CompletableDeferred<GroupBunkerKeyLifecycle.Registration>()
+        val gate = GroupBunkerResponseGate(
+            transportPublicKey = KeyPair().pubKey.toHexKey(),
+            currentGeneration = { 0L },
+            isKeyAlive = { regRef.getCompleted().isKeyAlive() },
+        )
+        var callbackFired = false
+        val reg = assertNotNull(
+            GroupBunkerKeyLifecycle.register(
+                GroupBunkerManager.bunkerKey(network.roomId, signAs = secretId),
+                gate,
+            ) {
+                callbackFired = true
+            },
+        )
+        regRef.complete(reg)
+
+        val declineEvent = NostrSignerInternal(bob.keyPair).sign(
+            EventTemplate<Event>(
+                createdAt = Clock.System.now().epochSeconds,
+                kind = StoredSecretEvents.DECLINE,
+                tags = arrayOf(arrayOf(StoredSecretEvents.SECRET_TAG, secretId)),
+                content = "late decline after HELD",
+            ),
+        )
+        val localRoom = assertNotNull(alice.db.chatRoomDao().findChatRoomById(network.roomId))
+        StoredSecretManager.process(
+            database = alice.db,
+            localChatRoom = localRoom,
+            innerEvent = declineEvent,
+            userPublicKey = alice.publicKey,
+            nostrPrivateKey = alice.privateKey,
+        )
+        assertFalse(callbackFired, "Late decline on HELD secret must be a no-op and keep bunker alive")
+        assertTrue(reg.isKeyAlive())
+        assertEquals(StoredSecretState.HELD, alice.db.storedSecretDao().getById(secretId)?.state)
+        reg.unregister()
     }
 }

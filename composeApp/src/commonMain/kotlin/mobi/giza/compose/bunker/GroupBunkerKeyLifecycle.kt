@@ -80,18 +80,28 @@ internal object GroupBunkerKeyLifecycle {
         chatRoomId: String,
         signAs: String? = null,
         block: suspend () -> T,
+    ): T = withKeysRevoked(listOf(GroupBunkerManager.bunkerKey(chatRoomId, signAs)), block)
+
+    suspend fun <T> withKeysRevoked(
+        bunkerKeys: Collection<String>,
+        block: suspend () -> T,
     ): T {
-        val key = GroupBunkerManager.bunkerKey(chatRoomId, signAs)
-        var detached: List<Handle> = emptyList()
+        val keys = bunkerKeys.distinct().sorted()
+        if (keys.isEmpty()) return block()
+        val detached = ArrayList<Handle>()
         state.update { map ->
-            val current = map[key] ?: KeyState()
-            detached = current.handles
-            val next = KeyState(
-                epoch = current.epoch + 1L,
-                revokingCount = current.revokingCount + 1,
-                handles = emptyList(),
-            )
-            map + (key to next)
+            var updated = map
+            for (key in keys) {
+                val current = updated[key] ?: KeyState()
+                detached.addAll(current.handles)
+                val next = KeyState(
+                    epoch = current.epoch + 1L,
+                    revokingCount = current.revokingCount + 1,
+                    handles = emptyList(),
+                )
+                updated = updated + (key to next)
+            }
+            updated
         }
         return try {
             for (handle in detached) {
@@ -104,13 +114,17 @@ internal object GroupBunkerKeyLifecycle {
         } finally {
             withContext(NonCancellable) {
                 state.update { map ->
-                    val current = map[key] ?: return@update map
-                    val nextCount = (current.revokingCount - 1).coerceAtLeast(0)
-                    if (nextCount == 0 && current.handles.isEmpty()) {
-                        map - key
-                    } else {
-                        map + (key to current.copy(revokingCount = nextCount))
+                    var updated = map
+                    for (key in keys) {
+                        val current = updated[key] ?: continue
+                        val nextCount = (current.revokingCount - 1).coerceAtLeast(0)
+                        updated = if (nextCount == 0 && current.handles.isEmpty()) {
+                            updated - key
+                        } else {
+                            updated + (key to current.copy(revokingCount = nextCount))
+                        }
                     }
+                    updated
                 }
             }
         }

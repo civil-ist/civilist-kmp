@@ -36,8 +36,9 @@ object BunkerSanitizer {
     fun hasControlOrBidi(value: String): Boolean = value.any(::isControlOrBidi)
 
     /**
-     * Escapes C0/C1 control and Unicode bidi/invisible characters into visible `\uXXXX` markers
-     * instead of silently dropping them, so visually distinct strings cannot collide.
+     * Injectively escapes backslashes, C0/C1 control characters, Unicode bidi formatting controls,
+     * and default-ignorable characters into visible markers (`\\` and `\uXXXX`) instead of silently
+     * dropping them, so visually distinct strings can never collide.
      */
     fun escapeControlOrBidi(
         value: String,
@@ -47,36 +48,41 @@ object BunkerSanitizer {
         if (maxChars <= 0) return ""
         val escaped = buildString(value.length) {
             for (ch in value) {
-                if (isControlOrBidi(ch)) {
-                    appendUnicodeEscape(ch)
-                } else {
-                    append(ch)
+                when {
+                    ch == '\\' -> append("\\\\")
+                    isControlOrBidi(ch) -> appendUnicodeEscape(ch)
+                    else -> append(ch)
                 }
             }
         }
         return truncateEscaped(escaped, maxChars, appendEllipsisOnTruncate)
     }
 
+    /** True if [ch] is whitespace or a Unicode space separator (`Zs`) that can visually spoof edges. */
+    fun isEdgeSpace(ch: Char): Boolean =
+        ch.isWhitespace() || ch.category == CharCategory.SPACE_SEPARATOR
+
     /**
-     * Escapes control/bidi/invisible characters AND any leading or trailing whitespace characters into
-     * visible `\uXXXX` markers so visually indistinguishable identifiers (e.g. `"repo "` vs `"repo"`)
-     * remain visibly distinct and are never trimmed away.
+     * Injectively escapes backslashes, control/bidi/default-ignorable characters, AND any leading or
+     * trailing whitespace/space-separator characters into visible markers (`\\` and `\uXXXX`) so
+     * visually indistinguishable identifiers (e.g. `"repo\u00A0"` vs `"repo"`, or `"ma\u202Ein"` vs
+     * `"ma\\u202Ein"`) remain visibly distinct.
      */
     fun escapeIdentifier(value: String, maxChars: Int = Int.MAX_VALUE): String {
         if (maxChars <= 0) return ""
         var firstNonWs = 0
-        while (firstNonWs < value.length && value[firstNonWs].isWhitespace()) firstNonWs++
+        while (firstNonWs < value.length && isEdgeSpace(value[firstNonWs])) firstNonWs++
         var lastNonWs = value.length - 1
-        while (lastNonWs >= firstNonWs && value[lastNonWs].isWhitespace()) lastNonWs--
+        while (lastNonWs >= firstNonWs && isEdgeSpace(value[lastNonWs])) lastNonWs--
 
         val escaped = buildString(value.length) {
             for (i in value.indices) {
                 val ch = value[i]
-                val isEdgeWhitespace = (i < firstNonWs || i > lastNonWs) && ch.isWhitespace()
-                if (isControlOrBidi(ch) || isEdgeWhitespace) {
-                    appendUnicodeEscape(ch)
-                } else {
-                    append(ch)
+                val isEdgeWhitespace = (i < firstNonWs || i > lastNonWs) && isEdgeSpace(ch)
+                when {
+                    ch == '\\' -> append("\\\\")
+                    isControlOrBidi(ch) || isEdgeWhitespace -> appendUnicodeEscape(ch)
+                    else -> append(ch)
                 }
             }
         }
@@ -99,14 +105,26 @@ object BunkerSanitizer {
 
     private fun isControlOrBidi(ch: Char): Boolean {
         val code = ch.code
-        return code in 0x0000..0x001F ||
+        val cat = ch.category
+        return cat == CharCategory.CONTROL ||
+            cat == CharCategory.FORMAT ||
+            cat == CharCategory.LINE_SEPARATOR ||
+            cat == CharCategory.PARAGRAPH_SEPARATOR ||
+            code in 0x0000..0x001F ||
             code in 0x007F..0x009F ||
+            code == 0x034F || // Combining grapheme joiner
             code == 0x061C || // Arabic letter mark
+            code == 0x115F || // Hangul choseong filler
+            code == 0x1160 || // Hangul jungseong filler
+            code == 0x17B4 || // Khmer vowel inherent aq
+            code == 0x17B5 || // Khmer vowel inherent aa
+            code in 0x180B..0x180F || // Mongolian free variation selectors & vowel separator
             code in 0x200B..0x200F || // Zero-width space/joiners & directional marks
-            code == 0x2028 || // Line separator
-            code == 0x2029 || // Paragraph separator
-            code in 0x202A..0x202E || // Bidi embeddings / overrides / pop
-            code in 0x2066..0x2069 || // Bidi isolates
-            code == 0xFEFF // Zero-width no-break space / BOM
+            code in 0x2028..0x202E || // Line/paragraph separators & bidi overrides
+            code in 0x2060..0x206F || // Word joiner, invisible operators, bidi isolates, deprecated format chars
+            code == 0x3164 || // Hangul filler
+            code in 0xFE00..0xFE0F || // Variation selectors
+            code == 0xFEFF || // Zero-width no-break space / BOM
+            code == 0xFFA0 // Halfwidth Hangul filler
     }
 }
