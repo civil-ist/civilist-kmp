@@ -16,6 +16,11 @@ Phases 0–5 are built and JVM-tested. The remaining manual device/relay checks 
 evidence that the implementation is absent. For the exact thread, quote, mention, reaction, and
 storage-id formats behind these rules, see [chat-wire.md](./chat-wire.md).
 
+Not sent means every attempt for that recipient is stopped (`rejected` or `failed`) with none
+pending or processing; there is no separate retry-budget input. The message info sheet renders the
+overall status, recipients, relay attempts, and explanation, not the internal unsealed and
+signed-and-sealed stages.
+
 A plan to show, under each message a person sends, whether it is still sending, whether a relay
 has it, and whether a recipient is known to have it. It follows White Noise Android (in its own
 repository, `marmot-protocol/whitenoise-android`), which takes these states from MDK (the Marmot

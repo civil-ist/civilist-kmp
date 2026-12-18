@@ -13,9 +13,9 @@ The current proof, payload, and refusal contract is:
   even though its decoder remains recognizable. Transport is one NIP-44 content with per-admin
   `slot` tags, not a separately encrypted full payload for each admin.
 - A proposer must belong to the current active-generation admin set, and repeated recipients are
-  refused. The signed rumor carries room-policy `expiration`, with signer-enforced lifetime from
-  five minutes through 365 days. Rumor and seal timestamps allow two days plus ten minutes backward
-  and ten minutes forward.
+  refused. With room disappearing policy **Off**, the rumor has no `expiration` tag and signers
+  accept its absence. When a tag is supplied, its lifetime must be from five minutes through 365
+  days. Rumor and seal timestamps allow two days plus ten minutes backward and ten minutes forward.
 - Recipient fallback routing is the event publish set **plus** default DM relays. Personal NIP-17
   routing elsewhere in the app now also uses verified recipient kind:10050 relays, so this is no
   longer an unimplemented personal-path exception.
@@ -26,7 +26,10 @@ The current proof, payload, and refusal contract is:
   not carried in that outbound row.
 
 The stored wrap state includes `QUEUED`, and current construction is `GroupDmSender.send`; shared
-proposal notes are `proposalNotes`. The older storage and symbol names below remain plan-era.
+proposal notes are `proposalNotes`. `GroupDmWrap` stores `wrapJson`, optional `sealJson`, and
+optional `rumorId`, with rounds derived by id rather than stored as a round field. Its states are
+`WAITING`, `QUEUED`, `OPENED`, and `UNREADABLE`. The older storage and symbol names below remain
+plan-era.
 
 For GZE3 encryption, exact AAD row keys, and the v66 two-stage expiry/admin-removal scrub ledger,
 see [storage-security.md](./storage-security.md).
@@ -44,7 +47,7 @@ nothing on the wire that a stock NIP-17 client would not send or expect:
    group's npub, readable by any NIP-17 app.
 
 The difficulty is that NIP-17 is built on ECDH with the recipient's key, and nobody holds
-the group's key. [confederation.md](./confederation.md#d5-encrypting-the-admin-list-a-seal-every-signer-can-recompute)
+the group's key. [confederation.md](./retired/confederation.md#d5-encrypting-the-admin-list-a-seal-every-signer-can-recompute)
 draws the conclusion that "nothing can be gift-wrapped *to* a group's npub". This plan
 removes that conclusion without changing the premise. ECDH, like a signature, can be
 computed by the share-holders together: each multiplies the other party's key by its own
@@ -177,7 +180,7 @@ What already exists and is reused:
   stays inside libsecp256k1's constant-time code**. Kotlin only handles public values.
 - **The tweaks.** `SharedKeyDerivation.Derived.tweaks` carries the three scalars `derive`
   applied. The confederation already replays them by hand to reach the same key
-  ([confederation.md](./confederation.md) Phase 1, `ConfederationRoomKeyJvmTest`).
+  ([confederation.md](./retired/confederation.md) Phase 1, `ConfederationRoomKeyJvmTest`).
 - **The pairwise channel.** `ShareRepairManager.seal`/`open` (`:414-421`) NIP-44-encrypts
   between two host keys, so that only those two devices can read what passes inside an MLS
   room every member receives. D4 uses the same channel.
@@ -797,7 +800,7 @@ Routes and screens, each with a back button, `readableContent()`, the four state
 
 - Mark this plan built, with a *what the plan said / what it turned out to be* table, and
   update the README row.
-- A *since* note on [confederation.md](./confederation.md) D5: a group can now be written to
+- A *since* note on [confederation.md](./retired/confederation.md) D5: a group can now be written to
   at its npub, through its admins' shares, where it has opened its messages. D5's seal stays
   as it is.
 - Device run, three desktop clients or emulators in one keyed group at `t = 2`, a fourth

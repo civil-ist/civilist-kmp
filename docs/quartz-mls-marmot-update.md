@@ -1,5 +1,12 @@
 # quartz, mls-kmp and marmot-kmp: the update that is mostly a change of address
 
+## Final status addendum (2026-12-18)
+
+The retained quartz pin is **2.20.0**, not 2.20.1: 2.20.1's iOS Blossom blobs returned 404, while
+2.20.0 has artifacts for root, JVM, Android, iosArm64, and iosSimulatorArm64. The lock now contains
+all of those targets and `magpie.frozenLock=true`, so the iOS lock lines and freeze described below
+as outstanding are complete.
+
 The app is on quartz `2.7.3`, marmot-kmp `2.2.1`, mls-kmp `1.3.0` and crypto-kmp `2.1.0`,
 pinned together by [marmot-kmp.md](./marmot-kmp.md)'s D2. Every one of the four has had a
 release since, and none of those releases is on Maven Central. From quartz `2.19.0`,
@@ -114,7 +121,7 @@ plugin at v0.2.3: `MagpieSettingsPlugin.kt`, `docs/ARCHITECTURE.md`, `LockFile.k
 - **Requirements.**
   - The Gradle daemon must run on Java 21+, or the build throws at configuration time
     (`MIN_DAEMON_JAVA = 21`).
-  - Gradle 8.8+. The app was on 9.7.1, and is on 9.9.2 since [dependency-update.md](./dependency-update.md), Phase 4.
+  - Gradle 8.8+. The app was on 9.7.1, and is on 9.9.2 since [dependency-update.md](./retired/dependency-update.md), Phase 4.
   - Configuration cache is supported, which is moot here: the app has it off for
     `lightning-kmp-app`'s sake.
   - The engine is about 21 MB in its own class loader per daemon.
@@ -713,7 +720,7 @@ None of these can be automated here, and all of them stand between this work and
 GroupInfo-aware `validateJoin` for the robust-room joiner check, and the authored-fork fix.
 All are library-enabled behaviour (D5). `marmot-quic` and the `com.vitorpamplona.quic`
 group. Kotlin 2.4.10 → 2.4.21, which would close the stdlib skew the app already lives with
-and is a toolchain change rather than a library one. [dependency-update.md](./dependency-update.md)
+and is a toolchain change rather than a library one. [dependency-update.md](./retired/dependency-update.md)
 did it, in its Phase 6.
 
 ## Where the numbers come from

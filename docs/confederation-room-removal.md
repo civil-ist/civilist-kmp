@@ -4,8 +4,9 @@
 
 `confederation-proposals.md` has replaced direct per-person approval: the confederation screen
 lists Proposals, Posts, and Charter, and availability is published automatically from group
-vouchers. Availability additionally requires live seat membership and an openable share; a person
-with no usable seat does not answer a new attempt.
+vouchers. Availability additionally requires live seat membership and an openable share. When no
+seat qualifies, the device still publishes all-`NO` availability and marks the attempt declined;
+only a person with no current role seats at all does not join or answer a new attempt.
 
 The bridge emits **one or more** envelopes per group, scope, direction, and sweep. Each is at most
 26,000 bytes of content (`MAX_CARRIED_BYTES`) and 256 events (`MAX_CARRIED`); an individually
@@ -29,7 +30,7 @@ Each group's admins are the bridge between the two. When this plan is done, no d
 for a confederation, and a confederation is what it always was underneath: a key, a record,
 and the groups that hold it.
 
-Read [confederation.md](./confederation.md) (Part C: the nested signing, Phases 13 to 15),
+Read [confederation.md](./retired/confederation.md) (Part C: the nested signing, Phases 13 to 15),
 [confederation-without-coordinator.md](./confederation-without-coordinator.md) (D11, who makes the
 room), and [confederation-profile.md](./confederation-profile.md), whose D5 to D9 are the parts
 of the room this plan takes apart. Read [group-inbox.md](./group-inbox.md) for the inbox the bridge

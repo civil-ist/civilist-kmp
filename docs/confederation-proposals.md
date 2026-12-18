@@ -9,10 +9,13 @@ the exact confederation, event, roster, threshold, `ENDORSED` state, and suffici
 retries are isolated by change id and valid event hash.
 
 A vouched seat answers yes only if it is still a live member and this device can open its share.
-Otherwise it answers no for that seat; with no usable seat, the person does not join or answer the
-attempt. A running endorsed attempt times out after ten minutes without stage-relevant activity,
-with a one-minute follow-through sweep. A signed kind:0 supersedes another on later `created_at`,
-or on equal timestamps with the lexicographically smaller event id.
+Otherwise it answers no for that seat. When every seat answers no, the device still publishes the
+all-`NO` availability and marks the attempt declined; only a person with no current role seats at
+all does not join or answer a new attempt. A running endorsed attempt times out after ten minutes
+without stage-relevant activity, with a one-minute follow-through sweep. A signed kind:0 supersedes
+another on later `created_at`, or on equal timestamps with the lexicographically smaller event id.
+`GroupNostrProfile.newestAmong` is a separate selection rule: it uses `maxWithOrNull` and chooses
+the **highest** id on an equal timestamp.
 
 A formed confederation signs three things: its profile (kind:0), its posts (kind:1) and its
 charter (9434). [confederation-profile.md](./confederation-profile.md) put the profile on a path

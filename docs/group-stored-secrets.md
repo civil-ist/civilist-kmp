@@ -39,6 +39,11 @@ The merged protocol differs from the plan in these load-bearing details:
 For generation-CAS WAL cleanup, terminal DEAL replay fences, and verified physical scrubbing, see
 [storage-security.md](./storage-security.md).
 
+The proposal UI observes room session/tally flows and filters rows by `keyId`; it does not use the
+planned `observeSessionsForKey` or `observeSignerTalliesForKey` methods. Current list/header and
+recovery sections do not show the planned kind-0 profile identity, generation number, or “Store a
+new version” action. Blinding also makes the generation-1 example inappropriate.
+
 A plan for one member to hand a secret they already have to their group. The secret is
 split by a trusted dealer so that no device ever holds it whole again:
 

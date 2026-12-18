@@ -83,11 +83,12 @@ used by DKG, chronicles, and room signatures. `MarmotRoomIdentity` carries the l
 line in the room description:
 
 ```text
-Room id: <64 lowercase hex>
+Room id: <64 hex>
 ```
 
-`describe` adds that marker if it is absent; `parse` accepts only the exact 64-lowercase-hex form.
-The value is a creator claim until the room's key state verifies the derivation, as
+`describe` adds that marker if it is absent. `parse` accepts 64 hexadecimal characters in either
+case and normalizes the returned id to lowercase; it does not require lowercase input. The value
+is a creator claim until the room's key state verifies the derivation, as
 `GroupKeyStateManager.adopt` does. `MarmotRoomIdentity` does not replace routing ids or make a
 random routing address authoritative for threshold signatures.
 

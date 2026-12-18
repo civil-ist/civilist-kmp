@@ -43,8 +43,10 @@ does not relax its allowlists or ceremony approval requirements.
 ## IPC
 
 `BridgeIpcServer` multiplexes a **Unix-domain-socket JSON-lines** protocol for admin lifecycle
-calls, streaming subscriptions, outbound sends, and ceremony operations. Requests are limited to
-**64 KiB**, and request ids have a separate byte bound. The operation set includes:
+calls, streaming subscriptions, outbound sends, and ceremony operations. The request-line guard is
+`line.length > 64 * 1024`: despite the constant's `MAX_LINE_BYTES` name, it limits UTF-16 code
+units, not exact UTF-8 bytes. Request ids have a separate **256-byte UTF-8** bound. The operation
+set includes:
 
 - `reload_profile`, `profile_status`, `list_rooms`, `list_messages`;
 - `send` and profile-filtered `subscribe`;
@@ -53,8 +55,9 @@ calls, streaming subscriptions, outbound sends, and ceremony operations. Request
 - `publish_pr_review` for the separately allowlisted attestation path.
 
 Subscriber queues are bounded, and slow or dead subscribers are disconnected rather than allowing
-unbounded writes. The IPC socket itself is protected by an OS lock and owner-only filesystem
-permissions; symlinked socket paths are refused.
+unbounded writes. The IPC socket itself is protected by an OS lock and best-effort owner-only
+filesystem permissions; the `setPosixFilePermissions` calls run under `runCatching`, so platforms
+without those POSIX operations are not forced to fail startup. Symlinked socket paths are refused.
 
 ## Durable state and locking
 
@@ -70,7 +73,8 @@ releases the lock on close or process death; lock files are deliberately not del
 unlink/relock inode race.
 
 `BridgeDurableFiles` writes MLS ratchets, group state, and FROST shares using mode-0600 temporary
-files, `fsync` of the temporary file, atomic rename, and `fsync` of the containing directory.
+files where POSIX permissions are supported (again best-effort, under `runCatching`), `fsync` of
+the temporary file, atomic rename, and `fsync` of the containing directory.
 Identity rotation has a separate crash-resumable quarantine journal: the journal is durable before
 any file moves, each move is synced, and startup resumes an interrupted quarantine before stores
 are loaded or migrated.
@@ -105,12 +109,20 @@ never authorizes a commit, DKG round, or signature.
 `BridgeProfileEngine` consumes `GovernanceGate` from
 [`:giza-marmot-core`](./marmot-core.md). Bare commits in governed rooms are dropped. Room-signed
 **30373 → 30370** commits and exempt **30371** commits advance through the same verification path as
-the app. Welcomes are gated by both `allowedUsersHex` and `allowedGroupsHex`.
+the app.
 
-`BridgeFrostEngine` mirrors Giza's ceremony controls:
+Welcome inviters must always be in `allowedUsersHex`. The `allowedGroupsHex` check has two explicit
+exceptions: a two-person DM containing this profile and another allowed user, and a room with a
+completed DKG already in `frostStore`. A matching unconsumed key-package bundle and absence of an
+active-room replay are still required; these are not blanket Welcome exceptions.
 
-- explicit **`approveDkg`** before DKG host-key publication and **`approveFrostSigning`** before
-  signing nonces;
+`BridgeFrostEngine` mirrors Giza's ceremony controls with important approval distinctions:
+
+- local DKG and FROST proposals start approved by construction;
+- an inbound initial group key-state proposal can be auto-vouched when no completed key state
+  exists and `isSelfVerifiedGroupKeyState` verifies the event against the derived room;
+- other inbound ceremonies wait for explicit **`approveDkg`** before host-key publication or
+  **`approveFrostSigning`** before signing nonces;
 - fail-closed rejection of unallowlisted coordinators and unauthorized approvals;
 - local recomputation of unsigned event ids under the group's derived public key;
 - write-once `signerIds` and `aggregatedNonce` to prevent nonce reuse;

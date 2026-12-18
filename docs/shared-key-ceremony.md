@@ -176,13 +176,13 @@ The same people always share one NIP-17 room, since its id is derived from
 them, so a second group they make is a second ceremony in that room. The room
 is where each group's ceremony is held, not the group, and every ceremony after
 the room's first carries a name of its own. The room's details list the groups
-made in it. See [nip17-multiple-ceremonies.md](./nip17-multiple-ceremonies.md). `DkgRitualScreen` shows one ceremony,
+made in it. See [nip17-multiple-ceremonies.md](./retired/nip17-multiple-ceremonies.md). `DkgRitualScreen` shows one ceremony,
 named by its route, and never starts one: it used to, from the same button slot
 its approvals used, and a member coming back from approving a subgroup's
 ceremony opened a second, whole-room one in the parent's room. A Marmot room
 cannot hold a ceremony of its own at all -- `proposeRitual` refuses and
 `acceptProposal` drops one -- since its id is derived from the key it already
-has. See [ceremony-creation.md](./ceremony-creation.md).
+has. See [ceremony-creation.md](./retired/ceremony-creation.md).
 
 A failed ceremony is tried again from the screen that starts its kind: the
 creation screen for a group's own, the subgroup picker, filled in from the one
@@ -221,7 +221,7 @@ and `MarmotGroupName.display` (through `ChatRoom.title`) is the only place the b
 go on. It replaces `Ekklesia (#admins)`, which marked only the admin room, left every
 subgroup unmarked, and sorted nowhere near the group it belonged to. The mark was a
 stored `#` until `#` turned out to read as a hashtag, then a stored `&`
-([group-name-prefix.md](./group-name-prefix.md)), and is now drawn
+([group-name-prefix.md](./retired/group-name-prefix.md)), and is now drawn
 ([group-name-braces.md](./group-name-braces.md)), which has the rooms it renamed.
 
 ## Known gaps

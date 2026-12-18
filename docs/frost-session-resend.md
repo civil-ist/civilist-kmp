@@ -19,6 +19,10 @@ resend acts only on the visible askable sessions, keeps them pending for the who
 sessions by one second so rows cannot be sent twice through the row and bulk paths. The existing
 `resend` API contract remains that its result reports whether anything was queued.
 
+Resend transcript lines are **counted rather than named**: `announceResent` uses one/many member
+counts, with separate wording for members who have not signed their part during partial-signature
+collection versus members who have not answered during nonce collection.
+
 A proposer can ask the group to sign something and never hear back from a member
 who would have agreed, because the message asking them never arrived. Today there
 is nothing to do about it. The session sits in `COLLECTING_NONCES` until somebody

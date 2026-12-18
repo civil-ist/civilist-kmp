@@ -12,12 +12,17 @@ events and pending commits, and `autoReplayUnresolvedMarmotGroupEvents` retries 
 advancement in bounded slices of 100. The old statements below that nothing replays and that a new
 member necessarily remains unable to sign are therefore historical.
 
+The current allowlist is `ChronicleKinds.NONE`: there were six chronicled kinds at first and eight
+before document removal, not eight now. No page is built, requested, sent, or applied under the app
+default. `ChronicleEventTest` and `ChronicleApplyJvmTest` pin that empty behavior; the deleted
+translation exclusions and `ChronicleRoundTripTest` below are not live guards.
+
 A member added after the work was done sees none of it, and no amount of waiting
 fixes that. This is how to send them the group's signed record, why the sending
 member cannot be trusted and does not need to be, and the one thing a chronicle
 cannot give them.
 
-Read [shared-key-derivation.md](./shared-key-derivation.md) first. The property
+Read [shared-key-derivation.md](../shared-key-derivation.md) first. The property
 this whole design rests on -- that a room's id *is* the key it signs with -- is
 stated there, and everything cheap about what follows is downstream of it.
 
@@ -148,7 +153,7 @@ which key the room signs with, replayed by whoever kept a copy.
 > the rule is checked on the way out *and independently on the way in*.
 
 Same shape as the cap on `k` in
-[frost-batch-signing.md](./frost-batch-signing.md#a-cap-on-k), and the same
+[frost-batch-signing.md](../frost-batch-signing.md#a-cap-on-k), and the same
 reasoning: the outbound check is politeness, the inbound one is the security
 boundary.
 
@@ -156,7 +161,7 @@ boundary.
 
 The obvious trigger is the invite: send the chronicle right after the Welcome. That
 works, and on its own it is unreliable in the way
-[marmot-membership.md](./marmot-membership.md#why-this-fails-silently) describes.
+[marmot-membership.md](../marmot-membership.md#why-this-fails-silently) describes.
 A chronicle is an application message in the epoch the add created. If it reaches
 the invitee before their Welcome does -- different transports, no ordering
 guarantee -- it is **dropped, not deferred**, and the sender sees nothing wrong.
@@ -299,7 +304,7 @@ app payload at 64 KiB, and a page rides inside one as its JSON-escaped `content`
 plus six envelope members, so a 64 KiB page was over that bound by construction
 and an MDK peer dropped it without a word. 48 KiB leaves room for the escaping
 whatever the mix of payloads, and 96 is the count that still binds under it.
-See [marmot-v2.md](./marmot-v2.md), Phase 2.
+See [marmot-v2.md](../marmot-v2.md), Phase 2.
 
 **Test:** codec round-trip; a page over either cap is refused on receive; an
 array containing a non-event is refused whole.
@@ -904,7 +909,7 @@ practical answer, and a group that suspects one member is not the threat model
 this app is otherwise built for. Making omission *detectable* needs a manifest of
 ids that the group signs periodically -- one quorum, cheap, and rejected as the
 general answer for the reason
-[frost-batch-signing.md](./frost-batch-signing.md#appendix--what-was-considered-and-rejected)
+[frost-batch-signing.md](../frost-batch-signing.md#appendix--what-was-considered-and-rejected)
 gives for manifests. Worth revisiting once anything depends on completeness.
 
 **Nothing unsigned is chronicled, and that is the whole list.** For a while it read
@@ -961,7 +966,7 @@ fits and the meaning does not.
 
 **Carrying the chronicle as a Marmot direct message.** The natural reading of "send
 it to the new member" -- an NIP-59 wrap inside the group, per
-[marmot-direct-messages.md](./marmot-direct-messages.md). Rejected: it encrypts
+[marmot-direct-messages.md](../marmot-direct-messages.md). Rejected: it encrypts
 the group's own history to one member, which protects nothing; it costs a *"sent
 a private message"* line per page in everyone's transcript; and its inner layers
 are not forward secret, so it would be the weakest-protected copy of the group's
@@ -974,6 +979,6 @@ thing that can disagree with the first.
 
 **Pushing on invite only.** The design that was asked for, and it works right up
 until the epoch race in
-[marmot-membership.md](./marmot-membership.md#why-this-fails-silently) -- where
+[marmot-membership.md](../marmot-membership.md#why-this-fails-silently) -- where
 it fails silently, looks like a successful invite, and leaves a member with a
 room full of nothing. Kept as Phase 6, on top of the pull that makes it safe.

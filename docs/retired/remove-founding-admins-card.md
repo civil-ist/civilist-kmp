@@ -12,8 +12,8 @@ calls `announceIfMissing` directly, so it still passed until Phase 4 deleted bot
 checks under "Checking the work" have not been tried on a device.
 
 Written against `b7de119e` on `giza`. Read
-[robust-group-admins.md](./robust-group-admins.md), Phases 3 and 5, which added what this
-plan takes out, and [member-admin-promotion.md](./member-admin-promotion.md), Phase 9, which
+[robust-group-admins.md](../robust-group-admins.md), Phases 3 and 5, which added what this
+plan takes out, and [member-admin-promotion.md](../member-admin-promotion.md), Phase 9, which
 is why it has to go.
 
 ---
@@ -232,13 +232,13 @@ passes.
 ### Phase 5: docs
 
 - **This note**: mark it built, with a "where the build chose differently" table if it did.
-- **[robust-group-admins.md](./robust-group-admins.md)**: under the "Built" paragraph, add
+- **[robust-group-admins.md](../robust-group-admins.md)**: under the "Built" paragraph, add
   one line saying Phase 3's check, transcript line and repair, and the Phase 5 warning
   card, were removed after admins of a keyed room could be demoted, with a link here. Leave
   the phase text as written, as these notes do. Its phases are the reasoning.
-- **[README.md](./README.md)**: add a row for this note. The robust-group-admins row's
+- **[README.md](../README.md)**: add a row for this note. The robust-group-admins row's
   summary mentions "the joiner's check against…"; add "(since removed)".
-- **[remove-convenient-groups.md](./remove-convenient-groups.md)**: it names
+- **[remove-convenient-groups.md](../remove-convenient-groups.md)**: it names
   `FoundingAdmins.Check.NotKeyBacked` four times (lines 54, 343, 356, 368) as the test for
   "no key behind the room". That is plan text. Leave it, and add one sentence to its notes
   section: the check is gone, and "no key behind it" now means no `GroupKeyState` row,

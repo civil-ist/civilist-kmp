@@ -23,13 +23,13 @@ Only groups with a public nostr profile can take part.
 
 Read these first:
 
-- [shared-key-ceremony.md](./shared-key-ceremony.md). The confederation's DKG copies its
+- [shared-key-ceremony.md](../shared-key-ceremony.md). The confederation's DKG copies its
   shape: inputs are stored rather than state, joining is the only approval, and faults are
   values.
-- [subgroups.md](./subgroups.md). It is the closest precedent: one group's quorum signs a
+- [subgroups.md](../subgroups.md). It is the closest precedent: one group's quorum signs a
   statement about another group, and a ceremony runs over a set of people that is not one
   room's membership.
-- [group-nostr-profile-and-posts.md](./group-nostr-profile-and-posts.md). It defines what a
+- [group-nostr-profile-and-posts.md](../group-nostr-profile-and-posts.md). It defines what a
   group's public profile is, and how a group-signed event reaches relays.
 - [confederation-submodule-update.md](./confederation-submodule-update.md). It describes
   the cryptography this plan ends on, and why that cryptography cannot run across devices
@@ -38,7 +38,7 @@ Read these first:
 Written against `c9e6f07c` on 2026-11-21. **Parts A, B and C are built**, behind
 `ExperimentalFeatures.confederation`, one commit per phase: Part A (phases 0 to 8) on
 `claude/confederation-implementation-plan-a24dc6`, Phase 9 upstream
-([confederation-upstream.md](./confederation-upstream.md)), Part B (phases 10 to 13) on
+([confederation-upstream.md](../confederation-upstream.md)), Part B (phases 10 to 13) on
 `claude/confederation-part-b` and Part C (phases 14 and 15) on `claude/confederation-part-c`.
 Phase 16's device run is what is left. jvmTest went from 1,569 to 1,630, all passing, and
 `./gradlew check` passes: `m3Audit`, `brandAudit` and `walletAudit` are at their budgets, and
@@ -191,7 +191,7 @@ after a restart (Phase 14).
 The proposal, acceptance and rejection have to cross from one group to another, and the
 groups share no room. They go to relays as ordinary signed events, each authored by a
 group's npub, which is its room id
-([shared-key-derivation.md](./shared-key-derivation.md)).
+([shared-key-derivation.md](../shared-key-derivation.md)).
 
 They use **regular** kinds (1000–9999), not the 303xx range. Every 303xx kind in this app is
 a rumor that never leaves an encryption, so relay semantics never mattered for them. These
@@ -234,7 +234,7 @@ key look the same on the wire (see *What this does not do*).
 
 ### D3. The proposal is signed together with the proposer's own acceptance, in one session
 
-> **Since [confederation-without-coordinator.md](./confederation-without-coordinator.md):** a proposal *is* its proposer's acceptance: its rumor carries the proposing
+> **Since [confederation-without-coordinator.md](../confederation-without-coordinator.md):** a proposal *is* its proposer's acceptance: its rumor carries the proposing
 > group's own admin list, since two statements, each sealed to every group, would halve how many
 > groups fit in one signing proposal.
 
@@ -242,7 +242,7 @@ The proposing group is a participant like any other, so it has to commit to its 
 list too. The proposal's id is known before it is signed, since it is the hash of the
 unsigned fields. So the proposer's device builds both events and proposes them as one batch
 of two through `FrostSigningManager.proposeSigningBatch`
-([frost-batch-signing.md](./frost-batch-signing.md)):
+([frost-batch-signing.md](../frost-batch-signing.md)):
 
 ```
 [ ConfederationProposalEvent,
@@ -254,7 +254,7 @@ A device refuses a 9430 that arrives without its acceptance in the same batch (P
 
 ### D4. The coordinator is the member who proposes, and in practice that member is an admin
 
-> **Since [confederation-without-coordinator.md](./confederation-without-coordinator.md):** there
+> **Since [confederation-without-coordinator.md](../confederation-without-coordinator.md):** there
 > is no coordinator. The proposing group proposes, and nobody is named. The statements travel
 > between the groups' inboxes as rumors sealed by each group's quorum, every admin of every group
 > reads the admin lists, and the ceremony computes the coordinator's steps on every device. D4, D5
@@ -266,7 +266,7 @@ cannot be volunteered.
 
 Proposing a group signature needs a share of the group's key (`canSign`, the gate
 `GroupStatementCapability` already applies). Every admin holds a share
-([member-admin-promotion.md](./member-admin-promotion.md)), but the converse does not hold
+([member-admin-promotion.md](../member-admin-promotion.md)), but the converse does not hold
 while share refresh is experimental: a demoted admin keeps a share of the active generation
 until a refresh runs (Phase 0). So the coordinator also has to be one of the proposing
 group's **current** admins, by `RoomAdmins.of`. That is checked on the proposer's screen and
@@ -279,11 +279,11 @@ everything else, and D7 makes sure they cannot substitute a roster.
 
 ### D5. Encrypting the admin list: a seal every signer can recompute
 
-> **Since [confederation-without-coordinator.md](./confederation-without-coordinator.md):** no seal. An admin list travels in the clear inside a NIP-17 rumor sealed to
+> **Since [confederation-without-coordinator.md](../confederation-without-coordinator.md):** no seal. An admin list travels in the clear inside a NIP-17 rumor sealed to
 > every group's inbox key, so the admins of every group read it and nobody else does, and a signer
 > compares it with its own view of the group directly. `ConfederationSeal` is gone.
 
-> **Since [group-inbox.md](./group-inbox.md):** something *can* now be encrypted to a group,
+> **Since [group-inbox.md](../group-inbox.md):** something *can* now be encrypted to a group,
 > through the inbox key its admins make and its quorum announces (NIP-4E), and from one, by
 > sealing with that key and signing the seal as the group. Only for a group that has set up an
 > inbox, and the seal below is unchanged. Whether a confederation should use the inbox is its
@@ -294,7 +294,7 @@ the group in the usual way, because NIP-44's conversation key is an ECDH between
 sender's secret and the recipient's pubkey. For the same reason, nothing can be gift-wrapped
 *to* a group's npub.
 
-> **Since** [group-threshold-ecdh.md](./group-threshold-ecdh.md): a group *can* now be written
+> **Since** [group-threshold-ecdh.md](../group-threshold-ecdh.md): a group *can* now be written
 > to at its npub, through its admins' shares computing the ECDH together, where it has opened
 > its messages (signed a kind 10050). That needs `t` admins' apps to answer, and a device
 > multiplies only by a key whose owner signed something it can check, so it is no use to this
@@ -348,13 +348,13 @@ epoch.
 ### D6. Refuse what is wrong, and warn about what cannot be checked
 
 Giza's rule is that a proposal a device cannot check is declined out loud, never signed and
-never dropped ([giza-wallet-removal.md](./giza-wallet-removal.md)). A new kind needs its own
+never dropped ([giza-wallet-removal.md](../giza-wallet-removal.md)). A new kind needs its own
 refusal or it reaches the approval prompt as "Event of kind 9431": there is no allowlist.
 `ConfederationRefusal` joins `WalletRefusal`, `GroupStatementRefusal` and
 `GovernanceManager.refusalOf` in all four places: `acceptProposal`, the `approve` backstop,
 `publishDecline`'s reason, and the unshowable-session check.
 
-[automatic-key-ceremony.md](./automatic-key-ceremony.md) Phase 7 drew a line that applies
+[automatic-key-ceremony.md](../automatic-key-ceremony.md) Phase 7 drew a line that applies
 here: "Failing a check is not a reason to decline. It means the device cannot vouch for the
 statement, so a person has to." So the checks split in two:
 
@@ -370,7 +370,7 @@ statement, so a person has to." So the checks split in two:
 
 ### D7. The coordinator shows every participant the admin lists they were sent
 
-> **Since [confederation-without-coordinator.md](./confederation-without-coordinator.md):** nothing to show. Every participant has read every list from its own group's
+> **Since [confederation-without-coordinator.md](../confederation-without-coordinator.md):** nothing to show. Every participant has read every list from its own group's
 > inbox before the ceremony starts.
 
 Part A leaves only the coordinator able to read the acceptances. In Part B, every
@@ -604,7 +604,7 @@ matters: it is the thing the group is consenting to reveal.
 
 Two tables and an AutoMigration. Neither has a foreign key to `ChatRoom`. A proposal can
 concern rooms this device is not in, so dangling references are normal, the same argument
-as `parentChatRoomId` in [subgroups.md](./subgroups.md#parentchatroomid-is-a-plain-column-never-a-foreign-key).
+as `parentChatRoomId` in [subgroups.md](../subgroups.md#parentchatroomid-is-a-plain-column-never-a-foreign-key).
 
 | table | key | columns |
 |---|---|---|
@@ -629,7 +629,7 @@ interface-plus-database shape.
   kinds 9430 to 9433 with `#p` set to every keyed Marmot room on the device (each room's
   id), plus kinds 9431 to 9433 with `#e` set to every proposal the device stores that is
   still `OPEN`. It follows the room list the way the `#h` filter does
-  ([long-running-sync.md](./long-running-sync.md)). Relays are the bootstrap set plus each
+  ([long-running-sync.md](../long-running-sync.md)). Relays are the bootstrap set plus each
   stored proposal's hints.
 - **Ingest.** `ConfederationManager.ingest(event)` verifies the signature, parses, and
   writes the row. It writes a transcript line (Phase 6) into every local room the event
@@ -651,7 +651,7 @@ nothing. A redelivered event writes one row and one transcript line.
 
 - **Transcript.** New message types: `TYPE_CONFEDERATION_PROPOSED`, `…_ACCEPTED`,
   `…_REJECTED`, `…_WITHDRAWN`, `…_EXPIRED`. They are system lines, written by each device
-  from events it holds, in the way [shared-key-ceremony.md](./shared-key-ceremony.md#the-transcript)
+  from events it holds, in the way [shared-key-ceremony.md](../shared-key-ceremony.md#the-transcript)
   describes. They are guarded against a second write by reading the row first. Example:
   "Agora was invited to a confederation, Atlas, by Ekklesia."
 - **Entry point.** A "Confederations" row on `ChatRoomDetailScreen`, shown in a keyed Marmot
@@ -728,7 +728,7 @@ withdraw, and the coordinator's device ends holding three verified admin lists.
 
 ## Phase 9: the upstream prerequisite
 
-Planned in detail, level by level, in [confederation-upstream.md](./confederation-upstream.md).
+Planned in detail, level by level, in [confederation-upstream.md](../confederation-upstream.md).
 
 **Done, and pushed.** zkp exports the DKG and signing steps; secp256k1-kmp binds them;
 bitcoin-kmp wraps them as `ConfederationDkg` and `ConfederationSigning`; the chain is bumped up to
@@ -761,7 +761,7 @@ procedure, with its Phase 0 FROST-unchanged check.
 ## Phase 10: the roster, derived the same way on every device
 
 Every participant derives the RPD independently, and it must come out byte-identical (as
-host-key ordering must in [shared-key-ceremony.md](./shared-key-ceremony.md#ordering)):
+host-key ordering must in [shared-key-ceremony.md](../shared-key-ceremony.md#ordering)):
 
 ```
 version, config_seq = 1, outer_epoch = 1, previous_rpd_hash = 0^32       genesis
@@ -794,7 +794,7 @@ identical bytes. An admin in two groups gets two distinct host keys. 129 roles i
 
 ## Phase 11: the ceremony
 
-> **Since [confederation-without-coordinator.md](./confederation-without-coordinator.md):** nobody opens it. Every admin joins from the statements their device holds;
+> **Since [confederation-without-coordinator.md](../confederation-without-coordinator.md):** nobody opens it. Every admin joins from the statements their device holds;
 > the room's id is the set of its people, the ceremony's id comes from the proposal and the attempt,
 > the session seed from a contribution in every person's 30381, and every device computes the
 > broadcast. 30380 and 30383 are not sent. A failed attempt is tried again as the next.
@@ -806,7 +806,7 @@ The room's subject is the confederation's name.
 
 > **Why NIP-17 and not a Marmot room.** The participants share no Marmot room, and creating
 > one needs every member's key package and a commit before the ceremony can start.
-> [subgroups.md](./subgroups.md#phase-10--the-ceremony-moves-into-the-parents-room) moved
+> [subgroups.md](../subgroups.md#phase-10--the-ceremony-moves-into-the-parents-room) moved
 > a subgroup's ceremony *into* a Marmot room because one already existed. Here none does,
 > and a NIP-17 room is what a group's own first ceremony uses.
 
@@ -843,7 +843,7 @@ The room's subject is the confederation's name.
 - **Joining is the only approval.** The member is asked once, on a screen that shows the
   groups, the roles, `T`, every `t_g` and who else is in it. Approving publishes the host
   keys (one per role this member holds). Everything after that runs by itself, as in
-  [automatic-key-ceremony.md](./automatic-key-ceremony.md).
+  [automatic-key-ceremony.md](../automatic-key-ceremony.md).
 - Once every host key is in, every device completes the roster and checks the
   coordinator's copy of it (sent in 30383) byte for byte.
 - Faults are values. A fault names the role, and the role is shown by group name and admin
@@ -883,9 +883,9 @@ group, rather than "17 of 21".
 
 ## Phase 13: the confederation's room
 
-> **Since [confederation-room-removal.md](./confederation-room-removal.md):** a confederation has no room of its own. Its signing runs in each member group's own room, carried between the groups' inboxes by their admins, and what this section says of the room no longer holds.
+> **Since [confederation-room-removal.md](../confederation-room-removal.md):** a confederation has no room of its own. Its signing runs in each member group's own room, carried between the groups' inboxes by their admins, and what this section says of the room no longer holds.
 
-> **Since [confederation-without-coordinator.md](./confederation-without-coordinator.md):** the first of the roster's people, sorted, makes the room, and the `k`-th
+> **Since [confederation-without-coordinator.md](../confederation-without-coordinator.md):** the first of the roster's people, sorted, makes the room, and the `k`-th
 > after `k` hours with none; a welcome from earlier in the order replaces the room a device holds.
 
 - `MarmotGroupCreation.createForConfederation(confederation)`, beside `createFor`:
@@ -901,7 +901,7 @@ group, rather than "17 of 21".
 - A joiner adopts the room only if the confederation key state verifies and the room id
   rederives from `X`, the check `GroupKeyStateManager.adopt` makes for a group.
 - **Governance until Part C.** The room is keyed, so
-  [member-admin-promotion.md](./member-admin-promotion.md)'s rule says every commit is a
+  [member-admin-promotion.md](../member-admin-promotion.md)'s rule says every commit is a
   proposal until the key signs it. Until confederation signing exists, nothing can sign, so
   the room is fixed at its founding members. That is acceptable for a first version and is
   said on its detail screen.
@@ -966,7 +966,7 @@ Kinds 30390 to 30399 are reserved for this phase now, so nothing else takes them
 - **Every admin of every group must join** (D11). One absent admin stalls the ceremony.
 - **Members of a group who are not admins learn little** until Part C's charter.
 - ~~**The coordinator cannot be replaced**~~ -- there is no coordinator any more
-  ([confederation-without-coordinator.md](./confederation-without-coordinator.md)). A lost
+  ([confederation-without-coordinator.md](../confederation-without-coordinator.md)). A lost
   phone is one admin's, and the proposal, the ceremony and the room go on without it.
 - **Not for value.** Upstream's warning stands, and the flag stays off in release.
 

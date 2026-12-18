@@ -659,7 +659,7 @@ can guard its members.
     guards a wallet for @alice*.
 
   Without these arms, both kinds fall to `else ->` and show raw JSON. That is the
-  failure mode [member-chronicle.md](../member-chronicle.md) names, and it is
+  failure mode [member-chronicle.md](./member-chronicle.md) names, and it is
   avoidable here.
 
 **Tests**, jvmTest, in the shape of `SubgroupManagerJvmTest`: a certificate whose

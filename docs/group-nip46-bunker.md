@@ -38,7 +38,8 @@ fail-closed:
 - after a successful new pairing, the secret rotates immediately and the visible bunker URI is
   rebuilt, so the old URI cannot pair another client;
 - an already-paired client can reconnect with `ack` after the secret has rotated for new pairings;
-- each request and signed response is correlated with the client and its authorization generation.
+- each `sign_event` request and its signed response is correlated with the client and its
+  authorization generation; ordinary RPC responses do not all share that correlation rule.
 
 Authorization is checked before a ceremony opens and again after quorum completion before any
 signed response is released. Revocation, stopping the bunker, or changing authorization generation
@@ -76,22 +77,27 @@ implies approval: it only permits the request to reach the admins' FROST proposa
 | Accepted `sign_event` requests per paired client | 10 per 60-second sliding window |
 | In-flight external FROST ceremonies, total | 4 |
 | In-flight external FROST ceremonies per client | 2 |
-| External signing timeout | 5 minutes |
+| External signing observation timeout | 5 minutes |
 | Pending responses in `GroupBunkerResponseGate` | 64 |
 | Unpaired requests per author / total | 10 / 100 per 60 seconds |
 | Tracked unpaired authors / remembered unpaired event ids | 512 / 1,024 |
 
-The response gate admits only the exact correlated encrypted response and uses one-time release
-state, so a late response after revocation or stop cannot be published as though it were still
-authorized. The websocket layer also places a bounded application queue in front of Ktor's bounded
-frame queue and rejects a full outgoing queue rather than growing without limit.
+The five-minute timeout bounds the running process's `withTimeout` observation of a signing
+session reaching `COMPLETE` or `FAILED`; it is not a durable cold-start expiry for stored FROST
+sessions. The response gate admits only the exact correlated encrypted **`sign_event` response**
+and uses one-time release state, so a late response after revocation or stop cannot be published as
+though it were still authorized. The websocket layer also places a bounded application queue in
+front of Ktor's bounded frame queue and rejects a full outgoing queue rather than growing without
+limit.
 
 ### Relay validation and UI lifecycle
 
 Bunker relays must normalize to secure **`wss://`** public-host URLs. Plaintext `ws://`, localhost,
 `.local`, non-public literal IPv4/IPv6 addresses, embedded userinfo, and local-network or
-cloud-metadata destinations are refused outside an explicit local-test opt-in. At least one valid
-relay and at most five are required.
+cloud-metadata destinations are refused outside an explicit local-test opt-in. This validation is
+URL and host classification, not DNS resolution or IP pinning: it rejects local-looking hostnames
+and non-public literal addresses but does not by itself prove a hostname resolves publicly or
+provide complete DNS-rebinding protection. At least one valid relay and at most five are required.
 
 The group detail screen exposes **Start**, **Copy URI**, and **Stop** controls whenever the bunker
 manager exists and the identity can sign; there is no separate experimental-feature flag gate.
@@ -125,9 +131,14 @@ remote signer protocol cannot supply raw key bytes.
 
 `RemoteSignerStore` serializes the seed with the remote-signer configuration into encrypted
 **`remote-signers.dat`**, beside `nostr-credentials.dat`, using the same keystore key and verified
-atomic move. A local mnemonic/nsec identity instead rederives this seed from its raw nostr private
-key. A per-ceremony or per-role host secret derived from the seed is not itself stored. See
-[confederation-upstream.md](./confederation-upstream.md) for that role-derivation boundary.
+atomic move. A local mnemonic/nsec identity instead **defaults** to deriving this seed from its raw
+nostr private key. When a remote identity becomes local, `preserveRemoteHostSeed` first preserves
+the existing seed in encrypted `host-key-seeds.dat`, and `hostKeySeedOverride` then takes
+precedence over that default. `HostKeySeedStore` reloads the override at startup, while
+`KeyRecoveryScreen` exposes the group host-key backup for remote and override-backed identities.
+Backup and restoration therefore preserve host identity rather than deriving a replacement from
+the new local key. A per-ceremony or per-role host secret derived from the seed is not itself
+stored. See [confederation-upstream.md](./confederation-upstream.md) for that boundary.
 
 The remote-signer file is an identity-store concern; it is not part of the Group DM GZE3 column
 migration described in [storage-security.md](./storage-security.md).

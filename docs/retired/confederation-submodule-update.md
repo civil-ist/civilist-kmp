@@ -110,7 +110,7 @@ This worktree (`claude/submodule-update-bitcoin-kmp-5aa639`) has the submodule r
 checked out. `lightning-kmp-app/` is empty.
 
 1. **Shared `.git/modules`.** Linked worktrees share `.git/modules/` with the main checkout
-   ([jvm-target.md](./jvm-target.md)). The main checkout currently has every level on a
+   ([jvm-target.md](../jvm-target.md)). The main checkout currently has every level on a
    `claude/dependency-update` branch, except zkp, which is detached at
    `origin/claude/frost-share-refresh`. All five are clean. Record
    `git submodule status --recursive` in the main checkout before you start. Restore it at the
@@ -299,8 +299,8 @@ resolve it by version. If a tagging scheme gets chosen, tag the fast-forwarded `
 ## Phase 6: Giza uses confederation (not part of this update)
 
 Nothing in Giza is a confederation today. The obvious use is a subgroup structure in which a parent
-room's key is held by its subgroups ([subgroups.md](./subgroups.md)). Building it is a feature and
-needs its own document in the manner of [shared-key-ceremony.md](./shared-key-ceremony.md), and it
+room's key is held by its subgroups ([subgroups.md](../subgroups.md)). Building it is a feature and
+needs its own document in the manner of [shared-key-ceremony.md](../shared-key-ceremony.md), and it
 is blocked on upstream:
 
 - The distributed DKG and signing rounds must be public in zkp, and wrapped in bitcoin-kmp, before
@@ -313,7 +313,7 @@ is blocked on upstream:
 
 ## Afterwards
 
-[giza-wallet-removal.md](./giza-wallet-removal.md) Phase 7b plans to make bitcoin-kmp Giza's own
+[giza-wallet-removal.md](../giza-wallet-removal.md) Phase 7b plans to make bitcoin-kmp Giza's own
 submodule and drop lightning-kmp-app. It has not been built. If it lands, this chain shortens to
 three levels and Phases 1–3 collapse into one bump. The two don't conflict: do this update now,
 and 7b starts from a bitcoin-kmp that already has confederation.

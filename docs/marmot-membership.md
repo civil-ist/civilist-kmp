@@ -8,17 +8,30 @@ Immediate future-epoch application is still rejected, but the event is not neces
 100, with room and identity recovery entry points. The arrival race described below therefore has
 an automatic recovery path rather than an absolute no-queue/no-replay outcome.
 
-Governed current-profile invites have an additional authorization stage. `inviteMember` calls
-`GovernanceManager.propose`, and the carried commit is broadcast only after the group's threshold
-signature; the Welcome follows relay acceptance of that commit. It is not an unconditional direct
-kind-445 broadcast.
+Non-founding governed current-profile invites have an additional authorization stage:
+`inviteMember` calls `GovernanceManager.propose`, and the carried commit is broadcast only after
+the group's threshold signature; the Welcome follows relay acceptance of that commit. The founding
+`Add` for a room containing only its creator is the explicit exception: `isOneMemberInitialGroupCreation`
+installs that commit immediately rather than waiting for quorum, since no peer can be forked by a
+failed publish. It is not an unconditional direct kind-445 broadcast.
 
 For sequential invites, current-profile `liveGroupFor` reads manager-backed state, while the legacy
 path re-reads the stored row. A current-profile room can also refuse another commit while an
-earlier one awaits relay acceptance. Missing key packages produce `Outcome.BlockedOn` or
-`FoundingInvite.BlockedOn`, with display names shown by `DkgRitualScreen`; they are not log-only.
+earlier one awaits relay acceptance. Missing key packages produce typed `Outcome.BlockedOn` or
+`FoundingInvite.BlockedOn` outcomes, not only logs. For coordinator-driven creation,
+`DkgRitualViewModel` maps `Outcome.BlockedOn` to display names and `DkgRitualScreen` shows a waiting
+callout asking those members to open the app so their devices can publish the required keys; the
+`FoundingInvite.BlockedOn` type alone does not imply that every such outcome has the same UI.
 Finally, immediate Welcome delivery uses room/user relays; only the deferred acknowledgement path
 in `DatabaseNostrRepository` still passes `Relays.DefaultDMRelayList` explicitly.
+
+Batching has the same one-commit outcome but different mechanics by profile: current-profile rooms
+use `stageAddMembers` plus `installState`, while legacy rooms use `proposeAdd` plus `commit`.
+Current creation entry points are `MarmotGroupCreation.create` and `finishFoundingInvite` through
+`ChatRepository.addMembers`; `DkgRitualViewModel.createAdminGroup` delegates to `createMarmotGroup`.
+The failure-line writer list also includes `MarmotOutboundDao.addMembersToChatRoomTx` and the
+superseded/follow-through paths in `DatabaseNostrRepository`, not only `deliveryWelcome` and
+`DatabaseChatRepository`.
 
 How members join an MLS group in this app, why the current shape has a silent
 failure mode, and what to do about it.

@@ -17,13 +17,17 @@ saying these columns are still plaintext.
 See [storage-security.md](./storage-security.md) for the cipher envelope, migration anchors, and
 verified WAL/VACUUM behavior behind those statements.
 
+The public-share table belongs to `KeyShareGeneration.publicShares` in participant-id order;
+`KeyShareMember` has no per-member `publicShare` field. The schema description below should use the
+generation row as the owner of that table.
+
 The goal: give every member of a group a new share of the **same** threshold key, so the group
 signs as it always has (same key, same room, same certificates) while the shares it held before
 stop being useful. Those old shares may be a lost phone's, a removed member's, or a database a
 backup service still holds.
 
 This is a phased plan, built: every phase is in, one or two commits each, with the gaps named in the table below. It was written against `d4dd87f2` on 2026-11-19,
-right after [submodule-refresh.md](./submodule-refresh.md) carried reduced (v2) FROST enrollment
+right after [submodule-refresh.md](./retired/submodule-refresh.md) carried reduced (v2) FROST enrollment
 up to Giza. Read [shared-key-ceremony.md](./shared-key-ceremony.md) and
 [shared-key-derivation.md](./shared-key-derivation.md) first. Everything below assumes the
 ceremony they describe and the rule that a room's id *is* the key it signs with.
@@ -273,7 +277,7 @@ every member of the room can read those.**
 
 Four parts.
 
-- **A** (1–4) is library work, below Giza. It follows [submodule-refresh.md](./submodule-refresh.md)
+- **A** (1–4) is library work, below Giza. It follows [submodule-refresh.md](./retired/submodule-refresh.md)
   procedurally.
 - **B** (5–6) makes Giza ready for a share to change, and changes no behaviour.
 - **C** (7–8) is the refresh itself.
@@ -364,7 +368,7 @@ are unchanged.
 
 #### Phase 4: carry it up the chain
 
-Follow [submodule-refresh.md](./submodule-refresh.md) exactly:
+Follow [submodule-refresh.md](./retired/submodule-refresh.md) exactly:
 
 - a worktree with its own submodule checkout;
 - a branch per level;

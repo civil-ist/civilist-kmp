@@ -9,6 +9,11 @@ restart/Room restoration no longer depends only on the engine keeping a live gro
 separate limitation: `RetainedEpochAppGuard` rejects them unless full sender context and signature
 verification are available.
 
+Encryption at rest is no longer merely “unchanged behind one interface.” `RoomMlsGroupStateStore`
+uses XChaCha20-Poly1305 under a platform-KeyStore-wrapped database DEK, and `EncryptedChatRoomDao`
+enforces it transparently for `ChatRoom.mlsGroupState`. See
+[storage-security.md](./storage-security.md) for the current envelope and migration contract.
+
 quartz 1.15.2 implements the restructured Marmot protocol -- what its own comments
 call the *current profile*, against the *legacy* MIP-era profile this app speaks --
 and bumping the version gives the app almost none of it. The pipeline that decides
@@ -852,7 +857,7 @@ refuses an old build's KeyPackage with a clear message at the add step, which is
 ugly rather than dangerous, and it stops as soon as they upgrade. Existing legacy
 rooms are unaffected forever; a room that wants to be on the current profile is a
 new room, and the members who join it late are handed its history by
-[a chronicle](./member-chronicle.md), which is the mechanism that already exists
+[a chronicle](./retired/member-chronicle.md), which is the mechanism that already exists
 for exactly that gap.
 
 **The retirement.** One KeyPackage lifetime -- thirty days -- after the flip, the

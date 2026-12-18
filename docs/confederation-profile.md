@@ -6,11 +6,16 @@ A change is expired **at or after** `expiresAt`; an answer counts only when its 
 **strictly before** that boundary, and expiry is evaluated before endorsement or decline. Profile
 supersession uses both time and id: another signed kind:0 wins with a later `created_at`, or with
 the same timestamp and a lexicographically smaller event id. Any other signed charter supersedes a
-charter; a post is not superseded by this rule.
+charter; a post is not superseded by this rule. That lower-id supersession comparison is distinct
+from `GroupNostrProfile.newestAmong`, which selects the current profile using `maxWithOrNull` on
+`(signedAt, signedEvent.id)` and therefore chooses the **highest** id on an equal timestamp.
 
 Availability is not “yes wherever the group vouched” alone. A seat answers yes only when its group
 vouched, the seat remains a current member, and this device can open that seat's recovery package
-with `shareOf`. A person with no remaining usable seat does not join or answer a new attempt.
+with `shareOf`. Otherwise it answers no for that seat. If every answer is no, the device still
+publishes the all-`NO` availability and records `declinedAt`; it does not remain silent merely
+because its roster seats are unusable. Only a person with no current role seats at all does not
+join or answer a new attempt.
 
 An endorsed running attempt fails after **ten minutes without activity relevant to its current
 stage**. `ConfederationChangeFollowThrough` sweeps every minute, then applies the existing
@@ -24,7 +29,7 @@ to every other group's inbox**. The other groups endorse it or object, each by i
 Once enough groups have endorsed, the confederation signs the new profile and it is published.
 Nobody is asked a second time.
 
-Read [confederation.md](./confederation.md) (Parts B and C: the key, the room, the nested
+Read [confederation.md](./retired/confederation.md) (Parts B and C: the key, the room, the nested
 signing), then [confederation-without-coordinator.md](./confederation-without-coordinator.md),
 whose statements, seals and refusals this plan reuses for a new kind of statement, and
 [group-inbox.md](./group-inbox.md), which carries them.
@@ -86,7 +91,7 @@ receives nothing. The working tree adds a banner that links the room to its cere
 formation, the banner has nothing to point to.
 
 **The confederation's profile is edited by people, not groups.** Phase 15 of
-[confederation.md](./confederation.md) opened the existing editors in the confederation's room.
+[confederation.md](./retired/confederation.md) opened the existing editors in the confederation's room.
 `EditGroupNostrProfileViewModel` sees `canSignAsConfederation` and sends the kind:0 to
 `ChatRepository.proposeAsConfederation`, which calls `ConfederationSigningManager.propose`. Every
 role holder is then asked in that room (30391), as a person. The groups never decide anything as
@@ -240,7 +245,7 @@ objected, and `N` and `T` are the confederation's.
 | `OPEN` | otherwise |
 
 An answer counts only if its own `created_at` is at or before the expiry. This is the
-existing rule ([confederation.md](./confederation.md) D8), so whether a change was endorsed in
+existing rule ([confederation.md](./retired/confederation.md) D8), so whether a change was endorsed in
 time does not depend on when a device heard of it.
 
 **The rule is `T` of `N`, not all of `N`.** `T` is what the groups agreed to when they formed
@@ -459,7 +464,7 @@ Then this document and its row in [README.md](./README.md), and before code:
 
 | check | result |
 |---|---|
-| 1. the kinds | **free.** Neither 9435–9438 nor 30396 appears in quartz 2.20.1's sources or anywhere in the app; [confederation.md](./confederation.md)'s Phase 0 found nothing in the NIP table between 9321 and 9734 |
+| 1. the kinds | **free.** Neither 9435–9438 nor 30396 appears in quartz 2.20.1's sources or anywhere in the app; [confederation.md](./retired/confederation.md)'s Phase 0 found nothing in the NIP table between 9321 and 9734 |
 | 2. a mixed batch | **does not pass today, and both obstacles are ours.** `ConfederationRefusal.of` declines any batch with a non-seal in it as `SHAPE`, and `InboxReplies.wrapAndOwe` sends nothing when a session has more items than its manifest has seals. Phase 2 teaches both about the one voucher, rather than signing it in a second session: a second session is a second question to the quorum |
 | 3. size | **a 4 KB profile does not fit twelve groups** (118 KB against 60 KB): every seal carries the whole kind:0. The largest profile text that fits, by groups: 13.6 KB for 2, 7.3 KB for 4, 4.1 KB for 6, 2.9 KB for 8, 1.8 KB for 10, **1.1 KB for 12**. D2 now says so, and the form gives the reason in a profile's terms |
 | 4. pin today | `ConfederationSigningJvmTest`'s first case already pins it: a role holder's kind:0 through `ConfederationSigningManager.propose` signs with no group asked. Phase 5 flips it. The room's member list is pinned by Phase 7's own test |
@@ -544,7 +549,7 @@ or after it closed). Where it differs from the above:
 - `GroupInboxManager` routes rumors of `PROFILE_CHANGE_KINDS` to `ConfederationProfileManager.record`
   beside the existing `ConfederationManager.recordStatement` call, storing them with their seal.
   A 9436 or 9437 that arrives before its 9435 is stored and gets its line once the 9435 arrives.
-  This is the same fix Phase 7 of [confederation.md](./confederation.md) needed.
+  This is the same fix Phase 7 of [confederation.md](./retired/confederation.md) needed.
 - The lines of D8, and `NotificationClassifier`'s one new case.
 
 Tests: `ConfederationProfileReceiveJvmTest`, covering out-of-order arrival, a seal from a group
@@ -737,7 +742,7 @@ and the one-minute sweep are guesses until a device run says otherwise.
   9434 over is a refusal and a form each. That is the obvious next plan.
 - **Admins who joined after formation** cannot sign for the confederation. They hold no role,
   because the room and the roster are fixed at the founders until governance is built
-  ([confederation.md](./confederation.md), Phase 15). They *can* propose and endorse, because
+  ([confederation.md](./retired/confederation.md), Phase 15). They *can* propose and endorse, because
   those are their group's statements, and a voucher is their group's.
 - **A newly promoted admin cannot read changes proposed before their promotion**
   ([group-inbox.md](./group-inbox.md) D15). Their group's later answers still work, because each

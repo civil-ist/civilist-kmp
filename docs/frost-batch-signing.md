@@ -25,7 +25,7 @@ chapter is the first caller, and needed a second form of them; see
 
 *The chapter, the dialect and the artifact screens this note cites have since
 been removed, with the rest of the nip30303 documents
-([ceremony-creation.md](./ceremony-creation.md)). The batch machinery stays; the
+([ceremony-creation.md](./retired/ceremony-creation.md)). The batch machinery stays; the
 group wallet's spends are its callers now.*
 
 The headline: **there is no such thing as one FROST signature over many

@@ -22,9 +22,11 @@ The current classification, transport, and erasure contract is broader than the 
   in [storage-security.md](./storage-security.md). Signed Group DM seals are redacted and deleted,
   proposals are sanitized, and a nonterminal signing session is failed. Inbox signed seals are a
   separate path and must not be inferred from the Group DM rule.
-- Every opened wrap carrying an expired inbox rumor is blanked, including duplicate opened wraps.
-  Duplicate wrap ciphertext is blanked immediately, so no duplicate ciphertext survives expiry by
-  hiding behind the first `GroupInboxMessage.wrapId` reference.
+- Non-expired CARRIED (30379/30398) and confederation statement/change (9430–9437) wraps are marked
+  opened and retained. Expired CARRIED wraps are dropped and blanked before dispatch; regular
+  expired inbox wraps are blanked at expiry; duplicate or otherwise unfiled opened inbox wraps are
+  blanked immediately; and an evicted `GroupInboxMessage`'s wrap is blanked before the message row
+  is deleted.
 - Reactions are stored in Room v64's `ChatReaction` with emoji and `expiresAt`. Expiry deletes a
   reaction by its own event id, by its target, and independently when its own expiry falls due.
 - Durable `FrostSignerMessage` publication markers, and backfill from a still-queued payload, stop
