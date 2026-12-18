@@ -232,6 +232,7 @@ internal class GroupBunkerTransportSigner(
     private val gate: GroupBunkerResponseGate,
     private val responseCorrelation: suspend () -> GroupBunkerResponseCorrelation?,
     private val completeCorrelation: suspend (GroupBunkerResponseCorrelation) -> Unit,
+    private val beforeSignCheck: (suspend () -> Boolean)? = null,
 ) : com.vitorpamplona.quartz.nip01Core.signers.NostrSigner(delegate.pubKey) {
     override fun isWriteable(): Boolean = delegate.isWriteable()
 
@@ -243,6 +244,10 @@ internal class GroupBunkerTransportSigner(
         tags: Array<Array<String>>,
         content: String,
     ): T {
+        if (beforeSignCheck != null && !beforeSignCheck.invoke()) {
+            gate.revoke()
+            throw SigningRejectedException("Group bunker key was retired or revoked before response signing")
+        }
         val signed = delegate.sign<T>(createdAt, kind, tags, content)
         gate.onResponseSigned(signed.id, responseCorrelation(), completeCorrelation)
         return signed

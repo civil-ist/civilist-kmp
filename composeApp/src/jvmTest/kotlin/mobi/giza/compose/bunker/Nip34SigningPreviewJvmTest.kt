@@ -73,7 +73,10 @@ class Nip34SigningPreviewJvmTest {
         )
 
         val state = assertNotNull(Nip34RepositoryState.parseState(event))
-        assertEquals("test-repo-nip-46", state.repoId)
+        assertEquals("test-repo-\u202Enip-46", state.repoId)
+        assertEquals("test-repo-\\u202Enip-46", state.displayRepoId)
+        assertTrue(state.hasUnsafeIdentifiers)
+        assertTrue(state.hasExtraTags)
         assertEquals("refs/heads/main", state.headRef)
         assertEquals("main", state.shortHeadRef)
         assertTrue(state.hasNonEmptyContent)
@@ -84,7 +87,7 @@ class Nip34SigningPreviewJvmTest {
 
         val summary = ProposedEvent.summarize(event)
         assertEquals("Git repository state (NIP-34)", summary.label)
-        assertEquals("test-repo-nip-46 · main → d9672fa", summary.detail)
+        assertEquals("test-repo-\\u202Enip-46 · main → d9672fa", summary.detail)
     }
 
     @Test
@@ -163,7 +166,7 @@ class Nip34SigningPreviewJvmTest {
         )
 
         val parsed = assertNotNull(Nip34RepositoryState.parseAnnouncement(announcement))
-        assertEquals("Test Repo", parsed.name)
+        assertEquals("Test\\u202E Repo", parsed.name)
         assertEquals(listOf("https://gitworkshop.dev/repo"), parsed.webUrls)
         // Mixed relay list containing localhost is rejected by strict validateBunkerRelays
         assertEquals(emptyList(), parsed.relays)
@@ -230,8 +233,8 @@ class Nip34SigningPreviewJvmTest {
             signer = reviewer,
             kind = 31980,
             tags = arrayOf(
-                arrayOf("d", "civil-ist/giza-kmp#99:$commitSha"),
-                arrayOf("repo", "civil-ist/giza-kmp"),
+                arrayOf("d", "civil-ist/test-repo-nip-46#99:$commitSha"),
+                arrayOf("repo", "civil-ist/test-repo-nip-46"),
                 arrayOf("pr", "99"),
                 arrayOf("commit", commitSha),
                 arrayOf("verdict", "approve"),
@@ -262,10 +265,18 @@ class Nip34SigningPreviewJvmTest {
             sig = "0".repeat(128),
         )
 
+        val unauthenticatedMatches = Nip34RepositoryState.extractMatches(
+            proposed = proposed,
+            fetchedEvents = listOf(rootPr, prUpdate, patch, attestation, wrongRepoPr, forgedPr),
+            queriedRelays = listOf("wss://relay.ngit.dev/"),
+        )
+        assertEquals(0, unauthenticatedMatches.matchedAttestations.size, "must not trust 31980 without trusted panel signer set")
+
         val matches = Nip34RepositoryState.extractMatches(
             proposed = proposed,
             fetchedEvents = listOf(rootPr, prUpdate, patch, attestation, wrongRepoPr, forgedPr),
             queriedRelays = listOf("wss://relay.ngit.dev/"),
+            trustedAttestationSigners = setOf(reviewer.pubKey),
         )
 
         assertEquals(1, matches.matchedPrs.size)
@@ -387,6 +398,225 @@ class Nip34SigningPreviewJvmTest {
             assertEquals(1, enriched.lookup.matchedPrs.size)
             assertEquals("Update README via PR", enriched.lookup.matchedPrs.single().subject)
             assertNull(enriched.lookup.errorMessage)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `drops third-party 1619 updates and unbound 31980 attestations`() = runBlocking {
+        val repoOwner = NostrSignerInternal(KeyPair())
+        val legitAuthor = NostrSignerInternal(KeyPair())
+        val attacker = NostrSignerInternal(KeyPair())
+        val reviewer = NostrSignerInternal(KeyPair())
+        val attackerCommit = "1111111111111111111111111111111111111111"
+        val olderCommit = "2222222222222222222222222222222222222222"
+        val repoCoord = "30617:${repoOwner.pubKey}:my-repo"
+
+        val proposed = Nip34RepositoryState.parseState(
+            Event(
+                id = "a".repeat(64),
+                pubKey = repoOwner.pubKey,
+                createdAt = 500L,
+                kind = 30618,
+                tags = arrayOf(
+                    arrayOf("d", "my-repo"),
+                    arrayOf("HEAD", "ref: refs/heads/main"),
+                    arrayOf("refs/heads/main", attackerCommit),
+                ),
+                content = "",
+                sig = "0".repeat(128),
+            ),
+        )!!
+
+        val rootPr = signedEvent(
+            signer = legitAuthor,
+            kind = 1618,
+            tags = arrayOf(
+                arrayOf("a", repoCoord),
+                arrayOf("subject", "Legit PR by trusted author"),
+                arrayOf("c", olderCommit),
+            ),
+            createdAt = 400L,
+        )
+        val crossRepoRootPr = signedEvent(
+            signer = attacker,
+            kind = 1618,
+            tags = arrayOf(
+                arrayOf("a", "30617:${repoOwner.pubKey}:other-repo"),
+                arrayOf("subject", "Cross repo root PR"),
+                arrayOf("c", olderCommit),
+            ),
+            createdAt = 405L,
+        )
+        // Attacker points E to legitAuthor's root PR -> must be dropped
+        val spoofedUpdate = signedEvent(
+            signer = attacker,
+            kind = 1619,
+            tags = arrayOf(
+                arrayOf("a", repoCoord),
+                arrayOf("E", rootPr.id),
+                arrayOf("P", legitAuthor.pubKey),
+                arrayOf("c", attackerCommit),
+            ),
+            createdAt = 450L,
+        )
+        // Same author but P tag points at someone else -> must be dropped
+        val mismatchedPTagUpdate = signedEvent(
+            signer = attacker,
+            kind = 1619,
+            tags = arrayOf(
+                arrayOf("a", repoCoord),
+                arrayOf("E", crossRepoRootPr.id),
+                arrayOf("P", legitAuthor.pubKey),
+                arrayOf("c", attackerCommit),
+            ),
+            createdAt = 455L,
+        )
+        // Trusted reviewer attestation for a different repo or wrong d tag -> must be dropped
+        val wrongRepoAttestation = signedEvent(
+            signer = reviewer,
+            kind = 31980,
+            tags = arrayOf(
+                arrayOf("d", "civil-ist/other-repo#9:$attackerCommit"),
+                arrayOf("repo", "civil-ist/other-repo"),
+                arrayOf("pr", "9"),
+                arrayOf("commit", attackerCommit),
+                arrayOf("verdict", "approve"),
+            ),
+            createdAt = 460L,
+        )
+        val mismatchedDTagAttestation = signedEvent(
+            signer = reviewer,
+            kind = 31980,
+            tags = arrayOf(
+                arrayOf("d", "tampered-d-tag"),
+                arrayOf("repo", "civil-ist/my-repo"),
+                arrayOf("pr", "9"),
+                arrayOf("commit", attackerCommit),
+                arrayOf("verdict", "approve"),
+            ),
+            createdAt = 461L,
+        )
+
+        val result = Nip34RepositoryState.extractMatches(
+            proposed = proposed,
+            fetchedEvents = listOf(
+                rootPr,
+                crossRepoRootPr,
+                spoofedUpdate,
+                mismatchedPTagUpdate,
+                wrongRepoAttestation,
+                mismatchedDTagAttestation,
+            ),
+            queriedRelays = listOf("wss://relay.ngit.dev/"),
+            trustedAttestationSigners = setOf(reviewer.pubKey),
+        )
+        assertTrue(result.matchedPrs.isEmpty(), "third-party and cross-repo 1619 updates must be rejected")
+        assertTrue(result.matchedAttestations.isEmpty(), "mismatched repo and d-tag attestations must be rejected")
+    }
+
+    @Test
+    fun `preserves raw bidi refs without colliding and flags unsafe identifiers`() {
+        val owner = NostrSignerInternal(KeyPair()).pubKey
+        val mainSha = "1".repeat(40)
+        val spoofSha = "2".repeat(40)
+        val spoofRef = "refs/heads/ma\u202Ein"
+
+        val event = Event(
+            id = "e".repeat(64),
+            pubKey = owner,
+            createdAt = 500L,
+            kind = 30618,
+            tags = arrayOf(
+                arrayOf("d", "test-repo"),
+                arrayOf("HEAD", "ref: refs/heads/main"),
+                arrayOf("refs/heads/main", mainSha),
+                arrayOf(spoofRef, spoofSha),
+            ),
+            content = "",
+            sig = "0".repeat(128),
+        )
+
+        val parsed = assertNotNull(Nip34RepositoryState.parseState(event))
+        assertTrue(parsed.hasUnsafeIdentifiers)
+        assertEquals(2, parsed.refs.size, "bidi ref must not collide with clean refs/heads/main")
+        assertEquals(setOf("refs/heads/main", spoofRef), parsed.refs.map { it.ref }.toSet())
+        val spoofEntry = parsed.refs.single { it.ref == spoofRef }
+        assertEquals("ma\\u202Ein", spoofEntry.shortRef)
+        assertEquals(spoofSha, spoofEntry.commitSha)
+    }
+
+    @Test
+    fun `local history scopes strictly by ownerPubKey and breaks timestamp ties by lowest ID`() = runBlocking {
+        val groupSigner = NostrSignerInternal(KeyPair())
+        val storedKeySigner = NostrSignerInternal(KeyPair())
+        val chatRoomId: HexKey = groupSigner.pubKey
+        val repoId = "shared-repo"
+        val groupSha = "3".repeat(40)
+        val storedOldSha = "4".repeat(40)
+        val storedNewSha = "5".repeat(40)
+
+        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>()).also { openDbs += it }
+        val profileEventId = "p$chatRoomId".take(64)
+        db.nostrEventDao().upsert(
+            NostrEvent(id = profileEventId, pubKey = chatRoomId, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)),
+        )
+        db.profileDao().upsert(Profile(publicKey = chatRoomId, nostrEventId = profileEventId))
+        db.chatRoomDao().upsert(ChatRoom(id = chatRoomId, userPublicKey = chatRoomId, subject = "Group", description = null, mlsGroupState = null))
+
+        // Group key signed state for `shared-repo` in this room
+        val groupSigned = signedEvent(
+            signer = groupSigner,
+            kind = 30618,
+            tags = arrayOf(arrayOf("d", repoId), arrayOf("refs/heads/main", groupSha)),
+            createdAt = 1_797_588_000L,
+        )
+        db.groupSignedEventDao().record(GroupSignedEvent.fromEvent(groupSigned, chatRoomId))
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val frostRepo = DatabaseFrostSigningRepository(db, scope)
+            // Stored key proposes state for `shared-repo` in the SAME room: must NOT diff against group key's history
+            val storedProposed = Event(
+                id = "b".repeat(64),
+                pubKey = storedKeySigner.pubKey,
+                createdAt = 1_797_589_000L,
+                kind = 30618,
+                tags = arrayOf(arrayOf("d", repoId), arrayOf("HEAD", "ref: refs/heads/main"), arrayOf("refs/heads/main", storedNewSha)),
+                content = "",
+                sig = "",
+            )
+            val isolated = assertNotNull(
+                Nip34ContextLookup.buildLocalPreview(
+                    chatRoomId = chatRoomId,
+                    proposedEvent = storedProposed,
+                    frostSigningRepository = frostRepo,
+                ),
+            )
+            assertFalse(isolated.previousStateFound, "group key history must not leak into stored-nsec preview")
+
+            // Tie-break test: two relay events at same createdAt -> NIP-01 picks lexicographically lower event ID
+            val lowIdEvent = Event(
+                id = "0".repeat(64),
+                pubKey = storedKeySigner.pubKey,
+                createdAt = 1_797_588_500L,
+                kind = 30618,
+                tags = arrayOf(arrayOf("d", repoId), arrayOf("refs/heads/main", storedOldSha)),
+                content = "",
+                sig = "0".repeat(128),
+            )
+            // Use valid signed events so enrichFromRelays verification keeps both
+            val s1 = signedEvent(storedKeySigner, 30618, arrayOf(arrayOf("d", repoId), arrayOf("refs/heads/main", storedOldSha)), createdAt = 1_797_588_500L)
+            val s2 = signedEvent(storedKeySigner, 30618, arrayOf(arrayOf("d", repoId), arrayOf("refs/heads/main", groupSha)), createdAt = 1_797_588_500L)
+            val expectedPrev = if (s1.id < s2.id) storedOldSha else groupSha
+            val tied = Nip34ContextLookup.enrichFromRelays(
+                preview = isolated,
+                proposedEvent = storedProposed,
+                fetchEvents = { _, _ -> listOf(s1, s2, lowIdEvent) },
+            )
+            assertTrue(tied.previousStateFound)
+            assertEquals(expectedPrev, tied.refDiffs.single().previousSha)
         } finally {
             scope.cancel()
         }

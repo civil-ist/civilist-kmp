@@ -1336,6 +1336,7 @@
     <string name="nip34_advisory_notice">Relay context is advisory. For unreviewed direct pushes, commit contents may not be published until this event is signed.</string>
     <string name="nip34_direct_push_warning">Direct push — no published PR or patch on queried relays matched these commit SHAs.</string>
     <string name="nip34_unexpected_content_warning">Warning: this state event includes unexpected non-empty content. Inspect the raw event before signing.</string>
+    <string name="nip34_unsafe_identifier_warning">Warning: repository or ref names contain hidden control or bidirectional characters (shown escaped). Inspect the raw event carefully.</string>
     <string name="nip34_retry_lookup">Retry lookup</string>
     <string name="nip34_inspect_raw_event">Inspect raw event</string>
     <string name="nip34_hide_raw_event">Hide raw event</string>

@@ -60,9 +60,12 @@ object Nip34RepositoryState {
         val headRef: String?,
         val refs: List<Nip34RefEntry>,
         val hasNonEmptyContent: Boolean,
+        val displayRepoId: String = BunkerSanitizer.escapeControlOrBidi(repoId, 128),
+        val hasUnsafeIdentifiers: Boolean = false,
+        val hasExtraTags: Boolean = false,
     ) {
         val shortHeadRef: String?
-            get() = headRef?.let(::shortenRef)
+            get() = headRef?.let { BunkerSanitizer.escapeControlOrBidi(shortenRef(it), 256) }
 
         val targetCommitShas: Set<String>
             get() = refs.mapTo(linkedSetOf()) { it.commitSha }
@@ -80,6 +83,7 @@ object Nip34RepositoryState {
 
     data class Nip34RepoMetadata(
         val repoId: String,
+        val ownerPubKey: HexKey = "",
         val name: String? = null,
         val description: String? = null,
         val webUrls: List<String> = emptyList(),
@@ -154,54 +158,87 @@ object Nip34RepositoryState {
 
     fun parseState(event: Event, fallbackOwnerPubKey: HexKey = ""): Nip34ParsedState? {
         if (event.kind != KIND_REPO_STATE) return null
-        val repoId = tagValue(event.tags, "d")?.let { BunkerSanitizer.cleanBound(it, 128) }?.takeIf { it.isNotEmpty() }
+        val rawRepoId = tagValue(event.tags, "d")?.takeIf { it.isNotEmpty() && it.length <= 256 }
             ?: return null
         val owner = event.pubKey.ifBlank { fallbackOwnerPubKey }.trim().lowercase()
 
+        var seenDTag = false
         var headRef: String? = null
+        var hasUnsafe = BunkerSanitizer.hasControlOrBidi(rawRepoId)
+        var hasExtraTags = false
         val refs = ArrayList<Nip34RefEntry>()
         val seenRefs = HashSet<String>()
 
         for (tag in event.tags) {
-            if (tag.size < 2) continue
-            val key = tag[0]
-            if (key == "HEAD" && headRef == null) {
-                val rawHead = tag[1].trim()
-                val parsedHead = if (rawHead.startsWith("ref:")) rawHead.removePrefix("ref:").trim() else rawHead
-                headRef = BunkerSanitizer.cleanBound(parsedHead, 256).takeIf { it.isNotEmpty() }
+            if (tag.size < 2) {
+                hasExtraTags = true
                 continue
             }
-            if (!key.startsWith("refs/")) continue
-            val refName = BunkerSanitizer.cleanBound(key, 256)
+            val key = tag[0]
+            if (key == "d") {
+                if (seenDTag) hasExtraTags = true
+                seenDTag = true
+                continue
+            }
+            if (key == "HEAD") {
+                if (headRef == null) {
+                    val rawHead = tag[1].trim()
+                    val parsedHead = if (rawHead.startsWith("ref:")) rawHead.removePrefix("ref:").trim() else rawHead
+                    if (parsedHead.isNotEmpty() && parsedHead.length <= 256) {
+                        if (BunkerSanitizer.hasControlOrBidi(parsedHead)) hasUnsafe = true
+                        headRef = parsedHead
+                    } else {
+                        hasExtraTags = true
+                    }
+                } else {
+                    hasExtraTags = true
+                }
+                continue
+            }
+            if (!key.startsWith("refs/")) {
+                hasExtraTags = true
+                continue
+            }
+            val rawRefName = key
             val sha = tag[1].trim().lowercase()
-            if (refName.isEmpty() || !isValidCommitSha(sha) || !seenRefs.add(refName)) continue
+            if (rawRefName.isEmpty() || rawRefName.length > 256 || !isValidCommitSha(sha) || !seenRefs.add(rawRefName)) {
+                hasExtraTags = true
+                continue
+            }
+            if (BunkerSanitizer.hasControlOrBidi(rawRefName)) {
+                hasUnsafe = true
+            }
             val ancestors = tag.drop(2)
                 .map { it.trim().lowercase() }
                 .filter(::isValidCommitSha)
                 .distinct()
             refs += Nip34RefEntry(
-                ref = refName,
-                shortRef = shortenRef(refName),
-                kind = classifyRef(refName),
+                ref = rawRefName,
+                shortRef = BunkerSanitizer.escapeControlOrBidi(shortenRef(rawRefName), 256),
+                kind = classifyRef(rawRefName),
                 commitSha = sha,
                 ancestors = ancestors,
             )
         }
 
         return Nip34ParsedState(
-            repoId = repoId,
+            repoId = rawRepoId,
+            displayRepoId = BunkerSanitizer.escapeControlOrBidi(rawRepoId, 128),
             ownerPubKey = owner,
             headRef = headRef,
             refs = refs,
             hasNonEmptyContent = event.content.isNotBlank(),
+            hasUnsafeIdentifiers = hasUnsafe,
+            hasExtraTags = hasExtraTags,
         )
     }
 
     fun parseAnnouncement(event: Event): Nip34RepoMetadata? {
         if (event.kind != KIND_REPO_ANNOUNCEMENT) return null
-        val repoId = tagValue(event.tags, "d")?.let { BunkerSanitizer.cleanBound(it, 128) }?.takeIf { it.isNotEmpty() }
+        val repoId = tagValue(event.tags, "d")?.takeIf { it.isNotEmpty() && it.length <= 128 }
             ?: return null
-        val name = tagValue(event.tags, "name")?.let { BunkerSanitizer.cleanBound(it, 96) }?.takeIf { it.isNotEmpty() }
+        val owner = event.pubKey.trim().lowercase()
+        val name = tagValue(event.tags, "name")?.let { BunkerSanitizer.escapeControlOrBidi(it, 96) }?.takeIf { it.isNotEmpty() }
         val description = tagValue(event.tags, "description")?.let { BunkerSanitizer.cleanBound(it, 240) }?.takeIf { it.isNotEmpty() }
 
         val webUrls = event.tags
@@ -228,6 +265,7 @@ object Nip34RepositoryState {
 
         return Nip34RepoMetadata(
             repoId = repoId,
+            ownerPubKey = owner,
             name = name,
             description = description,
             webUrls = webUrls,
@@ -306,9 +344,10 @@ object Nip34RepositoryState {
         fallbackOwnerPubKey: HexKey = "",
     ): Nip34SigningPreview? {
         val state = parseState(proposed, fallbackOwnerPubKey = fallbackOwnerPubKey) ?: return null
-        val previousParsed = previousState?.let { parseState(it, fallbackOwnerPubKey = state.ownerPubKey) }
-            ?.takeIf { it.repoId == state.repoId }
-        val metadata = repoAnnouncement?.let(::parseAnnouncement)?.takeIf { it.repoId == state.repoId }
+        val previousParsed = previousState?.let { parseState(it) }
+            ?.takeIf { it.repoId == state.repoId && it.ownerPubKey == state.ownerPubKey }
+        val metadata = repoAnnouncement?.let(::parseAnnouncement)
+            ?.takeIf { it.repoId == state.repoId && it.ownerPubKey == state.ownerPubKey }
         val refDiffs = diffStates(state, previousParsed)
         val repoWebUrl = buildRepoWebUrl(state.ownerPubKey, state.repoId, metadata)
 
@@ -327,6 +366,7 @@ object Nip34RepositoryState {
         proposed: Nip34ParsedState,
         fetchedEvents: List<Event>,
         queriedRelays: List<String>,
+        trustedAttestationSigners: Set<HexKey> = emptySet(),
     ): Nip34LookupResult {
         val verifiedEvents = fetchedEvents.filter { event ->
             runCatching { event.verify() }.getOrDefault(false)
@@ -348,23 +388,22 @@ object Nip34RepositoryState {
         }
 
         val prById = verifiedEvents
-            .filter { it.kind == KIND_PR }
+            .filter { it.kind == KIND_PR && matchesRepoCoordinate(it, expectedCoord) }
             .associateBy { it.id }
 
         val matchedPrs = ArrayList<Nip34MatchedPr>()
         val seenPrCommitPairs = HashSet<Pair<HexKey, String>>()
 
         for (pr in prById.values) {
-            if (!matchesRepoCoordinate(pr, expectedCoord)) continue
             val prShas = tagValues(pr.tags, "c").map { it.lowercase() }.filter(::isValidCommitSha)
             val matchedSha = prShas.firstOrNull { it in targetShas } ?: continue
             if (!seenPrCommitPairs.add(pr.id to matchedSha)) continue
             val subject = tagValue(pr.tags, "subject")
-                ?.let { BunkerSanitizer.cleanBound(it, 140) }
+                ?.let { BunkerSanitizer.escapeControlOrBidi(it, 140) }
                 ?.takeIf { it.isNotEmpty() }
-                ?: pr.content.lineSequence().firstOrNull()?.let { BunkerSanitizer.cleanBound(it, 140) }?.takeIf { it.isNotEmpty() }
+                ?: pr.content.lineSequence().firstOrNull()?.let { BunkerSanitizer.escapeControlOrBidi(it, 140) }?.takeIf { it.isNotEmpty() }
             val branch = tagValue(pr.tags, "branch-name")
-                ?.let { BunkerSanitizer.cleanBound(it, 96) }
+                ?.let { BunkerSanitizer.escapeControlOrBidi(it, 96) }
                 ?.takeIf { it.isNotEmpty() }
             matchedPrs += Nip34MatchedPr(
                 eventId = pr.id,
@@ -381,20 +420,24 @@ object Nip34RepositoryState {
             if (!matchesRepoCoordinate(update, expectedCoord)) continue
             val updateShas = tagValues(update.tags, "c").map { it.lowercase() }.filter(::isValidCommitSha)
             val matchedSha = updateShas.firstOrNull { it in targetShas } ?: continue
-            val rootPrId = tagValue(update.tags, "E") ?: tagValue(update.tags, "e") ?: update.id
+            val rootPrId = tagValue(update.tags, "E") ?: tagValue(update.tags, "e") ?: continue
+            val rootPr = prById[rootPrId] ?: continue
+            val rootAuthor = rootPr.pubKey.lowercase()
+            if (!update.pubKey.equals(rootAuthor, ignoreCase = true)) continue
+            val pTag = tagValue(update.tags, "P")?.lowercase()
+            if (pTag != null && pTag != rootAuthor) continue
             if (!seenPrCommitPairs.add(rootPrId to matchedSha)) continue
-            val rootPr = prById[rootPrId]
-            val subject = (rootPr?.let { tagValue(it.tags, "subject") } ?: tagValue(update.tags, "subject"))
-                ?.let { BunkerSanitizer.cleanBound(it, 140) }
+            val subject = (tagValue(rootPr.tags, "subject") ?: tagValue(update.tags, "subject"))
+                ?.let { BunkerSanitizer.escapeControlOrBidi(it, 140) }
                 ?.takeIf { it.isNotEmpty() }
-                ?: rootPr?.content?.lineSequence()?.firstOrNull()?.let { BunkerSanitizer.cleanBound(it, 140) }?.takeIf { it.isNotEmpty() }
-            val branch = (rootPr?.let { tagValue(it.tags, "branch-name") } ?: tagValue(update.tags, "branch-name"))
-                ?.let { BunkerSanitizer.cleanBound(it, 96) }
+                ?: rootPr.content.lineSequence().firstOrNull()?.let { BunkerSanitizer.escapeControlOrBidi(it, 140) }?.takeIf { it.isNotEmpty() }
+            val branch = (tagValue(rootPr.tags, "branch-name") ?: tagValue(update.tags, "branch-name"))
+                ?.let { BunkerSanitizer.escapeControlOrBidi(it, 96) }
                 ?.takeIf { it.isNotEmpty() }
             matchedPrs += Nip34MatchedPr(
-                eventId = rootPr?.id ?: update.id,
+                eventId = rootPr.id,
                 subject = subject,
-                authorPubKey = (rootPr?.pubKey ?: update.pubKey).lowercase(),
+                authorPubKey = rootAuthor,
                 branchName = branch,
                 commitSha = matchedSha,
                 matchedViaUpdate = true,
@@ -428,24 +471,37 @@ object Nip34RepositoryState {
             }
             .sortedByDescending { it.createdAt }
 
-        val matchedAttestations = verifiedEvents
-            .filter { it.kind == KIND_PR_ATTESTATION }
-            .mapNotNull { att ->
-                val verdict = tagValue(att.tags, "verdict")?.lowercase()
-                if (verdict != "approve") return@mapNotNull null
-                val commit = tagValue(att.tags, "commit")?.lowercase()?.takeIf { isValidCommitSha(it) && it in targetShas }
-                    ?: return@mapNotNull null
-                Nip34MatchedAttestation(
-                    eventId = att.id,
-                    signerPubKey = att.pubKey.lowercase(),
-                    repo = tagValue(att.tags, "repo")?.let { BunkerSanitizer.cleanBound(it, 128) }?.takeIf { it.isNotEmpty() },
-                    pr = tagValue(att.tags, "pr")?.let { BunkerSanitizer.cleanBound(it, 32) }?.takeIf { it.isNotEmpty() },
-                    commitSha = commit,
-                    verdict = "approve",
-                    createdAt = att.createdAt,
-                )
-            }
-            .sortedByDescending { it.createdAt }
+        val trustedSigners = trustedAttestationSigners.mapTo(linkedSetOf()) { it.lowercase() }
+        val matchedAttestations = if (trustedSigners.isEmpty()) {
+            emptyList()
+        } else {
+            verifiedEvents
+                .filter { it.kind == KIND_PR_ATTESTATION && it.pubKey.lowercase() in trustedSigners }
+                .mapNotNull { att ->
+                    val verdict = tagValue(att.tags, "verdict")?.lowercase()
+                    if (verdict != "approve") return@mapNotNull null
+                    val commit = tagValue(att.tags, "commit")?.lowercase()?.takeIf { isValidCommitSha(it) && it in targetShas }
+                        ?: return@mapNotNull null
+                    val repo = tagValue(att.tags, "repo")?.takeIf { it.isNotEmpty() && it.length <= 128 }
+                        ?: return@mapNotNull null
+                    val repoMatchesTarget = repo == proposed.repoId || repo.endsWith("/${proposed.repoId}")
+                    if (!repoMatchesTarget) return@mapNotNull null
+                    val pr = tagValue(att.tags, "pr")?.takeIf { it.isNotEmpty() && it.length <= 32 }
+                        ?: return@mapNotNull null
+                    val dTag = tagValue(att.tags, "d") ?: return@mapNotNull null
+                    if (dTag != "$repo#$pr:$commit") return@mapNotNull null
+                    Nip34MatchedAttestation(
+                        eventId = att.id,
+                        signerPubKey = att.pubKey.lowercase(),
+                        repo = BunkerSanitizer.escapeControlOrBidi(repo, 128),
+                        pr = BunkerSanitizer.escapeControlOrBidi(pr, 32),
+                        commitSha = commit,
+                        verdict = "approve",
+                        createdAt = att.createdAt,
+                    )
+                }
+                .sortedByDescending { it.createdAt }
+        }
 
         return Nip34LookupResult(
             matchedPrs = matchedPrs.sortedByDescending { it.createdAt },
@@ -461,12 +517,12 @@ object Nip34RepositoryState {
         val state = parseState(event) ?: return BunkerSanitizer.cleanBound(tagValue(event.tags, "d") ?: event.content, 160)
         val primaryRef = state.refs.firstOrNull { it.ref == state.headRef } ?: state.refs.firstOrNull()
         return if (primaryRef != null) {
-            BunkerSanitizer.cleanBound(
-                "${state.repoId} · ${primaryRef.shortRef} → ${primaryRef.commitSha.take(7)}",
+            BunkerSanitizer.escapeControlOrBidi(
+                "${state.displayRepoId} · ${primaryRef.shortRef} → ${primaryRef.commitSha.take(7)}",
                 160,
             )
         } else {
-            state.repoId
+            state.displayRepoId
         }
     }
 

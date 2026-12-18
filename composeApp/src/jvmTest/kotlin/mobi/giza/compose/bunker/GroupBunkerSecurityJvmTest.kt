@@ -2,13 +2,24 @@ package mobi.giza.compose.bunker
 
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
+import com.vitorpamplona.quartz.nip01Core.relay.sockets.WebSocketListener
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import mobi.giza.compose.ui.composable.ClipboardExpiry
 
 class GroupBunkerSecurityJvmTest {
@@ -106,5 +117,83 @@ class GroupBunkerSecurityJvmTest {
         }
 
         override fun getText(): AnnotatedString? = copiedText?.let(::AnnotatedString)
+    }
+
+    @Test
+    fun `GroupBunkerWebsocketBuilder pins resolved DNS and blocks DNS rebinding, private IPs, proxies, and unpinned hosts`() = runBlocking<Unit> {
+        val dnsCalls = AtomicInteger(0)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        suspend fun awaitConnectError(builder: GroupBunkerWebsocketBuilder, url: String): Throwable {
+            val failure = CompletableDeferred<Throwable>()
+            val socket = builder.build(
+                RelayUrlNormalizer.normalize(url),
+                object : WebSocketListener {
+                    override fun onOpen(pingMillis: Int, compression: Boolean) {
+                        failure.completeExceptionally(AssertionError("Expected connection to fail closed"))
+                    }
+                    override suspend fun onMessage(text: String) = Unit
+                    override fun onClosed(code: Int, reason: String) = Unit
+                    override fun onFailure(t: Throwable, code: Int?, response: String?) {
+                        failure.complete(t)
+                    }
+                },
+            )
+            socket.connect()
+            val err = withTimeout(5.seconds) { failure.await() }
+            socket.disconnect()
+            return err
+        }
+
+        try {
+            val pinnedBuilder = GroupBunkerWebsocketBuilder(
+                scope = scope,
+                resolvePublicIps = { host ->
+                    dnsCalls.incrementAndGet()
+                    when (host) {
+                        "rebind-loopback.example.com" -> listOf("127.0.0.1")
+                        "rebind-metadata.example.com" -> listOf("169.254.169.254")
+                        "rebind-ipv6.example.com" -> listOf("::1")
+                        "rebind-nat64.example.com" -> listOf("64:ff9b:1::127.0.0.1")
+                        else -> emptyList()
+                    }
+                },
+                hasDisallowedSystemProxy = { false },
+                clientPinsValidatedDns = true,
+                refreshNat64Prefixes = {},
+            )
+
+            assertIs<IllegalArgumentException>(awaitConnectError(pinnedBuilder, "wss://rebind-loopback.example.com"))
+            assertEquals(1, dnsCalls.get(), "CIO dnsResolver must resolve once per connect")
+            assertIs<IllegalArgumentException>(awaitConnectError(pinnedBuilder, "wss://rebind-metadata.example.com"))
+            assertEquals(2, dnsCalls.get())
+            assertIs<IllegalArgumentException>(awaitConnectError(pinnedBuilder, "wss://rebind-ipv6.example.com"))
+            assertIs<IllegalArgumentException>(awaitConnectError(pinnedBuilder, "wss://rebind-nat64.example.com"))
+            assertIs<IllegalArgumentException>(awaitConnectError(pinnedBuilder, "wss://empty.example.com"))
+
+            val beforeLiteral = dnsCalls.get()
+            assertIs<IllegalArgumentException>(awaitConnectError(pinnedBuilder, "wss://127.0.0.1:7777"))
+            assertEquals(beforeLiteral, dnsCalls.get(), "Disallowed literal host must fail before DNS lookup")
+
+            val proxiedBuilder = GroupBunkerWebsocketBuilder(
+                scope = scope,
+                resolvePublicIps = { listOf("93.184.216.34") },
+                hasDisallowedSystemProxy = { true },
+                clientPinsValidatedDns = true,
+                refreshNat64Prefixes = {},
+            )
+            assertIs<IllegalArgumentException>(awaitConnectError(proxiedBuilder, "wss://relay.example.com"))
+
+            val unpinnedBuilder = GroupBunkerWebsocketBuilder(
+                scope = scope,
+                resolvePublicIps = { listOf("93.184.216.34") },
+                hasDisallowedSystemProxy = { false },
+                clientPinsValidatedDns = false,
+                refreshNat64Prefixes = {},
+            )
+            assertIs<IllegalArgumentException>(awaitConnectError(unpinnedBuilder, "wss://attacker-rebind.example.com"))
+        } finally {
+            scope.cancel()
+        }
     }
 }

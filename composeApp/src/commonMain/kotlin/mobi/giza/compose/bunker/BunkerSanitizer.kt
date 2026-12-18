@@ -32,6 +32,28 @@ object BunkerSanitizer {
     fun cleanOpt(value: String?, maxChars: Int): String? =
         value?.let { cleanBound(it, maxChars) }?.takeIf { it.isNotEmpty() }
 
+    /** True if [value] contains any C0/C1 control characters or Unicode bidi formatting controls. */
+    fun hasControlOrBidi(value: String): Boolean = value.any(::isControlOrBidi)
+
+    /**
+     * Escapes C0/C1 control and Unicode bidi characters into visible `\uXXXX` markers instead of
+     * silently dropping them, so visually distinct identifiers cannot collide after sanitization.
+     */
+    fun escapeControlOrBidi(value: String, maxChars: Int): String {
+        if (maxChars <= 0) return ""
+        val escaped = buildString(value.length) {
+            for (ch in value) {
+                if (isControlOrBidi(ch)) {
+                    val hex = ch.code.toString(16).uppercase().padStart(4, '0')
+                    append("\\u").append(hex)
+                } else {
+                    append(ch)
+                }
+            }
+        }
+        return if (escaped.length <= maxChars) escaped else escaped.take(maxChars)
+    }
+
     private fun isControlOrBidi(ch: Char): Boolean {
         val code = ch.code
         return code in 0x0000..0x001F ||

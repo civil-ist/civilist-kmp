@@ -98,6 +98,7 @@ import mobi.giza.compose.resources.nip34_ref_updated
 import mobi.giza.compose.resources.nip34_retry_lookup
 import mobi.giza.compose.resources.nip34_sha_copied
 import mobi.giza.compose.resources.nip34_unexpected_content_warning
+import mobi.giza.compose.resources.nip34_unsafe_identifier_warning
 import mobi.giza.compose.resources.one_member_has_not_answered
 import mobi.giza.compose.resources.one_signer_has_not_signed
 import mobi.giza.compose.resources.read_to_the_end_of_the_list_to_sign
@@ -611,14 +612,26 @@ private fun OneThingBeingSigned(
     val summary = ProposedEvent.summarize(event)
     val inspection = remember(event.id) { ProposedEvent.inspect(event) }
     val hasStructuredNip34 = nip34Preview != null
+    val shouldAutoExpandRaw = hasStructuredNip34 && (
+        event.content.isNotBlank() ||
+            nip34Preview.state.hasUnsafeIdentifiers ||
+            nip34Preview.state.hasExtraTags
+        )
     val initialExpandRaw = remember(event.id) {
         if (event.kind == Nip34RepositoryState.KIND_REPO_STATE) {
-            event.content.isNotBlank()
+            event.content.isNotBlank() ||
+                (nip34Preview?.state?.hasUnsafeIdentifiers == true) ||
+                (nip34Preview?.state?.hasExtraTags == true)
         } else {
             ProposedEvent.hasHiddenDetails(event)
         }
     }
     var showFullEvent by remember(event.id) { mutableStateOf(initialExpandRaw) }
+    LaunchedEffect(event.id, shouldAutoExpandRaw) {
+        if (shouldAutoExpandRaw) {
+            showFullEvent = true
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space50)) {
         Text(text = summary.label, style = MaterialTheme.typography.labelMedium)
@@ -742,6 +755,31 @@ private fun Nip34RepoStateSection(
             }
         }
 
+        if (preview.state.hasUnsafeIdentifiers) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Row(
+                    modifier = Modifier.padding(MaterialTheme.spacing.space125),
+                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space100),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = Decorative,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Text(
+                        text = stringResource(Res.string.nip34_unsafe_identifier_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+        }
+
         // Layer 1: Repository metadata & ref diff card
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -753,7 +791,7 @@ private fun Nip34RepoStateSection(
                 verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space100),
             ) {
                 preview.repoMetadata?.let { meta ->
-                    val title = meta.name?.takeIf { it != preview.state.repoId }
+                    val title = meta.name?.takeIf { it != preview.state.displayRepoId && it != preview.state.repoId }
                     if (title != null) {
                         Text(
                             text = title,
@@ -976,7 +1014,7 @@ private fun Nip34RepoStateSection(
                                     att.commitSha.take(7),
                                 ).joinToString(" ")
                                 Text(
-                                    text = "Verified approve attestation ($targetLabel)",
+                                    text = "Verified approve attestation ($targetLabel · by ${att.signerPubKey.take(8)})",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )

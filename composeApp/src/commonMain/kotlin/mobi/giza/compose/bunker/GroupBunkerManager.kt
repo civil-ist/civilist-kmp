@@ -39,8 +39,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import mobi.giza.compose.exceptions.SigningRejectedException
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.network.RemoteMediaPolicy
+import mobi.giza.compose.network.platformClientPinsValidatedDns
 import mobi.giza.compose.nostr.Relays
 import mobi.giza.compose.repository.ChatRepository
 import mobi.giza.compose.repository.FrostSigningRepository
@@ -88,12 +90,7 @@ class GroupBunkerManager(
     private val activeUserPublicKeyProvider: () -> HexKey?,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
     private val allowInsecureRelaysForTest: Boolean = false,
-    private val clientFactory: () -> INostrClient = {
-        NostrClient(
-            GroupBunkerWebsocketBuilder(scope),
-            scope,
-        )
-    },
+    private val clientFactory: (() -> INostrClient)? = null,
     private val publishConnectAck: suspend (INostrClient, Event, Set<NormalizedRelayUrl>) -> Boolean = { nostrClient, event, relays ->
         defaultPublishConnectAck(nostrClient, event, relays)
     },
@@ -102,7 +99,14 @@ class GroupBunkerManager(
     private val bunkerMutex = Mutex()
 
     private val client: INostrClient by lazy {
-        GroupBunkerResponseClient(clientFactory()) { transportPublicKey ->
+        val baseClient = clientFactory?.invoke() ?: NostrClient(
+            GroupBunkerWebsocketBuilder(
+                scope = scope,
+                allowInsecureRelaysForTest = allowInsecureRelaysForTest,
+            ),
+            scope,
+        )
+        GroupBunkerResponseClient(baseClient) { transportPublicKey ->
             runningBunkers.value.values.firstOrNull {
                 it.responseGate.transportPublicKey == transportPublicKey
             }?.responseGate
@@ -469,6 +473,22 @@ class GroupBunkerManager(
                 }
                 val correlation = authorizer.responseCorrelation()
                     ?: throw IllegalStateException("Missing NIP-46 request id for signed response")
+                val keyStillSignable = if (signAs == null) {
+                    frostSigningRepository.canSign(chatRoomId)
+                } else {
+                    frostSigningRepository.canSignAs(chatRoomId, signAs)
+                }
+                val authorizedNow = runningBunkers.value[bunkerKey]?.authorizer === authorizer &&
+                    activeUserPublicKeyProvider() == userPublicKey &&
+                    authorizer.isPaired(requesterPubKey) &&
+                    keyStillSignable
+                if (!authorizedNow) {
+                    responseGate.revoke()
+                    if (signAs != null && !keyStillSignable) {
+                        scope.launch { stopBunker(chatRoomId, signAs) }
+                    }
+                    throw SigningRejectedException("Group bunker authorization was revoked or retired before signed response release")
+                }
                 responseGate.authorizeReturn(correlation)
             },
             discardResponseCorrelation = { callerJob -> authorizer.discardResponseCorrelation(callerJob) },
@@ -518,6 +538,19 @@ class GroupBunkerManager(
             gate = responseGate,
             responseCorrelation = { authorizer.responseCorrelation() },
             completeCorrelation = { correlation -> authorizer.completeResponse(correlation) },
+            beforeSignCheck = {
+                val keyStillSignable = if (signAs == null) {
+                    frostSigningRepository.canSign(chatRoomId)
+                } else {
+                    frostSigningRepository.canSignAs(chatRoomId, signAs)
+                }
+                if (signAs != null && !keyStillSignable) {
+                    scope.launch { stopBunker(chatRoomId, signAs) }
+                }
+                runningBunkers.value[bunkerKey]?.authorizer === authorizer &&
+                    activeUserPublicKeyProvider() == userPublicKey &&
+                    keyStillSignable
+            },
         )
         val processor = BunkerRequestProcessor(
             signer = groupSigner,
@@ -602,10 +635,17 @@ class GroupBunkerManager(
             pairedJob = entry.pairedCollectorJob,
         )
         // Swap serviceJob BEFORE cancelling previousJob so previousJob's finally block sees
-        // `isReplaced == true` and does not close responseGate or evict the bunker.
+        // `isReplaced == true` and does not close responseGate or evict the bunker. Wrap join+start
+        // in NonCancellable so caller cancellation during the join cannot strand a LAZY job.
         entry.serviceJobRef.job = nextJob
-        previousJob.cancelAndJoin()
-        nextJob.start()
+        withContext(NonCancellable) {
+            previousJob.cancelAndJoin()
+            if (runningBunkers.value[bunkerKey]?.authorizer === entry.authorizer && entry.serviceJobRef.job === nextJob) {
+                nextJob.start()
+            } else {
+                nextJob.cancel()
+            }
+        }
         return listeningDeferred
     }
 
@@ -855,6 +895,11 @@ class GroupBunkerManager(
                             IllegalArgumentException("Refusing non-public bunker relay host: $host"),
                         )
                     }
+                    if (!platformClientPinsValidatedDns() && !isAllowedNonPinnedRelayHost(host)) {
+                        return Result.failure(
+                            IllegalArgumentException("Refusing unpinned third-party bunker relay host on this platform: $host"),
+                        )
+                    }
                 }
                 normalized += parsed
             }
@@ -882,6 +927,21 @@ class GroupBunkerManager(
 
         internal fun isPublicRelayHost(rawHost: String): Boolean =
             !RemoteMediaPolicy.isDisallowedLocalOrPrivateHost(rawHost)
+
+        private val ALLOWED_NON_PINNED_RELAY_HOSTS: Set<String> = (
+            DEFAULT_BUNKER_RELAYS +
+                Relays.DefaultDMRelayList.map { it.url } +
+                listOf(
+                    "wss://relay.ngit.dev",
+                    "wss://gitnostr.com",
+                    "wss://relay.damus.io",
+                    "wss://nos.lol",
+                    "wss://relay.nsec.app",
+                )
+            ).mapNotNull { extractHost(it) }.toSet()
+
+        internal fun isAllowedNonPinnedRelayHost(rawHost: String): Boolean =
+            rawHost.lowercase() in ALLOWED_NON_PINNED_RELAY_HOSTS
 
         fun buildBunkerUri(
             transportPubKey: HexKey,

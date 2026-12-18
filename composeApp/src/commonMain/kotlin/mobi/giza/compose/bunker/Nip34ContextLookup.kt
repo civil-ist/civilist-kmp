@@ -59,6 +59,7 @@ object Nip34ContextLookup {
         val previousLocal = latestMatchingEvent(
             events = localStates,
             repoId = state.repoId,
+            expectedOwnerPubKey = state.ownerPubKey,
             excludeEventId = proposedEvent.id,
             maxCreatedAt = proposedEvent.createdAt.takeIf { it > 0L },
         )
@@ -69,6 +70,7 @@ object Nip34ContextLookup {
         val localAnnouncement = latestMatchingEvent(
             events = localAnnouncements,
             repoId = state.repoId,
+            expectedOwnerPubKey = state.ownerPubKey,
             excludeEventId = null,
             maxCreatedAt = null,
         )
@@ -86,10 +88,16 @@ object Nip34ContextLookup {
         preview: Nip34RepositoryState.Nip34SigningPreview,
         proposedEvent: Event,
         extraRelays: List<NormalizedRelayUrl> = emptyList(),
+        trustedAttestationSigners: Set<HexKey> = emptySet(),
         timeoutMs: Long = DEFAULT_LOOKUP_TIMEOUT_MS,
         allowInsecureRelaysForTest: Boolean = false,
         fetchEvents: suspend (Set<NormalizedRelayUrl>, List<Filter>) -> List<Event> = { relays, filters ->
-            defaultFetchEvents(relays = relays, filters = filters, timeoutMs = timeoutMs)
+            defaultFetchEvents(
+                relays = relays,
+                filters = filters,
+                timeoutMs = timeoutMs,
+                allowInsecureRelaysForTest = allowInsecureRelaysForTest,
+            )
         },
     ): Nip34RepositoryState.Nip34SigningPreview {
         val state = preview.state
@@ -109,12 +117,12 @@ object Nip34ContextLookup {
             )
         }
 
-        val filters = buildQueryFilters(state)
+        val filters = buildQueryFilters(state, trustedAttestationSigners)
         val relayStrings = queryRelays.map { it.url }
 
         val fetchedResult = runCatching { fetchEvents(queryRelays, filters) }
         val fetchedEvents = fetchedResult.getOrElse { err ->
-            logger.w("NIP-34 relay lookup failed for ${state.repoId}: ${err.message}")
+            logger.w("NIP-34 relay lookup failed for ${state.displayRepoId}: ${err.message}")
             return preview.copy(
                 lookup = Nip34RepositoryState.Nip34LookupResult(
                     queriedRelays = relayStrings,
@@ -131,11 +139,9 @@ object Nip34ContextLookup {
 
         val relayPrevState = if (!preview.previousStateFound) {
             latestMatchingEvent(
-                events = verifiedEvents.filter {
-                    it.kind == Nip34RepositoryState.KIND_REPO_STATE &&
-                        it.pubKey.equals(state.ownerPubKey, ignoreCase = true)
-                },
+                events = verifiedEvents.filter { it.kind == Nip34RepositoryState.KIND_REPO_STATE },
                 repoId = state.repoId,
+                expectedOwnerPubKey = state.ownerPubKey,
                 excludeEventId = proposedEvent.id,
                 maxCreatedAt = proposedEvent.createdAt.takeIf { it > 0L },
             )
@@ -145,11 +151,9 @@ object Nip34ContextLookup {
 
         val relayAnnouncement = if (preview.repoMetadata == null) {
             latestMatchingEvent(
-                events = verifiedEvents.filter {
-                    it.kind == Nip34RepositoryState.KIND_REPO_ANNOUNCEMENT &&
-                        it.pubKey.equals(state.ownerPubKey, ignoreCase = true)
-                },
+                events = verifiedEvents.filter { it.kind == Nip34RepositoryState.KIND_REPO_ANNOUNCEMENT },
                 repoId = state.repoId,
+                expectedOwnerPubKey = state.ownerPubKey,
                 excludeEventId = null,
                 maxCreatedAt = null,
             )
@@ -161,6 +165,7 @@ object Nip34ContextLookup {
             proposed = state,
             fetchedEvents = verifiedEvents,
             queriedRelays = relayStrings,
+            trustedAttestationSigners = trustedAttestationSigners,
         )
 
         return if (relayPrevState != null || relayAnnouncement != null) {
@@ -189,7 +194,10 @@ object Nip34ContextLookup {
         }
     }
 
-    internal fun buildQueryFilters(state: Nip34RepositoryState.Nip34ParsedState): List<Filter> {
+    internal fun buildQueryFilters(
+        state: Nip34RepositoryState.Nip34ParsedState,
+        trustedAttestationSigners: Set<HexKey> = emptySet(),
+    ): List<Filter> {
         val filters = ArrayList<Filter>(3)
         val hasValidOwner = RemoteSignerConfig.isValidPublicKey(state.ownerPubKey)
         if (hasValidOwner) {
@@ -212,9 +220,11 @@ object Nip34ContextLookup {
             )
         }
         val targetShas = state.targetCommitShas.take(8)
-        if (targetShas.isNotEmpty()) {
+        val trustedAuthors = trustedAttestationSigners.map { it.lowercase() }.filter(RemoteSignerConfig::isValidPublicKey)
+        if (targetShas.isNotEmpty() && trustedAuthors.isNotEmpty()) {
             filters += Filter(
                 kinds = listOf(Nip34RepositoryState.KIND_PR_ATTESTATION),
+                authors = trustedAuthors,
                 tags = mapOf("commit" to targetShas),
                 limit = 16,
             )
@@ -249,11 +259,18 @@ object Nip34ContextLookup {
         relays: Set<NormalizedRelayUrl>,
         filters: List<Filter>,
         timeoutMs: Long = DEFAULT_LOOKUP_TIMEOUT_MS,
+        allowInsecureRelaysForTest: Boolean = false,
     ): List<Event> {
         if (relays.isEmpty() || filters.isEmpty()) return emptyList()
 
         val childScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val nostrClient = NostrClient(GroupBunkerWebsocketBuilder(childScope), childScope)
+        val nostrClient = NostrClient(
+            GroupBunkerWebsocketBuilder(
+                scope = childScope,
+                allowInsecureRelaysForTest = allowInsecureRelaysForTest,
+            ),
+            childScope,
+        )
         val subId = "nip34-${RandomInstance.bytes(8).toHexKey()}"
         val eventsChannel = Channel<Event>(capacity = MAX_COLLECTED_EVENTS, onBufferOverflow = BufferOverflow.DROP_OLDEST)
         val doneRelaysChannel = Channel<NormalizedRelayUrl>(capacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -314,16 +331,17 @@ object Nip34ContextLookup {
     private fun latestMatchingEvent(
         events: List<Event>,
         repoId: String,
+        expectedOwnerPubKey: HexKey,
         excludeEventId: HexKey?,
         maxCreatedAt: Long?,
     ): Event? = events
         .asSequence()
+        .filter { expectedOwnerPubKey.isNotBlank() && it.pubKey.equals(expectedOwnerPubKey, ignoreCase = true) }
         .filter { excludeEventId == null || it.id != excludeEventId }
         .filter { maxCreatedAt == null || it.createdAt <= maxCreatedAt }
         .filter { event ->
             val dTag = event.tags.firstOrNull { it.size >= 2 && it[0] == "d" }?.get(1)?.trim()
-                ?.let { BunkerSanitizer.cleanBound(it, 128) }
             dTag == repoId
         }
-        .maxWithOrNull(compareBy<Event> { it.createdAt }.thenBy { it.id })
+        .maxWithOrNull(compareBy<Event> { it.createdAt }.thenByDescending { it.id })
 }

@@ -395,4 +395,100 @@ class GroupBunkerStoredSecretJvmTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun `post-final-check stored-secret retirement blocks response release atomically`() = runBlocking<Unit> {
+        network.all()
+        val alice = network.devices.first()
+        val storedKey = KeyPair()
+        val storedNpub = storedKey.pubKey.toHexKey()
+        val secretId = "secret-post-check"
+        val sessionId = "session-post-check"
+        var canSignCalls = 0
+        var stillSignable = true
+        val template = EventTemplate<Event>(Clock.System.now().epochSeconds, 1, emptyArray(), "post-check")
+        val signedEvent = NostrSignerInternal(storedKey).sign(template)
+        val session = FrostSigningSession(
+            id = sessionId,
+            chatRoomId = network.roomId,
+            coordinatorPublicKey = alice.publicKey,
+            userPublicKey = alice.publicKey,
+            dkgSessionId = secretId,
+            threshold = 2,
+            participantCount = 3,
+            signerId = 1,
+            stage = FrostSigningStage.COMPLETE,
+        )
+        val frostRepo = object : FrostSigningRepository by FrostSigningRepository.NO_OP_FROST_SIGNING_REPOSITORY {
+            override suspend fun canSign(chatRoomId: String): Boolean = true
+            override suspend fun canSignAs(chatRoomId: String, keyId: String): Boolean {
+                if (chatRoomId != network.roomId || keyId != secretId) return false
+                canSignCalls++
+                // 1: resolveTargetSigningPubKey (pairing)
+                // 2: canSignAs before sign_event / isStillAuthorized (1)
+                // 3: before getItems / after getItems / post-quorum isStillAuthorized -> flip false on #5 right when authorizeSignedResponse checks!
+                if (canSignCalls >= 5) {
+                    stillSignable = false
+                }
+                return stillSignable
+            }
+            override suspend fun storedKeyIdentities(chatRoomId: String): Map<String, StoredSigningIdentity> =
+                if (chatRoomId == network.roomId && stillSignable) {
+                    mapOf(secretId to StoredSigningIdentity("Treasury", storedNpub))
+                } else {
+                    emptyMap()
+                }
+            override suspend fun proposeExternalSigning(
+                localChatRoom: LocalChatRoom,
+                userPublicKey: HexKey,
+                kind: Int,
+                tags: Array<Array<String>>,
+                content: String,
+                createdAt: Long,
+                signAs: String?,
+            ): FrostSigningSession = session
+            override fun observeSessionById(sessionId: String) = flowOf(session)
+            override suspend fun getItems(sessionId: String): List<FrostSigningItem> = emptyList()
+            override fun signedEvents(items: List<FrostSigningItem>): List<Event> = listOf(signedEvent)
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val client = LoopbackClient()
+        val manager = GroupBunkerManager(
+            chatRepository = chatRepoFor(alice),
+            frostSigningRepository = frostRepo,
+            activeUserPublicKeyProvider = { alice.publicKey },
+            scope = scope,
+            clientFactory = { client },
+            publishConnectAck = { c, e, r -> c.publish(e, r); true },
+        )
+        val relay = RelayUrlNormalizer.normalize("wss://relay.twentyone.ist")
+        val externalKeyPair = KeyPair()
+        val externalSigner = NostrSignerInternal(externalKeyPair)
+        val bunkerKey = GroupBunkerManager.bunkerKey(network.roomId, secretId)
+
+        try {
+            val uri = "nostrconnect://${externalKeyPair.pubKey.toHexKey()}?relay=wss%3A%2F%2Frelay.twentyone.ist&secret=s2"
+            val active = manager.connectNostrConnect(network.roomId, uri, signAs = secretId).getOrThrow()
+            withTimeout(10.seconds) { client.published.receive() }
+
+            assertTrue(
+                client.deliver(
+                    NostrConnectEvent.create(BunkerRequestSign(id = "sign-post", event = template), active.transportPublicKey, externalSigner),
+                    relay,
+                ),
+            )
+            withTimeout(10.seconds) {
+                manager.activeBunkers.first { bunkerKey !in it }
+            }
+            val published = generateSequence { client.published.tryReceive().getOrNull() }.toList()
+            published.forEach { (event, _) ->
+                val resp = (event as NostrConnectEvent).decryptMessage(externalSigner) as BunkerResponse
+                assertNotEquals(signedEvent.toJson(), resp.result)
+            }
+        } finally {
+            manager.stopAll()
+            scope.cancel()
+        }
+    }
 }
