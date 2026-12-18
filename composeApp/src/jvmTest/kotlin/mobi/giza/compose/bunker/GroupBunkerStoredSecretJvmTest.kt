@@ -17,9 +17,12 @@ import com.vitorpamplona.quartz.nip46RemoteSigner.BunkerRequestGetPublicKey
 import com.vitorpamplona.quartz.nip46RemoteSigner.BunkerRequestSign
 import com.vitorpamplona.quartz.nip46RemoteSigner.BunkerResponse
 import com.vitorpamplona.quartz.nip46RemoteSigner.NostrConnectEvent
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -30,12 +33,15 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.FrostSigningItem
 import mobi.giza.compose.database.model.FrostSigningSession
@@ -404,7 +410,8 @@ class GroupBunkerStoredSecretJvmTest {
         val storedNpub = storedKey.pubKey.toHexKey()
         val secretId = "secret-post-check"
         val sessionId = "session-post-check"
-        var canSignCalls = 0
+        var signedEventsLoaded = false
+        var callsAfterLoaded = 0
         var stillSignable = true
         val template = EventTemplate<Event>(Clock.System.now().epochSeconds, 1, emptyArray(), "post-check")
         val signedEvent = NostrSignerInternal(storedKey).sign(template)
@@ -423,12 +430,13 @@ class GroupBunkerStoredSecretJvmTest {
             override suspend fun canSign(chatRoomId: String): Boolean = true
             override suspend fun canSignAs(chatRoomId: String, keyId: String): Boolean {
                 if (chatRoomId != network.roomId || keyId != secretId) return false
-                canSignCalls++
-                // 1: resolveTargetSigningPubKey (pairing)
-                // 2: canSignAs before sign_event / isStillAuthorized (1)
-                // 3: before getItems / after getItems / post-quorum isStillAuthorized -> flip false on #5 right when authorizeSignedResponse checks!
-                if (canSignCalls >= 5) {
-                    stillSignable = false
+                if (signedEventsLoaded) {
+                    callsAfterLoaded++
+                    // 1: FrostGroupNostrSigner post-load isStillAuthorized (passes)
+                    // 2: FrostGroupNostrSigner authorizeSignedResponse (flips false -> rejects release!)
+                    if (callsAfterLoaded >= 2) {
+                        stillSignable = false
+                    }
                 }
                 return stillSignable
             }
@@ -449,7 +457,10 @@ class GroupBunkerStoredSecretJvmTest {
             ): FrostSigningSession = session
             override fun observeSessionById(sessionId: String) = flowOf(session)
             override suspend fun getItems(sessionId: String): List<FrostSigningItem> = emptyList()
-            override fun signedEvents(items: List<FrostSigningItem>): List<Event> = listOf(signedEvent)
+            override fun signedEvents(items: List<FrostSigningItem>): List<Event> {
+                signedEventsLoaded = true
+                return listOf(signedEvent)
+            }
         }
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -481,6 +492,8 @@ class GroupBunkerStoredSecretJvmTest {
             withTimeout(10.seconds) {
                 manager.activeBunkers.first { bunkerKey !in it }
             }
+            assertTrue(signedEventsLoaded)
+            assertTrue(callsAfterLoaded >= 2, "Expected authorizeSignedResponse guard to run after post-load isStillAuthorized")
             val published = generateSequence { client.published.tryReceive().getOrNull() }.toList()
             published.forEach { (event, _) ->
                 val resp = (event as NostrConnectEvent).decryptMessage(externalSigner) as BunkerResponse
@@ -489,6 +502,169 @@ class GroupBunkerStoredSecretJvmTest {
         } finally {
             manager.stopAll()
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun `pre-publish CAS key retirement blocks signed response atomically`() = runBlocking<Unit> {
+        network.all()
+        val alice = network.devices.first()
+        val storedKey = KeyPair()
+        val storedNpub = storedKey.pubKey.toHexKey()
+        val secretId = "secret-pre-publish"
+        val sessionId = "session-pre-publish"
+        val template = EventTemplate<Event>(Clock.System.now().epochSeconds, 1, emptyArray(), "pre-publish")
+        val signedEvent = NostrSignerInternal(storedKey).sign(template)
+        val session = FrostSigningSession(
+            id = sessionId,
+            chatRoomId = network.roomId,
+            coordinatorPublicKey = alice.publicKey,
+            userPublicKey = alice.publicKey,
+            dkgSessionId = secretId,
+            threshold = 2,
+            participantCount = 3,
+            signerId = 1,
+            stage = FrostSigningStage.COMPLETE,
+        )
+        val frostRepo = object : FrostSigningRepository by FrostSigningRepository.NO_OP_FROST_SIGNING_REPOSITORY {
+            override suspend fun canSign(chatRoomId: String): Boolean = true
+            override suspend fun canSignAs(chatRoomId: String, keyId: String): Boolean =
+                chatRoomId == network.roomId && keyId == secretId
+            override suspend fun storedKeyIdentities(chatRoomId: String): Map<String, StoredSigningIdentity> =
+                mapOf(secretId to StoredSigningIdentity("Treasury", storedNpub))
+            override suspend fun proposeExternalSigning(
+                localChatRoom: LocalChatRoom,
+                userPublicKey: HexKey,
+                kind: Int,
+                tags: Array<Array<String>>,
+                content: String,
+                createdAt: Long,
+                signAs: String?,
+            ): FrostSigningSession = session
+            override fun observeSessionById(sessionId: String) = flowOf(session)
+            override suspend fun getItems(sessionId: String): List<FrostSigningItem> = emptyList()
+            override fun signedEvents(items: List<FrostSigningItem>): List<Event> = listOf(signedEvent)
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val client = LoopbackClient()
+        val manager = GroupBunkerManager(
+            chatRepository = chatRepoFor(alice),
+            frostSigningRepository = frostRepo,
+            activeUserPublicKeyProvider = { alice.publicKey },
+            scope = scope,
+            clientFactory = { client },
+            publishConnectAck = { c, e, r -> c.publish(e, r); true },
+        )
+        val relay = RelayUrlNormalizer.normalize("wss://relay.twentyone.ist")
+        val externalKeyPair = KeyPair()
+        val externalSigner = NostrSignerInternal(externalKeyPair)
+        val bunkerKey = GroupBunkerManager.bunkerKey(network.roomId, secretId)
+
+        try {
+            val uri = "nostrconnect://${externalKeyPair.pubKey.toHexKey()}?relay=wss%3A%2F%2Frelay.twentyone.ist&secret=s3"
+            val active = manager.connectNostrConnect(network.roomId, uri, signAs = secretId).getOrThrow()
+            withTimeout(10.seconds) { client.published.receive() }
+
+            val gate = assertNotNull(manager.responseGateForTest(network.roomId, secretId))
+            val revokedDone = CompletableDeferred<Unit>()
+            var hookTriggered = false
+            gate.beforePublishCasForTest = {
+                if (!hookTriggered) {
+                    hookTriggered = true
+                    scope.launch {
+                        GroupBunkerKeyLifecycle.withKeyRevoked(network.roomId, secretId) {
+                            revokedDone.complete(Unit)
+                        }
+                    }
+                    // Wait on IO thread until withKeyRevoked flips gate state closed/revoking before CAS commits.
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                    while (!gate.isClosedOrRevoking() && System.nanoTime() < deadline) {
+                        Thread.sleep(2)
+                    }
+                }
+            }
+
+            assertTrue(
+                client.deliver(
+                    NostrConnectEvent.create(BunkerRequestSign(id = "sign-cas", event = template), active.transportPublicKey, externalSigner),
+                    relay,
+                ),
+            )
+            withTimeout(10.seconds) {
+                revokedDone.await()
+                manager.activeBunkers.first { bunkerKey !in it }
+            }
+            assertTrue(hookTriggered)
+            val published = generateSequence { client.published.tryReceive().getOrNull() }.toList()
+            published.forEach { (event, _) ->
+                val resp = (event as NostrConnectEvent).decryptMessage(externalSigner) as BunkerResponse
+                assertNotEquals(signedEvent.toJson(), resp.result)
+            }
+        } finally {
+            manager.stopAll()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `withKeyRevoked drains in-flight publication before retiring share for both stored and group keys`() = runBlocking<Unit> {
+        for (signAs in listOf("secret-drain", null)) {
+            val roomId = KeyPair().pubKey.toHexKey()
+            val client = "c".repeat(64)
+            var generation = 0L
+            lateinit var gate: GroupBunkerResponseGate
+            val registrationRef = CompletableDeferred<GroupBunkerKeyLifecycle.Registration>()
+            gate = GroupBunkerResponseGate(
+                transportPublicKey = KeyPair().pubKey.toHexKey(),
+                currentGeneration = { generation },
+                isKeyAlive = { registrationRef.getCompleted().isKeyAlive() },
+            )
+            val bunkerKey = GroupBunkerManager.bunkerKey(roomId, signAs)
+            var callbackFired = false
+            val reg = assertNotNull(
+                GroupBunkerKeyLifecycle.register(bunkerKey, gate) {
+                    callbackFired = true
+                },
+            )
+            registrationRef.complete(reg)
+
+            val correlation = GroupBunkerResponseCorrelation("req-drain", client, generation)
+            gate.authorizeReturn(correlation)
+            gate.onResponseSigned("resp-drain", correlation) {}
+
+            val enteredPublish = CompletableDeferred<Unit>()
+            val releasePublish = CountDownLatch(1)
+            val publishJob = async(Dispatchers.IO) {
+                gate.publish("resp-drain", client) {
+                    enteredPublish.complete(Unit)
+                    releasePublish.await(5, TimeUnit.SECONDS)
+                }
+            }
+            withTimeout(5.seconds) { enteredPublish.await() }
+
+            val wipeExecuted = CompletableDeferred<Unit>()
+            val retireJob = async(Dispatchers.IO) {
+                GroupBunkerKeyLifecycle.withKeyRevoked(roomId, signAs) {
+                    wipeExecuted.complete(Unit)
+                }
+            }
+            withTimeout(5.seconds) {
+                while (reg.isKeyAlive() || !gate.isClosedOrRevoking()) {
+                    yield()
+                }
+            }
+            assertFalse(reg.isKeyAlive())
+            assertFalse(wipeExecuted.isCompleted, "Share wipe must wait for active gate publication to drain")
+
+            releasePublish.countDown()
+            assertTrue(withTimeout(5.seconds) { publishJob.await() })
+            withTimeout(5.seconds) {
+                retireJob.await()
+                wipeExecuted.await()
+            }
+            assertTrue(callbackFired)
+            assertFalse(reg.isKeyAlive())
         }
     }
 }

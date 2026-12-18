@@ -140,12 +140,12 @@ class ProposedEventTest {
     }
 
     @Test
-    fun `inspect exposes full sanitized 64 KiB content and all tags without truncation`() {
+    fun `inspect exposes full escaped 64 KiB content and all tags without truncation or stripping`() {
         val largeContent = "a".repeat(65_536) + "\u0007\u202E"
         val hiddenTagEvent = event(
             kind = 30617,
             tags = arrayOf(
-                arrayOf("d", "civilist-desktop"),
+                arrayOf("d", "civilist-desktop "),
                 arrayOf("name", "Civilist"),
                 arrayOf("clone", "https://example.com/\u202Eevil.git"),
             ),
@@ -154,14 +154,15 @@ class ProposedEventTest {
 
         val inspection = ProposedEvent.inspect(hiddenTagEvent)
         assertEquals(30617, inspection.kind)
-        assertEquals(65_536, inspection.sanitizedContent.length)
+        assertEquals(65_536 + 12, inspection.sanitizedContent.length)
         assertFalse(inspection.sanitizedContent.contains('\u0007'))
         assertFalse(inspection.sanitizedContent.contains('\u202E'))
+        assertTrue(inspection.sanitizedContent.endsWith("\\u0007\\u202E"))
         assertEquals(
             listOf(
-                listOf("d", "civilist-desktop"),
+                listOf("d", "civilist-desktop "),
                 listOf("name", "Civilist"),
-                listOf("clone", "https://example.com/evil.git"),
+                listOf("clone", "https://example.com/\\u202Eevil.git"),
             ),
             inspection.sanitizedTags,
         )
@@ -175,7 +176,7 @@ class ProposedEventTest {
     }
 
     @Test
-    fun `a charter forces full sanitized content and every tag without changing its bytes`() {
+    fun `a charter forces full escaped content and every tag without changing its bytes`() {
         val first = PrivateKey(ByteVector32("02".repeat(32))).publicKey().xOnly().value.toHex()
         val second = PrivateKey(ByteVector32("03".repeat(32))).publicKey().xOnly().value.toHex()
         val victim = PrivateKey(ByteVector32("04".repeat(32))).publicKey().xOnly().value.toHex()
@@ -193,7 +194,7 @@ class ProposedEventTest {
 
         assertTrue(ProposedEvent.hasHiddenDetails(charter))
         val inspection = ProposedEvent.inspect(charter)
-        assertEquals("misleading content", inspection.sanitizedContent)
+        assertEquals("misleading\\u0007 content\\u202E", inspection.sanitizedContent)
         assertEquals(personTag.toList(), inspection.sanitizedTags.last())
         assertFalse(ProposedEvent.summarize(charter).detail.contains('\u202E'))
         assertEquals(content, charter.content)

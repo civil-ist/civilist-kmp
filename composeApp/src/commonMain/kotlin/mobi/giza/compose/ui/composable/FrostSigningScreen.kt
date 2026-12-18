@@ -613,13 +613,13 @@ private fun OneThingBeingSigned(
     val inspection = remember(event.id) { ProposedEvent.inspect(event) }
     val hasStructuredNip34 = nip34Preview != null
     val shouldAutoExpandRaw = hasStructuredNip34 && (
-        event.content.isNotBlank() ||
+        event.content.isNotEmpty() ||
             nip34Preview.state.hasUnsafeIdentifiers ||
             nip34Preview.state.hasExtraTags
         )
     val initialExpandRaw = remember(event.id) {
         if (event.kind == Nip34RepositoryState.KIND_REPO_STATE) {
-            event.content.isNotBlank() ||
+            event.content.isNotEmpty() ||
                 (nip34Preview?.state?.hasUnsafeIdentifiers == true) ||
                 (nip34Preview?.state?.hasExtraTags == true)
         } else {
@@ -697,7 +697,7 @@ private fun OneThingBeingSigned(
                         }
                     }
                     val hideEmptyContent = event.kind in Nip34RepositoryState.EMPTY_CONTENT_KINDS &&
-                        inspection.sanitizedContent.isEmpty()
+                        event.content.isEmpty()
                     if (!hideEmptyContent) {
                         Text(
                             text = "Content:",

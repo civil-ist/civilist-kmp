@@ -36,22 +36,65 @@ object BunkerSanitizer {
     fun hasControlOrBidi(value: String): Boolean = value.any(::isControlOrBidi)
 
     /**
-     * Escapes C0/C1 control and Unicode bidi characters into visible `\uXXXX` markers instead of
-     * silently dropping them, so visually distinct identifiers cannot collide after sanitization.
+     * Escapes C0/C1 control and Unicode bidi/invisible characters into visible `\uXXXX` markers
+     * instead of silently dropping them, so visually distinct strings cannot collide.
      */
-    fun escapeControlOrBidi(value: String, maxChars: Int): String {
+    fun escapeControlOrBidi(
+        value: String,
+        maxChars: Int = Int.MAX_VALUE,
+        appendEllipsisOnTruncate: Boolean = false,
+    ): String {
         if (maxChars <= 0) return ""
         val escaped = buildString(value.length) {
             for (ch in value) {
                 if (isControlOrBidi(ch)) {
-                    val hex = ch.code.toString(16).uppercase().padStart(4, '0')
-                    append("\\u").append(hex)
+                    appendUnicodeEscape(ch)
                 } else {
                     append(ch)
                 }
             }
         }
-        return if (escaped.length <= maxChars) escaped else escaped.take(maxChars)
+        return truncateEscaped(escaped, maxChars, appendEllipsisOnTruncate)
+    }
+
+    /**
+     * Escapes control/bidi/invisible characters AND any leading or trailing whitespace characters into
+     * visible `\uXXXX` markers so visually indistinguishable identifiers (e.g. `"repo "` vs `"repo"`)
+     * remain visibly distinct and are never trimmed away.
+     */
+    fun escapeIdentifier(value: String, maxChars: Int = Int.MAX_VALUE): String {
+        if (maxChars <= 0) return ""
+        var firstNonWs = 0
+        while (firstNonWs < value.length && value[firstNonWs].isWhitespace()) firstNonWs++
+        var lastNonWs = value.length - 1
+        while (lastNonWs >= firstNonWs && value[lastNonWs].isWhitespace()) lastNonWs--
+
+        val escaped = buildString(value.length) {
+            for (i in value.indices) {
+                val ch = value[i]
+                val isEdgeWhitespace = (i < firstNonWs || i > lastNonWs) && ch.isWhitespace()
+                if (isControlOrBidi(ch) || isEdgeWhitespace) {
+                    appendUnicodeEscape(ch)
+                } else {
+                    append(ch)
+                }
+            }
+        }
+        return truncateEscaped(escaped, maxChars, appendEllipsisOnTruncate = maxChars < Int.MAX_VALUE)
+    }
+
+    private fun StringBuilder.appendUnicodeEscape(ch: Char) {
+        val hex = ch.code.toString(16).uppercase().padStart(4, '0')
+        append("\\u").append(hex)
+    }
+
+    private fun truncateEscaped(escaped: String, maxChars: Int, appendEllipsisOnTruncate: Boolean): String {
+        if (maxChars == Int.MAX_VALUE || escaped.length <= maxChars) return escaped
+        return if (appendEllipsisOnTruncate && maxChars > 1) {
+            escaped.take(maxChars - 1) + "…"
+        } else {
+            escaped.take(maxChars)
+        }
     }
 
     private fun isControlOrBidi(ch: Char): Boolean {
@@ -59,9 +102,11 @@ object BunkerSanitizer {
         return code in 0x0000..0x001F ||
             code in 0x007F..0x009F ||
             code == 0x061C || // Arabic letter mark
-            code == 0x200E || // Left-to-right mark
-            code == 0x200F || // Right-to-left mark
+            code in 0x200B..0x200F || // Zero-width space/joiners & directional marks
+            code == 0x2028 || // Line separator
+            code == 0x2029 || // Paragraph separator
             code in 0x202A..0x202E || // Bidi embeddings / overrides / pop
-            code in 0x2066..0x2069 // Bidi isolates
+            code in 0x2066..0x2069 || // Bidi isolates
+            code == 0xFEFF // Zero-width no-break space / BOM
     }
 }

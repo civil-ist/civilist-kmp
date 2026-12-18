@@ -340,8 +340,8 @@ object Nip34ContextLookup {
         .filter { excludeEventId == null || it.id != excludeEventId }
         .filter { maxCreatedAt == null || it.createdAt <= maxCreatedAt }
         .filter { event ->
-            val dTag = event.tags.firstOrNull { it.size >= 2 && it[0] == "d" }?.get(1)?.trim()
-            dTag == repoId
+            val dTags = event.tags.filter { it.size >= 2 && it[0] == "d" }.map { it[1] }
+            dTags.isNotEmpty() && dTags.distinct().singleOrNull() == repoId
         }
         .maxWithOrNull(compareBy<Event> { it.createdAt }.thenByDescending { it.id })
 }

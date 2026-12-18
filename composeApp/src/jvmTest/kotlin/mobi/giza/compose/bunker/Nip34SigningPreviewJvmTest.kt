@@ -9,6 +9,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -617,6 +618,111 @@ class Nip34SigningPreviewJvmTest {
             )
             assertTrue(tied.previousStateFound)
             assertEquals(expectedPrev, tied.refDiffs.single().previousSha)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `exact untrimmed repo and ref identifiers isolate history, block over-128 prefix collisions, and escape inspection`() = runBlocking {
+        val signer = NostrSignerInternal(KeyPair())
+        val chatRoomId: HexKey = signer.pubKey
+        val shaClean = "1".repeat(40)
+        val shaPadded = "2".repeat(40)
+        val shaLongGood = "3".repeat(40)
+        val shaLongEvil = "4".repeat(40)
+
+        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>()).also { openDbs += it }
+        val profileEventId = "q$chatRoomId".take(64)
+        db.nostrEventDao().upsert(
+            NostrEvent(id = profileEventId, pubKey = chatRoomId, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)),
+        )
+        db.profileDao().upsert(Profile(publicKey = chatRoomId, nostrEventId = profileEventId))
+        db.chatRoomDao().upsert(ChatRoom(id = chatRoomId, userPublicKey = chatRoomId, subject = "Repo", description = null, mlsGroupState = null))
+
+        // Previously signed clean repo & over-128 prefix repo
+        val cleanHistory = signedEvent(
+            signer = signer,
+            kind = 30618,
+            tags = arrayOf(arrayOf("d", "repo"), arrayOf("refs/heads/main", shaClean)),
+            createdAt = 1_797_588_000L,
+        )
+        val longGoodPrefix = "a".repeat(128) + "-good"
+        val longEvilPrefix = "a".repeat(128) + "-evil"
+        val longHistory = signedEvent(
+            signer = signer,
+            kind = 30618,
+            tags = arrayOf(arrayOf("d", longGoodPrefix), arrayOf("refs/heads/main", shaLongGood)),
+            createdAt = 1_797_588_100L,
+        )
+        db.groupSignedEventDao().record(GroupSignedEvent.fromEvent(cleanHistory, chatRoomId))
+        db.groupSignedEventDao().record(GroupSignedEvent.fromEvent(longHistory, chatRoomId))
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val frostRepo = DatabaseFrostSigningRepository(db, scope)
+            // Whitespace-padded repo ("repo ") and HEAD ("ref: refs/heads/main ") + bidi ref + extra tag element + whitespace content
+            val paddedProposed = Event(
+                id = "c".repeat(64),
+                pubKey = signer.pubKey,
+                createdAt = 1_797_589_000L,
+                kind = 30618,
+                tags = arrayOf(
+                    arrayOf("d", "repo ", "extra-element"),
+                    arrayOf("HEAD", "ref: refs/heads/main "),
+                    arrayOf("refs/heads/main", shaClean),
+                    arrayOf("refs/heads/ma\u202Ein", shaPadded),
+                ),
+                content = "   ",
+                sig = "",
+            )
+            val paddedPreview = assertNotNull(
+                Nip34ContextLookup.buildLocalPreview(
+                    chatRoomId = chatRoomId,
+                    proposedEvent = paddedProposed,
+                    frostSigningRepository = frostRepo,
+                ),
+            )
+            assertEquals("repo ", paddedPreview.state.repoId)
+            assertEquals("repo\\u0020", paddedPreview.state.displayRepoId)
+            assertTrue(paddedPreview.state.hasUnsafeIdentifiers)
+            assertTrue(paddedPreview.state.hasExtraTags)
+            assertTrue(paddedPreview.state.hasNonEmptyContent)
+            assertFalse(paddedPreview.previousStateFound, "whitespace-padded 'repo ' must NOT inherit 'repo' local history")
+            assertFalse(paddedPreview.refDiffs.first { it.ref == "refs/heads/main" }.isHead)
+
+            // Raw inspection preserves leading/trailing whitespace & escapes control/bidi instead of stripping
+            val inspection = ProposedEvent.inspect(paddedProposed)
+            assertEquals("   ", inspection.sanitizedContent)
+            assertEquals("repo ", inspection.sanitizedTags[0][1])
+            assertEquals("refs/heads/ma\\u202Ein", inspection.sanitizedTags[3][0])
+
+            // Over-128-char prefix collision: distinct displayRepoId & isolated history
+            val longEvilProposed = Event(
+                id = "d".repeat(64),
+                pubKey = signer.pubKey,
+                createdAt = 1_797_589_100L,
+                kind = 30618,
+                tags = arrayOf(
+                    arrayOf("d", longEvilPrefix),
+                    arrayOf("HEAD", "ref: refs/heads/main"),
+                    arrayOf("refs/heads/main", shaLongEvil),
+                ),
+                content = "",
+                sig = "",
+            )
+            val longGoodParsed = assertNotNull(Nip34RepositoryState.parseState(longHistory))
+            val longEvilPreview = assertNotNull(
+                Nip34ContextLookup.buildLocalPreview(
+                    chatRoomId = chatRoomId,
+                    proposedEvent = longEvilProposed,
+                    frostSigningRepository = frostRepo,
+                ),
+            )
+            assertEquals(longGoodPrefix, longGoodParsed.displayRepoId)
+            assertEquals(longEvilPrefix, longEvilPreview.state.displayRepoId)
+            assertNotEquals(longGoodParsed.displayRepoId, longEvilPreview.state.displayRepoId)
+            assertFalse(longEvilPreview.previousStateFound, ">128-char repo suffix must isolate local history")
         } finally {
             scope.cancel()
         }

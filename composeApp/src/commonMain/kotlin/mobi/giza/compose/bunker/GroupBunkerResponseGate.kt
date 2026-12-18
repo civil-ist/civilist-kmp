@@ -28,6 +28,7 @@ internal data class GroupBunkerResponseCorrelation(
 internal class GroupBunkerResponseGate(
     val transportPublicKey: HexKey,
     private val currentGeneration: (HexKey) -> Long?,
+    private val isKeyAlive: () -> Boolean = { true },
     private val onDenied: () -> Unit = {},
     private val maxPendingResponses: Int = 64,
     private val maxUnpairedRequestsPerAuthor: Int = 10,
@@ -61,13 +62,16 @@ internal class GroupBunkerResponseGate(
     internal var beforePublishCasForTest: (() -> Unit)? = null
 
     fun authorizeReturn(correlation: GroupBunkerResponseCorrelation) {
+        if (!isKeyAlive()) {
+            throw SigningRejectedException("Group bunker key was retired or revoked before signed response release")
+        }
         val client = correlation.clientPubKey.lowercase()
         if (currentGeneration(client) != correlation.authorizationGeneration) {
             throw SigningRejectedException("The requester's authorization generation changed before signed response release")
         }
         val key = RequestKey(correlation.requestId, client)
         state.update { current ->
-            if (current.closed || current.revoking || current.released.containsKey(key)) {
+            if (!isKeyAlive() || current.closed || current.revoking || current.released.containsKey(key)) {
                 throw SigningRejectedException("Signed response authorization was closed, revoked, or already used")
             }
             current.copy(released = current.released + (key to correlation.authorizationGeneration))
@@ -82,7 +86,7 @@ internal class GroupBunkerResponseGate(
     ) {
         state.update { current ->
             if (correlation == null) {
-                return@update if (current.closed || current.admissions.size >= maxPendingResponses) {
+                return@update if (current.closed || !isKeyAlive() || current.admissions.size >= maxPendingResponses) {
                     current
                 } else {
                     current.copy(admissions = current.admissions + (eventId to Admission.Unsigned(null)))
@@ -91,7 +95,7 @@ internal class GroupBunkerResponseGate(
             val client = correlation.clientPubKey.lowercase()
             val key = RequestKey(correlation.requestId, client)
             val generation = current.released[key]
-            val admission = if (generation == null) {
+            val admission = if (generation == null || !isKeyAlive()) {
                 Admission.Deny(client)
             } else {
                 Admission.Signed(client, generation)
@@ -168,7 +172,9 @@ internal class GroupBunkerResponseGate(
         }
     }
 
-    internal fun isClosedOrRevoking(): Boolean = state.value.let { it.closed || it.revoking }
+    internal fun isClosedOrRevoking(): Boolean = state.value.let { it.closed || it.revoking } || !isKeyAlive()
+
+    internal fun isKeyAliveNow(): Boolean = !state.value.closed && !state.value.revoking && isKeyAlive()
 
     suspend fun revoke() {
         state.update { it.copy(revoking = true) }
@@ -212,8 +218,10 @@ internal class GroupBunkerResponseGate(
             return false
         }
         val allowed = when (activeAdmission) {
-            is Admission.Unsigned -> activeAdmission.client == null || activeAdmission.client == client
-            is Admission.Signed -> activeAdmission.client == client && currentGeneration(client) == activeAdmission.generation
+            is Admission.Unsigned -> (activeAdmission.client == null || activeAdmission.client == client) && isKeyAlive()
+            is Admission.Signed -> activeAdmission.client == client &&
+                currentGeneration(client) == activeAdmission.generation &&
+                isKeyAlive()
             is Admission.Deny -> false
         }
         try {
@@ -244,12 +252,19 @@ internal class GroupBunkerTransportSigner(
         tags: Array<Array<String>>,
         content: String,
     ): T {
-        if (beforeSignCheck != null && !beforeSignCheck.invoke()) {
+        if (!gate.isKeyAliveNow() || (beforeSignCheck != null && !beforeSignCheck.invoke())) {
             gate.revoke()
+            responseCorrelation()?.let { completeCorrelation(it) }
             throw SigningRejectedException("Group bunker key was retired or revoked before response signing")
         }
         val signed = delegate.sign<T>(createdAt, kind, tags, content)
-        gate.onResponseSigned(signed.id, responseCorrelation(), completeCorrelation)
+        val correlation = responseCorrelation()
+        if (!gate.isKeyAliveNow() || (beforeSignCheck != null && !beforeSignCheck.invoke())) {
+            gate.revoke()
+            correlation?.let { completeCorrelation(it) }
+            throw SigningRejectedException("Group bunker key was retired or revoked before response admission")
+        }
+        gate.onResponseSigned(signed.id, correlation, completeCorrelation)
         return signed
     }
 

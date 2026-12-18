@@ -123,6 +123,7 @@ class GroupBunkerManager(
         val processor: BunkerRequestProcessor,
         val authorizer: GroupBunkerAuthorizer,
         val responseGate: GroupBunkerResponseGate,
+        val keyRegistration: GroupBunkerKeyLifecycle.Registration,
         val currentRelays: MutableStateFlow<Set<NormalizedRelayUrl>>,
         val serviceJobRef: ServiceJobRef,
         val pairedCollectorJob: Job,
@@ -187,7 +188,7 @@ class GroupBunkerManager(
                 signingPubKey = signingPubKey,
                 userPublicKey = userPublicKey,
                 normalizedRelays = normalizedRelays,
-            )
+            ).getOrElse { return@withLock Result.failure(it) }
             Result.success(started.first.active)
         }
     }
@@ -248,7 +249,7 @@ class GroupBunkerManager(
                     signingPubKey = signingPubKey,
                     userPublicKey = userPublicKey,
                     normalizedRelays = uriRelays,
-                )
+                ).getOrElse { return Result.failure(it) }
                 entry = created
                 startedFresh = true
                 listeningDeferred = listening
@@ -390,7 +391,7 @@ class GroupBunkerManager(
         signingPubKey: HexKey,
         userPublicKey: HexKey,
         normalizedRelays: Set<NormalizedRelayUrl>,
-    ): Pair<RunningBunker, CompletableDeferred<Unit>> {
+    ): Result<Pair<RunningBunker, CompletableDeferred<Unit>>> {
         val relayUrlStrings = normalizedRelays.map { it.url }
         val transportKeyPair = KeyPair()
         val transportSigner = NostrSignerInternal(transportKeyPair)
@@ -402,6 +403,7 @@ class GroupBunkerManager(
             secret = initialSecret,
         )
         val currentRelays = MutableStateFlow(normalizedRelays)
+        val registrationRef = MutableStateFlow<GroupBunkerKeyLifecycle.Registration?>(null)
 
         lateinit var authorizer: GroupBunkerAuthorizer
         lateinit var groupSigner: FrostGroupNostrSigner
@@ -426,6 +428,13 @@ class GroupBunkerManager(
         responseGate = GroupBunkerResponseGate(
             transportPublicKey = transportPubKey,
             currentGeneration = authorizer::authorizationGeneration,
+            isKeyAlive = {
+                val reg = registrationRef.value
+                reg != null &&
+                    reg.isKeyAlive() &&
+                    runningBunkers.value[bunkerKey]?.authorizer === authorizer &&
+                    activeUserPublicKeyProvider() == userPublicKey
+            },
             onDenied = {
                 updateBunker(bunkerKey, authorizer) { current ->
                     current.copy(lastStatus = "Blocked a revoked or stale signing response")
@@ -587,7 +596,42 @@ class GroupBunkerManager(
             authorizer = authorizer,
             responseGate = responseGate,
             pairedJob = pairedJob,
+            onCleanup = { registrationRef.value?.unregister() },
         )
+
+        val registration = GroupBunkerKeyLifecycle.register(
+            bunkerKey = bunkerKey,
+            gate = responseGate,
+            onRevoked = {
+                scope.launch {
+                    runCatching { groupSigner.abortAll() }
+                    val detached = bunkerMutex.withLock {
+                        detachBunkerLocked(bunkerKey, expectedAuthorizer = authorizer)
+                    }
+                    closeDetachedBunker(detached)
+                }
+            },
+        )
+        if (registration == null) {
+            pairedJob.cancel()
+            serviceJob.cancel()
+            withContext(NonCancellable) { responseGate.close() }
+            return Result.failure(IllegalStateException("This signing key is currently being retired or revoked"))
+        }
+        registrationRef.value = registration
+
+        val stillSignable = if (signAs == null) {
+            frostSigningRepository.canSign(chatRoomId)
+        } else {
+            frostSigningRepository.canSignAs(chatRoomId, signAs)
+        }
+        if (!stillSignable || !registration.isKeyAlive()) {
+            registration.unregister()
+            pairedJob.cancel()
+            serviceJob.cancel()
+            withContext(NonCancellable) { responseGate.close() }
+            return Result.failure(IllegalStateException("This group can no longer sign with the selected key"))
+        }
 
         val entry = RunningBunker(
             transportPubKey = transportPubKey,
@@ -595,6 +639,7 @@ class GroupBunkerManager(
             processor = processor,
             authorizer = authorizer,
             responseGate = responseGate,
+            keyRegistration = registration,
             currentRelays = currentRelays,
             serviceJobRef = ServiceJobRef(serviceJob),
             pairedCollectorJob = pairedJob,
@@ -603,7 +648,7 @@ class GroupBunkerManager(
         runningBunkers.update { it + (bunkerKey to entry) }
         serviceJob.start()
         logger.i("Started group NIP-46 bunker for ${bunkerKey.take(18)} on ${normalizedRelays.size} relay(s)")
-        return entry to listeningDeferred
+        return Result.success(entry to listeningDeferred)
     }
 
     private suspend fun expandBunkerRelaysLocked(
@@ -633,6 +678,7 @@ class GroupBunkerManager(
             authorizer = entry.authorizer,
             responseGate = entry.responseGate,
             pairedJob = entry.pairedCollectorJob,
+            onCleanup = { entry.keyRegistration.unregister() },
         )
         // Swap serviceJob BEFORE cancelling previousJob so previousJob's finally block sees
         // `isReplaced == true` and does not close responseGate or evict the bunker. Wrap join+start
@@ -657,6 +703,7 @@ class GroupBunkerManager(
         authorizer: GroupBunkerAuthorizer,
         responseGate: GroupBunkerResponseGate,
         pairedJob: Job,
+        onCleanup: () -> Unit = {},
     ): Pair<Job, CompletableDeferred<Unit>> {
         val listeningDeferred = CompletableDeferred<Unit>()
         lateinit var job: Job
@@ -706,6 +753,7 @@ class GroupBunkerManager(
                 if (!isReplaced) {
                     pairedJob.cancel()
                     try {
+                        onCleanup()
                         withContext(NonCancellable) {
                             responseGate.close()
                         }
@@ -777,6 +825,7 @@ class GroupBunkerManager(
 
     private suspend fun closeDetachedBunker(target: RunningBunker?) {
         if (target == null) return
+        target.keyRegistration.unregister()
         target.responseGate.close()
         target.pairedCollectorJob.cancel()
         target.serviceJobRef.job.cancelAndJoin()
@@ -787,11 +836,15 @@ class GroupBunkerManager(
             runningBunkers.getAndUpdate { emptyMap() }
         }
         previous.values.forEach {
+            it.keyRegistration.unregister()
             it.responseGate.close()
             it.pairedCollectorJob.cancel()
             it.serviceJobRef.job.cancel()
         }
     }
+
+    internal fun responseGateForTest(chatRoomId: String, signAs: String? = null): GroupBunkerResponseGate? =
+        runningBunkers.value[bunkerKey(chatRoomId, signAs)]?.responseGate
 
     private fun updateBunker(
         bunkerKey: String,

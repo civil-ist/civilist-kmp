@@ -19,6 +19,7 @@ import fr.acinq.secp256k1.ChilldkgFault
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
+import mobi.giza.compose.bunker.GroupBunkerKeyLifecycle
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.DkgSession
@@ -887,19 +888,22 @@ object ShareRefreshManager {
         } else {
             val public = FrostRefresh.publicRecover(recovery)
             if (!public.fault.isOk) throw IllegalStateException("the certified recovery data does not recover")
-            dao.upsert(
-                KeyShareGeneration(
-                    dkgSessionId = key.id,
-                    generation = next,
-                    secretShare = null,
-                    publicShares = public.newPublicShares!!.joinToString(",") { it.value.toHex() },
-                    state = ShareGenerationState.ACTIVE,
-                    refreshSessionId = session.id,
-                    recoveryData = recovery.toHex(),
-                    activatedAt = now,
+            val signAsId = if (key.origin == mobi.giza.compose.database.model.types.KeyOrigin.DEALT) key.id else null
+            GroupBunkerKeyLifecycle.withKeyRevoked(chatRoomId = key.chatRoomId, signAs = signAsId) {
+                dao.upsert(
+                    KeyShareGeneration(
+                        dkgSessionId = key.id,
+                        generation = next,
+                        secretShare = null,
+                        publicShares = public.newPublicShares!!.joinToString(",") { it.value.toHex() },
+                        state = ShareGenerationState.ACTIVE,
+                        refreshSessionId = session.id,
+                        recoveryData = recovery.toHex(),
+                        activatedAt = now,
+                    )
                 )
-            )
-            dao.upsert(newRoster(key, base, session))
+                dao.upsert(newRoster(key, base, session))
+            }
         }
 
         if (session.baseGeneration >= 1) {
