@@ -138,6 +138,7 @@ interface FrostSigningRepository {
         tags: Array<Array<String>>,
         content: String,
         createdAt: Long,
+        signAs: String? = null,
     ): FrostSigningSession? = null
 
     /** Terminally aborts a pending external request, preserving any completed valid signature. */

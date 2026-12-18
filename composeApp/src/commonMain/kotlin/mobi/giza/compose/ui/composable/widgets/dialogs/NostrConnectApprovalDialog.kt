@@ -47,13 +47,18 @@ import mobi.giza.compose.resources.close
 import mobi.giza.compose.resources.group_bunker_connect_app_label
 import mobi.giza.compose.resources.group_bunker_connect_client_key_label
 import mobi.giza.compose.resources.group_bunker_connect_confirm
+import mobi.giza.compose.resources.group_bunker_connect_group_key
 import mobi.giza.compose.resources.group_bunker_connect_group_label
-import mobi.giza.compose.resources.group_bunker_connect_no_keyed_groups
+import mobi.giza.compose.resources.group_bunker_connect_identity_label
+import mobi.giza.compose.resources.group_bunker_connect_no_identities
 import mobi.giza.compose.resources.group_bunker_connect_permissions_label
 import mobi.giza.compose.resources.group_bunker_connect_relays_label
 import mobi.giza.compose.resources.group_bunker_connect_retry
+import mobi.giza.compose.resources.group_bunker_connect_select_prompt
 import mobi.giza.compose.resources.group_bunker_connect_signing_notice
+import mobi.giza.compose.resources.group_bunker_connect_stored_key
 import mobi.giza.compose.resources.group_bunker_connect_subtitle
+import mobi.giza.compose.resources.group_bunker_connect_subtitle_any
 import mobi.giza.compose.resources.group_bunker_connect_title
 import mobi.giza.compose.resources.group_bunker_connect_unsupported_perms
 import mobi.giza.compose.resources.group_bunker_paste_invalid
@@ -62,21 +67,28 @@ import mobi.giza.compose.resources.group_bunker_paste_title
 import mobi.giza.compose.resources.group_bunker_unnamed_app
 import mobi.giza.compose.resources.next
 import mobi.giza.compose.resources.paste
+import mobi.giza.compose.ui.composable.formatStoredSecretNpub
 import mobi.giza.compose.ui.composable.widgets.Decorative
 import mobi.giza.compose.ui.theme.spacing
 import org.jetbrains.compose.resources.stringResource
 
-private data class KeyedGroupChoice(
+private data class SigningIdentityChoice(
     val chatRoomId: String,
-    val name: String,
-)
+    val signAs: String?,
+    val groupName: String,
+    val identityLabel: String,
+    val signingPubKey: HexKey? = null,
+) {
+    val choiceKey: String get() = GroupBunkerManager.bunkerKey(chatRoomId, signAs)
+}
 
 /**
  * Confirmation dialog for a parsed client-initiated `nostrconnect://` pairing request.
  *
- * When [fixedChatRoomId] is supplied (opened from a group's detail screen), pairs into that
- * group directly; when null (opened from an OS deep link), lists the active identity's keyed
- * groups so the user picks which group will sign for the app.
+ * When [fixedChatRoomId] is supplied (opened from a group's detail screen or a stored secret
+ * screen), pairs into that identity directly; when null (opened from an OS deep link), lists
+ * the active identity's signable group keys and held stored `nsec` keys so the user picks
+ * which identity will sign for the app (without preselection when multiple exist).
  */
 @Composable
 fun NostrConnectApprovalDialog(
@@ -84,6 +96,9 @@ fun NostrConnectApprovalDialog(
     groupBunkerManager: GroupBunkerManager,
     fixedChatRoomId: String? = null,
     fixedGroupName: String? = null,
+    fixedSignAs: String? = null,
+    fixedIdentityLabel: String? = null,
+    fixedSigningPubKey: HexKey? = null,
     activeUserPublicKey: HexKey? = null,
     chatRepository: ChatRepository? = null,
     frostSigningRepository: FrostSigningRepository? = null,
@@ -92,13 +107,20 @@ fun NostrConnectApprovalDialog(
 ) {
     val scope = rememberCoroutineScope()
     val unnamedGroup = stringResource(Res.string.an_unnamed_group)
-    var choices by remember(fixedChatRoomId, activeUserPublicKey) {
+    val groupKeyLabel = stringResource(Res.string.group_bunker_connect_group_key)
+    val storedKeyLabel = stringResource(Res.string.group_bunker_connect_stored_key)
+    val fixedKey = fixedChatRoomId?.let { GroupBunkerManager.bunkerKey(it, fixedSignAs) }
+
+    var choices by remember(fixedChatRoomId, fixedSignAs, activeUserPublicKey) {
         mutableStateOf(
             if (fixedChatRoomId != null) {
                 listOf(
-                    KeyedGroupChoice(
+                    SigningIdentityChoice(
                         chatRoomId = fixedChatRoomId,
-                        name = fixedGroupName?.takeIf { it.isNotBlank() } ?: unnamedGroup,
+                        signAs = fixedSignAs,
+                        groupName = fixedGroupName?.takeIf { it.isNotBlank() } ?: unnamedGroup,
+                        identityLabel = fixedIdentityLabel?.takeIf { it.isNotBlank() } ?: groupKeyLabel,
+                        signingPubKey = fixedSigningPubKey ?: if (fixedSignAs == null) fixedChatRoomId else null,
                     ),
                 )
             } else {
@@ -106,32 +128,60 @@ fun NostrConnectApprovalDialog(
             },
         )
     }
-    var loadingGroups by remember(fixedChatRoomId, activeUserPublicKey) {
+    var loadingGroups by remember(fixedChatRoomId, fixedSignAs, activeUserPublicKey) {
         mutableStateOf(fixedChatRoomId == null)
     }
-    var selectedRoomId by remember(fixedChatRoomId) { mutableStateOf(fixedChatRoomId) }
+    var selectedChoiceKey by remember(fixedKey, parsedUri) { mutableStateOf(fixedKey) }
     var isConnecting by remember { mutableStateOf(false) }
     var errorMessage by remember(parsedUri) { mutableStateOf<String?>(null) }
 
     if (fixedChatRoomId == null && activeUserPublicKey != null && chatRepository != null && frostSigningRepository != null) {
         LaunchedEffect(activeUserPublicKey, parsedUri) {
             loadingGroups = true
-            val keyed = runCatching {
-                chatRepository.getChatRoomListByPublicKey(activeUserPublicKey)
-                    .filter { local -> frostSigningRepository.canSign(local.chatRoom.id) }
-                    .map { local ->
-                        val title = local.chatRoom.subject?.takeIf { it.isNotBlank() }
+            val builtChoices = runCatching {
+                buildList {
+                    chatRepository.getChatRoomListByPublicKey(activeUserPublicKey).forEach { local ->
+                        val roomId = local.chatRoom.id
+                        val groupTitle = local.chatRoom.subject?.takeIf { it.isNotBlank() }
                             ?.let(MarmotGroupName::display)
                             ?: unnamedGroup
-                        KeyedGroupChoice(chatRoomId = local.chatRoom.id, name = title)
+                        if (frostSigningRepository.canSign(roomId)) {
+                            add(
+                                SigningIdentityChoice(
+                                    chatRoomId = roomId,
+                                    signAs = null,
+                                    groupName = groupTitle,
+                                    identityLabel = groupKeyLabel,
+                                    signingPubKey = roomId,
+                                ),
+                            )
+                        }
+                        frostSigningRepository.storedKeyIdentities(roomId).forEach { (secretId, identity) ->
+                            if (frostSigningRepository.canSignAs(roomId, secretId)) {
+                                val secretLabel = identity.label.takeIf { it.isNotBlank() }
+                                    ?.let { "$it · $storedKeyLabel" }
+                                    ?: storedKeyLabel
+                                add(
+                                    SigningIdentityChoice(
+                                        chatRoomId = roomId,
+                                        signAs = secretId,
+                                        groupName = groupTitle,
+                                        identityLabel = secretLabel,
+                                        signingPubKey = identity.npub,
+                                    ),
+                                )
+                            }
+                        }
                     }
+                }
             }.getOrDefault(emptyList())
-            choices = keyed
-            selectedRoomId = keyed.firstOrNull()?.chatRoomId
+            choices = builtChoices
+            selectedChoiceKey = if (builtChoices.size == 1) builtChoices.single().choiceKey else null
             loadingGroups = false
         }
     }
 
+    val selectedChoice = choices.firstOrNull { it.choiceKey == selectedChoiceKey }
     val shortKey = "${parsedUri.clientPubKey.take(12)}…"
     val appTitle = parsedUri.name ?: stringResource(Res.string.group_bunker_unnamed_app, shortKey)
     val relaySummary = parsedUri.relays.joinToString("\n") { it.url }
@@ -151,7 +201,13 @@ fun NostrConnectApprovalDialog(
                 verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
             ) {
                 Text(
-                    text = stringResource(Res.string.group_bunker_connect_subtitle),
+                    text = stringResource(
+                        if (fixedChatRoomId != null) {
+                            Res.string.group_bunker_connect_subtitle
+                        } else {
+                            Res.string.group_bunker_connect_subtitle_any
+                        },
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -199,7 +255,13 @@ fun NostrConnectApprovalDialog(
                 )
 
                 Text(
-                    text = stringResource(Res.string.group_bunker_connect_group_label),
+                    text = stringResource(
+                        if (fixedChatRoomId != null) {
+                            Res.string.group_bunker_connect_group_label
+                        } else {
+                            Res.string.group_bunker_connect_identity_label
+                        },
+                    ),
                     style = MaterialTheme.typography.labelMedium,
                 )
 
@@ -214,41 +276,85 @@ fun NostrConnectApprovalDialog(
                     }
                     choices.isEmpty() -> {
                         Text(
-                            text = stringResource(Res.string.group_bunker_connect_no_keyed_groups),
+                            text = stringResource(Res.string.group_bunker_connect_no_identities),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
                     choices.size == 1 && fixedChatRoomId != null -> {
-                        Text(
-                            text = choices.single().name,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                        val locked = choices.single()
+                        Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap)) {
+                            Text(
+                                text = "${locked.groupName} · ${locked.identityLabel}",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            locked.signingPubKey?.takeIf { it.isNotBlank() }?.let { pubHex ->
+                                Text(
+                                    text = formatStoredSecretNpub(pubHex),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
                     }
                     else -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap)) {
-                            choices.forEach { choice ->
-                                val selected = choice.chatRoomId == selectedRoomId
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .minimumInteractiveComponentSize()
-                                        .clickable(enabled = !isConnecting) { selectedRoomId = choice.chatRoomId },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
-                                ) {
-                                    RadioButton(
-                                        selected = selected,
-                                        onClick = if (!isConnecting) {
-                                            { selectedRoomId = choice.chatRoomId }
-                                        } else {
-                                            null
-                                        },
-                                    )
+                        Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap)) {
+                            if (choices.size > 1 && selectedChoice == null) {
+                                Text(
+                                    text = stringResource(Res.string.group_bunker_connect_select_prompt),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            choices.groupBy { it.chatRoomId }.forEach { (_, groupChoices) ->
+                                val groupHeader = groupChoices.first().groupName
+                                Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap)) {
                                     Text(
-                                        text = choice.name,
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        text = groupHeader,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    groupChoices.forEach { choice ->
+                                        val selected = choice.choiceKey == selectedChoiceKey
+                                        val shortNpub = choice.signingPubKey
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?.let { formatStoredSecretNpub(it) }
+                                            ?.let { npub -> "${npub.take(14)}…${npub.takeLast(8)}" }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .minimumInteractiveComponentSize()
+                                                .clickable(enabled = !isConnecting) {
+                                                    selectedChoiceKey = choice.choiceKey
+                                                },
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
+                                        ) {
+                                            RadioButton(
+                                                selected = selected,
+                                                onClick = if (!isConnecting) {
+                                                    { selectedChoiceKey = choice.choiceKey }
+                                                } else {
+                                                    null
+                                                },
+                                            )
+                                            Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap)) {
+                                                Text(
+                                                    text = choice.identityLabel,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                )
+                                                if (shortNpub != null) {
+                                                    Text(
+                                                        text = shortNpub,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontFamily = FontFamily.Monospace,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -265,15 +371,18 @@ fun NostrConnectApprovalDialog(
             }
         },
         confirmButton = {
-            val targetId = selectedRoomId
             Button(
-                enabled = !isConnecting && !loadingGroups && targetId != null,
+                enabled = !isConnecting && !loadingGroups && selectedChoice != null,
                 onClick = {
-                    val roomId = targetId ?: return@Button
+                    val target = selectedChoice ?: return@Button
                     errorMessage = null
                     isConnecting = true
                     scope.launch {
-                        groupBunkerManager.connectNostrConnect(roomId, parsedUri)
+                        groupBunkerManager.connectNostrConnect(
+                            chatRoomId = target.chatRoomId,
+                            uri = parsedUri,
+                            signAs = target.signAs,
+                        )
                             .onSuccess {
                                 isConnecting = false
                                 onConnected()

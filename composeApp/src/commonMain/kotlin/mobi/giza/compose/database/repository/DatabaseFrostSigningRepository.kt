@@ -162,8 +162,18 @@ class DatabaseFrostSigningRepository(
         tags: Array<Array<String>>,
         content: String,
         createdAt: Long,
+        signAs: String?,
     ): FrostSigningSession? {
         if (GroupBunkerPolicy.isBlockedKind(kind)) return null
+        val key = if (signAs == null) {
+            if (!canSign(localChatRoom.chatRoom.id)) return null
+            null
+        } else {
+            if (!canSignAs(localChatRoom.chatRoom.id, signAs)) return null
+            database.dkgSessionDao().getSessionById(signAs)
+                ?.takeIf { it.origin == mobi.giza.compose.database.model.types.KeyOrigin.DEALT && it.chatRoomId == localChatRoom.chatRoom.id }
+                ?: return null
+        }
         return proposing(localChatRoom) {
             FrostSigningManager.proposeSigning(
                 database = database,
@@ -173,6 +183,7 @@ class DatabaseFrostSigningRepository(
                 tags = tags,
                 content = content,
                 createdAt = createdAt,
+                key = key,
                 autoApproveCoordinator = false,
             )
         }

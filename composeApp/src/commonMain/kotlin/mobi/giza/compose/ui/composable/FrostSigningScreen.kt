@@ -554,7 +554,7 @@ private fun WhatIsBeingSigned(
                 val signerKey = signsAsPubKey ?: events.map { it.pubKey }.distinct().singleOrNull()
                 if (!signerKey.isNullOrEmpty()) {
                     Text(
-                        text = signerKey,
+                        text = formatStoredSecretNpub(signerKey),
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

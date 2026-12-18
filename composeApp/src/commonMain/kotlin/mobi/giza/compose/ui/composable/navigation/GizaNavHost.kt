@@ -1176,6 +1176,7 @@ fun GizaNavHost(
                     chatRepository = databaseChatRepository,
                     frostSigningRepository = databaseFrostSigningRepository,
                     storedSecretRepository = runtime.storedSecretRepository,
+                    groupBunkerManager = runtime.groupBunkerManager,
                     onNavigateToRoute = { next -> navController.navigate(route = next) },
                     onNavigateBack = { navController.popBackStack() },
                 )
@@ -1210,6 +1211,7 @@ fun GizaNavHost(
                     nostrRepository = databaseNostrRepository,
                     frostSigningRepository = databaseFrostSigningRepository,
                     storedSecretRepository = runtime.storedSecretRepository,
+                    groupBunkerManager = runtime.groupBunkerManager,
                     onNavigateToRoute = { next -> navController.navigate(route = next) },
                     onNavigateBack = { navController.popBackStack() },
                 )

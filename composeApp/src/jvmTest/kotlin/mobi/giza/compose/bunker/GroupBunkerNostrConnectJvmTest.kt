@@ -608,6 +608,7 @@ class GroupBunkerNostrConnectJvmTest {
                 tags: Array<Array<String>>,
                 content: String,
                 createdAt: Long,
+                signAs: String?,
             ): FrostSigningSession = session
             override fun observeSessionById(sessionId: String) = flowOf(session)
             override suspend fun getItems(sessionId: String): List<FrostSigningItem> {

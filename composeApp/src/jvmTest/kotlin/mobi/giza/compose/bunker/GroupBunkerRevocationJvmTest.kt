@@ -216,6 +216,7 @@ class GroupBunkerRevocationJvmTest {
                 tags: Array<Array<String>>,
                 content: String,
                 createdAt: Long,
+                signAs: String?,
             ): FrostSigningSession = session
 
             override fun observeSessionById(sessionId: String) = flowOf(session)
