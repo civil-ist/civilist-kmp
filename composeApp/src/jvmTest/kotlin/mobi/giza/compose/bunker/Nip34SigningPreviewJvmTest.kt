@@ -835,4 +835,79 @@ class Nip34SigningPreviewJvmTest {
         )
         assertTrue(dupLookup.matchedPrs.isEmpty(), "Conflicting duplicate `a` tags must reject PR coordinate match")
     }
+
+    @Test
+    fun `supplementary format codepoints like U+E0061 are escaped injectively while normal emoji pass cleanly`() {
+        val owner = NostrSignerInternal(KeyPair())
+        val sha = "8".repeat(40)
+        val tagSpoofRepo = "repo\uDB40\uDC61" // repo + U+E0061 TAG LATIN SMALL LETTER A
+        val vsSuppRef = "refs/heads/main\uDB40\uDD00" // U+E0100 VARIATION SELECTOR-17
+        val literalEscapeRepo = "repo\\u{E0061}"
+        val loneSurrogateRepo = "repo\uD83D"
+        val cleanEmojiRepo = "repo-\uD83D\uDE80" // U+1F680 ROCKET
+
+        assertTrue(BunkerSanitizer.hasControlOrBidi(tagSpoofRepo))
+        assertTrue(BunkerSanitizer.hasControlOrBidi("x\uD82F\uDCA0")) // U+1BCA0 Shorthand Format
+        assertTrue(BunkerSanitizer.hasControlOrBidi(loneSurrogateRepo))
+        assertFalse(BunkerSanitizer.hasControlOrBidi(cleanEmojiRepo))
+        assertEquals("repo", BunkerSanitizer.clean(tagSpoofRepo))
+        assertEquals(cleanEmojiRepo, BunkerSanitizer.clean(cleanEmojiRepo))
+
+        val spoofEvent = Event(
+            id = "f1".padEnd(64, '0'),
+            pubKey = owner.pubKey,
+            createdAt = 500L,
+            kind = 30618,
+            tags = arrayOf(
+                arrayOf("d", tagSpoofRepo),
+                arrayOf("HEAD", "ref: $vsSuppRef"),
+                arrayOf(vsSuppRef, sha),
+            ),
+            content = "",
+            sig = "0".repeat(128),
+        )
+        val parsedSpoof = assertNotNull(Nip34RepositoryState.parseState(spoofEvent))
+        assertTrue(parsedSpoof.hasUnsafeIdentifiers, "Supplementary tag character U+E0061 must flag unsafe")
+        assertTrue(Nip34RepositoryState.requiresMandatoryRawInspection(spoofEvent, parsedSpoof))
+        assertEquals("repo\\u{E0061}", parsedSpoof.displayRepoId)
+        assertEquals("heads/main\\u{E0100}", parsedSpoof.shortHeadRef)
+
+        val inspection = ProposedEvent.inspect(spoofEvent)
+        assertEquals("repo\\u{E0061}", inspection.sanitizedTags[0][1])
+        assertEquals("refs/heads/main\\u{E0100}", inspection.sanitizedTags[2][0])
+
+        val literalEvent = Event(
+            id = "f2".padEnd(64, '0'),
+            pubKey = owner.pubKey,
+            createdAt = 500L,
+            kind = 30618,
+            tags = arrayOf(
+                arrayOf("d", literalEscapeRepo),
+                arrayOf("refs/heads/main", sha),
+            ),
+            content = "",
+            sig = "0".repeat(128),
+        )
+        val parsedLiteral = assertNotNull(Nip34RepositoryState.parseState(literalEvent))
+        assertEquals("repo\\\\u{E0061}", parsedLiteral.displayRepoId)
+        assertNotEquals(parsedSpoof.displayRepoId, parsedLiteral.displayRepoId)
+
+        val emojiEvent = Event(
+            id = "f3".padEnd(64, '0'),
+            pubKey = owner.pubKey,
+            createdAt = 500L,
+            kind = 30618,
+            tags = arrayOf(
+                arrayOf("d", cleanEmojiRepo),
+                arrayOf("HEAD", "ref: refs/heads/main"),
+                arrayOf("refs/heads/main", sha),
+            ),
+            content = "",
+            sig = "0".repeat(128),
+        )
+        val parsedEmoji = assertNotNull(Nip34RepositoryState.parseState(emojiEvent))
+        assertFalse(parsedEmoji.hasUnsafeIdentifiers, "Valid supplementary emoji must not be flagged unsafe")
+        assertEquals(cleanEmojiRepo, parsedEmoji.displayRepoId)
+        assertFalse(Nip34RepositoryState.requiresMandatoryRawInspection(emojiEvent, parsedEmoji))
+    }
 }
