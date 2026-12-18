@@ -71,12 +71,10 @@ import mobi.giza.compose.extensions.exporterSecret
  * and matched by reference since Phase 1, and the processor reads the rotation
  * manager only on its own Welcome path, which the app does not use.
  *
- * Prior-epoch application messages are rejected by [RetainedEpochAppGuard] rather than
- * falling through to `marmot-kmp`'s `tryDecryptWithRetainedEpoch`, which decrypts using
- * symmetric `RetainedEpochSecrets` without verifying the sender's `FramedContentTBS`
- * signature. Re-enabling prior-epoch application decryption requires upstream
- * `mls-kmp`/`marmot-kmp` to retain past group context and leaf signature keys and verify
- * the full `FramedContentTBS`.
+ * Prior-epoch application messages use mls-kmp's verified former-epoch path, which checks
+ * the full `FramedContentTBS` against the epoch's own tree and GroupContext and binds the
+ * inner author to the sender leaf's identity in that epoch. [RetainedEpochAppGuard] adds
+ * current-epoch probing and convergence-context checks around that path.
  *
  * The other one is closed. The secret tree's skipped keys reach the state the
  * manager would save -- mls-kmp carries them, which quartz's engine did not -- and

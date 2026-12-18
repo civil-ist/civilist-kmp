@@ -1,8 +1,16 @@
 # quartz, mls-kmp and marmot-kmp: the update that is mostly a change of address
 
-## Final status addendum (2026-12-18)
+## Current status addendum (2026-12-18, Marmot 3.5)
 
-The retained quartz pin is **2.20.0**, not 2.20.1: 2.20.1's iOS Blossom blobs returned 404, while
+The app has moved to the **marmot-kmp 3.5.0 cohort**: quartz **2.35.0**, MLS **1.6.0**, crypto-kmp
+**2.1.2** and Kotlin **2.5.0**. The strict catalogue pins and Magpie lock moved together; quartz
+2.35.0 also brings negentropy 1.3.0 and schnorr256k1 1.1.0 into the resolved graph. Device groups
+remain disabled until Giza has its own `MarmotManager` integration and encrypted host stores.
+Earlier versions, availability findings and phase results below are historical, not current pins.
+
+## Previous status addendum (2026-12-18)
+
+The retained quartz pin was **2.20.0**, not 2.20.1: 2.20.1's iOS Blossom blobs returned 404, while
 2.20.0 has artifacts for root, JVM, Android, iosArm64, and iosSimulatorArm64. The lock now contains
 all of those targets and `magpie.frozenLock=true`, so the iOS lock lines and freeze described below
 as outstanding are complete.

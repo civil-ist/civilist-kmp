@@ -2,11 +2,17 @@ package mobi.giza.compose.managers
 
 import androidx.room3.Room
 import androidx.room3.useWriterConnection
+import com.vitorpamplona.marmot.GroupEventResult
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
+import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
 import com.vitorpamplona.marmot.groups.isLocalAdmin
+import com.vitorpamplona.mls.group.GroupView
+import com.vitorpamplona.mls.group.MlsGroupPolicy
+import com.vitorpamplona.mls.group.PendingProposal
 import com.vitorpamplona.mls.messages.CommitResult
+import com.vitorpamplona.mls.tree.Extension
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -82,6 +88,22 @@ class GovernanceGateJvmTest {
     /** Dana's commit making the app an admin, staged and not yet installed on her side. */
     private suspend fun stagedPromotion() =
         dana.manager.stageAppDataUpdate(routingId, AdminPolicyV1.COMPONENT_ID, AdminPolicyV1.ofHex(listOf(dana.hex, userHex)).encode())
+
+    /** Keeps Marmot's commit exporter while deliberately bypassing its authorization checks in hostile fixtures. */
+    private fun permissiveMarmotPolicy() = object : MlsGroupPolicy by MarmotGroupPolicy {
+        override fun authorizeCommit(group: GroupView, proposals: List<PendingProposal>, committerLeafIndex: Int) = Unit
+
+        override fun authorizeProposal(group: GroupView, proposal: PendingProposal) = Unit
+
+        override fun authorizeSelfRemove(group: GroupView) = Unit
+
+        override fun validateResultingState(
+            parentExtensions: List<Extension>,
+            proposals: List<PendingProposal>,
+            committerLeafIndex: Int,
+            resulting: GroupView,
+        ) = Unit
+    }
 
     private suspend fun commitEvent(result: CommitResult): GroupEvent =
         dana.outbound.buildCommitEvent(routingId, result.framedCommitBytes, result.preCommitExporterSecret).signedEvent
@@ -897,7 +919,7 @@ class GovernanceGateJvmTest {
         // modified peer that bypasses client-side authorizeSelfRemove).
         val rogueErin = com.vitorpamplona.mls.group.MlsGroup.restore(
             erin.manager.getGroup(routingId)!!.saveState(),
-            object : com.vitorpamplona.mls.group.MlsGroupPolicy {},
+            permissiveMarmotPolicy(),
         )
         val (erinSelfRemoveBytes, _) = rogueErin.buildSelfRemoveProposalMessage()
         val erinExporter = rogueErin.exporterSecret()
@@ -910,15 +932,34 @@ class GovernanceGateJvmTest {
                 nostrGroupId = routingId,
             )
         )
-        // Pool Erin's SelfRemove on Dana and on the app's group without auto-committing.
-        dana.inbound.processGroupEvent(erinSelfRemoveEvent)
-        db.marmotEngine.inbound.processGroupEvent(erinSelfRemoveEvent)
+        // Current marmot-kmp rejects the admin SelfRemove on arrival. Only a
+        // deliberately permissive clone may hold it for the independent gate test.
+        assertIs<GroupEventResult.Error>(dana.inbound.processGroupEvent(erinSelfRemoveEvent))
+        assertIs<GroupEventResult.Error>(db.marmotEngine.inbound.processGroupEvent(erinSelfRemoveEvent))
+        val hostileState = com.vitorpamplona.mls.group.MlsGroup.restore(
+            dana.manager.getGroup(routingId)!!.saveState(),
+            permissiveMarmotPolicy(),
+        ).apply {
+            processMessage(erinSelfRemoveBytes)
+        }.saveState()
+        val hostileAppGroup = com.vitorpamplona.mls.group.MlsGroup.restore(hostileState, MarmotGroupPolicy)
 
         val epoch = appGroup().epoch
 
-        // 1. Direct commit of Erin's SelfRemove inside OwnCommitEvent MUST be rejected (not exempt + breaks floor + stale admin).
-        val directCommit = dana.manager.stageCommit(routingId)
-        val directCommitEvent = commitEvent(directCommit.result)
+        val filtered = dana.manager.stageCommit(routingId)
+        assertFalse(
+            erin.hex in GovernanceGate.commitMembershipDelta(filtered.priorState, filtered.result.framedCommitBytes),
+            "the strict upstream stager carried the admin SelfRemove into a commit",
+        )
+
+        // Build the same hostile commits through the permissive state to exercise Giza's
+        // independent governance gate rather than stopping at the upstream filter.
+        val directCommit = com.vitorpamplona.mls.group.MlsGroup.restore(hostileState, permissiveMarmotPolicy()).commit()
+        val directCommitEvent = commitEvent(directCommit)
+        assertTrue(
+            erin.hex in GovernanceGate.commitMembershipDelta(hostileState, directCommit.framedCommitBytes),
+            "the hostile fixture lost Erin's SelfRemove before reaching the governance gate",
+        )
         val ownEnvelope = Event(
             id = "1".repeat(64),
             pubKey = dana.hex,
@@ -928,24 +969,26 @@ class GovernanceGateJvmTest {
             content = directCommitEvent.toJson(),
             sig = "",
         )
-        assertTrue(GovernanceGate.admit(appGroup(), roomId, ownEnvelope).isFailure, "active-admin SelfRemove was admitted in OwnCommitEvent")
+        assertTrue(GovernanceGate.admit(hostileAppGroup, roomId, ownEnvelope).isFailure, "active-admin SelfRemove was admitted in OwnCommitEvent")
 
         // 2. Folded into a signed GovernanceStatementEvent omitting Erin's removal MUST be rejected.
         val frankLeaf = dana.manager.getGroup(routingId)!!.members().first { (_, leaf) ->
             (leaf.credential as com.vitorpamplona.mls.tree.Credential.Basic).identity.toHexKey() == frank.hex
         }.first
-        val foldedStaged = dana.manager.stageRemoveMember(routingId, frankLeaf)
-        val foldedCommitEvent = commitEvent(foldedStaged.result)
+        val foldedCommit = com.vitorpamplona.mls.group.MlsGroup.restore(hostileState, permissiveMarmotPolicy()).apply {
+            proposeRemove(frankLeaf)
+        }.commit()
+        val foldedCommitEvent = commitEvent(foldedCommit)
         val omittingStatement = statement(foldedCommitEvent, GovernanceChange(removes = setOf(frank.hex)), epoch)
         assertTrue(
-            GovernanceGate.admit(appGroup(), roomId, omittingStatement).isFailure,
+            GovernanceGate.admit(hostileAppGroup, roomId, omittingStatement).isFailure,
             "folded active-admin SelfRemove omitted from GovernanceChange was admitted",
         )
 
         // 3. Even when Erin is named in removes, failing to update AdminPolicyV1 (leaving a stale admin) or dropping below floor=3 is rejected.
         val staleAdminStatement = statement(foldedCommitEvent, GovernanceChange(removes = setOf(frank.hex, erin.hex)), epoch)
         assertTrue(
-            GovernanceGate.admit(appGroup(), roomId, staleAdminStatement).isFailure,
+            GovernanceGate.admit(hostileAppGroup, roomId, staleAdminStatement).isFailure,
             "commit leaving departed admin in AdminPolicyV1 was admitted",
         )
         assertEquals(epoch, appGroup().epoch)
@@ -1012,12 +1055,20 @@ class GovernanceGateJvmTest {
         val outsider = KeyPair().pubKey.toHexKey()
         val epoch = appGroup().epoch
 
-        val malformed = dana.manager.stageAppDataUpdate(
-            routingId,
-            AdminPolicyV1.COMPONENT_ID,
-            AdminPolicyV1.ofHex(listOf(dana.hex, userHex, outsider)).encode(),
-        )
-        val commit = commitEvent(malformed.result)
+        val malformedUpdate = AdminPolicyV1.ofHex(listOf(dana.hex, userHex, outsider)).encode()
+        assertFailsWith<IllegalStateException> {
+            dana.manager.stageAppDataUpdate(routingId, AdminPolicyV1.COMPONENT_ID, malformedUpdate)
+        }
+
+        // marmot-kmp now refuses this at staging too. Use a permissive clone to keep
+        // exercising Giza's independent signing and admission gates on the same commit.
+        val malformed = com.vitorpamplona.mls.group.MlsGroup.restore(
+            dana.manager.getGroup(routingId)!!.saveState(),
+            permissiveMarmotPolicy(),
+        ).apply {
+            proposeAppDataUpdate(AdminPolicyV1.COMPONENT_ID, malformedUpdate)
+        }.commit()
+        val commit = commitEvent(malformed)
         val change = GovernanceChange(admins = setOf(dana.hex, userHex, outsider))
         val signed = statement(commit, change, epoch)
 
@@ -1173,8 +1224,12 @@ class GovernanceGateJvmTest {
                 (leaf.credential as com.vitorpamplona.mls.tree.Credential.Basic).identity.toHexKey() == erin.hex
             }.first
             val removeErin = dana.manager.stageRemoveMember(routingId, erinLeaf)
-            danaCarries(statement(commitEvent(removeErin.result), GovernanceChange(removes = setOf(erin.hex)), appGroup().epoch))
+            val removalStatement = statement(commitEvent(removeErin.result), GovernanceChange(removes = setOf(erin.hex)), appGroup().epoch)
+            danaCarries(removalStatement)
             dana.manager.installState(routingId, removeErin.pendingState)
+            // Erin must process the removal before the re-add Welcome. Current marmot-kmp
+            // correctly refuses a Welcome that would replace a still-live membership.
+            erin.inbound.processGroupEvent(assertNotNull(mobi.giza.compose.nostr.frost.GovernanceEvents.innerCommitOf(removalStatement)))
             assertFalse(erin.hex in appGroup().currentMemberIdentities())
             assertEquals(null, db.marmotInnerEventDao().getById(offerId), "Removing member must delete pending OFFER")
             assertEquals(null, db.marmotInnerEventDao().getById(accept.id), "Removing member must delete pending ACCEPT")

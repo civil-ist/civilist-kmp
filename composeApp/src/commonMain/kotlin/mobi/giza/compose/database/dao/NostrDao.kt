@@ -1,6 +1,7 @@
 package mobi.giza.compose.database.dao
 
 import mobi.giza.compose.managers.DisappearingMessageSweeper
+import mobi.giza.compose.managers.applicationSenderIdentity
 import mobi.giza.compose.managers.ConfederationFormation
 import androidx.room3.Dao
 import androidx.room3.Transaction
@@ -1904,10 +1905,10 @@ abstract class NostrDao(
             }
         }
 
-        // Who sent it comes from the MLS frame, not the payload. An application
-        // message advances no epoch, so the leaf is resolved against this tree.
+        // Who sent it comes from the MLS frame, not the payload. A former epoch's leaf is
+        // resolved against that epoch's tree because a current leaf may hold someone else.
         val senderIdentity = (groupEventResult as? GroupEventResult.ApplicationMessage)
-            ?.let { mlsGroup.memberIdentityHex(it.senderLeafIndex) }
+            ?.let { mlsGroup.applicationSenderIdentity(it) }
         val pendingDirectMessage = pendingRemoteDirectMessage(
             groupEvent = groupEvent,
             groupEventResult = groupEventResult,

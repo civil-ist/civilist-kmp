@@ -1,8 +1,17 @@
 # Marmot comes from marmot-kmp, not from quartz
 
-## Current-pin addendum (2026-12-18)
+## Current-pin addendum (2026-12-18, Marmot 3.5)
 
-The current supersession note below should read quartz **2.20.0**. That is the catalogue's strict
+The app is now on **quartz 2.35.0, marmot-kmp 3.5.0, mls-kmp 1.6.0, crypto-kmp 2.1.2 and Kotlin
+2.5.0**, the coordinated cohort marmot-kmp 3.5.0 was built against. `gradle/magpie.lock` carries
+their verified release manifests and the new transitive negentropy 1.3.0 and schnorr256k1 1.1.0
+entries. This adds the classical account-device/device-group implementation to the available
+library surface; it does not enable `deviceGroupConfig` or change Giza's runtime behavior by itself.
+The earlier pins and migration phases below remain as history.
+
+## Previous migration addenda
+
+The supersession note below should read quartz **2.20.0**. That was the catalogue's strict
 pin and the target set present in `gradle/magpie.lock`; 2.20.1 was not retained because its iOS
 artifacts were unavailable. Original phase versions remain unchanged as history.
 

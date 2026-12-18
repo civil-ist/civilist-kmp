@@ -92,23 +92,21 @@ is a creator claim until the room's key state verifies the derivation, as
 `GroupKeyStateManager.adopt` does. `MarmotRoomIdentity` does not replace routing ids or make a
 random routing address authoritative for threshold signatures.
 
-## `RetainedEpochAppGuard`: no unverified retained application decryption
+## `RetainedEpochAppGuard`: verified former epochs and current-context binding
 
-`RetainedEpochAppGuard` protects inbound application messages when an outer layer opens only with
-a retained exporter secret or when convergence could change the canonical branch during inbound
-processing. Retained-epoch application decryption is rejected with:
+Former-epoch application messages use mls-kmp's verified path, which checks the complete
+`FramedContentTBS` against the epoch's own tree and GroupContext. marmot-kmp also binds the inner
+author to the identity the sender leaf held in that epoch. Giza does not impose the older blanket
+rejection on those verified messages.
 
-> Prior-epoch application messages are disabled pending sender signature verification
-
-The guard serializes per-group processing, settles due convergence before taking a canonical
-snapshot, probes current-epoch private application frames through non-mutating `MlsGroup.decrypt`,
-and rechecks the result against the same epoch, exporter secret, tree hash, confirmed transcript
-hash, and verified sender leaf. Any unprobed or context-changed application result fails closed.
-
-`COMMIT`, `PROPOSAL`, and convergence candidate-branch events continue through their full-verification
-paths. Re-enabling retained application messages requires upstream past-group context and leaf
-signature keys with complete `FramedContentTBS` verification; skipped-key persistence alone is not
-that verification. See [marmot-v2.md](./marmot-v2.md) and [mls-skipped-keys.md](./mls-skipped-keys.md).
+`RetainedEpochAppGuard` handles the remaining current-epoch race: convergence could change the
+canonical branch during inbound processing. It serializes per-group processing, settles due
+convergence before taking a canonical snapshot, probes current-epoch private application frames
+through non-mutating `MlsGroup.decrypt`, and rechecks the result against the same epoch, exporter
+secret, tree hash, confirmed transcript hash, and verified sender leaf. Any unprobed or
+context-changed current-epoch result fails closed. `COMMIT`, `PROPOSAL`, and candidate-branch
+results continue through their own paths; a candidate-branch app message is not a delivery.
+See [marmot-v2.md](./marmot-v2.md) and [mls-skipped-keys.md](./mls-skipped-keys.md).
 
 ## Rule for future code
 

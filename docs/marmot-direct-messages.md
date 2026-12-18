@@ -2,8 +2,8 @@
 
 ## Current-reference addendum (2026-12-18)
 
-`GroupEventResult` now comes from `com.vitorpamplona.marmot` (marmot-kmp 2.3.0), not the historical
-quartz 1.14.0 binary. Quartz is separately pinned at 2.20.0.
+`GroupEventResult` now comes from `com.vitorpamplona.marmot` (marmot-kmp 3.5.0), not the historical
+quartz 1.14.0 binary. Quartz is separately pinned at 2.35.0.
 
 The blanket testing-infrastructure claim below is obsolete. `DeliveryRecipientsJvmTest` uses real
 Room, `RemoteMarmotInboundJvmTest` uses a real joined MLS group, and desktop Compose UI testing is

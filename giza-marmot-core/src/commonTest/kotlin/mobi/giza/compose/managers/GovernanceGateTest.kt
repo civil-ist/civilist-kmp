@@ -228,8 +228,9 @@ class GovernanceGateTest {
     fun selfLeaveEnvelopeCannotBeAbusedForAddOrAdminModification() = runTest {
         val group = governedGroup()
         val add = stagedAdd(group)
+        val otherMember = group.currentMemberIdentities().single { it != proposerHex }
         val adminChange = staged(group) {
-            it.proposeAppDataUpdate(AdminPolicyV1.COMPONENT_ID, AdminPolicyV1.ofHex(listOf(proposerHex, "ab".repeat(32))).encode())
+            it.proposeAppDataUpdate(AdminPolicyV1.COMPONENT_ID, AdminPolicyV1.ofHex(listOf(proposerHex, otherMember)).encode())
         }
 
         assertEquals(
