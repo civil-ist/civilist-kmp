@@ -275,7 +275,7 @@ object ProposedEvent {
         )
         30618 -> Summary(
             label = "Git repository state (NIP-34)",
-            detail = safeExternal(tagValue(event.tags, "d") ?: event.content, 160).orEmpty(),
+            detail = mobi.giza.compose.bunker.Nip34RepositoryState.summarizeState(event),
         )
         1617, 1618, 1619 -> Summary(
             label = when (event.kind) {

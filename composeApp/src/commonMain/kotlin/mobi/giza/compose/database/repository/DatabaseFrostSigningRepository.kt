@@ -106,6 +106,9 @@ class DatabaseFrostSigningRepository(
     override suspend fun getSessionById(sessionId: String): FrostSigningSession? =
         database.frostSigningSessionDao().getSessionById(sessionId)
 
+    override suspend fun signedEventsByKind(chatRoomId: String, kind: Kind): List<Event> =
+        database.groupSignedEventDao().getByChatRoomIdAndKind(chatRoomId, kind).map { it.toEvent() }
+
     override suspend fun canSign(chatRoomId: String): Boolean =
         FrostSigningManager.canSign(database, chatRoomId)
 

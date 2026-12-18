@@ -83,6 +83,9 @@ interface FrostSigningRepository {
 
     suspend fun getSessionById(sessionId: String): FrostSigningSession?
 
+    /** Returns previously group-signed events stored locally in [chatRoomId] for [kind]. */
+    suspend fun signedEventsByKind(chatRoomId: String, kind: Kind): List<Event> = emptyList()
+
     /** Whether this room holds a key it can sign with, so the UI offers nothing that would fail. */
     suspend fun canSign(chatRoomId: String): Boolean
 

@@ -1,0 +1,394 @@
+package mobi.giza.compose.bunker
+
+import androidx.room3.Room
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import mobi.giza.compose.database.GizaDatabase
+import mobi.giza.compose.database.builder.getRoomDatabase
+import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.GroupSignedEvent
+import mobi.giza.compose.database.model.NostrEvent
+import mobi.giza.compose.database.model.Profile
+import mobi.giza.compose.database.repository.DatabaseFrostSigningRepository
+import mobi.giza.compose.extensions.toNpub
+import mobi.giza.compose.managers.SharedKeyDerivation
+import mobi.giza.compose.text.ProposedEvent
+
+class Nip34SigningPreviewJvmTest {
+    private val openDbs = mutableListOf<GizaDatabase>()
+
+    @AfterTest
+    fun tearDown() {
+        openDbs.forEach { runCatching { it.close() } }
+        openDbs.clear()
+    }
+
+    private suspend fun signedEvent(
+        signer: NostrSignerInternal,
+        kind: Int,
+        tags: Array<Array<String>>,
+        content: String = "",
+        createdAt: Long = 1_797_589_000L,
+    ): Event = signer.sign(
+        createdAt = createdAt,
+        kind = kind,
+        tags = tags,
+        content = content,
+    )
+
+    @Test
+    fun `parses kind 30618 refs, HEAD, ancestors, sanitization, and content flag`() {
+        val ownerSigner = NostrSignerInternal(KeyPair())
+        val shaMain = "d9672fa551f8b8b86837538664b597b6bdd1b1da"
+        val ancestorMain = "4d0c106400000000000000000000000000000000"
+        val shaTag = "1111222233334444555566667777888899990000"
+        val event = Event(
+            id = "e".repeat(64),
+            pubKey = ownerSigner.pubKey,
+            createdAt = 1_797_589_032L,
+            kind = 30618,
+            tags = arrayOf(
+                arrayOf("d", "test-repo-\u202Enip-46"),
+                arrayOf("HEAD", "ref: refs/heads/main"),
+                arrayOf("refs/heads/main", shaMain, ancestorMain),
+                arrayOf("refs/tags/v1.0.0", shaTag),
+                arrayOf("refs/heads/bad", "not-a-sha"),
+            ),
+            content = "unexpected payload",
+            sig = "f".repeat(128),
+        )
+
+        val state = assertNotNull(Nip34RepositoryState.parseState(event))
+        assertEquals("test-repo-nip-46", state.repoId)
+        assertEquals("refs/heads/main", state.headRef)
+        assertEquals("main", state.shortHeadRef)
+        assertTrue(state.hasNonEmptyContent)
+        assertEquals(2, state.refs.size)
+        assertEquals(listOf(ancestorMain), state.refs[0].ancestors)
+        assertEquals("tag:v1.0.0", state.refs[1].shortRef)
+        assertEquals(Nip34RepositoryState.RefKind.TAG, state.refs[1].kind)
+
+        val summary = ProposedEvent.summarize(event)
+        assertEquals("Git repository state (NIP-34)", summary.label)
+        assertEquals("test-repo-nip-46 · main → d9672fa", summary.detail)
+    }
+
+    @Test
+    fun `diffStates detects ADDED, UPDATED, POSSIBLE_FORCE_PUSH, DELETED, and UNCHANGED`() {
+        val owner = NostrSignerInternal(KeyPair()).pubKey
+        val sha1 = "1".repeat(40)
+        val sha2 = "2".repeat(40)
+        val sha3 = "3".repeat(40)
+        val sha4 = "4".repeat(40)
+        val sha5 = "5".repeat(40)
+
+        val prev = Nip34RepositoryState.parseState(
+            Event(
+                id = "a".repeat(64),
+                pubKey = owner,
+                createdAt = 100L,
+                kind = 30618,
+                tags = arrayOf(
+                    arrayOf("d", "repo"),
+                    arrayOf("HEAD", "ref: refs/heads/main"),
+                    arrayOf("refs/heads/main", sha1),
+                    arrayOf("refs/heads/dev", sha2),
+                    arrayOf("refs/heads/stale", sha3),
+                    arrayOf("refs/tags/v0.1", sha4),
+                ),
+                content = "",
+                sig = "0".repeat(128),
+            ),
+        )!!
+
+        val next = Nip34RepositoryState.parseState(
+            Event(
+                id = "b".repeat(64),
+                pubKey = owner,
+                createdAt = 200L,
+                kind = 30618,
+                tags = arrayOf(
+                    arrayOf("d", "repo"),
+                    arrayOf("HEAD", "ref: refs/heads/main"),
+                    arrayOf("refs/heads/main", sha5, sha1), // fast-forward (sha1 in ancestors)
+                    arrayOf("refs/heads/dev", sha5, "6".repeat(40)), // force push (sha2 missing from ancestors)
+                    arrayOf("refs/heads/feat", sha5), // added
+                    arrayOf("refs/tags/v0.1", sha4), // unchanged
+                ),
+                content = "",
+                sig = "0".repeat(128),
+            ),
+        )!!
+
+        val diffs = Nip34RepositoryState.diffStates(next, prev).associateBy { it.ref }
+        assertEquals(Nip34RepositoryState.RefChangeType.UPDATED, diffs.getValue("refs/heads/main").changeType)
+        assertTrue(diffs.getValue("refs/heads/main").isHead)
+        assertEquals(Nip34RepositoryState.RefChangeType.POSSIBLE_FORCE_PUSH, diffs.getValue("refs/heads/dev").changeType)
+        assertEquals(Nip34RepositoryState.RefChangeType.ADDED, diffs.getValue("refs/heads/feat").changeType)
+        assertEquals(Nip34RepositoryState.RefChangeType.DELETED, diffs.getValue("refs/heads/stale").changeType)
+        assertEquals(Nip34RepositoryState.RefChangeType.UNCHANGED, diffs.getValue("refs/tags/v0.1").changeType)
+    }
+
+    @Test
+    fun `parseAnnouncement sanitizes metadata and filters unsafe web URLs and private relays`() {
+        val owner = NostrSignerInternal(KeyPair()).pubKey
+        val announcement = Event(
+            id = "c".repeat(64),
+            pubKey = owner,
+            createdAt = 100L,
+            kind = 30617,
+            tags = arrayOf(
+                arrayOf("d", "test-repo"),
+                arrayOf("name", "Test\u202E Repo"),
+                arrayOf("description", "Desc\nline"),
+                arrayOf("web", "javascript:alert(1)", "http://gitworkshop.dev/x", "https://127.0.0.1/bad", "https://gitworkshop.dev/repo"),
+                arrayOf("relays", "ws://localhost:7777", "wss://relay.ngit.dev"),
+            ),
+            content = "",
+            sig = "0".repeat(128),
+        )
+
+        val parsed = assertNotNull(Nip34RepositoryState.parseAnnouncement(announcement))
+        assertEquals("Test Repo", parsed.name)
+        assertEquals(listOf("https://gitworkshop.dev/repo"), parsed.webUrls)
+        // Mixed relay list containing localhost is rejected by strict validateBunkerRelays
+        assertEquals(emptyList(), parsed.relays)
+    }
+
+    @Test
+    fun `extractMatches verifies signatures, joins 1619 updates to 1618 PRs, matches 1617 and 31980, and drops forgeries`() = runBlocking {
+        val repoOwner = NostrSignerInternal(KeyPair())
+        val contributor = NostrSignerInternal(KeyPair())
+        val reviewer = NostrSignerInternal(KeyPair())
+        val commitSha = "d9672fa551f8b8b86837538664b597b6bdd1b1da"
+        val olderSha = "4d0c106400000000000000000000000000000000"
+        val repoCoord = "30617:${repoOwner.pubKey}:test-repo-nip-46"
+
+        val proposed = Nip34RepositoryState.parseState(
+            Event(
+                id = "d".repeat(64),
+                pubKey = repoOwner.pubKey,
+                createdAt = 500L,
+                kind = 30618,
+                tags = arrayOf(
+                    arrayOf("d", "test-repo-nip-46"),
+                    arrayOf("HEAD", "ref: refs/heads/main"),
+                    arrayOf("refs/heads/main", commitSha),
+                ),
+                content = "",
+                sig = "0".repeat(128),
+            ),
+        )!!
+
+        val rootPr = signedEvent(
+            signer = contributor,
+            kind = 1618,
+            tags = arrayOf(
+                arrayOf("a", repoCoord),
+                arrayOf("subject", "Improve NIP-34 signing UX"),
+                arrayOf("branch-name", "feat/nip34-preview"),
+                arrayOf("c", olderSha),
+            ),
+            createdAt = 400L,
+        )
+        val prUpdate = signedEvent(
+            signer = contributor,
+            kind = 1619,
+            tags = arrayOf(
+                arrayOf("a", repoCoord),
+                arrayOf("E", rootPr.id),
+                arrayOf("c", commitSha),
+            ),
+            createdAt = 450L,
+        )
+        val patch = signedEvent(
+            signer = contributor,
+            kind = 1617,
+            tags = arrayOf(
+                arrayOf("a", repoCoord),
+                arrayOf("subject", "[PATCH] Add README"),
+                arrayOf("commit", commitSha),
+            ),
+            content = "diff --git a/README.md b/README.md\n+hello\n",
+            createdAt = 460L,
+        )
+        val attestation = signedEvent(
+            signer = reviewer,
+            kind = 31980,
+            tags = arrayOf(
+                arrayOf("d", "civil-ist/giza-kmp#99:$commitSha"),
+                arrayOf("repo", "civil-ist/giza-kmp"),
+                arrayOf("pr", "99"),
+                arrayOf("commit", commitSha),
+                arrayOf("verdict", "approve"),
+            ),
+            createdAt = 470L,
+        )
+        val wrongRepoPr = signedEvent(
+            signer = contributor,
+            kind = 1618,
+            tags = arrayOf(
+                arrayOf("a", "30617:${repoOwner.pubKey}:other-repo"),
+                arrayOf("subject", "Wrong repo PR"),
+                arrayOf("c", commitSha),
+            ),
+            createdAt = 480L,
+        )
+        val forgedPr = Event(
+            id = "f".repeat(64),
+            pubKey = contributor.pubKey,
+            createdAt = 490L,
+            kind = 1618,
+            tags = arrayOf(
+                arrayOf("a", repoCoord),
+                arrayOf("subject", "Forged PR"),
+                arrayOf("c", commitSha),
+            ),
+            content = "",
+            sig = "0".repeat(128),
+        )
+
+        val matches = Nip34RepositoryState.extractMatches(
+            proposed = proposed,
+            fetchedEvents = listOf(rootPr, prUpdate, patch, attestation, wrongRepoPr, forgedPr),
+            queriedRelays = listOf("wss://relay.ngit.dev/"),
+        )
+
+        assertEquals(1, matches.matchedPrs.size)
+        val prMatch = matches.matchedPrs.single()
+        assertEquals(rootPr.id, prMatch.eventId)
+        assertEquals("Improve NIP-34 signing UX", prMatch.subject)
+        assertEquals("feat/nip34-preview", prMatch.branchName)
+        assertTrue(prMatch.matchedViaUpdate)
+
+        assertEquals(1, matches.matchedPatches.size)
+        assertEquals("[PATCH] Add README", matches.matchedPatches.single().subject)
+
+        assertEquals(1, matches.matchedAttestations.size)
+        assertEquals("99", matches.matchedAttestations.single().pr)
+        assertEquals(commitSha, matches.matchedAttestations.single().commitSha)
+    }
+
+    @Test
+    fun `Nip34ContextLookup combines Room local signed history with relay enrichment`() = runBlocking {
+        val groupSigner = NostrSignerInternal(KeyPair())
+        val contributor = NostrSignerInternal(KeyPair())
+        val chatRoomId: HexKey = groupSigner.pubKey
+        val repoId = "test-repo-nip-46"
+        val prevSha = "4d0c106400000000000000000000000000000000"
+        val nextSha = "d9672fa551f8b8b86837538664b597b6bdd1b1da"
+
+        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>()).also { openDbs += it }
+        val profileEventId = "p$chatRoomId".take(64)
+        db.nostrEventDao().upsert(
+            NostrEvent(
+                id = profileEventId,
+                pubKey = chatRoomId,
+                kind = 0,
+                tags = emptyArray(),
+                content = "{}",
+                sig = "0".repeat(128),
+            ),
+        )
+        db.profileDao().upsert(Profile(publicKey = chatRoomId, nostrEventId = profileEventId))
+        db.chatRoomDao().upsert(
+            ChatRoom(
+                id = chatRoomId,
+                userPublicKey = chatRoomId,
+                subject = "trusteddealertest",
+                description = SharedKeyDerivation.describe("Repo signing group."),
+                mlsGroupState = null,
+            ),
+        )
+
+        val previousSignedState = signedEvent(
+            signer = groupSigner,
+            kind = 30618,
+            tags = arrayOf(
+                arrayOf("d", repoId),
+                arrayOf("HEAD", "ref: refs/heads/main"),
+                arrayOf("refs/heads/main", prevSha),
+            ),
+            createdAt = 1_797_588_000L,
+        )
+        db.groupSignedEventDao().record(
+            GroupSignedEvent.fromEvent(
+                event = previousSignedState,
+                chatRoomId = chatRoomId,
+            ),
+        )
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val frostRepo = DatabaseFrostSigningRepository(db, scope)
+            val proposed = Event(
+                id = "9".repeat(64),
+                pubKey = chatRoomId,
+                createdAt = 1_797_589_032L,
+                kind = 30618,
+                tags = arrayOf(
+                    arrayOf("d", repoId),
+                    arrayOf("HEAD", "ref: refs/heads/main"),
+                    arrayOf("refs/heads/main", nextSha),
+                ),
+                content = "",
+                sig = "",
+            )
+
+            val localPreview = assertNotNull(
+                Nip34ContextLookup.buildLocalPreview(
+                    chatRoomId = chatRoomId,
+                    proposedEvent = proposed,
+                    frostSigningRepository = frostRepo,
+                ),
+            )
+            assertTrue(localPreview.previousStateFound)
+            assertTrue(localPreview.lookup.isLoading)
+            assertEquals(Nip34RepositoryState.RefChangeType.UPDATED, localPreview.refDiffs.single().changeType)
+            assertEquals(prevSha, localPreview.refDiffs.single().previousSha)
+            assertEquals(nextSha, localPreview.refDiffs.single().newSha)
+
+            val expectedRepoUrl = "https://gitworkshop.dev/${chatRoomId.hexToByteArray().toNpub()}/$repoId"
+            assertEquals(expectedRepoUrl, localPreview.repoWebUrl)
+            assertEquals("$expectedRepoUrl/commits/$nextSha", localPreview.commitWebUrl(nextSha))
+
+            val relayPr = signedEvent(
+                signer = contributor,
+                kind = 1618,
+                tags = arrayOf(
+                    arrayOf("a", "30617:$chatRoomId:$repoId"),
+                    arrayOf("subject", "Update README via PR"),
+                    arrayOf("branch-name", "docs/readme"),
+                    arrayOf("c", nextSha),
+                ),
+                createdAt = 1_797_589_010L,
+            )
+            val enriched = Nip34ContextLookup.enrichFromRelays(
+                preview = localPreview,
+                proposedEvent = proposed,
+                fetchEvents = { _, _ -> listOf(relayPr) },
+            )
+            assertFalse(enriched.lookup.isLoading)
+            assertTrue(enriched.lookup.isComplete)
+            assertEquals(1, enriched.lookup.matchedPrs.size)
+            assertEquals("Update README via PR", enriched.lookup.matchedPrs.single().subject)
+            assertNull(enriched.lookup.errorMessage)
+        } finally {
+            scope.cancel()
+        }
+    }
+}

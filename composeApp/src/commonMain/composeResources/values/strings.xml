@@ -1302,4 +1302,26 @@
     <string name="close_search">Close search</string>
     <string name="search_match_counter">%1$d of %2$d</string>
     <string name="no_matches">No matches</string>
+    <!-- NIP-34 repository state structured signing preview -->
+    <string name="nip34_ref_changes">Ref changes</string>
+    <string name="nip34_ref_added">Added</string>
+    <string name="nip34_ref_updated">Updated</string>
+    <string name="nip34_ref_deleted">Deleted</string>
+    <string name="nip34_ref_force_push">Possible force push</string>
+    <string name="nip34_ref_unchanged">Unchanged</string>
+    <string name="nip34_no_previous_state">No previous state recorded locally or on relays yet</string>
+    <string name="nip34_copy_sha">Copy commit SHA</string>
+    <string name="nip34_sha_copied">Commit SHA copied</string>
+    <string name="nip34_open_repo">Open repository</string>
+    <string name="nip34_open_commit">Open commit</string>
+    <string name="nip34_checking_relays">Checking relays for matching PR or review…</string>
+    <string name="nip34_matched_prs">Matching pull requests</string>
+    <string name="nip34_matched_patches">Matching patches</string>
+    <string name="nip34_matched_attestations">Quorum review attestations</string>
+    <string name="nip34_advisory_notice">Relay context is advisory. For unreviewed direct pushes, commit contents may not be published until this event is signed.</string>
+    <string name="nip34_direct_push_warning">Direct push — no published PR or patch on queried relays matched these commit SHAs.</string>
+    <string name="nip34_unexpected_content_warning">Warning: this state event includes unexpected non-empty content. Inspect the raw event before signing.</string>
+    <string name="nip34_retry_lookup">Retry lookup</string>
+    <string name="nip34_inspect_raw_event">Inspect raw event</string>
+    <string name="nip34_hide_raw_event">Hide raw event</string>
 </resources>
