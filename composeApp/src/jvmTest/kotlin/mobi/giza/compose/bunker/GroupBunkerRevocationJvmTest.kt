@@ -382,4 +382,39 @@ class GroupBunkerRevocationJvmTest {
             gate.close()
         }
     }
+
+    @Test
+    fun `revocation CAS retry notifies only handles detached by the winning swap`() = runBlocking {
+        val bunkerKey = "bunker-lifecycle-cas-retry"
+        val gate = GroupBunkerResponseGate("b".repeat(64), currentGeneration = { 0L })
+        var revoked = 0
+        assertNotNull(GroupBunkerKeyLifecycle.register(bunkerKey, gate) { revoked++ })
+        val firstCas = CompletableDeferred<Unit>()
+        val proceedCas = CountDownLatch(1)
+        var attempts = 0
+        GroupBunkerKeyLifecycle.beforeRevocationCasForTest = {
+            if (attempts++ == 0) {
+                firstCas.complete(Unit)
+                proceedCas.await()
+            }
+        }
+        val revoking = async(Dispatchers.IO) {
+            GroupBunkerKeyLifecycle.withKeysRevoked(listOf(bunkerKey)) {}
+        }
+
+        try {
+            withTimeout(10_000) { firstCas.await() }
+            val replacement = assertNotNull(GroupBunkerKeyLifecycle.register(bunkerKey, gate) { revoked++ })
+            proceedCas.countDown()
+            withTimeout(10_000) { revoking.await() }
+
+            assertTrue(attempts >= 2, "The registration must force the revocation CAS to retry")
+            assertEquals(1, revoked)
+            assertFalse(replacement.isKeyAlive())
+        } finally {
+            proceedCas.countDown()
+            GroupBunkerKeyLifecycle.beforeRevocationCasForTest = null
+            withTimeout(10_000) { revoking.await() }
+        }
+    }
 }

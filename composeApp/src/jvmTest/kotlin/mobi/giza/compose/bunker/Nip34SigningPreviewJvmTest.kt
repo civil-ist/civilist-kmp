@@ -837,6 +837,28 @@ class Nip34SigningPreviewJvmTest {
     }
 
     @Test
+    fun `summary truncation preserves a supplementary emoji on the 160 char boundary`() {
+        val repoId = "r".repeat(158) + "\uD83D\uDE80" + "r"
+        val event = Event(
+            id = "e".repeat(64),
+            pubKey = "a".repeat(64),
+            createdAt = 500L,
+            kind = 30618,
+            tags = arrayOf(arrayOf("d", repoId)),
+            content = "",
+            sig = "0".repeat(128),
+        )
+        val parsed = assertNotNull(Nip34RepositoryState.parseState(event))
+        assertEquals(161, Nip34RepositoryState.summarizeStateFull(event).length)
+
+        val summary = Nip34RepositoryState.summarizeState(event)
+
+        assertEquals("r".repeat(158) + "…", summary)
+        assertFalse(summary.any { it.isSurrogate() })
+        assertTrue(Nip34RepositoryState.requiresMandatoryRawInspection(event, parsed))
+    }
+
+    @Test
     fun `supplementary format codepoints like U+E0061 are escaped injectively while normal emoji pass cleanly`() {
         val owner = NostrSignerInternal(KeyPair())
         val sha = "8".repeat(40)

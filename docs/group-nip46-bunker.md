@@ -92,12 +92,20 @@ limit.
 
 ### Relay validation and UI lifecycle
 
-Bunker relays must normalize to secure **`wss://`** public-host URLs. Plaintext `ws://`, localhost,
-`.local`, non-public literal IPv4/IPv6 addresses, embedded userinfo, and local-network or
-cloud-metadata destinations are refused outside an explicit local-test opt-in. This validation is
-URL and host classification, not DNS resolution or IP pinning: it rejects local-looking hostnames
-and non-public literal addresses but does not by itself prove a hostname resolves publicly or
-provide complete DNS-rebinding protection. At least one valid relay and at most five are required.
+Bunker relays must normalize to secure **`wss://`** URLs. Outside the explicit local-test opt-in,
+validation rejects embedded userinfo and hostnames or literals classified as local/private,
+including localhost, `.local`, single-label hosts, obfuscated numeric hosts, and cloud-metadata
+destinations. At least one valid relay and at most five are required.
+
+Group-bunker and NIP-34 WebSocket connects add platform-specific destination guards. On JVM and
+Android, connect-time validation resolves all addresses with `InetAddress`, fails closed on
+resolution failure, an empty answer, or any local/private/non-public address, and supplies only the
+validated addresses to CIO's `dnsResolver`, so the socket uses that same resolution result. The
+original hostname remains the WebSocket URL host for TLS SNI and certificate hostname verification.
+Empty or single-`DIRECT` system proxy selections are accepted; non-`DIRECT` or multi-entry selections
+are rejected so they cannot bypass the pinned resolver. Darwin has no equivalent DNS-pinned TLS hook,
+so only hosts in the non-pinned relay allowlist are accepted; Darwin does not receive connect-time
+resolved-address validation or equivalent DNS-rebinding protection.
 
 The group detail screen exposes **Start**, **Copy URI**, **Scan QR to connect**, **Paste connect link**, and **Stop** controls whenever the bunker manager exists and the identity can sign; there is no separate experimental-feature flag gate. Starting is idempotent for an already-running room. Copying uses the clipboard-expiry helper, and the displayed URI contains the current pairing secret, so it must be treated as sensitive even though logs redact it.
 

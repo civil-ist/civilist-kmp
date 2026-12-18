@@ -151,7 +151,7 @@ object BunkerSanitizer {
         }
     }
 
-    private fun truncatePreservingSurrogates(value: String, maxChars: Int): String {
+    internal fun truncatePreservingSurrogates(value: String, maxChars: Int): String {
         if (value.length <= maxChars) return value
         var end = maxChars
         if (end > 0 && value[end - 1].isHighSurrogate()) {
