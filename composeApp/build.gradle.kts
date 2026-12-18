@@ -86,6 +86,7 @@ kotlin {
             implementation(libs.compose.uiToolingPreview)
 
             implementation(libs.sqldelight.android.driver)
+            implementation(libs.zxing.android.embedded)
         }
         commonMain.dependencies {
             implementation(libs.androidx.datastore)

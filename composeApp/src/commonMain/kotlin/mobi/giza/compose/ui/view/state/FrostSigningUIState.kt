@@ -3,6 +3,7 @@ package mobi.giza.compose.ui.view.state
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Clock
 import kotlin.time.Instant
+import mobi.giza.compose.bunker.Nip34RepositoryState
 import mobi.giza.compose.database.model.FrostSigningItem
 import mobi.giza.compose.database.model.FrostSigningSession
 import mobi.giza.compose.database.model.Participant
@@ -69,6 +70,9 @@ sealed interface FrostSigningUIState {
          * so a second reading of it here is a second thing to keep in step.
          */
         val silent: Set<HexKey> = emptySet(),
+
+        /** Structured Layer 1 / Layer 2 previews for NIP-34 repository state proposals, keyed by event id. */
+        val nip34Previews: Map<HexKey, Nip34RepositoryState.Nip34SigningPreview> = emptyMap(),
 
     ): FrostSigningUIState {
         /**

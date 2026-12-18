@@ -28,22 +28,71 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.identity.remote.KtorWebsocketBuilder
+import mobi.giza.compose.network.RemoteMediaPolicy
+import mobi.giza.compose.network.createPlatformSafeWebSocketClient
+import mobi.giza.compose.network.hasDisallowedSystemProxyForUrl
+import mobi.giza.compose.network.platformClientPinsValidatedDns
+import mobi.giza.compose.network.refreshPlatformNat64PrefixesIfStale
+import mobi.giza.compose.network.resolvePublicRemoteMediaIps
 
-/** Ktor transport with a bounded application queue in front of Ktor's bounded frame queue. */
+/** Ktor transport with bounded queues plus connect-time DNS pinning / proxy / scheme guards. */
 internal class GroupBunkerWebsocketBuilder(
     private val scope: CoroutineScope,
-    httpClient: HttpClient = KtorWebsocketBuilder.defaultRemoteSignerHttpClient,
+    httpClient: HttpClient? = null,
     private val outgoingCapacity: Int = KtorWebsocketBuilder.MAX_OUTGOING_QUEUE,
-    private val openSession: suspend (NormalizedRelayUrl) -> DefaultWebSocketSession = { url ->
-        httpClient.webSocketSession(urlString = url.url)
-    },
+    private val allowInsecureRelaysForTest: Boolean = false,
+    private val resolvePublicIps: suspend (String) -> List<String> = ::resolvePublicRemoteMediaIps,
+    private val hasDisallowedSystemProxy: (String) -> Boolean = ::hasDisallowedSystemProxyForUrl,
+    private val clientPinsValidatedDns: Boolean = platformClientPinsValidatedDns(),
+    private val refreshNat64Prefixes: suspend () -> Unit = { refreshPlatformNat64PrefixesIfStale() },
+    openSession: (suspend (NormalizedRelayUrl) -> DefaultWebSocketSession)? = null,
 ) : WebsocketBuilder {
+    private val resolvedHttpClient: HttpClient by lazy {
+        when {
+            httpClient != null -> httpClient
+            allowInsecureRelaysForTest -> KtorWebsocketBuilder.defaultRemoteSignerHttpClient
+            resolvePublicIps === ::resolvePublicRemoteMediaIps -> defaultSafeWebSocketClient
+            else -> createPlatformSafeWebSocketClient(resolvePublicIps)
+        }
+    }
+
+    private val guardedOpenSession: suspend (NormalizedRelayUrl) -> DefaultWebSocketSession = { url ->
+        validateSocketDestination(url)
+        val opener = openSession ?: { target -> resolvedHttpClient.webSocketSession(urlString = target.url) }
+        opener(url)
+    }
+
     init {
         require(outgoingCapacity > 0) { "Outgoing queue capacity must be positive" }
     }
 
+    private suspend fun validateSocketDestination(url: NormalizedRelayUrl) {
+        if (allowInsecureRelaysForTest) return
+        if (!url.url.startsWith("wss://", ignoreCase = true)) {
+            throw IllegalArgumentException("Blocked non-wss bunker relay URL: ${url.url}")
+        }
+        val host = GroupBunkerManager.extractHost(url.url)
+            ?: throw IllegalArgumentException("Blocked bunker relay URL with missing host: ${url.url}")
+        if (RemoteMediaPolicy.isDisallowedOrUnverifiedRemoteMediaHost(host)) {
+            throw IllegalArgumentException("Blocked bunker relay host: disallowed local or private address ($host)")
+        }
+        refreshNat64Prefixes()
+        if (hasDisallowedSystemProxy(url.url)) {
+            throw IllegalArgumentException("Blocked bunker relay host: disallowed system proxy for ${url.url}")
+        }
+        if (!clientPinsValidatedDns && !GroupBunkerManager.isAllowedNonPinnedRelayHost(host)) {
+            throw IllegalArgumentException("Blocked non-allowlisted bunker relay host on platform without DNS pinning: $host")
+        }
+    }
+
     override fun build(url: NormalizedRelayUrl, out: WebSocketListener): WebSocket =
-        GroupBunkerWebSocket(url, out, scope, outgoingCapacity, openSession)
+        GroupBunkerWebSocket(url, out, scope, outgoingCapacity, guardedOpenSession)
+
+    companion object {
+        private val defaultSafeWebSocketClient: HttpClient by lazy {
+            createPlatformSafeWebSocketClient(::resolvePublicRemoteMediaIps)
+        }
+    }
 }
 
 @OptIn(ExperimentalAtomicApi::class)

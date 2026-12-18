@@ -9,6 +9,8 @@ import androidx.navigation.compose.rememberNavController
 import mobi.giza.android.background.StayConnectedService
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.GizaApp
+import mobi.giza.compose.bunker.NostrConnectDeepLinks
+import mobi.giza.compose.bunker.GroupBunkerNostrConnectUri
 import mobi.giza.compose.identity.remote.Nip55AndroidBridge
 import mobi.giza.compose.notifications.NotificationTaps
 
@@ -24,6 +26,7 @@ class MainActivity : ComponentActivity() {
         val runtime = (application as GizaApplication).runtime
 
         tapped(intent)
+        handleNostrConnect(intent)
 
         // From here, in front, because Android will not start a foreground service from the
         // background: a reboot or a killed process brings it back on the next launch.
@@ -45,6 +48,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         tapped(intent)
+        handleNostrConnect(intent)
     }
 
     /** Hands a tapped notification's room to the navigation host. Phase 6. */
@@ -52,5 +56,14 @@ class MainActivity : ComponentActivity() {
         val userPublicKey = intent?.getStringExtra(NotificationTaps.EXTRA_USER_PUBLIC_KEY) ?: return
         val chatRoomId = intent.getStringExtra(NotificationTaps.EXTRA_CHAT_ROOM_ID) ?: return
         NotificationTaps.opened(userPublicKey, chatRoomId)
+    }
+
+    /** Captures an incoming `nostrconnect://` deep link once and clears data against replay on recreation. */
+    private fun handleNostrConnect(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val data = intent.dataString ?: return
+        if (!data.trimStart().startsWith(GroupBunkerNostrConnectUri.SCHEME, ignoreCase = true)) return
+        NostrConnectDeepLinks.received(data)
+        intent.data = null
     }
 }

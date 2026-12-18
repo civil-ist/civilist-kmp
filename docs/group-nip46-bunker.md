@@ -99,11 +99,16 @@ URL and host classification, not DNS resolution or IP pinning: it rejects local-
 and non-public literal addresses but does not by itself prove a hostname resolves publicly or
 provide complete DNS-rebinding protection. At least one valid relay and at most five are required.
 
-The group detail screen exposes **Start**, **Copy URI**, and **Stop** controls whenever the bunker
-manager exists and the identity can sign; there is no separate experimental-feature flag gate.
-Starting is idempotent for an already-running room. Copying uses the clipboard-expiry helper, and
-the displayed URI contains the current pairing secret, so it must be treated as sensitive even
-though logs redact it.
+The group detail screen exposes **Start**, **Copy URI**, **Scan QR to connect**, **Paste connect link**, and **Stop** controls whenever the bunker manager exists and the identity can sign; there is no separate experimental-feature flag gate. Starting is idempotent for an already-running room. Copying uses the clipboard-expiry helper, and the displayed URI contains the current pairing secret, so it must be treated as sensitive even though logs redact it.
+
+### Client-initiated pairing (`nostrconnect://`)
+
+`GroupBunkerManager.connectNostrConnect` also supports client-initiated NIP-46 pairing on Android, iOS, and Desktop:
+
+- **Entry points:** camera QR scanning (`QrCodeScanner` using `zxing-android-embedded` on Android and `AVFoundation` on iOS), clipboard/text pasting (`PasteNostrConnectDialog`), and OS `nostrconnect://` deep links (`NostrConnectDeepLinks` via `MainActivity` `ACTION_VIEW` on Android and `Info.plist` `CFBundleURLTypes` + `.onOpenURL` on iOS).
+- **Fail-closed parsing (`GroupBunkerNostrConnectUri`):** enforces total URI and secret bounds, verifies `clientPubKey` is a valid secp256k1 x-only key, validates every relay with `validateBunkerRelays`, sanitizes `name` and `url` via `BunkerSanitizer`, discards `image` (no network fetch), and falls back to `"ack"` when `secret` is omitted or blank (matching Amber's `BunkerSingleEventViewModel`).
+- **Explicit approval & group selection:** deep links route to `NostrConnectApprovalDialog`, which displays sanitized app details, flags unsupported encryption/protocol `perms`, and requires picking a keyed group (or uses the current room when launched from `GroupBunkerCard`). Nothing auto-approves signatures: every `sign_event` still requires `t-of-n` admin quorum approval in Giza.
+- **Relay union & publish rollback:** connecting to an already-running bunker merges client relays into the active listener up to `MAX_BUNKER_RELAYS` (5) without rotating `transportPublicKey`, waits for `onListening` before sending the NIP-44 `kind:24133` confirmation response (`publishAndConfirm`), and revokes the pairing (stopping freshly started empty bunkers) if relay confirmation fails. Paired apps are listed individually in `GroupBunkerCard` with per-client **Revoke** (`GroupBunkerManager.revokeClient`).
 
 ## Signing into Giza with a remote signer
 

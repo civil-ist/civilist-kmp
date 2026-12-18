@@ -106,6 +106,9 @@ class DatabaseFrostSigningRepository(
     override suspend fun getSessionById(sessionId: String): FrostSigningSession? =
         database.frostSigningSessionDao().getSessionById(sessionId)
 
+    override suspend fun signedEventsByKind(chatRoomId: String, kind: Kind): List<Event> =
+        database.groupSignedEventDao().getByChatRoomIdAndKind(chatRoomId, kind).map { it.toEvent() }
+
     override suspend fun canSign(chatRoomId: String): Boolean =
         FrostSigningManager.canSign(database, chatRoomId)
 
@@ -159,8 +162,18 @@ class DatabaseFrostSigningRepository(
         tags: Array<Array<String>>,
         content: String,
         createdAt: Long,
+        signAs: String?,
     ): FrostSigningSession? {
         if (GroupBunkerPolicy.isBlockedKind(kind)) return null
+        val key = if (signAs == null) {
+            if (!canSign(localChatRoom.chatRoom.id)) return null
+            null
+        } else {
+            if (!canSignAs(localChatRoom.chatRoom.id, signAs)) return null
+            database.dkgSessionDao().getSessionById(signAs)
+                ?.takeIf { it.origin == mobi.giza.compose.database.model.types.KeyOrigin.DEALT && it.chatRoomId == localChatRoom.chatRoom.id }
+                ?: return null
+        }
         return proposing(localChatRoom) {
             FrostSigningManager.proposeSigning(
                 database = database,
@@ -170,6 +183,7 @@ class DatabaseFrostSigningRepository(
                 tags = tags,
                 content = content,
                 createdAt = createdAt,
+                key = key,
                 autoApproveCoordinator = false,
             )
         }

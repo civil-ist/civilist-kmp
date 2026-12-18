@@ -21,6 +21,7 @@ import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.Nip01Crypto
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import mobi.giza.compose.bunker.Nip34RepositoryState
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.FrostSigningItem
 import mobi.giza.compose.database.model.FrostSigningSession
@@ -308,11 +309,53 @@ class ConfederationProfileScreensJvmTest {
             onNodeWithText("Don't sign").performScrollTo()
             onNodeWithText("Sign").performTouchInput { repeat(3) { swipeUp() } }
             onNodeWithText("Sign").assertIsEnabled()
-            onAllNodesWithText("misleading content", substring = true).assertCountEquals(1)
+            onAllNodesWithText("misleading\\u0007 content\\u202E", substring = true).assertCountEquals(1)
         }
         assertEquals(event.toJson(), item.unsignedEventJson)
         assertEquals(content, event.content)
         assertEquals(victim, event.tags.last()[1])
+    }
+
+    @Test
+    fun `nip34 approval forces visible non-collapsible raw inspection for U+2060 identifiers`() {
+        val sessionId = "7".repeat(64)
+        val sha = "9".repeat(40)
+        val tags = arrayOf(
+            arrayOf("d", "repo\u2060name"),
+            arrayOf("HEAD", "ref: refs/heads/main"),
+            arrayOf("refs/heads/main", sha),
+        )
+        val id = EventHasher.hashId(atlas, now, Nip34RepositoryState.KIND_REPO_STATE, tags, "")
+        val event = Event(id, atlas, now, Nip34RepositoryState.KIND_REPO_STATE, tags, "", "")
+        val preview = Nip34RepositoryState.buildPreview(event, previousState = null, repoAnnouncement = null)!!
+        val item = FrostSigningItem(sessionId, 0, event.toJson(), id, "d".repeat(64))
+        val session = FrostSigningSession(
+            id = sessionId,
+            chatRoomId = agora,
+            coordinatorPublicKey = user,
+            userPublicKey = user,
+            dkgSessionId = "8".repeat(64),
+            threshold = 2,
+            participantCount = 2,
+            signerId = 0,
+            stage = FrostSigningStage.COLLECTING_NONCES,
+        )
+        val state = FrostSigningUIState.Loaded(
+            localChatRoom = localChatRoom,
+            session = session,
+            items = listOf(item),
+            nip34Previews = mapOf(id to preview),
+        )
+        renderSigning(state) {
+            onAllNodesWithText("Inspect raw event").assertCountEquals(0)
+            onAllNodesWithText("Hide raw event").assertCountEquals(0)
+            onNodeWithText(fullTagText(listOf("d", "repo\\u2060name"))).assertExists()
+            onNodeWithText("Sign").assertIsNotEnabled()
+            onNodeWithText("Sign").performScrollTo()
+            onNodeWithText("Don't sign").performScrollTo()
+            onNodeWithText("Sign").performTouchInput { repeat(3) { swipeUp() } }
+            onNodeWithText("Sign").assertIsEnabled()
+        }
     }
 
     // ---- the form ----------------------------------------------------------------------------------

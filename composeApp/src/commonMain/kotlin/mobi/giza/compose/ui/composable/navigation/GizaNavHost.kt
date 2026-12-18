@@ -71,7 +71,15 @@ import mobi.giza.compose.database.repository.DatabaseMarmotRepository
 import mobi.giza.compose.database.repository.DatabaseNostrRepository
 import mobi.giza.compose.database.repository.DatabaseSearchRepository
 import mobi.giza.compose.GizaRuntime
+import mobi.giza.compose.bunker.GroupBunkerNostrConnectUri
+import mobi.giza.compose.bunker.NostrConnectDeepLinks
+import mobi.giza.compose.bunker.PendingNostrConnectLink
 import mobi.giza.compose.notifications.NotificationTaps
+import mobi.giza.compose.resources.Res
+import mobi.giza.compose.resources.group_bunker_paste_invalid
+import mobi.giza.compose.ui.composable.widgets.dialogs.InvalidNostrConnectDialog
+import mobi.giza.compose.ui.composable.widgets.dialogs.NostrConnectApprovalDialog
+import org.jetbrains.compose.resources.stringResource
 import mobi.giza.compose.notifications.NotificationSettingsStore
 import mobi.giza.compose.ui.composable.NotificationSettingsScreen
 import mobi.giza.compose.ui.composable.navigation.routes.NotificationSettingsRoute
@@ -439,6 +447,73 @@ fun GizaNavHost(
             navController.navigate(
                 ChatRoomMessagingRoute(activeUserPublicKey = publicKey, chatRoomId = tap.chatRoomId, relayHint = null)
             )
+        }
+    }
+
+    // Incoming `nostrconnect://` deep links from Android/iOS OS intent handling wait until an
+    // active signing identity is unlocked, then prompt for explicit group selection and approval.
+    val activeIdentity by sovereignWalletViewModel.activeIdentity.collectAsState()
+    val invalidNostrConnectFallback = stringResource(Res.string.group_bunker_paste_invalid)
+    var activeDeepLink by remember { mutableStateOf<PendingNostrConnectLink?>(null) }
+    var parsedDeepLinkUri by remember { mutableStateOf<GroupBunkerNostrConnectUri?>(null) }
+    var deepLinkError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(activeIdentity) {
+        val signedIn = activeIdentity?.takeIf { it.canSign } ?: return@LaunchedEffect
+        NostrConnectDeepLinks.pending.collect { link ->
+            if (link == null || activeDeepLink?.id == link.id) return@collect
+            activeDeepLink = link
+            GroupBunkerNostrConnectUri.parse(link.rawUri)
+                .onSuccess { parsed ->
+                    deepLinkError = null
+                    parsedDeepLinkUri = parsed
+                }
+                .onFailure { err ->
+                    parsedDeepLinkUri = null
+                    deepLinkError = err.message ?: invalidNostrConnectFallback
+                }
+        }
+    }
+
+    val currentDeepLink = activeDeepLink
+    val currentDeepLinkUser = activeIdentity?.takeIf { it.canSign }?.nostrPublicKey
+    if (currentDeepLink != null && currentDeepLinkUser != null) {
+        val parsed = parsedDeepLinkUri
+        val error = deepLinkError
+        when {
+            parsed != null -> {
+                NostrConnectApprovalDialog(
+                    parsedUri = parsed,
+                    groupBunkerManager = runtime.groupBunkerManager,
+                    fixedChatRoomId = null,
+                    activeUserPublicKey = currentDeepLinkUser,
+                    chatRepository = databaseChatRepository,
+                    frostSigningRepository = databaseFrostSigningRepository,
+                    onConnected = {
+                        NostrConnectDeepLinks.consumed(currentDeepLink)
+                        activeDeepLink = null
+                        parsedDeepLinkUri = null
+                        deepLinkError = null
+                    },
+                    onDismiss = {
+                        NostrConnectDeepLinks.consumed(currentDeepLink)
+                        activeDeepLink = null
+                        parsedDeepLinkUri = null
+                        deepLinkError = null
+                    },
+                )
+            }
+            error != null -> {
+                InvalidNostrConnectDialog(
+                    reason = error,
+                    onDismiss = {
+                        NostrConnectDeepLinks.consumed(currentDeepLink)
+                        activeDeepLink = null
+                        parsedDeepLinkUri = null
+                        deepLinkError = null
+                    },
+                )
+            }
         }
     }
 
@@ -1101,6 +1176,7 @@ fun GizaNavHost(
                     chatRepository = databaseChatRepository,
                     frostSigningRepository = databaseFrostSigningRepository,
                     storedSecretRepository = runtime.storedSecretRepository,
+                    groupBunkerManager = runtime.groupBunkerManager,
                     onNavigateToRoute = { next -> navController.navigate(route = next) },
                     onNavigateBack = { navController.popBackStack() },
                 )
@@ -1135,6 +1211,7 @@ fun GizaNavHost(
                     nostrRepository = databaseNostrRepository,
                     frostSigningRepository = databaseFrostSigningRepository,
                     storedSecretRepository = runtime.storedSecretRepository,
+                    groupBunkerManager = runtime.groupBunkerManager,
                     onNavigateToRoute = { next -> navController.navigate(route = next) },
                     onNavigateBack = { navController.popBackStack() },
                 )

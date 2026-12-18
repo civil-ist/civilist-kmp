@@ -52,8 +52,10 @@ object ProposedEvent {
     fun inspect(event: Event): Inspection = Inspection(
         kind = event.kind,
         createdAt = event.createdAt,
-        sanitizedContent = BunkerSanitizer.clean(event.content),
-        sanitizedTags = event.tags.map { row -> row.map(BunkerSanitizer::clean) },
+        sanitizedContent = BunkerSanitizer.escapeControlOrBidi(event.content, Int.MAX_VALUE),
+        sanitizedTags = event.tags.map { row ->
+            row.map { BunkerSanitizer.escapeControlOrBidi(it, Int.MAX_VALUE) }
+        },
         pubKey = event.pubKey,
     )
 
@@ -77,7 +79,7 @@ object ProposedEvent {
             TextNoteEvent.KIND ->
                 event.tags.isNotEmpty() ||
                     cleanedContent.length > 240 ||
-                    event.content.any { it == '\n' || it == '\r' }
+                    event.content != cleanedContent
 
             else -> true
         }
@@ -275,7 +277,7 @@ object ProposedEvent {
         )
         30618 -> Summary(
             label = "Git repository state (NIP-34)",
-            detail = safeExternal(tagValue(event.tags, "d") ?: event.content, 160).orEmpty(),
+            detail = mobi.giza.compose.bunker.Nip34RepositoryState.summarizeState(event),
         )
         1617, 1618, 1619 -> Summary(
             label = when (event.kind) {
