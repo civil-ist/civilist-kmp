@@ -1794,6 +1794,10 @@ data class ChatMessage(
                 // which is the only trace an unrecognised payload leaves.
                 MarmotAppEvent.KIND_SYSTEM, MarmotAppEvent.KIND_EDIT -> null
 
+                // A member's delivery receipt. It is evidence, recorded by DeliveryEvidence,
+                // and never a line (docs/delivery-receipts.md, R7).
+                mobi.giza.compose.nostr.DeliveryReceipt.KIND -> null
+
                 // A member's reaction to a message, and NIP-09 reaction retractions.
                 // DeliveryEvidence has already recorded the reaction citation before this runs.
                 com.vitorpamplona.quartz.nip25Reactions.ReactionEvent.KIND -> {

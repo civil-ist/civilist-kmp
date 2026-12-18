@@ -2,6 +2,9 @@ package mobi.giza.compose.ui.composable.navigation
 
 import com.vitorpamplona.quartz.nip46RemoteSigner.signer.NostrSignerRemote
 import mobi.giza.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
+import mobi.giza.compose.ui.composable.navigation.routes.DeliveryReceiptsRoute
+import mobi.giza.compose.ui.composable.DeliveryReceiptsScreen
+import mobi.giza.compose.database.repository.DeliveryReceiptSettingsStore
 import mobi.giza.compose.ui.composable.DisappearingMessagesScreen
 import mobi.giza.compose.ui.composable.navigation.routes.HermesProfilesRoute
 import mobi.giza.compose.ui.composable.HermesProfilesScreen
@@ -1035,6 +1038,14 @@ fun GizaNavHost(
                 NotificationSettingsScreen(
                     activeUserPublicKey = route.activeUserPublicKey,
                     store = remember(runtime) { NotificationSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<DeliveryReceiptsRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<DeliveryReceiptsRoute>()
+                DeliveryReceiptsScreen(
+                    activeUserPublicKey = route.activeUserPublicKey,
+                    store = remember(runtime) { DeliveryReceiptSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
                     onNavigateBack = { navController.popBackStack() },
                 )
             }

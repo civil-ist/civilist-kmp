@@ -20,6 +20,7 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
+import mobi.giza.compose.nostr.DeliveryReceipt
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import mobi.giza.compose.ui.view.model.matchesSigningRequest
@@ -1099,6 +1100,13 @@ class DatabaseChatRepository(
     ) {
         logger.d("sendChatMessage: room=${localChatRoom.chatRoom.id.take(8)}… kind=$messageType dm=${directMessageRecipientPublicKey != null}")
         val mlsGroup = localChatRoom.chatRoom.toMlsGroup()
+        // In a Marmot group, a sender with receipts on asks for them on each message. That is also
+        // how the other members know this device understands one, and a receipt goes into a group
+        // only once every member asks (docs/delivery-receipts.md, R2). A NIP-17 chat does not ask,
+        // for now (R8). The tag is hashed into the id like any other.
+        val asksForReceipts = mlsGroup != null &&
+            DeliveryReceiptSettingsStore(database).isEnabled(localChatRoom.chatRoom.userPublicKey)
+        fun Array<Array<String>>.withReceiptRequest() = if (asksForReceipts) DeliveryReceipt.withRequest(this) else this
 
         if (mlsGroup != null) {
             // Resolved before anything is written. A recipient outside the room cannot be
@@ -1141,7 +1149,7 @@ class DatabaseChatRepository(
             }
             val effectiveReplyToMessageId = if (directMessageRecipient == null) replyToMessageId else null
 
-            val marmotInnerEventTags = directMessageRecipient?.let { recipient ->
+            val marmotInnerEventTags = (directMessageRecipient?.let { recipient ->
                 arrayOf(
                     PTag.assemble(
                         recipient.participantPublicKey,
@@ -1160,7 +1168,7 @@ class DatabaseChatRepository(
                                 ?.relayHint
                         }
                     )
-                )
+                )).withReceiptRequest()
 
             // For a direct message the queued row IS the rumor the wrap will carry, so
             // this id is the one the recipient arrives at after unwrapping -- and, on the
@@ -1333,6 +1341,13 @@ class DatabaseChatRepository(
         nostrSignerSync: NostrSignerSync
     ) {
         sealGiftWrapPayload(giftWrapPayload, NostrSignerInternal(nostrSignerSync.keyPair))
+    }
+
+    override fun observeOldestOwedDeliveryReceipt(publicKey: HexKey): Flow<kotlin.time.Instant?> =
+        database.deliveryReceiptDao().observeOldestUnsent(publicKey)
+
+    override suspend fun flushDeliveryReceipts(publicKey: HexKey): Int = database.withWriteTransaction {
+        mobi.giza.compose.managers.DeliveryReceipts.flush(database, publicKey).size
     }
 
     override suspend fun sealGiftWrapPayload(

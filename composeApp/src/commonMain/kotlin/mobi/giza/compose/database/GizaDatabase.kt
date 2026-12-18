@@ -33,6 +33,7 @@ import mobi.giza.compose.database.crypto.EncryptedShareRepairDao
 import mobi.giza.compose.database.dao.BroadcastNostrEventReceiptDao
 import mobi.giza.compose.database.dao.ConfederationCeremonyDao
 import mobi.giza.compose.database.dao.ConfederationDao
+import mobi.giza.compose.database.dao.DeliveryReceiptDao
 import mobi.giza.compose.database.dao.DisappearingDao
 import mobi.giza.compose.database.dao.BroadcastNostrEventRequestDao
 import mobi.giza.compose.database.dao.ChatMessageBroadcastNostrEventReceiptRelationDao
@@ -108,6 +109,9 @@ import mobi.giza.compose.database.model.ChatMessageNostrEventRelation
 import mobi.giza.compose.database.model.ChatReaction
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.Confederation
+import mobi.giza.compose.database.model.DeliveryReceiptAsk
+import mobi.giza.compose.database.model.DeliveryReceiptOwed
+import mobi.giza.compose.database.model.DeliveryReceiptSetting
 import mobi.giza.compose.database.model.DisappearingSetting
 import mobi.giza.compose.database.model.ExpiredGiftWrap
 import mobi.giza.compose.database.model.GroupConversationKey
@@ -211,6 +215,9 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         ChatReaction::class,
         ChatRoom::class,
         Confederation::class,
+        DeliveryReceiptAsk::class,
+        DeliveryReceiptOwed::class,
+        DeliveryReceiptSetting::class,
         DisappearingSetting::class,
         ExpiredGiftWrap::class,
         ConfederationCeremony::class,
@@ -295,7 +302,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         UnsignedNostrEvent::class,
         Zap::class
     ],
-    version = 67,
+    version = 68,
     autoMigrations = [
         // v2 only adds the DkgSession/DkgParticipantMessage tables, so Room can
         // generate the migration itself — nothing existing changes shape.
@@ -664,6 +671,10 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         AutoMigration(from = 65, to = 66),
         // v67 adds encrypted, room-independent device-group state and upstream snapshots.
         AutoMigration(from = 66, to = 67),
+        // v68 adds `DeliveryReceiptSetting`, `DeliveryReceiptAsk` and `DeliveryReceiptOwed` for
+        // receipts between Giza devices in Marmot groups (docs/delivery-receipts.md, Phase 7). New
+        // tables only; no setting row reads as off, and no ask row as not asking.
+        AutoMigration(from = 67, to = 68),
     ]
 )
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -928,6 +939,8 @@ abstract class GizaDatabase: RoomDatabase() {
     abstract fun reactionDao(): ReactionDao
 
     abstract fun chatReactionDao(): ChatReactionDao
+
+    abstract fun deliveryReceiptDao(): DeliveryReceiptDao
 
     abstract fun recentSearchDao(): RecentSearchDao
 

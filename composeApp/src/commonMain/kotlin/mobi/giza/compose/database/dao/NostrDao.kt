@@ -1929,6 +1929,7 @@ abstract class NostrDao(
         if (chatMessage != null) {
             logger.d("chatMessage: id=${chatMessage.id} type=${chatMessage.messageType}")
             persistMarmotChatMessage(chatMessage)
+            oweMarmotReceipt(chatMessage, activeKeyPair)
         }
 
         // A member's message citing one of ours shows they have it (docs/delivery-receipts.md,
@@ -2357,6 +2358,26 @@ abstract class NostrDao(
             pending = pending,
             delivery = delivery,
         )?.let { persistMarmotChatMessage(it) }
+    }
+
+    /**
+     * Notes whether a member asked for receipts, and owes one for their message if it asked
+     * (docs/delivery-receipts.md, R2, R4 and R6): a chat message, or a direct message to us that
+     * opened. Only an application message on the selected branch is filed, so only that is
+     * acknowledged. The ask is on the inner event, or on the rumor for a direct message, and either
+     * is the row's `MarmotInnerEvent`.
+     */
+    private suspend fun oweMarmotReceipt(chatMessage: ChatMessage, activeKeyPair: KeyPair) {
+        val innerEventId = chatMessage.marmotInnerEventId ?: return
+        val filed = database.chatMessageDao().getChatMessagesByMarmotInnerEventId(innerEventId) ?: return
+        val innerEvent = database.marmotInnerEventDao().getById(innerEventId) ?: return
+        mobi.giza.compose.managers.DeliveryReceipts.noteAsk(database, filed, innerEvent.tags)
+        mobi.giza.compose.managers.DeliveryReceipts.owe(
+            database = database,
+            userPublicKey = activeKeyPair.pubKey.toHex(),
+            chatMessage = filed,
+            tags = innerEvent.tags,
+        )
     }
 
     private suspend fun persistMarmotChatMessage(chatMessage: ChatMessage) {

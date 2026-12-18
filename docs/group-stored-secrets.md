@@ -28,7 +28,7 @@ The merged protocol differs from the plan in these load-bearing details:
 - **Memory:** immutable Kotlin `String`/`PrivateKey` values and the three deal share sets are not
   securely overwritten before return. No such guarantee should be inferred; they become eligible
   for garbage collection.
-- **Schema:** delivery recipients took v62 and stored secrets arrived in **62→63**; HEAD is v66.
+- **Schema:** delivery recipients took v62 and stored secrets arrived in **62→63**; HEAD is v68.
   Current fields include `dealerPublicKey`, `createdAt`, `recordSessionId`, `dealEventId`,
   `dealHash`, and WAL-scrub fields. States are `DEALING`, `AWAITING_RECORD`, `HELD`, `FAILED`, and
   `RETIRED`; there is no `REFRESHING` state.

@@ -14,7 +14,7 @@ the paths explicitly named below wait for verified storage scrubbing.
 
 ### Room schema
 
-`GizaDatabase` is at **version 66**. The recent migrations are:
+`GizaDatabase` is at **version 68**. The recent migrations are:
 
 | Migration | What it adds |
 |---|---|
@@ -23,6 +23,8 @@ the paths explicitly named below wait for verified storage scrubbing.
 | 63→64 | `ChatReaction` for NIP-25 kind:7 reactions |
 | 64→65 | nullable `ChatMessage.replyToEventId` for inline quoted replies |
 | 65→66 | `GroupDmScrubJob`, the durable Group DM expiry/admin-removal ledger; nullable `GroupDmWrap.rumorId`; and `GroupDmMessage`'s primary key changing from `rumorId` to `(chatRoomId, rumorId)` |
+| 66→67 | encrypted, room-independent device-group state and upstream snapshots |
+| 67→68 | `DeliveryReceiptSetting`, `DeliveryReceiptAsk` and `DeliveryReceiptOwed` for Marmot delivery receipts |
 
 Existing Group DM messages are enrolled into the v66 scrub ledger by the sweeper. The stored-secret
 feature therefore arrived at **62→63**, not the delivery recipients' v62 migration.
