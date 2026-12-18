@@ -1290,6 +1290,7 @@ fun GizaNavHost(
                     sessionId = route.sessionId,
                     chatRepository = databaseChatRepository,
                     frostSigningRepository = databaseFrostSigningRepository,
+                    confederationRepository = databaseConfederationRepository,
                     onNavigateBack = {
                         navController.popBackStack()
                     }

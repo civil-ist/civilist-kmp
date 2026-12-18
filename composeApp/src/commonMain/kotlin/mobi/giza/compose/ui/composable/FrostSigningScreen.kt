@@ -85,6 +85,8 @@ import mobi.giza.compose.resources.nip34_copy_sha
 import mobi.giza.compose.resources.nip34_direct_push_warning
 import mobi.giza.compose.resources.nip34_hide_raw_event
 import mobi.giza.compose.resources.nip34_inspect_raw_event
+import mobi.giza.compose.resources.nip34_known_group_attestation
+import mobi.giza.compose.resources.nip34_known_group_notice
 import mobi.giza.compose.resources.nip34_matched_attestations
 import mobi.giza.compose.resources.nip34_matched_patches
 import mobi.giza.compose.resources.nip34_matched_prs
@@ -119,6 +121,7 @@ import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.model.types.FrostSigningSubject
 import mobi.giza.compose.managers.FrostSigningManager
 import mobi.giza.compose.repository.ChatRepository
+import mobi.giza.compose.repository.ConfederationRepository
 import mobi.giza.compose.repository.FrostSigningRepository
 import mobi.giza.compose.text.ProposedEvent
 import mobi.giza.compose.ui.composable.widgets.Decorative
@@ -157,6 +160,7 @@ fun FrostSigningScreen(
     initialFrostSigningUIState: FrostSigningUIState = FrostSigningUIState.Loading,
     chatRepository: ChatRepository,
     frostSigningRepository: FrostSigningRepository,
+    confederationRepository: ConfederationRepository,
     onNavigateBack: () -> Unit,
 ) {
     val frostSigningViewModel: FrostSigningViewModel = viewModel(
@@ -166,7 +170,8 @@ fun FrostSigningScreen(
             activeUserPublicKey = activeUserPublicKey,
             initialFrostSigningUIState = initialFrostSigningUIState,
             chatRepository = chatRepository,
-            frostSigningRepository = frostSigningRepository
+            frostSigningRepository = frostSigningRepository,
+            confederationRepository = confederationRepository,
         )
     )
 
@@ -1028,11 +1033,20 @@ private fun Nip34RepoStateSection(
                                     att.commitSha.take(7),
                                 ).joinToString(" ")
                                 Text(
-                                    text = "Verified approve attestation ($targetLabel · by ${att.signerPubKey.take(8)})",
+                                    text = stringResource(
+                                        Res.string.nip34_known_group_attestation,
+                                        targetLabel,
+                                        att.signerPubKey.take(8),
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
                             }
+                            Text(
+                                text = stringResource(Res.string.nip34_known_group_notice),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
 
                         Text(
@@ -1130,6 +1144,7 @@ private fun FrostSigningScreenPreview() {
                 ),
                 chatRepository = ChatRepository.NO_OP_CHAT_REPOSITORY,
                 frostSigningRepository = FrostSigningRepository.NO_OP_FROST_SIGNING_REPOSITORY,
+                confederationRepository = ConfederationRepository.NO_OP_CONFEDERATION_REPOSITORY,
                 onNavigateBack = {}
             )
         }

@@ -10,6 +10,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.client.reqs.SubscriptionListener
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -22,7 +23,66 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import mobi.giza.compose.identity.remote.RemoteSignerConfig
 import mobi.giza.compose.nostr.Relays
+import mobi.giza.compose.repository.ChatRepository
+import mobi.giza.compose.repository.ConfederationRepository
 import mobi.giza.compose.repository.FrostSigningRepository
+
+typealias Nip34RelayEnricher = suspend (
+    preview: Nip34RepositoryState.Nip34SigningPreview,
+    proposedEvent: Event,
+    trustedAttestationSigners: Set<HexKey>,
+) -> Nip34RepositoryState.Nip34SigningPreview
+
+/**
+ * Group keys this device already knows through the current room and its verified governance
+ * relationships. This is deliberately broader than a designated reviewer allowlist: the signing
+ * screen labels the resulting attestations as known-group context, not reviewer authorization.
+ */
+object Nip34TrustedGroupKeys {
+    const val MAX_SIGNERS = 32
+
+    suspend fun resolve(
+        chatRoomId: HexKey,
+        chatRepository: ChatRepository,
+        confederationRepository: ConfederationRepository,
+    ): Set<HexKey> {
+        val current = chatRoomId.lowercase()
+        val candidates = linkedSetOf(current)
+
+        localOrNull { chatRepository.parentOf(current) }?.let(candidates::add)
+        localOrNull { chatRepository.subgroupsOf(current) }.orEmpty()
+            .sortedBy { it.chatRoomId }
+            .mapTo(candidates) { it.chatRoomId }
+
+        val confederationIds = localOrNull { chatRepository.memberConfederations(current) }.orEmpty()
+            .map { it.first }
+            .distinct()
+            .sorted()
+            .take(MAX_SIGNERS)
+        for (confederationId in confederationIds) {
+            val membership = localOrNull { confederationRepository.membership(confederationId) } ?: continue
+            if (!membership.confederation.equals(confederationId, ignoreCase = true)) continue
+            if (membership.groups.none { it.equals(current, ignoreCase = true) }) continue
+            candidates += membership.confederation
+            candidates += membership.groups.sorted()
+        }
+
+        return candidates
+            .map { it.lowercase() }
+            .filter(RemoteSignerConfig::isValidPublicKey)
+            .distinct()
+            .take(MAX_SIGNERS)
+            .toCollection(linkedSetOf())
+    }
+
+    private suspend fun <T> localOrNull(block: suspend () -> T): T? = try {
+        block()
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        null
+    }
+}
 
 /**
  * Resolves Layer 1 local history and Layer 2 advisory relay context for a proposed NIP-34
