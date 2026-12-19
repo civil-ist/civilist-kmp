@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""
+Harness-agnostic CLI for driving Giza's test-only Desktop UI driver over its local Unix socket.
+
+Examples:
+  giza-ui --profile flaco ping
+  giza-ui --profile flaco tree
+  giza-ui --profile flaco tap --tag landing-create-profile
+  giza-ui --profile flaco type --tag chat-composer-input "hello world" --submit
+  giza-ui --profile flaco wait --text-contains "hello world" --timeout 15
+  giza-ui --profile flaco screenshot /tmp/flaco.png
+  printf '%s\n' "$PASS" | giza-ui --profile flaco unlock --passphrase-stdin
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import platform
+import socket
+import sys
+from pathlib import Path
+
+
+def resolve_socket(args: argparse.Namespace) -> Path:
+    if args.socket:
+        return Path(args.socket).expanduser().resolve()
+
+    if args.profile:
+        system = platform.system().lower()
+        if system == "darwin":
+            base = Path.home() / "Library" / "Application Support"
+        else:
+            base = Path.home() / ".local" / "share" / f"giza-{args.profile}"
+        return (base / "giza" / "ui-driver.sock").resolve()
+
+    env_sock = os.environ.get("GIZA_UI_DRIVER_SOCKET")
+    if env_sock:
+        return Path(env_sock).expanduser().resolve()
+
+    system = platform.system().lower()
+    if system == "darwin":
+        data_dir = Path.home() / "Library" / "Application Support" / "giza"
+    else:
+        xdg = os.environ.get("XDG_DATA_HOME", "").strip()
+        root = Path(xdg).expanduser() if xdg else (Path.home() / ".local" / "share")
+        data_dir = root / "giza"
+    return (data_dir / "ui-driver.sock").resolve()
+
+
+def send_request(sock_path: Path, payload: dict, socket_timeout: float) -> dict:
+    if not sock_path.exists():
+        raise RuntimeError(
+            f"UI driver socket not found: {sock_path}\n"
+            "Start the test-only driver with: ./gradlew :composeApp:runUiDriver"
+        )
+    raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(socket_timeout)
+        client.connect(str(sock_path))
+        client.sendall(raw)
+        buf = bytearray()
+        while True:
+            chunk = client.recv(65536)
+            if not chunk:
+                break
+            nl = chunk.find(b"\n")
+            if nl != -1:
+                buf.extend(chunk[:nl])
+                break
+            buf.extend(chunk)
+    if not buf:
+        raise RuntimeError("Empty response from UI driver")
+    return json.loads(buf.decode("utf-8"))
+
+
+def format_node(node: dict) -> str:
+    parts = [f"[{node.get('id')}]"]
+    if node.get("tag"):
+        parts.append(f"tag={node['tag']}")
+    if node.get("role"):
+        parts.append(f"role={node['role']}")
+    texts = node.get("text") or []
+    if texts:
+        joined = " | ".join(texts)
+        parts.append(f"text={json.dumps(joined)}")
+    editable = node.get("editableText")
+    if editable is not None:
+        parts.append(f"editable={json.dumps(editable)}")
+    descs = node.get("contentDescription") or []
+    if descs:
+        parts.append(f"desc={json.dumps(' | '.join(descs))}")
+    if node.get("stateDescription"):
+        parts.append(f"state={json.dumps(node['stateDescription'])}")
+    flags = []
+    if not node.get("enabled", True):
+        flags.append("disabled")
+    if node.get("focused"):
+        flags.append("focused")
+    if node.get("selected"):
+        flags.append("selected")
+    if node.get("checked") is not None:
+        flags.append(f"checked={node['checked']}")
+    if node.get("isPassword"):
+        flags.append("password")
+    if flags:
+        parts.append("{" + ",".join(flags) + "}")
+    b = node.get("bounds") or {}
+    w = int(round(b.get("right", 0) - b.get("left", 0)))
+    h = int(round(b.get("bottom", 0) - b.get("top", 0)))
+    x = int(round(b.get("left", 0)))
+    y = int(round(b.get("top", 0)))
+    parts.append(f"({x},{y} {w}x{h})")
+    actions = node.get("actions") or []
+    if actions:
+        parts.append("[" + ",".join(actions) + "]")
+    return " ".join(parts)
+
+
+def is_meaningful(node: dict) -> bool:
+    return bool(
+        node.get("tag")
+        or node.get("text")
+        or node.get("editableText") is not None
+        or node.get("contentDescription")
+        or node.get("stateDescription")
+        or node.get("role")
+        or node.get("actions")
+        or node.get("focused")
+        or node.get("selected")
+        or node.get("checked") is not None
+    )
+
+
+def add_selector_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--tag", help="Exact Modifier.testTag match")
+    parser.add_argument("--text", help="Exact text match")
+    parser.add_argument("--text-contains", dest="text_contains", help="Case-insensitive substring text match")
+    parser.add_argument("--desc", help="Exact contentDescription match")
+    parser.add_argument("--index", type=int, help="0-based index when multiple nodes match")
+    parser.add_argument("--unmerged", action="store_true", help="Inspect unmerged semantics tree")
+
+
+def selector_fields(args: argparse.Namespace) -> dict:
+    out: dict = {}
+    if getattr(args, "tag", None) is not None:
+        out["tag"] = args.tag
+    if getattr(args, "text", None) is not None:
+        out["text"] = args.text
+    if getattr(args, "text_contains", None) is not None:
+        out["textContains"] = args.text_contains
+    if getattr(args, "desc", None) is not None:
+        out["desc"] = args.desc
+    if getattr(args, "index", None) is not None:
+        out["index"] = args.index
+    if getattr(args, "unmerged", False):
+        out["unmerged"] = True
+    return out
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="giza-ui", description="Drive Giza desktop UI driver over Unix socket.")
+    parser.add_argument("--socket", help="Explicit path to ui-driver.sock")
+    parser.add_argument("--profile", help="Profile directory name (e.g. flaco, bob -> ~/.local/share/giza-<profile>/giza/ui-driver.sock)")
+    parser.add_argument("--json", action="store_true", help="Emit raw JSON response")
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("ping", help="Check driver connectivity, mode, unlock state, and window size")
+
+    p_tree = sub.add_parser("tree", help="Dump live Compose semantics tree")
+    p_tree.add_argument("--unmerged", action="store_true", help="Dump unmerged semantics nodes")
+    p_tree.add_argument("--all", action="store_true", help="Include empty layout wrapper nodes")
+
+    p_tap = sub.add_parser("tap", help="Tap a node by selector or raw pixel coordinates")
+    add_selector_args(p_tap)
+    p_tap.add_argument("--x", type=float, help="Raw X coordinate in root pixels")
+    p_tap.add_argument("--y", type=float, help="Raw Y coordinate in root pixels")
+    p_tap.add_argument("--method", choices=["auto", "semantic", "pointer"], default="auto")
+
+    p_type = sub.add_parser("type", help="Enter text into a field")
+    add_selector_args(p_type)
+    p_type.add_argument("value", help="Text to enter")
+    p_type.add_argument("--replace", action="store_true", help="Replace existing text instead of inserting/appending")
+    p_type.add_argument("--submit", action="store_true", help="Invoke IME action / Enter after typing")
+
+    p_key = sub.add_parser("key", help="Send a key press (Enter, Escape, Tab, Up, Down, a, ...)")
+    p_key.add_argument("key_name", help="Key name")
+    p_key.add_argument("--ctrl", action="store_true")
+    p_key.add_argument("--shift", action="store_true")
+    p_key.add_argument("--alt", action="store_true")
+    p_key.add_argument("--meta", action="store_true")
+
+    p_scroll = sub.add_parser("scroll", help="Scroll a scrollable container")
+    add_selector_args(p_scroll)
+    p_scroll.add_argument("--dx", type=float, default=0.0)
+    p_scroll.add_argument("--dy", type=float, default=300.0)
+
+    p_wait = sub.add_parser("wait", help="Wait until a node appears (or disappears with --absent)")
+    add_selector_args(p_wait)
+    p_wait.add_argument("--absent", action="store_true", help="Wait until no node matches")
+    p_wait.add_argument("--timeout", type=float, default=10.0, help="Timeout in seconds (default 10)")
+    p_wait.add_argument("--poll", type=float, default=0.1, help="Poll interval in seconds (default 0.1)")
+
+    p_shot = sub.add_parser("screenshot", help="Capture a PNG screenshot")
+    p_shot.add_argument("output", nargs="?", help="Output PNG file path (prints base64 if omitted with --json)")
+
+    p_unlock = sub.add_parser("unlock", help="Unlock desktop PassphraseGate via stdin or env var")
+    p_unlock.add_argument("--passphrase-stdin", action="store_true", help="Read passphrase line from stdin")
+    p_unlock.add_argument("--passphrase-env", help="Read passphrase from named environment variable")
+    p_unlock.add_argument("--timeout", type=float, default=20.0, help="Unlock timeout in seconds (default 20)")
+
+    sub.add_parser("quit", help="Shut down the UI driver cleanly")
+    return parser
+
+
+def main() -> int:
+    parser = build_parser()
+    args = parser.parse_args()
+    sock_path = resolve_socket(args)
+    socket_timeout = 30.0
+
+    if args.command == "ping":
+        req = {"cmd": "ping"}
+    elif args.command == "tree":
+        req = {"cmd": "tree", "unmerged": bool(args.unmerged)}
+    elif args.command == "tap":
+        if (args.x is None) != (args.y is None):
+            parser.error("--x and --y must be passed together")
+        req = {"cmd": "tap", "method": args.method, **selector_fields(args)}
+        if args.x is not None:
+            req["x"] = args.x
+            req["y"] = args.y
+        elif not selector_fields(args):
+            parser.error("tap requires either a selector (--tag/--text/--text-contains/--desc) or --x/--y")
+    elif args.command == "type":
+        req = {
+            "cmd": "type",
+            "text": args.value,
+            "replace": bool(args.replace),
+            "submit": bool(args.submit),
+            **selector_fields(args),
+        }
+    elif args.command == "key":
+        req = {
+            "cmd": "key",
+            "key": args.key_name,
+            "ctrl": bool(args.ctrl),
+            "shift": bool(args.shift),
+            "alt": bool(args.alt),
+            "meta": bool(args.meta),
+        }
+    elif args.command == "scroll":
+        req = {"cmd": "scroll", "dx": args.dx, "dy": args.dy, **selector_fields(args)}
+    elif args.command == "wait":
+        if not selector_fields(args):
+            parser.error("wait requires at least one selector")
+        timeout_ms = int(args.timeout * 1000)
+        poll_ms = int(args.poll * 1000)
+        socket_timeout = max(30.0, args.timeout + 5.0)
+        req = {
+            "cmd": "wait",
+            "absent": bool(args.absent),
+            "timeoutMs": timeout_ms,
+            "pollMs": poll_ms,
+            **selector_fields(args),
+        }
+    elif args.command == "screenshot":
+        req = {"cmd": "screenshot"}
+        if args.output:
+            req["path"] = str(Path(args.output).expanduser().resolve())
+    elif args.command == "unlock":
+        if args.passphrase_stdin:
+            secret = sys.stdin.readline().rstrip("\r\n")
+        elif args.passphrase_env:
+            secret = os.environ.get(args.passphrase_env, "")
+        else:
+            parser.error("unlock requires --passphrase-stdin or --passphrase-env VAR")
+        if not secret:
+            print("Error: passphrase is empty", file=sys.stderr)
+            return 2
+        socket_timeout = max(30.0, args.timeout + 5.0)
+        req = {"cmd": "unlock", "passphrase": secret, "timeoutMs": int(args.timeout * 1000)}
+    elif args.command == "quit":
+        req = {"cmd": "quit"}
+    else:
+        parser.error(f"Unsupported command: {args.command}")
+        return 2
+
+    try:
+        resp = send_request(sock_path, req, socket_timeout=socket_timeout)
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if not resp.get("ok"):
+        print(f"Error: {resp.get('error', 'Unknown error')}", file=sys.stderr)
+        if args.json:
+            print(json.dumps(resp, indent=2))
+        return 1
+
+    if args.json:
+        print(json.dumps(resp, indent=2))
+        return 0
+
+    if args.command == "ping":
+        info = resp.get("info") or {}
+        print(
+            f"ok mode={info.get('mode')} unlocked={info.get('unlocked')} "
+            f"route={info.get('route')} size={info.get('width')}x{info.get('height')} pid={info.get('pid')}"
+        )
+    elif args.command == "tree":
+        nodes = resp.get("nodes") or []
+        shown = 0
+        for node in nodes:
+            if args.all or is_meaningful(node):
+                print(format_node(node))
+                shown += 1
+        print(f"# {shown} node(s) shown ({len(nodes)} total)")
+    elif args.command == "screenshot":
+        if args.output:
+            print(f"saved {resp.get('screenshotPath')} ({resp.get('width')}x{resp.get('height')}, {resp.get('bytes')} bytes)")
+        else:
+            b64 = resp.get("screenshotBase64") or ""
+            sys.stdout.buffer.write(base64.b64decode(b64))
+    else:
+        matched = resp.get("matched")
+        suffix = f" matched={matched}" if matched is not None else ""
+        print(f"ok ({args.command}{suffix})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

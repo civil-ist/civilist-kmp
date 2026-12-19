@@ -31,6 +31,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
 import fr.acinq.phoenix.PhoenixGlobal
 import fr.acinq.phoenix.security.JvmKeyStore
 import kotlinx.coroutines.Dispatchers
@@ -208,7 +210,7 @@ fun main() = application {
  * the fact, and the fix belongs in the key store rather than in this screen.
  */
 @Composable
-private fun PassphraseGate(appDir: File, onUnlocked: () -> Unit) {
+internal fun PassphraseGate(appDir: File, onUnlocked: () -> Unit) {
     var passphrase by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -272,19 +274,24 @@ private fun PassphraseGate(appDir: File, onUnlocked: () -> Unit) {
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                 keyboardActions = KeyboardActions(onGo = { submit() }),
-                modifier = Modifier.fillMaxWidth().focusRequester(passphraseFocus),
+                modifier = Modifier.fillMaxWidth().focusRequester(passphraseFocus).testTag(UiTestTags.PASSPHRASE_INPUT),
             )
             error?.let {
                 Text(
                     text = it,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag(UiTestTags.PASSPHRASE_ERROR),
                 )
             }
             if (busy) {
                 CircularProgressIndicator()
             } else {
-                Button(onClick = { submit() }, enabled = passphrase.isNotEmpty()) {
+                Button(
+                    onClick = { submit() },
+                    enabled = passphrase.isNotEmpty(),
+                    modifier = Modifier.testTag(UiTestTags.PASSPHRASE_UNLOCK),
+                ) {
                     Text("Unlock")
                 }
             }

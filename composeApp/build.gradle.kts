@@ -601,3 +601,19 @@ compose.desktop {
         }
     }
 }
+
+/**
+ * Test-only desktop runner exposing the local Unix-socket UI driver (`jvmTest` source set,
+ * never packaged in `jvmMain` or native distributions).
+ */
+tasks.register<JavaExec>("runUiDriver") {
+    group = "verification"
+    description = "Runs the test-only Giza desktop UI driver (windowed or --headless)."
+    val jvmTestCompilation = kotlin.jvm().compilations.getByName("test")
+    dependsOn(jvmTestCompilation.compileAllTaskName)
+    classpath = files(jvmTestCompilation.output.allOutputs, jvmTestCompilation.runtimeDependencyFiles)
+    mainClass.set("mobi.giza.desktop.driver.DesktopUiDriverMainKt")
+    providers.gradleProperty("giza.uiDriverArgs").orNull?.let { raw ->
+        args(raw.trim().split(Regex("\\s+")).filter { it.isNotEmpty() })
+    }
+}

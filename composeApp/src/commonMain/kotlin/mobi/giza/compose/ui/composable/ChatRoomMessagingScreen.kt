@@ -88,6 +88,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -650,6 +652,9 @@ internal fun ChatMessageComposer(
     onSend: () -> Unit,
     replyingToMessage: LocalChatMessage? = null,
     onCancelReply: () -> Unit = {},
+    inputTestTag: String = UiTestTags.CHAT_COMPOSER_INPUT,
+    sendTestTag: String = UiTestTags.CHAT_SEND_BUTTON,
+    emojiTestTag: String = UiTestTags.CHAT_EMOJI_BUTTON,
 ) {
     Column(
         modifier = Modifier
@@ -990,6 +995,7 @@ internal fun ChatMessageComposer(
             OutlinedTextField(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .testTag(inputTestTag)
                     .onPreviewKeyEvent { keyEvent ->
                         if (activeMention != null && mentionCandidates.isNotEmpty()) {
                             val handledByMentionPicker = handleMentionPickerKeyEvent(
@@ -1098,7 +1104,10 @@ internal fun ChatMessageComposer(
                     Text(text = placeholderText)
                 },
                 leadingIcon = {
-                    IconButton(onClick = { showComposerEmojiPicker = true }) {
+                    IconButton(
+                        onClick = { showComposerEmojiPicker = true },
+                        modifier = Modifier.testTag(emojiTestTag),
+                    ) {
                         Icon(
                             imageVector = Icons.Outlined.SentimentSatisfied,
                             contentDescription = stringResource(Res.string.insert_emoji),
@@ -1114,7 +1123,10 @@ internal fun ChatMessageComposer(
                             )
                         }
                     } else {
-                        IconButton(onClick = onSend) {
+                        IconButton(
+                            onClick = onSend,
+                            modifier = Modifier.testTag(sendTestTag),
+                        ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.Send,
                                 contentDescription = "Send",

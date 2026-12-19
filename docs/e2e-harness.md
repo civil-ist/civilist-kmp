@@ -139,6 +139,50 @@ The facades exist only in test source sets. UI automation uses Compose UI test a
 there is no exported, intent-, socket-, or deep-link-based debug control channel in the shipped
 app.
 
+### Desktop UI driver (test-only, Linux & macOS)
+
+For interactive or scripted multi-client desktop testing (including under Wayland/COSMIC or over
+plain SSH), `composeApp/src/jvmTest` provides a test-only Compose Desktop UI driver
+(`mobi.giza.desktop.driver.DesktopUiDriverMainKt`) and a companion CLI (`docs/tools/giza-ui`).
+Nothing in `jvmTest` is packaged into `jvmMain`, `createDistributable`, or `packageDmg`.
+
+Launch a profile (`flaco`, `bob`, or a temp `XDG_DATA_HOME`) in either windowed mode or
+headless mode (`--headless` uses `ImageComposeScene`, needing no display server):
+
+```bash
+# Windowed (visible on screen)
+ANDROID_HOME=/path/to/Android/Sdk \
+XDG_DATA_HOME="$HOME/.local/share/giza-flaco" \
+GIZA_DM_RELAYS=wss://relay.twentyone.ist \
+  ./gradlew :composeApp:runUiDriver \
+  -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
+
+# Headless (over SSH / no display)
+ANDROID_HOME=/path/to/Android/Sdk \
+XDG_DATA_HOME="$HOME/.local/share/giza-flaco" \
+GIZA_DM_RELAYS=wss://relay.twentyone.ist \
+  ./gradlew :composeApp:runUiDriver -Pgiza.uiDriverArgs="--headless" \
+  -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
+```
+
+Once `GIZA_UI_DRIVER_READY` prints, drive the live Compose semantics tree over the `0600` Unix
+domain socket (`$XDG_DATA_HOME/giza/ui-driver.sock`):
+
+```bash
+docs/tools/giza-ui --profile flaco ping
+docs/tools/giza-ui --profile flaco tree
+printf '%s\n' "$PASSPHRASE" | docs/tools/giza-ui --profile flaco unlock --passphrase-stdin
+docs/tools/giza-ui --profile flaco tap --tag landing-create-profile
+docs/tools/giza-ui --profile flaco type --tag chat-composer-input "hello from flaco" --submit
+docs/tools/giza-ui --profile flaco wait --text-contains "hello from android" --timeout 15
+docs/tools/giza-ui --profile flaco screenshot /tmp/flaco.png
+docs/tools/giza-ui --profile flaco quit
+```
+
+Shared semantic tags live in `mobi.giza.compose.ui.composable.widgets.UiTestTags` (`commonMain`),
+and Android `MainActivity` sets `testTagsAsResourceId = true` so `adb uiautomator dump` exposes
+the same `resource-id` names.
+
 ### Android instrumented tests
 
 Connect a device and make it visible with `adb devices`. From the repository root:
