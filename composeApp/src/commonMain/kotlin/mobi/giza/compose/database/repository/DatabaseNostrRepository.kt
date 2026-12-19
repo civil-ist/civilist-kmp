@@ -57,6 +57,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -759,6 +760,20 @@ class DatabaseNostrRepository(
             kind = DeliveryReceipt.KIND,
         ) ?: return true
         return DeliveryReceiptSettingsStore(database).isEnabled(sender)
+    }
+
+    override suspend fun registerDeliveryReceiptPublish(nostrEventId: HexKey, job: Job): Boolean {
+        val sender = database.marmotInnerEventDao().getPublicKeyByGroupEventIdAndKind(
+            groupEventId = nostrEventId,
+            kind = DeliveryReceipt.KIND,
+        ) ?: return true
+        return database.deliveryReceiptDispatchRegistry.register(nostrEventId, sender, job) {
+            DeliveryReceiptSettingsStore(database).isEnabled(sender)
+        }
+    }
+
+    override suspend fun unregisterDeliveryReceiptPublish(nostrEventId: HexKey, job: Job) {
+        database.deliveryReceiptDispatchRegistry.unregister(nostrEventId, job)
     }
 
     override suspend fun broadcastProcessed(

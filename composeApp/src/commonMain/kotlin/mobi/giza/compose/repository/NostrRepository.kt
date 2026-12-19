@@ -19,6 +19,7 @@ import mobi.giza.compose.database.model.types.SynchronizationFilter
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
@@ -147,6 +148,12 @@ interface NostrRepository {
 
     /** Non-receipt events return true; a receipt returns its author's current opt-in state. */
     suspend fun isDeliveryReceiptBroadcastEnabled(nostrEventId: HexKey): Boolean = true
+
+    /** Atomically checks receipt consent and registers the worker for cancellation on opt-out. */
+    suspend fun registerDeliveryReceiptPublish(nostrEventId: HexKey, job: Job): Boolean =
+        isDeliveryReceiptBroadcastEnabled(nostrEventId)
+
+    suspend fun unregisterDeliveryReceiptPublish(nostrEventId: HexKey, job: Job) = Unit
 
     /**
      * Move broadcasts a previous process left in "processing"/"failed" back to "pending" so an

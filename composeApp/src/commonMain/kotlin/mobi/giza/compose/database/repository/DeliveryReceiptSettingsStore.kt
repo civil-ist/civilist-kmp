@@ -41,6 +41,7 @@ class DeliveryReceiptSettingsStore(private val database: GizaDatabase) {
                 )
             }
         }
+        if (!enabled) database.deliveryReceiptDispatchRegistry.cancelForSender(userPublicKey)
     }
 
     companion object {
