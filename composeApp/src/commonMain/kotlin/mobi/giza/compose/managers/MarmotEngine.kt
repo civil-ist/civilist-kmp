@@ -8,6 +8,7 @@ import com.vitorpamplona.marmot.MarmotOutboundProcessor
 import com.vitorpamplona.marmot.client.MarmotManager
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.MlsGroupManager
+import com.vitorpamplona.marmot.groups.MlsGroupStateStore
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageRotationManager
 import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
 import com.vitorpamplona.marmot.protocolCore.LocalOutboundGate
@@ -93,15 +94,17 @@ import mobi.giza.compose.extensions.exporterSecret
 class MarmotEngine(
     private val database: GizaDatabase,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-    managerFactory: (RoomMlsGroupStateStore, RoomPublishObligationStore) -> MarmotManager? = { _, _ -> null },
-    private val restorePreflight: suspend () -> Unit = {},
+    internal val deviceStores: DeviceGroupStores? = null,
+    managerFactory: (MlsGroupStateStore, RoomPublishObligationStore) -> MarmotManager? = { _, _ -> null },
+    private val restorePreflight: suspend () -> Unit = { deviceStores?.preflightRecovery() },
 ) {
     private val logger = Logger.withTag("MarmotEngine")
 
-    val store = RoomMlsGroupStateStore(database)
+    private val roomStore = RoomMlsGroupStateStore(database)
+    val store: EngineMlsGroupStateStore = deviceStores?.let { RoutedMlsGroupStateStore(database, roomStore, it.mls) } ?: roomStore
     private val obligationStore = RoomPublishObligationStore(database)
     // The factory receives these exact stores, so an injected manager cannot write through another pair.
-    private val manager = managerFactory(store, obligationStore)
+    internal val manager = managerFactory(store, obligationStore)
     val groupManager = manager?.groupManager ?: MlsGroupManager(store)
     val inbound = manager?.inboundProcessor ?: MarmotInboundProcessor(groupManager, KeyPackageRotationManager())
     val outbound = manager?.outboundProcessor ?: MarmotOutboundProcessor(groupManager)
@@ -309,15 +312,28 @@ class MarmotEngine(
         if (restored) return
         restoreMutex.withLock {
             if (restored) return
+            if (manager != null) restorePreflight()
+            groupManager.restoreAll()
+            val activeGroups = groupManager.activeGroupIds()
             if (manager != null) {
-                restorePreflight()
-                manager.restoreAll()
-            } else {
-                groupManager.restoreAll()
-                groupManager.activeGroupIds().forEach { inbound.trackGroup(it) }
-                // After the groups: an obligation restored names states of a group the
-                // manager has to hold already.
-                gate.restore()
+                val expectedGroups = store.listGroups()
+                check(expectedGroups.all { it in activeGroups }) {
+                    "Marmot restore skipped one or more persisted groups"
+                }
+                manager.subscriptionManager.syncWithGroupManager(activeGroups)
+            }
+            activeGroups.forEach { inbound.trackGroup(it) }
+            // After the groups: an obligation restored names states of a group the
+            // manager has to hold already.
+            gate.restore()
+            if (manager != null) {
+                manager.keyPackageRotationManager.restoreFromStore()
+                manager.deviceGroups?.start()
+                // Ordinary-room retries belong to Giza's owner-stamped broadcast reconciliation.
+                // Retry only this owner's hidden groups here, never another profile's obligations.
+                deviceStores?.mls?.listGroups()?.forEach { groupId ->
+                    manager.retryPendingPublishObligations(onlyGroupId = groupId)
+                }
             }
             restored = true
             logger.d("Restored ${groupManager.activeGroupIds().size} group(s)")

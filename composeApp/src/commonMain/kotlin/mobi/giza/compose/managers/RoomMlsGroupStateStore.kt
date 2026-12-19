@@ -35,9 +35,13 @@ import mobi.giza.compose.extensions.toHex
  *
  * See docs/marmot-v2.md, Phase 5.
  */
+interface EngineMlsGroupStateStore : MlsGroupStateStore {
+    suspend fun save(nostrGroupId: String, state: ByteArray, advanceRollbackEpoch: Boolean)
+}
+
 class RoomMlsGroupStateStore(
     private val database: GizaDatabase,
-) : MlsGroupStateStore {
+) : EngineMlsGroupStateStore {
     private val logger = Logger.withTag("RoomMlsGroupStateStore")
 
     private suspend fun chatRoomIdFor(nostrGroupId: String): String =
@@ -55,7 +59,7 @@ class RoomMlsGroupStateStore(
      * fails closed (H3). Inbound `ApplicationMessage` skipped-key cache saves pass `false` so
      * high-volume inbound sync avoids unnecessary hardware key-slot churn.
      */
-    suspend fun save(nostrGroupId: String, state: ByteArray, advanceRollbackEpoch: Boolean) {
+    override suspend fun save(nostrGroupId: String, state: ByteArray, advanceRollbackEpoch: Boolean) {
         val chatRoomId = chatRoomIdFor(nostrGroupId)
         if (!database.chatRoomDao().exists(chatRoomId)) {
             logger.w("No room for $nostrGroupId; its state is not saved")
