@@ -56,6 +56,9 @@ interface MarmotDeviceGroupRetainedEpochDao {
     @Query("SELECT * FROM MarmotDeviceGroupRetainedEpoch WHERE ownerPublicKey = :ownerPublicKey AND nostrGroupId = :nostrGroupId ORDER BY epoch")
     suspend fun get(ownerPublicKey: String, nostrGroupId: String): List<MarmotDeviceGroupRetainedEpoch>
 
+    @Query("SELECT * FROM MarmotDeviceGroupRetainedEpoch WHERE ownerPublicKey = :ownerPublicKey ORDER BY nostrGroupId, epoch")
+    suspend fun getByOwner(ownerPublicKey: String): List<MarmotDeviceGroupRetainedEpoch>
+
     @Query("DELETE FROM MarmotDeviceGroupRetainedEpoch WHERE ownerPublicKey = :ownerPublicKey AND nostrGroupId = :nostrGroupId")
     suspend fun delete(ownerPublicKey: String, nostrGroupId: String)
 }

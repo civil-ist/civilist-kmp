@@ -18,6 +18,14 @@ data class MarmotDeviceGroupState(
     val convergenceWindow: ByteArray? = null,
 )
 
+/**
+ * Retained former-epoch secrets for one owner's hidden device group.
+ *
+ * Primary key `(ownerPublicKey, nostrGroupId, epoch)` relies on Giza's single-branch linear epoch
+ * retention invariant (matching [MarmotRetainedEpochSecret]): only the winning branch's epoch window
+ * is retained via whole-window replacement in `DeviceGroupStores.mls.saveRetainedEpochs`, and
+ * `ownerPublicKey` / `nostrGroupId` are canonicalized to lowercase hex.
+ */
 @Entity(primaryKeys = ["ownerPublicKey", "nostrGroupId", "epoch"])
 data class MarmotDeviceGroupRetainedEpoch(
     val ownerPublicKey: String,

@@ -9,6 +9,7 @@ import com.vitorpamplona.marmot.groups.MlsGroupStateStore
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageBundleStore
 import com.vitorpamplona.mls.codec.TlsReader
 import com.vitorpamplona.mls.codec.TlsWriter
+import com.vitorpamplona.mls.group.MlsGroupState
 import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.mls.group.RetainedEpochSecrets
 import com.vitorpamplona.mls.messages.MlsKeyPackage
@@ -52,21 +53,23 @@ class DeviceGroupStores(
     val mls = object : MlsGroupStateStore {
         override suspend fun save(nostrGroupId: String, state: ByteArray) {
             checkActive()
+            val groupId = nostrGroupId.lowercase()
             database.withMonotonicStateAdvance {
                 val dao = database.marmotDeviceGroupStateDao()
-                dao.insertIfAbsent(MarmotDeviceGroupState(owner, nostrGroupId))
-                dao.updateState(owner, nostrGroupId, state)
+                dao.insertIfAbsent(MarmotDeviceGroupState(owner, groupId))
+                dao.updateState(owner, groupId, state)
             }
         }
 
         override suspend fun load(nostrGroupId: String): ByteArray? =
-            database.marmotDeviceGroupStateDao().get(owner, nostrGroupId)?.state
+            database.marmotDeviceGroupStateDao().get(owner, nostrGroupId.lowercase())?.state
 
         override suspend fun delete(nostrGroupId: String) {
             checkActive()
+            val groupId = nostrGroupId.lowercase()
             database.withMonotonicStateAdvance {
-                database.marmotDeviceGroupRetainedEpochDao().delete(owner, nostrGroupId)
-                database.marmotDeviceGroupStateDao().delete(owner, nostrGroupId)
+                database.marmotDeviceGroupRetainedEpochDao().delete(owner, groupId)
+                database.marmotDeviceGroupStateDao().delete(owner, groupId)
             }
             database.scrubFreedPages()
         }
@@ -75,47 +78,60 @@ class DeviceGroupStores(
 
         override suspend fun saveRetainedEpochs(nostrGroupId: String, retainedSecrets: List<ByteArray>) {
             checkActive()
-            val rows = retainedSecrets.map { bytes ->
-                val epoch = RetainedEpochSecrets.decodeTls(TlsReader(bytes)).epoch
-                MarmotDeviceGroupRetainedEpoch(owner, nostrGroupId, epoch, bytes)
+            val groupId = nostrGroupId.lowercase()
+            val byEpoch = linkedMapOf<Long, ByteArray>()
+            retainedSecrets.forEach { bytes ->
+                val reader = TlsReader(bytes)
+                val epoch = RetainedEpochSecrets.decodeTls(reader).epoch
+                require(!reader.hasRemaining) { "Trailing data in device-group retained epoch $epoch" }
+                val existing = byEpoch[epoch]
+                require(existing == null || existing.contentEquals(bytes)) {
+                    "Conflicting retained epoch $epoch for $groupId"
+                }
+                byEpoch[epoch] = bytes
+            }
+            val rows = byEpoch.entries.map { (epoch, bytes) ->
+                MarmotDeviceGroupRetainedEpoch(owner, groupId, epoch, bytes)
             }
             database.withMonotonicStateAdvance {
                 val dao = database.marmotDeviceGroupRetainedEpochDao()
-                dao.delete(owner, nostrGroupId)
+                dao.delete(owner, groupId)
                 rows.forEach { dao.upsert(it) }
             }
             database.scrubFreedPages()
         }
 
         override suspend fun loadRetainedEpochs(nostrGroupId: String): List<ByteArray> =
-            database.marmotDeviceGroupRetainedEpochDao().get(owner, nostrGroupId).map { it.record }
+            database.marmotDeviceGroupRetainedEpochDao().get(owner, nostrGroupId.lowercase()).map { it.record }
 
         override suspend fun saveSenderRatchet(nostrGroupId: String, state: ByteArray): Boolean {
             checkActive()
             if (OwnSenderRatchet.decodeTlsOrNull(state) == null) return false
+            val groupId = nostrGroupId.lowercase()
             database.withMonotonicStateAdvance {
                 val dao = database.marmotDeviceGroupStateDao()
-                dao.insertIfAbsent(MarmotDeviceGroupState(owner, nostrGroupId))
-                dao.updateSenderRatchet(owner, nostrGroupId, state)
+                dao.insertIfAbsent(MarmotDeviceGroupState(owner, groupId))
+                dao.updateSenderRatchet(owner, groupId, state)
             }
             return true
         }
 
         override suspend fun loadSenderRatchet(nostrGroupId: String): ByteArray? =
-            database.marmotDeviceGroupStateDao().get(owner, nostrGroupId)?.senderRatchet
+            database.marmotDeviceGroupStateDao().get(owner, nostrGroupId.lowercase())?.senderRatchet
 
         override suspend fun saveConvergenceWindow(nostrGroupId: String, window: ByteArray): Boolean {
             checkActive()
+            val groupId = nostrGroupId.lowercase()
             database.withMonotonicStateAdvance {
                 val dao = database.marmotDeviceGroupStateDao()
-                dao.insertIfAbsent(MarmotDeviceGroupState(owner, nostrGroupId))
-                dao.updateConvergenceWindow(owner, nostrGroupId, window)
+                dao.insertIfAbsent(MarmotDeviceGroupState(owner, groupId))
+                dao.updateConvergenceWindow(owner, groupId, window)
             }
             return true
         }
 
         override suspend fun loadConvergenceWindow(nostrGroupId: String): ByteArray? =
-            database.marmotDeviceGroupStateDao().get(owner, nostrGroupId)?.convergenceWindow
+            database.marmotDeviceGroupStateDao().get(owner, nostrGroupId.lowercase())?.convergenceWindow
     }
 
     val trust = object : DeviceGroupTrustStore {
@@ -149,9 +165,10 @@ class DeviceGroupStores(
 
     suspend fun savePendingLinkWelcome(welcome: PendingLinkWelcome) {
         checkActive()
+        val normalized = welcome.copy(nostrGroupId = welcome.nostrGroupId.lowercase())
         pendingWelcomeMutex.withLock {
             checkActive()
-            val updated = loadPendingLinkWelcomes().filterNot { it.eventId == welcome.eventId } + welcome
+            val updated = loadPendingLinkWelcomes().filterNot { it.eventId == normalized.eventId } + normalized
             saveBlob(PENDING_LINK_WELCOMES, encodePendingLinkWelcomes(updated))
         }
     }
@@ -180,6 +197,32 @@ class DeviceGroupStores(
         loadBlob(PENDING_LINK_WELCOMES)?.let(::decodePendingLinkWelcomes)
         trust.load()
         privateKeyPackages.load()
+        val stateDao = database.marmotDeviceGroupStateDao()
+        for (groupId in stateDao.listGroups(owner)) {
+            val row = stateDao.get(owner, groupId) ?: continue
+            row.state?.let { MlsGroupState.decodeTls(it) }
+            row.senderRatchet?.let {
+                requireNotNull(OwnSenderRatchet.decodeTlsOrNull(it)) {
+                    "Invalid device-group sender ratchet for $groupId"
+                }
+            }
+            row.convergenceWindow?.let {
+                require(it.isNotEmpty()) {
+                    "Empty device-group convergence window for $groupId"
+                }
+            }
+        }
+        val retainedDao = database.marmotDeviceGroupRetainedEpochDao()
+        for (retained in retainedDao.getByOwner(owner)) {
+            val reader = TlsReader(retained.record)
+            val decoded = RetainedEpochSecrets.decodeTls(reader)
+            require(!reader.hasRemaining) {
+                "Trailing data in device-group retained epoch ${retained.epoch} for ${retained.nostrGroupId}"
+            }
+            require(decoded.epoch == retained.epoch) {
+                "Retained epoch mismatch for ${retained.nostrGroupId}: row=${retained.epoch} decoded=${decoded.epoch}"
+            }
+        }
     }
 
     fun config(relays: List<String>, relayProvider: (suspend () -> List<String>)? = null) = MarmotDeviceGroupConfig(
@@ -197,6 +240,7 @@ class DeviceGroupStores(
         private const val ROTATION_SNAPSHOT_VERSION = 5
         private const val PENDING_WELCOMES_VERSION = 1
         private const val MAX_SNAPSHOT_ITEMS = 4096
+        internal const val MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
 
         private fun encodePendingLinkWelcomes(entries: List<PendingLinkWelcome>): ByteArray {
             require(entries.size <= MAX_SNAPSHOT_ITEMS) { "Too many pending link Welcomes: ${entries.size}" }
@@ -205,7 +249,7 @@ class DeviceGroupStores(
             writer.putUint32(entries.size.toLong())
             entries.forEach { entry ->
                 writer.putOpaque2(entry.eventId.encodeToByteArray())
-                writer.putOpaque2(entry.nostrGroupId.encodeToByteArray())
+                writer.putOpaque2(entry.nostrGroupId.lowercase().encodeToByteArray())
                 writer.putUint64(entry.minEpoch)
                 require(entry.relays.size <= MAX_SNAPSHOT_ITEMS) { "Too many Welcome relays: ${entry.relays.size}" }
                 writer.putUint32(entry.relays.size.toLong())
@@ -213,17 +257,20 @@ class DeviceGroupStores(
                 writer.putUint64(entry.expiresAt)
                 writer.putOpaque4(entry.eventJson.encodeToByteArray())
             }
-            return writer.toByteArray()
+            return writer.toByteArray().also {
+                require(it.size <= MAX_SNAPSHOT_BYTES) { "Pending Welcome snapshot exceeds maximum size: ${it.size}" }
+            }
         }
 
         private fun decodePendingLinkWelcomes(bytes: ByteArray): List<PendingLinkWelcome> {
+            require(bytes.size <= MAX_SNAPSHOT_BYTES) { "Pending Welcome snapshot exceeds maximum size: ${bytes.size}" }
             val reader = TlsReader(bytes)
             require(reader.readUint16() == PENDING_WELCOMES_VERSION) { "Unsupported pending Welcome snapshot" }
             val count = reader.readUint32().toInt()
             require(count in 0..MAX_SNAPSHOT_ITEMS) { "Invalid pending Welcome count: $count" }
             val entries = List(count) {
                 val eventId = reader.readOpaque2().decodeToString()
-                val nostrGroupId = reader.readOpaque2().decodeToString()
+                val nostrGroupId = reader.readOpaque2().decodeToString().lowercase()
                 val minEpoch = reader.readUint64()
                 val relayCount = reader.readUint32().toInt()
                 require(relayCount in 0..MAX_SNAPSHOT_ITEMS) { "Invalid Welcome relay count: $relayCount" }
@@ -244,14 +291,17 @@ class DeviceGroupStores(
             return entries
         }
 
-        private fun validateRotationSnapshot(bytes: ByteArray) {
+        internal fun validateRotationSnapshot(bytes: ByteArray) {
+            require(bytes.size <= MAX_SNAPSHOT_BYTES) { "KeyPackage snapshot exceeds maximum size: ${bytes.size}" }
             val reader = TlsReader(bytes)
             require(reader.readUint16() == ROTATION_SNAPSHOT_VERSION) { "Unsupported KeyPackage snapshot" }
             fun count(): Int = reader.readUint32().toInt().also { require(it in 0..MAX_SNAPSHOT_ITEMS) }
 
             repeat(count()) {
                 reader.readOpaque2()
-                MlsKeyPackage.decodeTls(TlsReader(reader.readOpaque4()))
+                val kpReader = TlsReader(reader.readOpaque4())
+                MlsKeyPackage.decodeTls(kpReader)
+                require(!kpReader.hasRemaining) { "Trailing data in KeyPackage entry" }
                 repeat(3) { reader.readOpaque2() }
             }
             repeat(count()) { reader.readOpaque2() }
@@ -265,7 +315,9 @@ class DeviceGroupStores(
             }
             repeat(count()) {
                 reader.readOpaque2()
-                MlsKeyPackage.decodeTls(TlsReader(reader.readOpaque4()))
+                val kpReader = TlsReader(reader.readOpaque4())
+                MlsKeyPackage.decodeTls(kpReader)
+                require(!kpReader.hasRemaining) { "Trailing data in KeyPackage entry" }
                 repeat(3) { reader.readOpaque2() }
             }
             repeat(count()) {
