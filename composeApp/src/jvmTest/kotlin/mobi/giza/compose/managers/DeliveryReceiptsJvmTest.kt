@@ -542,4 +542,65 @@ class DeliveryReceiptsJvmTest {
         assertNull(ownLine(roomId).recipients.single().confirmedAt)
         assertEquals(linesBefore, lines(roomId).size)
     }
+
+    @Test
+    fun `withholding over a thousand owed receipts chunks markSent without overflowing SQLite bind limits`(): Unit = runBlocking {
+        val roomId = marmotRoom()
+        settings.save(user, true)
+        fromAmethyst(roomId, "no-ask", emptyArray())
+
+        val count = 1_050
+        val createdIds = ArrayList<Long>(count)
+        (1..count).forEach { n ->
+            val innerId = "%064x".format(n)
+            db.marmotInnerEventDao().upsert(
+                mobi.giza.compose.database.model.MarmotInnerEvent(
+                    id = innerId,
+                    publicKey = amethyst.hex,
+                    marmotGroupEventId = null,
+                    tags = arrayOf(DeliveryReceipt.REQUEST_TAG),
+                    content = "m-$n",
+                    chatRoomId = roomId,
+                    kind = ChatEvent.KIND,
+                    createdAt = Instant.fromEpochSeconds(1_000L + n),
+                ),
+            )
+            db.chatMessageDao().upsert(
+                ChatMessage(
+                    senderPublicKey = amethyst.hex,
+                    isUserMessage = false,
+                    giftWrapPayloadId = null,
+                    marmotGroupEventId = null,
+                    marmotInnerEventId = innerId,
+                    chatRoomId = roomId,
+                    content = "m-$n",
+                ),
+            )
+            val filed = assertNotNull(db.chatMessageDao().getChatMessagesByMarmotInnerEventId(innerId))
+            createdIds += filed.id
+            db.deliveryReceiptDao().insertOwed(
+                mobi.giza.compose.database.model.DeliveryReceiptOwed(
+                    chatMessageId = filed.id,
+                    userPublicKey = user,
+                    chatRoomId = roomId,
+                    authorPublicKey = amethyst.hex,
+                    citedEventId = innerId,
+                    owedAt = Instant.fromEpochSeconds(1_000L + n),
+                ),
+            )
+        }
+        assertEquals(count, owed().size)
+
+        val queued = DeliveryReceipts.flush(db, user)
+
+        assertEquals(emptyList(), queued)
+        assertEquals(emptyList(), owed())
+        assertEquals(emptyList(), db.marmotInnerEventDao().getByKinds(listOf(DeliveryReceipt.KIND)))
+        val firstRow = assertNotNull(db.deliveryReceiptDao().getByChatMessageId(createdIds.first()))
+        val lastRow = assertNotNull(db.deliveryReceiptDao().getByChatMessageId(createdIds.last()))
+        assertNotNull(firstRow.sentAt)
+        assertNull(firstRow.receiptEventId)
+        assertNotNull(lastRow.sentAt)
+        assertNull(lastRow.receiptEventId)
+    }
 }

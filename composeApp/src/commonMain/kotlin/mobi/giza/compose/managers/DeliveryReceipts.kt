@@ -126,12 +126,12 @@ object DeliveryReceipts {
             val chatRoom = database.chatRoomDao().findChatRoomById(chatRoomId)?.chatRoom
             if (chatRoom == null || chatRoom.leftGroupAt != null || chatRoom.toMlsGroup()?.isLocalMember() != true) {
                 logger.d("Withholding ${rows.size} receipt(s) in $chatRoomId: no live membership")
-                database.deliveryReceiptDao().markSent(rows.map { it.chatMessageId }, now, null)
+                markWithheld(database, rows, now)
                 return@forEach
             }
             if (!everyoneAsks(database, userPublicKey, chatRoomId)) {
                 logger.d("Withholding ${rows.size} receipt(s) in $chatRoomId: not every member asks")
-                database.deliveryReceiptDao().markSent(rows.map { it.chatMessageId }, now, null)
+                markWithheld(database, rows, now)
                 return@forEach
             }
             rows.chunked(DeliveryReceipt.MAX_CITED).forEach { chunk ->
@@ -143,6 +143,20 @@ object DeliveryReceipts {
         }
         logger.d("Queued ${queued.size} receipt(s) for ${owed.size} message(s)")
         return queued
+    }
+
+    private const val SQLITE_MARK_SENT_BATCH_SIZE = 500
+
+    private suspend fun markWithheld(
+        database: GizaDatabase,
+        rows: List<mobi.giza.compose.database.model.DeliveryReceiptOwed>,
+        now: Instant,
+    ) {
+        rows.map { it.chatMessageId }
+            .chunked(SQLITE_MARK_SENT_BATCH_SIZE)
+            .forEach { batch ->
+                database.deliveryReceiptDao().markSent(batch, now, null)
+            }
     }
 
     /** A receipt whose id is not taken, moving `created_at` on a second at a time as reactions do. */
