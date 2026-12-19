@@ -1719,6 +1719,9 @@ abstract class NostrDao(
         val priorState = mlsGroup.saveState()
         val priorOuterKeys = listOf(mlsGroup.exporterSecret()) + engine.groupManager.retainedExporterSecrets(routingId)
 
+        val accountInternalDeviceChange = GovernanceGate.isBareCommit(groupEvent, priorOuterKeys) &&
+            GovernanceGate.inspect(mlsGroup, groupEvent)?.let(GovernanceGate::isAccountInternalDeviceChange) == true
+
         // Through the engine, not the processor: an application message is the one
         // result that moves state the library writes nothing for, and the engine is
         // where that write is. The processor names the group by its address; every
@@ -1750,6 +1753,7 @@ abstract class NostrDao(
             priorAdmins = priorAdmins,
             priorIncarnations = priorIncarnations,
             commitMembershipDelta = commitMembershipDelta,
+            accountInternalDeviceChange = accountInternalDeviceChange,
             hostKeySeed = hostKeySeed,
             signer = signer,
         )
@@ -1879,6 +1883,7 @@ abstract class NostrDao(
         priorAdmins: Set<HexKey>? = null,
         priorIncarnations: Map<HexKey, String>? = null,
         commitMembershipDelta: Set<HexKey> = emptySet(),
+        accountInternalDeviceChange: Boolean = false,
         hostKeySeed: ByteArray? = null,
         signer: NostrSigner? = null,
     ): PendingMarmotDirectMessage? {
@@ -1892,6 +1897,7 @@ abstract class NostrDao(
                     priorAdmins = priorAdmins,
                     priorIncarnations = priorIncarnations,
                     commitMembershipDelta = commitMembershipDelta,
+                    accountInternalDeviceChange = accountInternalDeviceChange,
                 )
             }
             // A member's standalone proposal -- their SelfRemove -- sits in the

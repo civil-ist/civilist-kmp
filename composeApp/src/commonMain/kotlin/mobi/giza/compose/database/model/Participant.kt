@@ -70,7 +70,7 @@ data class Participant(
             nostrGroupId: HexKey,
             relayHint: String?
         ): List<Participant> {
-            return mlsGroup.members().mapNotNull { (leafIndex, leafNode) ->
+            return mlsGroup.members().mapNotNull { (_, leafNode) ->
                 val pubkey = when (val cred = leafNode.credential) {
                     is Credential.Basic -> cred.identity.toHexKey()
                     else -> null
@@ -86,7 +86,7 @@ data class Participant(
                 } else {
                     null
                 }
-            }
+            }.distinctBy { it.participantPublicKey.lowercase() }
         }
     }
 }

@@ -277,6 +277,7 @@ object ChatMentions {
             .asSequence()
             .filter { it.participant.deletedAt == null }
             .filterNot { it.participant.participantPublicKey.equals(activeUserPublicKey, ignoreCase = true) }
+            .distinctBy { it.participant.participantPublicKey.lowercase() }
             .filter { candidate ->
                 if (needle.isEmpty()) return@filter true
                 val profile = candidate.profile

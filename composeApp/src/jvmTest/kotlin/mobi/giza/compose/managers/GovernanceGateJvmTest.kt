@@ -4,17 +4,22 @@ import androidx.room3.Room
 import androidx.room3.useWriterConnection
 import com.vitorpamplona.marmot.GroupEventResult
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
+import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
+import com.vitorpamplona.marmot.appComponents.GroupLifecycleV1
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
+import com.vitorpamplona.marmot.groups.currentGroupState
 import com.vitorpamplona.marmot.groups.isLocalAdmin
 import com.vitorpamplona.mls.group.GroupView
 import com.vitorpamplona.mls.group.MlsGroupPolicy
+import com.vitorpamplona.mls.group.MlsGroupState
 import com.vitorpamplona.mls.group.PendingProposal
 import com.vitorpamplona.mls.messages.CommitResult
 import com.vitorpamplona.mls.tree.Extension
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
@@ -37,6 +42,7 @@ import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.Participant
 import mobi.giza.compose.database.repository.DatabaseMarmotRepository
 import mobi.giza.compose.nostr.frost.PromotionEvents
 import mobi.giza.compose.nostr.frost.GovernanceCarrierEvent
@@ -71,11 +77,18 @@ class GovernanceGateJvmTest {
     private lateinit var routingId: String
 
     /** Dana's keyed room, governed from its first epoch, with the app in it. */
-    private suspend fun governedRoom(governed: Boolean = true) {
+    private suspend fun governedRoom(governed: Boolean = true, accountDevices: Boolean = false) {
         MarmotStandIn.seedProfile(db, userHex, "us")
         MarmotStandIn.seedProfile(db, dana.hex, "Dana")
         val keyed = MarmotRoomIdentity.describe(SharedKeyDerivation.describe("Admins."), roomId)
         routingId = dana.createGroup("keyed", if (governed) GovernanceMarker.describe(keyed, minimumAdmins = 1) else keyed)
+        if (accountDevices) {
+            dana.commitLocally(routingId) {
+                val activation = dana.manager.stageRequireAccountDevices(routingId)
+                dana.manager.installState(routingId, activation.pendingState)
+                activation.result
+            }
+        }
         dana.inviteApp(db, marmotRepository, user, routingId, roomId = roomId)
         assertEquals(governed, GovernanceGate.isGoverned(appGroup()))
     }
@@ -88,6 +101,24 @@ class GovernanceGateJvmTest {
     /** Dana's commit making the app an admin, staged and not yet installed on her side. */
     private suspend fun stagedPromotion() =
         dana.manager.stageAppDataUpdate(routingId, AdminPolicyV1.COMPONENT_ID, AdminPolicyV1.ofHex(listOf(dana.hex, userHex)).encode())
+
+    /** Dana links a second leaf to her account through the real own-device envelope. */
+    private suspend fun danaAddsDevice(): Int {
+        val device = CurrentProfileGroupFactory.createKeyPackage(dana.signer)
+        val staged = dana.manager.stageAddMember(routingId, device.keyPackage.toTlsBytes())
+        danaSays(
+            OwnCommitEvent.KIND,
+            commitEvent(staged.result).toJson(),
+            OwnCommitEvent.assembleTags(roomId, appGroup().epoch),
+        )
+        dana.manager.installState(routingId, staged.pendingState)
+        return appGroup().members().firstNotNullOfOrNull { (index, leaf) ->
+            index.takeIf {
+                index != dana.manager.getGroup(routingId)!!.leafIndex &&
+                    (leaf.credential as? com.vitorpamplona.mls.tree.Credential.Basic)?.identity?.toHexKey() == dana.hex
+            }
+        } ?: error("Dana's device leaf was not added")
+    }
 
     /** Keeps Marmot's commit exporter while deliberately bypassing its authorization checks in hostile fixtures. */
     private fun permissiveMarmotPolicy() = object : MlsGroupPolicy by MarmotGroupPolicy {
@@ -2724,5 +2755,416 @@ class GovernanceGateJvmTest {
                 mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED,
                 db.governanceProposalDao().getById(proposal.id)?.stage,
             )
+        }
+
+    @Test
+    fun `a linked device is one member and one governance vote, and a non-last device can leave`(): Unit =
+        runBlocking<Unit> {
+            governedRoom(accountDevices = true)
+            val joinedBefore = room().localParticipants.single { it.participant.participantPublicKey == dana.hex }.participant.joinedEpoch
+            val deviceLeaf = danaAddsDevice()
+
+            assertEquals(joinedBefore, room().localParticipants.single { it.participant.participantPublicKey == dana.hex }.participant.joinedEpoch)
+            assertEquals(3, appGroup().members().size)
+            assertEquals(setOf(userHex, dana.hex), appGroup().currentMemberIdentities())
+            assertEquals(setOf(dana.hex), appGroup().currentAdminIdentities())
+            assertEquals(2, Participant.fromMlsGroup(appGroup(), roomId, null).size)
+            val prepared = GovernanceManager.prepare(appGroup(), routingId) { }
+            assertEquals(setOf(userHex, dana.hex), prepared.postMembers)
+            assertEquals(setOf(dana.hex), prepared.postAdmins)
+
+            val removal = dana.manager.stageRemoveMembers(routingId, listOf(deviceLeaf))
+            danaSays(
+                OwnCommitEvent.KIND,
+                commitEvent(removal.result).toJson(),
+                OwnCommitEvent.assembleTags(roomId, appGroup().epoch),
+            )
+            dana.manager.installState(routingId, removal.pendingState)
+
+            assertEquals(2, appGroup().members().size)
+            assertEquals(setOf(userHex, dana.hex), appGroup().currentMemberIdentities())
+            assertEquals(setOf(dana.hex), appGroup().currentAdminIdentities())
+            assertEquals(2, Participant.fromMlsGroup(appGroup(), roomId, null).size)
+        }
+
+    @Test
+    fun `membership reconciliation deletes duplicate account rows`(): Unit = runBlocking<Unit> {
+        governedRoom(accountDevices = true)
+        danaAddsDevice()
+        val duplicate = Participant(participantPublicKey = dana.hex, chatRoomId = roomId, relayHint = null)
+        db.participantDao().upsert(listOf(duplicate))
+
+        MarmotInboundManager.processGroupMembershipChanges(
+            database = db,
+            localChatRoom = room(),
+            mlsGroup = appGroup(),
+            commitMembershipDelta = setOf(dana.hex),
+            accountInternalDeviceChange = true,
+        )
+
+        assertEquals(2, room().accountParticipants.size)
+        val rows = db.participantDao().findParticipantsByChatRoomId(roomId)
+        assertEquals(2, rows.size, rows.joinToString { "${it.id}:${it.participantPublicKey.take(8)}:${it.deletedAt}" })
+        assertEquals(2, room().localParticipants.count { it.participant.deletedAt == null })
+    }
+
+    @Test
+    fun `whole-account removal stages every leaf, not only the first matching leaf`(): Unit =
+        runBlocking<Unit> {
+            governedRoom(accountDevices = true)
+            appIsAdmin()
+            erinAddedSigned()
+            val admins = dana.manager.stageAppDataUpdate(
+                routingId,
+                AdminPolicyV1.COMPONENT_ID,
+                AdminPolicyV1.ofHex(listOf(dana.hex, userHex, erin.hex)).encode(),
+            )
+            danaCarries(statement(commitEvent(admins.result), GovernanceChange(admins = setOf(dana.hex, userHex, erin.hex)), appGroup().epoch))
+            dana.manager.installState(routingId, admins.pendingState)
+            danaAddsDevice()
+            roomKeyHeldBy(listOf(dana.hex, userHex, erin.hex))
+
+            db.marmotOutboundDao().removeMember(room(), dana.hex)
+            val session = assertNotNull(db.frostSigningSessionDao().getLatestSessionForChatRoom(roomId)).id
+            val proposal = db.governanceProposalDao().getBySession(session).single()
+            val pending = com.vitorpamplona.mls.group.MlsGroup.restore(
+                MlsGroupState.decodeTls(proposal.pendingStateHex.hexToByteArray()),
+                MarmotGroupPolicy,
+            )
+
+            assertFalse(dana.hex in pending.currentMemberIdentities())
+            assertEquals(setOf(userHex, erin.hex), pending.currentAdminIdentities())
+            assertEquals(setOf(userHex, erin.hex), pending.currentMemberIdentities())
+            assertEquals(2, Participant.fromMlsGroup(pending, roomId, null).size)
+        }
+
+    @Test
+    fun `governed disband succeeds via GovernanceManager when disbanding account holds two device leaves`(): Unit =
+        runBlocking<Unit> {
+            governedRoom(accountDevices = true)
+            appIsAdmin()
+            // Enable GroupLifecycleV1 on the room so disbanding is a single governed commit.
+            val (enableProp, enableSigned) = appProposes(GovernanceManager.enablingDisbanding)
+            GovernanceManager.publish(db, enableProp, enableSigned)
+            val enableCarrier = lastCarrier()
+            val carriedEnable = assertIs<GroupEventResult.ApplicationMessage>(dana.inbound.processGroupEvent(enableCarrier))
+            val enableStatement = assertNotNull(GovernanceCarrierEvent.statementOf(Event.fromJson(carriedEnable.innerEventJson)))
+            dana.inbound.processGroupEvent(assertNotNull(mobi.giza.compose.nostr.frost.GovernanceEvents.innerCommitOf(enableStatement)))
+            assertTrue(appGroup().currentGroupState().requires(com.vitorpamplona.marmot.appComponents.AppComponentIds.GROUP_LIFECYCLE_V1))
+
+            // Give the local app account a second device leaf and deliver that commit to Dana.
+            val userDevice2 = CurrentProfileGroupFactory.createKeyPackage(com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal(user))
+            val (addResult, addObligationId) = db.marmotEngine.prepareGatedCommit(
+                routingId = routingId,
+                relays = listOf("wss://relay.example"),
+                installImmediately = false,
+            ) { manager, id ->
+                manager.stageAddMember(id, userDevice2.keyPackage.toTlsBytes())
+            }
+            val addCommitEvent = db.marmotEngine.outbound.buildCommitEvent(
+                routingId,
+                addResult.framedCommitBytes,
+                addResult.preCommitExporterSecret,
+            ).signedEvent
+            assertEquals(
+                MarmotEngine.CommitApplyOutcome.APPLIED,
+                db.marmotEngine.confirmPublished(assertNotNull(addObligationId)),
+            )
+            assertIs<GroupEventResult.CommitProcessed>(dana.inbound.processGroupEvent(addCommitEvent))
+            assertEquals(3, appGroup().members().size)
+
+            // GovernanceManager.propose(..., disbanding) must succeed even though user's second leaf is removed,
+            // and GovernanceGate.admit must admit the resulting signed disband statement.
+            roomKeyHeldBy(listOf(dana.hex, userHex))
+            val preparedDisband = GovernanceManager.prepare(appGroup(), routingId, GovernanceManager.disbanding)
+            val sessionId = GovernanceManager.propose(db, room(), userHex, propose = GovernanceManager.disbanding)
+            assertEquals(1, db.governanceProposalDao().getBySession(sessionId).size)
+            val disbandSigned = statement(preparedDisband.commitEvent, preparedDisband.change, preparedDisband.epoch)
+            assertEquals(
+                null,
+                GovernanceGate.admit(dana.manager.getGroup(routingId)!!, roomId, disbandSigned).exceptionOrNull()?.message,
+            )
+        }
+
+    @Test
+    fun `GovernanceManager rejects partial Remove plus Add rotation and admits full-account Remove plus Add`(): Unit =
+        runBlocking<Unit> {
+            governedRoom(accountDevices = true)
+            appIsAdmin()
+            erinAddedSigned()
+            roomKeyHeldBy(listOf(dana.hex, userHex))
+
+            // Give non-admin Erin a second device leaf, synced to Dana and the local app.
+            val erin2Bundle = CurrentProfileGroupFactory.createKeyPackage(erin.signer)
+            val erinAddEpoch = appGroup().epoch
+            val erinStagedAdd = erin.manager.stageAddMember(routingId, erin2Bundle.keyPackage.toTlsBytes())
+            val erinAddCommit = erin.outbound.buildCommitEvent(
+                routingId,
+                erinStagedAdd.result.framedCommitBytes,
+                erinStagedAdd.result.preCommitExporterSecret,
+            ).signedEvent
+            val erinAddCarrier = erin.outbound.buildGroupEventFromBytes(
+                routingId,
+                MarmotAppEvent.build(
+                    pubKey = erin.hex,
+                    kind = OwnCommitEvent.KIND,
+                    content = erinAddCommit.toJson(),
+                    createdAt = 1_700_000_018,
+                    tags = OwnCommitEvent.assembleTags(roomId, erinAddEpoch),
+                ).encodeToPayload(),
+            ).signedEvent
+            dana.inbound.processGroupEvent(erinAddCarrier)
+            MarmotStandIn.storeInApp(db, user, erinAddCarrier)
+            erin.manager.installState(routingId, erinStagedAdd.pendingState)
+            dana.inbound.processGroupEvent(erinAddCommit)
+
+            val erinLeaves = appGroup().members().mapNotNull { (idx, leaf) ->
+                idx.takeIf { (leaf.credential as? com.vitorpamplona.mls.tree.Credential.Basic)?.identity?.toHexKey() == erin.hex }
+            }.sorted()
+            assertEquals(2, erinLeaves.size)
+            val erinLeaf1 = erinLeaves[0]
+            val erinLeaf2 = erinLeaves[1]
+
+            val replacement = erin.makeBundle().keyPackage.toTlsBytes()
+            val partialRefusal = assertFailsWith<IllegalStateException> {
+                GovernanceManager.propose(db, room(), userHex) { copy ->
+                    copy.proposeRemove(erinLeaf2)
+                    copy.proposeAdd(replacement)
+                }
+            }
+            assertEquals("A whole-account removal cannot leave a device behind", partialRefusal.message)
+
+            val fullPrepared = GovernanceManager.prepare(appGroup(), routingId) { copy ->
+                copy.proposeRemove(erinLeaf1)
+                copy.proposeRemove(erinLeaf2)
+                copy.proposeAdd(replacement)
+            }
+            val sessionId = GovernanceManager.propose(db, room(), userHex) { copy ->
+                copy.proposeRemove(erinLeaf1)
+                copy.proposeRemove(erinLeaf2)
+                copy.proposeAdd(replacement)
+            }
+            assertEquals(1, db.governanceProposalDao().getBySession(sessionId).size)
+            val signed = statement(fullPrepared.commitEvent, fullPrepared.change, fullPrepared.epoch)
+            assertEquals(
+                null,
+                GovernanceGate.admit(dana.manager.getGroup(routingId)!!, roomId, signed).exceptionOrNull()?.message,
+            )
+        }
+
+    @Test
+    fun `removing the lowest-index device leaf preserves memberIncarnation and pending OFFER plus ACCEPT consent`(): Unit =
+        runBlocking<Unit> {
+            governedRoom(accountDevices = true)
+            appIsAdmin()
+            erinAddedSigned()
+            roomKeyHeldBy(listOf(dana.hex, userHex))
+
+            // Give Erin a second device leaf, synced to both Dana and the local app.
+            val erin2Bundle = CurrentProfileGroupFactory.createKeyPackage(erin.signer)
+            val erinAddEpoch = appGroup().epoch
+            val erinStagedAdd = erin.manager.stageAddMember(routingId, erin2Bundle.keyPackage.toTlsBytes())
+            val erinAddCommit = erin.outbound.buildCommitEvent(
+                routingId,
+                erinStagedAdd.result.framedCommitBytes,
+                erinStagedAdd.result.preCommitExporterSecret,
+            ).signedEvent
+            val erinAddPayload = MarmotAppEvent.build(
+                pubKey = erin.hex,
+                kind = OwnCommitEvent.KIND,
+                content = erinAddCommit.toJson(),
+                createdAt = 1_700_000_020,
+                tags = OwnCommitEvent.assembleTags(roomId, erinAddEpoch),
+            ).encodeToPayload()
+            val erinAddCarrier = erin.outbound.buildGroupEventFromBytes(routingId, erinAddPayload).signedEvent
+            dana.inbound.processGroupEvent(erinAddCarrier)
+            MarmotStandIn.storeInApp(db, user, erinAddCarrier)
+            erin.manager.installState(routingId, erinStagedAdd.pendingState)
+            dana.inbound.processGroupEvent(erinAddCommit)
+
+            val erin2Manager = com.vitorpamplona.marmot.groups.MlsGroupManager(com.vitorpamplona.marmot.client.InMemoryMlsGroupStateStore())
+            erin2Manager.processWelcome(assertNotNull(erinStagedAdd.result.welcomeBytes), erin2Bundle)
+            val erinLeaves = appGroup().members().mapNotNull { (idx, leaf) ->
+                idx.takeIf { (leaf.credential as? com.vitorpamplona.mls.tree.Credential.Basic)?.identity?.toHexKey() == erin.hex }
+            }.sorted()
+            assertEquals(2, erinLeaves.size)
+            val lowestLeaf = erinLeaves[0]
+            assertEquals(erin.manager.getGroup(routingId)!!.leafIndex, lowestLeaf)
+
+            mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+            try {
+                suspend fun erinJoinedEpoch(): Long =
+                    room().localParticipants.single { it.participant.participantPublicKey == erin.hex }.participant.joinedEpoch!!
+                val initialJoinedEpoch = erinJoinedEpoch()
+                val initialIncarnation = assertNotNull(PromotionManager.memberIncarnation(appGroup(), erin.hex, initialJoinedEpoch))
+                assertTrue(initialIncarnation.startsWith("v3:account:"))
+
+                val offerId = PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
+                assertEquals(offerId, PromotionManager.pendingOffer(db, roomId, erin.hex)?.id)
+
+                // Remove Erin's lowest-index leaf from Erin's second device: unanswered OFFER must stay valid.
+                val erin2Outbound = com.vitorpamplona.marmot.MarmotOutboundProcessor(erin2Manager)
+                val removeLowEpoch = appGroup().epoch
+                val removeLowStaged = erin2Manager.stageRemoveMembers(routingId, listOf(lowestLeaf))
+                val removeLowCommit = erin2Outbound.buildCommitEvent(
+                    routingId,
+                    removeLowStaged.result.framedCommitBytes,
+                    removeLowStaged.result.preCommitExporterSecret,
+                ).signedEvent
+                val removeLowPayload = MarmotAppEvent.build(
+                    pubKey = erin.hex,
+                    kind = OwnCommitEvent.KIND,
+                    content = removeLowCommit.toJson(),
+                    createdAt = 1_700_000_021,
+                    tags = OwnCommitEvent.assembleTags(roomId, removeLowEpoch),
+                ).encodeToPayload()
+                val removeLowCarrier = erin2Outbound.buildGroupEventFromBytes(routingId, removeLowPayload).signedEvent
+                dana.inbound.processGroupEvent(removeLowCarrier)
+                MarmotStandIn.storeInApp(db, user, removeLowCarrier)
+                erin2Manager.installState(routingId, removeLowStaged.pendingState)
+                dana.inbound.processGroupEvent(removeLowCommit)
+
+                assertEquals(initialJoinedEpoch, erinJoinedEpoch())
+                assertEquals(initialIncarnation, PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
+                assertEquals(offerId, PromotionManager.pendingOffer(db, roomId, erin.hex)?.id)
+
+                // Add a third device for Erin, record ACCEPT consent, then remove Erin's new lowest-index leaf:
+                // ACCEPT consent MUST also remain valid across lowest-leaf removal.
+                val erinHost = "02" + KeyPair().pubKey.toHexKey()
+                db.marmotInnerEventDao().upsert(
+                    mobi.giza.compose.database.model.MarmotInnerEvent(
+                        id = "c1".repeat(32),
+                        publicKey = erin.hex,
+                        kind = PromotionEvents.ACCEPT,
+                        createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_022),
+                        tags = PromotionEvents.acceptTags(
+                            roomId,
+                            offerId,
+                            erinHost,
+                            memberIncarnation = initialIncarnation,
+                            offerEpoch = erinAddEpoch + 1,
+                        ),
+                        content = "",
+                        chatRoomId = roomId,
+                    ),
+                )
+                assertEquals(1, PromotionManager.acceptedOffers(db, userHex).size)
+
+                val erin3Bundle = CurrentProfileGroupFactory.createKeyPackage(erin.signer)
+                val add3Staged = erin2Manager.stageAddMember(routingId, erin3Bundle.keyPackage.toTlsBytes())
+                val add3Commit = erin2Outbound.buildCommitEvent(
+                    routingId,
+                    add3Staged.result.framedCommitBytes,
+                    add3Staged.result.preCommitExporterSecret,
+                ).signedEvent
+                val add3Carrier = erin2Outbound.buildGroupEventFromBytes(
+                    routingId,
+                    MarmotAppEvent.build(
+                        pubKey = erin.hex,
+                        kind = OwnCommitEvent.KIND,
+                        content = add3Commit.toJson(),
+                        createdAt = 1_700_000_023,
+                        tags = OwnCommitEvent.assembleTags(roomId, appGroup().epoch),
+                    ).encodeToPayload(),
+                ).signedEvent
+                MarmotStandIn.storeInApp(db, user, add3Carrier)
+                erin2Manager.installState(routingId, add3Staged.pendingState)
+                dana.inbound.processGroupEvent(add3Carrier)
+                dana.inbound.processGroupEvent(add3Commit)
+
+                val erin3Manager = com.vitorpamplona.marmot.groups.MlsGroupManager(com.vitorpamplona.marmot.client.InMemoryMlsGroupStateStore())
+                erin3Manager.processWelcome(assertNotNull(add3Staged.result.welcomeBytes), erin3Bundle)
+                val erin3Outbound = com.vitorpamplona.marmot.MarmotOutboundProcessor(erin3Manager)
+                val erin2Leaf = erin2Manager.getGroup(routingId)!!.leafIndex
+                val remove2Staged = erin3Manager.stageRemoveMembers(routingId, listOf(erin2Leaf))
+                val remove2Commit = erin3Outbound.buildCommitEvent(
+                    routingId,
+                    remove2Staged.result.framedCommitBytes,
+                    remove2Staged.result.preCommitExporterSecret,
+                ).signedEvent
+                val remove2Carrier = erin3Outbound.buildGroupEventFromBytes(
+                    routingId,
+                    MarmotAppEvent.build(
+                        pubKey = erin.hex,
+                        kind = OwnCommitEvent.KIND,
+                        content = remove2Commit.toJson(),
+                        createdAt = 1_700_000_024,
+                        tags = OwnCommitEvent.assembleTags(roomId, appGroup().epoch),
+                    ).encodeToPayload(),
+                ).signedEvent
+                MarmotStandIn.storeInApp(db, user, remove2Carrier)
+
+                assertEquals(initialJoinedEpoch, erinJoinedEpoch())
+                assertEquals(initialIncarnation, PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
+                assertEquals(1, PromotionManager.acceptedOffers(db, userHex).size)
+            } finally {
+                mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = null
+            }
+        }
+
+    @Test
+    fun `confirmPublished of a locally authored account-internal device commit preserves joinedEpoch and promotion OFFER plus ACCEPT`(): Unit =
+        runBlocking<Unit> {
+            governedRoom(accountDevices = true)
+            val initialJoinedEpoch = assertNotNull(
+                room().localParticipants.single { it.participant.participantPublicKey == userHex }.participant.joinedEpoch,
+            )
+            val initialIncarnation = assertNotNull(PromotionManager.memberIncarnation(appGroup(), userHex, initialJoinedEpoch))
+            val offerId = "d1".repeat(32)
+            db.marmotInnerEventDao().upsert(
+                mobi.giza.compose.database.model.MarmotInnerEvent(
+                    id = offerId,
+                    publicKey = dana.hex,
+                    kind = PromotionEvents.OFFER,
+                    createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_030),
+                    tags = arrayOf(
+                        arrayOf("d", roomId),
+                        arrayOf(PromotionEvents.TARGET_TAG, userHex),
+                        arrayOf(PromotionEvents.OFFER_EPOCH_TAG, appGroup().epoch.toString()),
+                        arrayOf(PromotionEvents.MEMBER_INCARNATION_TAG, initialIncarnation),
+                    ),
+                    content = "",
+                    chatRoomId = roomId,
+                ),
+            )
+            db.marmotInnerEventDao().upsert(
+                mobi.giza.compose.database.model.MarmotInnerEvent(
+                    id = "d2".repeat(32),
+                    publicKey = userHex,
+                    kind = PromotionEvents.ACCEPT,
+                    createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_031),
+                    tags = PromotionEvents.acceptTags(
+                        roomId,
+                        offerId,
+                        "02" + KeyPair().pubKey.toHexKey(),
+                        memberIncarnation = initialIncarnation,
+                        offerEpoch = appGroup().epoch,
+                    ),
+                    content = "",
+                    chatRoomId = roomId,
+                ),
+            )
+
+            // Locally author and confirm an account-internal device Add for the local account.
+            val userDevice2 = CurrentProfileGroupFactory.createKeyPackage(com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal(user))
+            val (_, obligationId) = db.marmotEngine.prepareGatedCommit(
+                routingId = routingId,
+                relays = listOf("wss://relay.example"),
+                installImmediately = false,
+            ) { manager, id ->
+                manager.stageAddMember(id, userDevice2.keyPackage.toTlsBytes())
+            }
+            assertEquals(
+                MarmotEngine.CommitApplyOutcome.APPLIED,
+                db.marmotEngine.confirmPublished(assertNotNull(obligationId)),
+            )
+
+            val afterParticipant = room().localParticipants.single { it.participant.participantPublicKey == userHex }.participant
+            assertEquals(initialJoinedEpoch, afterParticipant.joinedEpoch)
+            val remainingPromoEvents = db.marmotInnerEventDao().getByChatRoomAndKinds(
+                roomId,
+                listOf(PromotionEvents.OFFER, PromotionEvents.ACCEPT),
+            )
+            assertEquals(setOf(offerId, "d2".repeat(32)), remainingPromoEvents.map { it.id }.toSet())
         }
 }

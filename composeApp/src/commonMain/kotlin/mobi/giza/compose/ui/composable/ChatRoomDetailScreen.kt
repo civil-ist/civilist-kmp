@@ -474,7 +474,7 @@ fun ChatRoomDetailScreen(
                 chatRoomDetailUIState.adminLeave?.takeIf { isLeavingAsAdmin }?.let { adminLeave ->
                     LeaveAsAdminDialog(
                         adminLeave = adminLeave,
-                        candidates = chatRoomDetailUIState.localChatRoom.localParticipants
+                        candidates = chatRoomDetailUIState.localChatRoom.accountParticipants
                             .map { it.participant.participantPublicKey }
                             .filter { it != chatRoomDetailUIState.localChatRoom.chatRoom.userPublicKey }
                             .map { it to nameOf(it) },
@@ -1548,7 +1548,7 @@ private fun LazyListScope.membersSection(
     onMemberClick: (LocalParticipant) -> Unit,
     onMemberAction: (HexKey, MemberAction) -> Unit,
 ) {
-    val participants = uiState.localChatRoom.localParticipants
+    val participants = uiState.localChatRoom.accountParticipants
     item(key = "members-header") {
         DetailSectionHeader(
             title = stringResource(Res.string.members_count, participants.size),

@@ -1390,13 +1390,12 @@ class MarmotEngine(
         val priorIncarnations = runCatching {
             PromotionManager.allMemberIncarnations(MlsGroup.restore(obligation.priorState))
         }.getOrNull()
-        val commitMembershipDelta = if (
-            GovernanceGate.isValidFramedCommit(
-                priorState = obligation.priorState,
-                framedCommitBytes = obligation.outboundBytes,
-                pendingState = obligation.pendingState,
-            )
-        ) {
+        val validCommit = GovernanceGate.isValidFramedCommit(
+            priorState = obligation.priorState,
+            framedCommitBytes = obligation.outboundBytes,
+            pendingState = obligation.pendingState,
+        )
+        val commitMembershipDelta = if (validCommit) {
             GovernanceGate.commitMembershipDelta(
                 priorState = obligation.priorState,
                 framedCommitBytes = obligation.outboundBytes,
@@ -1404,11 +1403,21 @@ class MarmotEngine(
         } else {
             emptySet()
         }
+        val accountInternalDeviceChange = if (validCommit) {
+            GovernanceGate.isAccountInternalDeviceCommit(
+                priorState = obligation.priorState,
+                framedCommitBytes = obligation.outboundBytes,
+                pendingState = obligation.pendingState,
+            )
+        } else {
+            false
+        }
         MarmotInboundManager.processGroupMembershipChanges(
             database, localChatRoom, group, announceAdditions = false,
             priorAdmins = MarmotGroupPolicy.adminIdentitiesIn(obligation.priorState.groupContext.extensions),
             priorIncarnations = priorIncarnations,
             commitMembershipDelta = commitMembershipDelta,
+            accountInternalDeviceChange = accountInternalDeviceChange,
         )
         check(active) { "The profile's Marmot engine has been retired" }
         database.marmotOutboundDao().continueDisband(localChatRoom)
