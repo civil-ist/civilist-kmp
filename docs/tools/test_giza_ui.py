@@ -173,6 +173,10 @@ class AndroidAdbBackendTest(unittest.TestCase):
             wait_absent = backend.execute({"cmd": "wait", "tag": "nonexistent", "absent": True, "timeoutMs": 500}, 10.0)
             self.assertTrue(wait_absent["ok"])
 
+            quit_res = backend.execute({"cmd": "quit"}, 10.0)
+            self.assertTrue(quit_res["ok"])
+            self.assertIn((["adb", "-s", "R5CY23WCEZJ", "shell", "am force-stop mobi.giza.android.debug"], None), calls)
+
     def test_android_fallback_dump_uses_private_tmp_and_type_redacts_canary(self) -> None:
         backend = giza_ui.AndroidAdbBackend(serial="R5CY23WCEZJ", package="mobi.giza.android.debug")
         dump_calls: list[tuple[list[str], float | None]] = []
@@ -384,6 +388,10 @@ class TargetConfigTest(unittest.TestCase):
         invalid_invocations = [
             ["--android", "--serial=--evil", "ping"],
             ["--android", "--package=-foo", "ping"],
+            ["--android", "--package", "mobi.giza.android;id", "ping"],
+            ["--android", "--package", "mobi.giza.$(id)", "ping"],
+            ["--android", "--package", "mobi.giza.android && touch /tmp/x", "ping"],
+            ["--android", "--package", "singleword", "ping"],
             ["--ssh=-oProxyCommand=id", "ping"],
             ["--ios-ssh=-oProxyCommand=id", "ping"],
             ["--wda-url", "http://127.0.0.1:8100", "--bundle-id=-bad", "ping"],
@@ -394,6 +402,11 @@ class TargetConfigTest(unittest.TestCase):
             with self.subTest(argv=argv):
                 with self.assertRaises(RuntimeError):
                     giza_ui.resolve_backend(parser.parse_args(argv))
+
+        for bad_pkg in ("mobi.giza.android;id", "mobi.giza.android\nid", "9bad.pkg", "no_dot"):
+            with self.subTest(bad_pkg=bad_pkg):
+                with self.assertRaises(RuntimeError):
+                    giza_ui.AndroidAdbBackend(package=bad_pkg)
 
 
 if __name__ == "__main__":

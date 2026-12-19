@@ -374,10 +374,18 @@ class AndroidAdbBackend:
         "space": 62,
     }
     BOUNDS_RE = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+    PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$")
+
+    @classmethod
+    def validate_package(cls, package: str) -> str:
+        cleaned = _validate_flag_value("--package", package) or ""
+        if "\n" in cleaned or "\r" in cleaned or not cls.PACKAGE_RE.fullmatch(cleaned):
+            raise RuntimeError(f"Invalid --package value '{package}': expected Android applicationId syntax")
+        return cleaned
 
     def __init__(self, serial: str | None = None, package: str = DEFAULT_ANDROID_PACKAGE):
         self.serial = serial
-        self.package = package
+        self.package = self.validate_package(package)
 
     def _adb_base(self) -> list[str]:
         cmd = ["adb"]
@@ -686,7 +694,7 @@ class AndroidAdbBackend:
             }
 
         if cmd == "quit":
-            self._run_adb(["shell", "am", "force-stop", self.package])
+            self._run_adb(["shell", f"am force-stop {shlex.quote(self.package)}"])
             return {"ok": True}
 
         raise RuntimeError(f"Unsupported command on android backend: '{cmd}'")
@@ -1063,10 +1071,10 @@ def resolve_backend(args: argparse.Namespace) -> Any:
 
     if backend_name == "android":
         serial = _validate_flag_value("--serial", args.serial or cfg.get("serial"))
-        package = _validate_flag_value("--package", args.package or cfg.get("package") or DEFAULT_ANDROID_PACKAGE)
+        package = AndroidAdbBackend.validate_package(args.package or cfg.get("package") or DEFAULT_ANDROID_PACKAGE)
         return AndroidAdbBackend(
             serial=serial,
-            package=package or DEFAULT_ANDROID_PACKAGE,
+            package=package,
         )
 
     if backend_name == "ios-wda":
