@@ -175,10 +175,10 @@ class AndroidAdbBackendTest(unittest.TestCase):
 
     def test_android_fallback_dump_uses_private_tmp_and_type_redacts_canary(self) -> None:
         backend = giza_ui.AndroidAdbBackend(serial="R5CY23WCEZJ", package="mobi.giza.android.debug")
-        dump_calls: list[list[str]] = []
+        dump_calls: list[tuple[list[str], float | None]] = []
 
-        def fake_dump(cmd, capture_output=True, text=True, timeout=20.0, input=None):
-            dump_calls.append(cmd)
+        def fake_dump(cmd, capture_output=True, text=True, timeout=None, input=None):
+            dump_calls.append((cmd, timeout))
             joined = " ".join(cmd)
             cp = mock.Mock()
             if "/dev/tty" in joined:
@@ -200,12 +200,17 @@ class AndroidAdbBackendTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 backend._dump_xml()
 
-        joined_all = "\n".join(" ".join(c) for c in dump_calls)
+        joined_all = "\n".join(" ".join(c) for c, _ in dump_calls)
         self.assertNotIn("/sdcard", joined_all)
         self.assertIn("/data/local/tmp/giza-ui-dump-", joined_all)
         self.assertIn("umask 077", joined_all)
         self.assertIn("chmod 600", joined_all)
         self.assertIn("rm -f /data/local/tmp/giza-ui-dump-", joined_all)
+        umask_cmd = next(c for c, _ in dump_calls if "umask 077" in " ".join(c))
+        self.assertEqual(umask_cmd[-2], "shell")
+        self.assertTrue(umask_cmd[-1].startswith("umask 077 && "))
+        rm_timeouts = [t for c, t in dump_calls if "rm" in c]
+        self.assertEqual(rm_timeouts, [10.0])
 
         # Secret canary must never appear in argv or error messages when adb fails
         canary = "canary-secret-phrase-987"
@@ -373,6 +378,22 @@ class TargetConfigTest(unittest.TestCase):
             self.assertIsInstance(b_ios, giza_ui.IosWdaBackend)
             self.assertEqual(b_ios.ios_ssh, "macmini@192.168.0.129")
             self.assertEqual(b_ios.wda_port, 8100)
+
+    def test_resolve_backend_rejects_flag_injection_and_invalid_port(self) -> None:
+        parser = giza_ui.build_parser()
+        invalid_invocations = [
+            ["--android", "--serial=--evil", "ping"],
+            ["--android", "--package=-foo", "ping"],
+            ["--ssh=-oProxyCommand=id", "ping"],
+            ["--ios-ssh=-oProxyCommand=id", "ping"],
+            ["--wda-url", "http://127.0.0.1:8100", "--bundle-id=-bad", "ping"],
+            ["--wda-url", "http://127.0.0.1:8100", "--wda-port", "0", "ping"],
+            ["--wda-url", "http://127.0.0.1:8100", "--wda-port", "70000", "ping"],
+        ]
+        for argv in invalid_invocations:
+            with self.subTest(argv=argv):
+                with self.assertRaises(RuntimeError):
+                    giza_ui.resolve_backend(parser.parse_args(argv))
 
 
 if __name__ == "__main__":

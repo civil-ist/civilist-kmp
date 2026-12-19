@@ -75,20 +75,22 @@ if [ "$actual_rev" != "$WDA_REV" ]; then
 fi
 
 IPROXY_PID=""
+IPROXY_LOG="$(mktemp -t giza-wda-iproxy.XXXXXX)"
 cleanup() {
   if [ -n "$IPROXY_PID" ]; then
     pkill -P "$IPROXY_PID" 2>/dev/null || true
     kill "$IPROXY_PID" 2>/dev/null || true
     wait "$IPROXY_PID" 2>/dev/null || true
   fi
+  rm -f "$IPROXY_LOG"
 }
 trap cleanup EXIT INT TERM
 
 if command -v iproxy >/dev/null 2>&1; then
-  iproxy "$WDA_PORT" 8100 -u "$IOS_UDID" >/tmp/giza-wda-iproxy.log 2>&1 &
+  iproxy "$WDA_PORT" 8100 -u "$IOS_UDID" >"$IPROXY_LOG" 2>&1 &
   IPROXY_PID=$!
 else
-  nix shell nixpkgs#libusbmuxd -c iproxy "$WDA_PORT" 8100 -u "$IOS_UDID" >/tmp/giza-wda-iproxy.log 2>&1 &
+  nix shell nixpkgs#libusbmuxd -c iproxy "$WDA_PORT" 8100 -u "$IOS_UDID" >"$IPROXY_LOG" 2>&1 &
   IPROXY_PID=$!
 fi
 

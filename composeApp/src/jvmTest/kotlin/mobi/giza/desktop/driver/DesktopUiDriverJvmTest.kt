@@ -43,19 +43,26 @@ import java.net.UnixDomainSocketAddress
 import java.nio.channels.Channels
 import java.nio.channels.SocketChannel
 import java.nio.charset.StandardCharsets
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Base64
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class DesktopUiDriverJvmTest {
+
+    private val isPosixFilesystem: Boolean =
+        FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -104,8 +111,10 @@ class DesktopUiDriverJvmTest {
                 }
             }
         }) { sock, _ ->
-            val perms = Files.getPosixFilePermissions(sock)
-            assertEquals("rw-------", PosixFilePermissions.toString(perms))
+            if (isPosixFilesystem) {
+                val perms = Files.getPosixFilePermissions(sock)
+                assertEquals("rw-------", PosixFilePermissions.toString(perms))
+            }
 
             val ping = send(sock, DriverRequest(cmd = "ping"))
             assertTrue(ping.ok, ping.error ?: "ping failed")
@@ -343,6 +352,7 @@ class DesktopUiDriverJvmTest {
 
     @Test
     fun `UiDriverServer refuses non-private parent directory and leaves no socket`() {
+        if (!isPosixFilesystem) return
         val nonPrivateDir = Files.createTempDirectory(Path.of("/tmp"), "giza-pub-")
         val sock = nonPrivateDir.resolve("ui.sock")
         val surface = HeadlessUiDriverSurface(width = 320, height = 240) { Text("x") }
@@ -388,6 +398,107 @@ class DesktopUiDriverJvmTest {
             }
         } finally {
             appDir.deleteRecursively()
+        }
+    }
+
+    private fun startHeadlessDriverChild(appDir: Path, sockPath: Path): Pair<Process, CompletableFuture<String>> {
+        val javaBin = Path.of(System.getProperty("java.home"), "bin", "java").toString()
+        val classpath = System.getProperty("java.class.path")
+        val process = ProcessBuilder(
+            javaBin,
+            "-cp",
+            classpath,
+            "mobi.giza.desktop.driver.DesktopUiDriverMainKt",
+            "--headless",
+            "--data-dir",
+            appDir.toString(),
+            "--socket",
+            sockPath.toString(),
+        ).apply {
+            redirectErrorStream(true)
+        }.start()
+
+        val readyFuture = CompletableFuture<String>()
+        Thread {
+            runCatching {
+                BufferedReader(InputStreamReader(process.inputStream, StandardCharsets.UTF_8)).use { reader ->
+                    val output = StringBuilder()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        output.appendLine(line)
+                        if (!readyFuture.isDone && line.startsWith("GIZA_UI_DRIVER_READY ")) {
+                            readyFuture.complete(line)
+                        }
+                    }
+                    if (!readyFuture.isDone) {
+                        readyFuture.completeExceptionally(
+                            IllegalStateException("Child exited before READY:\n$output"),
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                if (!readyFuture.isDone) {
+                    readyFuture.completeExceptionally(err)
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        return process to readyFuture
+    }
+
+    @Test
+    fun `two-process DesktopProfileLock blocks concurrent child and releases cleanly on quit for restart`() {
+        val appDir = Files.createTempDirectory(Path.of("/tmp"), "giza-p2p-")
+        if (isPosixFilesystem) {
+            Files.setPosixFilePermissions(appDir, PosixFilePermissions.fromString("rwx------"))
+        }
+        val sockPath = appDir.resolve("ui.sock")
+        val processes = mutableListOf<Process>()
+        try {
+            val (firstProc, firstReady) = startHeadlessDriverChild(appDir, sockPath)
+            processes += firstProc
+            val readyLine = firstReady.get(45, TimeUnit.SECONDS)
+            assertTrue(readyLine.contains("mode=headless"))
+
+            // Cross-process FileChannel.tryLock() blocks acquisition in another JVM.
+            assertFailsWith<IllegalStateException> {
+                DesktopProfileLock.acquire(appDir.toFile())
+            }
+
+            // A second headless child against the same profile fails immediately instead of clobbering.
+            val (dupProc, _) = startHeadlessDriverChild(appDir, sockPath)
+            processes += dupProc
+            assertTrue(dupProc.waitFor(20, TimeUnit.SECONDS))
+            assertNotEquals(0, dupProc.exitValue())
+
+            val ping = send(sockPath, DriverRequest(cmd = "ping"))
+            assertTrue(ping.ok)
+            val quit = send(sockPath, DriverRequest(cmd = "quit"))
+            assertTrue(quit.ok)
+
+            assertTrue(firstProc.waitFor(15, TimeUnit.SECONDS))
+            assertEquals(0, firstProc.exitValue())
+
+            // Lock is cleanly released after process termination, allowing immediate restart.
+            val (restartedProc, restartedReady) = startHeadlessDriverChild(appDir, sockPath)
+            processes += restartedProc
+            restartedReady.get(45, TimeUnit.SECONDS)
+            val ping2 = send(sockPath, DriverRequest(cmd = "ping"))
+            assertTrue(ping2.ok)
+            val quit2 = send(sockPath, DriverRequest(cmd = "quit"))
+            assertTrue(quit2.ok)
+            assertTrue(restartedProc.waitFor(15, TimeUnit.SECONDS))
+            assertEquals(0, restartedProc.exitValue())
+        } finally {
+            processes.forEach { proc ->
+                if (proc.isAlive) {
+                    proc.destroyForcibly()
+                }
+            }
+            appDir.toFile().deleteRecursively()
         }
     }
 }

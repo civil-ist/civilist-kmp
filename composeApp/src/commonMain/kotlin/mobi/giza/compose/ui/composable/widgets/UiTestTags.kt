@@ -25,6 +25,7 @@ object UiTestTags {
 
     const val THREAD_COMPOSER_INPUT = "thread-composer-input"
     const val THREAD_SEND_BUTTON = "thread-send-button"
+    const val THREAD_EMOJI_BUTTON = "thread-emoji-button"
 
     const val LANDING_SIGN_IN = "landing-sign-in"
     const val LANDING_CREATE_PROFILE = "landing-create-profile"

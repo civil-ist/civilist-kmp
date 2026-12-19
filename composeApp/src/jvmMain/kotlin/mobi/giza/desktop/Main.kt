@@ -68,6 +68,7 @@ import org.jetbrains.compose.resources.stringResource
 import mobi.giza.compose.ui.theme.GizaTheme
 import java.awt.Dimension
 import java.io.File
+import kotlin.system.exitProcess
 
 /**
  * The desktop entry point, named by the `compose.desktop` block in build.gradle.kts.
@@ -82,9 +83,12 @@ import java.io.File
  */
 fun main() {
     val rawAppDir = defaultGizaDir()
-    val profileLock = DesktopProfileLock.acquire(rawAppDir)
-    val shutdownRelease = Thread { runCatching { profileLock.close() } }
-    Runtime.getRuntime().addShutdownHook(shutdownRelease)
+    val profileLock = try {
+        DesktopProfileLock.acquire(rawAppDir)
+    } catch (e: IllegalStateException) {
+        System.err.println(e.message ?: "Giza is already running for $rawAppDir")
+        exitProcess(1)
+    }
     try {
         val appDir = DesktopStoragePermissions.prepareApplicationDirectory(rawAppDir)
         application {
@@ -202,9 +206,10 @@ fun main() {
                 }
             }
         }
-    } finally {
-        runCatching { Runtime.getRuntime().removeShutdownHook(shutdownRelease) }
+        exitProcess(0)
+    } catch (t: Throwable) {
         runCatching { profileLock.close() }
+        throw t
     }
 }
 

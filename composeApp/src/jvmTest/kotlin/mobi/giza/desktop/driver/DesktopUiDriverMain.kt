@@ -111,8 +111,6 @@ fun main(args: Array<String>) {
     val parsed = parseDriverArgs(args)
     val baseDir = parsed.dataDir?.absoluteFile ?: defaultGizaDir()
     val profileLock = DesktopProfileLock.acquire(baseDir)
-    val lockHook = Thread { runCatching { profileLock.close() } }
-    Runtime.getRuntime().addShutdownHook(lockHook)
     try {
         val appDir = DesktopStoragePermissions.prepareApplicationDirectory(baseDir)
         val socketPath = (parsed.socketPath ?: appDir.toPath().resolve("ui-driver.sock"))
@@ -120,13 +118,14 @@ fun main(args: Array<String>) {
             .normalize()
 
         if (parsed.headless) {
-            runHeadlessDriver(parsed, appDir, socketPath, profileLock)
+            runHeadlessDriver(parsed, appDir, socketPath)
         } else {
-            runWindowedDriver(parsed, appDir, socketPath, profileLock)
+            runWindowedDriver(parsed, appDir, socketPath)
         }
-    } finally {
-        runCatching { Runtime.getRuntime().removeShutdownHook(lockHook) }
+        exitProcess(0)
+    } catch (t: Throwable) {
         runCatching { profileLock.close() }
+        throw t
     }
 }
 
@@ -134,7 +133,6 @@ private fun runHeadlessDriver(
     args: DriverArgs,
     appDir: File,
     socketPath: Path,
-    profileLock: DesktopProfileLock,
 ) {
     System.setProperty("java.awt.headless", "true")
     val unlockedState = AtomicBoolean(false)
@@ -167,7 +165,6 @@ private fun runHeadlessDriver(
     val cleanup = Thread {
         runCatching { server.close() }
         runCatching { surface.close() }
-        runCatching { profileLock.close() }
     }
     Runtime.getRuntime().addShutdownHook(cleanup)
 
@@ -179,7 +176,6 @@ private fun runHeadlessDriver(
     runCatching { Runtime.getRuntime().removeShutdownHook(cleanup) }
     server.close()
     surface.close()
-    profileLock.close()
     exitProcess(0)
 }
 
@@ -187,7 +183,6 @@ private fun runWindowedDriver(
     args: DriverArgs,
     appDir: File,
     socketPath: Path,
-    profileLock: DesktopProfileLock,
 ) {
     application {
         val unlockedState = remember { AtomicBoolean(false) }
@@ -197,7 +192,6 @@ private fun runWindowedDriver(
         Window(
             onCloseRequest = {
                 serverRef.getAndSet(null)?.close()
-                runCatching { profileLock.close() }
                 exitApplication()
             },
             title = args.title,
@@ -213,7 +207,6 @@ private fun runWindowedDriver(
                     window = window,
                     onClose = {
                         serverRef.getAndSet(null)?.close()
-                        runCatching { profileLock.close() }
                         exitApplication()
                     },
                 )
@@ -226,7 +219,6 @@ private fun runWindowedDriver(
                             Thread.sleep(40)
                             javax.swing.SwingUtilities.invokeLater {
                                 serverRef.getAndSet(null)?.close()
-                                runCatching { profileLock.close() }
                                 exitApplication()
                             }
                         }.apply { isDaemon = true }.start()

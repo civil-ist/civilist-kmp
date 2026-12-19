@@ -410,6 +410,7 @@ fun ChatThreadPanel(
                     },
                     inputTestTag = UiTestTags.THREAD_COMPOSER_INPUT,
                     sendTestTag = UiTestTags.THREAD_SEND_BUTTON,
+                    emojiTestTag = UiTestTags.THREAD_EMOJI_BUTTON,
                 )
             }
         }

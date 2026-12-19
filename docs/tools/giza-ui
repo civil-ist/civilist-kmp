@@ -534,8 +534,6 @@ class AndroidAdbBackend:
             self._run_adb(
                 [
                     "shell",
-                    "sh",
-                    "-c",
                     f"umask 077 && : > {q_tmp} && chmod 600 {q_tmp} && uiautomator dump {q_tmp}",
                 ],
                 redact_label="shell uiautomator dump (private tmp)",
@@ -545,7 +543,11 @@ class AndroidAdbBackend:
                 redact_label="exec-out cat (private tmp)",
             ).stdout
         finally:
-            subprocess.run(self._adb_base() + ["shell", "rm", "-f", remote_tmp], capture_output=True)
+            subprocess.run(
+                self._adb_base() + ["shell", "rm", "-f", remote_tmp],
+                capture_output=True,
+                timeout=10.0,
+            )
 
     @staticmethod
     def encode_adb_input_text(value: str) -> str:
@@ -609,6 +611,7 @@ class AndroidAdbBackend:
                     self._adb_base() + ["shell", "input", "keycombination", "113", "29"],
                     capture_output=True,
                     text=True,
+                    timeout=10.0,
                 )
                 if res.returncode == 0:
                     self._run_adb(["shell", "input", "keyevent", "67"])
@@ -1032,6 +1035,15 @@ def load_target_config(target_name: str, targets_file: str | None) -> dict[str, 
     return data[target_name]
 
 
+def _validate_flag_value(name: str, value: str | None) -> str | None:
+    if value is not None:
+        stripped = value.strip()
+        if not stripped or stripped.startswith("-"):
+            raise RuntimeError(f"Invalid {name} value '{value}': must not be empty or start with '-'")
+        return stripped
+    return None
+
+
 def resolve_backend(args: argparse.Namespace) -> Any:
     cfg: dict[str, Any] = {}
     if args.target:
@@ -1050,21 +1062,28 @@ def resolve_backend(args: argparse.Namespace) -> Any:
         backend_name = "desktop"
 
     if backend_name == "android":
+        serial = _validate_flag_value("--serial", args.serial or cfg.get("serial"))
+        package = _validate_flag_value("--package", args.package or cfg.get("package") or DEFAULT_ANDROID_PACKAGE)
         return AndroidAdbBackend(
-            serial=args.serial or cfg.get("serial"),
-            package=args.package or cfg.get("package") or DEFAULT_ANDROID_PACKAGE,
+            serial=serial,
+            package=package or DEFAULT_ANDROID_PACKAGE,
         )
 
     if backend_name == "ios-wda":
+        wda_port = args.wda_port if args.wda_port is not None else int(cfg.get("wda_port", DEFAULT_WDA_PORT))
+        if wda_port <= 0 or wda_port > 65535:
+            raise RuntimeError(f"Invalid --wda-port value '{wda_port}': must be between 1 and 65535")
+        ios_ssh = _validate_flag_value("--ios-ssh", args.ios_ssh or cfg.get("ios_ssh"))
+        bundle_id = _validate_flag_value("--bundle-id", args.bundle_id or cfg.get("bundle_id") or DEFAULT_IOS_BUNDLE_ID)
         return IosWdaBackend(
             wda_url=args.wda_url or cfg.get("wda_url"),
-            ios_ssh=args.ios_ssh or cfg.get("ios_ssh"),
-            wda_port=args.wda_port if args.wda_port is not None else int(cfg.get("wda_port", DEFAULT_WDA_PORT)),
-            bundle_id=args.bundle_id or cfg.get("bundle_id") or DEFAULT_IOS_BUNDLE_ID,
+            ios_ssh=ios_ssh,
+            wda_port=wda_port,
+            bundle_id=bundle_id or DEFAULT_IOS_BUNDLE_ID,
         )
 
     if backend_name == "ssh-desktop":
-        ssh_host = args.ssh or cfg.get("ssh")
+        ssh_host = _validate_flag_value("--ssh", args.ssh or cfg.get("ssh"))
         if not ssh_host:
             raise RuntimeError("ssh-desktop backend requires --ssh <user@host>")
         return SshDesktopBackend(
