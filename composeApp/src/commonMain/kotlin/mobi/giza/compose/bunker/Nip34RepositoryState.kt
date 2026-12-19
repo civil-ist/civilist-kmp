@@ -79,6 +79,7 @@ object Nip34RepositoryState {
         val previousSha: String?,
         val newSha: String?,
         val isHead: Boolean,
+        val hasUnverifiedAncestry: Boolean = false,
     )
 
     data class Nip34RepoMetadata(
@@ -131,6 +132,13 @@ object Nip34RepositoryState {
     ) {
         val hasAnyMatch: Boolean
             get() = matchedPrs.isNotEmpty() || matchedPatches.isNotEmpty() || matchedAttestations.isNotEmpty()
+
+        val matchedCommitShas: Set<String>
+            get() = buildSet {
+                matchedPrs.forEach { add(it.commitSha.lowercase()) }
+                matchedPatches.forEach { add(it.commitSha.lowercase()) }
+                matchedAttestations.forEach { add(it.commitSha.lowercase()) }
+            }
     }
 
     data class Nip34SigningPreview(
@@ -142,6 +150,26 @@ object Nip34RepositoryState {
         val repoWebUrl: String?,
         val lookup: Nip34LookupResult = Nip34LookupResult(),
     ) {
+        val changedCommitShas: Set<String>
+            get() = refDiffs
+                .mapNotNull { diff ->
+                    diff.newSha?.lowercase()?.takeIf { diff.changeType != RefChangeType.UNCHANGED }
+                }
+                .toCollection(linkedSetOf())
+
+        val unmatchedChangedRefs: List<Nip34RefDiff>
+            get() {
+                val matched = lookup.matchedCommitShas
+                return refDiffs.filter { diff ->
+                    diff.changeType != RefChangeType.UNCHANGED &&
+                        diff.newSha != null &&
+                        diff.newSha.lowercase() !in matched
+                }
+            }
+
+        val hasUnmatchedChangedRefs: Boolean
+            get() = unmatchedChangedRefs.isNotEmpty()
+
         fun commitWebUrl(sha: String): String? {
             val base = repoWebUrl?.trimEnd('/') ?: return null
             if (!isValidCommitSha(sha)) return base
@@ -313,6 +341,7 @@ object Nip34RepositoryState {
                 previousSha = prev?.commitSha,
                 newSha = entry.commitSha,
                 isHead = entry.ref == proposed.headRef,
+                hasUnverifiedAncestry = change == RefChangeType.UPDATED && entry.ancestors.isEmpty(),
             )
         }
 
@@ -382,12 +411,13 @@ object Nip34RepositoryState {
         fetchedEvents: List<Event>,
         queriedRelays: List<String>,
         trustedAttestationSigners: Set<HexKey> = emptySet(),
+        targetCommitShas: Set<String> = proposed.targetCommitShas,
     ): Nip34LookupResult {
         val verifiedEvents = fetchedEvents.filter { event ->
             runCatching { event.verify() }.getOrDefault(false)
         }.distinctBy { it.id }
 
-        val targetShas = proposed.targetCommitShas
+        val targetShas = targetCommitShas.mapTo(linkedSetOf()) { it.lowercase() }
         if (targetShas.isEmpty()) {
             return Nip34LookupResult(
                 queriedRelays = queriedRelays,
@@ -552,6 +582,7 @@ object Nip34RepositoryState {
         event.content.isNotEmpty() ||
         parsed.hasUnsafeIdentifiers ||
         parsed.hasExtraTags ||
+        parsed.refs.size > 1 ||
         summarizeStateFull(event).length > SUMMARY_MAX_CHARS
 
     private fun shortenRef(ref: String): String = when {

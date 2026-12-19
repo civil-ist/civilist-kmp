@@ -1030,4 +1030,203 @@ class Nip34SigningPreviewJvmTest {
         assertEquals(cleanEmojiRepo, parsedEmoji.displayRepoId)
         assertFalse(Nip34RepositoryState.requiresMandatoryRawInspection(emojiEvent, parsedEmoji))
     }
+
+    @Test
+    fun `unchanged ref match does not suppress direct push warning on changed ref and tracks partial matches`() = runBlocking {
+        val repoOwner = NostrSignerInternal(KeyPair())
+        val reviewer = NostrSignerInternal(KeyPair())
+        val contributor = NostrSignerInternal(KeyPair())
+        val attestedTagSha = "1".repeat(40)
+        val mainOldSha = "2".repeat(40)
+        val mainDirectPushSha = "3".repeat(40)
+        val featPrSha = "4".repeat(40)
+        val repoId = "civil-ist-repo"
+        val repoCoord = "30617:${repoOwner.pubKey}:$repoId"
+
+        val prevState = signedEvent(
+            signer = repoOwner,
+            kind = 30618,
+            tags = arrayOf(
+                arrayOf("d", repoId),
+                arrayOf("HEAD", "ref: refs/heads/main"),
+                arrayOf("refs/heads/main", mainOldSha),
+                arrayOf("refs/tags/v1.0", attestedTagSha),
+            ),
+            createdAt = 100L,
+        )
+        val proposedDirectPush = signedEvent(
+            signer = repoOwner,
+            kind = 30618,
+            tags = arrayOf(
+                arrayOf("d", repoId),
+                arrayOf("HEAD", "ref: refs/heads/main"),
+                arrayOf("refs/heads/main", mainDirectPushSha, mainOldSha),
+                arrayOf("refs/tags/v1.0", attestedTagSha),
+            ),
+            createdAt = 200L,
+        )
+        val tagAttestation = signedEvent(
+            signer = reviewer,
+            kind = Nip34RepositoryState.KIND_PR_ATTESTATION,
+            tags = arrayOf(
+                arrayOf("d", "$repoId#10:$attestedTagSha"),
+                arrayOf("repo", repoId),
+                arrayOf("pr", "10"),
+                arrayOf("commit", attestedTagSha),
+                arrayOf("verdict", "approve"),
+            ),
+            createdAt = 150L,
+        )
+        val tagPr = signedEvent(
+            signer = contributor,
+            kind = Nip34RepositoryState.KIND_PR,
+            tags = arrayOf(
+                arrayOf("a", repoCoord),
+                arrayOf("subject", "Old v1.0 release PR"),
+                arrayOf("c", attestedTagSha),
+            ),
+            createdAt = 120L,
+        )
+
+        // Case A: local previous state knows refs/tags/v1.0 is UNCHANGED; only main changed (unattested)
+        val localPreview = assertNotNull(
+            Nip34RepositoryState.buildPreview(
+                proposed = proposedDirectPush,
+                previousState = prevState,
+                repoAnnouncement = null,
+            ),
+        )
+        val enrichedLocal = Nip34ContextLookup.enrichFromRelays(
+            preview = localPreview,
+            proposedEvent = proposedDirectPush,
+            trustedAttestationSigners = setOf(reviewer.pubKey),
+            fetchEvents = { _, _ -> listOf(tagAttestation, tagPr) },
+        )
+        assertFalse(enrichedLocal.lookup.hasAnyMatch, "Unchanged ref must not satisfy lookup.hasAnyMatch")
+        assertTrue(enrichedLocal.hasUnmatchedChangedRefs)
+        assertEquals(listOf("refs/heads/main"), enrichedLocal.unmatchedChangedRefs.map { it.ref })
+
+        // Case B: previous state was not stored locally, but relay lookup fetched prevState alongside tag PR/attestation
+        val noLocalPrevPreview = assertNotNull(
+            Nip34RepositoryState.buildPreview(
+                proposed = proposedDirectPush,
+                previousState = null,
+                repoAnnouncement = null,
+            ),
+        )
+        val enrichedViaRelayPrev = Nip34ContextLookup.enrichFromRelays(
+            preview = noLocalPrevPreview,
+            proposedEvent = proposedDirectPush,
+            trustedAttestationSigners = setOf(reviewer.pubKey),
+            fetchEvents = { _, _ -> listOf(prevState, tagAttestation, tagPr) },
+        )
+        assertTrue(enrichedViaRelayPrev.previousStateFound)
+        assertFalse(enrichedViaRelayPrev.lookup.hasAnyMatch, "Relay-fetched previous state must exclude unchanged refs from lookup matches")
+        assertTrue(enrichedViaRelayPrev.hasUnmatchedChangedRefs)
+        assertEquals(listOf("refs/heads/main"), enrichedViaRelayPrev.unmatchedChangedRefs.map { it.ref })
+
+        // Case C: two CHANGED refs — feat matches PR, main is unreviewed direct push
+        val mixedProposal = signedEvent(
+            signer = repoOwner,
+            kind = 30618,
+            tags = arrayOf(
+                arrayOf("d", repoId),
+                arrayOf("HEAD", "ref: refs/heads/main"),
+                arrayOf("refs/heads/main", mainDirectPushSha, mainOldSha),
+                arrayOf("refs/heads/feat", featPrSha),
+            ),
+            createdAt = 210L,
+        )
+        val featPr = signedEvent(
+            signer = contributor,
+            kind = Nip34RepositoryState.KIND_PR,
+            tags = arrayOf(
+                arrayOf("a", repoCoord),
+                arrayOf("subject", "Reviewed feat PR"),
+                arrayOf("c", featPrSha),
+            ),
+            createdAt = 205L,
+        )
+        val mixedBase = assertNotNull(
+            Nip34RepositoryState.buildPreview(
+                proposed = mixedProposal,
+                previousState = prevState,
+                repoAnnouncement = null,
+            ),
+        )
+        val mixedEnriched = Nip34ContextLookup.enrichFromRelays(
+            preview = mixedBase,
+            proposedEvent = mixedProposal,
+            fetchEvents = { _, _ -> listOf(featPr) },
+        )
+        assertTrue(mixedEnriched.lookup.hasAnyMatch)
+        assertTrue(mixedEnriched.hasUnmatchedChangedRefs, "Matched sibling ref must still flag unmatched changed refs")
+        assertEquals(listOf("refs/heads/main"), mixedEnriched.unmatchedChangedRefs.map { it.ref })
+    }
+
+    @Test
+    fun `attestation filter chunks over 8 SHAs, multi-ref requires raw inspection, and empty ancestors flag unverified ancestry`() = runBlocking {
+        val owner = NostrSignerInternal(KeyPair())
+        val reviewer = NostrSignerInternal(KeyPair())
+        val tags = mutableListOf(
+            arrayOf("d", "multi-ref-repo"),
+            arrayOf("HEAD", "ref: refs/heads/main"),
+        )
+        val shas = (0 until 10).map { idx ->
+            idx.toString(16).repeat(40)
+        }
+        shas.forEachIndexed { idx, sha ->
+            val ref = if (idx == 0) "refs/heads/main" else "refs/heads/branch-$idx"
+            tags += arrayOf(ref, sha)
+        }
+        val manyRefEvent = signedEvent(
+            signer = owner,
+            kind = 30618,
+            tags = tags.toTypedArray(),
+            createdAt = 300L,
+        )
+        val parsedMany = assertNotNull(Nip34RepositoryState.parseState(manyRefEvent))
+        assertTrue(
+            Nip34RepositoryState.requiresMandatoryRawInspection(manyRefEvent, parsedMany),
+            "Multi-ref state events must require raw inspection even when primaryRef summary <= 160 chars",
+        )
+
+        val filters = Nip34ContextLookup.buildQueryFilters(
+            state = parsedMany,
+            trustedAttestationSigners = setOf(reviewer.pubKey),
+        )
+        val attestationFilters = filters.filter { Nip34RepositoryState.KIND_PR_ATTESTATION in it.kinds.orEmpty() }
+        assertEquals(2, attestationFilters.size)
+        assertEquals(shas.toSet(), attestationFilters.flatMap { it.tags?.get("commit").orEmpty() }.toSet())
+
+        val prev = Nip34RepositoryState.parseState(
+            signedEvent(
+                signer = owner,
+                kind = 30618,
+                tags = arrayOf(
+                    arrayOf("d", "multi-ref-repo"),
+                    arrayOf("refs/heads/main", shas[0]),
+                    arrayOf("refs/heads/branch-1", shas[1]),
+                ),
+                createdAt = 200L,
+            ),
+        )!!
+        val next = Nip34RepositoryState.parseState(
+            signedEvent(
+                signer = owner,
+                kind = 30618,
+                tags = arrayOf(
+                    arrayOf("d", "multi-ref-repo"),
+                    arrayOf("refs/heads/main", shas[2]), // omitted ancestors -> unverified ancestry
+                    arrayOf("refs/heads/branch-1", shas[3], shas[1]), // valid ancestor
+                ),
+                createdAt = 300L,
+            ),
+        )!!
+        val diffs = Nip34RepositoryState.diffStates(next, prev).associateBy { it.ref }
+        assertEquals(Nip34RepositoryState.RefChangeType.UPDATED, diffs.getValue("refs/heads/main").changeType)
+        assertTrue(diffs.getValue("refs/heads/main").hasUnverifiedAncestry)
+        assertEquals(Nip34RepositoryState.RefChangeType.UPDATED, diffs.getValue("refs/heads/branch-1").changeType)
+        assertFalse(diffs.getValue("refs/heads/branch-1").hasUnverifiedAncestry)
+    }
 }

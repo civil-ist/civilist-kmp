@@ -177,7 +177,12 @@ object Nip34ContextLookup {
             )
         }
 
-        val filters = buildQueryFilters(state, trustedAttestationSigners)
+        val targetCommitShas = if (preview.previousStateFound) {
+            preview.changedCommitShas
+        } else {
+            state.targetCommitShas
+        }
+        val filters = buildQueryFilters(state, trustedAttestationSigners, targetCommitShas)
         val relayStrings = queryRelays.map { it.url }
 
         val fetchedResult = runCatching { fetchEvents(queryRelays, filters) }
@@ -221,42 +226,46 @@ object Nip34ContextLookup {
             null
         }
 
+        val basePreview = if (relayPrevState != null || relayAnnouncement != null) {
+            val rebuilt = Nip34RepositoryState.buildPreview(
+                proposed = proposedEvent,
+                previousState = relayPrevState,
+                repoAnnouncement = relayAnnouncement,
+                lookup = preview.lookup,
+                fallbackOwnerPubKey = state.ownerPubKey,
+            )
+            rebuilt?.copy(
+                previousStateFound = preview.previousStateFound || rebuilt.previousStateFound,
+                previousStateTimestamp = preview.previousStateTimestamp ?: rebuilt.previousStateTimestamp,
+                refDiffs = if (preview.previousStateFound) preview.refDiffs else rebuilt.refDiffs,
+                repoMetadata = preview.repoMetadata ?: rebuilt.repoMetadata,
+                repoWebUrl = preview.repoMetadata?.let { preview.repoWebUrl } ?: rebuilt.repoWebUrl,
+            ) ?: preview
+        } else {
+            preview
+        }
+
+        val effectiveTargetShas = if (basePreview.previousStateFound) {
+            basePreview.changedCommitShas
+        } else {
+            state.targetCommitShas
+        }
+
         val lookup = Nip34RepositoryState.extractMatches(
             proposed = state,
             fetchedEvents = verifiedEvents,
             queriedRelays = relayStrings,
             trustedAttestationSigners = trustedAttestationSigners,
+            targetCommitShas = effectiveTargetShas,
         )
 
-        return if (relayPrevState != null || relayAnnouncement != null) {
-            val mergedPrev = relayPrevState
-            val rebuilt = Nip34RepositoryState.buildPreview(
-                proposed = proposedEvent,
-                previousState = mergedPrev,
-                repoAnnouncement = relayAnnouncement,
-                lookup = lookup,
-                fallbackOwnerPubKey = state.ownerPubKey,
-            )
-            if (rebuilt == null) {
-                preview.copy(lookup = lookup)
-            } else {
-                rebuilt.copy(
-                    previousStateFound = preview.previousStateFound || rebuilt.previousStateFound,
-                    previousStateTimestamp = preview.previousStateTimestamp ?: rebuilt.previousStateTimestamp,
-                    refDiffs = if (preview.previousStateFound) preview.refDiffs else rebuilt.refDiffs,
-                    repoMetadata = preview.repoMetadata ?: rebuilt.repoMetadata,
-                    repoWebUrl = preview.repoMetadata?.let { preview.repoWebUrl } ?: rebuilt.repoWebUrl,
-                    lookup = lookup,
-                )
-            }
-        } else {
-            preview.copy(lookup = lookup)
-        }
+        return basePreview.copy(lookup = lookup)
     }
 
     internal fun buildQueryFilters(
         state: Nip34RepositoryState.Nip34ParsedState,
         trustedAttestationSigners: Set<HexKey> = emptySet(),
+        targetCommitShas: Set<String> = state.targetCommitShas,
     ): List<Filter> {
         val filters = ArrayList<Filter>(3)
         val hasValidOwner = RemoteSignerConfig.isValidPublicKey(state.ownerPubKey)
@@ -279,15 +288,23 @@ object Nip34ContextLookup {
                 limit = 40,
             )
         }
-        val targetShas = state.targetCommitShas.take(8)
+        val targetShas = targetCommitShas
+            .asSequence()
+            .map { it.lowercase() }
+            .filter(Nip34RepositoryState::isValidCommitSha)
+            .distinct()
+            .take(32)
+            .toList()
         val trustedAuthors = trustedAttestationSigners.map { it.lowercase() }.filter(RemoteSignerConfig::isValidPublicKey)
         if (targetShas.isNotEmpty() && trustedAuthors.isNotEmpty()) {
-            filters += Filter(
-                kinds = listOf(Nip34RepositoryState.KIND_PR_ATTESTATION),
-                authors = trustedAuthors,
-                tags = mapOf("commit" to targetShas),
-                limit = 16,
-            )
+            targetShas.chunked(8).forEach { shaBatch ->
+                filters += Filter(
+                    kinds = listOf(Nip34RepositoryState.KIND_PR_ATTESTATION),
+                    authors = trustedAuthors,
+                    tags = mapOf("commit" to shaBatch),
+                    limit = 16,
+                )
+            }
         }
         return filters
     }
