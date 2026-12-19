@@ -2,6 +2,7 @@ package mobi.giza.compose.managers
 
 import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
+import com.vitorpamplona.marmot.appComponents.AccountDevicesV1
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
 import com.vitorpamplona.mls.group.MlsGroup
@@ -189,8 +190,14 @@ object PromotionManager {
      * strictly distinct incarnation string while remaining invariant across `LeafNodeSource.COMMIT`
      * HPKE encryption-key rotations (M2).
      */
-    internal fun memberIncarnation(group: MlsGroup, member: HexKey, joinedEpoch: Long): String? =
-        group.members().sortedBy { it.first }.firstNotNullOfOrNull { (leafIndex, leaf) ->
+    internal fun memberIncarnation(group: MlsGroup, member: HexKey, joinedEpoch: Long): String? {
+        if (AccountDevicesV1.isRequired(group.view().extensions)) {
+            val hasLeaf = group.members().any { (_, leaf) ->
+                (leaf.credential as? Credential.Basic)?.identity?.toHexKey()?.equals(member, ignoreCase = true) == true
+            }
+            return if (hasLeaf) "v3:account:$joinedEpoch:${member.lowercase()}" else null
+        }
+        return group.members().sortedBy { it.first }.firstNotNullOfOrNull { (leafIndex, leaf) ->
             val identity = (leaf.credential as? Credential.Basic)?.identity?.toHexKey()
             if (identity == member) {
                 "v3:$joinedEpoch:$leafIndex:${leaf.signatureKey.toHexKey()}:$identity"
@@ -198,12 +205,21 @@ object PromotionManager {
                 null
             }
         }
+    }
 
     internal fun allMemberIncarnations(group: MlsGroup): Map<HexKey, String> =
         buildMap {
+            val accountScoped = AccountDevicesV1.isRequired(group.view().extensions)
             for ((leafIndex, leaf) in group.members().sortedBy { it.first }) {
                 val identity = (leaf.credential as? Credential.Basic)?.identity?.toHexKey() ?: continue
-                putIfAbsent(identity, "v2:$leafIndex:${leaf.signatureKey.toHexKey()}:$identity")
+                if (!containsKey(identity)) {
+                    val incarnation = if (accountScoped) {
+                        "v2:account:${identity.lowercase()}"
+                    } else {
+                        "v2:$leafIndex:${leaf.signatureKey.toHexKey()}:$identity"
+                    }
+                    put(identity, incarnation)
+                }
             }
         }
 

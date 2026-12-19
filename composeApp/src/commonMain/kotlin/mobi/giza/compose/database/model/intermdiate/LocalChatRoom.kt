@@ -49,16 +49,16 @@ data class LocalChatRoom(
     )
     val routings: List<MarmotRouting> = emptyList(),
 ) {
-    /**
-     * The `h` tag to stamp on what this room sends now: its current routing id, or its
-     * own id when it has none recorded. See [MarmotRouting].
-     */
     /** One active account per npub, regardless of how many MLS device leaves it holds. */
     val accountParticipants: List<LocalParticipant>
         get() = localParticipants
             .filter { it.participant.deletedAt == null }
             .distinctBy { it.participant.participantPublicKey.lowercase() }
 
+    /**
+     * The `h` tag to stamp on what this room sends now: its current routing id, or its
+     * own id when it has none recorded. See [MarmotRouting].
+     */
     val routingId: HexKey
         get() = routings.filter { it.isActive }.maxByOrNull { it.activeFromEpoch }?.routingId ?: chatRoom.id
 

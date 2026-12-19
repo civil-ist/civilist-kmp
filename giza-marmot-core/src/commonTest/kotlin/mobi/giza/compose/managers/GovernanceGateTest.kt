@@ -7,6 +7,7 @@ import com.vitorpamplona.marmot.appComponents.AppComponentIds
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
 import com.vitorpamplona.marmot.appComponents.GroupProfileV1
+import com.vitorpamplona.marmot.appComponents.GroupLifecycleV1
 import com.vitorpamplona.marmot.appComponents.accountIdentityProof.AccountIdentityProofV2
 import com.vitorpamplona.marmot.groups.MarmotCapabilities
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
@@ -103,6 +104,50 @@ class GovernanceGateTest {
         val change: GovernanceChange,
     )
 
+    private suspend fun stagedFrom(
+        sourceGroup: MlsGroup,
+        signer: KeyPair,
+        permissive: Boolean = false,
+        operation: (MlsGroup) -> Unit,
+    ): Staged {
+        val recorder = GovernanceGate.RecordingPolicy()
+        val policy = if (permissive) {
+            object : MlsGroupPolicy by recorder {
+                override fun authorizeProposal(group: GroupView, proposal: PendingProposal) = Unit
+
+                override fun authorizeSelfRemove(group: GroupView) = Unit
+
+                override fun authorizeCommit(group: GroupView, proposals: List<PendingProposal>, committerLeafIndex: Int) {
+                    recorder.seen = Triple(group, proposals, committerLeafIndex)
+                }
+
+                override fun validateResultingState(
+                    parentExtensions: List<Extension>,
+                    proposals: List<PendingProposal>,
+                    committerLeafIndex: Int,
+                    resulting: GroupView,
+                ) = Unit
+            }
+        } else {
+            recorder
+        }
+        val copy = MlsGroup.restore(sourceGroup.saveState(), policy)
+        operation(copy)
+        val result = copy.commit()
+        val seen = assertNotNull(recorder.seen)
+        val change = assertNotNull(GovernanceChange.of(sourceGroup.view(), seen.second))
+        val inner = NostrSignerInternal(signer).sign(
+            GroupEvent.build(
+                encryptedContentBase64 = GroupEventEncryption.encrypt(
+                    result.framedCommitBytes,
+                    result.preCommitExporterSecret,
+                ),
+                nostrGroupId = sourceGroup.routingId(),
+            ),
+        )
+        return Staged(copy, result, inner, change)
+    }
+
     private suspend fun staged(
         group: MlsGroup,
         permissive: Boolean = false,
@@ -111,6 +156,10 @@ class GovernanceGateTest {
         val recorder = GovernanceGate.RecordingPolicy()
         val policy = if (permissive) {
             object : MlsGroupPolicy by recorder {
+                override fun authorizeProposal(group: GroupView, proposal: PendingProposal) = Unit
+
+                override fun authorizeSelfRemove(group: GroupView) = Unit
+
                 override fun authorizeCommit(group: GroupView, proposals: List<PendingProposal>, committerLeafIndex: Int) {
                     recorder.seen = Triple(group, proposals, committerLeafIndex)
                 }
@@ -136,7 +185,7 @@ class GovernanceGateTest {
                     result.framedCommitBytes,
                     result.preCommitExporterSecret,
                 ),
-                nostrGroupId = group.routingId(),
+                nostrGroupId = proposerGroup.routingId(),
             ),
         )
         return Staged(copy, result, inner, change)
@@ -407,6 +456,17 @@ class GovernanceGateTest {
         assertEquals(beforeAdmins, addInspection.after.currentAdminIdentities())
         assertEquals(beforeExtensions, addInspection.after.view().extensions)
 
+        // Self-authored device changes are recognized directly from priorState + framedCommitBytes + pendingState
+        // even though MlsGroup.processFramedCommit refuses commits authored by ownLeafIndex.
+        assertNull(GovernanceGate.inspect(group, add.inner))
+        assertTrue(
+            GovernanceGate.isAccountInternalDeviceCommit(
+                priorState = group.saveState(),
+                framedCommitBytes = add.result.framedCommitBytes,
+                pendingState = add.group.saveState(),
+            ),
+        )
+
         proposerGroup = MlsGroup.restore(proposerGroup.saveState(), MarmotGroupPolicy).also {
             it.processFramedCommit(GroupEventEncryption.decrypt(add.inner.encryptedContent(), proposerGroup.exporterSecret()))
         }
@@ -420,6 +480,13 @@ class GovernanceGateTest {
         assertEquals(null, GovernanceGate.admit(proposerGroup, roomId, ownCommit(remove, proposerGroup, signer = observer)).exceptionOrNull()?.message)
         val removeInspection = assertNotNull(GovernanceGate.inspect(proposerGroup, remove.inner))
         assertTrue(GovernanceGate.isAccountInternalDeviceChange(removeInspection))
+        assertTrue(
+            GovernanceGate.isAccountInternalDeviceCommit(
+                priorState = add.group.saveState(),
+                framedCommitBytes = remove.result.framedCommitBytes,
+                pendingState = remove.group.saveState(),
+            ),
+        )
         assertEquals(beforeMembers, removeInspection.after.currentMemberIdentities())
         assertEquals(beforeAdmins, removeInspection.after.currentAdminIdentities())
         assertEquals(beforeExtensions, removeInspection.after.view().extensions)
@@ -451,23 +518,67 @@ class GovernanceGateTest {
     }
 
     @Test
-    fun signedWholeAccountRemovalCannotLeaveOneDeviceBehind() = runTest {
+    fun signedWholeAccountRemovalCannotLeaveOneDeviceBehindEvenWhenReAdding() = runTest {
         val group = governedGroup(accountDevices = true)
-        val add = stagedSameAccountAdd(group)
-        proposerGroup = MlsGroup.restore(proposerGroup.saveState(), MarmotGroupPolicy).also {
-            it.processFramedCommit(GroupEventEncryption.decrypt(add.inner.encryptedContent(), proposerGroup.exporterSecret()))
-        }
-        val deviceLeaf = assertNotNull(add.group.members().firstNotNullOfOrNull { (index, leaf) ->
-            index.takeIf {
-                index != add.group.leafIndex &&
-                    (leaf.credential as? Credential.Basic)?.identity?.toHexKey() == observer.pubKey.toHexKey()
-            }
-        })
-        val partial = stagedSameAccountRemove(add.group, deviceLeaf)
+        val observerLeaves = group.members().mapNotNull { (index, leaf) ->
+            index.takeIf { (leaf.credential as? Credential.Basic)?.identity?.toHexKey() == observer.pubKey.toHexKey() }
+        }.sorted()
+        assertEquals(2, observerLeaves.size)
+        val firstLeaf = observerLeaves[0]
+        val secondLeaf = observerLeaves[1]
 
+        // Partial Remove(A1) + Add(A3) leaves A2 active and MUST be refused.
+        val replacementKeyPackage = CurrentProfileGroupFactory.createKeyPackage(NostrSignerInternal(observer))
+        val partialReplace = stagedFrom(proposerGroup, proposer) { copy ->
+            copy.proposeRemove(firstLeaf)
+            copy.proposeAdd(replacementKeyPackage.keyPackage.toTlsBytes())
+        }
         assertEquals(
             "a whole-account removal cannot leave a device behind",
-            refusal(GovernanceGate.admit(proposerGroup, roomId, statement(partial, proposerGroup))),
+            refusal(GovernanceGate.admit(group, roomId, statement(partialReplace, group))),
+        )
+        assertFalse(
+            GovernanceGate.isAccountInternalDeviceCommit(
+                priorState = proposerGroup.saveState(),
+                framedCommitBytes = partialReplace.result.framedCommitBytes,
+                pendingState = partialReplace.group.saveState(),
+            ),
+        )
+
+        // Full Remove(A1) + Remove(A2) + Add(A3) removes every pre-commit leaf of observer and MUST be admitted.
+        val fullReplace = stagedFrom(proposerGroup, proposer) { copy ->
+            copy.proposeRemove(firstLeaf)
+            copy.proposeRemove(secondLeaf)
+            copy.proposeAdd(replacementKeyPackage.keyPackage.toTlsBytes())
+        }
+        assertEquals(
+            null,
+            GovernanceGate.admit(group, roomId, statement(fullReplace, group)).exceptionOrNull()?.message,
+        )
+    }
+
+    @Test
+    fun governedDisbandIsAdmittedWhenCommitterHoldsSecondDeviceLeaf() = runTest {
+        val observerGroup = governedGroup(accountDevices = true)
+        val proposerSecondDevice = CurrentProfileGroupFactory.createKeyPackage(NostrSignerInternal(proposer))
+        val addSecond = stagedFrom(proposerGroup, proposer) { copy ->
+            copy.proposeAdd(proposerSecondDevice.keyPackage.toTlsBytes())
+        }
+        proposerGroup = MlsGroup.restore(addSecond.group.saveState(), MarmotGroupPolicy)
+        val syncedObserver = MlsGroup.restore(observerGroup.saveState(), MarmotGroupPolicy).also {
+            it.processFramedCommit(GroupEventEncryption.decrypt(addSecond.inner.encryptedContent(), observerGroup.exporterSecret()))
+        }
+
+        val disband = stagedFrom(proposerGroup, proposer) { copy ->
+            copy.proposeAppDataUpdate(GroupLifecycleV1.COMPONENT_ID, GroupLifecycleV1.DISBANDED.encode())
+            copy.proposeAppDataUpdate(AdminPolicyV1.COMPONENT_ID, AdminPolicyV1.ofHex(listOf(proposerHex)).encode())
+            for ((leafIndex, _) in copy.members()) {
+                if (leafIndex != copy.leafIndex) copy.proposeRemove(leafIndex)
+            }
+        }
+        assertEquals(
+            null,
+            GovernanceGate.admit(syncedObserver, roomId, statement(disband, syncedObserver)).exceptionOrNull()?.message,
         )
     }
 
@@ -483,11 +594,73 @@ class GovernanceGateTest {
             refusal(GovernanceGate.admit(group, roomId, ownCommit(another, group))),
         )
 
-        val last = staged(group, permissive = true) { it.proposeRemove(group.leafIndex) }
+        // Last-leaf removal via SelfRemove for an admin (and removing another account's only remaining leaf)
+        // cannot bypass governance via OwnCommitEvent.
+        val nonLast = stagedSameAccountRemove(group, group.members().map { it.first }.first { it != group.leafIndex && it != proposerGroup.leafIndex })
+        val afterDropProposer = MlsGroup.restore(proposerGroup.saveState(), MarmotGroupPolicy).also {
+            it.processFramedCommit(GroupEventEncryption.decrypt(nonLast.inner.encryptedContent(), proposerGroup.exporterSecret()))
+        }
+        val makeObserverAdmin = stagedFrom(afterDropProposer, proposer) { copy ->
+            copy.proposeAppDataUpdate(AdminPolicyV1.COMPONENT_ID, AdminPolicyV1.ofHex(listOf(proposerHex, observer.pubKey.toHexKey())).encode())
+        }
+        val afterAdminProposer = MlsGroup.restore(makeObserverAdmin.group.saveState(), MarmotGroupPolicy)
+        val afterAdminObserver = MlsGroup.restore(nonLast.group.saveState(), MarmotGroupPolicy).also {
+            it.processFramedCommit(GroupEventEncryption.decrypt(makeObserverAdmin.inner.encryptedContent(), nonLast.group.exporterSecret()))
+        }
+        val adminSelfRemove = MlsGroup.restore(afterAdminObserver.saveState(), permissiveMarmotPolicy()).buildSelfRemoveProposalMessage().first
+        val proposerCommitsLast = stagedFrom(afterAdminProposer, proposer, permissive = true) { copy ->
+            copy.processMessage(adminSelfRemove)
+        }
+        assertEquals(
+            "its change is not one this group can make",
+            refusal(GovernanceGate.admit(afterAdminObserver, roomId, ownCommit(proposerCommitsLast, afterAdminObserver))),
+        )
+        assertEquals(
+            "its change is not one this group can make",
+            refusal(
+                GovernanceGate.admit(
+                    afterAdminObserver,
+                    roomId,
+                    ownCommit(proposerCommitsLast, afterAdminObserver, signer = observer),
+                ),
+            ),
+        )
+        assertFalse(
+            GovernanceGate.isAccountInternalDeviceCommit(
+                priorState = afterAdminProposer.saveState(),
+                framedCommitBytes = proposerCommitsLast.result.framedCommitBytes,
+                pendingState = proposerCommitsLast.group.saveState(),
+            ),
+        )
+        val removeObserverOnlyLeaf = stagedFrom(afterDropProposer, proposer) { copy ->
+            copy.proposeRemove(nonLast.group.leafIndex)
+        }
         assertEquals(
             "only the group can sign a change like this one",
-            refusal(GovernanceGate.admit(group, roomId, ownCommit(last, group))),
+            refusal(GovernanceGate.admit(nonLast.group, roomId, ownCommit(removeObserverOnlyLeaf, nonLast.group))),
         )
+        assertFalse(
+            GovernanceGate.isAccountInternalDeviceCommit(
+                priorState = afterDropProposer.saveState(),
+                framedCommitBytes = removeObserverOnlyLeaf.result.framedCommitBytes,
+                pendingState = removeObserverOnlyLeaf.group.saveState(),
+            ),
+        )
+    }
+
+    private fun permissiveMarmotPolicy() = object : MlsGroupPolicy by MarmotGroupPolicy {
+        override fun authorizeCommit(group: GroupView, proposals: List<PendingProposal>, committerLeafIndex: Int) = Unit
+
+        override fun authorizeProposal(group: GroupView, proposal: PendingProposal) = Unit
+
+        override fun authorizeSelfRemove(group: GroupView) = Unit
+
+        override fun validateResultingState(
+            parentExtensions: List<Extension>,
+            proposals: List<PendingProposal>,
+            committerLeafIndex: Int,
+            resulting: GroupView,
+        ) = Unit
     }
 
     @Test

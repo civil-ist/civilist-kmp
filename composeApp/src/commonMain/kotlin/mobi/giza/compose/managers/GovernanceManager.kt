@@ -134,14 +134,14 @@ object GovernanceManager {
         }
 
         val prepared = prepare(live, routingId, propose)
-        val readded = prepared.change.adds.map { it.account.lowercase() }.toSet()
         check(
-            prepared.change.removes.none { it.lowercase() in prepared.postMembers && it.lowercase() !in readded },
+            !GovernanceGate.hasPartialAccountRemoval(live.view(), prepared.proposals, prepared.change, prepared.postDisbanded),
         ) {
             "A whole-account removal cannot leave a device behind"
         }
-        // A disband ends the group, so no admin invariants apply to what it leaves behind.
-        // Only an actual DISBANDED lifecycle state counts (not enablingDisbanding writing ACTIVE).
+        // A disband ends the group, so neither admin invariants nor a post-change share
+        // rotation apply to what it leaves behind. Only an actual DISBANDED lifecycle
+        // state counts (not enablingDisbanding writing ACTIVE).
         if (!prepared.postDisbanded) {
             check(prepared.postMembers.containsAll(prepared.postAdmins)) {
                 "Every admin must be a current member of the group"
@@ -151,11 +151,11 @@ object GovernanceManager {
                     "A group with a shared key needs at least $floor admins. Make someone else an admin first"
                 }
             }
+            // Admin changes and rotations take turns, and a change that owes a rotation
+            // has to owe one the group can run. docs/admin-change-rotation.md, Phase 3.
+            AdminGovernance.sharesRefusal(database, localChatRoom, prepared.change, live.currentAdminIdentitiesSet())
+                ?.let { throw IllegalStateException(it) }
         }
-        // Admin changes and rotations take turns, and a change that owes a rotation
-        // has to owe one the group can run. docs/admin-change-rotation.md, Phase 3.
-        AdminGovernance.sharesRefusal(database, localChatRoom, prepared.change, live.currentAdminIdentitiesSet())
-            ?.let { throw IllegalStateException(it) }
 
         // The statement leads; anything signed with it -- a promotion's key state --
         // is one decision by one quorum, so it is one batch.

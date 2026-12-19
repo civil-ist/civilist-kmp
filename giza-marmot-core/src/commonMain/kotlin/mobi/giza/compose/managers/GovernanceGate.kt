@@ -393,26 +393,137 @@ object GovernanceGate {
 
     /**
      * A narrow governed-room exception for Marmot-validated account-internal device changes.
-     * Only inline same-account Adds/Removes are allowed, and only while the account-level
+     * Only same-account Adds/Removes are allowed, and only while the account-level
      * member/admin sets and every GroupContext extension remain exactly unchanged. In particular,
      * a last-leaf removal, a whole-account change, another account's proposal, or a marker/admin
      * edit is not a device operation and still requires the room's governance envelope.
      */
-    fun isAccountInternalDeviceChange(inspection: Inspection): Boolean {
-        if (inspection.proposals.isEmpty() || !AccountDevicesV1.isRequired(inspection.before.extensions)) return false
-        if (inspection.proposals.any { !AccountDevicesV1.isSameAccountOperation(inspection.before, inspection.committerLeafIndex, it) }) {
+    fun isAccountInternalDeviceChange(inspection: Inspection): Boolean =
+        isAccountInternalDeviceChange(
+            before = inspection.before,
+            committerLeafIndex = inspection.committerLeafIndex,
+            proposals = inspection.proposals,
+            after = inspection.after,
+        )
+
+    private fun isAccountInternalDeviceChange(
+        before: GroupView,
+        committerLeafIndex: Int,
+        proposals: List<PendingProposal>,
+        after: MlsGroup,
+    ): Boolean {
+        if (proposals.isEmpty() || !AccountDevicesV1.isRequired(before.extensions)) return false
+        if (proposals.any { !AccountDevicesV1.isSameAccountOperation(before, committerLeafIndex, it) }) {
             return false
         }
-        val beforeMembers = (0 until inspection.before.leafCount)
-            .mapNotNull(inspection.before::memberIdentityHex)
+        val beforeMembers = (0 until before.leafCount)
+            .mapNotNull(before::memberIdentityHex)
             .map { it.lowercase() }
             .toSet()
-        val afterMembers = inspection.after.currentMemberIdentities().map { it.lowercase() }.toSet()
+        val afterMembers = after.currentMemberIdentities().map { it.lowercase() }.toSet()
         if (beforeMembers != afterMembers) return false
-        val beforeAdmins = MarmotGroupPolicy.adminIdentitiesIn(inspection.before.extensions).map { it.lowercase() }.toSet()
-        val afterAdmins = MarmotGroupPolicy.adminIdentitiesIn(inspection.after.view().extensions).map { it.lowercase() }.toSet()
+        val beforeAdmins = MarmotGroupPolicy.adminIdentitiesIn(before.extensions).map { it.lowercase() }.toSet()
+        val afterAdmins = MarmotGroupPolicy.adminIdentitiesIn(after.view().extensions).map { it.lowercase() }.toSet()
         if (beforeAdmins != afterAdmins) return false
-        return inspection.before.extensions == inspection.after.view().extensions
+        return before.extensions == after.view().extensions
+    }
+
+    /**
+     * Evaluates whether a locally authored or confirmed [framedCommitBytes] transitioning
+     * [priorState] -> [pendingState] is an account-internal device change, without invoking
+     * `MlsGroup.processFramedCommit` (which refuses commits authored by `ownLeafIndex`).
+     */
+    fun isAccountInternalDeviceCommit(
+        priorState: MlsGroupState,
+        framedCommitBytes: ByteArray,
+        pendingState: MlsGroupState,
+    ): Boolean {
+        if (!isValidFramedCommit(priorState = priorState, framedCommitBytes = framedCommitBytes, pendingState = pendingState)) {
+            return false
+        }
+        return runCatching {
+            val beforeGroup = MlsGroup.restore(priorState, MarmotGroupPolicy)
+            val beforeView = beforeGroup.view()
+            if (!AccountDevicesV1.isRequired(beforeView.extensions)) return@runCatching false
+            val afterGroup = MlsGroup.restore(pendingState, MarmotGroupPolicy)
+
+            val topReader = TlsReader(framedCommitBytes)
+            val message = MlsMessage.decodeTls(topReader)
+            if (topReader.hasRemaining) return@runCatching false
+            val (commit, senderLeafIndex) = when (message.wireFormat) {
+                WireFormat.PUBLIC_MESSAGE -> {
+                    val pubReader = TlsReader(message.payload)
+                    val pub = PublicMessage.decodeTls(pubReader)
+                    if (pubReader.hasRemaining || pub.contentType != ContentType.COMMIT) return@runCatching false
+                    if (pub.sender.senderType != SenderType.MEMBER) return@runCatching false
+                    Commit.decodeTls(TlsReader(pub.content)) to pub.sender.leafIndex
+                }
+                WireFormat.PRIVATE_MESSAGE -> {
+                    val privReader = TlsReader(message.payload)
+                    val priv = PrivateMessage.decodeTls(privReader)
+                    if (privReader.hasRemaining || priv.contentType != ContentType.COMMIT) return@runCatching false
+                    val senderData = PrivateMessageCodec.openSenderData(priv, priorState.epochSecrets.senderDataSecret)
+                    val secretTree = SecretTree(priorState.encryptionSecret, beforeView.leafCount)
+                    val keyNonce = secretTree.handshakeKeyNonceForGeneration(senderData.leafIndex, senderData.generation)
+                    val opened = PrivateMessageCodec.openContent(priv, senderData, keyNonce)
+                    if (opened.content.contentType != ContentType.COMMIT) return@runCatching false
+                    if (opened.content.sender.senderType != SenderType.MEMBER) return@runCatching false
+                    opened.content.commit() to opened.content.sender.leafIndex
+                }
+                else -> return@runCatching false
+            }
+
+            val pendingByRef = priorState.pendingProposals.mapNotNull { pending ->
+                pending.proposalRef?.toHexKey()?.let { it to pending }
+            }.toMap()
+            val proposals = commit.proposals.map { item ->
+                when (item) {
+                    is ProposalOrRef.Inline -> PendingProposal(item.proposal, senderLeafIndex = senderLeafIndex)
+                    is ProposalOrRef.Reference -> pendingByRef[item.proposalRef.toHexKey()]
+                        ?: return@runCatching false
+                }
+            }
+            isAccountInternalDeviceChange(
+                before = beforeView,
+                committerLeafIndex = senderLeafIndex,
+                proposals = proposals,
+                after = afterGroup,
+            )
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Returns true when a non-disbanding commit removes a leaf of an account without removing
+     * every pre-commit leaf that account held in [before]. Same-account device rotation
+     * (`Remove` of all pre-commit leaves + `Add`) is allowed; partial `Remove(A1)` or
+     * `Remove(A1) + Add(A3)` leaving `A2` active is rejected. Disband removes all non-committer
+     * leaves by design and is exempt.
+     */
+    fun hasPartialAccountRemoval(
+        before: GroupView,
+        proposals: List<PendingProposal>,
+        change: GovernanceChange,
+        postDisbanded: Boolean,
+    ): Boolean {
+        if (postDisbanded || change.removes.isEmpty()) return false
+        val preLeavesByAccount = mutableMapOf<HexKey, MutableSet<Int>>()
+        for (leafIndex in 0 until before.leafCount) {
+            val account = before.memberIdentityHex(leafIndex)?.lowercase() ?: continue
+            preLeavesByAccount.getOrPut(account) { mutableSetOf() }.add(leafIndex)
+        }
+        val removedLeaves = buildSet {
+            for (pending in proposals) {
+                when (val proposal = pending.proposal) {
+                    is Proposal.Remove -> add(proposal.removedLeafIndex)
+                    is Proposal.SelfRemove -> add(pending.senderLeafIndex)
+                    else -> Unit
+                }
+            }
+        }
+        return change.removes.any { removedAccount ->
+            val leaves = preLeavesByAccount[removedAccount.lowercase()] ?: emptySet()
+            !removedLeaves.containsAll(leaves)
+        }
     }
 
     /**
@@ -450,9 +561,7 @@ object GovernanceGate {
                 if (requireSignature && !GovernanceStatementEvent.authorises(envelope, chatRoomId, group.epoch, change)) {
                     return refuse("the group's signature is not on this change")
                 }
-                val postMembers = inspection.after.currentMemberIdentities().map { it.lowercase() }.toSet()
-                val readded = change.adds.map { it.account.lowercase() }.toSet()
-                if (change.removes.any { it.lowercase() in postMembers && it.lowercase() !in readded }) {
+                if (hasPartialAccountRemoval(inspection.before, inspection.proposals, change, inspection.after.currentGroupState().isDisbanded)) {
                     return refuse("a whole-account removal cannot leave a device behind")
                 }
             }
