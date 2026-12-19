@@ -41,6 +41,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -1114,9 +1116,11 @@ class SynchronizationViewModel(
         // so a publish that neither completes nor throws would strand them there.
         // `.catch` only sees errors from the flow, not from the suspend call that
         // builds it, hence the outer try/catch and the outer timeout.
+        var registeredPublishJob: Job? = null
         try {
             val request = localBroadcastNostrEventRequest.broadcastNostrEventRequest
-            if (!nostrRepository.isDeliveryReceiptBroadcastEnabled(request.nostrEventId)) {
+            val publishJob = currentCoroutineContext().job
+            if (!nostrRepository.registerDeliveryReceiptPublish(request.nostrEventId, publishJob)) {
                 // A receipt queued before an offline period must not publish after its author opted
                 // out while disconnected. Rejected is terminal, so a reconnect cannot retry it.
                 nostrRepository.broadcastProcessed(
@@ -1126,6 +1130,7 @@ class SynchronizationViewModel(
                 )
                 return
             }
+            registeredPublishJob = publishJob
             withTimeout(PUBLISH_ATTEMPT_TIMEOUT) {
                 // Broadcast to the intended relay...
                 relaysSocketManager.publishEvent(
@@ -1206,6 +1211,15 @@ class SynchronizationViewModel(
                 localBroadcastNostrEventRequest.broadcastNostrEventRequest,
                 "failed"
             )
+        } finally {
+            registeredPublishJob?.let { job ->
+                withContext(NonCancellable) {
+                    nostrRepository.unregisterDeliveryReceiptPublish(
+                        localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId,
+                        job,
+                    )
+                }
+            }
         }
     }
 

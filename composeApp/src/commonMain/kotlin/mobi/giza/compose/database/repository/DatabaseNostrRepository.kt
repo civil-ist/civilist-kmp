@@ -57,6 +57,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -761,6 +762,20 @@ class DatabaseNostrRepository(
         return DeliveryReceiptSettingsStore(database).isEnabled(sender)
     }
 
+    override suspend fun registerDeliveryReceiptPublish(nostrEventId: HexKey, job: Job): Boolean {
+        val sender = database.marmotInnerEventDao().getPublicKeyByGroupEventIdAndKind(
+            groupEventId = nostrEventId,
+            kind = DeliveryReceipt.KIND,
+        ) ?: return true
+        return database.deliveryReceiptDispatchRegistry.register(nostrEventId, sender, job) {
+            DeliveryReceiptSettingsStore(database).isEnabled(sender)
+        }
+    }
+
+    override suspend fun unregisterDeliveryReceiptPublish(nostrEventId: HexKey, job: Job) {
+        database.deliveryReceiptDispatchRegistry.unregister(nostrEventId, job)
+    }
+
     override suspend fun broadcastProcessed(
         broadcastNostrEventRequest: BroadcastNostrEventRequest,
         status: String,
@@ -798,9 +813,12 @@ class DatabaseNostrRepository(
             if (current?.status == BroadcastStatus.REJECTED && !(allowRecoveryFromRejected && status == BroadcastStatus.PUBLISHED)) {
                 return@withLock
             }
-            // Cancellation cleanup only reverts an in-flight PROCESSING claim back to PENDING;
-            // never clobber a row that already transitioned to FAILED/PUBLISHED/REJECTED.
-            if (status == BroadcastStatus.PENDING && current != null && current.status != BroadcastStatus.PROCESSING) {
+            // Cancellation cleanup only reverts an existing in-flight PROCESSING claim back to
+            // PENDING. A row deleted by opt-out must stay deleted, and a terminal row must not move.
+            if (
+                status == BroadcastStatus.PENDING &&
+                (current == null || current.status != BroadcastStatus.PROCESSING)
+            ) {
                 return@withLock
             }
 

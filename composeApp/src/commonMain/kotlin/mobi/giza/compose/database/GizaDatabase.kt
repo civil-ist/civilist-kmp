@@ -10,6 +10,7 @@ import androidx.room3.Database
 import androidx.room3.RoomDatabase
 import androidx.room3.immediateTransaction
 import androidx.room3.useWriterConnection
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import mobi.giza.compose.database.converters.GizaConverters
 import mobi.giza.compose.database.crypto.DatabaseSecretCipherHolder
 import mobi.giza.compose.database.crypto.EncryptedChatRoomDao
@@ -198,9 +199,47 @@ import mobi.giza.compose.database.model.SynchronizeNostrEventResult
 import mobi.giza.compose.database.model.UnsignedNostrEvent
 import mobi.giza.compose.database.model.Zap
 import kotlin.time.Instant
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.database.migrations.MarmotGroupBareNameMigrationSpec
 
 val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
+
+/** In-flight receipt publishers whose author can still revoke them before the relay handoff. */
+internal class DeliveryReceiptDispatchRegistry {
+    private data class Dispatch(val sender: HexKey, val job: Job)
+
+    private val mutex = Mutex()
+    private val dispatches = mutableMapOf<HexKey, MutableSet<Dispatch>>()
+
+    suspend fun register(
+        eventId: HexKey,
+        sender: HexKey,
+        job: Job,
+        isEnabled: suspend () -> Boolean,
+    ): Boolean = mutex.withLock {
+        if (!isEnabled()) return@withLock false
+        dispatches.getOrPut(eventId) { mutableSetOf() }.add(Dispatch(sender, job))
+        true
+    }
+
+    suspend fun unregister(eventId: HexKey, job: Job) {
+        mutex.withLock {
+            dispatches[eventId]?.removeAll { it.job == job }
+            if (dispatches[eventId]?.isEmpty() == true) dispatches.remove(eventId)
+        }
+    }
+
+    suspend fun cancelForSender(sender: HexKey) {
+        mutex.withLock {
+            val cancelled = dispatches.values.flatMap { rows -> rows.filter { it.sender == sender } }
+            dispatches.values.forEach { rows -> rows.removeAll { it.sender == sender } }
+            dispatches.entries.removeAll { it.value.isEmpty() }
+            cancelled.forEach { it.job.cancel() }
+        }
+    }
+}
 
 @Database(
     entities = [
@@ -682,6 +721,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
 @ColumnTypeConverters(GizaConverters::class)
 abstract class GizaDatabase: RoomDatabase() {
     private val marmotEngineRef = kotlin.concurrent.atomics.AtomicReference<MarmotEngine?>(null)
+    internal val deliveryReceiptDispatchRegistry = DeliveryReceiptDispatchRegistry()
 
     /**
      * The Marmot engine for this database's current-profile rooms, made on first use

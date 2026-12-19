@@ -3,8 +3,10 @@ package mobi.giza.compose.database.repository
 import androidx.room3.withWriteTransaction
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Clock
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.DeliveryReceiptSetting
 import mobi.giza.compose.nostr.DeliveryReceipt
@@ -27,19 +29,26 @@ class DeliveryReceiptSettingsStore(private val database: GizaDatabase) {
      * switch was turned off would otherwise still go out, which is not what the person chose.
      */
     suspend fun save(userPublicKey: HexKey, enabled: Boolean) {
-        database.withWriteTransaction {
-            database.deliveryReceiptDao().upsertSetting(DeliveryReceiptSetting(userPublicKey, enabled, Clock.System.now()))
-            if (!enabled) {
-                database.deliveryReceiptDao().dropUnsent(userPublicKey)
-                database.marmotInnerEventDao().deleteUnpublishedByPublicKeyAndKind(
-                    publicKey = userPublicKey,
-                    kind = DeliveryReceipt.KIND,
+        // The setting, queue revocation, and worker cancellation are one non-cancellable operation:
+        // cancellation at Room's commit/resume boundary must not strand a registered publisher.
+        withContext(NonCancellable) {
+            database.withWriteTransaction {
+                database.deliveryReceiptDao().upsertSetting(
+                    DeliveryReceiptSetting(userPublicKey, enabled, Clock.System.now())
                 )
-                database.broadcastNostrEventRequestDao().deleteUnfinishedByMarmotSenderAndKind(
-                    publicKey = userPublicKey,
-                    kind = DeliveryReceipt.KIND,
-                )
+                if (!enabled) {
+                    database.deliveryReceiptDao().dropUnsent(userPublicKey)
+                    database.marmotInnerEventDao().deleteUnpublishedByPublicKeyAndKind(
+                        publicKey = userPublicKey,
+                        kind = DeliveryReceipt.KIND,
+                    )
+                    database.broadcastNostrEventRequestDao().deleteUnfinishedByMarmotSenderAndKind(
+                        publicKey = userPublicKey,
+                        kind = DeliveryReceipt.KIND,
+                    )
+                }
             }
+            if (!enabled) database.deliveryReceiptDispatchRegistry.cancelForSender(userPublicKey)
         }
     }
 
