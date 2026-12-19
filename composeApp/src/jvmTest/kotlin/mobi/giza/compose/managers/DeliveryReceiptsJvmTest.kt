@@ -645,4 +645,62 @@ class DeliveryReceiptsJvmTest {
             )
         }
     }
+
+    @Test
+    fun `concurrent opt-out between broadcastProcessed read and persist cannot resurrect row or write receipt`(): Unit = runBlocking {
+        val roomId = marmotRoom()
+
+        listOf(
+            BroadcastStatus.FAILED,
+            BroadcastStatus.REJECTED,
+            BroadcastStatus.PUBLISHED,
+            BroadcastStatus.PENDING,
+        ).forEach { lateStatus ->
+            settings.save(user, true)
+            fromAmethyst(roomId, "asks-$lateStatus", arrayOf(DeliveryReceipt.REQUEST_TAG))
+            val receipt = DeliveryReceipts.flush(db, user).single()
+            marmot.encryptAndSendMarmotInnerEvent(receipt, NostrSignerSync(userKeys))
+            val groupEventId = assertNotNull(db.marmotInnerEventDao().getById(receipt.id)?.marmotGroupEventId)
+            val req = db.broadcastNostrEventRequestDao()
+                .getBroadcastNostrEventRequestsByNostrEventId(groupEventId)
+                .first()
+                .also { row ->
+                    assertTrue(row.id != 0L)
+                    db.broadcastNostrEventRequestDao().upsert(row.copy(status = BroadcastStatus.PROCESSING))
+                }
+
+            val readLiveRow = CompletableDeferred<Unit>()
+            val optOutCommitted = CompletableDeferred<Unit>()
+
+            val callback = async(Dispatchers.Default) {
+                nostr.broadcastProcessedInternal(
+                    broadcastNostrEventRequest = req,
+                    status = lateStatus,
+                    reason = "concurrent opt-out race ($lateStatus)",
+                    allowRecoveryFromRejected = false,
+                    beforePersist = {
+                        readLiveRow.complete(Unit)
+                        optOutCommitted.await()
+                    },
+                )
+            }
+
+            withTimeout(5_000) { readLiveRow.await() }
+            settings.save(user, false)
+            assertEquals(emptyList(), db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests())
+            optOutCommitted.complete(Unit)
+            withTimeout(5_000) { callback.await() }
+
+            assertEquals(
+                emptyList(),
+                db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests(),
+                "concurrent opt-out before $lateStatus persist resurrected deleted request",
+            )
+            assertEquals(
+                emptyList(),
+                db.broadcastNostrEventReceiptDao().getAllBroadcastNostrEventReceipts(),
+                "concurrent opt-out before $lateStatus persist wrote orphaned receipt",
+            )
+        }
+    }
 }
