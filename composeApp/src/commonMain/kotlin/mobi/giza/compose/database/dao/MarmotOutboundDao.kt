@@ -1,5 +1,6 @@
 package mobi.giza.compose.database.dao
 
+import mobi.giza.compose.database.repository.DeliveryReceiptSettingsStore
 import mobi.giza.compose.database.repository.DisappearingSettingsStore
 import androidx.room3.Dao
 import androidx.room3.Transaction
@@ -82,11 +83,15 @@ import mobi.giza.compose.managers.MarmotGroupFactory
 import mobi.giza.compose.managers.MarmotInboundManager
 import mobi.giza.compose.managers.MarmotInboundManager.EPOCH_RETENTION_WINDOW
 import mobi.giza.compose.managers.roomRelays
+import mobi.giza.compose.nostr.DeliveryReceipt
 import mobi.giza.compose.nostr.DmRelayRouting
 import mobi.giza.compose.nostr.MarmotDelivery
 import mobi.giza.compose.nostr.MarmotDirectMessage
 import mobi.giza.compose.nostr.MarmotProfile
 import mobi.giza.compose.nostr.Relays
+
+/** A queued delivery receipt lost its consent or queue row before outbound creation committed. */
+internal class DeliveryReceiptSendCancelledException : RuntimeException()
 
 @Dao
 abstract class MarmotOutboundDao(
@@ -1563,7 +1568,27 @@ abstract class MarmotOutboundDao(
         marmotInnerEvent: MarmotInnerEvent,
         senderPublicKey: HexKey,
         preWrappedDirectMessage: GiftWrapEvent? = null,
+        beforeDeliveryReceiptCreation: suspend () -> Unit = {},
     ): GroupEvent {
+        if (marmotInnerEvent.kind == DeliveryReceipt.KIND) {
+            // This check shares the write transaction with outbound event creation. An opt-out
+            // therefore commits either before this guard (cancel) or after the send (too late to
+            // recall), never between a pre-check and event creation. A stale queue emission whose
+            // row was already deleted or sent is cancelled too.
+            val queued = database.marmotInnerEventDao().getById(marmotInnerEvent.id)
+            val enabled = DeliveryReceiptSettingsStore(database).isEnabled(senderPublicKey)
+            if (
+                !enabled ||
+                queued == null ||
+                queued.publicKey != senderPublicKey ||
+                queued.marmotGroupEventId != null ||
+                queued.deletedAt != null
+            ) {
+                throw DeliveryReceiptSendCancelledException()
+            }
+            beforeDeliveryReceiptCreation()
+        }
+
         // The room's profile decides the shape of what goes into MLS and which
         // pipeline encrypts it. See docs/marmot-v2.md, Phase 2: it is the feature
         // flag for every wire change an old build cannot read, because a

@@ -35,6 +35,10 @@ class DeliveryReceiptSettingsStore(private val database: GizaDatabase) {
                     publicKey = userPublicKey,
                     kind = DeliveryReceipt.KIND,
                 )
+                database.broadcastNostrEventRequestDao().deleteUnfinishedByMarmotSenderAndKind(
+                    publicKey = userPublicKey,
+                    kind = DeliveryReceipt.KIND,
+                )
             }
         }
     }

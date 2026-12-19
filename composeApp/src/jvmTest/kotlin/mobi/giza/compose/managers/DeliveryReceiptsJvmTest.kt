@@ -20,9 +20,13 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatMessage
@@ -34,6 +38,7 @@ import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.repository.DatabaseChatRepository
 import mobi.giza.compose.database.repository.DatabaseMarmotRepository
+import mobi.giza.compose.database.repository.DatabaseNostrRepository
 import mobi.giza.compose.database.repository.DeliveryReceiptSettingsStore
 import mobi.giza.compose.nostr.DeliveryReceipt
 import mobi.giza.compose.nostr.DeliveryStatus
@@ -62,6 +67,7 @@ class DeliveryReceiptsJvmTest {
 
     private val chats = DatabaseChatRepository(database = db, scope = CoroutineScope(Dispatchers.Unconfined))
     private val marmot = DatabaseMarmotRepository(db, CoroutineScope(Dispatchers.Default))
+    private val nostr = DatabaseNostrRepository(db, CoroutineScope(Dispatchers.Unconfined))
     private val settings = DeliveryReceiptSettingsStore(db)
 
     private suspend fun seedProfile(publicKey: String) {
@@ -339,6 +345,92 @@ class DeliveryReceiptsJvmTest {
         marmot.encryptAndSendMarmotInnerEvent(receipt, NostrSignerSync(userKeys))
 
         assertNull(db.marmotInnerEventDao().getById(receipt.id), "the send boundary published an opted-out receipt")
+    }
+
+    @Test
+    fun `a stale queue emission cannot recreate a receipt deleted during opt-out`(): Unit = runBlocking {
+        val roomId = marmotRoom()
+        settings.save(user, true)
+        fromAmethyst(roomId, "asks", arrayOf(DeliveryReceipt.REQUEST_TAG))
+        val receipt = DeliveryReceipts.flush(db, user).single()
+        db.marmotInnerEventDao().deleteById(receipt.id)
+
+        marmot.encryptAndSendMarmotInnerEvent(receipt, NostrSignerSync(userKeys))
+
+        assertNull(
+            db.marmotInnerEventDao().getById(receipt.id),
+            "a stale queue emission recreated and published a deleted receipt",
+        )
+    }
+
+    @Test
+    fun `opt-out cannot commit between the transactional consent check and outbound creation`(): Unit = runBlocking {
+        val roomId = marmotRoom()
+        settings.save(user, true)
+        fromAmethyst(roomId, "asks", arrayOf(DeliveryReceipt.REQUEST_TAG))
+        val receipt = DeliveryReceipts.flush(db, user).single()
+        val localRoom = assertNotNull(db.chatRoomDao().findChatRoomById(roomId))
+        val mlsGroup = assertNotNull(localRoom.chatRoom.toMlsGroup())
+        val guardReached = CompletableDeferred<Unit>()
+        val releaseCreation = CompletableDeferred<Unit>()
+
+        val send = async(Dispatchers.Default) {
+            db.marmotOutboundDao().encryptAndSendMarmotInnerEventTx(
+                localChatRoom = localRoom,
+                mlsGroup = mlsGroup,
+                marmotInnerEvent = receipt,
+                senderPublicKey = user,
+                beforeDeliveryReceiptCreation = {
+                    guardReached.complete(Unit)
+                    releaseCreation.await()
+                },
+            )
+        }
+        withTimeout(5_000) { guardReached.await() }
+        val optOutStarted = CompletableDeferred<Unit>()
+        val optOut = async(Dispatchers.Default) {
+            optOutStarted.complete(Unit)
+            settings.save(user, false)
+        }
+        withTimeout(5_000) { optOutStarted.await() }
+        val optedOutDuringCreation = withTimeoutOrNull(100) {
+            optOut.await()
+            true
+        }
+        releaseCreation.complete(Unit)
+        withTimeout(5_000) { send.await() }
+        withTimeout(5_000) { optOut.await() }
+
+        assertNull(optedOutDuringCreation, "opt-out committed inside the outbound write transaction")
+        assertNotNull(db.marmotInnerEventDao().getById(receipt.id)?.marmotGroupEventId)
+        assertFalse(settings.isEnabled(user))
+    }
+
+    @Test
+    fun `offline receipt broadcasts are revoked on opt-out and fail the reconnect gate`(): Unit = runBlocking {
+        val roomId = marmotRoom()
+        settings.save(user, true)
+        fromAmethyst(roomId, "asks", arrayOf(DeliveryReceipt.REQUEST_TAG))
+        val receipt = DeliveryReceipts.flush(db, user).single()
+        marmot.encryptAndSendMarmotInnerEvent(receipt, NostrSignerSync(userKeys))
+        val groupEventId = assertNotNull(db.marmotInnerEventDao().getById(receipt.id)).marmotGroupEventId!!
+        val requests = db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestsByNostrEventId(groupEventId)
+        assertTrue(requests.isNotEmpty())
+        requests.forEach { nostr.broadcastProcessed(it, "failed") }
+        assertTrue(nostr.isDeliveryReceiptBroadcastEnabled(groupEventId))
+
+        settings.save(user, false)
+
+        assertEquals(
+            emptyList(),
+            db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestsByNostrEventId(groupEventId),
+            "offline relay work survived opt-out",
+        )
+        assertFalse(
+            nostr.isDeliveryReceiptBroadcastEnabled(groupEventId),
+            "the reconnect publish gate still allows the receipt",
+        )
+        assertTrue(nostr.isDeliveryReceiptBroadcastEnabled("ab".repeat(32)), "a non-receipt was blocked")
     }
 
     // -- Sending (R1, R2, R4) ----------------------------------------------------------------

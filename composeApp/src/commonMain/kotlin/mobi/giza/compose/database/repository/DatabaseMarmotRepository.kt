@@ -19,6 +19,7 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import mobi.giza.compose.database.GizaDatabase
+import mobi.giza.compose.database.dao.DeliveryReceiptSendCancelledException
 import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.MarmotKeyPackageBundle
 import mobi.giza.compose.database.model.UnsignedNostrEvent
@@ -202,20 +203,6 @@ class DatabaseMarmotRepository(
         marmotInnerEvent: MarmotInnerEvent,
         signer: NostrSigner,
     ) {
-        // A queued receipt can outlive the setting change that made its author opt out. Drop it
-        // rather than broadcasting presence after that choice, even when the queue emission was old.
-        if (
-            marmotInnerEvent.kind == DeliveryReceipt.KIND &&
-            !DeliveryReceiptSettingsStore(database).isEnabled(signer.pubKey)
-        ) {
-            database.marmotInnerEventDao().deleteUnpublishedByIdAndPublicKeyAndKind(
-                id = marmotInnerEvent.id,
-                publicKey = signer.pubKey,
-                kind = DeliveryReceipt.KIND,
-            )
-            return
-        }
-
         val localChatRoom = database.chatRoomDao().findChatRoomById(marmotInnerEvent.chatRoomId)
             ?: throw MarmotMissingChatGroupException(
                 "Cannot send ${marmotInnerEvent.id}: no chat room ${marmotInnerEvent.chatRoomId}"
@@ -241,13 +228,23 @@ class DatabaseMarmotRepository(
             )
         }
 
-        database.marmotOutboundDao().encryptAndSendMarmotInnerEvent(
-            localChatRoom = localChatRoom,
-            mlsGroup = mlsGroup,
-            marmotInnerEvent = marmotInnerEvent,
-            senderPublicKey = signer.pubKey,
-            preWrappedDirectMessage = preWrappedDirectMessage,
-        )
+        try {
+            database.marmotOutboundDao().encryptAndSendMarmotInnerEvent(
+                localChatRoom = localChatRoom,
+                mlsGroup = mlsGroup,
+                marmotInnerEvent = marmotInnerEvent,
+                senderPublicKey = signer.pubKey,
+                preWrappedDirectMessage = preWrappedDirectMessage,
+            )
+        } catch (_: DeliveryReceiptSendCancelledException) {
+            // The transaction rolled back before creating the outbound event. Remove any stale row
+            // left by an old queue emission; a concurrent opt-out may already have deleted it.
+            database.marmotInnerEventDao().deleteUnpublishedByIdAndPublicKeyAndKind(
+                id = marmotInnerEvent.id,
+                publicKey = signer.pubKey,
+                kind = DeliveryReceipt.KIND,
+            )
+        }
     }
 
     override suspend fun retireSupersededKeyPackageBundles(publicKey: HexKey): Int =

@@ -59,6 +59,12 @@ interface MarmotInnerEventDao {
     @Query("SELECT * FROM MarmotInnerEvent WHERE id = :id")
     suspend fun getById(id: String): MarmotInnerEvent?
 
+    @Query(
+        "SELECT publicKey FROM MarmotInnerEvent WHERE marmotGroupEventId = :groupEventId " +
+            "AND kind = :kind LIMIT 1"
+    )
+    suspend fun getPublicKeyByGroupEventIdAndKind(groupEventId: HexKey, kind: Int): HexKey?
+
     /**
      * A room's inner events of the given kinds, oldest first.
      *

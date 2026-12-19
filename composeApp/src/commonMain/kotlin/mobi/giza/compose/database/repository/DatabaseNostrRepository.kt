@@ -46,6 +46,7 @@ import mobi.giza.compose.database.model.intermdiate.LocalBroadcastNostrEventRequ
 import mobi.giza.compose.database.model.types.SynchronizationFilter
 import mobi.giza.compose.database.query.NostrEventFilterQuery
 import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.nostr.DeliveryReceipt
 import mobi.giza.compose.nostr.Relays
 // NIP-51 has two RelayTag classes with identical `assemble` signatures: the generic list one
 // uses "r", while the relay-list events (kind 10007 search, kind 10012 feeds) parse "relay".
@@ -750,6 +751,14 @@ class DatabaseNostrRepository(
         NON_COMMIT,
         INSTALLED,
         SUPERSEDED,
+    }
+
+    override suspend fun isDeliveryReceiptBroadcastEnabled(nostrEventId: HexKey): Boolean {
+        val sender = database.marmotInnerEventDao().getPublicKeyByGroupEventIdAndKind(
+            groupEventId = nostrEventId,
+            kind = DeliveryReceipt.KIND,
+        ) ?: return true
+        return DeliveryReceiptSettingsStore(database).isEnabled(sender)
     }
 
     override suspend fun broadcastProcessed(
