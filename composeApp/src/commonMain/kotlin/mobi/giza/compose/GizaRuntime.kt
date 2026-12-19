@@ -38,6 +38,7 @@ import mobi.giza.compose.notifications.NotificationResources
 import mobi.giza.compose.notifications.PlatformNotifier
 import mobi.giza.compose.notifications.VisibleConversation
 import mobi.giza.compose.notifications.platformNotifier
+import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.repository.DatabaseChatRepository
 import mobi.giza.compose.database.repository.DatabaseConfederationRepository
 import mobi.giza.compose.database.repository.DatabaseDkgRepository
@@ -89,63 +90,46 @@ class GizaRuntime(
      */
     val activeIdentity: MutableStateFlow<Identity?> = MutableStateFlow(null)
 
-    /** Session-scoped internal opt-ins; no Devices UI or default enablement. */
-    @OptIn(ExperimentalAtomicApi::class)
-    private val deviceGroupOptIns = AtomicReference<Set<String>>(emptySet())
+    /** Serializes profile opt-in toggles and identity/engine transitions so activeIdentity and the active MarmotEngine slot never skew. */
+    private val identityTransitions = IdentityTransitionCoordinator(
+        activeIdentity = activeIdentity,
+        databaseProvider = { auxDatabaseManager.auxDatabase },
+        engineFactory = { owner, identity, database ->
+            var isEngineActive: () -> Boolean = { true }
+            val stores = DeviceGroupStores(database, owner) { isEngineActive() }
+            val signer = checkNotNull(identity.signer)
+            check(signer.pubKey == owner) { "Device-group signer and profile owner differ" }
+            val engineScope = CoroutineScope(ioScope.coroutineContext + SupervisorJob(ioScope.coroutineContext[Job]))
+            MarmotEngine(
+                database = database,
+                scope = engineScope,
+                deviceStores = stores,
+                managerFactory = { store, obligations ->
+                    MarmotManager(
+                        signer = signer,
+                        store = store,
+                        messageStore = null,
+                        keyPackageStore = stores.keyPackageRotation,
+                        publisher = DeviceGroupMarmotPublisher(synchronization.relaysSocketManager),
+                        publishObligationStore = obligations,
+                        scope = engineScope,
+                        deviceGroupConfig = stores.config(emptyList()) {
+                            chatRepository.getDmRelaysForPublicKey(owner).map { it.url }
+                                .ifEmpty { Relays.DefaultDMRelayList.map { relay -> relay.url } }
+                        },
+                    )
+                },
+            ).also { created -> isEngineActive = { created.isActive } }
+        },
+    )
 
-    @OptIn(ExperimentalAtomicApi::class)
-    fun isDeviceGroupOptedIn(publicKey: String): Boolean = publicKey in deviceGroupOptIns.load()
+    fun isDeviceGroupOptedIn(publicKey: String): Boolean = identityTransitions.isDeviceGroupOptedIn(publicKey)
 
-    @OptIn(ExperimentalAtomicApi::class)
-    fun setDeviceGroupOptIn(publicKey: String, enabled: Boolean) {
-        while (true) {
-            val current = deviceGroupOptIns.load()
-            val updated = if (enabled) current + publicKey else current - publicKey
-            if (deviceGroupOptIns.compareAndSet(current, updated)) break
-        }
-        transitionActiveIdentity(activeIdentity.value)
-    }
+    fun setDeviceGroupOptIn(publicKey: String, enabled: Boolean) =
+        identityTransitions.setDeviceGroupOptIn(publicKey, enabled)
 
     /** Retire the previous owner-scoped engine before publishing a new active identity. */
-    @OptIn(ExperimentalAtomicApi::class)
-    fun transitionActiveIdentity(identity: Identity?) {
-        val optedIn = deviceGroupOptIns.load()
-        val owner = identity?.nostrPublicKey?.takeIf {
-            ExperimentalFeatures.deviceGroups && it in optedIn && identity.signer != null
-        }
-        auxDatabaseManager.auxDatabase.prepareMarmotEngineForIdentity(
-            deviceGroupOwner = owner,
-            identityToken = identity.takeIf { owner != null },
-            factory = if (owner == null) null else ({ database ->
-                var isEngineActive: () -> Boolean = { true }
-                val stores = DeviceGroupStores(database, owner) { isEngineActive() }
-                val signer = checkNotNull(identity?.signer)
-                check(signer.pubKey == owner) { "Device-group signer and profile owner differ" }
-                val engineScope = CoroutineScope(ioScope.coroutineContext + SupervisorJob(ioScope.coroutineContext[Job]))
-                MarmotEngine(
-                    database = database,
-                    scope = engineScope,
-                    deviceStores = stores,
-                    managerFactory = { store, obligations ->
-                        MarmotManager(
-                            signer = signer,
-                            store = store,
-                            messageStore = null,
-                            keyPackageStore = stores.keyPackageRotation,
-                            publisher = DeviceGroupMarmotPublisher(synchronization.relaysSocketManager),
-                            publishObligationStore = obligations,
-                            scope = engineScope,
-                            deviceGroupConfig = stores.config(emptyList()) {
-                                chatRepository.getDmRelaysForPublicKey(owner).map { it.url }
-                                    .ifEmpty { Relays.DefaultDMRelayList.map { relay -> relay.url } }
-                            },
-                        )
-                    },
-                ).also { created -> isEngineActive = { created.isActive } }
-            }),
-        )
-        activeIdentity.value = identity
-    }
+    fun transitionActiveIdentity(identity: Identity?) = identityTransitions.transitionActiveIdentity(identity)
 
     /** Dedicated NIP-46 bunker client & signer factory, isolated from Giza's DM/outbox relay pool. */
     val remoteSignerPool: RemoteSignerPool by lazy {
@@ -437,5 +421,56 @@ internal class ProcessSingleton<T : Any> {
         reference.load()?.let { return it }
         val made = create()
         return if (reference.compareAndSet(null, made)) made else reference.load()!!
+    }
+}
+
+/** Serializes identity/opt-in transitions so `activeIdentity` never skews from `GizaDatabase`'s active `MarmotEngine` slot. */
+@OptIn(ExperimentalAtomicApi::class)
+internal class IdentityTransitionCoordinator(
+    private val activeIdentity: MutableStateFlow<Identity?>,
+    private val databaseProvider: () -> GizaDatabase,
+    private val deviceGroupsEnabled: () -> Boolean = { ExperimentalFeatures.deviceGroups },
+    private val engineFactory: (owner: String, identity: Identity, database: GizaDatabase) -> MarmotEngine,
+) {
+    private val transitionLock = PlatformLock()
+    private val deviceGroupOptIns = AtomicReference<Set<String>>(emptySet())
+    internal var onSlotPreparedForTest: (() -> Unit)? = null
+
+    fun isDeviceGroupOptedIn(publicKey: String): Boolean = publicKey in deviceGroupOptIns.load()
+
+    fun setDeviceGroupOptIn(publicKey: String, enabled: Boolean) {
+        transitionLock.withLock {
+            while (true) {
+                val current = deviceGroupOptIns.load()
+                val updated = if (enabled) current + publicKey else current - publicKey
+                if (deviceGroupOptIns.compareAndSet(current, updated)) break
+            }
+            transitionActiveIdentityLocked(activeIdentity.value)
+        }
+    }
+
+    fun transitionActiveIdentity(identity: Identity?) {
+        transitionLock.withLock {
+            transitionActiveIdentityLocked(identity)
+        }
+    }
+
+    private fun transitionActiveIdentityLocked(identity: Identity?) {
+        val optedIn = deviceGroupOptIns.load()
+        val owner = identity?.nostrPublicKey?.takeIf {
+            deviceGroupsEnabled() && it in optedIn && identity.signer != null
+        }
+        val factory: ((GizaDatabase) -> MarmotEngine)? = if (owner != null && identity != null) {
+            { database -> engineFactory(owner, identity, database) }
+        } else {
+            null
+        }
+        databaseProvider().prepareMarmotEngineForIdentity(
+            deviceGroupOwner = owner,
+            identityToken = identity.takeIf { owner != null },
+            factory = factory,
+        )
+        onSlotPreparedForTest?.invoke()
+        activeIdentity.value = identity
     }
 }

@@ -182,10 +182,16 @@ class DeviceGroupRouter(
     }
 
     /** Retries any durably persisted device-link Welcomes whose Add commits have applied. */
-    suspend fun flushPendingWelcomes() = mutex.withLock { flushPendingWelcomesLocked() }
+    suspend fun flushPendingWelcomes() = mutex.withLock {
+        check(engine.isActive) { "The profile's Marmot engine has been retired" }
+        flushPendingWelcomesLocked()
+    }
 
     /** Completes a pending post-Welcome first Commit if the device group is ready to stage it. */
-    internal suspend fun completePendingFirstCommit() = mutex.withLock { completePendingFirstCommitLocked() }
+    internal suspend fun completePendingFirstCommit() = mutex.withLock {
+        check(engine.isActive) { "The profile's Marmot engine has been retired" }
+        completePendingFirstCommitLocked()
+    }
 
     /** Waits for any in-flight router operation to leave its critical section during retirement. */
     internal suspend fun awaitIdle() = mutex.withLock {}

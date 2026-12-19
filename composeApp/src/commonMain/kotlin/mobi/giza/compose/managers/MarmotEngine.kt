@@ -159,6 +159,7 @@ class MarmotEngine(
         check(active) { "The profile's Marmot engine has been retired" }
         return database.useWriterConnection {
             stateTransitionMutex.withLock {
+                check(active) { "The profile's Marmot engine has been retired" }
                 block()
             }
         }
@@ -168,10 +169,22 @@ class MarmotEngine(
         check(active) { "The profile's Marmot engine has been retired" }
         return database.useWriterConnection { transactor ->
             stateTransitionMutex.withLock {
+                check(active) { "The profile's Marmot engine has been retired" }
                 block(transactor.inTransaction())
             }
         }
     }
+
+    private suspend fun <T> withSideEffectsLock(block: suspend () -> T): T {
+        check(active) { "The profile's Marmot engine has been retired" }
+        return sideEffectsMutex.withLock {
+            check(active) { "The profile's Marmot engine has been retired" }
+            block()
+        }
+    }
+
+    internal suspend fun <T> withSideEffectsForTest(block: suspend () -> T): T =
+        withSideEffectsLock(block)
 
     /**
      * Reconciles `gate`'s in-memory pending obligations AND outbound gates (`DISBANDING` /
@@ -332,6 +345,7 @@ class MarmotEngine(
         scope.coroutineContext[Job]?.cancelAndJoin()
         restoreMutex.withLock {}
         postRestoreMutex.withLock {}
+        sideEffectsMutex.withLock {}
         stateTransitionMutex.withLock {}
         initializedRouter?.awaitIdle()
     }
@@ -1357,7 +1371,7 @@ class MarmotEngine(
     private suspend fun applyConfirmedCommitSideEffects(
         obligation: MarmotPublishObligation,
         allowFollowUp: Boolean,
-    ) = sideEffectsMutex.withLock {
+    ) = withSideEffectsLock {
         // The room follows the state it just gained -- a member removed, a group
         // disbanded -- without a caption for what this device asked for itself,
         // which was written when it asked. A disband that has a step left takes it.
@@ -1367,8 +1381,8 @@ class MarmotEngine(
         // ONLY AFTER room lookup, membership reconciliation, continueDisband, and step() itself
         // succeed so a transient failure never drops the required second step.
         val chatRoomId = database.marmotRoutingDao().chatRoomIdFor(obligation.groupId)
-        val localChatRoom = database.chatRoomDao().findChatRoomById(chatRoomId) ?: return@withLock
-        val group = groupManager.getGroup(obligation.groupId) ?: return@withLock
+        val localChatRoom = database.chatRoomDao().findChatRoomById(chatRoomId) ?: return@withSideEffectsLock
+        val group = groupManager.getGroup(obligation.groupId) ?: return@withSideEffectsLock
         val priorIncarnations = runCatching {
             PromotionManager.allMemberIncarnations(MlsGroup.restore(obligation.priorState))
         }.getOrNull()
@@ -1392,10 +1406,12 @@ class MarmotEngine(
             priorIncarnations = priorIncarnations,
             commitMembershipDelta = commitMembershipDelta,
         )
+        check(active) { "The profile's Marmot engine has been retired" }
         database.marmotOutboundDao().continueDisband(localChatRoom)
         if (allowFollowUp) {
             val step = peekFollowUpForObligation(obligation.obligationId)
             if (step != null) {
+                check(active) { "The profile's Marmot engine has been retired" }
                 try {
                     step()
                 } catch (t: Throwable) {
