@@ -8,6 +8,7 @@ import com.vitorpamplona.marmot.MarmotOutboundProcessor
 import com.vitorpamplona.marmot.client.MarmotManager
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.MlsGroupManager
+import com.vitorpamplona.marmot.groups.MlsGroupStateStore
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageRotationManager
 import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
 import com.vitorpamplona.marmot.protocolCore.LocalOutboundGate
@@ -31,6 +32,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -93,15 +95,25 @@ import mobi.giza.compose.extensions.exporterSecret
 class MarmotEngine(
     private val database: GizaDatabase,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-    managerFactory: (RoomMlsGroupStateStore, RoomPublishObligationStore) -> MarmotManager? = { _, _ -> null },
-    private val restorePreflight: suspend () -> Unit = {},
+    internal val deviceStores: DeviceGroupStores? = null,
+    managerFactory: (MlsGroupStateStore, RoomPublishObligationStore) -> MarmotManager? = { _, _ -> null },
+    private val restorePreflight: suspend () -> Unit = { deviceStores?.preflightRecovery() },
 ) {
     private val logger = Logger.withTag("MarmotEngine")
 
-    val store = RoomMlsGroupStateStore(database)
-    private val obligationStore = RoomPublishObligationStore(database)
+    @kotlin.concurrent.Volatile
+    private var active = true
+
+    internal val isActive: Boolean
+        get() = active
+
+    private val roomStore = RoomMlsGroupStateStore(database) { active }
+    val store: EngineMlsGroupStateStore = deviceStores?.let {
+        RoutedMlsGroupStateStore(database, roomStore, it.mls) { active }
+    } ?: roomStore
+    private val obligationStore = RoomPublishObligationStore(database) { active }
     // The factory receives these exact stores, so an injected manager cannot write through another pair.
-    private val manager = managerFactory(store, obligationStore)
+    internal val manager = managerFactory(store, obligationStore)
     val groupManager = manager?.groupManager ?: MlsGroupManager(store)
     val inbound = manager?.inboundProcessor ?: MarmotInboundProcessor(groupManager, KeyPackageRotationManager())
     val outbound = manager?.outboundProcessor ?: MarmotOutboundProcessor(groupManager)
@@ -113,7 +125,14 @@ class MarmotEngine(
      */
     val gate = manager?.publishGate ?: MarmotPublishGate(groupManager, obligationStore)
 
+    @kotlin.concurrent.Volatile
+    private var initializedRouter: DeviceGroupRouter? = null
+    internal val deviceGroupRouter: DeviceGroupRouter? by lazy {
+        manager?.let { DeviceGroupRouter(this, database, it.publisher, deviceStores).also { router -> initializedRouter = router } }
+    }
+
     private val restoreMutex = Mutex()
+    private val postRestoreMutex = Mutex()
 
     /**
      * Serializes live MLS state transitions ([processGroupEvent], [prepareGatedCommit],
@@ -135,20 +154,41 @@ class MarmotEngine(
      * concurrent `replayConfirmedSideEffects` calls are single-flight.
      */
     private val sideEffectsMutex = Mutex()
+    internal var afterStateTransitionEntryCheckForTest: (() -> Unit)? = null
+    internal var afterSideEffectsEntryCheckForTest: (() -> Unit)? = null
 
-    private suspend fun <T> withStateTransitionLock(block: suspend () -> T): T =
-        database.useWriterConnection {
+    private suspend fun <T> withStateTransitionLock(block: suspend () -> T): T {
+        check(active) { "The profile's Marmot engine has been retired" }
+        afterStateTransitionEntryCheckForTest?.invoke()
+        return database.useWriterConnection {
             stateTransitionMutex.withLock {
+                check(active) { "The profile's Marmot engine has been retired" }
                 block()
             }
         }
+    }
 
-    private suspend fun <T> withStateTransitionLockContext(block: suspend (inOuterTx: Boolean) -> T): T =
-        database.useWriterConnection { transactor ->
+    private suspend fun <T> withStateTransitionLockContext(block: suspend (inOuterTx: Boolean) -> T): T {
+        check(active) { "The profile's Marmot engine has been retired" }
+        return database.useWriterConnection { transactor ->
             stateTransitionMutex.withLock {
+                check(active) { "The profile's Marmot engine has been retired" }
                 block(transactor.inTransaction())
             }
         }
+    }
+
+    private suspend fun <T> withSideEffectsLock(block: suspend () -> T): T {
+        check(active) { "The profile's Marmot engine has been retired" }
+        afterSideEffectsEntryCheckForTest?.invoke()
+        return sideEffectsMutex.withLock {
+            check(active) { "The profile's Marmot engine has been retired" }
+            block()
+        }
+    }
+
+    internal suspend fun <T> withSideEffectsForTest(block: suspend () -> T): T =
+        withSideEffectsLock(block)
 
     /**
      * Reconciles `gate`'s in-memory pending obligations AND outbound gates (`DISBANDING` /
@@ -281,6 +321,9 @@ class MarmotEngine(
     @kotlin.concurrent.Volatile
     private var restored = false
 
+    @kotlin.concurrent.Volatile
+    private var postRestoreComplete = false
+
     internal var beforeEnvelopePreparationRecheckForTest: (suspend () -> Unit)? = null
 
     /**
@@ -296,7 +339,19 @@ class MarmotEngine(
         withStateTransitionLock { block() }
 
     internal fun cancelForWipe() {
+        active = false
         scope.cancel()
+    }
+
+    /** Cancels engine work and waits for in-flight restore, transition, and router work to exit. */
+    internal suspend fun awaitDrained() {
+        active = false
+        scope.coroutineContext[Job]?.cancelAndJoin()
+        restoreMutex.withLock {}
+        postRestoreMutex.withLock {}
+        sideEffectsMutex.withLock {}
+        stateTransitionMutex.withLock {}
+        initializedRouter?.awaitIdle()
     }
 
     /**
@@ -306,21 +361,50 @@ class MarmotEngine(
      * retained, so a restored group is tracked before its first inbound commit.
      */
     suspend fun ensureRestored() {
-        if (restored) return
+        check(active) { "The profile's Marmot engine has been retired" }
+        if (restored && (manager == null || postRestoreComplete)) return
+        database.drainRetiredEngines(excluding = this)
+        check(active) { "The profile's Marmot engine has been retired" }
         restoreMutex.withLock {
-            if (restored) return
-            if (manager != null) {
-                restorePreflight()
-                manager.restoreAll()
-            } else {
+            check(active) { "The profile's Marmot engine has been retired" }
+            if (!restored) {
+                if (manager != null) restorePreflight()
                 groupManager.restoreAll()
-                groupManager.activeGroupIds().forEach { inbound.trackGroup(it) }
+                val activeGroups = groupManager.activeGroupIds()
+                if (manager != null) {
+                    val expectedGroups = store.listGroups()
+                    check(expectedGroups.all { it in activeGroups }) {
+                        "Marmot restore skipped one or more persisted groups"
+                    }
+                    manager.subscriptionManager.syncWithGroupManager(activeGroups)
+                }
+                activeGroups.forEach { inbound.trackGroup(it) }
                 // After the groups: an obligation restored names states of a group the
                 // manager has to hold already.
                 gate.restore()
+                if (manager != null) {
+                    manager.keyPackageRotationManager.restoreFromStore()
+                    manager.deviceGroups?.start()
+                    // Ordinary-room retries belong to Giza's owner-stamped broadcast reconciliation.
+                    // Retry only this owner's hidden groups here, never another profile's obligations.
+                    deviceStores?.mls?.listGroups()?.forEach { groupId ->
+                        manager.retryPendingPublishObligations(onlyGroupId = groupId)
+                    }
+                }
+                check(active) { "The profile's Marmot engine has been retired" }
+                restored = true
+                logger.d("Restored ${groupManager.activeGroupIds().size} group(s)")
             }
-            restored = true
-            logger.d("Restored ${groupManager.activeGroupIds().size} group(s)")
+        }
+        if (manager != null && !postRestoreComplete) {
+            postRestoreMutex.withLock {
+                check(active) { "The profile's Marmot engine has been retired" }
+                if (!postRestoreComplete) {
+                    deviceGroupRouter?.flushPendingWelcomes()
+                    deviceGroupRouter?.completePendingFirstCommit()
+                    postRestoreComplete = true
+                }
+            }
         }
     }
 
@@ -409,7 +493,10 @@ class MarmotEngine(
             val result = RetainedEpochAppGuard.processGroupEventVerified(groupManager, inbound, groupEvent)
             if (result is GroupEventResult.ApplicationMessage) {
                 val encoded = groupManager.readGroup(result.groupId) { it.saveState().encodeTls() }
-                if (encoded != null) store.save(result.groupId, encoded, advanceRollbackEpoch = false)
+                if (encoded != null) {
+                    check(active) { "The profile's Marmot engine has been retired" }
+                    store.save(result.groupId, encoded, advanceRollbackEpoch = false)
+                }
             }
             result
         }
@@ -1288,7 +1375,7 @@ class MarmotEngine(
     private suspend fun applyConfirmedCommitSideEffects(
         obligation: MarmotPublishObligation,
         allowFollowUp: Boolean,
-    ) = sideEffectsMutex.withLock {
+    ) = withSideEffectsLock {
         // The room follows the state it just gained -- a member removed, a group
         // disbanded -- without a caption for what this device asked for itself,
         // which was written when it asked. A disband that has a step left takes it.
@@ -1298,8 +1385,8 @@ class MarmotEngine(
         // ONLY AFTER room lookup, membership reconciliation, continueDisband, and step() itself
         // succeed so a transient failure never drops the required second step.
         val chatRoomId = database.marmotRoutingDao().chatRoomIdFor(obligation.groupId)
-        val localChatRoom = database.chatRoomDao().findChatRoomById(chatRoomId) ?: return@withLock
-        val group = groupManager.getGroup(obligation.groupId) ?: return@withLock
+        val localChatRoom = database.chatRoomDao().findChatRoomById(chatRoomId) ?: return@withSideEffectsLock
+        val group = groupManager.getGroup(obligation.groupId) ?: return@withSideEffectsLock
         val priorIncarnations = runCatching {
             PromotionManager.allMemberIncarnations(MlsGroup.restore(obligation.priorState))
         }.getOrNull()
@@ -1323,10 +1410,12 @@ class MarmotEngine(
             priorIncarnations = priorIncarnations,
             commitMembershipDelta = commitMembershipDelta,
         )
+        check(active) { "The profile's Marmot engine has been retired" }
         database.marmotOutboundDao().continueDisband(localChatRoom)
         if (allowFollowUp) {
             val step = peekFollowUpForObligation(obligation.obligationId)
             if (step != null) {
+                check(active) { "The profile's Marmot engine has been retired" }
                 try {
                     step()
                 } catch (t: Throwable) {
