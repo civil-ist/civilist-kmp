@@ -29,24 +29,26 @@ class DeliveryReceiptSettingsStore(private val database: GizaDatabase) {
      * switch was turned off would otherwise still go out, which is not what the person chose.
      */
     suspend fun save(userPublicKey: HexKey, enabled: Boolean) {
-        database.withWriteTransaction {
-            database.deliveryReceiptDao().upsertSetting(DeliveryReceiptSetting(userPublicKey, enabled, Clock.System.now()))
-            if (!enabled) {
-                database.deliveryReceiptDao().dropUnsent(userPublicKey)
-                database.marmotInnerEventDao().deleteUnpublishedByPublicKeyAndKind(
-                    publicKey = userPublicKey,
-                    kind = DeliveryReceipt.KIND,
+        // The setting, queue revocation, and worker cancellation are one non-cancellable operation:
+        // cancellation at Room's commit/resume boundary must not strand a registered publisher.
+        withContext(NonCancellable) {
+            database.withWriteTransaction {
+                database.deliveryReceiptDao().upsertSetting(
+                    DeliveryReceiptSetting(userPublicKey, enabled, Clock.System.now())
                 )
-                database.broadcastNostrEventRequestDao().deleteUnfinishedByMarmotSenderAndKind(
-                    publicKey = userPublicKey,
-                    kind = DeliveryReceipt.KIND,
-                )
+                if (!enabled) {
+                    database.deliveryReceiptDao().dropUnsent(userPublicKey)
+                    database.marmotInnerEventDao().deleteUnpublishedByPublicKeyAndKind(
+                        publicKey = userPublicKey,
+                        kind = DeliveryReceipt.KIND,
+                    )
+                    database.broadcastNostrEventRequestDao().deleteUnfinishedByMarmotSenderAndKind(
+                        publicKey = userPublicKey,
+                        kind = DeliveryReceipt.KIND,
+                    )
+                }
             }
-        }
-        if (!enabled) {
-            withContext(NonCancellable) {
-                database.deliveryReceiptDispatchRegistry.cancelForSender(userPublicKey)
-            }
+            if (!enabled) database.deliveryReceiptDispatchRegistry.cancelForSender(userPublicKey)
         }
     }
 
