@@ -1,6 +1,8 @@
 package mobi.giza.compose.managers
 
 import androidx.room3.Room
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
 import com.vitorpamplona.marmot.client.MarmotIngestResult
 import com.vitorpamplona.marmot.client.MarmotManager
 import com.vitorpamplona.marmot.client.MarmotPublisher
@@ -16,6 +18,7 @@ import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import fr.acinq.phoenix.security.JvmKeyStore
+import fr.acinq.phoenix.security.KeyStoreNames
 import fr.acinq.phoenix.security.keyStoreEncryption
 import java.io.File
 import java.nio.file.Files
@@ -40,8 +43,10 @@ import mobi.giza.compose.database.model.MarmotDeviceGroupRetainedEpoch
 import mobi.giza.compose.database.model.MarmotDeviceGroupState
 import mobi.giza.compose.security.DatabaseSecretCipher
 import mobi.giza.compose.security.DatabaseSecretDecryptionException
+import mobi.giza.compose.security.DatabaseSecretKeyException
 import mobi.giza.compose.security.DatabaseSecretKeySource
 import mobi.giza.compose.security.DatabaseSecretKeyStore
+import mobi.giza.compose.security.loadPlatformStateEpoch
 import okio.Path.Companion.toPath
 
 @OptIn(ExperimentalEncodingApi::class)
@@ -802,6 +807,213 @@ class DeviceGroupStoresHardeningJvmTest {
                 assertNotNull(corruptDev.db.rawMarmotDeviceGroupStateDao().get(ownerUpper, groupIdMixed))
                 corruptDev.db.close()
             }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun sliceForWalScan(ciphertext: ByteArray): ByteArray {
+        val len = minOf(ciphertext.size, 128)
+        assertTrue(len >= 48, "Ciphertext too short for reliable raw scan: $len")
+        return ciphertext.copyOf(len)
+    }
+
+    private fun containsBytes(haystack: ByteArray, needle: ByteArray): Boolean {
+        if (needle.isEmpty() || needle.size > haystack.size) return false
+        outer@ for (i in 0..(haystack.size - needle.size)) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun dbFilesContainSlice(directory: File, needle: ByteArray): Boolean =
+        listOf("aux.db", "aux.db-wal", "aux.db-shm")
+            .map { File(directory, it) }
+            .filter { it.isFile }
+            .any { containsBytes(it.readBytes(), needle) }
+
+    private fun openBlockingWalReader(directory: File): androidx.sqlite.SQLiteConnection {
+        val conn = BundledSQLiteDriver().open(File(directory, "aux.db").absolutePath)
+        conn.execSQL("PRAGMA journal_mode = WAL")
+        conn.execSQL("BEGIN")
+        conn.prepare("SELECT COUNT(*) FROM MarmotDeviceGroupBlob").use { stmt ->
+            stmt.step()
+        }
+        return conn
+    }
+
+    private fun closeBlockingWalReader(conn: androidx.sqlite.SQLiteConnection) {
+        try {
+            conn.execSQL("COMMIT")
+        } catch (_: Throwable) {
+        }
+        conn.close()
+    }
+
+    @Test
+    fun `retained-epoch replacement and group delete defer epoch finalization under busy reader and scrub on crash recovery`() = runBlocking {
+        val dir = Files.createTempDirectory("giza-dg-scrub-crash").toFile()
+        JvmKeyStore.unlock("giza-dg-scrub-crash".toCharArray(), dir)
+        keyStoreEncryption("PHOENIX_KEY_NO_AUTH", byteArrayOf(0))
+        try {
+            val account = KeyPair()
+            val owner = account.pubKey.toHexKey().lowercase()
+            val devDir = dir.resolve("a")
+            val dev = PersistentDevice(account, openPersistentDb(devDir))
+            val peer = PersistentDevice(account, openPersistentDb(dir.resolve("b")))
+            dev.engine.ensureRestored()
+            peer.engine.ensureRestored()
+            val groupId = linkDevices(dev, peer, 1_800_000_000L)
+            peer.db.close()
+
+            val rawRetainedBlob = assertNotNull(dev.db.rawMarmotDeviceGroupBlobDao().get(owner, "retained_epochs:$groupId"))
+            val retainedSlice = sliceForWalScan(rawRetainedBlob.bytes)
+            val rawStateRow = assertNotNull(dev.db.rawMarmotDeviceGroupStateDao().get(owner, groupId))
+            val stateSlice = sliceForWalScan(assertNotNull(rawStateRow.state))
+            val anchorId = assertNotNull(dev.db.secretCipherHolder.currentAnchorIdForTest())
+            val keyDirPath = devDir.absolutePath.toPath()
+
+            assertTrue(dbFilesContainSlice(devDir, retainedSlice))
+            assertTrue(dbFilesContainSlice(devDir, stateSlice))
+
+            // 1. Busy reader blocks verified WAL+VACUUM scrub during saveRetainedEpochs(emptyList()):
+            // platform epoch remains pending [C, C+1] until reader releases and flush completes.
+            val epochBeforeReplace = dev.db.secretCipherHolder.currentCommittedStateEpoch()
+            val reader1 = openBlockingWalReader(devDir)
+            try {
+                assertFailsWith<DatabaseSecretKeyException> {
+                    dev.stores.mls.saveRetainedEpochs(groupId, emptyList())
+                }
+                val pendingSnapshot = assertNotNull(loadPlatformStateEpoch(anchorId, keyDirPath, KeyStoreNames.KEY_NO_AUTH))
+                assertEquals(epochBeforeReplace, pendingSnapshot.committedEpoch)
+                assertEquals(epochBeforeReplace + 1L, pendingSnapshot.pendingEpoch)
+            } finally {
+                closeBlockingWalReader(reader1)
+            }
+
+            assertTrue(dev.db.flushPendingStateEpochCommit())
+            val finalizedSnapshot = assertNotNull(loadPlatformStateEpoch(anchorId, keyDirPath, KeyStoreNames.KEY_NO_AUTH))
+            assertEquals(epochBeforeReplace + 1L, finalizedSnapshot.committedEpoch)
+            assertNull(finalizedSnapshot.pendingEpoch)
+            assertFalse(dbFilesContainSlice(devDir, retainedSlice))
+
+            // 2. Post-commit / pre-scrub crash on mls.delete(groupId): simulate crash by closing DB without flush,
+            // release blocking reader, and verify cold reopen runs verified WAL+VACUUM scrub before retiring C.
+            val epochBeforeDelete = dev.db.secretCipherHolder.currentCommittedStateEpoch()
+            val reader2 = openBlockingWalReader(devDir)
+            try {
+                assertFailsWith<DatabaseSecretKeyException> {
+                    dev.stores.mls.delete(groupId)
+                }
+                val pendingDeleteSnapshot = assertNotNull(loadPlatformStateEpoch(anchorId, keyDirPath, KeyStoreNames.KEY_NO_AUTH))
+                assertEquals(epochBeforeDelete, pendingDeleteSnapshot.committedEpoch)
+                assertEquals(epochBeforeDelete + 1L, pendingDeleteSnapshot.pendingEpoch)
+                assertTrue(dbFilesContainSlice(devDir, stateSlice))
+                dev.db.close()
+            } finally {
+                closeBlockingWalReader(reader2)
+            }
+
+            val reopened = PersistentDevice(account, openPersistentDb(devDir))
+            reopened.engine.ensureRestored()
+            val postCrashSnapshot = assertNotNull(loadPlatformStateEpoch(anchorId, keyDirPath, KeyStoreNames.KEY_NO_AUTH))
+            assertEquals(epochBeforeDelete + 1L, postCrashSnapshot.committedEpoch)
+            assertNull(postCrashSnapshot.pendingEpoch)
+            assertNull(reopened.stores.mls.load(groupId))
+            reopened.db.close()
+            assertFalse(dbFilesContainSlice(devDir, stateSlice))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `preflightRecovery canonicalization defers epoch finalization under busy reader and scrubs legacy row on crash recovery`() = runBlocking {
+        val dir = Files.createTempDirectory("giza-dg-canon-crash").toFile()
+        JvmKeyStore.unlock("giza-dg-canon-crash".toCharArray(), dir)
+        keyStoreEncryption("PHOENIX_KEY_NO_AUTH", byteArrayOf(0))
+        try {
+            val account = KeyPair()
+            val ownerLower = account.pubKey.toHexKey().lowercase()
+            val ownerUpper = ownerLower.uppercase()
+
+            val seedA = PersistentDevice(account, openPersistentDb(dir.resolve("seed-a")))
+            val seedB = PersistentDevice(account, openPersistentDb(dir.resolve("seed-b")))
+            seedA.engine.ensureRestored()
+            seedB.engine.ensureRestored()
+            val groupIdLower = linkDevices(seedA, seedB, 1_800_000_000L)
+            val groupIdMixed = groupIdLower.mapIndexed { idx, ch ->
+                if (idx % 2 == 0) ch.uppercaseChar() else ch.lowercaseChar()
+            }.joinToString("")
+            val stateRow = assertNotNull(seedA.db.marmotDeviceGroupStateDao().get(ownerLower, groupIdLower))
+            seedA.db.close()
+            seedB.db.close()
+
+            val legacyDir = dir.resolve("legacy")
+            openPersistentDb(legacyDir).let { initDb ->
+                initDb.marmotDeviceGroupBlobDao().upsert(MarmotDeviceGroupBlob(ownerLower, "init_seed", ByteArray(1)))
+                initDb.marmotDeviceGroupBlobDao().delete(ownerLower, "init_seed")
+                initDb.close()
+            }
+            val dek = assertNotNull(DatabaseSecretKeyStore.loadExisting(legacyDir.absolutePath.toPath())).dek
+            val rawCipher = DatabaseSecretCipher(dek)
+            val encryptedLegacyState = rawCipher.encryptBytes(
+                assertNotNull(stateRow.state),
+                "MarmotDeviceGroupState",
+                "state",
+                "$ownerUpper:$groupIdMixed",
+            )
+            val legacyStateSlice = sliceForWalScan(encryptedLegacyState)
+
+            openPersistentDb(legacyDir).also { databases += it }.let { legacyDb ->
+                legacyDb.rawMarmotDeviceGroupStateDao().upsert(
+                    MarmotDeviceGroupState(
+                        ownerPublicKey = ownerUpper,
+                        nostrGroupId = groupIdMixed,
+                        state = encryptedLegacyState,
+                        senderRatchet = stateRow.senderRatchet?.let { rawCipher.encryptBytes(it, "MarmotDeviceGroupState", "senderRatchet", "$ownerUpper:$groupIdMixed") },
+                        convergenceWindow = stateRow.convergenceWindow?.let { rawCipher.encryptBytes(it, "MarmotDeviceGroupState", "convergenceWindow", "$ownerUpper:$groupIdMixed") },
+                    ),
+                )
+                legacyDb.close()
+            }
+            assertTrue(dbFilesContainSlice(legacyDir, legacyStateSlice))
+
+            val keyDirPath = legacyDir.absolutePath.toPath()
+            val blockedDev = PersistentDevice(account, openPersistentDb(legacyDir), ownerArg = ownerLower)
+            blockedDev.db.marmotDeviceGroupStateDao().listGroups(ownerLower)
+            val anchorId = assertNotNull(blockedDev.db.secretCipherHolder.currentAnchorIdForTest())
+            val epochBefore = blockedDev.db.secretCipherHolder.currentCommittedStateEpoch()
+
+            val reader = openBlockingWalReader(legacyDir)
+            try {
+                assertFailsWith<DatabaseSecretKeyException> {
+                    blockedDev.stores.preflightRecovery()
+                }
+                val pendingSnapshot = assertNotNull(loadPlatformStateEpoch(anchorId, keyDirPath, KeyStoreNames.KEY_NO_AUTH))
+                assertEquals(epochBefore, pendingSnapshot.committedEpoch)
+                assertEquals(epochBefore + 1L, pendingSnapshot.pendingEpoch)
+                assertTrue(dbFilesContainSlice(legacyDir, legacyStateSlice))
+                blockedDev.db.close()
+            } finally {
+                closeBlockingWalReader(reader)
+            }
+
+            // Cold reopen recovers [epochBefore, epochBefore + 1], scrubs legacy ciphertext from WAL/DB, and restores group.
+            val reopened = PersistentDevice(account, openPersistentDb(legacyDir), ownerArg = ownerLower)
+            reopened.stores.preflightRecovery()
+            val finalizedSnapshot = assertNotNull(loadPlatformStateEpoch(anchorId, keyDirPath, KeyStoreNames.KEY_NO_AUTH))
+            assertEquals(epochBefore + 1L, finalizedSnapshot.committedEpoch)
+            assertNull(finalizedSnapshot.pendingEpoch)
+            assertFalse(dbFilesContainSlice(legacyDir, legacyStateSlice))
+
+            reopened.engine.ensureRestored()
+            assertNotNull(reopened.manager.groupManager.getGroup(groupIdLower))
+            reopened.db.close()
+            assertFalse(dbFilesContainSlice(legacyDir, legacyStateSlice))
         } finally {
             dir.deleteRecursively()
         }

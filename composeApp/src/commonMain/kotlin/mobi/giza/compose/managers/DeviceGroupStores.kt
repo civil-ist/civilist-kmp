@@ -67,12 +67,11 @@ class DeviceGroupStores(
         override suspend fun delete(nostrGroupId: String) {
             checkActive()
             val groupId = nostrGroupId.lowercase()
-            database.withMonotonicStateAdvance {
-                database.marmotDeviceGroupBlobDao().delete(owner, retainedEpochsBlobName(groupId))
-                database.marmotDeviceGroupRetainedEpochDao().delete(owner, groupId)
-                database.marmotDeviceGroupStateDao().delete(owner, groupId)
+            database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+                database.marmotDeviceGroupBlobDao().deleteIgnoringOwnerCase(owner, retainedEpochsBlobName(groupId))
+                database.marmotDeviceGroupRetainedEpochDao().deleteIgnoringCase(owner, groupId)
+                database.marmotDeviceGroupStateDao().deleteIgnoringCase(owner, groupId)
             }
-            database.scrubFreedPages()
         }
 
         override suspend fun listGroups(): List<String> = database.marmotDeviceGroupStateDao().listGroups(owner)
@@ -82,16 +81,15 @@ class DeviceGroupStores(
             val groupId = nostrGroupId.lowercase()
             val blobName = retainedEpochsBlobName(groupId)
             val encoded = if (retainedSecrets.isEmpty()) null else encodeRetainedEpochs(retainedSecrets)
-            database.withMonotonicStateAdvance {
+            database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
                 val blobDao = database.marmotDeviceGroupBlobDao()
                 if (encoded == null) {
-                    blobDao.delete(owner, blobName)
+                    blobDao.deleteIgnoringOwnerCase(owner, blobName)
                 } else {
                     blobDao.upsert(MarmotDeviceGroupBlob(owner, blobName, encoded))
                 }
-                database.marmotDeviceGroupRetainedEpochDao().delete(owner, groupId)
+                database.marmotDeviceGroupRetainedEpochDao().deleteIgnoringCase(owner, groupId)
             }
-            database.scrubFreedPages()
         }
 
         override suspend fun loadRetainedEpochs(nostrGroupId: String): List<ByteArray> {
@@ -150,10 +148,9 @@ class DeviceGroupStores(
 
         override suspend fun delete() {
             checkActive()
-            database.withMonotonicStateAdvance {
-                database.marmotDeviceGroupBlobDao().delete(owner, KEY_PACKAGE_ROTATION)
+            database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+                database.marmotDeviceGroupBlobDao().deleteIgnoringOwnerCase(owner, KEY_PACKAGE_ROTATION)
             }
-            database.scrubFreedPages()
         }
     }
 
@@ -177,14 +174,16 @@ class DeviceGroupStores(
             val current = loadPendingLinkWelcomes()
             val remaining = current.filterNot { it.eventId == eventId }
             if (remaining.size == current.size) return
-            if (remaining.isEmpty()) {
-                database.withMonotonicStateAdvance {
-                    database.marmotDeviceGroupBlobDao().delete(owner, PENDING_LINK_WELCOMES)
+            database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+                val blobDao = database.marmotDeviceGroupBlobDao()
+                if (remaining.isEmpty()) {
+                    blobDao.deleteIgnoringOwnerCase(owner, PENDING_LINK_WELCOMES)
+                } else {
+                    blobDao.upsert(
+                        MarmotDeviceGroupBlob(owner, PENDING_LINK_WELCOMES, encodePendingLinkWelcomes(remaining)),
+                    )
                 }
-            } else {
-                saveBlob(PENDING_LINK_WELCOMES, encodePendingLinkWelcomes(remaining))
             }
-            database.scrubFreedPages()
         }
     }
 
@@ -275,7 +274,7 @@ class DeviceGroupStores(
             groupsNeedingLegacyCanonicalization.isNotEmpty()
         ) {
             checkActive()
-            database.withMonotonicStateAdvance {
+            database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
                 legacyKnownBlobs.forEach { blob ->
                     blobDao.upsert(blob.copy(ownerPublicKey = owner))
                 }
@@ -290,13 +289,12 @@ class DeviceGroupStores(
                     stateDao.upsert(row.copy(ownerPublicKey = owner, nostrGroupId = row.nostrGroupId.lowercase()))
                 }
                 groupsNeedingLegacyCanonicalization.forEach { normalizedGroupId ->
-                    retainedDao.delete(owner, normalizedGroupId)
+                    retainedDao.deleteIgnoringCase(owner, normalizedGroupId)
                     allLegacyRetainedByGroup.getValue(normalizedGroupId).forEach { row ->
                         retainedDao.upsert(row.copy(ownerPublicKey = owner, nostrGroupId = normalizedGroupId))
                     }
                 }
             }
-            database.scrubFreedPages()
         }
     }
 
