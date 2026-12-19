@@ -300,16 +300,21 @@ abstract class MarmotOutboundDao(
         // The invitee needs a Participant row before the Welcome is sealed: sealGiftWrapPayload
         // walks the participants of the room to decide who to wrap for, so without this the
         // Welcome produced no gift wraps at all and sat unsealed forever.
-        database.participantDao().upsert(
-            listOf(
-                Participant(
-                    participantPublicKey = peerPublicKey,
-                    chatRoomId = localChatRoom.chatRoom.id,
-                    relayHint = relays.first(),
-                    joinedEpoch = mlsGroup.epoch + 1L,
+        if (localChatRoom.localParticipants.none {
+                it.participant.deletedAt == null && it.participant.participantPublicKey.equals(peerPublicKey, ignoreCase = true)
+            }
+        ) {
+            database.participantDao().upsert(
+                listOf(
+                    Participant(
+                        participantPublicKey = peerPublicKey,
+                        chatRoomId = localChatRoom.chatRoom.id,
+                        relayHint = relays.first(),
+                        joinedEpoch = mlsGroup.epoch + 1L,
+                    )
                 )
             )
-        )
+        }
 
         inviteMember(
             chatRoomId = localChatRoom.chatRoom.id,
@@ -414,8 +419,12 @@ abstract class MarmotOutboundDao(
         // Participant rows must exist before any Welcome is sealed:
         // sealGiftWrapPayload walks the room's participants to decide who to wrap
         // for, so without these the Welcomes produce no gift wraps and sit unsealed.
+        val existingAccounts = localChatRoom.localParticipants
+            .filter { it.participant.deletedAt == null }
+            .map { it.participant.participantPublicKey.lowercase() }
+            .toSet()
         database.participantDao().upsert(
-            peers.map { (peerPublicKey, _) ->
+            peers.map { it.first }.distinctBy { it.lowercase() }.filterNot { it.lowercase() in existingAccounts }.map { peerPublicKey ->
                 Participant(
                     participantPublicKey = peerPublicKey,
                     chatRoomId = localChatRoom.chatRoom.id,
@@ -1026,10 +1035,10 @@ abstract class MarmotOutboundDao(
         val engine = database.marmotEngine
         val group = engine.groupFor(localChatRoom.routingId)
             ?: throw MarmotMissingChatGroupException("No live group for ${localChatRoom.chatRoom.id}")
-        val leafIndex = group.members()
-            .firstOrNull { (_, leaf) -> (leaf.credential as? Credential.Basic)?.identity?.toHexKey() == memberPublicKey }
-            ?.first
-            ?: throw IllegalArgumentException("$memberPublicKey is not in the group")
+        val leafIndices = group.members()
+            .filter { (_, leaf) -> (leaf.credential as? Credential.Basic)?.identity?.toHexKey() == memberPublicKey }
+            .map { it.first }
+        if (leafIndices.isEmpty()) throw IllegalArgumentException("$memberPublicKey is not in the group")
 
         // A robust group keeps at least two admins, and never fewer than its
         // quorum: they are its share holders. docs/member-admin-promotion.md, R3.
@@ -1047,7 +1056,7 @@ abstract class MarmotOutboundDao(
             GovernanceManager.propose(
                 database, localChatRoom, localChatRoom.chatRoom.userPublicKey,
                 thenRotateWithout = memberPublicKey.takeIf { holdsLiveShare(localChatRoom, it) },
-                propose = GovernanceManager.removal(leafIndex, memberPublicKey, admins),
+                propose = GovernanceManager.removal(leafIndices, memberPublicKey, admins),
             )
             return
         }
@@ -1063,7 +1072,7 @@ abstract class MarmotOutboundDao(
             return
         }
 
-        publishGatedCommit(localChatRoom) { manager, id -> manager.stageRemoveMember(id, leafIndex) }
+        publishGatedCommit(localChatRoom) { manager, id -> manager.stageRemoveMembers(id, leafIndices) }
     }
 
     /**

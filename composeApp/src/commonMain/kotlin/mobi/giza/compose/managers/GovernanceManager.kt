@@ -134,6 +134,12 @@ object GovernanceManager {
         }
 
         val prepared = prepare(live, routingId, propose)
+        val readded = prepared.change.adds.map { it.account.lowercase() }.toSet()
+        check(
+            prepared.change.removes.none { it.lowercase() in prepared.postMembers && it.lowercase() !in readded },
+        ) {
+            "A whole-account removal cannot leave a device behind"
+        }
         // A disband ends the group, so no admin invariants apply to what it leaves behind.
         // Only an actual DISBANDED lifecycle state counts (not enablingDisbanding writing ACTIVE).
         if (!prepared.postDisbanded) {
@@ -496,10 +502,14 @@ object GovernanceManager {
         engine.awaitSettled(routingId)
         val live = engine.groupFor(routingId) ?: return
         val prepared = prepare(live, routingId) { }
-        // Only non-admin members' own leaves are ever exempt (MIP-03), and they must
-        // preserve post-commit admin membership and floor invariants.
-        check(GovernanceChange.isExempt(live.view(), prepared.proposals) && prepared.change == GovernanceChange()) {
-            "Only a member's own leave can be committed without the group's signature"
+        // D6 self-leave and the narrowly validated account-internal device operation are
+        // the only unsigned-by-the-room shapes. Preserve admin membership and floor invariants.
+        val accountInternal = GovernanceGate.inspect(live, prepared.commitEvent)
+            ?.let(GovernanceGate::isAccountInternalDeviceChange) == true
+        check(
+            (GovernanceChange.isExempt(live.view(), prepared.proposals) && prepared.change == GovernanceChange()) || accountInternal,
+        ) {
+            "Only a member's own leave or validated account-internal device change can be committed without the group's signature"
         }
         if (!prepared.postDisbanded) {
             check(prepared.postMembers.containsAll(prepared.postAdmins)) {
@@ -600,8 +610,12 @@ object GovernanceManager {
     // --- The changes, as the proposals a copy of the group is given ----------------
 
     /** Removing the member at [leafIndex], and their admin entry in the same commit when [admins] names [member]. */
-    fun removal(leafIndex: Int, member: HexKey, admins: Set<HexKey>): (MlsGroup) -> Unit = { copy ->
-        copy.proposeRemove(leafIndex)
+    fun removal(leafIndex: Int, member: HexKey, admins: Set<HexKey>): (MlsGroup) -> Unit =
+        removal(listOf(leafIndex), member, admins)
+
+    /** Removing every leaf of one account, never just its first matching leaf. */
+    fun removal(leafIndices: Collection<Int>, member: HexKey, admins: Set<HexKey>): (MlsGroup) -> Unit = { copy ->
+        leafIndices.distinct().sorted().forEach(copy::proposeRemove)
         if (member in admins) {
             copy.proposeAppDataUpdate(AdminPolicyV1.COMPONENT_ID, AdminPolicyV1.ofHex(admins - member).encode())
         }

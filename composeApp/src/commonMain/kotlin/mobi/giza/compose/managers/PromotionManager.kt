@@ -190,7 +190,7 @@ object PromotionManager {
      * HPKE encryption-key rotations (M2).
      */
     internal fun memberIncarnation(group: MlsGroup, member: HexKey, joinedEpoch: Long): String? =
-        group.members().firstNotNullOfOrNull { (leafIndex, leaf) ->
+        group.members().sortedBy { it.first }.firstNotNullOfOrNull { (leafIndex, leaf) ->
             val identity = (leaf.credential as? Credential.Basic)?.identity?.toHexKey()
             if (identity == member) {
                 "v3:$joinedEpoch:$leafIndex:${leaf.signatureKey.toHexKey()}:$identity"
@@ -201,9 +201,9 @@ object PromotionManager {
 
     internal fun allMemberIncarnations(group: MlsGroup): Map<HexKey, String> =
         buildMap {
-            for ((leafIndex, leaf) in group.members()) {
+            for ((leafIndex, leaf) in group.members().sortedBy { it.first }) {
                 val identity = (leaf.credential as? Credential.Basic)?.identity?.toHexKey() ?: continue
-                put(identity, "v2:$leafIndex:${leaf.signatureKey.toHexKey()}:$identity")
+                putIfAbsent(identity, "v2:$leafIndex:${leaf.signatureKey.toHexKey()}:$identity")
             }
         }
 
@@ -431,7 +431,8 @@ object PromotionManager {
                 database.marmotInnerEventDao().deleteById(request.id)
                 return@forEach
             }
-            if (room.chatRoom.userPublicKey != me || AdminGovernance.stepDownProposer(group, requester) != me) return@forEach
+            val proposer = AdminGovernance.stepDownDevice(group, requester)
+            if (room.chatRoom.userPublicKey != me || proposer == null || proposer.account != me || proposer.leafIndex != group.leafIndex) return@forEach
             // Kept, not used up, while the room's shares are being rotated: taken up by
             // the first pass after the group signs the new ones (docs/admin-change-rotation.md, A7).
             if (AdminGovernance.adminChangeHold(database, room) != null) return@forEach

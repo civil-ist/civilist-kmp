@@ -4,17 +4,20 @@ import androidx.room3.Room
 import androidx.room3.useWriterConnection
 import com.vitorpamplona.marmot.GroupEventResult
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
+import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
 import com.vitorpamplona.marmot.groups.isLocalAdmin
 import com.vitorpamplona.mls.group.GroupView
 import com.vitorpamplona.mls.group.MlsGroupPolicy
+import com.vitorpamplona.mls.group.MlsGroupState
 import com.vitorpamplona.mls.group.PendingProposal
 import com.vitorpamplona.mls.messages.CommitResult
 import com.vitorpamplona.mls.tree.Extension
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
@@ -37,6 +40,7 @@ import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.Participant
 import mobi.giza.compose.database.repository.DatabaseMarmotRepository
 import mobi.giza.compose.nostr.frost.PromotionEvents
 import mobi.giza.compose.nostr.frost.GovernanceCarrierEvent
@@ -71,11 +75,18 @@ class GovernanceGateJvmTest {
     private lateinit var routingId: String
 
     /** Dana's keyed room, governed from its first epoch, with the app in it. */
-    private suspend fun governedRoom(governed: Boolean = true) {
+    private suspend fun governedRoom(governed: Boolean = true, accountDevices: Boolean = false) {
         MarmotStandIn.seedProfile(db, userHex, "us")
         MarmotStandIn.seedProfile(db, dana.hex, "Dana")
         val keyed = MarmotRoomIdentity.describe(SharedKeyDerivation.describe("Admins."), roomId)
         routingId = dana.createGroup("keyed", if (governed) GovernanceMarker.describe(keyed, minimumAdmins = 1) else keyed)
+        if (accountDevices) {
+            dana.commitLocally(routingId) {
+                val activation = dana.manager.stageRequireAccountDevices(routingId)
+                dana.manager.installState(routingId, activation.pendingState)
+                activation.result
+            }
+        }
         dana.inviteApp(db, marmotRepository, user, routingId, roomId = roomId)
         assertEquals(governed, GovernanceGate.isGoverned(appGroup()))
     }
@@ -88,6 +99,24 @@ class GovernanceGateJvmTest {
     /** Dana's commit making the app an admin, staged and not yet installed on her side. */
     private suspend fun stagedPromotion() =
         dana.manager.stageAppDataUpdate(routingId, AdminPolicyV1.COMPONENT_ID, AdminPolicyV1.ofHex(listOf(dana.hex, userHex)).encode())
+
+    /** Dana links a second leaf to her account through the real own-device envelope. */
+    private suspend fun danaAddsDevice(): Int {
+        val device = CurrentProfileGroupFactory.createKeyPackage(dana.signer)
+        val staged = dana.manager.stageAddMember(routingId, device.keyPackage.toTlsBytes())
+        danaSays(
+            OwnCommitEvent.KIND,
+            commitEvent(staged.result).toJson(),
+            OwnCommitEvent.assembleTags(roomId, appGroup().epoch),
+        )
+        dana.manager.installState(routingId, staged.pendingState)
+        return appGroup().members().firstNotNullOfOrNull { (index, leaf) ->
+            index.takeIf {
+                index != dana.manager.getGroup(routingId)!!.leafIndex &&
+                    (leaf.credential as? com.vitorpamplona.mls.tree.Credential.Basic)?.identity?.toHexKey() == dana.hex
+            }
+        } ?: error("Dana's device leaf was not added")
+    }
 
     /** Keeps Marmot's commit exporter while deliberately bypassing its authorization checks in hostile fixtures. */
     private fun permissiveMarmotPolicy() = object : MlsGroupPolicy by MarmotGroupPolicy {
@@ -2724,5 +2753,86 @@ class GovernanceGateJvmTest {
                 mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED,
                 db.governanceProposalDao().getById(proposal.id)?.stage,
             )
+        }
+
+    @Test
+    fun `a linked device is one member and one governance vote, and a non-last device can leave`(): Unit =
+        runBlocking<Unit> {
+            governedRoom(accountDevices = true)
+            val joinedBefore = room().localParticipants.single { it.participant.participantPublicKey == dana.hex }.participant.joinedEpoch
+            val deviceLeaf = danaAddsDevice()
+
+            assertEquals(joinedBefore, room().localParticipants.single { it.participant.participantPublicKey == dana.hex }.participant.joinedEpoch)
+            assertEquals(3, appGroup().members().size)
+            assertEquals(setOf(userHex, dana.hex), appGroup().currentMemberIdentities())
+            assertEquals(setOf(dana.hex), appGroup().currentAdminIdentities())
+            assertEquals(2, Participant.fromMlsGroup(appGroup(), roomId, null).size)
+            val prepared = GovernanceManager.prepare(appGroup(), routingId) { }
+            assertEquals(setOf(userHex, dana.hex), prepared.postMembers)
+            assertEquals(setOf(dana.hex), prepared.postAdmins)
+
+            val removal = dana.manager.stageRemoveMembers(routingId, listOf(deviceLeaf))
+            danaSays(
+                OwnCommitEvent.KIND,
+                commitEvent(removal.result).toJson(),
+                OwnCommitEvent.assembleTags(roomId, appGroup().epoch),
+            )
+            dana.manager.installState(routingId, removal.pendingState)
+
+            assertEquals(2, appGroup().members().size)
+            assertEquals(setOf(userHex, dana.hex), appGroup().currentMemberIdentities())
+            assertEquals(setOf(dana.hex), appGroup().currentAdminIdentities())
+            assertEquals(2, Participant.fromMlsGroup(appGroup(), roomId, null).size)
+        }
+
+    @Test
+    fun `membership reconciliation deletes duplicate account rows`(): Unit = runBlocking<Unit> {
+        governedRoom(accountDevices = true)
+        danaAddsDevice()
+        val duplicate = Participant(participantPublicKey = dana.hex, chatRoomId = roomId, relayHint = null)
+        db.participantDao().upsert(listOf(duplicate))
+
+        MarmotInboundManager.processGroupMembershipChanges(
+            database = db,
+            localChatRoom = room(),
+            mlsGroup = appGroup(),
+            commitMembershipDelta = setOf(dana.hex),
+            accountInternalDeviceChange = true,
+        )
+
+        assertEquals(2, room().accountParticipants.size)
+        val rows = db.participantDao().findParticipantsByChatRoomId(roomId)
+        assertEquals(2, rows.size, rows.joinToString { "${it.id}:${it.participantPublicKey.take(8)}:${it.deletedAt}" })
+        assertEquals(2, room().localParticipants.count { it.participant.deletedAt == null })
+    }
+
+    @Test
+    fun `whole-account removal stages every leaf, not only the first matching leaf`(): Unit =
+        runBlocking<Unit> {
+            governedRoom(accountDevices = true)
+            appIsAdmin()
+            erinAddedSigned()
+            val admins = dana.manager.stageAppDataUpdate(
+                routingId,
+                AdminPolicyV1.COMPONENT_ID,
+                AdminPolicyV1.ofHex(listOf(dana.hex, userHex, erin.hex)).encode(),
+            )
+            danaCarries(statement(commitEvent(admins.result), GovernanceChange(admins = setOf(dana.hex, userHex, erin.hex)), appGroup().epoch))
+            dana.manager.installState(routingId, admins.pendingState)
+            danaAddsDevice()
+            roomKeyHeldBy(listOf(dana.hex, userHex, erin.hex))
+
+            db.marmotOutboundDao().removeMember(room(), dana.hex)
+            val session = assertNotNull(db.frostSigningSessionDao().getLatestSessionForChatRoom(roomId)).id
+            val proposal = db.governanceProposalDao().getBySession(session).single()
+            val pending = com.vitorpamplona.mls.group.MlsGroup.restore(
+                MlsGroupState.decodeTls(proposal.pendingStateHex.hexToByteArray()),
+                MarmotGroupPolicy,
+            )
+
+            assertFalse(dana.hex in pending.currentMemberIdentities())
+            assertEquals(setOf(userHex, erin.hex), pending.currentAdminIdentities())
+            assertEquals(setOf(userHex, erin.hex), pending.currentMemberIdentities())
+            assertEquals(2, Participant.fromMlsGroup(pending, roomId, null).size)
         }
 }

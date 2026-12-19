@@ -1,5 +1,6 @@
 package mobi.giza.compose.managers
 
+import com.vitorpamplona.marmot.appComponents.AccountDevicesV1
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
@@ -88,6 +89,7 @@ object GovernanceGate {
         val before: GroupView,
         val proposals: List<PendingProposal>,
         val committer: HexKey?,
+        val committerLeafIndex: Int,
         val after: MlsGroup,
     )
 
@@ -107,7 +109,7 @@ object GovernanceGate {
         // Identities from the group as it stood before the commit, which [group]
         // still is: the copy's view can already have a removed leaf blank.
         val before = group.view()
-        Inspection(before, seen.second, before.memberIdentityHex(seen.third), copy)
+        Inspection(before, seen.second, before.memberIdentityHex(seen.third), seen.third, copy)
     }.getOrNull()
 
     /**
@@ -390,6 +392,30 @@ object GovernanceGate {
     class Refused(val reason: String)
 
     /**
+     * A narrow governed-room exception for Marmot-validated account-internal device changes.
+     * Only inline same-account Adds/Removes are allowed, and only while the account-level
+     * member/admin sets and every GroupContext extension remain exactly unchanged. In particular,
+     * a last-leaf removal, a whole-account change, another account's proposal, or a marker/admin
+     * edit is not a device operation and still requires the room's governance envelope.
+     */
+    fun isAccountInternalDeviceChange(inspection: Inspection): Boolean {
+        if (inspection.proposals.isEmpty() || !AccountDevicesV1.isRequired(inspection.before.extensions)) return false
+        if (inspection.proposals.any { !AccountDevicesV1.isSameAccountOperation(inspection.before, inspection.committerLeafIndex, it) }) {
+            return false
+        }
+        val beforeMembers = (0 until inspection.before.leafCount)
+            .mapNotNull(inspection.before::memberIdentityHex)
+            .map { it.lowercase() }
+            .toSet()
+        val afterMembers = inspection.after.currentMemberIdentities().map { it.lowercase() }.toSet()
+        if (beforeMembers != afterMembers) return false
+        val beforeAdmins = MarmotGroupPolicy.adminIdentitiesIn(inspection.before.extensions).map { it.lowercase() }.toSet()
+        val afterAdmins = MarmotGroupPolicy.adminIdentitiesIn(inspection.after.view().extensions).map { it.lowercase() }.toSet()
+        if (beforeAdmins != afterAdmins) return false
+        return inspection.before.extensions == inspection.after.view().extensions
+    }
+
+    /**
      * The kind:445 [envelope] carries, when [group] -- the room [chatRoomId] -- may
      * apply it; otherwise why not.
      *
@@ -424,9 +450,16 @@ object GovernanceGate {
                 if (requireSignature && !GovernanceStatementEvent.authorises(envelope, chatRoomId, group.epoch, change)) {
                     return refuse("the group's signature is not on this change")
                 }
+                val postMembers = inspection.after.currentMemberIdentities().map { it.lowercase() }.toSet()
+                val readded = change.adds.map { it.account.lowercase() }.toSet()
+                if (change.removes.any { it.lowercase() in postMembers && it.lowercase() !in readded }) {
+                    return refuse("a whole-account removal cannot leave a device behind")
+                }
             }
             OwnCommitEvent.KIND -> {
-                if (!GovernanceChange.isExempt(inspection.before, inspection.proposals)) {
+                if (!GovernanceChange.isExempt(inspection.before, inspection.proposals) &&
+                    !isAccountInternalDeviceChange(inspection)
+                ) {
                     return refuse("only the group can sign a change like this one")
                 }
                 // Its author is its sender, which MLS has already authenticated: the
