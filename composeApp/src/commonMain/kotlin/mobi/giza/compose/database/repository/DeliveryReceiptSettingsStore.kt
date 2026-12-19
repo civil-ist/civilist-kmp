@@ -3,8 +3,10 @@ package mobi.giza.compose.database.repository
 import androidx.room3.withWriteTransaction
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Clock
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.DeliveryReceiptSetting
 import mobi.giza.compose.nostr.DeliveryReceipt
@@ -41,7 +43,11 @@ class DeliveryReceiptSettingsStore(private val database: GizaDatabase) {
                 )
             }
         }
-        if (!enabled) database.deliveryReceiptDispatchRegistry.cancelForSender(userPublicKey)
+        if (!enabled) {
+            withContext(NonCancellable) {
+                database.deliveryReceiptDispatchRegistry.cancelForSender(userPublicKey)
+            }
+        }
     }
 
     companion object {

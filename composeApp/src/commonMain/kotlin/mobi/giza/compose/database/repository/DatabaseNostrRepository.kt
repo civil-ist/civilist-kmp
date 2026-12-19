@@ -813,9 +813,12 @@ class DatabaseNostrRepository(
             if (current?.status == BroadcastStatus.REJECTED && !(allowRecoveryFromRejected && status == BroadcastStatus.PUBLISHED)) {
                 return@withLock
             }
-            // Cancellation cleanup only reverts an in-flight PROCESSING claim back to PENDING;
-            // never clobber a row that already transitioned to FAILED/PUBLISHED/REJECTED.
-            if (status == BroadcastStatus.PENDING && current != null && current.status != BroadcastStatus.PROCESSING) {
+            // Cancellation cleanup only reverts an existing in-flight PROCESSING claim back to
+            // PENDING. A row deleted by opt-out must stay deleted, and a terminal row must not move.
+            if (
+                status == BroadcastStatus.PENDING &&
+                (current == null || current.status != BroadcastStatus.PROCESSING)
+            ) {
                 return@withLock
             }
 
