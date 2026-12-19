@@ -26,7 +26,9 @@ import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.DeliveryReceiptAsk
 import mobi.giza.compose.database.model.NostrEvent
+import mobi.giza.compose.database.model.Participant
 import mobi.giza.compose.database.model.Profile
 import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
@@ -35,6 +37,7 @@ import mobi.giza.compose.database.repository.DatabaseMarmotRepository
 import mobi.giza.compose.database.repository.DeliveryReceiptSettingsStore
 import mobi.giza.compose.nostr.DeliveryReceipt
 import mobi.giza.compose.nostr.DeliveryStatus
+import mobi.giza.compose.nostr.MarmotDirectMessage
 
 /**
  * docs/delivery-receipts.md, Phase 7: receipts between Giza devices in Marmot groups. A member asks on
@@ -227,6 +230,38 @@ class DeliveryReceiptsJvmTest {
         assertTrue(DeliveryReceipts.everyoneAsks(db, user, roomId), "an older message overrode a newer ask")
         fromAmethyst(roomId, "turned it off", emptyArray())
         assertFalse(DeliveryReceipts.everyoneAsks(db, user, roomId))
+    }
+
+    @Test
+    fun `an unreadable direct message does not overwrite the sender's ask in a three-member group`(): Unit = runBlocking {
+        val roomId = marmotRoom()
+        settings.save(user, true)
+        seedProfile(bob)
+        db.participantDao().upsert(
+            listOf(Participant(participantPublicKey = bob, chatRoomId = roomId, relayHint = relay))
+        )
+        db.deliveryReceiptDao().upsertAsk(
+            DeliveryReceiptAsk(roomId, bob, asks = true, askedAt = TimeUtils.now().let(Instant::fromEpochSeconds))
+        )
+        fromAmethyst(roomId, "asks", arrayOf(DeliveryReceipt.REQUEST_TAG))
+        assertTrue(DeliveryReceipts.everyoneAsks(db, user, roomId))
+
+        val wrap = MarmotDirectMessage.wrap(
+            signer = amethyst.signer,
+            recipientPublicKey = bob,
+            kind = ChatEvent.KIND,
+            createdAt = TimeUtils.now() + 5,
+            tags = arrayOf(DeliveryReceipt.REQUEST_TAG),
+            content = "private",
+        )
+        val envelope = MarmotDirectMessage.envelope(amethyst.hex, bob, wrap, wrap.createdAt)
+        store(amethyst.outbound.buildAppEvent(roomId, envelope).signedEvent)
+
+        assertEquals(true, db.deliveryReceiptDao().getAsk(roomId, amethyst.hex)?.asks)
+        assertTrue(
+            DeliveryReceipts.everyoneAsks(db, user, roomId),
+            "an unreadable wrap's transport tags suppressed receipts for the whole group",
+        )
     }
 
     // -- Owing (R4, R6, R8) ------------------------------------------------------------------

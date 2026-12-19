@@ -2371,6 +2371,12 @@ abstract class NostrDao(
         val innerEventId = chatMessage.marmotInnerEventId ?: return
         val filed = database.chatMessageDao().getChatMessagesByMarmotInnerEventId(innerEventId) ?: return
         val innerEvent = database.marmotInnerEventDao().getById(innerEventId) ?: return
+        // An unreadable direct message still points at its wrap or envelope. Those transport tags
+        // say nothing about the sender's latest ask; only a successfully opened rumor may update it.
+        if (
+            filed.messageType == ChatMessage.TYPE_DIRECT_MESSAGE &&
+            (innerEvent.kind == GiftWrapEvent.KIND || innerEvent.kind == MarmotDirectMessage.ENVELOPE_KIND)
+        ) return
         mobi.giza.compose.managers.DeliveryReceipts.noteAsk(database, filed, innerEvent.tags)
         mobi.giza.compose.managers.DeliveryReceipts.owe(
             database = database,
