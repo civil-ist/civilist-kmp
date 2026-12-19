@@ -70,6 +70,7 @@ import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.dao.MarmotOutboundDao
 import mobi.giza.compose.database.dao.StoreNostrEventOutcome
 import mobi.giza.compose.managers.ChillDkgRitualManager
+import mobi.giza.compose.managers.DeviceGroupRoutingGuard
 import mobi.giza.compose.managers.ConfederationActor
 import mobi.giza.compose.managers.ConfederationRitualManager
 import mobi.giza.compose.managers.ConfederationSigningManager
@@ -1569,12 +1570,53 @@ class DatabaseNostrRepository(
         }
     }
 
+    /** Hidden pairing and device-group traffic never enters generic Nostr or chat indexing. */
+    private suspend fun routeDeviceGroupEvent(nostrEvent: NostrEvent, activeKeyPair: KeyPair): Boolean {
+        if (nostrEvent.kind != GroupEvent.KIND && nostrEvent.kind != GiftWrapEvent.KIND) return false
+        val owner = activeKeyPair.pubKey.toHexKey()
+        val groupEvent = if (nostrEvent.kind == GroupEvent.KIND) nostrEvent.toGroupEvent(owner) else null
+        val wrap = if (nostrEvent.kind == GiftWrapEvent.KIND) {
+            GiftWrapEvent(
+                id = nostrEvent.id,
+                pubKey = nostrEvent.pubKey,
+                createdAt = nostrEvent.createdAt.epochSeconds,
+                tags = nostrEvent.tags,
+                content = nostrEvent.content,
+                sig = nostrEvent.sig,
+            )
+        } else {
+            null
+        }
+        val groupId = groupEvent?.groupId()
+        if (database.deviceGroupOwner != owner) {
+            if (!DeviceGroupRoutingGuard.hasHiddenState(database, owner)) return false
+            return when {
+                groupId != null -> DeviceGroupRoutingGuard.isHiddenGroup(database, owner, groupId)
+                wrap != null -> signerOf(activeKeyPair)?.let { DeviceGroupRoutingGuard.isHiddenWrap(database, owner, wrap, it) }
+                    ?: database.marmotDeviceGroupStateDao().listGroups(owner).isNotEmpty()
+                else -> false
+            }
+        }
+        val router = database.marmotEngine.deviceGroupRouter ?: return false
+        return when {
+            groupEvent != null -> router.onGroupEvent(groupEvent)
+            wrap != null -> router.onGiftWrap(wrap)
+            else -> false
+        }
+    }
+
     override suspend fun saveNostrEvent(
         nostrEvent: NostrEvent,
         synchronizeNostrEventRequest: mobi.giza.compose.database.model.SynchronizeNostrEventRequest,
         synchronizationRelayURLs: List<String>,
         activeKeyPair: KeyPair,
     ) {
+        if (routeDeviceGroupEvent(nostrEvent, activeKeyPair)) {
+            database.synchronizeNostrEventRequestDao().upsert(
+                synchronizeNostrEventRequest.copy(nostrEventId = nostrEvent.id, status = "processed"),
+            )
+            return
+        }
         val hostKeySeed = hostKeySeedOf(activeKeyPair)
         val signer = signerOf(activeKeyPair)
         var storeOutcome = StoreNostrEventOutcome()
@@ -1637,6 +1679,10 @@ class DatabaseNostrRepository(
         synchronizationRelayURLs: List<String>,
         activeKeyPair: KeyPair
     ) {
+        if (routeDeviceGroupEvent(nostrEvent, activeKeyPair)) {
+            database.negentropySynchronizeRequestDao().upsert(negentropySynchronizeRequest.copy(status = "processed"))
+            return
+        }
         val hostKeySeed = hostKeySeedOf(activeKeyPair)
         val signer = signerOf(activeKeyPair)
         // Under the same lock as the other overloads. storeNostrEvent reads the event, then
@@ -1702,6 +1748,7 @@ class DatabaseNostrRepository(
         level: Int,
         activeKeyPair: KeyPair
     ) {
+        if (routeDeviceGroupEvent(nostrEvent, activeKeyPair)) return
         val hostKeySeed = hostKeySeedOf(activeKeyPair)
         val signer = signerOf(activeKeyPair)
         var storeOutcome = StoreNostrEventOutcome()

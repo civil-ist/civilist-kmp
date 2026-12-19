@@ -127,10 +127,11 @@ class DeviceGroupStores(
         privateKeyPackages.load()
     }
 
-    fun config(relays: List<String>) = MarmotDeviceGroupConfig(
+    fun config(relays: List<String>, relayProvider: (suspend () -> List<String>)? = null) = MarmotDeviceGroupConfig(
         trustStore = trust,
         privateKeyPackageStore = privateKeyPackages,
         relays = relays,
+        relayProvider = relayProvider,
     )
 
     companion object {

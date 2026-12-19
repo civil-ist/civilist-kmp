@@ -100,9 +100,14 @@ class MarmotEngine(
 ) {
     private val logger = Logger.withTag("MarmotEngine")
 
+    @kotlin.concurrent.Volatile
+    private var active = true
+
     private val roomStore = RoomMlsGroupStateStore(database)
-    val store: EngineMlsGroupStateStore = deviceStores?.let { RoutedMlsGroupStateStore(database, roomStore, it.mls) } ?: roomStore
-    private val obligationStore = RoomPublishObligationStore(database)
+    val store: EngineMlsGroupStateStore = deviceStores?.let {
+        RoutedMlsGroupStateStore(database, roomStore, it.mls) { active }
+    } ?: roomStore
+    private val obligationStore = RoomPublishObligationStore(database) { active }
     // The factory receives these exact stores, so an injected manager cannot write through another pair.
     internal val manager = managerFactory(store, obligationStore)
     val groupManager = manager?.groupManager ?: MlsGroupManager(store)
@@ -115,6 +120,10 @@ class MarmotEngine(
      * scope has accepted it. See [RoomPublishObligationStore] and Phase 6.
      */
     val gate = manager?.publishGate ?: MarmotPublishGate(groupManager, obligationStore)
+
+    internal val deviceGroupRouter: DeviceGroupRouter? by lazy {
+        manager?.let { DeviceGroupRouter(this, database, it.publisher) }
+    }
 
     private val restoreMutex = Mutex()
 
@@ -139,19 +148,23 @@ class MarmotEngine(
      */
     private val sideEffectsMutex = Mutex()
 
-    private suspend fun <T> withStateTransitionLock(block: suspend () -> T): T =
-        database.useWriterConnection {
+    private suspend fun <T> withStateTransitionLock(block: suspend () -> T): T {
+        check(active) { "The profile's Marmot engine has been retired" }
+        return database.useWriterConnection {
             stateTransitionMutex.withLock {
                 block()
             }
         }
+    }
 
-    private suspend fun <T> withStateTransitionLockContext(block: suspend (inOuterTx: Boolean) -> T): T =
-        database.useWriterConnection { transactor ->
+    private suspend fun <T> withStateTransitionLockContext(block: suspend (inOuterTx: Boolean) -> T): T {
+        check(active) { "The profile's Marmot engine has been retired" }
+        return database.useWriterConnection { transactor ->
             stateTransitionMutex.withLock {
                 block(transactor.inTransaction())
             }
         }
+    }
 
     /**
      * Reconciles `gate`'s in-memory pending obligations AND outbound gates (`DISBANDING` /
@@ -299,6 +312,7 @@ class MarmotEngine(
         withStateTransitionLock { block() }
 
     internal fun cancelForWipe() {
+        active = false
         scope.cancel()
     }
 
@@ -309,8 +323,10 @@ class MarmotEngine(
      * retained, so a restored group is tracked before its first inbound commit.
      */
     suspend fun ensureRestored() {
+        check(active) { "The profile's Marmot engine has been retired" }
         if (restored) return
         restoreMutex.withLock {
+            check(active) { "The profile's Marmot engine has been retired" }
             if (restored) return
             if (manager != null) restorePreflight()
             groupManager.restoreAll()

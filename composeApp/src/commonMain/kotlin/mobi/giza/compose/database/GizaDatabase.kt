@@ -720,8 +720,32 @@ internal class DeliveryReceiptDispatchRegistry {
 @ConstructedBy(GizaDatabaseConstructor::class)
 @ColumnTypeConverters(GizaConverters::class)
 abstract class GizaDatabase: RoomDatabase() {
-    private val marmotEngineRef = kotlin.concurrent.atomics.AtomicReference<MarmotEngine?>(null)
+    private class MarmotEngineSlot(
+        val deviceGroupOwner: String? = null,
+        val identityToken: Any? = null,
+        val factory: ((GizaDatabase) -> MarmotEngine)? = null,
+        val engine: MarmotEngine? = null,
+    )
+
+    private val marmotEngineRef = kotlin.concurrent.atomics.AtomicReference(MarmotEngineSlot())
     internal val deliveryReceiptDispatchRegistry = DeliveryReceiptDispatchRegistry()
+
+    internal val deviceGroupOwner: String?
+        get() = marmotEngineRef.load().deviceGroupOwner
+
+    /** Retires an opted-in engine before its identity changes; the default-to-default path is untouched. */
+    internal fun prepareMarmotEngineForIdentity(
+        deviceGroupOwner: String? = null,
+        identityToken: Any? = null,
+        factory: ((GizaDatabase) -> MarmotEngine)? = null,
+    ) {
+        while (true) {
+            val current = marmotEngineRef.load()
+            if (current.deviceGroupOwner == deviceGroupOwner && current.identityToken === identityToken) return
+            current.engine?.cancelForWipe()
+            if (marmotEngineRef.compareAndSet(current, MarmotEngineSlot(deviceGroupOwner, identityToken, factory))) return
+        }
+    }
 
     /**
      * The Marmot engine for this database's current-profile rooms, made on first use
@@ -730,13 +754,15 @@ abstract class GizaDatabase: RoomDatabase() {
      * can be handed nothing else. See [MarmotEngine].
      */
     val marmotEngine: MarmotEngine
-        get() = marmotEngineRef.load() ?: run {
-            val created = MarmotEngine(this)
-            if (marmotEngineRef.compareAndSet(null, created)) {
-                created
-            } else {
+        get() {
+            while (true) {
+                val current = marmotEngineRef.load()
+                current.engine?.let { return it }
+                val created = current.factory?.invoke(this) ?: MarmotEngine(this)
+                if (marmotEngineRef.compareAndSet(current, MarmotEngineSlot(current.deviceGroupOwner, current.identityToken, current.factory, created))) {
+                    return created
+                }
                 created.cancelForWipe()
-                marmotEngineRef.load()!!
             }
         }
 
@@ -1116,7 +1142,7 @@ abstract class GizaDatabase: RoomDatabase() {
      * mid-wipe crash can skip cold-open WAL+VACUUM scrubbing (M13).
      */
     suspend fun wipeData() {
-        marmotEngineRef.exchange(null)?.cancelForWipe()
+        marmotEngineRef.exchange(MarmotEngineSlot()).engine?.cancelForWipe()
         mobi.giza.compose.managers.MlsGroupCache.clear()
         withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
             useWriterConnection { transactor ->
@@ -1141,7 +1167,7 @@ abstract class GizaDatabase: RoomDatabase() {
             }
         }
         pendingWalScrub = false
-        marmotEngineRef.exchange(null)?.cancelForWipe()
+        marmotEngineRef.exchange(MarmotEngineSlot()).engine?.cancelForWipe()
         mobi.giza.compose.managers.MlsGroupCache.clear()
     }
 }

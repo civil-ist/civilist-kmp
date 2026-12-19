@@ -8,13 +8,17 @@ class RoutedMlsGroupStateStore(
     private val database: GizaDatabase,
     private val rooms: RoomMlsGroupStateStore,
     private val devices: MlsGroupStateStore,
+    private val active: () -> Boolean,
 ) : EngineMlsGroupStateStore {
+    private fun checkActive() = check(active()) { "The profile's Marmot engine has been retired" }
+
     private suspend fun roomExists(id: String): Boolean =
         database.chatRoomDao().exists(database.marmotRoutingDao().chatRoomIdFor(id))
 
     private suspend fun deviceExists(id: String): Boolean = id in devices.listGroups()
 
     private suspend fun route(id: String): MlsGroupStateStore {
+        checkActive()
         val room = roomExists(id)
         val device = deviceExists(id)
         check(!(room && device)) { "Group $id has both room and hidden device state" }
@@ -22,6 +26,7 @@ class RoutedMlsGroupStateStore(
     }
 
     private suspend fun writeRoute(id: String): MlsGroupStateStore {
+        checkActive()
         val room = roomExists(id)
         val device = deviceExists(id)
         check(!(room && device)) { "Group $id has both room and hidden device state" }
@@ -29,6 +34,7 @@ class RoutedMlsGroupStateStore(
     }
 
     suspend fun isStoredDeviceGroup(id: String): Boolean {
+        checkActive()
         val room = roomExists(id)
         val device = deviceExists(id)
         check(!(room && device)) { "Group $id has both room and hidden device state" }
@@ -49,6 +55,7 @@ class RoutedMlsGroupStateStore(
     override suspend fun delete(nostrGroupId: String) = route(nostrGroupId).delete(nostrGroupId)
 
     override suspend fun listGroups(): List<String> {
+        checkActive()
         val roomGroups = rooms.listGroups()
         val deviceGroups = devices.listGroups()
         val duplicate = roomGroups.any { it in deviceGroups }

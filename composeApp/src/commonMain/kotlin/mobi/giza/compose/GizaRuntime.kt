@@ -1,6 +1,10 @@
 package mobi.giza.compose
 
+import com.vitorpamplona.marmot.client.MarmotManager
+import mobi.giza.compose.managers.DeviceGroupMarmotPublisher
+import mobi.giza.compose.managers.DeviceGroupStores
 import mobi.giza.compose.managers.DisappearingMessageSweeper
+import mobi.giza.compose.managers.MarmotEngine
 import mobi.giza.compose.managers.ProtocolRetention
 import co.touchlab.kermit.Logger
 import fr.acinq.phoenix.PhoenixGlobal
@@ -44,6 +48,7 @@ import mobi.giza.compose.database.repository.DatabaseNostrRepository
 import mobi.giza.compose.database.repository.DatabaseSearchRepository
 import mobi.giza.compose.identity.Identity
 import mobi.giza.compose.managers.AuxDatabaseManager
+import mobi.giza.compose.nostr.Relays
 import mobi.giza.compose.ui.view.model.NotaryViewModel
 import mobi.giza.compose.ui.view.model.SynchronizationViewModel
 
@@ -83,6 +88,54 @@ class GizaRuntime(
      * which live as long as the process, are not left holding a flow an old activity owned.
      */
     val activeIdentity: MutableStateFlow<Identity?> = MutableStateFlow(null)
+
+    /** Session-scoped internal opt-ins; no Devices UI or default enablement. */
+    private val deviceGroupOptIns = mutableSetOf<String>()
+
+    fun isDeviceGroupOptedIn(publicKey: String): Boolean = publicKey in deviceGroupOptIns
+
+    fun setDeviceGroupOptIn(publicKey: String, enabled: Boolean) {
+        if (enabled) deviceGroupOptIns += publicKey else deviceGroupOptIns -= publicKey
+        transitionActiveIdentity(activeIdentity.value)
+    }
+
+    /** Retire the previous owner-scoped engine before publishing a new active identity. */
+    fun transitionActiveIdentity(identity: Identity?) {
+        val owner = identity?.nostrPublicKey?.takeIf {
+            ExperimentalFeatures.deviceGroups && it in deviceGroupOptIns && identity.signer != null
+        }
+        auxDatabaseManager.auxDatabase.prepareMarmotEngineForIdentity(
+            deviceGroupOwner = owner,
+            identityToken = identity.takeIf { owner != null },
+            factory = if (owner == null) null else ({ database ->
+                val stores = DeviceGroupStores(database, owner)
+                val signer = checkNotNull(identity?.signer)
+                check(signer.pubKey == owner) { "Device-group signer and profile owner differ" }
+                val engineScope = CoroutineScope(ioScope.coroutineContext + SupervisorJob(ioScope.coroutineContext[Job]))
+                MarmotEngine(
+                    database = database,
+                    scope = engineScope,
+                    deviceStores = stores,
+                    managerFactory = { store, obligations ->
+                        MarmotManager(
+                            signer = signer,
+                            store = store,
+                            messageStore = null,
+                            keyPackageStore = stores.keyPackageRotation,
+                            publisher = DeviceGroupMarmotPublisher(synchronization.relaysSocketManager),
+                            publishObligationStore = obligations,
+                            scope = engineScope,
+                            deviceGroupConfig = stores.config(emptyList()) {
+                                chatRepository.getDmRelaysForPublicKey(owner).map { it.url }
+                                    .ifEmpty { Relays.DefaultDMRelayList.map { relay -> relay.url } }
+                            },
+                        )
+                    },
+                )
+            }),
+        )
+        activeIdentity.value = identity
+    }
 
     /** Dedicated NIP-46 bunker client & signer factory, isolated from Giza's DM/outbox relay pool. */
     val remoteSignerPool: RemoteSignerPool by lazy {
@@ -192,6 +245,7 @@ class GizaRuntime(
             confederationRepository = confederationRepository,
             groupDmRepository = groupDmRepository,
             groupInboxRepository = groupInboxRepository,
+            database = auxDatabaseManager.auxDatabase,
         )
     }
 
@@ -247,6 +301,7 @@ class GizaRuntime(
     val backgroundSync: BackgroundSyncPass by lazy {
         BackgroundSyncPass(
             activeIdentity = activeIdentity,
+            transitionIdentity = ::transitionActiveIdentity,
             loadDefaultIdentity = { DefaultIdentity.load(phoenixGlobal) },
             startEngines = {
                 synchronization
