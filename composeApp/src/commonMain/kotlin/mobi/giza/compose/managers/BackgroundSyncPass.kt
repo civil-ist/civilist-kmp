@@ -42,6 +42,14 @@ import mobi.giza.compose.notifications.NotificationDispatcher
 class BackgroundSyncPass(
     private val activeIdentity: MutableStateFlow<Identity?>,
     private val transitionIdentity: (Identity?) -> Unit = { activeIdentity.value = it },
+    private val compareAndTransitionIdentity: (Identity?, Identity?) -> Boolean = { expected, next ->
+        if (activeIdentity.value == expected) {
+            transitionIdentity(next)
+            true
+        } else {
+            false
+        }
+    },
     private val loadDefaultIdentity: suspend () -> Identity?,
     /** Touches the runtime's lazy engines, so they are running for the identity once it is set. */
     private val startEngines: () -> Unit,
@@ -120,7 +128,7 @@ class BackgroundSyncPass(
                 release(AppLifecycle.KEEP_BACKGROUND_PASS)
                 // Only what this pass started: a screen that came up meanwhile, or set the identity
                 // before the pass began, keeps it.
-                if (activatedHere && !isVisible.value && activeIdentity.value == identity) transitionIdentity(null)
+                if (activatedHere && !isVisible.value) compareAndTransitionIdentity(identity, null)
             }
 
             runCatching { ledger.recordBackgroundSync(publicKey, clock(), outcome.wire, kind.wire) }
@@ -167,7 +175,7 @@ class BackgroundSyncPass(
                 }
                 return true
             } finally {
-                if (activatedHere && !isVisible.value && activeIdentity.value == identity) transitionIdentity(null)
+                if (activatedHere && !isVisible.value) compareAndTransitionIdentity(identity, null)
             }
         } finally {
             mutex.unlock()

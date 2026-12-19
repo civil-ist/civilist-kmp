@@ -131,6 +131,10 @@ class GizaRuntime(
     /** Retire the previous owner-scoped engine before publishing a new active identity. */
     fun transitionActiveIdentity(identity: Identity?) = identityTransitions.transitionActiveIdentity(identity)
 
+    /** Atomically verifies [expected] under the identity transition lock before retiring and switching to [next]. */
+    fun compareAndTransitionActiveIdentity(expected: Identity?, next: Identity?): Boolean =
+        identityTransitions.compareAndTransitionActiveIdentity(expected, next)
+
     /** Dedicated NIP-46 bunker client & signer factory, isolated from Giza's DM/outbox relay pool. */
     val remoteSignerPool: RemoteSignerPool by lazy {
         RemoteSignerPool(scope = ioScope)
@@ -296,6 +300,7 @@ class GizaRuntime(
         BackgroundSyncPass(
             activeIdentity = activeIdentity,
             transitionIdentity = ::transitionActiveIdentity,
+            compareAndTransitionIdentity = ::compareAndTransitionActiveIdentity,
             loadDefaultIdentity = { DefaultIdentity.load(phoenixGlobal) },
             startEngines = {
                 synchronization
@@ -454,6 +459,13 @@ internal class IdentityTransitionCoordinator(
             transitionActiveIdentityLocked(identity)
         }
     }
+
+    fun compareAndTransitionActiveIdentity(expected: Identity?, next: Identity?): Boolean =
+        transitionLock.withLock {
+            if (activeIdentity.value != expected) return@withLock false
+            transitionActiveIdentityLocked(next)
+            true
+        }
 
     private fun transitionActiveIdentityLocked(identity: Identity?) {
         val optedIn = deviceGroupOptIns.load()

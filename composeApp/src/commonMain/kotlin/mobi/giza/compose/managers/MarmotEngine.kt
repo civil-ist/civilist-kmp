@@ -154,9 +154,12 @@ class MarmotEngine(
      * concurrent `replayConfirmedSideEffects` calls are single-flight.
      */
     private val sideEffectsMutex = Mutex()
+    internal var afterStateTransitionEntryCheckForTest: (() -> Unit)? = null
+    internal var afterSideEffectsEntryCheckForTest: (() -> Unit)? = null
 
     private suspend fun <T> withStateTransitionLock(block: suspend () -> T): T {
         check(active) { "The profile's Marmot engine has been retired" }
+        afterStateTransitionEntryCheckForTest?.invoke()
         return database.useWriterConnection {
             stateTransitionMutex.withLock {
                 check(active) { "The profile's Marmot engine has been retired" }
@@ -177,6 +180,7 @@ class MarmotEngine(
 
     private suspend fun <T> withSideEffectsLock(block: suspend () -> T): T {
         check(active) { "The profile's Marmot engine has been retired" }
+        afterSideEffectsEntryCheckForTest?.invoke()
         return sideEffectsMutex.withLock {
             check(active) { "The profile's Marmot engine has been retired" }
             block()

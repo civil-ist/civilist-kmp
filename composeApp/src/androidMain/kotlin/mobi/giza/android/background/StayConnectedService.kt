@@ -63,8 +63,9 @@ class StayConnectedService : Service() {
             runtime.disappearing
             if (runtime.activeIdentity.value == null) {
                 DefaultIdentity.load(runtime.phoenixGlobal)?.let { identity ->
-                    activatedHere = identity
-                    runtime.activeIdentity.compareAndSet(null, identity)
+                    if (runtime.compareAndTransitionActiveIdentity(null, identity)) {
+                        activatedHere = identity
+                    }
                 }
             }
         }
@@ -75,7 +76,7 @@ class StayConnectedService : Service() {
         AppLifecycle.release(AppLifecycle.KEEP_STAY_CONNECTED)
         val runtime = (application as GizaApplication).runtime
         activatedHere?.let { identity ->
-            if (!AppLifecycle.isVisible.value) runtime.activeIdentity.compareAndSet(identity, null)
+            if (!AppLifecycle.isVisible.value) runtime.compareAndTransitionActiveIdentity(identity, null)
         }
         scope.cancel()
         super.onDestroy()

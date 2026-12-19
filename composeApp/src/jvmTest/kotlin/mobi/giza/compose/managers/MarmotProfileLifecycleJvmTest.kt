@@ -354,6 +354,7 @@ class MarmotProfileLifecycleJvmTest {
         first.ensureRestored()
 
         val entered = CompletableDeferred<Unit>()
+        val queuedEnteredLockPath = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var ranQueued = false
         val scope = kotlinx.coroutines.CoroutineScope(
@@ -368,7 +369,8 @@ class MarmotProfileLifecycleJvmTest {
             }
             withTimeout(5_000) { entered.await() }
 
-            // Queue before retirement so the caller clears the entry `check(active)` and blocks on the mutex
+            // Prove `queued` clears the entry `check(active)` before `enable()` retires `first`
+            first.afterStateTransitionEntryCheckForTest = { queuedEnteredLockPath.complete(Unit) }
             val queued = scope.async {
                 runCatching {
                     first.withStateTransition {
@@ -376,7 +378,8 @@ class MarmotProfileLifecycleJvmTest {
                     }
                 }.exceptionOrNull()
             }
-            kotlinx.coroutines.delay(50)
+            withTimeout(5_000) { queuedEnteredLockPath.await() }
+            kotlinx.coroutines.yield()
 
             enable(account, Any())
             val second = db.marmotEngine
@@ -391,6 +394,7 @@ class MarmotProfileLifecycleJvmTest {
             assertFalse(ranQueued)
             withTimeout(5_000) { restoreSecond.await() }
         } finally {
+            first.afterStateTransitionEntryCheckForTest = null
             scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
     }
@@ -403,6 +407,7 @@ class MarmotProfileLifecycleJvmTest {
         first.ensureRestored()
 
         val entered = CompletableDeferred<Unit>()
+        val queuedEnteredLockPath = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         var ranQueued = false
         val scope = kotlinx.coroutines.CoroutineScope(
@@ -417,6 +422,8 @@ class MarmotProfileLifecycleJvmTest {
             }
             withTimeout(5_000) { entered.await() }
 
+            // Prove `queued` clears the entry `check(active)` before `enable()` retires `first`
+            first.afterSideEffectsEntryCheckForTest = { queuedEnteredLockPath.complete(Unit) }
             val queued = scope.async {
                 runCatching {
                     first.withSideEffectsForTest {
@@ -424,7 +431,8 @@ class MarmotProfileLifecycleJvmTest {
                     }
                 }.exceptionOrNull()
             }
-            kotlinx.coroutines.delay(50)
+            withTimeout(5_000) { queuedEnteredLockPath.await() }
+            kotlinx.coroutines.yield()
 
             enable(account, Any())
             val second = db.marmotEngine
@@ -439,8 +447,45 @@ class MarmotProfileLifecycleJvmTest {
             assertFalse(ranQueued)
             withTimeout(5_000) { restoreSecond.await() }
         } finally {
+            first.afterSideEffectsEntryCheckForTest = null
             scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
+    }
+
+    @Test
+    fun compareAndTransitionActiveIdentityPreparesEngineAndRejectsStaleExpected() = runBlocking<Unit> {
+        val idA = signingIdentity(KeyPair())
+        val idB = signingIdentity(KeyPair())
+        val activeIdentity = MutableStateFlow<Identity?>(null)
+        val coordinator = IdentityTransitionCoordinator(
+            activeIdentity = activeIdentity,
+            databaseProvider = { db },
+            deviceGroupsEnabled = { true },
+            engineFactory = { owner, _, database ->
+                var isEngineActive: () -> Boolean = { true }
+                val stores = DeviceGroupStores(database, owner) { isEngineActive() }
+                MarmotEngine(database = database, deviceStores = stores).also { isEngineActive = { it.isActive } }
+            },
+        )
+        coordinator.setDeviceGroupOptIn(idA.nostrPublicKey, true)
+        coordinator.setDeviceGroupOptIn(idB.nostrPublicKey, true)
+
+        assertTrue(coordinator.compareAndTransitionActiveIdentity(null, idA))
+        assertEquals(idA, activeIdentity.value)
+        assertEquals(idA.nostrPublicKey, db.deviceGroupOwner)
+        val engineA = db.marmotEngine
+
+        // Stale expected `null` must not touch idA's active identity or engine
+        assertFalse(coordinator.compareAndTransitionActiveIdentity(null, idB))
+        assertEquals(idA, activeIdentity.value)
+        assertEquals(idA.nostrPublicKey, db.deviceGroupOwner)
+        assertSame(engineA, db.marmotEngine)
+
+        // Matching expected `idA` atomically clears activeIdentity and retires engineA
+        assertTrue(coordinator.compareAndTransitionActiveIdentity(idA, null))
+        assertNull(activeIdentity.value)
+        assertNull(db.deviceGroupOwner)
+        assertFailsWith<IllegalStateException> { engineA.ensureRestored() }
     }
 
     private fun assertEqualsEmpty(items: List<*>) {
