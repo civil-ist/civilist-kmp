@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.navigation.compose.rememberNavController
+import mobi.giza.android.BuildConfig
 import mobi.giza.android.background.StayConnectedService
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.GizaApp
@@ -18,6 +19,15 @@ import mobi.giza.compose.bunker.NostrConnectDeepLinks
 import mobi.giza.compose.bunker.GroupBunkerNostrConnectUri
 import mobi.giza.compose.identity.remote.Nip55AndroidBridge
 import mobi.giza.compose.notifications.NotificationTaps
+
+internal fun rootAccessibilityModifier(enableTestTagsAsResourceId: Boolean): Modifier =
+    if (enableTestTagsAsResourceId) {
+        Modifier
+            .fillMaxSize()
+            .semantics { testTagsAsResourceId = true }
+    } else {
+        Modifier.fillMaxSize()
+    }
 
 class MainActivity : ComponentActivity() {
 
@@ -43,9 +53,7 @@ class MainActivity : ComponentActivity() {
             val navController = rememberNavController()
 
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .semantics { testTagsAsResourceId = true },
+                modifier = rootAccessibilityModifier(BuildConfig.DEBUG),
             ) {
                 GizaApp(
                     navController = navController,
