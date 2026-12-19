@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import mobi.giza.compose.database.model.GiftWrapPayload
 import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.MarmotKeyPackageBundle
@@ -307,6 +308,57 @@ class NotaryRetryJvmTest {
             advanceTimeBy(1.seconds)
             runCurrent()
             assertEquals(2, flushAttempts.get(), "unchanged oldest suppressed the retry after a later debt")
+        } finally {
+            notaryScope.cancel()
+        }
+    }
+
+    @Test
+    fun `a debt arriving during a successful flush is not marked complete`() = runTest {
+        val signer = ScriptedSigner(NostrSignerInternal(keyPair))
+        val firstDebt = Instant.fromEpochSeconds(1_700_000_000)
+        val secondDebt = firstDebt + 1.seconds
+        val owed = MutableSharedFlow<Instant?>(replay = 1, extraBufferCapacity = 4)
+        owed.tryEmit(firstDebt)
+        val flushAttempts = AtomicInteger(0)
+
+        val nostrRepo = object : NostrRepository by NostrRepository.NO_OP_NOSTR_REPOSITORY {
+            override suspend fun observeUnsignedNostrEvents(publicKey: HexKey): Flow<List<UnsignedNostrEvent>> = emptyFlow()
+        }
+        val chatRepo = object : ChatRepository by ChatRepository.NO_OP_CHAT_REPOSITORY {
+            override suspend fun observeUnsealedGiftWrapPayloads(publicKey: HexKey): Flow<List<GiftWrapPayload>> = emptyFlow()
+            override fun observeOldestOwedDeliveryReceipt(publicKey: HexKey): Flow<Instant?> = owed
+            override suspend fun flushDeliveryReceipts(publicKey: HexKey): Int {
+                when (flushAttempts.incrementAndGet()) {
+                    1 -> {
+                        owed.tryEmit(secondDebt)
+                        // Let Room's requery become the latest snapshot before A's bookkeeping.
+                        yield()
+                    }
+                    2 -> owed.tryEmit(null)
+                }
+                return 1
+            }
+        }
+        val marmotRepo = object : MarmotRepository by MarmotRepository.NO_OP_MARMOT_KEY_PACKAGE_BUNDLE {
+            override suspend fun observeUnprocessedMarmotInnerEvents(publicKey: HexKey): Flow<List<MarmotInnerEvent>> = emptyFlow()
+            override suspend fun observeActiveMarmotKeyPackageBundles(publicKey: HexKey): Flow<List<MarmotKeyPackageBundle>> = emptyFlow()
+        }
+
+        val notaryScope = CoroutineScope(coroutineContext + Job())
+        try {
+            NotaryViewModel(
+                activeIdentityStateFlow = MutableStateFlow(remoteIdentity(signer)),
+                nostrRepository = nostrRepo,
+                chatRepository = chatRepo,
+                marmotRepository = marmotRepo,
+                scope = notaryScope,
+                initialKeyPackageDelay = Duration.ZERO,
+                elapsedMillis = { testScheduler.currentTime },
+            )
+
+            runCurrent()
+            assertEquals(2, flushAttempts.get(), "the newer debt was mistaken for the snapshot just flushed")
         } finally {
             notaryScope.cancel()
         }

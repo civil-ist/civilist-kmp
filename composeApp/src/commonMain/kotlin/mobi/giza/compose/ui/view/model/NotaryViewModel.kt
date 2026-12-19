@@ -454,7 +454,9 @@ class NotaryViewModel(
             if (wait.isPositive()) delay(wait)
             try {
                 chatRepository.flushDeliveryReceipts(publicKey)
-                NotarizationOutcome.SUCCEEDED
+                // A flush completes a database snapshot, not an individual row. Leave completion
+                // unmarked so a debt that arrived during this flush is evaluated on its own wakeup.
+                NotarizationOutcome.DEFERRED
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
