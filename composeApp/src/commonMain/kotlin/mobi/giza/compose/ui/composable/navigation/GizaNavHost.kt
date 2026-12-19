@@ -1857,9 +1857,23 @@ fun GizaNavHost(
             }
             composable<LinkDeviceRoute> { backStackEntry ->
                 val route = backStackEntry.toRoute<LinkDeviceRoute>()
-                val devicesViewModel: DevicesViewModel = viewModel(
-                    factory = DevicesViewModel.factory(route.activeUserPublicKey, runtime),
-                )
+                val parentDevicesEntry = remember(backStackEntry, route.activeUserPublicKey) {
+                    runCatching { navController.getBackStackEntry<DevicesRoute>() }
+                        .getOrNull()
+                        ?.takeIf {
+                            it.toRoute<DevicesRoute>().activeUserPublicKey.equals(route.activeUserPublicKey, ignoreCase = true)
+                        }
+                }
+                val devicesViewModel: DevicesViewModel = if (parentDevicesEntry != null) {
+                    viewModel(
+                        viewModelStoreOwner = parentDevicesEntry,
+                        factory = DevicesViewModel.factory(route.activeUserPublicKey, runtime),
+                    )
+                } else {
+                    viewModel(
+                        factory = DevicesViewModel.factory(route.activeUserPublicKey, runtime),
+                    )
+                }
                 val authorizer = rememberPlatformLocalAuthorizer(
                     platformContext = runtime.gizaGlobal.platformContext,
                     currentAccountPublicKey = { runtime.activeIdentity.value?.nostrPublicKey },

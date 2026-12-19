@@ -6,6 +6,7 @@ import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.PrivateKey
+import fr.acinq.phoenix.security.JvmKeyStore
 import fr.acinq.phoenix.utils.preferences.InternalPrefs
 import fr.acinq.phoenix.utils.preferences.UserPrefs
 import java.io.File
@@ -175,18 +176,23 @@ class DeviceGroupOptInAndAuthJvmTest {
 
     @Test
     fun desktopKeyStoreBootstrapVerifyPassphraseVerifiesWithoutMutatingStore() {
-        val dir = tempFolder.newFolder("desktop-keystore")
-        val pass = "correct-horse-battery".toCharArray()
-        DesktopKeyStoreBootstrap.unlockDurably(pass, dir)
+        JvmKeyStore.lock()
+        try {
+            val dir = tempFolder.newFolder("desktop-keystore")
+            val pass = "correct-horse-battery".toCharArray()
+            DesktopKeyStoreBootstrap.unlockDurably(pass, dir)
 
-        val storeFile = File(dir, JVM_KEYSTORE_FILE_NAME)
-        val originalBytes = storeFile.readBytes()
+            val storeFile = File(dir, JVM_KEYSTORE_FILE_NAME)
+            val originalBytes = storeFile.readBytes()
 
-        assertTrue(DesktopKeyStoreBootstrap.verifyPassphrase("correct-horse-battery".toCharArray(), dir))
-        assertFalse(DesktopKeyStoreBootstrap.verifyPassphrase("wrong-passphrase".toCharArray(), dir))
-        assertFalse(DesktopKeyStoreBootstrap.verifyPassphrase(CharArray(0), dir))
-        assertFalse(DesktopKeyStoreBootstrap.verifyPassphrase("correct-horse-battery".toCharArray(), tempFolder.newFolder("missing")))
+            assertTrue(DesktopKeyStoreBootstrap.verifyPassphrase("correct-horse-battery".toCharArray(), dir))
+            assertFalse(DesktopKeyStoreBootstrap.verifyPassphrase("wrong-passphrase".toCharArray(), dir))
+            assertFalse(DesktopKeyStoreBootstrap.verifyPassphrase(CharArray(0), dir))
+            assertFalse(DesktopKeyStoreBootstrap.verifyPassphrase("correct-horse-battery".toCharArray(), tempFolder.newFolder("missing")))
 
-        assertTrue(originalBytes.contentEquals(storeFile.readBytes()))
+            assertTrue(originalBytes.contentEquals(storeFile.readBytes()))
+        } finally {
+            JvmKeyStore.lock()
+        }
     }
 }

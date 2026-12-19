@@ -164,6 +164,73 @@ class DevicesViewModel(
         feedback.value = null
     }
 
+    fun launchRetryRefresh() {
+        viewModelScope.launch { retryRefresh() }
+    }
+
+    fun launchStartLinking(
+        authorizer: LocalDeviceAuthorizer,
+        authTitle: String,
+        authSubtitle: String,
+    ) {
+        viewModelScope.launch { startLinking(authorizer, authTitle, authSubtitle) }
+    }
+
+    fun launchApproveIncomingLink(
+        sessionId: HexKey,
+        label: String,
+        authorizer: LocalDeviceAuthorizer,
+        authTitle: String,
+        authSubtitle: String,
+    ) {
+        viewModelScope.launch { approveIncomingLink(sessionId, label, authorizer, authTitle, authSubtitle) }
+    }
+
+    fun launchRemoveDevice(
+        slot: HexKey,
+        authorizer: LocalDeviceAuthorizer,
+        authTitle: String,
+        authSubtitle: String,
+    ) {
+        viewModelScope.launch { removeDevice(slot, authorizer, authTitle, authSubtitle) }
+    }
+
+    fun launchConfirmNewDeviceSas() {
+        viewModelScope.launch { confirmNewDeviceSas() }
+    }
+
+    fun launchRejectNewDeviceSas() {
+        viewModelScope.launch { rejectNewDeviceSas() }
+    }
+
+    fun launchCancelNewDevicePairing() {
+        viewModelScope.launch { cancelNewDevicePairing() }
+    }
+
+    fun launchRejectIncomingLink(sessionId: HexKey) {
+        viewModelScope.launch { rejectIncomingLink(sessionId) }
+    }
+
+    fun launchDeclineIncomingLink(sessionId: HexKey) {
+        viewModelScope.launch { declineIncomingLink(sessionId) }
+    }
+
+    fun launchDismissIncomingLink(sessionId: HexKey) {
+        viewModelScope.launch { dismissIncomingLink(sessionId) }
+    }
+
+    fun launchRenameDevice(slot: HexKey, newLabel: String) {
+        viewModelScope.launch { renameDevice(slot, newLabel) }
+    }
+
+    fun launchSetKeepWhileInactive(slot: HexKey, keepWhileInactive: Boolean) {
+        viewModelScope.launch { setKeepWhileInactive(slot, keepWhileInactive) }
+    }
+
+    fun launchCompleteLocalUnlink() {
+        viewModelScope.launch { completeLocalUnlink() }
+    }
+
     suspend fun retryRefresh(): Boolean = runSingleFlight(requiresOperationalProfile = true) { ops ->
         ops.refresh()
     }

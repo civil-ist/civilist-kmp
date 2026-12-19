@@ -82,7 +82,10 @@ data class LinkedDeviceItem(
 sealed interface NewDevicePairingPhase {
     data object Idle : NewDevicePairingPhase
 
-    data class WaitingForAnswer(val sessionId: HexKey) : NewDevicePairingPhase
+    data class WaitingForAnswer(
+        val sessionId: HexKey,
+        val requestPendingAck: Boolean = false,
+    ) : NewDevicePairingPhase
 
     data class Comparing(
         val sessionId: HexKey,

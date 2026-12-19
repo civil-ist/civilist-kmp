@@ -38,7 +38,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,7 +45,6 @@ import androidx.compose.ui.platform.testTag
 import com.vitorpamplona.marmot.appComponents.DeviceRosterV1
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.utils.TimeUtils
-import kotlinx.coroutines.launch
 import mobi.giza.compose.managers.DeviceLinkEndReason
 import mobi.giza.compose.managers.DeviceRosterStatus
 import mobi.giza.compose.managers.IncomingLinkRequestItem
@@ -98,6 +96,7 @@ import mobi.giza.compose.resources.device_group_status_moved
 import mobi.giza.compose.resources.device_group_status_removing
 import mobi.giza.compose.resources.device_group_time_days_ago
 import mobi.giza.compose.resources.device_group_time_hours_ago
+import mobi.giza.compose.resources.loading
 import mobi.giza.compose.resources.device_group_time_just_now
 import mobi.giza.compose.resources.device_group_time_minutes_ago
 import mobi.giza.compose.resources.device_groups_dogfood_unavailable
@@ -138,31 +137,22 @@ fun DevicesScreen(
     onNavigateBack: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val scope = rememberCoroutineScope()
 
     DevicesScreenContent(
         uiState = uiState,
         onToggleOptIn = { enabled -> viewModel.setOptIn(enabled) },
-        onRetryRefresh = { scope.launch { viewModel.retryRefresh() } },
+        onRetryRefresh = { viewModel.launchRetryRefresh() },
         onOpenLinkDevice = onOpenLinkDevice,
         onOpenIncomingRequest = onOpenIncomingRequest,
-        onDeclineIncomingRequest = { sessionId ->
-            scope.launch { viewModel.declineIncomingLink(sessionId) }
-        },
-        onDismissIncomingRequest = { sessionId ->
-            scope.launch { viewModel.dismissIncomingLink(sessionId) }
-        },
+        onDeclineIncomingRequest = { sessionId -> viewModel.launchDeclineIncomingLink(sessionId) },
+        onDismissIncomingRequest = { sessionId -> viewModel.launchDismissIncomingLink(sessionId) },
         onSelectDevice = { slot -> viewModel.selectDevice(slot) },
-        onRenameDevice = { slot, label ->
-            scope.launch { viewModel.renameDevice(slot, label) }
-        },
-        onSetKeepWhileInactive = { slot, keep ->
-            scope.launch { viewModel.setKeepWhileInactive(slot, keep) }
-        },
+        onRenameDevice = { slot, label -> viewModel.launchRenameDevice(slot, label) },
+        onSetKeepWhileInactive = { slot, keep -> viewModel.launchSetKeepWhileInactive(slot, keep) },
         onRemoveDevice = { slot, title, subtitle ->
-            scope.launch { viewModel.removeDevice(slot, authorizer, title, subtitle) }
+            viewModel.launchRemoveDevice(slot, authorizer, title, subtitle)
         },
-        onCompleteLocalUnlink = { scope.launch { viewModel.completeLocalUnlink() } },
+        onCompleteLocalUnlink = { viewModel.launchCompleteLocalUnlink() },
         onClearFeedback = { viewModel.clearFeedback() },
         onNavigateBack = onNavigateBack,
     )
@@ -316,8 +306,12 @@ fun DevicesScreenContent(
                     }
                 }
 
-                val canStartOutgoingLink = snapshot == null ||
-                    (!snapshot.isLinked && !snapshot.isUnlinked && !snapshot.isFirstCommitPending)
+                val hasVerifiedSnapshot = snapshot != null && snapshot.hasLoadedSuccessfully
+                val canStartOutgoingLink = hasVerifiedSnapshot &&
+                    snapshot.readError == null &&
+                    !snapshot.isLinked &&
+                    !snapshot.isUnlinked &&
+                    !snapshot.isFirstCommitPending
                 if (canStartOutgoingLink) {
                     item(key = "start-linking") {
                         Button(
@@ -375,7 +369,14 @@ fun DevicesScreenContent(
 
                 val hasRosterItems = snapshot != null &&
                     (snapshot.thisDevice != null || snapshot.otherDevices.isNotEmpty() || snapshot.beingRemovedDevices.isNotEmpty())
-                if (!hasRosterItems && snapshot?.readError == null && snapshot?.isUnlinked != true) {
+                if ((snapshot == null || !snapshot.hasLoadedSuccessfully) && snapshot?.readError == null) {
+                    item(key = "loading-roster") {
+                        InfoNoticeCard(
+                            title = stringResource(Res.string.linked_devices),
+                            body = stringResource(Res.string.loading),
+                        )
+                    }
+                } else if (hasVerifiedSnapshot && !hasRosterItems && snapshot.readError == null && !snapshot.isUnlinked) {
                     item(key = "empty-roster") {
                         InfoNoticeCard(
                             title = stringResource(Res.string.linked_devices),

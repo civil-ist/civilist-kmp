@@ -62,6 +62,8 @@ import mobi.giza.compose.resources.device_auth_unavailable
 import mobi.giza.compose.resources.device_group_cancel
 import mobi.giza.compose.resources.device_group_close
 import mobi.giza.compose.resources.device_group_decline_request
+import mobi.giza.compose.resources.device_group_read_error_supporting
+import mobi.giza.compose.resources.device_group_read_error_title
 import mobi.giza.compose.resources.device_groups_opt_in_disabled_body
 import mobi.giza.compose.resources.link_device_approve_match
 import mobi.giza.compose.resources.link_device_compare_body
@@ -94,6 +96,7 @@ import mobi.giza.compose.resources.link_device_phase_waiting_new_confirm
 import mobi.giza.compose.resources.link_device_start_button
 import mobi.giza.compose.resources.link_device_title
 import mobi.giza.compose.resources.link_device_try_again
+import mobi.giza.compose.resources.loading
 import mobi.giza.compose.security.LocalDeviceAuthorizer
 import mobi.giza.compose.ui.composable.widgets.Decorative
 import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
@@ -119,12 +122,10 @@ fun LinkDeviceScreen(
     LinkDeviceScreenContent(
         uiState = uiState,
         incomingSessionId = incomingSessionId,
-        onStartLinking = { title, subtitle ->
-            scope.launch { viewModel.startLinking(authorizer, title, subtitle) }
-        },
-        onConfirmNewDevice = { scope.launch { viewModel.confirmNewDeviceSas() } },
-        onRejectNewDevice = { scope.launch { viewModel.rejectNewDeviceSas() } },
-        onCancelNewDevice = { scope.launch { viewModel.cancelNewDevicePairing() } },
+        onStartLinking = { title, subtitle -> viewModel.launchStartLinking(authorizer, title, subtitle) },
+        onConfirmNewDevice = { viewModel.launchConfirmNewDeviceSas() },
+        onRejectNewDevice = { viewModel.launchRejectNewDeviceSas() },
+        onCancelNewDevice = { viewModel.launchCancelNewDevicePairing() },
         onFinishNewDevice = {
             scope.launch {
                 viewModel.resetNewDevicePairingUi()
@@ -132,14 +133,10 @@ fun LinkDeviceScreen(
             }
         },
         onApproveIncoming = { sessionId, label, title, subtitle ->
-            scope.launch { viewModel.approveIncomingLink(sessionId, label, authorizer, title, subtitle) }
+            viewModel.launchApproveIncomingLink(sessionId, label, authorizer, title, subtitle)
         },
-        onRejectIncoming = { sessionId ->
-            scope.launch { viewModel.rejectIncomingLink(sessionId) }
-        },
-        onDeclineIncoming = { sessionId ->
-            scope.launch { viewModel.declineIncomingLink(sessionId) }
-        },
+        onRejectIncoming = { sessionId -> viewModel.launchRejectIncomingLink(sessionId) },
+        onDeclineIncoming = { sessionId -> viewModel.launchDeclineIncomingLink(sessionId) },
         onFinishIncoming = { sessionId ->
             scope.launch {
                 viewModel.dismissIncomingLink(sessionId)
@@ -251,19 +248,60 @@ private fun NewDeviceLinkBody(
 
     when (phase) {
         NewDevicePairingPhase.Idle -> {
-            ConsentCard(
-                checked = consentChecked,
-                onCheckedChange = { consentChecked = it },
-                enabled = !uiState.actionInProgress,
-            )
-            Button(
-                onClick = { onStartLinking(authStartTitle, authStartSubtitle) },
-                enabled = consentChecked && !uiState.actionInProgress,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(UiTestTags.START_LINKING_BUTTON),
-            ) {
-                Text(stringResource(Res.string.link_device_start_button))
+            val snapshot = uiState.snapshot
+            if (snapshot == null || !snapshot.hasLoadedSuccessfully || snapshot.readError != null) {
+                val message = if (snapshot?.readError != null) {
+                    stringResource(Res.string.device_group_read_error_supporting)
+                } else {
+                    stringResource(Res.string.loading)
+                }
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (snapshot?.readError != null) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(MaterialTheme.spacing.containerPadding),
+                        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap),
+                    ) {
+                        if (snapshot?.readError != null) {
+                            Text(
+                                text = stringResource(Res.string.device_group_read_error_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (snapshot?.readError != null) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+            } else {
+                ConsentCard(
+                    checked = consentChecked,
+                    onCheckedChange = { consentChecked = it },
+                    enabled = !uiState.actionInProgress,
+                )
+                Button(
+                    onClick = { onStartLinking(authStartTitle, authStartSubtitle) },
+                    enabled = consentChecked && !uiState.actionInProgress,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(UiTestTags.START_LINKING_BUTTON),
+                ) {
+                    Text(stringResource(Res.string.link_device_start_button))
+                }
             }
         }
 

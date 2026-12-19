@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import mobi.giza.compose.managers.DeviceGroupReadError
 import mobi.giza.compose.managers.DeviceGroupSnapshot
 import mobi.giza.compose.managers.DeviceRosterStatus
 import mobi.giza.compose.managers.IncomingLinkRequestItem
@@ -180,6 +181,7 @@ class DevicesScreensJvmTest {
                 snapshot = DeviceGroupSnapshot(
                     ownerPublicKey = owner,
                     newDevicePairing = NewDevicePairingPhase.Idle,
+                    hasLoadedSuccessfully = true,
                 ),
             )
             setContent {
@@ -271,5 +273,93 @@ class DevicesScreensJvmTest {
             }
             onNodeWithText("Linked").assertDoesNotExist()
             onNodeWithText("Waiting for the new device's first commit before marking it linked…").assertIsDisplayed()
+        }
+
+    @Test
+    fun uninitializedAndReadErrorStatesDoNotRenderEmptyOrLinkableRoster() =
+        runDesktopComposeUiTest(width = 600, height = 1000) {
+            val loadingState = DevicesUIState(
+                profilePublicKey = owner,
+                dogfoodUiAvailable = true,
+                isEligibleForDeviceGroups = true,
+                isOptedIn = true,
+                snapshot = null,
+            )
+            setContent {
+                GizaTheme {
+                    DevicesScreenContent(
+                        uiState = loadingState,
+                        onToggleOptIn = {},
+                        onRetryRefresh = {},
+                        onOpenLinkDevice = {},
+                        onOpenIncomingRequest = {},
+                        onDeclineIncomingRequest = {},
+                        onDismissIncomingRequest = {},
+                        onSelectDevice = {},
+                        onRenameDevice = { _, _ -> },
+                        onSetKeepWhileInactive = { _, _ -> },
+                        onRemoveDevice = { _, _, _ -> },
+                        onCompleteLocalUnlink = {},
+                        onClearFeedback = {},
+                        onNavigateBack = {},
+                    )
+                }
+            }
+            onNodeWithText("Loading").assertIsDisplayed()
+            onNodeWithText("No linked devices found yet.").assertDoesNotExist()
+            onNodeWithTag(UiTestTags.START_LINKING_BUTTON).assertDoesNotExist()
+
+            val failedState = loadingState.copy(
+                snapshot = DeviceGroupSnapshot(
+                    ownerPublicKey = owner,
+                    hasLoadedSuccessfully = false,
+                    readError = DeviceGroupReadError.STATE_READ_FAILED,
+                ),
+            )
+            setContent {
+                GizaTheme {
+                    DevicesScreenContent(
+                        uiState = failedState,
+                        onToggleOptIn = {},
+                        onRetryRefresh = {},
+                        onOpenLinkDevice = {},
+                        onOpenIncomingRequest = {},
+                        onDeclineIncomingRequest = {},
+                        onDismissIncomingRequest = {},
+                        onSelectDevice = {},
+                        onRenameDevice = { _, _ -> },
+                        onSetKeepWhileInactive = { _, _ -> },
+                        onRemoveDevice = { _, _, _ -> },
+                        onCompleteLocalUnlink = {},
+                        onClearFeedback = {},
+                        onNavigateBack = {},
+                    )
+                }
+            }
+            onNodeWithTag(UiTestTags.RETRY_DEVICES_BUTTON).assertIsDisplayed()
+            onNodeWithText("No linked devices found yet.").assertDoesNotExist()
+            onNodeWithTag(UiTestTags.START_LINKING_BUTTON).assertDoesNotExist()
+
+            setContent {
+                GizaTheme {
+                    LinkDeviceScreenContent(
+                        uiState = failedState,
+                        incomingSessionId = null,
+                        onStartLinking = { _, _ -> },
+                        onConfirmNewDevice = {},
+                        onRejectNewDevice = {},
+                        onCancelNewDevice = {},
+                        onFinishNewDevice = {},
+                        onApproveIncoming = { _, _, _, _ -> },
+                        onRejectIncoming = {},
+                        onDeclineIncoming = {},
+                        onFinishIncoming = {},
+                        onClearFeedback = {},
+                        onNavigateBack = {},
+                    )
+                }
+            }
+            onNodeWithText("Couldn't refresh device state").assertIsDisplayed()
+            onNodeWithTag(UiTestTags.START_LINKING_BUTTON).assertDoesNotExist()
         }
 }

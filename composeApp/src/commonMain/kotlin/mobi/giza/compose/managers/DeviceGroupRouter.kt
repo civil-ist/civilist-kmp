@@ -37,11 +37,13 @@ import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.getPlatform
 import mobi.giza.compose.nostr.DisappearingMessages
@@ -74,6 +76,7 @@ class DeviceGroupRouter(
     val state: StateFlow<DeviceGroupSnapshot> = _state.asStateFlow()
 
     internal var readStateHookForTest: (suspend () -> Unit)? = null
+    internal var keyPackageFetchHookForTest: (suspend (HexKey) -> Unit)? = null
 
     private enum class PairingPhase {
         REQUEST,
@@ -111,7 +114,14 @@ class DeviceGroupRouter(
         val key = sessionId to phase
         val wrap = pendingPairingWraps[key]
             ?: DeviceGroupDelivery.wrapPairing(message, manager.signer, clock()).also { pendingPairingWraps[key] = it }
-        val ack = publisher.publish(wrap, relays())
+        val ack = try {
+            publisher.publish(wrap, relays())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Pairing ${message.kind} publish failed: ${t.message}", t)
+            false
+        }
         if (ack) {
             pendingPairingWraps.remove(key)
         } else {
@@ -123,7 +133,14 @@ class DeviceGroupRouter(
     private suspend fun retryRetained(sessionId: HexKey, phase: PairingPhase): Boolean {
         val key = sessionId to phase
         val wrap = pendingPairingWraps[key] ?: return true
-        val ack = publisher.publish(wrap, relays())
+        val ack = try {
+            publisher.publish(wrap, relays())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Pairing wrap ${wrap.id.take(8)} retry failed: ${t.message}", t)
+            false
+        }
         if (ack) {
             pendingPairingWraps.remove(key)
         } else {
@@ -140,8 +157,14 @@ class DeviceGroupRouter(
             val currentSession = newDevice
             if (currentSession != null && currentSession.endReason() == null && currentSession.linked() == null) {
                 if ((currentSession.sessionId to PairingPhase.REQUEST) in pendingPairingWraps) {
-                    check(retryRetained(currentSession.sessionId, PairingPhase.REQUEST)) {
-                        "The pairing request was not acknowledged"
+                    withContext(NonCancellable) {
+                        val ack = retryRetained(currentSession.sessionId, PairingPhase.REQUEST)
+                        if (newDevice === currentSession && newDevicePhase is NewDevicePairingPhase.WaitingForAnswer) {
+                            newDevicePhase = NewDevicePairingPhase.WaitingForAnswer(
+                                sessionId = currentSession.sessionId,
+                                requestPendingAck = !ack,
+                            )
+                        }
                     }
                 }
                 refreshSnapshotLocked()
@@ -153,16 +176,27 @@ class DeviceGroupRouter(
             check(publisher.publish(keyPackage, relaySet)) { "The device KeyPackage was not acknowledged" }
             val bytes = Base64.decode(keyPackage.content)
             val ref = KeyPackageUtils.decodeKeyPackage(bytes).reference().toHexKey()
-            val session = NewDevicePairing.start(manager.signer.pubKey, keyPackage.id, ref, clock())
-            if (!publishRetained(session.sessionId, PairingPhase.REQUEST, session.requestMessage)) {
-                pendingPairingWraps.remove(session.sessionId to PairingPhase.REQUEST)
-                error("The pairing request was not acknowledged")
+            // Install session state before publishing REQUEST and run commit+publish under NonCancellable
+            // so post-send OK timeouts or Back navigation cannot leave an untracked orphan on relays.
+            withContext(NonCancellable) {
+                val session = NewDevicePairing.start(manager.signer.pubKey, keyPackage.id, ref, clock())
+                newDevice = session
+                linkedSessionId = null
+                newDevicePhase = NewDevicePairingPhase.WaitingForAnswer(
+                    sessionId = session.sessionId,
+                    requestPendingAck = true,
+                )
+                refreshSnapshotLocked()
+                val ack = publishRetained(session.sessionId, PairingPhase.REQUEST, session.requestMessage)
+                if (newDevice === session && newDevicePhase is NewDevicePairingPhase.WaitingForAnswer) {
+                    newDevicePhase = NewDevicePairingPhase.WaitingForAnswer(
+                        sessionId = session.sessionId,
+                        requestPendingAck = !ack,
+                    )
+                }
+                refreshSnapshotLocked()
+                session.sessionId
             }
-            newDevice = session
-            linkedSessionId = null
-            newDevicePhase = NewDevicePairingPhase.WaitingForAnswer(session.sessionId)
-            refreshSnapshotLocked()
-            session.sessionId
         }
     }
 
@@ -230,14 +264,22 @@ class DeviceGroupRouter(
     }
 
     private suspend fun enqueueKeyPackageFetchIfNeeded(keyPackageEventId: HexKey) {
-        if (!keyPackageFetchRequested.add(keyPackageEventId)) return
-        runCatching {
+        if (keyPackageEventId in keyPackageFetchRequested) return
+        val targets = KeyPackageByIdSync.targetRelayUrlsFor(database, manager.signer.pubKey)
+        if (targets.isEmpty()) return
+        try {
+            keyPackageFetchHookForTest?.invoke(keyPackageEventId)
             KeyPackageByIdSync.enqueueFetchById(
                 database = database,
                 keyPackageEventId = keyPackageEventId,
                 authorPublicKey = manager.signer.pubKey,
                 ownerPublicKey = manager.signer.pubKey,
             )
+            keyPackageFetchRequested.add(keyPackageEventId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Failed to enqueue KeyPackage fetch ${keyPackageEventId.take(8)}: ${t.message}", t)
         }
     }
 
@@ -1134,6 +1176,9 @@ class DeviceGroupRouter(
             )
         }
         val session = newDevice
+        if (session != null && current is NewDevicePairingPhase.WaitingForAnswer && current.sessionId == session.sessionId) {
+            return current.copy(requestPendingAck = (session.sessionId to PairingPhase.REQUEST) in pendingPairingWraps)
+        }
         if (session != null && current is NewDevicePairingPhase.Comparing) {
             val emojis = session.code(now)?.map(SasEmojiSymbol::of) ?: current.emojis
             return current.copy(
