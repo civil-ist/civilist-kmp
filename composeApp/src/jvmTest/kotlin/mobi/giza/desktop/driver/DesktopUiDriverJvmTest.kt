@@ -322,4 +322,22 @@ class DesktopUiDriverJvmTest {
             appDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `parseDriverArgs supports data-dir CLI flag and env fallback`() {
+        val fromEnv = parseDriverArgs(
+            args = arrayOf("--headless"),
+            env = mapOf("GIZA_UI_DRIVER_DATA_DIR" to "/tmp/giza-env-dir"),
+        )
+        assertTrue(fromEnv.headless)
+        assertEquals("/tmp/giza-env-dir", fromEnv.dataDir?.path)
+
+        val fromCli = parseDriverArgs(
+            args = arrayOf("--data-dir", "/tmp/giza-cli-dir", "--socket", "/tmp/s.sock"),
+            env = mapOf("GIZA_UI_DRIVER_DATA_DIR" to "/tmp/giza-env-dir"),
+        )
+        assertFalse(fromCli.headless)
+        assertEquals("/tmp/giza-cli-dir", fromCli.dataDir?.path)
+        assertEquals("/tmp/s.sock", fromCli.socketPath?.toString())
+    }
 }

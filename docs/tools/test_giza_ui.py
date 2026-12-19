@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""Unit and mock-transport integration tests for docs/tools/giza-ui."""
+
+from __future__ import annotations
+
+import base64
+import http.server
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import socket
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+TOOL_PATH = Path(__file__).resolve().parent / "giza-ui"
+_loader = importlib.machinery.SourceFileLoader("giza_ui_cli", str(TOOL_PATH))
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+assert _spec is not None
+giza_ui = importlib.util.module_from_spec(_spec)
+_loader.exec_module(giza_ui)
+
+SAMPLE_PNG = (
+    b"\x89PNG\r\n\x1a\n"
+    b"\x00\x00\x00\rIHDR"
+    b"\x00\x00\x00\x10\x00\x00\x00\x10\x08\x06\x00\x00\x00\x1f\xf3\xffa"
+    b"\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+
+
+class DesktopSocketBackendTest(unittest.TestCase):
+    def test_unix_socket_roundtrip_and_errors(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="giza-py-") as tmp:
+            sock_path = Path(tmp) / "drv.sock"
+            shot_out = Path(tmp) / "shot.png"
+            received: list[dict] = []
+
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv.bind(str(sock_path))
+            srv.listen(4)
+
+            stop = threading.Event()
+
+            def serve() -> None:
+                while not stop.is_set():
+                    srv.settimeout(0.1)
+                    try:
+                        conn, _ = srv.accept()
+                    except TimeoutError:
+                        continue
+                    except OSError:
+                        break
+                    with conn:
+                        line = conn.makefile("r", encoding="utf-8").readline()
+                        req = json.loads(line)
+                        received.append(req)
+                        cmd = req["cmd"]
+                        if cmd == "ping":
+                            resp = {"ok": True, "info": {"mode": "headless", "unlocked": True, "route": "Home", "width": 1100, "height": 800, "pid": 42}}
+                        elif cmd == "tree":
+                            resp = {"ok": True, "nodes": [{"id": 1, "tag": "chat-send-button", "text": ["Send"], "bounds": {"left": 0, "top": 0, "right": 50, "bottom": 40}, "actions": ["click"]}]}
+                        elif cmd == "screenshot":
+                            Path(req["path"]).write_bytes(SAMPLE_PNG)
+                            resp = {"ok": True, "screenshotPath": req["path"], "width": 16, "height": 16, "bytes": len(SAMPLE_PNG)}
+                        else:
+                            resp = {"ok": True, "matched": 1}
+                        conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
+
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+            try:
+                backend = giza_ui.DesktopSocketBackend(sock_path)
+                ping = backend.execute({"cmd": "ping"}, 5.0)
+                self.assertTrue(ping["ok"])
+                self.assertEqual(ping["info"]["mode"], "headless")
+
+                rc = giza_ui.main(["--socket", str(sock_path), "screenshot", str(shot_out)])
+                self.assertEqual(rc, 0)
+                self.assertEqual(shot_out.read_bytes(), SAMPLE_PNG)
+
+                buf = io.StringIO()
+                with mock.patch("sys.stdout", buf):
+                    rc_json = giza_ui.main(["--socket", str(sock_path), "tree", "--json"])
+                self.assertEqual(rc_json, 0)
+                self.assertEqual(json.loads(buf.getvalue())["nodes"][0]["tag"], "chat-send-button")
+
+                missing = giza_ui.DesktopSocketBackend(Path(tmp) / "missing.sock")
+                with self.assertRaises(RuntimeError):
+                    missing.execute({"cmd": "ping"}, 1.0)
+            finally:
+                stop.set()
+                srv.close()
+                thread.join(timeout=2.0)
+
+
+class AndroidAdbBackendTest(unittest.TestCase):
+    SAMPLE_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<hierarchy rotation="0">
+  <node index="0" text="" resource-id="" class="android.widget.FrameLayout" bounds="[0,0][1080,2400]" enabled="true" clickable="false" scrollable="false">
+    <node index="0" text="secret123" resource-id="mobi.giza.android.debug:id/passphrase-input" class="android.widget.EditText" password="true" bounds="[40,300][1040,420]" enabled="true" clickable="true" focusable="true" focused="true"/>
+    <node index="1" text="" resource-id="chat-composer-input" class="android.widget.EditText" password="false" bounds="[40,2100][900,2220]" enabled="true" clickable="true" focusable="true"/>
+    <node index="2" text="Send" resource-id="mobi.giza.android.debug:id/chat-send-button" class="android.widget.Button" content-desc="Send message" password="false" bounds="[920,2100][1040,2220]" enabled="true" clickable="true" scrollable="false"/>
+  </node>
+</hierarchy>
+"""
+
+    def test_xml_parsing_redaction_and_commands(self) -> None:
+        backend = giza_ui.AndroidAdbBackend(serial="R5CY23WCEZJ", package="mobi.giza.android.debug")
+        nodes = backend.parse_uiautomator_xml("noise before\n" + self.SAMPLE_XML + "\nUI hierchary dumped to: /dev/tty")
+
+        pw_node = next(n for n in nodes if n["tag"] == "passphrase-input")
+        self.assertTrue(pw_node["isPassword"])
+        self.assertEqual(pw_node["text"], ["***"])
+        self.assertEqual(pw_node["editableText"], "***")
+        # Password nodes must not match --text or --text-contains
+        self.assertEqual(giza_ui.filter_nodes(nodes, {"text": "secret123"}), [])
+        self.assertEqual(giza_ui.filter_nodes(nodes, {"text": "***"}), [])
+
+        send_node = next(n for n in nodes if n["tag"] == "chat-send-button")
+        self.assertEqual(send_node["bounds"], {"left": 920.0, "top": 2100.0, "right": 1040.0, "bottom": 2220.0})
+        self.assertEqual(send_node["role"], "Button")
+        self.assertIn("click", send_node["actions"])
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, capture_output=True, text=True, timeout=20.0):
+            calls.append(cmd)
+            joined = " ".join(cmd)
+            cp = mock.Mock()
+            cp.returncode = 0
+            cp.stderr = "" if text else b""
+            if "uiautomator dump" in joined:
+                cp.stdout = self.SAMPLE_XML
+            elif "wm size" in joined:
+                cp.stdout = "Physical size: 1080x2400\n"
+            elif "screencap" in joined:
+                cp.stdout = SAMPLE_PNG
+            else:
+                cp.stdout = ""
+            return cp
+
+        with mock.patch("subprocess.run", side_effect=fake_run):
+            tap_res = backend.execute({"cmd": "tap", "tag": "chat-send-button"}, 10.0)
+            self.assertTrue(tap_res["ok"])
+            self.assertIn(["adb", "-s", "R5CY23WCEZJ", "shell", "input", "tap", "980", "2160"], calls)
+
+            type_res = backend.execute(
+                {"cmd": "type", "tag": "chat-composer-input", "text": "hello world", "replace": True, "submit": True},
+                10.0,
+            )
+            self.assertTrue(type_res["ok"])
+            self.assertIn(["adb", "-s", "R5CY23WCEZJ", "shell", "input", "tap", "470", "2160"], calls)
+            self.assertIn(["adb", "-s", "R5CY23WCEZJ", "shell", "input", "keycombination", "113", "29"], calls)
+            self.assertIn(["adb", "-s", "R5CY23WCEZJ", "shell", "input text hello%sworld"], calls)
+            self.assertIn(["adb", "-s", "R5CY23WCEZJ", "shell", "input", "keyevent", "66"], calls)
+
+            scroll_res = backend.execute({"cmd": "scroll", "dx": 0.0, "dy": 400.0}, 10.0)
+            self.assertTrue(scroll_res["ok"])
+            # Positive dy scrolls down -> finger swipes upward (y1=1400 -> y2=1000)
+            self.assertIn(["adb", "-s", "R5CY23WCEZJ", "shell", "input", "swipe", "540", "1400", "540", "1000", "250"], calls)
+
+            key_res = backend.execute({"cmd": "key", "key": "back"}, 10.0)
+            self.assertTrue(key_res["ok"])
+            self.assertIn(["adb", "-s", "R5CY23WCEZJ", "shell", "input", "keyevent", "4"], calls)
+
+            wait_ok = backend.execute({"cmd": "wait", "tag": "chat-send-button", "timeoutMs": 500}, 10.0)
+            self.assertTrue(wait_ok["ok"])
+            wait_absent = backend.execute({"cmd": "wait", "tag": "nonexistent", "absent": True, "timeoutMs": 500}, 10.0)
+            self.assertTrue(wait_absent["ok"])
+
+
+class IosWdaBackendTest(unittest.TestCase):
+    SAMPLE_WDA_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Giza" label="Giza" enabled="true" x="0" y="0" width="390" height="844">
+  <XCUIElementTypeSecureTextField type="XCUIElementTypeSecureTextField" name="pin-input" label="PIN" value="topsecret" enabled="true" accessible="true" x="20" y="200" width="350" height="44"/>
+  <XCUIElementTypeTextField type="XCUIElementTypeTextField" name="chat-composer-input" label="Say what now" value="draft" enabled="true" accessible="true" x="20" y="750" width="280" height="44"/>
+  <XCUIElementTypeButton type="XCUIElementTypeButton" name="chat-send-button" label="Send" enabled="true" accessible="true" x="310" y="750" width="60" height="44"/>
+</XCUIElementTypeApplication>
+"""
+
+    def test_wda_mock_server_end_to_end(self) -> None:
+        recorded: list[tuple[str, str, dict | None]] = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args) -> None:  # noqa: A002
+                return
+
+            def _send(self, code: int, payload: dict) -> None:
+                raw = json.dumps(payload).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self) -> None:  # noqa: N802
+                recorded.append(("GET", self.path, None))
+                if self.path == "/status":
+                    self._send(200, {"value": {"ready": True}, "sessionId": None})
+                elif self.path.startswith("/source"):
+                    self._send(200, {"value": IosWdaBackendTest.SAMPLE_WDA_XML})
+                elif self.path.endswith("/window/size"):
+                    self._send(200, {"value": {"width": 390, "height": 844}})
+                elif self.path == "/screenshot":
+                    self._send(200, {"value": base64.b64encode(SAMPLE_PNG).decode("ascii")})
+                else:
+                    self._send(404, {"value": {"message": "not found"}})
+
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length else None
+                recorded.append(("POST", self.path, body))
+                if self.path == "/session":
+                    self._send(200, {"sessionId": "sess-1", "value": {"sessionId": "sess-1"}})
+                else:
+                    self._send(200, {"value": None})
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        try:
+            url = f"http://127.0.0.1:{port}"
+            backend = giza_ui.IosWdaBackend(wda_url=url, bundle_id="ist.civil.giza.dev")
+
+            ping = backend.execute({"cmd": "ping"}, 5.0)
+            self.assertTrue(ping["ok"])
+            self.assertEqual(ping["info"]["mode"], "ios-wda")
+            self.assertEqual(ping["info"]["width"], 390)
+
+            tree = backend.execute({"cmd": "tree"}, 5.0)
+            nodes = tree["nodes"]
+            pin = next(n for n in nodes if n["tag"] == "pin-input")
+            self.assertTrue(pin["isPassword"])
+            self.assertEqual(pin["editableText"], "***")
+            self.assertEqual(pin["text"], ["***"])
+            self.assertEqual(giza_ui.filter_nodes(nodes, {"textContains": "topsecret"}), [])
+
+            tap = backend.execute({"cmd": "tap", "tag": "chat-send-button"}, 5.0)
+            self.assertTrue(tap["ok"])
+            action_post = next(b for m, p, b in recorded if m == "POST" and p == "/session/sess-1/actions")
+            self.assertEqual(action_post["actions"][0]["actions"][0]["x"], 340)
+            self.assertEqual(action_post["actions"][0]["actions"][0]["y"], 772)
+
+            typ = backend.execute({"cmd": "type", "tag": "chat-composer-input", "text": "hi", "replace": True, "submit": True}, 5.0)
+            self.assertTrue(typ["ok"])
+            keys_post = next(b for m, p, b in recorded if m == "POST" and p == "/session/sess-1/wda/keys")
+            self.assertEqual(keys_post["value"][-3:], ["h", "i", "\n"])
+
+            scr = backend.execute({"cmd": "scroll", "dx": 0.0, "dy": 200.0}, 5.0)
+            self.assertTrue(scr["ok"])
+
+            with tempfile.TemporaryDirectory(dir="/tmp", prefix="giza-wda-") as tmp:
+                shot_path = Path(tmp) / "ios.png"
+                shot = backend.execute({"cmd": "screenshot", "path": str(shot_path)}, 5.0)
+                self.assertTrue(shot["ok"])
+                self.assertEqual(shot_path.read_bytes(), SAMPLE_PNG)
+
+            quit_res = backend.execute({"cmd": "quit"}, 5.0)
+            self.assertTrue(quit_res["ok"])
+            term_post = next(b for m, p, b in recorded if m == "POST" and p == "/session/sess-1/wda/apps/terminate")
+            self.assertEqual(term_post["bundleId"], "ist.civil.giza.dev")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+
+class TargetConfigTest(unittest.TestCase):
+    def test_target_resolution_from_targets_json(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="giza-cfg-") as tmp:
+            cfg_path = Path(tmp) / "targets.json"
+            cfg_path.write_text(
+                json.dumps({
+                    "flaco": {"backend": "desktop", "profile": "flaco"},
+                    "mac": {"backend": "ssh-desktop", "ssh": "macmini@192.168.0.129", "profile": "mac-flaco"},
+                    "android": {"backend": "android", "serial": "R5CY23WCEZJ", "package": "mobi.giza.android.debug"},
+                    "iphone12": {"backend": "ios-wda", "ios_ssh": "macmini@192.168.0.129", "wda_port": 8100, "bundle_id": "ist.civil.giza.dev"},
+                }),
+                encoding="utf-8",
+            )
+            parser = giza_ui.build_parser()
+
+            b_desk = giza_ui.resolve_backend(parser.parse_args(["--targets-file", str(cfg_path), "--target", "flaco", "ping"]))
+            self.assertIsInstance(b_desk, giza_ui.DesktopSocketBackend)
+            self.assertTrue(str(b_desk.sock_path).endswith("giza-flaco/giza/ui-driver.sock"))
+
+            b_ssh = giza_ui.resolve_backend(parser.parse_args(["--targets-file", str(cfg_path), "--target", "mac", "ping"]))
+            self.assertIsInstance(b_ssh, giza_ui.SshDesktopBackend)
+            self.assertEqual(b_ssh.ssh_host, "macmini@192.168.0.129")
+
+            b_and = giza_ui.resolve_backend(parser.parse_args(["--targets-file", str(cfg_path), "--target", "android", "ping"]))
+            self.assertIsInstance(b_and, giza_ui.AndroidAdbBackend)
+            self.assertEqual(b_and.serial, "R5CY23WCEZJ")
+
+            b_ios = giza_ui.resolve_backend(parser.parse_args(["--targets-file", str(cfg_path), "--target", "iphone12", "ping"]))
+            self.assertIsInstance(b_ios, giza_ui.IosWdaBackend)
+            self.assertEqual(b_ios.ios_ssh, "macmini@192.168.0.129")
+            self.assertEqual(b_ios.wda_port, 8100)
+
+
+if __name__ == "__main__":
+    unittest.main()

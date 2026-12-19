@@ -183,6 +183,42 @@ Shared semantic tags live in `mobi.giza.compose.ui.composable.widgets.UiTestTags
 and Android `MainActivity` sets `testTagsAsResourceId = true` so `adb uiautomator dump` exposes
 the same `resource-id` names.
 
+### Unified matrix CLI (`docs/tools/giza-ui`)
+
+`docs/tools/giza-ui` drives all four targets with the same `ping`, `tree`, `tap`, `type`, `key`,
+`scroll`, `wait`, `screenshot`, and `quit` commands (using only Python 3 stdlib):
+
+```bash
+# 1. Local Linux desktop (flaco / bob)
+docs/tools/giza-ui --profile flaco tree
+
+# 2. Mac mini desktop over SSH (isolated profile via --data-dir)
+# On macmini: ./gradlew :composeApp:runUiDriver -Pgiza.uiDriverArgs="--headless --data-dir $HOME/Library/Application\ Support/giza-mac-flaco"
+docs/tools/giza-ui --ssh macmini@192.168.0.129 --profile mac-flaco ping
+
+# 3. Attached Android device (SM_A566B via adb)
+docs/tools/giza-ui --android --serial R5CY23WCEZJ tree
+docs/tools/giza-ui --android --serial R5CY23WCEZJ tap --tag chat-send-button
+
+# 4. Physical iPhone connected to macmini (standalone WebDriverAgent, zero app debug hooks)
+# Start WDA once in macmini's unlocked `build` tmux session:
+#   ssh macmini@192.168.0.129 "nix shell nixpkgs#tmux -c tmux send-keys -t build '~/src/giza-kmp/docs/tools/macmini-wda.sh' C-m"
+docs/tools/giza-ui --ios-ssh macmini@192.168.0.129 --wda-port 8100 tree
+docs/tools/giza-ui --ios-ssh macmini@192.168.0.129 --wda-port 8100 screenshot /tmp/iphone.png
+```
+
+You can also alias targets in `~/.config/giza-ui/targets.json` (or `$GIZA_UI_TARGETS`) and pass
+`--target <name>`:
+
+```json
+{
+  "flaco": { "backend": "desktop", "profile": "flaco" },
+  "mac-flaco": { "backend": "ssh-desktop", "ssh": "macmini@192.168.0.129", "profile": "mac-flaco" },
+  "android": { "backend": "android", "serial": "R5CY23WCEZJ", "package": "mobi.giza.android.debug" },
+  "iphone12": { "backend": "ios-wda", "ios_ssh": "macmini@192.168.0.129", "wda_port": 8100, "bundle_id": "ist.civil.giza.dev" }
+}
+```
+
 ### Android instrumented tests
 
 Connect a device and make it visible with `adb devices`. From the repository root:

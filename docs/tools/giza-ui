@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """
-Harness-agnostic CLI for driving Giza's test-only Desktop UI driver over its local Unix socket.
+Harness-agnostic CLI for driving Giza across:
+  - Local Desktop (Linux / macOS) via test-only Unix socket driver
+  - Remote Desktop (e.g. Mac mini) over SSH Unix-socket relay
+  - Android devices via adb (uiautomator + input + screencap)
+  - Physical iOS / Simulator via WebDriverAgent (direct URL or SSH HTTP relay)
+
+Uses Python 3 standard library only.
 
 Examples:
-  giza-ui --profile flaco ping
   giza-ui --profile flaco tree
-  giza-ui --profile flaco tap --tag landing-create-profile
-  giza-ui --profile flaco type --tag chat-composer-input "hello world" --submit
-  giza-ui --profile flaco wait --text-contains "hello world" --timeout 15
-  giza-ui --profile flaco screenshot /tmp/flaco.png
-  printf '%s\n' "$PASS" | giza-ui --profile flaco unlock --passphrase-stdin
+  giza-ui --ssh macmini@192.168.0.129 --profile mac-flaco ping
+  giza-ui --android --serial R5CY23WCEZJ tree
+  giza-ui --ios-ssh macmini@192.168.0.129 --wda-port 8100 screenshot /tmp/ios.png
+  giza-ui --target iphone12 tree
 """
 
 from __future__ import annotations
@@ -19,24 +23,134 @@ import base64
 import json
 import os
 import platform
+import re
+import shlex
 import socket
+import subprocess
 import sys
+import time
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Any
 
 
-def resolve_socket(args: argparse.Namespace) -> Path:
-    if args.socket:
-        return Path(args.socket).expanduser().resolve()
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+DEFAULT_ANDROID_PACKAGE = "mobi.giza.android.debug"
+DEFAULT_IOS_BUNDLE_ID = "ist.civil.giza.dev"
+DEFAULT_WDA_PORT = 8100
 
-    if args.profile:
+SSH_UNIX_RELAY_SCRIPT = r"""
+import socket, sys
+sock_path = sys.argv[1]
+payload = sys.stdin.buffer.read()
+if not payload.endswith(b"\n"):
+    payload += b"\n"
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+    s.settimeout(float(sys.argv[2]))
+    s.connect(sock_path)
+    s.sendall(payload)
+    buf = bytearray()
+    while True:
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        nl = chunk.find(b"\n")
+        if nl != -1:
+            buf.extend(chunk[:nl])
+            break
+        buf.extend(chunk)
+sys.stdout.buffer.write(bytes(buf))
+"""
+
+SSH_UNIX_PROFILE_RELAY_SCRIPT = r"""
+import os, platform, socket, sys
+from pathlib import Path
+profile = sys.argv[1]
+timeout = float(sys.argv[2])
+if platform.system().lower() == "darwin":
+    if profile:
+        sock_path = str((Path.home() / "Library" / "Application Support" / f"giza-{profile}" / "ui-driver.sock").resolve())
+    else:
+        sock_path = str((Path.home() / "Library" / "Application Support" / "giza" / "ui-driver.sock").resolve())
+else:
+    if profile:
+        sock_path = str((Path.home() / ".local" / "share" / f"giza-{profile}" / "giza" / "ui-driver.sock").resolve())
+    else:
+        xdg = os.environ.get("XDG_DATA_HOME", "").strip()
+        root = Path(xdg).expanduser() if xdg else (Path.home() / ".local" / "share")
+        sock_path = str((root / "giza" / "ui-driver.sock").resolve())
+if not os.path.exists(sock_path):
+    sys.stderr.write(f"Remote UI driver socket not found: {sock_path}\n")
+    sys.exit(2)
+payload = sys.stdin.buffer.read()
+if not payload.endswith(b"\n"):
+    payload += b"\n"
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+    s.settimeout(timeout)
+    s.connect(sock_path)
+    s.sendall(payload)
+    buf = bytearray()
+    while True:
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        nl = chunk.find(b"\n")
+        if nl != -1:
+            buf.extend(chunk[:nl])
+            break
+        buf.extend(chunk)
+sys.stdout.buffer.write(bytes(buf))
+"""
+
+SSH_HTTP_RELAY_SCRIPT = r"""
+import json, sys, urllib.error, urllib.request
+port = int(sys.argv[1])
+timeout = float(sys.argv[2])
+req_spec = json.loads(sys.stdin.read())
+url = f"http://127.0.0.1:{port}{req_spec['path']}"
+body = req_spec.get("body")
+data = json.dumps(body).encode("utf-8") if body is not None else None
+headers = {"Content-Type": "application/json"} if data is not None else {}
+req = urllib.request.Request(url, data=data, headers=headers, method=req_spec["method"])
+try:
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        out = {"status": resp.status, "body": resp.read().decode("utf-8", errors="replace")}
+except urllib.error.HTTPError as err:
+    out = {"status": err.code, "body": err.read().decode("utf-8", errors="replace")}
+sys.stdout.write(json.dumps(out))
+"""
+
+
+def write_png_atomic(path_str: str, png_bytes: bytes) -> tuple[str, int]:
+    target = Path(path_str).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.parent / f".giza-shot-{os.getpid()}-{int(time.time() * 1000)}.tmp"
+    tmp.write_bytes(png_bytes)
+    os.replace(tmp, target)
+    return str(target), len(png_bytes)
+
+
+def png_dimensions(png_bytes: bytes) -> tuple[int | None, int | None]:
+    if len(png_bytes) >= 24 and png_bytes[:8] == PNG_MAGIC and png_bytes[12:16] == b"IHDR":
+        w = int.from_bytes(png_bytes[16:20], "big")
+        h = int.from_bytes(png_bytes[20:24], "big")
+        return w, h
+    return None, None
+
+
+def resolve_local_socket(socket_arg: str | None, profile_arg: str | None) -> Path:
+    if socket_arg:
+        return Path(socket_arg).expanduser().resolve()
+
+    if profile_arg:
         system = platform.system().lower()
         if system == "darwin":
-            base = Path.home() / "Library" / "Application Support"
-        else:
-            base = Path.home() / ".local" / "share" / f"giza-{args.profile}"
-        return (base / "giza" / "ui-driver.sock").resolve()
+            return (Path.home() / "Library" / "Application Support" / f"giza-{profile_arg}" / "ui-driver.sock").resolve()
+        return (Path.home() / ".local" / "share" / f"giza-{profile_arg}" / "giza" / "ui-driver.sock").resolve()
 
-    env_sock = os.environ.get("GIZA_UI_DRIVER_SOCKET")
+    env_sock = os.environ.get("GIZA_UI_DRIVER_SOCKET", "").strip()
     if env_sock:
         return Path(env_sock).expanduser().resolve()
 
@@ -50,33 +164,885 @@ def resolve_socket(args: argparse.Namespace) -> Path:
     return (data_dir / "ui-driver.sock").resolve()
 
 
-def send_request(sock_path: Path, payload: dict, socket_timeout: float) -> dict:
-    if not sock_path.exists():
+def has_selector(req: dict[str, Any]) -> bool:
+    return any(req.get(k) is not None for k in ("tag", "text", "textContains", "desc"))
+
+
+def describe_selector(req: dict[str, Any]) -> str:
+    parts = []
+    for k in ("tag", "text", "textContains", "desc", "index"):
+        if req.get(k) is not None:
+            parts.append(f"{k}={req[k]}")
+    return ", ".join(parts)
+
+
+def filter_nodes(nodes: list[dict[str, Any]], req: dict[str, Any]) -> list[dict[str, Any]]:
+    matches = []
+    tag_q = req.get("tag")
+    text_q = req.get("text")
+    text_contains_q = req.get("textContains")
+    desc_q = req.get("desc")
+
+    for node in nodes:
+        if tag_q is not None and node.get("tag") != tag_q:
+            continue
+        all_texts: list[str] = []
+        if not node.get("isPassword"):
+            all_texts.extend(node.get("text") or [])
+            if node.get("editableText") is not None:
+                all_texts.append(node["editableText"])
+        if text_q is not None and not any(t == text_q for t in all_texts):
+            continue
+        if text_contains_q is not None and not any(text_contains_q.lower() in t.lower() for t in all_texts):
+            continue
+        if desc_q is not None and not any(d == desc_q for d in (node.get("contentDescription") or [])):
+            continue
+        matches.append(node)
+    return matches
+
+
+def pick_node(nodes: list[dict[str, Any]], req: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    matches = filter_nodes(nodes, req)
+    if not matches:
+        raise RuntimeError(f"No UI node matched ({describe_selector(req)})")
+    idx = req.get("index")
+    chosen_idx = 0 if idx is None else int(idx)
+    if chosen_idx < 0 or chosen_idx >= len(matches):
         raise RuntimeError(
-            f"UI driver socket not found: {sock_path}\n"
-            "Start the test-only driver with: ./gradlew :composeApp:runUiDriver"
+            f"Match index {chosen_idx} out of bounds for {len(matches)} match(es) ({describe_selector(req)})"
         )
-    raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(socket_timeout)
-        client.connect(str(sock_path))
-        client.sendall(raw)
-        buf = bytearray()
-        while True:
-            chunk = client.recv(65536)
-            if not chunk:
-                break
-            nl = chunk.find(b"\n")
-            if nl != -1:
-                buf.extend(chunk[:nl])
-                break
-            buf.extend(chunk)
-    if not buf:
-        raise RuntimeError("Empty response from UI driver")
-    return json.loads(buf.decode("utf-8"))
+    return matches[chosen_idx], len(matches)
 
 
-def format_node(node: dict) -> str:
+def node_center(node: dict[str, Any]) -> tuple[float, float]:
+    b = node.get("bounds") or {}
+    cx = (float(b.get("left", 0.0)) + float(b.get("right", 0.0))) / 2.0
+    cy = (float(b.get("top", 0.0)) + float(b.get("bottom", 0.0))) / 2.0
+    return cx, cy
+
+
+def summarize_visible_nodes(nodes: list[dict[str, Any]]) -> str:
+    seen: list[str] = []
+    for n in nodes:
+        parts = []
+        if n.get("tag"):
+            parts.append(f"tag={n['tag']}")
+        texts = n.get("text") or []
+        if texts:
+            parts.append(f"text={json.dumps(texts[0][:32])}")
+        descs = n.get("contentDescription") or []
+        if descs:
+            parts.append(f"desc={json.dumps(descs[0][:32])}")
+        if parts:
+            s = " ".join(parts)
+            if s not in seen:
+                seen.append(s)
+        if len(seen) >= 12:
+            break
+    return " | ".join(seen)
+
+
+def poll_wait(backend: Any, req: dict[str, Any]) -> dict[str, Any]:
+    if not has_selector(req):
+        raise RuntimeError("'wait' requires at least one selector")
+    timeout_s = max(0.1, float(req.get("timeoutMs", 10_000)) / 1000.0)
+    poll_s = min(1.0, max(0.05, float(req.get("pollMs", 100)) / 1000.0))
+    absent = bool(req.get("absent", False))
+    deadline = time.monotonic() + timeout_s
+    last_summary = ""
+
+    while True:
+        tree_resp = backend.execute({"cmd": "tree", "unmerged": bool(req.get("unmerged", False))}, timeout_s)
+        if not tree_resp.get("ok"):
+            return tree_resp
+        nodes = tree_resp.get("nodes") or []
+        matches = filter_nodes(nodes, req)
+        satisfied = (len(matches) == 0) if absent else (len(matches) > 0)
+        if satisfied:
+            return {"ok": True, "matched": len(matches)}
+        last_summary = summarize_visible_nodes(nodes)
+        if time.monotonic() >= deadline:
+            mode_word = "disappear" if absent else "appear"
+            raise RuntimeError(
+                f"Timed out after {int(timeout_s * 1000)}ms waiting for selector to {mode_word} "
+                f"({describe_selector(req)}). Visible nodes: {last_summary}"
+            )
+        time.sleep(poll_s)
+
+
+class DesktopSocketBackend:
+    def __init__(self, sock_path: Path):
+        self.sock_path = sock_path
+
+    def execute(self, payload: dict[str, Any], timeout_s: float) -> dict[str, Any]:
+        if not self.sock_path.exists():
+            raise RuntimeError(
+                f"UI driver socket not found: {self.sock_path}\n"
+                "Start the test-only driver with: ./gradlew :composeApp:runUiDriver"
+            )
+        raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(timeout_s)
+            client.connect(str(self.sock_path))
+            client.sendall(raw)
+            buf = bytearray()
+            while True:
+                chunk = client.recv(65536)
+                if not chunk:
+                    break
+                nl = chunk.find(b"\n")
+                if nl != -1:
+                    buf.extend(chunk[:nl])
+                    break
+                buf.extend(chunk)
+        if not buf:
+            raise RuntimeError("Empty response from UI driver")
+        return json.loads(buf.decode("utf-8"))
+
+
+class SshDesktopBackend:
+    def __init__(self, ssh_host: str, remote_socket: str | None = None, profile: str | None = None):
+        self.ssh_host = ssh_host
+        self.remote_socket = remote_socket
+        self.profile = profile
+
+    def execute(self, payload: dict[str, Any], timeout_s: float) -> dict[str, Any]:
+        local_shot_path = payload.get("path") if payload.get("cmd") == "screenshot" else None
+        remote_payload = dict(payload)
+        if local_shot_path:
+            remote_payload.pop("path", None)
+
+        if self.remote_socket:
+            remote_cmd = ["python3", "-c", SSH_UNIX_RELAY_SCRIPT, self.remote_socket, str(timeout_s)]
+        else:
+            remote_cmd = ["python3", "-c", SSH_UNIX_PROFILE_RELAY_SCRIPT, self.profile or "", str(timeout_s)]
+
+        ssh_cmd = [
+            "ssh",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=10",
+            self.ssh_host,
+            *[shlex.quote(c) for c in remote_cmd],
+        ]
+        raw = (json.dumps(remote_payload, separators=(",", ":")) + "\n").encode("utf-8")
+        proc = subprocess.run(
+            ssh_cmd,
+            input=raw,
+            capture_output=True,
+            timeout=max(15.0, timeout_s + 10.0),
+        )
+        if proc.returncode != 0:
+            err_msg = proc.stderr.decode("utf-8", errors="replace").strip() or proc.stdout.decode("utf-8", errors="replace").strip()
+            raise RuntimeError(f"SSH desktop relay failed ({self.ssh_host}): {err_msg}")
+        out_raw = proc.stdout.decode("utf-8", errors="replace").strip()
+        if not out_raw:
+            raise RuntimeError(f"Empty response from SSH desktop relay ({self.ssh_host})")
+        resp = json.loads(out_raw)
+
+        if local_shot_path and resp.get("ok") and resp.get("screenshotBase64"):
+            png_bytes = base64.b64decode(resp["screenshotBase64"])
+            saved_path, size_bytes = write_png_atomic(local_shot_path, png_bytes)
+            resp["screenshotPath"] = saved_path
+            resp["bytes"] = size_bytes
+            resp.pop("screenshotBase64", None)
+        return resp
+
+
+class AndroidAdbBackend:
+    KEYCODE_MAP = {
+        "enter": 66,
+        "return": 66,
+        "escape": 4,
+        "esc": 4,
+        "back": 4,
+        "tab": 61,
+        "backspace": 67,
+        "delete": 112,
+        "del": 112,
+        "up": 19,
+        "arrowup": 19,
+        "down": 20,
+        "arrowdown": 20,
+        "left": 21,
+        "arrowleft": 21,
+        "right": 22,
+        "arrowright": 22,
+        "home": 3,
+        "space": 62,
+    }
+    BOUNDS_RE = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+
+    def __init__(self, serial: str | None = None, package: str = DEFAULT_ANDROID_PACKAGE):
+        self.serial = serial
+        self.package = package
+
+    def _adb_base(self) -> list[str]:
+        cmd = ["adb"]
+        if self.serial:
+            cmd.extend(["-s", self.serial])
+        return cmd
+
+    def _run_adb(self, args: list[str], timeout_s: float = 20.0, text: bool = True) -> subprocess.CompletedProcess:
+        cmd = self._adb_base() + args
+        proc = subprocess.run(cmd, capture_output=True, text=text, timeout=timeout_s)
+        if proc.returncode != 0:
+            stderr = proc.stderr if text else proc.stderr.decode("utf-8", errors="replace")
+            stdout = proc.stdout if text else proc.stdout.decode("utf-8", errors="replace")
+            msg = (stderr or stdout).strip() or f"adb exited with {proc.returncode}"
+            raise RuntimeError(f"adb {' '.join(args)} failed: {msg}")
+        return proc
+
+    @classmethod
+    def parse_bounds(cls, raw: str) -> dict[str, float]:
+        m = cls.BOUNDS_RE.search(raw or "")
+        if not m:
+            return {"left": 0.0, "top": 0.0, "right": 0.0, "bottom": 0.0}
+        return {
+            "left": float(m.group(1)),
+            "top": float(m.group(2)),
+            "right": float(m.group(3)),
+            "bottom": float(m.group(4)),
+        }
+
+    def strip_resource_id(self, rid: str) -> str | None:
+        if not rid:
+            return None
+        prefix = f"{self.package}:id/"
+        if rid.startswith(prefix):
+            return rid[len(prefix):]
+        return rid
+
+    def parse_uiautomator_xml(self, xml_text: str) -> list[dict[str, Any]]:
+        xml_start = xml_text.find("<?xml")
+        if xml_start == -1:
+            xml_start = xml_text.find("<hierarchy")
+        if xml_start == -1:
+            raise RuntimeError("No XML hierarchy found in uiautomator dump output")
+        xml_end = xml_text.rfind("</hierarchy>")
+        if xml_end != -1:
+            xml_slice = xml_text[xml_start:xml_end + len("</hierarchy>")]
+        else:
+            xml_slice = xml_text[xml_start:]
+
+        root = ET.fromstring(xml_slice)
+        nodes: list[dict[str, Any]] = []
+        counter = 0
+
+        def walk(elem: ET.Element, parent_id: int | None) -> None:
+            nonlocal counter
+            node_id = counter
+            counter += 1
+            if elem.tag == "node":
+                a = elem.attrib
+                is_password = a.get("password") == "true"
+                raw_text = a.get("text", "")
+                texts = ["***" if is_password else raw_text] if raw_text else []
+                desc = a.get("content-desc", "")
+                descs = [desc] if desc else []
+                cls_name = a.get("class", "")
+                role = cls_name.rsplit(".", 1)[-1] if cls_name else None
+                actions = []
+                if a.get("clickable") == "true":
+                    actions.append("click")
+                if a.get("long-clickable") == "true":
+                    actions.append("longClick")
+                if a.get("scrollable") == "true":
+                    actions.append("scroll")
+                if a.get("focusable") == "true":
+                    actions.append("focus")
+                checked = None
+                if a.get("checkable") == "true":
+                    checked = "on" if a.get("checked") == "true" else "off"
+
+                nodes.append({
+                    "id": node_id,
+                    "parentId": parent_id,
+                    "ownerIndex": 0,
+                    "tag": self.strip_resource_id(a.get("resource-id", "")),
+                    "text": texts,
+                    "editableText": ("***" if (is_password and raw_text) else raw_text) if role == "EditText" else None,
+                    "contentDescription": descs,
+                    "stateDescription": None,
+                    "role": role,
+                    "enabled": a.get("enabled", "true") == "true",
+                    "focused": True if a.get("focused") == "true" else None,
+                    "selected": True if a.get("selected") == "true" else None,
+                    "checked": checked,
+                    "isPassword": is_password,
+                    "bounds": self.parse_bounds(a.get("bounds", "")),
+                    "actions": actions,
+                })
+            for child in list(elem):
+                walk(child, node_id if elem.tag == "node" else None)
+
+        walk(root, None)
+        return nodes
+
+    def _screen_size(self) -> tuple[int, int]:
+        out = self._run_adb(["shell", "wm", "size"]).stdout
+        override = re.search(r"Override size:\s*(\d+)x(\d+)", out)
+        phys = re.search(r"Physical size:\s*(\d+)x(\d+)", out)
+        m = override or phys
+        if not m:
+            return 0, 0
+        return int(m.group(1)), int(m.group(2))
+
+    def _current_activity(self) -> str | None:
+        out = self._run_adb(["shell", "dumpsys activity activities"]).stdout
+        for pat in (
+            r"topResumedActivity=.*? ([A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+)",
+            r"mResumedActivity:.*? ([A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+)",
+            r"ResumedActivity:.*? ([A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+)",
+        ):
+            m = re.search(pat, out)
+            if m:
+                return m.group(1)
+        return None
+
+    def _dump_xml(self) -> str:
+        proc = subprocess.run(
+            self._adb_base() + ["exec-out", "uiautomator", "dump", "/dev/tty"],
+            capture_output=True,
+            text=True,
+            timeout=20.0,
+        )
+        combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+        if "<?xml" in combined or "<hierarchy" in combined:
+            return combined
+
+        remote_tmp = "/sdcard/giza-ui-dump.xml"
+        try:
+            self._run_adb(["shell", "uiautomator", "dump", remote_tmp])
+            return self._run_adb(["exec-out", "cat", remote_tmp]).stdout
+        finally:
+            subprocess.run(self._adb_base() + ["shell", "rm", "-f", remote_tmp], capture_output=True)
+
+    @staticmethod
+    def encode_adb_input_text(value: str) -> str:
+        if any(ord(ch) > 127 or ord(ch) < 32 for ch in value):
+            raise RuntimeError("Android `adb shell input text` only supports printable ASCII characters")
+        return value.replace(" ", "%s")
+
+    def execute(self, payload: dict[str, Any], timeout_s: float) -> dict[str, Any]:
+        cmd = payload["cmd"]
+        if cmd == "ping":
+            state = self._run_adb(["get-state"]).stdout.strip()
+            if state != "device":
+                raise RuntimeError(f"Android device state is '{state}', expected 'device'")
+            w, h = self._screen_size()
+            route = self._current_activity()
+            return {
+                "ok": True,
+                "info": {
+                    "mode": "android",
+                    "unlocked": True,
+                    "route": route,
+                    "width": w,
+                    "height": h,
+                    "pid": 0,
+                },
+            }
+
+        if cmd == "tree":
+            nodes = self.parse_uiautomator_xml(self._dump_xml())
+            return {"ok": True, "nodes": nodes, "matched": len(nodes)}
+
+        if cmd == "tap":
+            if payload.get("x") is not None and payload.get("y") is not None:
+                cx, cy = float(payload["x"]), float(payload["y"])
+                matched = 1
+            else:
+                nodes = self.parse_uiautomator_xml(self._dump_xml())
+                chosen, matched = pick_node(nodes, payload)
+                cx, cy = node_center(chosen)
+            self._run_adb(["shell", "input", "tap", str(int(round(cx))), str(int(round(cy)))])
+            return {"ok": True, "matched": matched}
+
+        if cmd == "type":
+            value = payload.get("text")
+            if value is None:
+                raise RuntimeError("'type' requires 'text'")
+            selector = {k: v for k, v in payload.items() if k != "text"}
+            existing_len = 0
+            if has_selector(selector):
+                nodes = self.parse_uiautomator_xml(self._dump_xml())
+                chosen, _ = pick_node(nodes, selector)
+                existing_text = chosen.get("editableText") or (chosen.get("text") or [""])[0]
+                existing_len = len(existing_text)
+                cx, cy = node_center(chosen)
+                self._run_adb(["shell", "input", "tap", str(int(round(cx))), str(int(round(cy)))])
+                time.sleep(0.15)
+
+            if payload.get("replace"):
+                # Ctrl+A then DEL (Android 12+); fall back to DEL burst if keycombination unsupported.
+                res = subprocess.run(
+                    self._adb_base() + ["shell", "input", "keycombination", "113", "29"],
+                    capture_output=True,
+                    text=True,
+                )
+                if res.returncode == 0:
+                    self._run_adb(["shell", "input", "keyevent", "67"])
+                elif existing_len > 0:
+                    self._run_adb(["shell", "input", "keyevent", "123"])  # MOVE_END
+                    del_keys = " ".join(["67"] * min(existing_len + 4, 64))
+                    self._run_adb(["shell", f"input keyevent {del_keys}"])
+
+            if value:
+                encoded = self.encode_adb_input_text(value)
+                self._run_adb(["shell", f"input text {shlex.quote(encoded)}"])
+            if payload.get("submit"):
+                self._run_adb(["shell", "input", "keyevent", "66"])
+            return {"ok": True, "matched": 1}
+
+        if cmd == "key":
+            key_name = (payload.get("key") or "").strip()
+            lowered = key_name.lower()
+            if lowered in self.KEYCODE_MAP:
+                self._run_adb(["shell", "input", "keyevent", str(self.KEYCODE_MAP[lowered])])
+            elif len(key_name) == 1:
+                encoded = self.encode_adb_input_text(key_name)
+                self._run_adb(["shell", f"input text {shlex.quote(encoded)}"])
+            else:
+                raise RuntimeError(f"Unsupported Android key: '{key_name}'")
+            return {"ok": True}
+
+        if cmd == "scroll":
+            dx = float(payload.get("dx", 0.0))
+            dy = float(payload.get("dy", 300.0))
+            if has_selector(payload):
+                nodes = self.parse_uiautomator_xml(self._dump_xml())
+                chosen, _ = pick_node(nodes, payload)
+                cx, cy = node_center(chosen)
+            else:
+                w, h = self._screen_size()
+                cx, cy = (w / 2.0 if w else 500.0), (h / 2.0 if h else 900.0)
+            x1 = int(round(cx + dx / 2.0))
+            y1 = int(round(cy + dy / 2.0))
+            x2 = int(round(cx - dx / 2.0))
+            y2 = int(round(cy - dy / 2.0))
+            self._run_adb(["shell", "input", "swipe", str(x1), str(y1), str(x2), str(y2), "250"])
+            return {"ok": True}
+
+        if cmd == "wait":
+            return poll_wait(self, payload)
+
+        if cmd == "screenshot":
+            png_bytes = self._run_adb(["exec-out", "screencap", "-p"], timeout_s=20.0, text=False).stdout
+            if not png_bytes.startswith(PNG_MAGIC):
+                raise RuntimeError("adb screencap did not return valid PNG bytes")
+            w, h = png_dimensions(png_bytes)
+            if payload.get("path"):
+                saved_path, size_bytes = write_png_atomic(payload["path"], png_bytes)
+                return {"ok": True, "screenshotPath": saved_path, "width": w, "height": h, "bytes": size_bytes}
+            return {
+                "ok": True,
+                "screenshotBase64": base64.b64encode(png_bytes).decode("ascii"),
+                "width": w,
+                "height": h,
+                "bytes": len(png_bytes),
+            }
+
+        if cmd == "quit":
+            self._run_adb(["shell", "am", "force-stop", self.package])
+            return {"ok": True}
+
+        raise RuntimeError(f"Unsupported command on android backend: '{cmd}'")
+
+
+class IosWdaBackend:
+    def __init__(
+        self,
+        wda_url: str | None = None,
+        ios_ssh: str | None = None,
+        wda_port: int = DEFAULT_WDA_PORT,
+        bundle_id: str | None = DEFAULT_IOS_BUNDLE_ID,
+    ):
+        self.wda_url = wda_url.rstrip("/") if wda_url else None
+        self.ios_ssh = ios_ssh
+        self.wda_port = wda_port
+        self.bundle_id = bundle_id
+        self._session_id: str | None = None
+
+    def _http(self, method: str, path: str, body: dict[str, Any] | None = None, timeout_s: float = 20.0) -> dict[str, Any]:
+        if self.ios_ssh:
+            ssh_cmd = [
+                "ssh",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "ConnectTimeout=10",
+                self.ios_ssh,
+                "python3",
+                "-c",
+                shlex.quote(SSH_HTTP_RELAY_SCRIPT),
+                str(self.wda_port),
+                str(timeout_s),
+            ]
+            spec = json.dumps({"method": method, "path": path, "body": body}).encode("utf-8")
+            proc = subprocess.run(ssh_cmd, input=spec, capture_output=True, timeout=max(20.0, timeout_s + 10.0))
+            if proc.returncode != 0:
+                err = proc.stderr.decode("utf-8", errors="replace").strip() or proc.stdout.decode("utf-8", errors="replace").strip()
+                raise RuntimeError(f"SSH WDA relay failed ({self.ios_ssh}:{self.wda_port}): {err}")
+            raw_out = proc.stdout.decode("utf-8", errors="replace").strip()
+            if not raw_out:
+                raise RuntimeError("Empty response from SSH WDA relay")
+            wrapped = json.loads(raw_out)
+            status = int(wrapped.get("status", 0))
+            resp_text = wrapped.get("body", "")
+        else:
+            if not self.wda_url:
+                raise RuntimeError("IosWdaBackend requires --wda-url or --ios-ssh")
+            url = f"{self.wda_url}{path}"
+            data = json.dumps(body).encode("utf-8") if body is not None else None
+            headers = {"Content-Type": "application/json"} if data is not None else {}
+            req = urllib.request.Request(url, data=data, headers=headers, method=method)
+            try:
+                with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                    status = resp.status
+                    resp_text = resp.read().decode("utf-8", errors="replace")
+            except urllib.error.HTTPError as err:
+                status = err.code
+                resp_text = err.read().decode("utf-8", errors="replace")
+
+        parsed = json.loads(resp_text) if resp_text else {}
+        if status >= 400:
+            val = parsed.get("value")
+            msg = val.get("message") if isinstance(val, dict) else resp_text
+            raise RuntimeError(f"WDA {method} {path} returned HTTP {status}: {msg}")
+        return parsed
+
+    def _ensure_session(self, timeout_s: float = 20.0) -> str:
+        if self._session_id:
+            return self._session_id
+        status_resp = self._http("GET", "/status", timeout_s=timeout_s)
+        sid = status_resp.get("sessionId") or (status_resp.get("value") or {}).get("sessionId")
+        if sid:
+            self._session_id = sid
+            return sid
+
+        caps: dict[str, Any] = {"capabilities": {"alwaysMatch": {"bundleId": self.bundle_id}}} if self.bundle_id else {"capabilities": {}}
+        created = self._http("POST", "/session", body=caps, timeout_s=timeout_s)
+        sid = created.get("sessionId") or (created.get("value") or {}).get("sessionId")
+        if not sid:
+            raise RuntimeError(f"WDA did not return a sessionId: {created}")
+        self._session_id = sid
+        return sid
+
+    @staticmethod
+    def parse_wda_xml(xml_text: str) -> list[dict[str, Any]]:
+        root = ET.fromstring(xml_text)
+        nodes: list[dict[str, Any]] = []
+        counter = 0
+
+        def walk(elem: ET.Element, parent_id: int | None) -> None:
+            nonlocal counter
+            node_id = counter
+            counter += 1
+            a = elem.attrib
+            role = elem.tag[len("XCUIElementType"):] if elem.tag.startswith("XCUIElementType") else elem.tag
+            is_password = elem.tag == "XCUIElementTypeSecureTextField"
+            label = a.get("label") or ""
+            value = a.get("value") or ""
+            texts: list[str] = []
+            if is_password:
+                if label or value:
+                    texts.append("***")
+            else:
+                if label:
+                    texts.append(label)
+                if value and value != label:
+                    texts.append(value)
+
+            x = float(a.get("x", 0.0))
+            y = float(a.get("y", 0.0))
+            w = float(a.get("width", 0.0))
+            h = float(a.get("height", 0.0))
+            is_editable = elem.tag in ("XCUIElementTypeTextField", "XCUIElementTypeSecureTextField", "XCUIElementTypeTextView")
+            editable_text = ("***" if (is_password and value) else value) if is_editable else None
+            actions: list[str] = []
+            if a.get("enabled", "true") == "true" and a.get("accessible", "false") == "true":
+                actions.append("click")
+            if is_editable:
+                actions.append("setText")
+
+            nodes.append({
+                "id": node_id,
+                "parentId": parent_id,
+                "ownerIndex": 0,
+                "tag": a.get("name") or None,
+                "text": texts,
+                "editableText": editable_text,
+                "contentDescription": [label] if label else [],
+                "stateDescription": None,
+                "role": role,
+                "enabled": a.get("enabled", "true") == "true",
+                "focused": True if a.get("hasKeyboardFocus") == "true" else None,
+                "selected": True if a.get("selected") == "true" else None,
+                "checked": None,
+                "isPassword": is_password,
+                "bounds": {"left": x, "top": y, "right": x + w, "bottom": y + h},
+                "actions": actions,
+            })
+            for child in list(elem):
+                walk(child, node_id)
+
+        walk(root, None)
+        return nodes
+
+    def _fetch_nodes(self, timeout_s: float) -> list[dict[str, Any]]:
+        try:
+            resp = self._http("GET", "/source?format=xml", timeout_s=timeout_s)
+        except RuntimeError:
+            sid = self._ensure_session(timeout_s=timeout_s)
+            resp = self._http("GET", f"/session/{sid}/source", timeout_s=timeout_s)
+        xml_text = resp.get("value") or ""
+        if not isinstance(xml_text, str) or "<" not in xml_text:
+            raise RuntimeError("WDA /source did not return XML")
+        return self.parse_wda_xml(xml_text)
+
+    def _tap_point(self, sid: str, cx: float, cy: float, timeout_s: float) -> None:
+        self._http(
+            "POST",
+            f"/session/{sid}/actions",
+            body={
+                "actions": [
+                    {
+                        "type": "pointer",
+                        "id": "finger1",
+                        "parameters": {"pointerType": "touch"},
+                        "actions": [
+                            {"type": "pointerMove", "duration": 0, "x": int(round(cx)), "y": int(round(cy))},
+                            {"type": "pointerDown", "button": 0},
+                            {"type": "pause", "duration": 50},
+                            {"type": "pointerUp", "button": 0},
+                        ],
+                    }
+                ]
+            },
+            timeout_s=timeout_s,
+        )
+
+    def execute(self, payload: dict[str, Any], timeout_s: float) -> dict[str, Any]:
+        cmd = payload["cmd"]
+        if cmd == "ping":
+            status = self._http("GET", "/status", timeout_s=timeout_s)
+            sid = status.get("sessionId") or (status.get("value") or {}).get("sessionId")
+            w, h = 0, 0
+            if sid:
+                self._session_id = sid
+            else:
+                sid = self._ensure_session(timeout_s=timeout_s)
+            sz = self._http("GET", f"/session/{sid}/window/size", timeout_s=timeout_s).get("value") or {}
+            w = int(sz.get("width", 0))
+            h = int(sz.get("height", 0))
+            return {
+                "ok": True,
+                "info": {
+                    "mode": "ios-wda",
+                    "unlocked": True,
+                    "route": self.bundle_id,
+                    "width": w,
+                    "height": h,
+                    "pid": 0,
+                },
+            }
+
+        if cmd == "tree":
+            nodes = self._fetch_nodes(timeout_s=timeout_s)
+            return {"ok": True, "nodes": nodes, "matched": len(nodes)}
+
+        if cmd == "tap":
+            sid = self._ensure_session(timeout_s=timeout_s)
+            if payload.get("x") is not None and payload.get("y") is not None:
+                cx, cy = float(payload["x"]), float(payload["y"])
+                matched = 1
+            else:
+                nodes = self._fetch_nodes(timeout_s=timeout_s)
+                chosen, matched = pick_node(nodes, payload)
+                cx, cy = node_center(chosen)
+            self._tap_point(sid, cx, cy, timeout_s=timeout_s)
+            return {"ok": True, "matched": matched}
+
+        if cmd == "type":
+            value = payload.get("text")
+            if value is None:
+                raise RuntimeError("'type' requires 'text'")
+            selector = {k: v for k, v in payload.items() if k != "text"}
+            sid = self._ensure_session(timeout_s=timeout_s)
+            existing_len = 0
+            if has_selector(selector):
+                nodes = self._fetch_nodes(timeout_s=timeout_s)
+                chosen, _ = pick_node(nodes, selector)
+                existing_len = len(chosen.get("editableText") or "")
+                cx, cy = node_center(chosen)
+                self._tap_point(sid, cx, cy, timeout_s=timeout_s)
+                time.sleep(0.15)
+            keys: list[str] = []
+            if payload.get("replace") and existing_len > 0:
+                keys.extend(["\b"] * min(existing_len + 4, 64))
+            keys.extend(list(value))
+            if payload.get("submit"):
+                keys.append("\n")
+            if keys:
+                self._http("POST", f"/session/{sid}/wda/keys", body={"value": keys}, timeout_s=timeout_s)
+            return {"ok": True, "matched": 1}
+
+        if cmd == "key":
+            key_name = (payload.get("key") or "").strip()
+            lowered = key_name.lower()
+            if lowered == "home":
+                self._http("POST", "/wda/homescreen", body={}, timeout_s=timeout_s)
+                return {"ok": True}
+            sid = self._ensure_session(timeout_s=timeout_s)
+            key_char = {
+                "enter": "\n",
+                "return": "\n",
+                "backspace": "\b",
+                "tab": "\t",
+                "escape": "\u001b",
+                "esc": "\u001b",
+                "space": " ",
+            }.get(lowered)
+            if key_char is None:
+                if len(key_name) == 1:
+                    key_char = key_name
+                else:
+                    raise RuntimeError(f"Unsupported iOS WDA key: '{key_name}'")
+            self._http("POST", f"/session/{sid}/wda/keys", body={"value": [key_char]}, timeout_s=timeout_s)
+            return {"ok": True}
+
+        if cmd == "scroll":
+            sid = self._ensure_session(timeout_s=timeout_s)
+            dx = float(payload.get("dx", 0.0))
+            dy = float(payload.get("dy", 300.0))
+            if has_selector(payload):
+                nodes = self._fetch_nodes(timeout_s=timeout_s)
+                chosen, _ = pick_node(nodes, payload)
+                cx, cy = node_center(chosen)
+            else:
+                sz = self._http("GET", f"/session/{sid}/window/size", timeout_s=timeout_s).get("value") or {}
+                cx = float(sz.get("width", 390)) / 2.0
+                cy = float(sz.get("height", 844)) / 2.0
+            x1 = int(round(cx + dx / 2.0))
+            y1 = int(round(cy + dy / 2.0))
+            x2 = int(round(cx - dx / 2.0))
+            y2 = int(round(cy - dy / 2.0))
+            self._http(
+                "POST",
+                f"/session/{sid}/actions",
+                body={
+                    "actions": [
+                        {
+                            "type": "pointer",
+                            "id": "finger1",
+                            "parameters": {"pointerType": "touch"},
+                            "actions": [
+                                {"type": "pointerMove", "duration": 0, "x": x1, "y": y1},
+                                {"type": "pointerDown", "button": 0},
+                                {"type": "pause", "duration": 50},
+                                {"type": "pointerMove", "duration": 250, "x": x2, "y": y2},
+                                {"type": "pointerUp", "button": 0},
+                            ],
+                        }
+                    ]
+                },
+                timeout_s=timeout_s,
+            )
+            return {"ok": True}
+
+        if cmd == "wait":
+            return poll_wait(self, payload)
+
+        if cmd == "screenshot":
+            resp = self._http("GET", "/screenshot", timeout_s=timeout_s)
+            b64 = resp.get("value")
+            if not b64:
+                raise RuntimeError("WDA /screenshot returned empty image")
+            png_bytes = base64.b64decode(b64)
+            w, h = png_dimensions(png_bytes)
+            if payload.get("path"):
+                saved_path, size_bytes = write_png_atomic(payload["path"], png_bytes)
+                return {"ok": True, "screenshotPath": saved_path, "width": w, "height": h, "bytes": size_bytes}
+            return {
+                "ok": True,
+                "screenshotBase64": b64,
+                "width": w,
+                "height": h,
+                "bytes": len(png_bytes),
+            }
+
+        if cmd == "quit":
+            if not self.bundle_id:
+                raise RuntimeError("Cannot terminate iOS app without --bundle-id")
+            sid = self._ensure_session(timeout_s=timeout_s)
+            self._http("POST", f"/session/{sid}/wda/apps/terminate", body={"bundleId": self.bundle_id}, timeout_s=timeout_s)
+            return {"ok": True}
+
+        raise RuntimeError(f"Unsupported command on ios-wda backend: '{cmd}'")
+
+
+def load_target_config(target_name: str, targets_file: str | None) -> dict[str, Any]:
+    path_str = targets_file or os.environ.get("GIZA_UI_TARGETS", "").strip()
+    path = Path(path_str).expanduser() if path_str else (Path.home() / ".config" / "giza-ui" / "targets.json")
+    if not path.exists():
+        raise RuntimeError(f"Targets config file not found: {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if target_name not in data or not isinstance(data[target_name], dict):
+        raise RuntimeError(f"Target '{target_name}' not found in {path}")
+    return data[target_name]
+
+
+def resolve_backend(args: argparse.Namespace) -> Any:
+    cfg: dict[str, Any] = {}
+    if args.target:
+        cfg = load_target_config(args.target, args.targets_file)
+
+    backend_name = cfg.get("backend")
+    if args.android:
+        backend_name = "android"
+    elif args.wda_url or args.ios_ssh:
+        backend_name = "ios-wda"
+    elif args.ssh:
+        backend_name = "ssh-desktop"
+    elif args.socket or args.profile:
+        backend_name = "desktop"
+    elif not backend_name:
+        backend_name = "desktop"
+
+    if backend_name == "android":
+        return AndroidAdbBackend(
+            serial=args.serial or cfg.get("serial"),
+            package=args.package or cfg.get("package") or DEFAULT_ANDROID_PACKAGE,
+        )
+
+    if backend_name == "ios-wda":
+        return IosWdaBackend(
+            wda_url=args.wda_url or cfg.get("wda_url"),
+            ios_ssh=args.ios_ssh or cfg.get("ios_ssh"),
+            wda_port=args.wda_port if args.wda_port is not None else int(cfg.get("wda_port", DEFAULT_WDA_PORT)),
+            bundle_id=args.bundle_id or cfg.get("bundle_id") or DEFAULT_IOS_BUNDLE_ID,
+        )
+
+    if backend_name == "ssh-desktop":
+        ssh_host = args.ssh or cfg.get("ssh")
+        if not ssh_host:
+            raise RuntimeError("ssh-desktop backend requires --ssh <user@host>")
+        return SshDesktopBackend(
+            ssh_host=ssh_host,
+            remote_socket=args.remote_socket or cfg.get("remote_socket") or cfg.get("socket"),
+            profile=args.profile or cfg.get("profile"),
+        )
+
+    if backend_name == "desktop":
+        sock = resolve_local_socket(args.socket or cfg.get("socket"), args.profile or cfg.get("profile"))
+        return DesktopSocketBackend(sock)
+
+    raise RuntimeError(f"Unknown backend '{backend_name}'")
+
+
+def format_node(node: dict[str, Any]) -> str:
     parts = [f"[{node.get('id')}]"]
     if node.get("tag"):
         parts.append(f"tag={node['tag']}")
@@ -84,8 +1050,7 @@ def format_node(node: dict) -> str:
         parts.append(f"role={node['role']}")
     texts = node.get("text") or []
     if texts:
-        joined = " | ".join(texts)
-        parts.append(f"text={json.dumps(joined)}")
+        parts.append(f"text={json.dumps(' | '.join(texts))}")
     editable = node.get("editableText")
     if editable is not None:
         parts.append(f"editable={json.dumps(editable)}")
@@ -119,7 +1084,7 @@ def format_node(node: dict) -> str:
     return " ".join(parts)
 
 
-def is_meaningful(node: dict) -> bool:
+def is_meaningful(node: dict[str, Any]) -> bool:
     return bool(
         node.get("tag")
         or node.get("text")
@@ -135,16 +1100,16 @@ def is_meaningful(node: dict) -> bool:
 
 
 def add_selector_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--tag", help="Exact Modifier.testTag match")
+    parser.add_argument("--tag", help="Exact testTag / resource-id / accessibilityIdentifier match")
     parser.add_argument("--text", help="Exact text match")
     parser.add_argument("--text-contains", dest="text_contains", help="Case-insensitive substring text match")
     parser.add_argument("--desc", help="Exact contentDescription match")
     parser.add_argument("--index", type=int, help="0-based index when multiple nodes match")
-    parser.add_argument("--unmerged", action="store_true", help="Inspect unmerged semantics tree")
+    parser.add_argument("--unmerged", action="store_true", help="Inspect unmerged semantics tree (desktop)")
 
 
-def selector_fields(args: argparse.Namespace) -> dict:
-    out: dict = {}
+def selector_fields(args: argparse.Namespace) -> dict[str, Any]:
+    out: dict[str, Any] = {}
     if getattr(args, "tag", None) is not None:
         out["tag"] = args.tag
     if getattr(args, "text", None) is not None:
@@ -161,69 +1126,93 @@ def selector_fields(args: argparse.Namespace) -> dict:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="giza-ui", description="Drive Giza desktop UI driver over Unix socket.")
-    parser.add_argument("--socket", help="Explicit path to ui-driver.sock")
-    parser.add_argument("--profile", help="Profile directory name (e.g. flaco, bob -> ~/.local/share/giza-<profile>/giza/ui-driver.sock)")
-    parser.add_argument("--json", action="store_true", help="Emit raw JSON response")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Emit raw JSON response")
+
+    parser = argparse.ArgumentParser(
+        prog="giza-ui",
+        description="Drive Giza UI across Desktop (local/SSH), Android (adb), and iOS (WebDriverAgent).",
+        parents=[common],
+    )
+    parser.add_argument("--target", help="Named target from targets.json")
+    parser.add_argument("--targets-file", help="Path to targets.json (default ~/.config/giza-ui/targets.json)")
+
+    # Desktop (local / SSH)
+    parser.add_argument("--socket", help="Explicit path to local ui-driver.sock")
+    parser.add_argument("--profile", help="Desktop profile name (e.g. flaco, bob)")
+    parser.add_argument("--ssh", help="Remote host for desktop driver over SSH (e.g. macmini@192.168.0.129)")
+    parser.add_argument("--remote-socket", help="Remote ui-driver.sock path when using --ssh")
+
+    # Android ADB
+    parser.add_argument("--android", action="store_true", help="Use Android adb backend")
+    parser.add_argument("--serial", help="Android adb device serial")
+    parser.add_argument("--package", help=f"Android package name (default {DEFAULT_ANDROID_PACKAGE})")
+
+    # iOS WebDriverAgent
+    parser.add_argument("--wda-url", help="Direct WebDriverAgent HTTP URL (e.g. http://127.0.0.1:8100)")
+    parser.add_argument("--ios-ssh", help="SSH host running WebDriverAgent (relays HTTP to 127.0.0.1:wda-port)")
+    parser.add_argument("--wda-port", type=int, default=None, help=f"Remote WDA port (default {DEFAULT_WDA_PORT})")
+    parser.add_argument("--bundle-id", help=f"iOS app bundle ID (default {DEFAULT_IOS_BUNDLE_ID})")
 
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("ping", help="Check driver connectivity, mode, unlock state, and window size")
+    sub.add_parser("ping", parents=[common], help="Check target connectivity, mode, route, and viewport size")
 
-    p_tree = sub.add_parser("tree", help="Dump live Compose semantics tree")
-    p_tree.add_argument("--unmerged", action="store_true", help="Dump unmerged semantics nodes")
+    p_tree = sub.add_parser("tree", parents=[common], help="Dump live UI semantics/accessibility tree")
+    p_tree.add_argument("--unmerged", action="store_true", help="Dump unmerged semantics nodes (desktop)")
     p_tree.add_argument("--all", action="store_true", help="Include empty layout wrapper nodes")
 
-    p_tap = sub.add_parser("tap", help="Tap a node by selector or raw pixel coordinates")
+    p_tap = sub.add_parser("tap", parents=[common], help="Tap a node by selector or raw coordinates")
     add_selector_args(p_tap)
-    p_tap.add_argument("--x", type=float, help="Raw X coordinate in root pixels")
-    p_tap.add_argument("--y", type=float, help="Raw Y coordinate in root pixels")
+    p_tap.add_argument("--x", type=float, help="Raw X coordinate")
+    p_tap.add_argument("--y", type=float, help="Raw Y coordinate")
     p_tap.add_argument("--method", choices=["auto", "semantic", "pointer"], default="auto")
 
-    p_type = sub.add_parser("type", help="Enter text into a field")
+    p_type = sub.add_parser("type", parents=[common], help="Enter text into a field")
     add_selector_args(p_type)
     p_type.add_argument("value", help="Text to enter")
-    p_type.add_argument("--replace", action="store_true", help="Replace existing text instead of inserting/appending")
-    p_type.add_argument("--submit", action="store_true", help="Invoke IME action / Enter after typing")
+    p_type.add_argument("--replace", action="store_true", help="Replace existing text")
+    p_type.add_argument("--submit", action="store_true", help="Submit / press Enter after typing")
 
-    p_key = sub.add_parser("key", help="Send a key press (Enter, Escape, Tab, Up, Down, a, ...)")
+    p_key = sub.add_parser("key", parents=[common], help="Send a key press (Enter, Escape, Back, Home, Tab, ...)")
     p_key.add_argument("key_name", help="Key name")
     p_key.add_argument("--ctrl", action="store_true")
     p_key.add_argument("--shift", action="store_true")
     p_key.add_argument("--alt", action="store_true")
     p_key.add_argument("--meta", action="store_true")
 
-    p_scroll = sub.add_parser("scroll", help="Scroll a scrollable container")
+    p_scroll = sub.add_parser("scroll", parents=[common], help="Scroll a scrollable container")
     add_selector_args(p_scroll)
     p_scroll.add_argument("--dx", type=float, default=0.0)
     p_scroll.add_argument("--dy", type=float, default=300.0)
 
-    p_wait = sub.add_parser("wait", help="Wait until a node appears (or disappears with --absent)")
+    p_wait = sub.add_parser("wait", parents=[common], help="Wait until a node appears (or disappears with --absent)")
     add_selector_args(p_wait)
     p_wait.add_argument("--absent", action="store_true", help="Wait until no node matches")
     p_wait.add_argument("--timeout", type=float, default=10.0, help="Timeout in seconds (default 10)")
     p_wait.add_argument("--poll", type=float, default=0.1, help="Poll interval in seconds (default 0.1)")
 
-    p_shot = sub.add_parser("screenshot", help="Capture a PNG screenshot")
-    p_shot.add_argument("output", nargs="?", help="Output PNG file path (prints base64 if omitted with --json)")
+    p_shot = sub.add_parser("screenshot", parents=[common], help="Capture a PNG screenshot")
+    p_shot.add_argument("output", nargs="?", help="Output PNG file path")
 
-    p_unlock = sub.add_parser("unlock", help="Unlock desktop PassphraseGate via stdin or env var")
+    p_unlock = sub.add_parser("unlock", parents=[common], help="Unlock desktop PassphraseGate via stdin or env var")
     p_unlock.add_argument("--passphrase-stdin", action="store_true", help="Read passphrase line from stdin")
     p_unlock.add_argument("--passphrase-env", help="Read passphrase from named environment variable")
     p_unlock.add_argument("--timeout", type=float, default=20.0, help="Unlock timeout in seconds (default 20)")
 
-    sub.add_parser("quit", help="Shut down the UI driver cleanly")
+    sub.add_parser("quit", parents=[common], help="Shut down desktop driver or terminate mobile app")
     return parser
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args()
-    sock_path = resolve_socket(args)
+    args = parser.parse_args(argv)
+    if not hasattr(args, "json"):
+        args.json = False
     socket_timeout = 30.0
 
     if args.command == "ping":
-        req = {"cmd": "ping"}
+        req: dict[str, Any] = {"cmd": "ping"}
     elif args.command == "tree":
         req = {"cmd": "tree", "unmerged": bool(args.unmerged)}
     elif args.command == "tap":
@@ -278,6 +1267,7 @@ def main() -> int:
             secret = os.environ.get(args.passphrase_env, "")
         else:
             parser.error("unlock requires --passphrase-stdin or --passphrase-env VAR")
+            return 2
         if not secret:
             print("Error: passphrase is empty", file=sys.stderr)
             return 2
@@ -290,7 +1280,8 @@ def main() -> int:
         return 2
 
     try:
-        resp = send_request(sock_path, req, socket_timeout=socket_timeout)
+        backend = resolve_backend(args)
+        resp = backend.execute(req, socket_timeout)
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

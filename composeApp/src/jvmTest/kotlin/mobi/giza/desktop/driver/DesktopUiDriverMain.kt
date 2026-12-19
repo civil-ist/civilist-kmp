@@ -35,18 +35,23 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.system.exitProcess
 
-private data class DriverArgs(
+internal data class DriverArgs(
     val headless: Boolean,
     val socketPath: Path?,
+    val dataDir: File?,
     val width: Int,
     val height: Int,
     val density: Float,
     val title: String,
 )
 
-private fun parseDriverArgs(args: Array<String>): DriverArgs {
-    var headless = System.getenv("GIZA_UI_DRIVER_HEADLESS") == "1"
-    var socketPath = System.getenv("GIZA_UI_DRIVER_SOCKET")?.takeIf { it.isNotBlank() }?.let(Path::of)
+internal fun parseDriverArgs(
+    args: Array<String>,
+    env: Map<String, String> = System.getenv(),
+): DriverArgs {
+    var headless = env["GIZA_UI_DRIVER_HEADLESS"] == "1"
+    var socketPath = env["GIZA_UI_DRIVER_SOCKET"]?.takeIf { it.isNotBlank() }?.let(Path::of)
+    var dataDir = env["GIZA_UI_DRIVER_DATA_DIR"]?.takeIf { it.isNotBlank() }?.let(::File)
     var width = 1100
     var height = 800
     var density = 1.0f
@@ -60,6 +65,10 @@ private fun parseDriverArgs(args: Array<String>): DriverArgs {
             "--socket" -> {
                 i++
                 socketPath = Path.of(args.getOrNull(i) ?: error("--socket requires a value"))
+            }
+            "--data-dir" -> {
+                i++
+                dataDir = File(args.getOrNull(i) ?: error("--data-dir requires a value"))
             }
             "--width" -> {
                 i++
@@ -84,6 +93,7 @@ private fun parseDriverArgs(args: Array<String>): DriverArgs {
     return DriverArgs(
         headless = headless,
         socketPath = socketPath,
+        dataDir = dataDir,
         width = width,
         height = height,
         density = density,
@@ -98,7 +108,8 @@ private fun parseDriverArgs(args: Array<String>): DriverArgs {
  */
 fun main(args: Array<String>) {
     val parsed = parseDriverArgs(args)
-    val appDir = DesktopStoragePermissions.prepareApplicationDirectory(defaultGizaDir())
+    val baseDir = parsed.dataDir?.absoluteFile ?: defaultGizaDir()
+    val appDir = DesktopStoragePermissions.prepareApplicationDirectory(baseDir)
     val socketPath = (parsed.socketPath ?: appDir.toPath().resolve("ui-driver.sock"))
         .toAbsolutePath()
         .normalize()
