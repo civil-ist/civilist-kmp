@@ -800,6 +800,11 @@ class DatabaseNostrRepository(
             } else {
                 null
             }
+            // A persisted request row that is no longer present was intentionally deleted (for instance
+            // by delivery-receipt opt-out revocation). Never resurrect it on late status signals.
+            if (broadcastNostrEventRequest.id != 0L && current == null) {
+                return@withLock
+            }
             // Never regress an already-published row (e.g. a 30s publish timeout racing a live echo)
             // and never duplicate receipts / Welcome delivery on a second PUBLISHED signal.
             if (current?.status == BroadcastStatus.PUBLISHED) {

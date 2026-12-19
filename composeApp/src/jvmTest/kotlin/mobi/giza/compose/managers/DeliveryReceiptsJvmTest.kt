@@ -29,6 +29,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
+import mobi.giza.compose.database.model.BroadcastStatus
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.DeliveryReceiptAsk
 import mobi.giza.compose.database.model.NostrEvent
@@ -602,5 +603,46 @@ class DeliveryReceiptsJvmTest {
         assertNull(firstRow.receiptEventId)
         assertNotNull(lastRow.sentAt)
         assertNull(lastRow.receiptEventId)
+    }
+
+    @Test
+    fun `late status callbacks cannot resurrect a deleted delivery receipt broadcast after opt-out`(): Unit = runBlocking {
+        val roomId = marmotRoom()
+        settings.save(user, true)
+        fromAmethyst(roomId, "asks", arrayOf(DeliveryReceipt.REQUEST_TAG))
+        val receipt = DeliveryReceipts.flush(db, user).single()
+        marmot.encryptAndSendMarmotInnerEvent(receipt, NostrSignerSync(userKeys))
+        val groupEventId = assertNotNull(db.marmotInnerEventDao().getById(receipt.id)?.marmotGroupEventId)
+        val queued = db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestsByNostrEventId(groupEventId)
+        assertTrue(queued.isNotEmpty())
+
+        val staleRequest = queued.first().also { req ->
+            assertTrue(req.id != 0L)
+            db.broadcastNostrEventRequestDao().upsert(req.copy(status = BroadcastStatus.PROCESSING))
+        }
+
+        // Opt-out deletes unfinished delivery receipt broadcasts inside the write transaction.
+        settings.save(user, false)
+        assertEquals(emptyList(), db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests())
+
+        // Simulate late in-flight completion callbacks arriving after opt-out deletion.
+        listOf(
+            BroadcastStatus.FAILED,
+            BroadcastStatus.REJECTED,
+            BroadcastStatus.PUBLISHED,
+            BroadcastStatus.PENDING,
+        ).forEach { lateStatus ->
+            nostr.broadcastProcessed(staleRequest, lateStatus, reason = "late callback after opt-out")
+            assertEquals(
+                emptyList(),
+                db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests(),
+                "late $lateStatus callback resurrected deleted BroadcastNostrEventRequest",
+            )
+            assertEquals(
+                emptyList(),
+                db.broadcastNostrEventReceiptDao().getAllBroadcastNostrEventReceipts(),
+                "late $lateStatus callback created BroadcastNostrEventReceipt for deleted request",
+            )
+        }
     }
 }
