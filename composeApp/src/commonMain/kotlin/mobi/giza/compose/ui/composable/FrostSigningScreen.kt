@@ -95,12 +95,14 @@ import mobi.giza.compose.resources.nip34_matched_prs
 import mobi.giza.compose.resources.nip34_no_previous_state
 import mobi.giza.compose.resources.nip34_open_commit
 import mobi.giza.compose.resources.nip34_open_repo
+import mobi.giza.compose.resources.nip34_partial_direct_push_warning
 import mobi.giza.compose.resources.nip34_ref_added
 import mobi.giza.compose.resources.nip34_ref_changes
 import mobi.giza.compose.resources.nip34_ref_deleted
 import mobi.giza.compose.resources.nip34_ref_force_push
 import mobi.giza.compose.resources.nip34_ref_unchanged
 import mobi.giza.compose.resources.nip34_ref_updated
+import mobi.giza.compose.resources.nip34_ref_updated_unverified_ancestry
 import mobi.giza.compose.resources.nip34_retry_lookup
 import mobi.giza.compose.resources.nip34_sha_copied
 import mobi.giza.compose.resources.nip34_unexpected_content_warning
@@ -851,7 +853,12 @@ private fun Nip34RepoStateSection(
                     val changeLabel = when (diff.changeType) {
                         Nip34RepositoryState.RefChangeType.ADDED ->
                             if (preview.previousStateFound) stringResource(Res.string.nip34_ref_added) else null
-                        Nip34RepositoryState.RefChangeType.UPDATED -> stringResource(Res.string.nip34_ref_updated)
+                        Nip34RepositoryState.RefChangeType.UPDATED ->
+                            if (diff.hasUnverifiedAncestry) {
+                                stringResource(Res.string.nip34_ref_updated_unverified_ancestry)
+                            } else {
+                                stringResource(Res.string.nip34_ref_updated)
+                            }
                         Nip34RepositoryState.RefChangeType.DELETED -> stringResource(Res.string.nip34_ref_deleted)
                         Nip34RepositoryState.RefChangeType.POSSIBLE_FORCE_PUSH -> stringResource(Res.string.nip34_ref_force_push)
                         Nip34RepositoryState.RefChangeType.UNCHANGED -> stringResource(Res.string.nip34_ref_unchanged)
@@ -979,6 +986,18 @@ private fun Nip34RepoStateSection(
                     }
 
                     lookup.hasAnyMatch -> {
+                        if (preview.hasUnmatchedChangedRefs) {
+                            val unmatchedSummary = preview.unmatchedChangedRefs.joinToString(", ") { diff ->
+                                val shaPrefix = diff.newSha?.take(7).orEmpty()
+                                if (shaPrefix.isNotEmpty()) "${diff.shortRef} ($shaPrefix)" else diff.shortRef
+                            }
+                            Text(
+                                text = stringResource(Res.string.nip34_partial_direct_push_warning, unmatchedSummary),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+
                         if (lookup.matchedPrs.isNotEmpty()) {
                             Text(
                                 text = stringResource(Res.string.nip34_matched_prs),

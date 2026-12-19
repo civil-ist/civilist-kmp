@@ -1325,6 +1325,7 @@
     <string name="nip34_ref_changes">Ref changes</string>
     <string name="nip34_ref_added">Added</string>
     <string name="nip34_ref_updated">Updated</string>
+    <string name="nip34_ref_updated_unverified_ancestry">Updated (ancestry unverified)</string>
     <string name="nip34_ref_deleted">Deleted</string>
     <string name="nip34_ref_force_push">Possible force push</string>
     <string name="nip34_ref_unchanged">Unchanged</string>
@@ -1341,6 +1342,7 @@
     <string name="nip34_known_group_notice">Known groups come from local governance records, not a designated reviewer allowlist.</string>
     <string name="nip34_advisory_notice">Relay context is advisory. For unreviewed direct pushes, commit contents may not be published until this event is signed.</string>
     <string name="nip34_direct_push_warning">Direct push — no published PR or patch on queried relays matched these commit SHAs.</string>
+    <string name="nip34_partial_direct_push_warning">Direct push on unmatched ref(s): %1$s — no published PR, patch, or attestation matched these commit SHAs.</string>
     <string name="nip34_unexpected_content_warning">Warning: this state event includes unexpected non-empty content. Inspect the raw event before signing.</string>
     <string name="nip34_unsafe_identifier_warning">Warning: repository or ref names contain hidden control or bidirectional characters (shown escaped). Inspect the raw event carefully.</string>
     <string name="nip34_retry_lookup">Retry lookup</string>
