@@ -1,5 +1,6 @@
 package mobi.giza.compose.database.repository
 
+import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -787,11 +788,12 @@ class DatabaseNostrRepository(
         allowRecoveryFromRejected = false,
     )
 
-    private suspend fun broadcastProcessedInternal(
+    internal suspend fun broadcastProcessedInternal(
         broadcastNostrEventRequest: BroadcastNostrEventRequest,
         status: String,
         reason: String?,
         allowRecoveryFromRejected: Boolean,
+        beforePersist: suspend () -> Unit = {},
     ) {
         var postUnlockReplayChatRoomId: String? = null
         broadcastStatusMutex.withLock {
@@ -799,6 +801,11 @@ class DatabaseNostrRepository(
                 database.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(broadcastNostrEventRequest.id)
             } else {
                 null
+            }
+            // A persisted request row that is no longer present was intentionally deleted (for instance
+            // by delivery-receipt opt-out revocation or FK cascade). Never resurrect it on late status signals.
+            if (broadcastNostrEventRequest.id != 0L && current == null) {
+                return@withLock
             }
             // Never regress an already-published row (e.g. a 30s publish timeout racing a live echo)
             // and never duplicate receipts / Welcome delivery on a second PUBLISHED signal.
@@ -826,6 +833,7 @@ class DatabaseNostrRepository(
                 status = status,
                 updatedAt = Clock.System.now(),
             )
+            beforePersist()
 
             if (status == BroadcastStatus.REJECTED) {
                 // Run rejection follow-through before persisting terminal REJECTED so a crash or throw
@@ -835,8 +843,8 @@ class DatabaseNostrRepository(
                     reason = reason,
                     excludingRequestId = target.id,
                 )
-                database.broadcastNostrEventRequestDao().upsert(target)
-                if (target.id != 0L) _terminalBroadcastRequestIds.tryEmit(target.id)
+                val persisted = persistBroadcastStatusLocked(target)
+                if (persisted && target.id != 0L) _terminalBroadcastRequestIds.tryEmit(target.id)
                 return@withLock
             }
 
@@ -847,49 +855,38 @@ class DatabaseNostrRepository(
                 val (installState, commitResult) = ensureMarmotCommitInstalledLocked(target.nostrEventId)
                 if (installState == CommitInstallState.SUPERSEDED) {
                     if (target.id != 0L) {
-                        database.broadcastNostrEventRequestDao().upsert(
+                        val persisted = persistBroadcastStatusLocked(
                             target.copy(status = BroadcastStatus.REJECTED, updatedAt = Clock.System.now())
                         )
-                        _terminalBroadcastRequestIds.tryEmit(target.id)
+                        if (persisted) _terminalBroadcastRequestIds.tryEmit(target.id)
                     }
+                    return@withLock
+                }
+
+                // For non-commit persisted rows (including delivery receipts), check row survival and
+                // record the accepted receipt atomically in one write transaction so a concurrent opt-out
+                // delete can neither resurrect the row nor write an orphaned BroadcastNostrEventReceipt.
+                if (commitResult == null && target.id != 0L) {
+                    val persisted = database.withWriteTransaction {
+                        val updated = database.broadcastNostrEventRequestDao().updateStatusById(
+                            id = target.id,
+                            status = target.status,
+                            updatedAt = target.updatedAt,
+                        )
+                        if (updated == 0) {
+                            false
+                        } else {
+                            recordAcceptedReceiptAndChatRelationLocked(target)
+                            true
+                        }
+                    }
+                    if (persisted) _terminalBroadcastRequestIds.tryEmit(target.id)
                     return@withLock
                 }
 
                 // Step 2: Complete idempotent receipt and relation writes BEFORE Welcome follow-through
                 // and BEFORE marking the broadcast row PUBLISHED.
-                val existingReceipt = database.broadcastNostrEventReceiptDao()
-                    .getAcceptedReceiptByEventAndRelay(
-                        nostrEventId = target.nostrEventId,
-                        relayURL = target.relayURL,
-                    )
-                val broadcastNostrEventReceiptId = existingReceipt?.id
-                    ?: database.broadcastNostrEventReceiptDao().upsert(
-                        mobi.giza.compose.database.model.BroadcastNostrEventReceipt(
-                            nostrEventId = target.nostrEventId,
-                            unsignedNostrEventId = target.unsignedNostrEventId,
-                            isAccepted = true,
-                            relayURL = target.relayURL
-                        )
-                    )
-
-                database.chatMessageBroadcastNostrEventRequestRelationDao().getChatMessageBroadcastNostrEventRequestRelationByBroadcastRequest(
-                    broadcastNostrEventRequestId = target.id
-                )?.let { chatMessageBroadcastNostrEventRequestRelation ->
-                    // This is actually a chatMessage related broadcast event...
-                    val existingRelation = database.chatMessageBroadcastNostrEventReceiptRelationDao()
-                        .getByChatMessageAndReceipt(
-                            chatMessageId = chatMessageBroadcastNostrEventRequestRelation.chatMessageId,
-                            broadcastNostrEventReceiptId = broadcastNostrEventReceiptId,
-                        )
-                    if (existingRelation == null) {
-                        database.chatMessageBroadcastNostrEventReceiptRelationDao().upsert(
-                            mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation(
-                                chatMessageId = chatMessageBroadcastNostrEventRequestRelation.chatMessageId,
-                                broadcastNostrEventReceiptId = broadcastNostrEventReceiptId
-                            )
-                        )
-                    }
-                }
+                recordAcceptedReceiptAndChatRelationLocked(target)
 
                 // Step 3: Deliver Welcome (if applicable) and ONLY afterward scrub retained rejected
                 // obligation snapshots so crashes mid-follow-through remain fully resumable (M9/M10).
@@ -903,14 +900,65 @@ class DatabaseNostrRepository(
                 // Step 4: Persist terminal PUBLISHED only after commit/receipt/Welcome follow-through
                 // succeed. Best-effort out-of-order replay runs after releasing broadcastStatusMutex,
                 // and unresolved items also drain via duplicate PUBLISHED signals, relay echoes, and reopenInbox.
-                database.broadcastNostrEventRequestDao().upsert(target)
-                if (target.id != 0L) _terminalBroadcastRequestIds.tryEmit(target.id)
+                val persisted = persistBroadcastStatusLocked(target)
+                if (persisted && target.id != 0L) _terminalBroadcastRequestIds.tryEmit(target.id)
                 return@withLock
             }
 
-            database.broadcastNostrEventRequestDao().upsert(target)
+            persistBroadcastStatusLocked(target)
         }
         postUnlockReplayChatRoomId?.let { autoReplayUnresolvedAfterCommitInstalled(it) }
+    }
+
+    private suspend fun persistBroadcastStatusLocked(target: BroadcastNostrEventRequest): Boolean {
+        return if (target.id != 0L) {
+            database.broadcastNostrEventRequestDao().updateStatusById(
+                id = target.id,
+                status = target.status,
+                updatedAt = target.updatedAt,
+            ) > 0
+        } else {
+            database.broadcastNostrEventRequestDao().upsert(target)
+            true
+        }
+    }
+
+    private suspend fun recordAcceptedReceiptAndChatRelationLocked(target: BroadcastNostrEventRequest) {
+        val existingReceipt = database.broadcastNostrEventReceiptDao()
+            .getAcceptedReceiptByEventAndRelay(
+                nostrEventId = target.nostrEventId,
+                relayURL = target.relayURL,
+            )
+        val broadcastNostrEventReceiptId = existingReceipt?.id
+            ?: database.broadcastNostrEventReceiptDao().upsert(
+                mobi.giza.compose.database.model.BroadcastNostrEventReceipt(
+                    nostrEventId = target.nostrEventId,
+                    unsignedNostrEventId = target.unsignedNostrEventId,
+                    isAccepted = true,
+                    relayURL = target.relayURL,
+                )
+            )
+
+        database.chatMessageBroadcastNostrEventRequestRelationDao()
+            .getChatMessageBroadcastNostrEventRequestRelationByBroadcastRequest(
+                broadcastNostrEventRequestId = target.id
+            )
+            ?.let { chatMessageBroadcastNostrEventRequestRelation ->
+                // This is actually a chatMessage related broadcast event...
+                val existingRelation = database.chatMessageBroadcastNostrEventReceiptRelationDao()
+                    .getByChatMessageAndReceipt(
+                        chatMessageId = chatMessageBroadcastNostrEventRequestRelation.chatMessageId,
+                        broadcastNostrEventReceiptId = broadcastNostrEventReceiptId,
+                    )
+                if (existingRelation == null) {
+                    database.chatMessageBroadcastNostrEventReceiptRelationDao().upsert(
+                        mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation(
+                            chatMessageId = chatMessageBroadcastNostrEventRequestRelation.chatMessageId,
+                            broadcastNostrEventReceiptId = broadcastNostrEventReceiptId,
+                        )
+                    )
+                }
+            }
     }
 
     /**

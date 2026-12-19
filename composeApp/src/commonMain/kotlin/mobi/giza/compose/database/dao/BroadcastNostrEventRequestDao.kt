@@ -137,6 +137,21 @@ interface BroadcastNostrEventRequestDao {
     @Upsert
     suspend fun upsert(broadcastNostrEventRequest: BroadcastNostrEventRequest): Long
 
+    /**
+     * Updates an existing request's status in place without ever resurrecting a deleted row.
+     * Returns `1` if the row still existed and was updated, or `0` if it was already deleted.
+     */
+    @Query(
+        "UPDATE BroadcastNostrEventRequest " +
+            "SET status = :status, updatedAt = :updatedAt " +
+            "WHERE id = :id"
+    )
+    suspend fun updateStatusById(
+        id: Long,
+        status: String,
+        updatedAt: Instant,
+    ): Int
+
     @Query(
         "DELETE FROM BroadcastNostrEventRequest WHERE status IN ('pending', 'processing', 'failed') " +
             "AND nostrEventId IN (" +
