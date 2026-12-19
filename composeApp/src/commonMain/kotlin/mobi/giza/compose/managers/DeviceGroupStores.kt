@@ -81,7 +81,10 @@ class DeviceGroupStores(
             val groupId = nostrGroupId.lowercase()
             val blobName = retainedEpochsBlobName(groupId)
             val encoded = if (retainedSecrets.isEmpty()) null else encodeRetainedEpochs(retainedSecrets)
-            database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+            database.withMonotonicStateAdvance(
+                requireVerifiedScrubBeforeFinalize = true,
+                allowDeferredScrubInOuterTx = true,
+            ) {
                 val blobDao = database.marmotDeviceGroupBlobDao()
                 if (encoded == null) {
                     blobDao.deleteIgnoringOwnerCase(owner, blobName)
@@ -188,7 +191,7 @@ class DeviceGroupStores(
     }
 
     /** Decode every recovery record before startup can replace it with fresh state. */
-    suspend fun preflightRecovery() {
+    suspend fun preflightRecovery(allowCanonicalizationWrite: Boolean = true) {
         val blobDao = database.marmotDeviceGroupBlobDao()
         val legacyKnownBlobs = mutableListOf<MarmotDeviceGroupBlob>()
         val knownValidators: List<Pair<String, (ByteArray) -> Unit>> = listOf(
@@ -268,10 +271,12 @@ class DeviceGroupStores(
         }
 
         if (
-            legacyKnownBlobs.isNotEmpty() ||
-            nonCanonicalRetainedBlobs.isNotEmpty() ||
-            nonCanonicalStates.isNotEmpty() ||
-            groupsNeedingLegacyCanonicalization.isNotEmpty()
+            allowCanonicalizationWrite && (
+                legacyKnownBlobs.isNotEmpty() ||
+                nonCanonicalRetainedBlobs.isNotEmpty() ||
+                nonCanonicalStates.isNotEmpty() ||
+                groupsNeedingLegacyCanonicalization.isNotEmpty()
+            )
         ) {
             checkActive()
             database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {

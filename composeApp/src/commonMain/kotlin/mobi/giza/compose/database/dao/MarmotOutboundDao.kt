@@ -126,6 +126,9 @@ abstract class MarmotOutboundDao(
             profile = profile,
             signer = signer,
         )
+        if (profile == MarmotProfile.CURRENT) {
+            database.marmotEngine.ensureRestored()
+        }
         return runWithGateRollbackOnFailure {
             persistCreatedMlsDirectMessageChatRoom(
                 nostrGroupId = nostrGroupId,

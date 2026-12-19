@@ -3,6 +3,7 @@ package mobi.giza.compose.managers
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL
+import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
 import com.vitorpamplona.marmot.client.MarmotIngestResult
 import com.vitorpamplona.marmot.client.MarmotManager
 import com.vitorpamplona.marmot.client.MarmotPublisher
@@ -41,6 +42,11 @@ import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.MarmotDeviceGroupBlob
 import mobi.giza.compose.database.model.MarmotDeviceGroupRetainedEpoch
 import mobi.giza.compose.database.model.MarmotDeviceGroupState
+import mobi.giza.compose.database.model.MarmotKeyPackage
+import mobi.giza.compose.database.model.NostrEvent
+import mobi.giza.compose.database.model.Profile
+import mobi.giza.compose.nostr.MarmotProfile
+import mobi.giza.compose.nostr.Relays
 import mobi.giza.compose.security.DatabaseSecretCipher
 import mobi.giza.compose.security.DatabaseSecretDecryptionException
 import mobi.giza.compose.security.DatabaseSecretKeyException
@@ -835,6 +841,15 @@ class DeviceGroupStoresHardeningJvmTest {
             .filter { it.isFile }
             .any { containsBytes(it.readBytes(), needle) }
 
+    private fun snapshotHardCrashDirectory(sourceDir: File, crashDir: File) {
+        crashDir.mkdirs()
+        sourceDir.listFiles()
+            ?.filter { it.isFile }
+            ?.forEach { file ->
+                file.copyTo(File(crashDir, file.name), overwrite = true)
+            }
+    }
+
     private fun openBlockingWalReader(directory: File): androidx.sqlite.SQLiteConnection {
         val conn = BundledSQLiteDriver().open(File(directory, "aux.db").absolutePath)
         conn.execSQL("PRAGMA journal_mode = WAL")
@@ -900,8 +915,10 @@ class DeviceGroupStoresHardeningJvmTest {
             assertNull(finalizedSnapshot.pendingEpoch)
             assertFalse(dbFilesContainSlice(devDir, retainedSlice))
 
-            // 2. Post-commit / pre-scrub crash on mls.delete(groupId): simulate crash by closing DB without flush,
-            // release blocking reader, and verify cold reopen runs verified WAL+VACUUM scrub before retiring C.
+            // 2. Hard-crash recovery on mls.delete(groupId): capture raw disk files while BOTH writer and
+            // blocking reader remain open (preventing sqlite3_close WAL checkpointing), then verify recovery
+            // scrubs WAL/DB BEFORE the reopened database is closed.
+            val crashDir = dir.resolve("crash-delete")
             val epochBeforeDelete = dev.db.secretCipherHolder.currentCommittedStateEpoch()
             val reader2 = openBlockingWalReader(devDir)
             try {
@@ -911,20 +928,28 @@ class DeviceGroupStoresHardeningJvmTest {
                 val pendingDeleteSnapshot = assertNotNull(loadPlatformStateEpoch(anchorId, keyDirPath, KeyStoreNames.KEY_NO_AUTH))
                 assertEquals(epochBeforeDelete, pendingDeleteSnapshot.committedEpoch)
                 assertEquals(epochBeforeDelete + 1L, pendingDeleteSnapshot.pendingEpoch)
-                assertTrue(dbFilesContainSlice(devDir, stateSlice))
+                snapshotHardCrashDirectory(devDir, crashDir)
+                assertTrue(File(crashDir, "aux.db-wal").isFile)
+                assertTrue(dbFilesContainSlice(crashDir, stateSlice))
                 dev.db.close()
             } finally {
                 closeBlockingWalReader(reader2)
             }
 
-            val reopened = PersistentDevice(account, openPersistentDb(devDir))
+            val crashKeyDirPath = crashDir.absolutePath.toPath()
+            val preOpenCrashSnapshot = assertNotNull(loadPlatformStateEpoch(anchorId, crashKeyDirPath, KeyStoreNames.KEY_NO_AUTH))
+            assertEquals(epochBeforeDelete, preOpenCrashSnapshot.committedEpoch)
+            assertEquals(epochBeforeDelete + 1L, preOpenCrashSnapshot.pendingEpoch)
+            assertTrue(dbFilesContainSlice(crashDir, stateSlice))
+
+            val reopened = PersistentDevice(account, openPersistentDb(crashDir))
             reopened.engine.ensureRestored()
-            val postCrashSnapshot = assertNotNull(loadPlatformStateEpoch(anchorId, keyDirPath, KeyStoreNames.KEY_NO_AUTH))
+            val postCrashSnapshot = assertNotNull(loadPlatformStateEpoch(anchorId, crashKeyDirPath, KeyStoreNames.KEY_NO_AUTH))
             assertEquals(epochBeforeDelete + 1L, postCrashSnapshot.committedEpoch)
             assertNull(postCrashSnapshot.pendingEpoch)
             assertNull(reopened.stores.mls.load(groupId))
+            assertFalse(dbFilesContainSlice(crashDir, stateSlice))
             reopened.db.close()
-            assertFalse(dbFilesContainSlice(devDir, stateSlice))
         } finally {
             dir.deleteRecursively()
         }
@@ -988,6 +1013,7 @@ class DeviceGroupStoresHardeningJvmTest {
             val anchorId = assertNotNull(blockedDev.db.secretCipherHolder.currentAnchorIdForTest())
             val epochBefore = blockedDev.db.secretCipherHolder.currentCommittedStateEpoch()
 
+            val crashDir = dir.resolve("crash-canon")
             val reader = openBlockingWalReader(legacyDir)
             try {
                 assertFailsWith<DatabaseSecretKeyException> {
@@ -996,24 +1022,218 @@ class DeviceGroupStoresHardeningJvmTest {
                 val pendingSnapshot = assertNotNull(loadPlatformStateEpoch(anchorId, keyDirPath, KeyStoreNames.KEY_NO_AUTH))
                 assertEquals(epochBefore, pendingSnapshot.committedEpoch)
                 assertEquals(epochBefore + 1L, pendingSnapshot.pendingEpoch)
-                assertTrue(dbFilesContainSlice(legacyDir, legacyStateSlice))
+                snapshotHardCrashDirectory(legacyDir, crashDir)
+                assertTrue(File(crashDir, "aux.db-wal").isFile)
+                assertTrue(dbFilesContainSlice(crashDir, legacyStateSlice))
                 blockedDev.db.close()
             } finally {
                 closeBlockingWalReader(reader)
             }
 
-            // Cold reopen recovers [epochBefore, epochBefore + 1], scrubs legacy ciphertext from WAL/DB, and restores group.
-            val reopened = PersistentDevice(account, openPersistentDb(legacyDir), ownerArg = ownerLower)
+            // Hard-crash recovery on crashDir recovers [epochBefore, epochBefore + 1], scrubs legacy ciphertext BEFORE close, and restores group.
+            val crashKeyDirPath = crashDir.absolutePath.toPath()
+            val preOpenCrashSnapshot = assertNotNull(loadPlatformStateEpoch(anchorId, crashKeyDirPath, KeyStoreNames.KEY_NO_AUTH))
+            assertEquals(epochBefore, preOpenCrashSnapshot.committedEpoch)
+            assertEquals(epochBefore + 1L, preOpenCrashSnapshot.pendingEpoch)
+            assertTrue(dbFilesContainSlice(crashDir, legacyStateSlice))
+
+            val reopened = PersistentDevice(account, openPersistentDb(crashDir), ownerArg = ownerLower)
             reopened.stores.preflightRecovery()
-            val finalizedSnapshot = assertNotNull(loadPlatformStateEpoch(anchorId, keyDirPath, KeyStoreNames.KEY_NO_AUTH))
+            val finalizedSnapshot = assertNotNull(loadPlatformStateEpoch(anchorId, crashKeyDirPath, KeyStoreNames.KEY_NO_AUTH))
             assertEquals(epochBefore + 1L, finalizedSnapshot.committedEpoch)
             assertNull(finalizedSnapshot.pendingEpoch)
-            assertFalse(dbFilesContainSlice(legacyDir, legacyStateSlice))
+            assertFalse(dbFilesContainSlice(crashDir, legacyStateSlice))
 
             reopened.engine.ensureRestored()
             assertNotNull(reopened.manager.groupManager.getGroup(groupIdLower))
             reopened.db.close()
-            assertFalse(dbFilesContainSlice(legacyDir, legacyStateSlice))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `transactional current-profile DM creation defers firstCommitDue, welcome flush, and legacy canonicalization until post-tx restore`() = runBlocking {
+        val dir = Files.createTempDirectory("giza-dg-tx-restore").toFile()
+        JvmKeyStore.unlock("giza-dg-tx-restore".toCharArray(), dir)
+        keyStoreEncryption("PHOENIX_KEY_NO_AUTH", byteArrayOf(0))
+        try {
+            val account = KeyPair()
+            val ownerLower = account.pubKey.toHexKey().lowercase()
+            val ownerUpper = ownerLower.uppercase()
+            val peerKeys = KeyPair()
+            val peerHex = peerKeys.pubKey.toHexKey().lowercase()
+
+            val a = PersistentDevice(account, openPersistentDb(dir.resolve("a")))
+            val bDir = dir.resolve("b")
+            val b = PersistentDevice(account, openPersistentDb(bDir))
+            a.engine.ensureRestored()
+            b.engine.ensureRestored()
+
+            // Pair and accept Welcome on B WITHOUT sending stageFirstCommit(), leaving B with firstCommitDue = true.
+            val now = 1_800_000_000L
+            val kp = b.manager.generateKeyPackageEvent(relays = emptyList())
+            val kpBytes = Base64.decode(kp.content)
+            val kpRef = KeyPackageUtils.decodeKeyPackage(kpBytes).reference().toHexKey()
+            val newDevice = NewDevicePairing.start(b.manager.signer.pubKey, kp.id, kpRef, now)
+            val existing = ExistingDevicePairing(a.manager.signer.pubKey, a.slot())
+            existing.receive(newDevice.requestMessage, now, now)
+            val answer = existing.answer(newDevice.sessionId, ExistingDevicePairing.PublishedKeyPackage(kp.id, kpRef), now)
+            val reveal = assertIs<NewDevicePairing.Event.Reveal>(newDevice.receive(answer, now)).reveal
+            existing.receive(reveal, now, now)
+            val (confirmGroupId, signatureKey) = a.groups.confirmTarget()
+            newDevice.receive(existing.confirmLink(newDevice.sessionId, confirmGroupId, signatureKey, now), now)
+            val linked = assertIs<NewDevicePairing.Confirmation.Linked>(newDevice.confirmMatch(now))
+            b.groups.recordLink(linked.link, now)
+            assertIs<ExistingDevicePairing.Event.Linked>(existing.receive(linked.confirm, now, now))
+
+            val founding = a.groups.approve(linked.link, kpBytes, b.slot(), "B", now)
+            val welcome = assertNotNull(a.groups.applyStaged(founding).welcome)
+            assertIs<MarmotIngestResult.JoinedGroup>(b.manager.ingest(welcome.giftWrapEvent))
+            assertTrue(b.groups.firstCommitDue())
+
+            val groupIdLower = founding.nostrGroupId.lowercase()
+            val groupIdMixed = groupIdLower.mapIndexed { idx, ch ->
+                if (idx % 2 == 0) ch.uppercaseChar() else ch.lowercaseChar()
+            }.joinToString("")
+
+            // Also queue a PendingLinkWelcome and re-key B's state + legacy retained epoch row with mixed-case legacy AAD.
+            b.stores.savePendingLinkWelcome(
+                PendingLinkWelcome(
+                    eventId = "e".repeat(64),
+                    nostrGroupId = groupIdMixed,
+                    minEpoch = 0L,
+                    relays = listOf("wss://relay.invalid"),
+                    expiresAt = 2_000_000_000L,
+                    eventJson = """{"id":"${"e".repeat(64)}","pubkey":"$ownerLower","created_at":1,"kind":1059,"tags":[],"content":"","sig":"${"0".repeat(128)}"}""",
+                ),
+            )
+            val plainStateRow = assertNotNull(b.db.marmotDeviceGroupStateDao().get(ownerLower, groupIdLower))
+            val dek = assertNotNull(DatabaseSecretKeyStore.loadExisting(bDir.absolutePath.toPath())).dek
+            val rawCipher = DatabaseSecretCipher(dek)
+            b.db.rawMarmotDeviceGroupStateDao().delete(ownerLower, groupIdLower)
+            b.db.rawMarmotDeviceGroupStateDao().upsert(
+                MarmotDeviceGroupState(
+                    ownerPublicKey = ownerUpper,
+                    nostrGroupId = groupIdMixed,
+                    state = plainStateRow.state?.let { rawCipher.encryptBytes(it, "MarmotDeviceGroupState", "state", "$ownerUpper:$groupIdMixed") },
+                    senderRatchet = plainStateRow.senderRatchet?.let { rawCipher.encryptBytes(it, "MarmotDeviceGroupState", "senderRatchet", "$ownerUpper:$groupIdMixed") },
+                    convergenceWindow = plainStateRow.convergenceWindow?.let { rawCipher.encryptBytes(it, "MarmotDeviceGroupState", "convergenceWindow", "$ownerUpper:$groupIdMixed") },
+                ),
+            )
+            val legacyRetained = retainedBytes(0L, seed = 0x21)
+            b.db.rawMarmotDeviceGroupRetainedEpochDao().upsert(
+                MarmotDeviceGroupRetainedEpoch(
+                    ownerPublicKey = ownerUpper,
+                    nostrGroupId = groupIdMixed,
+                    epoch = 0L,
+                    record = rawCipher.encryptBytes(legacyRetained, "MarmotDeviceGroupRetainedEpoch", "record", "$ownerUpper:$groupIdMixed:0"),
+                ),
+            )
+            b.db.close()
+            a.db.close()
+
+            // Cold-reopen B with its production database.marmotEngine wired to a recording publisher,
+            // BEFORE calling ensureRestored(). Then invoke persistCreatedMlsDirectMessageChatRoom directly (@Transaction).
+            val publishedKinds = mutableListOf<Int>()
+            val dbB = openPersistentDb(bDir).also { databases += it }
+            lateinit var managerOnDb: MarmotManager
+            var storesOnDb: DeviceGroupStores? = null
+            dbB.prepareMarmotEngineForIdentity(
+                deviceGroupOwner = ownerLower,
+                identityToken = account,
+                factory = { database ->
+                    val s = DeviceGroupStores(database, ownerLower).also { storesOnDb = it }
+                    MarmotEngine(
+                        database = database,
+                        deviceStores = s,
+                        managerFactory = { store, obligations ->
+                            MarmotManager(
+                                signer = NostrSignerInternal(account),
+                                store = store,
+                                messageStore = null,
+                                keyPackageStore = s.keyPackageRotation,
+                                publisher = MarmotPublisher { event, _ ->
+                                    publishedKinds += event.kind
+                                    true
+                                },
+                                publishObligationStore = obligations,
+                                deviceGroupConfig = s.config(listOf("wss://relay.invalid")),
+                            ).also { managerOnDb = it }
+                        },
+                    )
+                },
+            )
+
+            // Seed Profile + NostrEvent + peer KeyPackage needed by persistCreatedMlsDirectMessageChatRoom.
+            listOf(ownerLower, peerHex).forEach { pk ->
+                val eid = pk.take(32).padEnd(64, 'e')
+                dbB.nostrEventDao().upsert(NostrEvent(id = eid, pubKey = pk, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)))
+                dbB.profileDao().upsert(Profile(publicKey = pk, userName = pk.take(6), nostrEventId = eid))
+            }
+            val peerKpId = peerHex.take(60) + "0001"
+            val peerBundle = CurrentProfileGroupFactory.createKeyPackage(NostrSignerInternal(peerKeys))
+            val peerKp = MarmotKeyPackage(
+                id = peerKpId,
+                publicKey = peerHex,
+                tlsEncodedMarmotKeyPackage = peerBundle.keyPackage.toTlsBytes(),
+                profile = MarmotProfile.CURRENT.wireName,
+            )
+            dbB.marmotKeyPackageDao().upsert(peerKp)
+
+            val dmRelays = Relays.DefaultDMRelayList.map { it.url }
+            val dmRoomId = "1".repeat(64)
+            val createdDm = MarmotGroupFactory.create(
+                creator = account,
+                roomId = dmRoomId,
+                name = "DM",
+                description = null,
+                adminPublicKeys = listOf(ownerLower),
+                relays = dmRelays,
+                profile = MarmotProfile.CURRENT,
+            )
+
+            // Must NOT throw inside @Transaction, and must NOT publish hidden firstCommitDue or remove pending welcome in tx.
+            val persistedId = dbB.marmotOutboundDao().persistCreatedMlsDirectMessageChatRoom(
+                nostrGroupId = dmRoomId,
+                userPublicKey = ownerLower,
+                created = createdDm,
+                name = "DM",
+                description = null,
+                peerPublicKey = peerHex,
+                peerKeyPackage = peerKp,
+                relays = dmRelays,
+            )
+            assertEquals(dmRoomId, persistedId)
+            assertNotNull(dbB.chatRoomDao().findChatRoomById(dmRoomId))
+            assertTrue(445 !in publishedKinds, "Hidden device-group commit must not publish inside enclosing @Transaction")
+            assertTrue(managerOnDb.deviceGroups!!.firstCommitDue())
+            assertTrue(dbB.flushPendingStateEpochCommit())
+
+            val activeStores = assertNotNull(storesOnDb)
+            assertEquals(1, activeStores.loadPendingLinkWelcomes().size)
+            assertNotNull(dbB.rawMarmotDeviceGroupStateDao().get(ownerUpper, groupIdMixed))
+
+            // Top-level ensureRestored() outside any transaction completes canonicalization, pending welcomes, and firstCommitDue.
+            dbB.marmotEngine.ensureRestored()
+            assertFalse(managerOnDb.deviceGroups!!.firstCommitDue())
+            assertTrue(445 in publishedKinds)
+            assertTrue(1059 in publishedKinds)
+            assertNull(dbB.rawMarmotDeviceGroupStateDao().get(ownerUpper, groupIdMixed))
+            assertNotNull(dbB.rawMarmotDeviceGroupStateDao().get(ownerLower, groupIdLower))
+            assertTrue(activeStores.loadPendingLinkWelcomes().isEmpty())
+
+            // createMlsDirectMessageChatRoom also runs top-level ensureRestored before @Transaction cleanly.
+            val dmRoomId2 = dbB.marmotOutboundDao().createMlsDirectMessageChatRoom(
+                name = "DM2",
+                creator = account,
+                peerPublicKey = peerHex,
+                peerKeyPackage = peerKp,
+                relays = dmRelays,
+                profile = MarmotProfile.CURRENT,
+            )
+            assertNotNull(dbB.chatRoomDao().findChatRoomById(dmRoomId2))
+            dbB.close()
         } finally {
             dir.deleteRecursively()
         }

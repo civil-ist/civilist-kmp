@@ -97,7 +97,7 @@ class MarmotEngine(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     internal val deviceStores: DeviceGroupStores? = null,
     managerFactory: (MlsGroupStateStore, RoomPublishObligationStore) -> MarmotManager? = { _, _ -> null },
-    private val restorePreflight: suspend () -> Unit = { deviceStores?.preflightRecovery() },
+    private val restorePreflight: (suspend () -> Unit)? = null,
 ) {
     private val logger = Logger.withTag("MarmotEngine")
 
@@ -363,12 +363,18 @@ class MarmotEngine(
     suspend fun ensureRestored() {
         check(active) { "The profile's Marmot engine has been retired" }
         if (restored && (manager == null || postRestoreComplete)) return
+        val insideOuterTx = database.useWriterConnection { it.inTransaction() }
+        if (restored && insideOuterTx) return
         database.drainRetiredEngines(excluding = this)
         check(active) { "The profile's Marmot engine has been retired" }
         restoreMutex.withLock {
             check(active) { "The profile's Marmot engine has been retired" }
             if (!restored) {
-                if (manager != null) restorePreflight()
+                if (restorePreflight != null) {
+                    restorePreflight.invoke()
+                } else {
+                    deviceStores?.preflightRecovery(allowCanonicalizationWrite = !insideOuterTx)
+                }
                 groupManager.restoreAll()
                 val activeGroups = groupManager.activeGroupIds()
                 if (manager != null) {
@@ -385,21 +391,24 @@ class MarmotEngine(
                 if (manager != null) {
                     manager.keyPackageRotationManager.restoreFromStore()
                     manager.deviceGroups?.start()
-                    // Ordinary-room retries belong to Giza's owner-stamped broadcast reconciliation.
-                    // Retry only this owner's hidden groups here, never another profile's obligations.
-                    deviceStores?.mls?.listGroups()?.forEach { groupId ->
-                        manager.retryPendingPublishObligations(onlyGroupId = groupId)
-                    }
                 }
                 check(active) { "The profile's Marmot engine has been retired" }
                 restored = true
                 logger.d("Restored ${groupManager.activeGroupIds().size} group(s)")
             }
         }
-        if (manager != null && !postRestoreComplete) {
+        if (manager != null && !postRestoreComplete && !insideOuterTx) {
             postRestoreMutex.withLock {
                 check(active) { "The profile's Marmot engine has been retired" }
                 if (!postRestoreComplete) {
+                    if (restorePreflight == null) {
+                        deviceStores?.preflightRecovery(allowCanonicalizationWrite = true)
+                    }
+                    // Ordinary-room retries belong to Giza's owner-stamped broadcast reconciliation.
+                    // Retry only this owner's hidden groups here, never another profile's obligations.
+                    deviceStores?.mls?.listGroups()?.forEach { groupId ->
+                        manager.retryPendingPublishObligations(onlyGroupId = groupId)
+                    }
                     deviceGroupRouter?.flushPendingWelcomes()
                     deviceGroupRouter?.completePendingFirstCommit()
                     postRestoreComplete = true

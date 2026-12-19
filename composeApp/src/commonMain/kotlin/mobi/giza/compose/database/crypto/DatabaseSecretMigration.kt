@@ -284,6 +284,7 @@ class DatabaseSecretCipherHolder(
     private class ActiveMonotonicAdvanceContext(
         val holder: DatabaseSecretCipherHolder,
         var advanceRequested: Boolean = false,
+        var verifiedScrubRequested: Boolean = false,
     ) : AbstractCoroutineContextElement(Key) {
         companion object Key : CoroutineContext.Key<ActiveMonotonicAdvanceContext>
     }
@@ -302,18 +303,23 @@ class DatabaseSecretCipherHolder(
         database: GizaDatabase,
         shouldAdvance: (T) -> Boolean = { true },
         requireVerifiedScrubBeforeFinalize: Boolean = false,
+        allowDeferredScrubInOuterTx: Boolean = false,
         block: suspend () -> T,
     ): T {
         val activeNested = coroutineContext[ActiveMonotonicAdvanceContext]
         if (activeNested != null && activeNested.holder === this) {
-            if (requireVerifiedScrubBeforeFinalize) {
+            if (requireVerifiedScrubBeforeFinalize && !allowDeferredScrubInOuterTx) {
                 throw DatabaseSecretKeyException(
                     "Verified WAL+VACUUM scrub cannot execute inside a nested monotonic state advance",
                 )
             }
             val out = block()
-            if (shouldAdvance(out)) {
+            val nestedAdvanced = shouldAdvance(out)
+            if (nestedAdvanced) {
                 activeNested.advanceRequested = true
+            }
+            if (requireVerifiedScrubBeforeFinalize && (nestedAdvanced || activeNested.advanceRequested)) {
+                activeNested.verifiedScrubRequested = true
             }
             return out
         }
@@ -324,7 +330,7 @@ class DatabaseSecretCipherHolder(
             ?: throw DatabaseSecretKeyException("Database state epoch anchor is not initialized")
         return database.useWriterConnection { transactor ->
             val insideOuterTx = transactor.inTransaction()
-            if (insideOuterTx && requireVerifiedScrubBeforeFinalize) {
+            if (insideOuterTx && requireVerifiedScrubBeforeFinalize && !allowDeferredScrubInOuterTx) {
                 throw DatabaseSecretKeyException(
                     "Verified WAL+VACUUM scrub cannot execute inside an enclosing database transaction",
                 )
@@ -384,7 +390,7 @@ class DatabaseSecretCipherHolder(
                             if (shouldAdvance(res) || advanceCtx.advanceRequested) {
                                 committedStateEpoch += 1L
                             }
-                            if (requireVerifiedScrubBeforeFinalize) {
+                            if (requireVerifiedScrubBeforeFinalize || advanceCtx.verifiedScrubRequested) {
                                 verifyWalTruncateAndVacuumUnderWriterLock(transactor)
                             }
                             res
@@ -435,6 +441,9 @@ class DatabaseSecretCipherHolder(
                         // Stage [baseEpoch, targetEpoch] in platform storage ONLY after block()
                         // succeeds and requests an advance, immediately before writing targetEpoch
                         // into SQLite so no-ops and pre-write failures never leave a pending epoch.
+                        if (requireVerifiedScrubBeforeFinalize || advanceCtx.verifiedScrubRequested) {
+                            pendingVerifiedScrubAndVacuumBeforeFinalize = true
+                        }
                         if (stagedStateEpoch != targetEpoch) {
                             beginPlatformStateEpochAdvance(
                                 anchorId = currentAnchorId,
@@ -541,7 +550,7 @@ class DatabaseSecretCipherHolder(
                     result
                 }
                 // Only reached after SQLite COMMIT succeeded without throwing.
-                if (requireVerifiedScrubBeforeFinalize) {
+                if (requireVerifiedScrubBeforeFinalize || advanceCtx.verifiedScrubRequested) {
                     // Keep platform in pending [C, C+1] (do NOT retire C) until verified WAL
                     // truncation + VACUUM + WAL truncation complete. If an active reader blocks
                     // truncation or the process crashes here, platform stays [C, C+1] with
@@ -722,6 +731,7 @@ class DatabaseSecretCipherHolder(
                         throw err
                     }
                 }
+                pendingVerifiedScrubAndVacuumBeforeFinalize = false
                 finalizePlatformEpochLocked(
                     persistentSource = persistentSource,
                     currentAnchorId = currentAnchorId,
@@ -756,6 +766,7 @@ class DatabaseSecretCipherHolder(
                         ),
                     )
                 }
+                pendingVerifiedScrubAndVacuumBeforeFinalize = false
                 finalizePlatformEpochLocked(
                     persistentSource = persistentSource,
                     currentAnchorId = currentAnchorId,
