@@ -931,11 +931,13 @@ abstract class GizaDatabase: RoomDatabase() {
     internal suspend fun <T> withMonotonicStateAdvance(
         shouldAdvance: (T) -> Boolean = { true },
         requireVerifiedScrubBeforeFinalize: Boolean = false,
+        allowDeferredScrubInOuterTx: Boolean = false,
         block: suspend () -> T,
     ): T = secretCipherHolder.withMonotonicStateAdvance(
         database = this,
         shouldAdvance = shouldAdvance,
         requireVerifiedScrubBeforeFinalize = requireVerifiedScrubBeforeFinalize,
+        allowDeferredScrubInOuterTx = allowDeferredScrubInOuterTx,
         block = block,
     )
 

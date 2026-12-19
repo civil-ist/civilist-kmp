@@ -18,6 +18,14 @@ data class MarmotDeviceGroupState(
     val convergenceWindow: ByteArray? = null,
 )
 
+/**
+ * Legacy per-epoch retained former-epoch secrets table for one owner's hidden device group.
+ *
+ * Retained in Room schema v68 for backward compatibility with pre-existing single-branch rows and
+ * legacy fallback reads. Active multi-branch, ordered epoch history across same-epoch convergence
+ * rewinds is persisted in `MarmotDeviceGroupBlob` under `retained_epochs:<nostrGroupId>`, and both
+ * `ownerPublicKey` and `nostrGroupId` are canonicalized to lowercase hex.
+ */
 @Entity(primaryKeys = ["ownerPublicKey", "nostrGroupId", "epoch"])
 data class MarmotDeviceGroupRetainedEpoch(
     val ownerPublicKey: String,

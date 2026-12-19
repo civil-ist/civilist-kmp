@@ -15,7 +15,10 @@ class RoutedMlsGroupStateStore(
     private suspend fun roomExists(id: String): Boolean =
         database.chatRoomDao().exists(database.marmotRoutingDao().chatRoomIdFor(id))
 
-    private suspend fun deviceExists(id: String): Boolean = id in devices.listGroups()
+    private suspend fun deviceExists(id: String): Boolean {
+        val target = id.lowercase()
+        return devices.listGroups().any { it.lowercase() == target }
+    }
 
     private suspend fun route(id: String): MlsGroupStateStore {
         checkActive()
@@ -58,7 +61,8 @@ class RoutedMlsGroupStateStore(
         checkActive()
         val roomGroups = rooms.listGroups()
         val deviceGroups = devices.listGroups()
-        val duplicate = roomGroups.any { it in deviceGroups }
+        val roomSet = roomGroups.mapTo(hashSetOf()) { it.lowercase() }
+        val duplicate = deviceGroups.any { it.lowercase() in roomSet }
         check(!duplicate) { "A group has both room and hidden device state" }
         return (roomGroups + deviceGroups).distinct()
     }
