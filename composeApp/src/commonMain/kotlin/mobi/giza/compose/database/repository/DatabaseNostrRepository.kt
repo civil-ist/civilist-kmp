@@ -82,6 +82,7 @@ import mobi.giza.compose.managers.InboxKeyRitualManager
 import mobi.giza.compose.managers.InboxRotation
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import kotlinx.coroutines.CancellationException
 import mobi.giza.compose.database.model.PreOpenedGiftWrap
@@ -1592,7 +1593,10 @@ class DatabaseNostrRepository(
             if (!DeviceGroupRoutingGuard.hasHiddenState(database, owner)) return false
             return when {
                 groupId != null -> DeviceGroupRoutingGuard.isHiddenGroup(database, owner, groupId)
-                wrap != null -> signerOf(activeKeyPair)?.let { DeviceGroupRoutingGuard.isHiddenWrap(database, owner, wrap, it) } ?: false
+                wrap != null -> {
+                    val wrapSigner = signerOf(activeKeyPair) ?: activeKeyPair.privKey?.let { NostrSignerInternal(activeKeyPair) }
+                    wrapSigner?.let { DeviceGroupRoutingGuard.isHiddenWrap(database, owner, wrap, it) } ?: false
+                }
                 else -> false
             }
         }

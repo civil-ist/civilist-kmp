@@ -17,6 +17,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
@@ -116,6 +117,47 @@ class DeviceGroupRoutingGuardJvmTest {
                 activeKeyPair = account,
             )
             assertNotNull(db.nostrEventDao().getNostrEventById(ordinaryWrap.id))
+
+            val groupId = "a".repeat(64)
+            DeviceGroupStores(db, owner).trust.save(
+                DeviceGroupTrust(
+                    ownSlot = "b".repeat(64),
+                    trustedGroupId = "c".repeat(64),
+                    trustedNostrGroupId = groupId,
+                ),
+            )
+            val localSigner = NostrSignerInternal(account)
+            val pairingWrap = DeviceGroupDelivery.wrapPairing(
+                PairingMessage.Request("1".repeat(64), "2".repeat(64), "3".repeat(64), "4".repeat(64)),
+                localSigner,
+            )
+            val hiddenWelcomeWrap = DeviceGroupDelivery.wrapWelcome(
+                welcomeBytes = byteArrayOf(9, 9, 9),
+                recipientPubKey = owner,
+                keyPackageEventId = "d".repeat(64),
+                relays = listOf(NormalizedRelayUrl("ws://127.0.0.1:8080")),
+                nostrGroupId = groupId,
+                signer = localSigner,
+            ).giftWrapEvent
+
+            listOf(pairingWrap, hiddenWelcomeWrap).forEach { hiddenWrap ->
+                repo.saveNostrEvent(
+                    nostrEvent = NostrEvent(
+                        id = hiddenWrap.id,
+                        pubKey = hiddenWrap.pubKey,
+                        kind = hiddenWrap.kind,
+                        tags = hiddenWrap.tags,
+                        content = hiddenWrap.content,
+                        sig = hiddenWrap.sig,
+                        createdAt = Instant.fromEpochSeconds(hiddenWrap.createdAt),
+                    ),
+                    relayURL = "wss://relay.invalid",
+                    synchronizationRelayURLs = listOf("wss://relay.invalid"),
+                    level = 0,
+                    activeKeyPair = account,
+                )
+                assertNull(db.nostrEventDao().getNostrEventById(hiddenWrap.id))
+            }
         } finally {
             scope.cancel()
         }

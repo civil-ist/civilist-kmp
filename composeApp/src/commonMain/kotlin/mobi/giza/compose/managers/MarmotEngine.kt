@@ -132,6 +132,7 @@ class MarmotEngine(
     }
 
     private val restoreMutex = Mutex()
+    private val postRestoreMutex = Mutex()
 
     /**
      * Serializes live MLS state transitions ([processGroupEvent], [prepareGatedCommit],
@@ -303,6 +304,9 @@ class MarmotEngine(
     @kotlin.concurrent.Volatile
     private var restored = false
 
+    @kotlin.concurrent.Volatile
+    private var postRestoreComplete = false
+
     internal var beforeEnvelopePreparationRecheckForTest: (suspend () -> Unit)? = null
 
     /**
@@ -327,6 +331,7 @@ class MarmotEngine(
         active = false
         scope.coroutineContext[Job]?.cancelAndJoin()
         restoreMutex.withLock {}
+        postRestoreMutex.withLock {}
         stateTransitionMutex.withLock {}
         initializedRouter?.awaitIdle()
     }
@@ -339,38 +344,49 @@ class MarmotEngine(
      */
     suspend fun ensureRestored() {
         check(active) { "The profile's Marmot engine has been retired" }
-        if (restored) return
-        database.drainRetiredEngines()
+        if (restored && (manager == null || postRestoreComplete)) return
+        database.drainRetiredEngines(excluding = this)
+        check(active) { "The profile's Marmot engine has been retired" }
         restoreMutex.withLock {
             check(active) { "The profile's Marmot engine has been retired" }
-            if (restored) return
-            if (manager != null) restorePreflight()
-            groupManager.restoreAll()
-            val activeGroups = groupManager.activeGroupIds()
-            if (manager != null) {
-                val expectedGroups = store.listGroups()
-                check(expectedGroups.all { it in activeGroups }) {
-                    "Marmot restore skipped one or more persisted groups"
+            if (!restored) {
+                if (manager != null) restorePreflight()
+                groupManager.restoreAll()
+                val activeGroups = groupManager.activeGroupIds()
+                if (manager != null) {
+                    val expectedGroups = store.listGroups()
+                    check(expectedGroups.all { it in activeGroups }) {
+                        "Marmot restore skipped one or more persisted groups"
+                    }
+                    manager.subscriptionManager.syncWithGroupManager(activeGroups)
                 }
-                manager.subscriptionManager.syncWithGroupManager(activeGroups)
-            }
-            activeGroups.forEach { inbound.trackGroup(it) }
-            // After the groups: an obligation restored names states of a group the
-            // manager has to hold already.
-            gate.restore()
-            if (manager != null) {
-                manager.keyPackageRotationManager.restoreFromStore()
-                manager.deviceGroups?.start()
-                // Ordinary-room retries belong to Giza's owner-stamped broadcast reconciliation.
-                // Retry only this owner's hidden groups here, never another profile's obligations.
-                deviceStores?.mls?.listGroups()?.forEach { groupId ->
-                    manager.retryPendingPublishObligations(onlyGroupId = groupId)
+                activeGroups.forEach { inbound.trackGroup(it) }
+                // After the groups: an obligation restored names states of a group the
+                // manager has to hold already.
+                gate.restore()
+                if (manager != null) {
+                    manager.keyPackageRotationManager.restoreFromStore()
+                    manager.deviceGroups?.start()
+                    // Ordinary-room retries belong to Giza's owner-stamped broadcast reconciliation.
+                    // Retry only this owner's hidden groups here, never another profile's obligations.
+                    deviceStores?.mls?.listGroups()?.forEach { groupId ->
+                        manager.retryPendingPublishObligations(onlyGroupId = groupId)
+                    }
                 }
-                deviceGroupRouter?.flushPendingWelcomes()
-                deviceGroupRouter?.completePendingFirstCommit()
+                check(active) { "The profile's Marmot engine has been retired" }
+                restored = true
+                logger.d("Restored ${groupManager.activeGroupIds().size} group(s)")
             }
-            restored = true
-            logger.d("Restored ${groupManager.activeGroupIds().size} group(s)")
+        }
+        if (manager != null && !postRestoreComplete) {
+            postRestoreMutex.withLock {
+                check(active) { "The profile's Marmot engine has been retired" }
+                if (!postRestoreComplete) {
+                    deviceGroupRouter?.flushPendingWelcomes()
+                    deviceGroupRouter?.completePendingFirstCommit()
+                    postRestoreComplete = true
+                }
+            }
         }
     }
 

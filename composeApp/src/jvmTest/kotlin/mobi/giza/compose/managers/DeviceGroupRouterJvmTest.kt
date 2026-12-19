@@ -13,6 +13,7 @@ import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.AfterTest
@@ -24,6 +25,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.MarmotDeviceGroupBlob
@@ -272,5 +274,56 @@ class DeviceGroupRouterJvmTest {
         recovered.engine.ensureRestored()
         assertFalse(recovered.groups.firstCommitDue())
         assertTrue(recovered.acked.any { it is GroupEvent })
+    }
+
+    @Test
+    fun unrestoredRouterEntriesDoNotDeadlockWithEnsureRestored() = runBlocking<Unit> {
+        val account = KeyPair()
+        val fresh = Device(account)
+        // Calling engine.deviceGroupRouter!!.startPairing() directly on an unrestored engine must not self-deadlock
+        val freshSessionId = withTimeout(10_000) { fresh.engine.deviceGroupRouter!!.startPairing() }
+        assertTrue(freshSessionId.isNotEmpty())
+
+        val a = Device(account)
+        val b = Device(account)
+        val sessionId = withTimeout(10_000) { b.router.startPairing() }
+        recordPublishedKeyPackage(a, b.acked.filterIsInstance<KeyPackageEvent>().last())
+        assertTrue(withTimeout(10_000) { a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent) })
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.confirmExistingDevice(sessionId))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.confirmNewDevice())
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+
+        val welcomeWrap = a.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        val groupId = assertNotNull(a.groups.deviceGroupNostrId())
+        val signer = NostrSignerInternal(account)
+        val pendingWelcome = DeviceGroupDelivery.wrapWelcome(
+            welcomeBytes = byteArrayOf(4, 5, 6),
+            recipientPubKey = account.pubKey.toHexKey(),
+            keyPackageEventId = "9".repeat(64),
+            relays = listOf(com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl("wss://relay.invalid")),
+            nostrGroupId = groupId,
+            signer = signer,
+            createdAt = TimeUtils.now(),
+        ).giftWrapEvent
+        a.stores.savePendingLinkWelcome(
+            PendingLinkWelcome(
+                eventId = pendingWelcome.id,
+                nostrGroupId = groupId,
+                minEpoch = 1L,
+                relays = listOf("wss://relay.invalid"),
+                expiresAt = TimeUtils.now() + 3600L,
+                eventJson = pendingWelcome.toJson(),
+            ),
+        )
+
+        // Fresh engine with persisted PendingLinkWelcome receiving engine.deviceGroupRouter!!.onGiftWrap() before ensureRestored()
+        val recoveredA = Device(account, database = a.db)
+        a.engine.cancelForWipe()
+        assertTrue(withTimeout(10_000) { recoveredA.engine.deviceGroupRouter!!.onGiftWrap(welcomeWrap) })
+        assertTrue(recoveredA.acked.any { it.id == pendingWelcome.id })
+        assertTrue(recoveredA.stores.loadPendingLinkWelcomes().isEmpty())
     }
 }

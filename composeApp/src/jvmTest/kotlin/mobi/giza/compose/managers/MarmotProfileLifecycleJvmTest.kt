@@ -18,6 +18,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
@@ -159,6 +160,48 @@ class MarmotProfileLifecycleJvmTest {
         assertTrue(first.deviceStores != null)
         assertFailsWith<IllegalStateException> { first.deviceStores!!.mls.save("d".repeat(64), byteArrayOf(1)) }
         assertEqualsEmpty(db.marmotDeviceGroupStateDao().listGroups(owner))
+    }
+
+    @Test
+    fun concurrentReplacementDrainsAtomicallyAndExcludesRetiredCaller() = runBlocking<Unit> {
+        val account = KeyPair()
+        enable(account, Any())
+        val first = db.marmotEngine
+        first.ensureRestored()
+
+        val inside = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val scope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + Dispatchers.Default,
+        )
+        try {
+            val inFlight = scope.async {
+                first.withStateTransition {
+                    inside.complete(Unit)
+                    release.await()
+                }
+            }
+            inside.await()
+
+            // Atomic CAS slot swap immediately retires `first` and enqueues it in the same slot transition
+            enable(account, Any())
+            val second = db.marmotEngine
+            assertNotSame(first, second)
+
+            // Excluding the retired caller itself does not self-deadlock and keeps `first` queued for `second`
+            withTimeout(2_000) { db.drainRetiredEngines(excluding = first) }
+            assertFailsWith<IllegalStateException> { withTimeout(2_000) { first.ensureRestored() } }
+
+            val restoreTask = scope.async { second.ensureRestored() }
+            kotlinx.coroutines.delay(50)
+            assertFalse(restoreTask.isCompleted, "Replacement engine must still drain retired `first`")
+
+            release.complete(Unit)
+            inFlight.await()
+            withTimeout(5_000) { restoreTask.await() }
+        } finally {
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
     }
 
     private fun assertEqualsEmpty(items: List<*>) {

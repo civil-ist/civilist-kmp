@@ -92,28 +92,36 @@ class DeviceGroupRouter(
     }
 
     /** Publishes this device's KeyPackage and starts one internal, explicitly confirmed pairing session. */
-    suspend fun startPairing(): HexKey = mutex.withLock {
+    suspend fun startPairing(): HexKey {
         engine.ensureRestored()
-        val relaySet = relays()
-        check(relaySet.isNotEmpty()) { "No device-group relays configured" }
-        val keyPackage = manager.generateKeyPackageEvent(relays = relaySet.toList())
-        check(publisher.publish(keyPackage, relaySet)) { "The device KeyPackage was not acknowledged" }
-        val bytes = Base64.decode(keyPackage.content)
-        val ref = KeyPackageUtils.decodeKeyPackage(bytes).reference().toHexKey()
-        val session = NewDevicePairing.start(manager.signer.pubKey, keyPackage.id, ref, clock())
-        if (!publishRetained(session.sessionId, PairingPhase.REQUEST, session.requestMessage)) {
-            pendingPairingWraps.remove(session.sessionId to PairingPhase.REQUEST)
-            error("The pairing request was not acknowledged")
+        return mutex.withLock {
+            check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            val relaySet = relays()
+            check(relaySet.isNotEmpty()) { "No device-group relays configured" }
+            val keyPackage = manager.generateKeyPackageEvent(relays = relaySet.toList())
+            check(publisher.publish(keyPackage, relaySet)) { "The device KeyPackage was not acknowledged" }
+            val bytes = Base64.decode(keyPackage.content)
+            val ref = KeyPackageUtils.decodeKeyPackage(bytes).reference().toHexKey()
+            val session = NewDevicePairing.start(manager.signer.pubKey, keyPackage.id, ref, clock())
+            if (!publishRetained(session.sessionId, PairingPhase.REQUEST, session.requestMessage)) {
+                pendingPairingWraps.remove(session.sessionId to PairingPhase.REQUEST)
+                error("The pairing request was not acknowledged")
+            }
+            newDevice = session
+            session.sessionId
         }
-        newDevice = session
-        session.sessionId
     }
 
     /** Answers a request only after its signed KeyPackage publication and decoded reference validate. */
-    suspend fun answerPairing(sessionId: HexKey): Boolean = mutex.withLock { answerPairingLocked(sessionId) }
+    suspend fun answerPairing(sessionId: HexKey): Boolean {
+        engine.ensureRestored()
+        return mutex.withLock {
+            check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            answerPairingLocked(sessionId)
+        }
+    }
 
     private suspend fun answerPairingLocked(sessionId: HexKey): Boolean {
-        engine.ensureRestored()
         if ((sessionId to PairingPhase.ANSWER) in pendingPairingWraps) {
             return retryRetained(sessionId, PairingPhase.ANSWER)
         }
@@ -137,32 +145,40 @@ class DeviceGroupRouter(
     }
 
     /** Internal dogfood confirmation replacing the future Devices UI's SAS comparison. */
-    suspend fun confirmNewDevice(): Boolean = mutex.withLock {
-        val session = newDevice ?: return@withLock false
-        if ((session.sessionId to PairingPhase.REVEAL) in pendingPairingWraps) {
-            if (!retryRetained(session.sessionId, PairingPhase.REVEAL)) return@withLock false
-        }
-        if ((session.sessionId to PairingPhase.CONFIRM_NEW) in pendingPairingWraps) {
-            return@withLock retryRetained(session.sessionId, PairingPhase.CONFIRM_NEW)
-        }
-        when (val confirmation = session.confirmMatch(clock())) {
-            NewDevicePairing.Confirmation.Waiting -> false
-            is NewDevicePairing.Confirmation.Linked -> {
-                groups.recordLink(confirmation.link, clock())
-                publishRetained(session.sessionId, PairingPhase.CONFIRM_NEW, confirmation.confirm)
+    suspend fun confirmNewDevice(): Boolean {
+        engine.ensureRestored()
+        return mutex.withLock {
+            check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            val session = newDevice ?: return@withLock false
+            if ((session.sessionId to PairingPhase.REVEAL) in pendingPairingWraps) {
+                if (!retryRetained(session.sessionId, PairingPhase.REVEAL)) return@withLock false
+            }
+            if ((session.sessionId to PairingPhase.CONFIRM_NEW) in pendingPairingWraps) {
+                return@withLock retryRetained(session.sessionId, PairingPhase.CONFIRM_NEW)
+            }
+            when (val confirmation = session.confirmMatch(clock())) {
+                NewDevicePairing.Confirmation.Waiting -> false
+                is NewDevicePairing.Confirmation.Linked -> {
+                    groups.recordLink(confirmation.link, clock())
+                    publishRetained(session.sessionId, PairingPhase.CONFIRM_NEW, confirmation.confirm)
+                }
             }
         }
     }
 
     /** Internal dogfood confirmation for the existing device's matching SAS. */
-    suspend fun confirmExistingDevice(sessionId: HexKey): Boolean = mutex.withLock {
-        if (!answerPairingLocked(sessionId)) return@withLock false
-        if ((sessionId to PairingPhase.CONFIRM_EXISTING) in pendingPairingWraps) {
-            return@withLock retryRetained(sessionId, PairingPhase.CONFIRM_EXISTING)
+    suspend fun confirmExistingDevice(sessionId: HexKey): Boolean {
+        engine.ensureRestored()
+        return mutex.withLock {
+            check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            if (!answerPairingLocked(sessionId)) return@withLock false
+            if ((sessionId to PairingPhase.CONFIRM_EXISTING) in pendingPairingWraps) {
+                return@withLock retryRetained(sessionId, PairingPhase.CONFIRM_EXISTING)
+            }
+            val (groupId, signatureKey) = groups.confirmTarget()
+            val confirm = existing().confirmLink(sessionId, groupId, signatureKey, clock())
+            publishRetained(sessionId, PairingPhase.CONFIRM_EXISTING, confirm)
         }
-        val (groupId, signatureKey) = groups.confirmTarget()
-        val confirm = existing().confirmLink(sessionId, groupId, signatureKey, clock())
-        publishRetained(sessionId, PairingPhase.CONFIRM_EXISTING, confirm)
     }
 
     /** Retries any durably persisted device-link Welcomes whose Add commits have applied. */
@@ -175,34 +191,40 @@ class DeviceGroupRouter(
     internal suspend fun awaitIdle() = mutex.withLock {}
 
     /** Handles pairing and a reserved device-link Welcome; ordinary wraps return false. */
-    suspend fun onGiftWrap(wrap: GiftWrapEvent): Boolean = mutex.withLock {
+    suspend fun onGiftWrap(wrap: GiftWrapEvent): Boolean {
         engine.ensureRestored()
-        DeviceGroupDelivery.unwrapPairing(wrap, manager.signer)?.let { received ->
-            onPairing(received.message, received.createdAt)
-            return@withLock true
+        return mutex.withLock {
+            check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            DeviceGroupDelivery.unwrapPairing(wrap, manager.signer)?.let { received ->
+                onPairing(received.message, received.createdAt)
+                return@withLock true
+            }
+            val welcome = DeviceGroupDelivery.unwrapWelcome(wrap, manager.signer) ?: return@withLock false
+            val reserved = groups.isReservedForLink(welcome.keyPackageEventId())
+            val confirmedGroup = welcome.nostrGroupId()?.let { groups.isOwnDeviceGroup(it) } == true
+            if (!reserved && !confirmedGroup) return@withLock false
+            when (val result = manager.ingestWelcome(welcome)) {
+                is MarmotIngestResult.JoinedGroup -> completePendingFirstCommitLocked()
+                is MarmotIngestResult.Failure -> logger.w("Device-link Welcome failed closed: ${result.message}")
+                else -> completePendingFirstCommitLocked()
+            }
+            true
         }
-        val welcome = DeviceGroupDelivery.unwrapWelcome(wrap, manager.signer) ?: return@withLock false
-        val reserved = groups.isReservedForLink(welcome.keyPackageEventId())
-        val confirmedGroup = welcome.nostrGroupId()?.let { groups.isOwnDeviceGroup(it) } == true
-        if (!reserved && !confirmedGroup) return@withLock false
-        when (val result = manager.ingestWelcome(welcome)) {
-            is MarmotIngestResult.JoinedGroup -> completePendingFirstCommitLocked()
-            is MarmotIngestResult.Failure -> logger.w("Device-link Welcome failed closed: ${result.message}")
-            else -> completePendingFirstCommitLocked()
-        }
-        true
     }
 
     /** Handles hidden kind:445 traffic before ordinary indexing, with no generic-storage fallback. */
-    suspend fun onGroupEvent(event: GroupEvent): Boolean = mutex.withLock {
+    suspend fun onGroupEvent(event: GroupEvent): Boolean {
         engine.ensureRestored()
-        val groupId = event.groupId() ?: return@withLock false
-        if (!groups.isOwnDeviceGroup(groupId)) return@withLock false
-        when (val result = manager.ingest(event)) {
-            is MarmotIngestResult.Failure -> logger.w("Hidden group event failed closed: ${result.message}")
-            else -> Unit
+        return mutex.withLock {
+            check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            val groupId = event.groupId() ?: return@withLock false
+            if (!groups.isOwnDeviceGroup(groupId)) return@withLock false
+            when (val result = manager.ingest(event)) {
+                is MarmotIngestResult.Failure -> logger.w("Hidden group event failed closed: ${result.message}")
+                else -> Unit
+            }
+            true
         }
-        true
     }
 
     private suspend fun onPairing(message: PairingMessage, createdAt: Long) {
