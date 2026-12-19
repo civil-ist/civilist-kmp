@@ -19,11 +19,13 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import mobi.giza.compose.database.GizaDatabase
+import mobi.giza.compose.database.dao.DeliveryReceiptSendCancelledException
 import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.MarmotKeyPackageBundle
 import mobi.giza.compose.database.model.UnsignedNostrEvent
 import mobi.giza.compose.exceptions.MarmotMissingChatGroupException
 import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.nostr.DeliveryReceipt
 import mobi.giza.compose.nostr.MarmotDirectMessage
 import mobi.giza.compose.nostr.MarmotProfile
 import mobi.giza.compose.repository.MarmotRepository
@@ -226,13 +228,23 @@ class DatabaseMarmotRepository(
             )
         }
 
-        database.marmotOutboundDao().encryptAndSendMarmotInnerEvent(
-            localChatRoom = localChatRoom,
-            mlsGroup = mlsGroup,
-            marmotInnerEvent = marmotInnerEvent,
-            senderPublicKey = signer.pubKey,
-            preWrappedDirectMessage = preWrappedDirectMessage,
-        )
+        try {
+            database.marmotOutboundDao().encryptAndSendMarmotInnerEvent(
+                localChatRoom = localChatRoom,
+                mlsGroup = mlsGroup,
+                marmotInnerEvent = marmotInnerEvent,
+                senderPublicKey = signer.pubKey,
+                preWrappedDirectMessage = preWrappedDirectMessage,
+            )
+        } catch (_: DeliveryReceiptSendCancelledException) {
+            // The transaction rolled back before creating the outbound event. Remove any stale row
+            // left by an old queue emission; a concurrent opt-out may already have deleted it.
+            database.marmotInnerEventDao().deleteUnpublishedByIdAndPublicKeyAndKind(
+                id = marmotInnerEvent.id,
+                publicKey = signer.pubKey,
+                kind = DeliveryReceipt.KIND,
+            )
+        }
     }
 
     override suspend fun retireSupersededKeyPackageBundles(publicKey: HexKey): Int =

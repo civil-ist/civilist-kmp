@@ -1115,6 +1115,17 @@ class SynchronizationViewModel(
         // `.catch` only sees errors from the flow, not from the suspend call that
         // builds it, hence the outer try/catch and the outer timeout.
         try {
+            val request = localBroadcastNostrEventRequest.broadcastNostrEventRequest
+            if (!nostrRepository.isDeliveryReceiptBroadcastEnabled(request.nostrEventId)) {
+                // A receipt queued before an offline period must not publish after its author opted
+                // out while disconnected. Rejected is terminal, so a reconnect cannot retry it.
+                nostrRepository.broadcastProcessed(
+                    request,
+                    BroadcastStatus.REJECTED,
+                    reason = "Delivery receipts disabled",
+                )
+                return
+            }
             withTimeout(PUBLISH_ATTEMPT_TIMEOUT) {
                 // Broadcast to the intended relay...
                 relaysSocketManager.publishEvent(

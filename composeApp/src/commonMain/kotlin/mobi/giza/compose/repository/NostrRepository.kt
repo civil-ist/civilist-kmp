@@ -145,6 +145,9 @@ interface NostrRepository {
         reason: String? = null,
     )
 
+    /** Non-receipt events return true; a receipt returns its author's current opt-in state. */
+    suspend fun isDeliveryReceiptBroadcastEnabled(nostrEventId: HexKey): Boolean = true
+
     /**
      * Move broadcasts a previous process left in "processing"/"failed" back to "pending" so an
      * interrupted or rejected publish is retried instead of stranded. Returns the row count.

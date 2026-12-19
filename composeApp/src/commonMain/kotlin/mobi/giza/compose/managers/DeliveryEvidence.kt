@@ -16,8 +16,11 @@ import kotlin.time.Instant
  * Nothing is inferred along a chain: having one message says nothing about the one before it.
  */
 object DeliveryEvidence {
-    /** NIP-17 chat (14), NIP-17 file (15), Marmot chat (9), and reactions (7): what a person writes. */
-    val EVIDENCE_KINDS: Set<Int> = setOf(14, 15, 9, 7)
+    /**
+     * NIP-17 chat (14), NIP-17 file (15), Marmot chat (9), and reactions (7): what a person writes.
+     * And a Giza delivery receipt in a Marmot group, which says so outright (docs/delivery-receipts.md, R7).
+     */
+    val EVIDENCE_KINDS: Set<Int> = setOf(14, 15, 9, 7, mobi.giza.compose.nostr.DeliveryReceipt.KIND)
 
     private val HEX_64 = Regex("^[0-9a-fA-F]{64}$")
 

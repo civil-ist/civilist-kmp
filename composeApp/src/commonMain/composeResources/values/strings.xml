@@ -987,6 +987,9 @@
     <string name="action_reply_hint">Message</string>
     <!-- Disappearing messages (docs/disappearing-messages.md, Phase 6) -->
     <string name="disappearing_messages">Disappearing messages</string>
+    <string name="delivery_receipts">Delivery receipts</string>
+    <string name="delivery_receipts_supporting">Let people in your groups know when their messages reach this device, and see when yours reach theirs</string>
+    <string name="delivery_receipts_explanation">Receipts are exchanged in groups where everyone uses Giza and has them on. A receipt tells the whole group roughly when this device was online. Turning them off stops them for everyone in your groups, you included: nobody there sends or gets one until you turn them back on.</string>
     <string name="disappearing_messages_profile_supporting">How long the messages you send last, in direct messages and in quorum and confederation conversations</string>
     <string name="disappearing_messages_room_supporting">How long the messages you send here last</string>
     <string name="disappearing_off">Off</string>
@@ -1269,11 +1272,12 @@
     <string name="message_not_sent">Not sent</string>
     <string name="message_info">Message info</string>
     <string name="message_delivered_to_n_of_m">Delivered to %1$d of %2$d</string>
-    <string name="message_info_explanation">Sent means a relay has it. Delivered means they replied or reacted to it. A message can arrive without Giza being able to tell.</string>
+    <string name="message_info_explanation">Sent means a relay has it. Delivered means their device sent a receipt, or they replied or reacted to it. A message can arrive without Giza being able to tell.</string>
     <string name="message_info_no_recipients">Giza didn't record who this message was for. It was sent before Giza kept track.</string>
     <string name="message_info_recipients">Recipients</string>
     <string name="recipient_replied">Replied</string>
     <string name="recipient_reacted">Reacted</string>
+    <string name="recipient_sent_receipt">Received it</string>
     <string name="recipient_cited_it">Mentioned it</string>
     <string name="relay_refused">Refused</string>
     <string name="nothing_to_send_again">Nothing to send again</string>

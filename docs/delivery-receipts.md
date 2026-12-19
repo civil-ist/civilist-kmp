@@ -25,13 +25,15 @@ A plan to show, under each message a person sends, whether it is still sending, 
 has it, and whether a recipient is known to have it. It follows White Noise Android (in its own
 repository, `marmot-protocol/whitenoise-android`), which takes these states from MDK (the Marmot
 Development Kit). It goes one step further than White Noise: a message a peer is known to have
-gets a second mark. Like White Noise, it adds **no new event**. "Delivered" is worked out from
-evidence peers already send. An explicit receipt event is left as a decision for later (D9).
+gets a second mark. Like White Noise, Phases 0 to 5 add **no new event**. "Delivered" is worked
+out from evidence peers already send. An explicit receipt was left for later (D9), and Phase 7 adds
+one between Giza devices in Marmot groups.
 
 Written against `a40851be` on 2026-12-16. **Built, Phases 0 to 5**, on
 `claude/whitenoise-android-recipients-f3de2b`, one commit per phase. Each phase says what was built
-and where it differs from the plan. The device run (Phase 6) has not been done, and Phase 7 waits
-on a decision. It is **not behind a flag**, and nothing here changes what goes on the wire. What
+and where it differs from the plan. The device run (Phase 6) has not been done. Phase 7, an explicit
+receipt between Giza devices in Marmot groups, is below (R1 to R8). It is **not behind a flag**. Phases 0 to 5
+change nothing on the wire. Phase 7 does, in Marmot groups, unless the person turns receipts off. What
 changes for an existing install:
 - a NIP-17 message whose only accepted copy is the sender's own now shows as sending;
 - a White Noise member's reactions stop appearing as JSON.
@@ -576,19 +578,89 @@ Not done:
 - **The device run.** It needs two phones and live relays.
 - **The release-checks entry.** Giza has no release checklist in this repository to add it to.
 
-### Phase 7 (decision first): an explicit receipt
+### Phase 7: an explicit receipt in Marmot groups, Giza to Giza
 
-Not started until D9 is reopened. It begins with an issue on `marmot-protocol/marmot` that
-proposes a receipt app event, with these properties:
+D9 is reopened. The issue that proposes a receipt to Marmot is drafted, not filed, in
+[marmot-delivery-receipt-proposal.md](./marmot-delivery-receipt-proposal.md). This phase builds
+Giza's own receipt ahead of that agreement, for Marmot groups only. It is shaped so that no client
+that does not understand a receipt is ever shown one.
 
-- it is batched, and cites inner ids;
-- it is sent only for what was decrypted;
-- it is never sent for protocol kinds;
-- it is off unless the person turns it on.
+Written against `c38186f6` on 2026-12-18. Decisions R1 to R8 are this phase's.
 
-For NIP-17 it is a rumor kind with the same shape. Giza implements it only once the shape is
-agreed. That way the first Bennu or White Noise peer to see one does not get a JSON bubble.
-`DeliveryEvidence.record` takes it as one more source, so nothing above changes.
+**R1. A receipt is a Marmot app event, sent into the group, and it counts as a vote.** It is an
+application message like a reaction, so every member gets it. marmot-kmp 2.3.0 counts every
+application message as an app-payload witness when a fork is resolved, whatever its kind, and a
+receipt is no exception. That is decided: a first build that sent receipts outside MLS, so that
+they would not count, had worse consequences than counting them. The Marmot draft still proposes
+excluding receipts from witness counting, and that part of it no longer matches what Giza does.
+
+**R2. Every member asks, or nobody gets one.** A member with receipts on puts a `["receipts", "1"]`
+tag on each message they send. Each device remembers, for each member of each group, whether that
+member's latest message asked (`DeliveryReceiptAsk`, newest `created_at` wins). It sends a receipt
+into a group only while every other member's latest message asked. A member it has not heard from
+yet has not asked. A receipt reaches every member, and Bennu, White Noise and older Giza never ask,
+so one of them in a group means no receipts there, rather than a message they show as unknown or as
+raw JSON. This is also the reciprocity rule: someone who turns receipts off stops asking, and the
+group stops sending them.
+
+**R3. One setting, on by default.** "Delivery receipts", per account, governs both asking and
+answering. No stored row reads as on, so a new install and an upgraded one both start with receipts
+on. Under R2 one member with receipts off stops them for the whole group, so off by default would
+mean almost no group ever had them. The cost is D9's presence leak, now the default: every member of
+a group learns roughly when each device was online. The screen says so, and says that switching off
+stops receipts for everyone in that person's groups. It is stored on the device like the
+notification settings, and is not shared across devices.
+
+**R4. Owed, then one receipt per group.** Filing an inbound message that asks writes a
+`DeliveryReceiptOwed` row in the same transaction. The row is keyed on the inbound `ChatMessage`, so
+it is deleted with it, and a redelivered message does not owe a second receipt. A worker waits a
+random 2 to 10 seconds after the oldest unsent row, then sends one receipt per group, citing every
+message owed there, whoever wrote it, at most 100 ids. A device catching up on a group after a sync
+sends one receipt, or two past a hundred messages. What is owed in a group where not every member
+asks is withheld and never sent.
+
+**R5. The receipt is kind `30430`.** It has empty `content` and one `e` tag for each message it
+cites, the inner event id its author holds it under. The group's message retention applies to it
+like any other application message. Kind `30430` is the first free kind after the stored-secret
+block, and is in neither Marmot's registry nor Bennu's retired list.
+
+**R6. What is acknowledged.** A Marmot chat message (kind 9) and a readable direct message inside
+the group, from someone else, once it has been filed. Only an application message on the selected
+branch is filed, so only that is acknowledged. Never a reaction, an edit, a protocol kind or our own
+message. Citing a direct message's rumor id tells the group only that it arrived, which the group's
+"sent a private message" line already implies.
+
+**R7. A receipt is evidence.** `DeliveryEvidence.EVIDENCE_KINDS` includes kind `30430`, so a member's
+receipt confirms their recipient row for each message of ours it cites, through the path a reply or
+a reaction takes, with the MLS sender leaf as the member. `applyInnerEvent` files no line for it.
+The info sheet labels the confirmation "Received it".
+
+**R8. Not in NIP-17 chats, for now.** A NIP-17 message does not ask, and nothing is owed for one.
+
+Phases:
+
+- **7a. The receipt and the setting.** `DeliveryReceipt` holds the kind, the tag, and building and
+  reading a receipt. There are three new tables, `DeliveryReceiptSetting`, `DeliveryReceiptAsk` and
+  `DeliveryReceiptOwed` (v68, an AutoMigration), and `DeliveryReceiptSettingsStore`.
+- **7b. Asking, and owing.** `sendChatMessage` adds the tag in a Marmot group when the setting is
+  on. `fileGroupEventResult` notes each member's ask and writes the owed row when the message asks
+  and the setting is on.
+- **7c. Sending.** `DeliveryReceipts.flush` checks R2 per group and turns what is owed into receipt
+  `MarmotInnerEvent`s, which the notary encrypts and sends like a reaction. A notary worker calls it
+  after the batching window.
+- **7d. Receiving.** Kind `30430` is evidence and files no line.
+- **7e. The screen.** A "Delivery receipts" screen under the profile, with one switch and what it
+  tells other people. D6's sentence now says a receipt counts too.
+
+**Built, 7a to 7e**, on `feat/active-delivery-receipts`, in one change. Tests are in
+`DeliveryReceiptsJvmTest`, through the real Marmot receive path. Where it differs from the plan:
+- A direct message inside a group that waited for a remote signer to open it neither asks nor owes.
+  It is filed later by a path that does not call `DeliveryReceipts`.
+- A flush that fails leaves its receipts owed. They are retried when the next one is owed, or at the
+  next start, not on a timer.
+- The device run has not been done. It has to check that two phones with receipts on show ✓✓ within
+  about ten seconds in a Marmot group, that one receipt covers a catch-up after a sync, and that a
+  group with a White Noise member sends none.
 
 ## Risks
 

@@ -130,6 +130,7 @@ class NotaryViewModel(
                     coroutineScope {
                         launch { observeUnsignedNostrEvents(signer, keyPair) }
                         launch { observeUnsealedGiftWrapPayloads(signer) }
+                        launch { observeOwedDeliveryReceipts(signer.pubKey) }
                         launch { observeUnprocessedMarmotInnerEvents(signer) }
                         launch { observeActiveMarmotKeyPackageBundles(signer) }
                         launch { backfillActiveKeyPackageBroadcasts(signer.pubKey) }
@@ -431,6 +432,35 @@ class NotaryViewModel(
                 }
             }
         }
+    }
+
+    /**
+     * Sends the delivery receipts this identity owes, in batches (docs/delivery-receipts.md, R4).
+     * The window counts from the oldest one owed and its length is random, so a receipt says less
+     * about the moment a message arrived. Flushing changes the oldest, which starts the next wait;
+     * a newer debt arriving during the wait does not restart it.
+     */
+    private suspend fun observeOwedDeliveryReceipts(publicKey: String) {
+        chatRepository.observeOldestOwedDeliveryReceipt(publicKey)
+            .distinctUntilChanged()
+            .collectLatest { oldest ->
+                if (oldest == null) return@collectLatest
+                val randomSeconds = kotlin.random.Random.nextLong(
+                    mobi.giza.compose.nostr.DeliveryReceipt.MIN_DELAY_SECONDS,
+                    mobi.giza.compose.nostr.DeliveryReceipt.MAX_DELAY_SECONDS + 1,
+                )
+                val dueAt = mobi.giza.compose.managers.DeliveryReceipts.dueAt(oldest, randomSeconds)
+                val wait = dueAt - kotlin.time.Clock.System.now()
+                if (wait.isPositive()) delay(wait)
+                try {
+                    chatRepository.flushDeliveryReceipts(publicKey)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Left owed; the next debt, or the next start, tries again.
+                    logger.e("Could not send owed delivery receipts", e)
+                }
+            }
     }
 
     /**
