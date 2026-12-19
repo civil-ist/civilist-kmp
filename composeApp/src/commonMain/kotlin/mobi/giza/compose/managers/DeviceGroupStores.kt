@@ -68,6 +68,7 @@ class DeviceGroupStores(
             checkActive()
             val groupId = nostrGroupId.lowercase()
             database.withMonotonicStateAdvance {
+                database.marmotDeviceGroupBlobDao().delete(owner, retainedEpochsBlobName(groupId))
                 database.marmotDeviceGroupRetainedEpochDao().delete(owner, groupId)
                 database.marmotDeviceGroupStateDao().delete(owner, groupId)
             }
@@ -79,30 +80,25 @@ class DeviceGroupStores(
         override suspend fun saveRetainedEpochs(nostrGroupId: String, retainedSecrets: List<ByteArray>) {
             checkActive()
             val groupId = nostrGroupId.lowercase()
-            val byEpoch = linkedMapOf<Long, ByteArray>()
-            retainedSecrets.forEach { bytes ->
-                val reader = TlsReader(bytes)
-                val epoch = RetainedEpochSecrets.decodeTls(reader).epoch
-                require(!reader.hasRemaining) { "Trailing data in device-group retained epoch $epoch" }
-                val existing = byEpoch[epoch]
-                require(existing == null || existing.contentEquals(bytes)) {
-                    "Conflicting retained epoch $epoch for $groupId"
-                }
-                byEpoch[epoch] = bytes
-            }
-            val rows = byEpoch.entries.map { (epoch, bytes) ->
-                MarmotDeviceGroupRetainedEpoch(owner, groupId, epoch, bytes)
-            }
+            val blobName = retainedEpochsBlobName(groupId)
+            val encoded = if (retainedSecrets.isEmpty()) null else encodeRetainedEpochs(retainedSecrets)
             database.withMonotonicStateAdvance {
-                val dao = database.marmotDeviceGroupRetainedEpochDao()
-                dao.delete(owner, groupId)
-                rows.forEach { dao.upsert(it) }
+                val blobDao = database.marmotDeviceGroupBlobDao()
+                if (encoded == null) {
+                    blobDao.delete(owner, blobName)
+                } else {
+                    blobDao.upsert(MarmotDeviceGroupBlob(owner, blobName, encoded))
+                }
+                database.marmotDeviceGroupRetainedEpochDao().delete(owner, groupId)
             }
             database.scrubFreedPages()
         }
 
-        override suspend fun loadRetainedEpochs(nostrGroupId: String): List<ByteArray> =
-            database.marmotDeviceGroupRetainedEpochDao().get(owner, nostrGroupId.lowercase()).map { it.record }
+        override suspend fun loadRetainedEpochs(nostrGroupId: String): List<ByteArray> {
+            val groupId = nostrGroupId.lowercase()
+            loadBlob(retainedEpochsBlobName(groupId))?.let { return decodeRetainedEpochs(it) }
+            return database.marmotDeviceGroupRetainedEpochDao().get(owner, groupId).map { it.record }
+        }
 
         override suspend fun saveSenderRatchet(nostrGroupId: String, state: ByteArray): Boolean {
             checkActive()
@@ -121,6 +117,7 @@ class DeviceGroupStores(
 
         override suspend fun saveConvergenceWindow(nostrGroupId: String, window: ByteArray): Boolean {
             checkActive()
+            if (runCatching { validateConvergenceWindow(window) }.isFailure) return false
             val groupId = nostrGroupId.lowercase()
             database.withMonotonicStateAdvance {
                 val dao = database.marmotDeviceGroupStateDao()
@@ -193,35 +190,113 @@ class DeviceGroupStores(
 
     /** Decode every recovery record before startup can replace it with fresh state. */
     suspend fun preflightRecovery() {
-        loadBlob(KEY_PACKAGE_ROTATION)?.let(::validateRotationSnapshot)
-        loadBlob(PENDING_LINK_WELCOMES)?.let(::decodePendingLinkWelcomes)
-        trust.load()
-        privateKeyPackages.load()
+        val blobDao = database.marmotDeviceGroupBlobDao()
+        val legacyKnownBlobs = mutableListOf<MarmotDeviceGroupBlob>()
+        val knownValidators: List<Pair<String, (ByteArray) -> Unit>> = listOf(
+            KEY_PACKAGE_ROTATION to ::validateRotationSnapshot,
+            PENDING_LINK_WELCOMES to { decodePendingLinkWelcomes(it) },
+            TRUST to { DeviceGroupTrust.decode(it) },
+            PRIVATE_KEY_PACKAGES to { PrivateKeyPackages.decode(it) },
+        )
+        for ((name, validator) in knownValidators) {
+            val blob = blobDao.get(owner, name) ?: continue
+            validator(blob.bytes)
+            if (blob.ownerPublicKey != owner) {
+                legacyKnownBlobs += blob
+            }
+        }
+
+        val retainedBlobs = blobDao.getByNameRange(owner, RETAINED_EPOCHS_PREFIX, RETAINED_EPOCHS_PREFIX_END)
+        val seenRetainedBlobGroups = hashSetOf<String>()
+        val nonCanonicalRetainedBlobs = mutableListOf<MarmotDeviceGroupBlob>()
+        for (blob in retainedBlobs) {
+            val suffix = blob.name.removePrefix(RETAINED_EPOCHS_PREFIX)
+            require(suffix.isNotEmpty()) { "Missing group id in retained epochs blob name" }
+            val normalizedGroupId = suffix.lowercase()
+            check(seenRetainedBlobGroups.add(normalizedGroupId)) {
+                "Duplicate case-variant retained epochs blobs for $normalizedGroupId"
+            }
+            decodeRetainedEpochs(blob.bytes)
+            if (blob.ownerPublicKey != owner || suffix != normalizedGroupId) {
+                nonCanonicalRetainedBlobs += blob
+            }
+        }
+
         val stateDao = database.marmotDeviceGroupStateDao()
-        for (groupId in stateDao.listGroups(owner)) {
-            val row = stateDao.get(owner, groupId) ?: continue
+        val seenStateGroups = hashSetOf<String>()
+        val nonCanonicalStates = mutableListOf<MarmotDeviceGroupState>()
+        for (row in stateDao.getByOwner(owner)) {
+            val normalizedGroupId = row.nostrGroupId.lowercase()
+            check(seenStateGroups.add(normalizedGroupId)) {
+                "Duplicate case-variant device-group state rows for $normalizedGroupId"
+            }
             row.state?.let { MlsGroupState.decodeTls(it) }
             row.senderRatchet?.let {
                 requireNotNull(OwnSenderRatchet.decodeTlsOrNull(it)) {
-                    "Invalid device-group sender ratchet for $groupId"
+                    "Invalid device-group sender ratchet for $normalizedGroupId"
                 }
             }
-            row.convergenceWindow?.let {
-                require(it.isNotEmpty()) {
-                    "Empty device-group convergence window for $groupId"
-                }
+            row.convergenceWindow?.let { validateConvergenceWindow(it) }
+            if (row.ownerPublicKey != owner || row.nostrGroupId != normalizedGroupId) {
+                nonCanonicalStates += row
             }
         }
+
         val retainedDao = database.marmotDeviceGroupRetainedEpochDao()
+        val seenLegacyKeys = hashSetOf<Pair<String, Long>>()
+        val allLegacyRetainedByGroup = linkedMapOf<String, MutableList<MarmotDeviceGroupRetainedEpoch>>()
+        val groupsNeedingLegacyCanonicalization = hashSetOf<String>()
         for (retained in retainedDao.getByOwner(owner)) {
+            val normalizedGroupId = retained.nostrGroupId.lowercase()
+            check(seenLegacyKeys.add(normalizedGroupId to retained.epoch)) {
+                "Duplicate case-variant device-group retained epoch ${retained.epoch} for $normalizedGroupId"
+            }
+            require(normalizedGroupId !in seenRetainedBlobGroups) {
+                "Dual retained-epoch storage conflict for $normalizedGroupId"
+            }
             val reader = TlsReader(retained.record)
             val decoded = RetainedEpochSecrets.decodeTls(reader)
             require(!reader.hasRemaining) {
-                "Trailing data in device-group retained epoch ${retained.epoch} for ${retained.nostrGroupId}"
+                "Trailing data in device-group retained epoch ${retained.epoch} for $normalizedGroupId"
             }
             require(decoded.epoch == retained.epoch) {
-                "Retained epoch mismatch for ${retained.nostrGroupId}: row=${retained.epoch} decoded=${decoded.epoch}"
+                "Retained epoch mismatch for $normalizedGroupId: row=${retained.epoch} decoded=${decoded.epoch}"
             }
+            allLegacyRetainedByGroup.getOrPut(normalizedGroupId) { mutableListOf() }.add(retained)
+            if (retained.ownerPublicKey != owner || retained.nostrGroupId != normalizedGroupId) {
+                groupsNeedingLegacyCanonicalization += normalizedGroupId
+            }
+        }
+
+        if (
+            legacyKnownBlobs.isNotEmpty() ||
+            nonCanonicalRetainedBlobs.isNotEmpty() ||
+            nonCanonicalStates.isNotEmpty() ||
+            groupsNeedingLegacyCanonicalization.isNotEmpty()
+        ) {
+            checkActive()
+            database.withMonotonicStateAdvance {
+                legacyKnownBlobs.forEach { blob ->
+                    blobDao.upsert(blob.copy(ownerPublicKey = owner))
+                }
+                nonCanonicalRetainedBlobs.forEach { blob ->
+                    val canonicalName = retainedEpochsBlobName(blob.name.removePrefix(RETAINED_EPOCHS_PREFIX))
+                    if (blob.name != canonicalName) {
+                        blobDao.deleteIgnoringOwnerCase(owner, blob.name)
+                    }
+                    blobDao.upsert(MarmotDeviceGroupBlob(owner, canonicalName, blob.bytes))
+                }
+                nonCanonicalStates.forEach { row ->
+                    stateDao.upsert(row.copy(ownerPublicKey = owner, nostrGroupId = row.nostrGroupId.lowercase()))
+                }
+                groupsNeedingLegacyCanonicalization.forEach { normalizedGroupId ->
+                    retainedDao.delete(owner, normalizedGroupId)
+                    allLegacyRetainedByGroup.getValue(normalizedGroupId).forEach { row ->
+                        retainedDao.upsert(row.copy(ownerPublicKey = owner, nostrGroupId = normalizedGroupId))
+                    }
+                }
+            }
+            database.scrubFreedPages()
         }
     }
 
@@ -237,10 +312,78 @@ class DeviceGroupStores(
         private const val PRIVATE_KEY_PACKAGES = "private_key_packages"
         private const val KEY_PACKAGE_ROTATION = "key_package_rotation"
         private const val PENDING_LINK_WELCOMES = "pending_link_welcomes"
+        private const val RETAINED_EPOCHS_PREFIX = "retained_epochs:"
+        private const val RETAINED_EPOCHS_PREFIX_END = "retained_epochs;"
         private const val ROTATION_SNAPSHOT_VERSION = 5
         private const val PENDING_WELCOMES_VERSION = 1
+        private const val RETAINED_EPOCHS_VERSION = 1
         private const val MAX_SNAPSHOT_ITEMS = 4096
+        private const val MAX_RETAINED_EPOCHS = 64
         internal const val MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
+
+        private fun retainedEpochsBlobName(groupId: String): String = "$RETAINED_EPOCHS_PREFIX${groupId.lowercase()}"
+
+        internal fun validateConvergenceWindow(bytes: ByteArray) {
+            require(bytes.size <= MAX_SNAPSHOT_BYTES) { "Convergence window exceeds maximum size: ${bytes.size}" }
+            val reader = TlsReader(bytes)
+            try {
+                val version = reader.readUint8()
+                require(version == 1 || version == 2) { "Unsupported convergence window version: $version" }
+                val stateCount = reader.readUint16()
+                repeat(stateCount) {
+                    MlsGroupState.decodeTls(reader.readOpaqueVarInt())
+                }
+                val commitCount = reader.readUint16()
+                repeat(commitCount) {
+                    reader.readUint64()
+                    reader.readOpaqueVarInt()
+                }
+                if (version == 2) {
+                    val loserCount = reader.readUint16()
+                    repeat(loserCount) {
+                        reader.readOpaqueVarInt()
+                    }
+                }
+            } catch (err: IllegalArgumentException) {
+                throw err
+            } catch (err: Exception) {
+                throw IllegalArgumentException("Malformed convergence window: ${err.message}", err)
+            }
+            require(!reader.hasRemaining) { "Trailing data in convergence window" }
+        }
+
+        private fun encodeRetainedEpochs(entries: List<ByteArray>): ByteArray {
+            require(entries.size <= MAX_RETAINED_EPOCHS) { "Too many retained epochs: ${entries.size}" }
+            val writer = TlsWriter()
+            writer.putUint16(RETAINED_EPOCHS_VERSION)
+            writer.putUint32(entries.size.toLong())
+            entries.forEach { entry ->
+                val entryReader = TlsReader(entry)
+                val epoch = RetainedEpochSecrets.decodeTls(entryReader).epoch
+                require(!entryReader.hasRemaining) { "Trailing data in device-group retained epoch $epoch" }
+                writer.putOpaque4(entry)
+            }
+            return writer.toByteArray().also {
+                require(it.size <= MAX_SNAPSHOT_BYTES) { "Retained epochs snapshot exceeds maximum size: ${it.size}" }
+            }
+        }
+
+        private fun decodeRetainedEpochs(bytes: ByteArray): List<ByteArray> {
+            require(bytes.size <= MAX_SNAPSHOT_BYTES) { "Retained epochs snapshot exceeds maximum size: ${bytes.size}" }
+            val reader = TlsReader(bytes)
+            require(reader.readUint16() == RETAINED_EPOCHS_VERSION) { "Unsupported retained epochs snapshot" }
+            val count = reader.readUint32().toInt()
+            require(count in 0..MAX_RETAINED_EPOCHS) { "Invalid retained epochs count: $count" }
+            val entries = List(count) {
+                val entry = reader.readOpaque4()
+                val entryReader = TlsReader(entry)
+                val epoch = RetainedEpochSecrets.decodeTls(entryReader).epoch
+                require(!entryReader.hasRemaining) { "Trailing data in device-group retained epoch $epoch" }
+                entry
+            }
+            require(!reader.hasRemaining) { "Trailing data in retained epochs snapshot" }
+            return entries
+        }
 
         private fun encodePendingLinkWelcomes(entries: List<PendingLinkWelcome>): ByteArray {
             require(entries.size <= MAX_SNAPSHOT_ITEMS) { "Too many pending link Welcomes: ${entries.size}" }

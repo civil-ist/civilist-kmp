@@ -19,12 +19,12 @@ data class MarmotDeviceGroupState(
 )
 
 /**
- * Retained former-epoch secrets for one owner's hidden device group.
+ * Legacy per-epoch retained former-epoch secrets table for one owner's hidden device group.
  *
- * Primary key `(ownerPublicKey, nostrGroupId, epoch)` relies on Giza's single-branch linear epoch
- * retention invariant (matching [MarmotRetainedEpochSecret]): only the winning branch's epoch window
- * is retained via whole-window replacement in `DeviceGroupStores.mls.saveRetainedEpochs`, and
- * `ownerPublicKey` / `nostrGroupId` are canonicalized to lowercase hex.
+ * Retained in Room schema v68 for backward compatibility with pre-existing single-branch rows and
+ * legacy fallback reads. Active multi-branch, ordered epoch history across same-epoch convergence
+ * rewinds is persisted in `MarmotDeviceGroupBlob` under `retained_epochs:<nostrGroupId>`, and both
+ * `ownerPublicKey` and `nostrGroupId` are canonicalized to lowercase hex.
  */
 @Entity(primaryKeys = ["ownerPublicKey", "nostrGroupId", "epoch"])
 data class MarmotDeviceGroupRetainedEpoch(

@@ -27,6 +27,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -36,9 +37,11 @@ import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.MarmotDeviceGroupBlob
 import mobi.giza.compose.database.model.MarmotDeviceGroupRetainedEpoch
+import mobi.giza.compose.database.model.MarmotDeviceGroupState
 import mobi.giza.compose.security.DatabaseSecretCipher
 import mobi.giza.compose.security.DatabaseSecretDecryptionException
 import mobi.giza.compose.security.DatabaseSecretKeySource
+import mobi.giza.compose.security.DatabaseSecretKeyStore
 import okio.Path.Companion.toPath
 
 @OptIn(ExperimentalEncodingApi::class)
@@ -212,12 +215,17 @@ class DeviceGroupStoresHardeningJvmTest {
                 dev.engine.ensureRestored()
                 val rawState = assertNotNull(dev.db.rawMarmotDeviceGroupStateDao().get(owner, groupId))
                 val plainState = assertNotNull(dev.db.marmotDeviceGroupStateDao().get(owner, groupId))
-                val rawRetained = dev.db.rawMarmotDeviceGroupRetainedEpochDao().get(owner, groupId)
-                assertTrue(rawRetained.isNotEmpty())
+                val rawRetainedBlob = assertNotNull(dev.db.rawMarmotDeviceGroupBlobDao().get(owner, "retained_epochs:$groupId"))
+                val decryptedRetained = dev.stores.mls.loadRetainedEpochs(groupId)
+                assertTrue(decryptedRetained.isNotEmpty())
                 dev.db.close()
-                Triple(rawState, plainState, rawRetained)
+                listOf(rawState, plainState, rawRetainedBlob, decryptedRetained)
             }
-            val (rawState, plainState, rawRetained) = baseRow
+            val rawState = baseRow[0] as MarmotDeviceGroupState
+            val plainState = baseRow[1] as MarmotDeviceGroupState
+            val rawRetainedBlob = baseRow[2] as MarmotDeviceGroupBlob
+            @Suppress("UNCHECKED_CAST")
+            val decryptedRetained = baseRow[3] as List<ByteArray>
 
             // 1. Corrupt raw state ciphertext fails AEAD authentication on preflightRecovery().
             PersistentDevice(account, openPersistentDb(dir.resolve("a"))).let { dev ->
@@ -249,50 +257,86 @@ class DeviceGroupStoresHardeningJvmTest {
                 dev.db.close()
             }
 
-            // 4. Corrupt convergenceWindow (tampered ciphertext and empty payload) fails closed.
+            // 4. Corrupt convergenceWindow (tampered ciphertext, empty, bad version, truncated header, trailing byte) fails preflightRecovery() and ensureRestored().
+            val validWindow = assertNotNull(plainState.convergenceWindow)
             PersistentDevice(account, openPersistentDb(dir.resolve("a"))).let { dev ->
+                assertFalse(dev.stores.mls.saveConvergenceWindow(groupId, byteArrayOf(99, 0, 0)))
                 dev.db.rawMarmotDeviceGroupStateDao().updateConvergenceWindow(
                     owner,
                     groupId,
                     mutateCiphertextByte(assertNotNull(rawState.convergenceWindow)),
                 )
                 assertFailsWith<DatabaseSecretDecryptionException> { dev.stores.preflightRecovery() }
-                dev.db.marmotDeviceGroupStateDao().updateConvergenceWindow(owner, groupId, ByteArray(0))
-                assertFailsWith<IllegalArgumentException> { dev.stores.preflightRecovery() }
-                dev.db.marmotDeviceGroupStateDao().updateConvergenceWindow(owner, groupId, assertNotNull(plainState.convergenceWindow))
+                dev.db.rawMarmotDeviceGroupStateDao().updateConvergenceWindow(owner, groupId, assertNotNull(rawState.convergenceWindow))
+
+                val validV1Window = TlsWriter().apply {
+                    putUint8(1)
+                    putUint16(0)
+                    putUint16(0)
+                }.toByteArray()
+                assertTrue(dev.stores.mls.saveConvergenceWindow(groupId, validV1Window))
                 dev.stores.preflightRecovery()
+
+                val malformedPayloads = listOf(
+                    ByteArray(0),
+                    byteArrayOf(99, 0, 0, 0, 0, 0, 0),
+                    validV1Window + byteArrayOf(0, 0),
+                    validWindow.copyOf(validWindow.size - 1),
+                    validWindow + byteArrayOf(0x7f),
+                )
+                malformedPayloads.forEach { badWindow ->
+                    dev.db.marmotDeviceGroupStateDao().updateConvergenceWindow(owner, groupId, badWindow)
+                    assertFailsWith<IllegalArgumentException> { dev.stores.preflightRecovery() }
+                    assertFailsWith<IllegalArgumentException> { dev.engine.ensureRestored() }
+                }
+
+                dev.db.marmotDeviceGroupStateDao().updateConvergenceWindow(owner, groupId, validWindow)
+                dev.engine.ensureRestored()
                 dev.db.close()
             }
 
-            // 5. Corrupt/mismatched/trailing retained-epoch rows (including orphaned group rows) fail closed.
+            // 5. Corrupt/tampered/trailing/orphaned retained-epoch blobs and legacy fallback rows fail closed.
             PersistentDevice(account, openPersistentDb(dir.resolve("a"))).let { dev ->
-                val targetRetained = rawRetained.first()
-                dev.db.rawMarmotDeviceGroupRetainedEpochDao().upsert(targetRetained.copy(record = mutateCiphertextByte(targetRetained.record)))
+                dev.db.rawMarmotDeviceGroupBlobDao().upsert(rawRetainedBlob.copy(bytes = mutateCiphertextByte(rawRetainedBlob.bytes)))
                 assertFailsWith<DatabaseSecretDecryptionException> { dev.stores.preflightRecovery() }
-                dev.db.rawMarmotDeviceGroupRetainedEpochDao().upsert(targetRetained)
+                dev.db.rawMarmotDeviceGroupBlobDao().upsert(rawRetainedBlob)
 
-                // Trailing bytes on decrypted record.
-                dev.db.marmotDeviceGroupRetainedEpochDao().upsert(
-                    MarmotDeviceGroupRetainedEpoch(owner, groupId, targetRetained.epoch, retainedBytes(targetRetained.epoch) + byteArrayOf(0x55)),
-                )
-                assertFailsWith<IllegalArgumentException> { dev.stores.preflightRecovery() }
+                // Corrupt retained_epochs:* blob payload fails closed on preflightRecovery and ensureRestored().
+                dev.db.marmotDeviceGroupBlobDao().upsert(MarmotDeviceGroupBlob(owner, rawRetainedBlob.name, byteArrayOf(0, 1, 0, 0, 0, 1)))
+                assertFails { dev.stores.preflightRecovery() }
+                assertFails { dev.engine.ensureRestored() }
 
-                // Row epoch vs decoded RetainedEpochSecrets.epoch mismatch.
-                dev.db.marmotDeviceGroupRetainedEpochDao().upsert(
-                    MarmotDeviceGroupRetainedEpoch(owner, groupId, targetRetained.epoch, retainedBytes(targetRetained.epoch + 99)),
-                )
-                assertFailsWith<IllegalArgumentException> { dev.stores.preflightRecovery() }
-                dev.db.rawMarmotDeviceGroupRetainedEpochDao().upsert(targetRetained)
-                dev.stores.preflightRecovery()
-
-                // Orphaned retained-epoch row (no MarmotDeviceGroupState row for group) is still validated via getByOwner().
+                // Orphaned retained_epochs:* blob for another group is still validated.
+                dev.db.rawMarmotDeviceGroupBlobDao().upsert(rawRetainedBlob)
                 val orphanGroup = "f".repeat(64)
-                dev.db.marmotDeviceGroupRetainedEpochDao().upsert(
-                    MarmotDeviceGroupRetainedEpoch(owner, orphanGroup, 7L, byteArrayOf(0x01, 0x02)),
+                dev.db.marmotDeviceGroupBlobDao().upsert(
+                    MarmotDeviceGroupBlob(owner, "retained_epochs:$orphanGroup", byteArrayOf(0, 1, 0, 0, 0, 1)),
                 )
                 assertFails { dev.stores.preflightRecovery() }
-                dev.db.marmotDeviceGroupRetainedEpochDao().delete(owner, orphanGroup)
-                dev.stores.preflightRecovery()
+                dev.db.marmotDeviceGroupBlobDao().delete(owner, "retained_epochs:$orphanGroup")
+
+                // Dual-storage conflict between retained_epochs:* blob and legacy retained table fails closed.
+                val firstEpoch = RetainedEpochSecrets.decodeTls(TlsReader(decryptedRetained.first())).epoch
+                dev.db.marmotDeviceGroupRetainedEpochDao().upsert(
+                    MarmotDeviceGroupRetainedEpoch(owner, groupId, firstEpoch, decryptedRetained.first()),
+                )
+                assertFailsWith<IllegalArgumentException> { dev.stores.preflightRecovery() }
+
+                // Validate legacy fallback path once blob is removed: trailing bytes & epoch mismatch fail closed.
+                dev.db.marmotDeviceGroupBlobDao().delete(owner, rawRetainedBlob.name)
+                dev.db.marmotDeviceGroupRetainedEpochDao().upsert(
+                    MarmotDeviceGroupRetainedEpoch(owner, groupId, firstEpoch, retainedBytes(firstEpoch) + byteArrayOf(0x55)),
+                )
+                assertFailsWith<IllegalArgumentException> { dev.stores.preflightRecovery() }
+
+                dev.db.marmotDeviceGroupRetainedEpochDao().upsert(
+                    MarmotDeviceGroupRetainedEpoch(owner, groupId, firstEpoch, retainedBytes(firstEpoch + 99)),
+                )
+                assertFailsWith<IllegalArgumentException> { dev.stores.preflightRecovery() }
+
+                dev.db.marmotDeviceGroupRetainedEpochDao().delete(owner, groupId)
+                dev.db.rawMarmotDeviceGroupBlobDao().upsert(rawRetainedBlob)
+                dev.engine.ensureRestored()
                 dev.db.close()
             }
         } finally {
@@ -362,11 +406,14 @@ class DeviceGroupStoresHardeningJvmTest {
                 DeviceGroupStores.validateRotationSnapshot(withPrevEntry)
             }
 
-            // Oversized snapshot bound is enforced before decoding.
-            val oversized = ByteArray(DeviceGroupStores.MAX_SNAPSHOT_BYTES + 1)
-            assertFailsWith<IllegalArgumentException> {
+            // Oversized snapshot bound is enforced before decoding even with a valid v5 header prefix.
+            val oversized = ByteArray(DeviceGroupStores.MAX_SNAPSHOT_BYTES + 1).also { buf ->
+                validSnapshot.copyInto(buf, endIndex = minOf(validSnapshot.size, buf.size))
+            }
+            val oversizedError = assertFailsWith<IllegalArgumentException> {
                 DeviceGroupStores.validateRotationSnapshot(oversized)
             }
+            assertTrue(oversizedError.message.orEmpty().contains("exceeds maximum size"))
 
             dev.db.marmotDeviceGroupBlobDao().upsert(MarmotDeviceGroupBlob(owner, "key_package_rotation", validSnapshot))
             dev.stores.preflightRecovery()
@@ -409,6 +456,13 @@ class DeviceGroupStoresHardeningJvmTest {
                 applicationGeneration = 1,
             ).encodeTls()
 
+            val validWindowBytes = TlsWriter().apply {
+                putUint8(2)
+                putUint16(0)
+                putUint16(0)
+                putUint16(0)
+            }.toByteArray()
+
             val dev = PersistentDevice(account, openPersistentDb(dir.resolve("canonical")), ownerArg = ownerUpper)
             val routed = dev.engine.store as RoutedMlsGroupStateStore
             assertEquals(listOf<String>(), dev.stores.mls.listGroups())
@@ -417,7 +471,7 @@ class DeviceGroupStoresHardeningJvmTest {
             routed.save(realGroupIdMixed, realGroupState)
             routed.save(realGroupIdUpper, realGroupState)
             assertTrue(routed.saveSenderRatchet(realGroupIdUpper, ratchet))
-            assertTrue(routed.saveConvergenceWindow(realGroupIdMixed, byteArrayOf(1, 2, 3)))
+            assertTrue(routed.saveConvergenceWindow(realGroupIdMixed, validWindowBytes))
             routed.saveRetainedEpochs(realGroupIdMixed, listOf(retainedBytes(1L), retainedBytes(2L)))
             dev.stores.savePendingLinkWelcome(
                 PendingLinkWelcome(
@@ -438,15 +492,16 @@ class DeviceGroupStoresHardeningJvmTest {
             val rawState = assertNotNull(dev.db.rawMarmotDeviceGroupStateDao().get(ownerLower, realGroupIdLower))
             assertTrue(DatabaseSecretCipher.isEncryptedBytes(assertNotNull(rawState.state)))
             assertNull(dev.db.rawMarmotDeviceGroupStateDao().get(ownerUpper, realGroupIdUpper))
-            val rawEpochs = dev.db.rawMarmotDeviceGroupRetainedEpochDao().getByOwner(ownerLower)
-            assertEquals(2, rawEpochs.size)
-            assertTrue(rawEpochs.all { it.ownerPublicKey == ownerLower && it.nostrGroupId == realGroupIdLower })
+            val rawRetainedBlob = assertNotNull(dev.db.rawMarmotDeviceGroupBlobDao().get(ownerLower, "retained_epochs:$realGroupIdLower"))
+            assertTrue(DatabaseSecretCipher.isEncryptedBytes(rawRetainedBlob.bytes))
+            assertNull(dev.db.rawMarmotDeviceGroupBlobDao().get(ownerUpper, "retained_epochs:$realGroupIdUpper"))
+            assertTrue(dev.db.rawMarmotDeviceGroupRetainedEpochDao().getByOwner(ownerLower).isEmpty())
 
             // Round-trip reads with mixed case succeed and decrypt cleanly across cold DB reopen.
             assertContentEquals(realGroupState, routed.load(realGroupIdLower))
             assertContentEquals(realGroupState, routed.load(realGroupIdUpper))
             assertContentEquals(ratchet, routed.loadSenderRatchet(realGroupIdLower))
-            assertContentEquals(byteArrayOf(1, 2, 3), routed.loadConvergenceWindow(realGroupIdUpper))
+            assertContentEquals(validWindowBytes, routed.loadConvergenceWindow(realGroupIdUpper))
             assertEquals(2, routed.loadRetainedEpochs(realGroupIdUpper).size)
             assertEquals(realGroupIdLower, dev.stores.loadPendingLinkWelcomes().single().nostrGroupId)
             dev.db.close()
@@ -459,6 +514,7 @@ class DeviceGroupStoresHardeningJvmTest {
             reopenedRouted.delete(realGroupIdUpper)
             assertNull(reopenedRouted.load(realGroupIdLower))
             assertTrue(reopened.stores.mls.listGroups().isEmpty())
+            assertNull(reopened.db.marmotDeviceGroupBlobDao().get(ownerUpper, "retained_epochs:$realGroupIdLower"))
             assertTrue(reopened.db.marmotDeviceGroupRetainedEpochDao().getByOwner(ownerUpper).isEmpty())
             reopened.db.close()
         } finally {
@@ -467,37 +523,287 @@ class DeviceGroupStoresHardeningJvmTest {
     }
 
     @Test
-    fun `saveRetainedEpochs rejects trailing bytes and conflicting same-epoch secrets while deduplicating identical entries`() = runBlocking {
-        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>()).also { databases += it }
-        val owner = "a".repeat(64)
-        val groupId = "b".repeat(64)
-        val stores = DeviceGroupStores(db, owner)
+    fun `saveRetainedEpochs preserves ordered same-epoch branches, validates envelopes, and migrates legacy rows`() = runBlocking {
+        val dir = Files.createTempDirectory("giza-dg-retained-order").toFile()
+        JvmKeyStore.unlock("giza-dg-retained-order".toCharArray(), dir)
+        keyStoreEncryption("PHOENIX_KEY_NO_AUTH", byteArrayOf(0))
+        try {
+            val account = KeyPair()
+            val owner = account.pubKey.toHexKey().lowercase()
+            val groupId = "b".repeat(64)
+            val epoch1a = retainedBytes(1L, seed = 0x10)
+            val epoch1b = retainedBytes(1L, seed = 0x20)
+            val epoch2 = retainedBytes(2L, seed = 0x30)
 
-        val epoch1a = retainedBytes(1L, seed = 0x10)
-        val epoch1b = retainedBytes(1L, seed = 0x20)
-        val epoch2 = retainedBytes(2L, seed = 0x30)
+            openPersistentDb(dir.resolve("store")).also { databases += it }.let { db ->
+                val stores = DeviceGroupStores(db, owner)
 
-        // Trailing bytes rejected.
-        assertFailsWith<IllegalArgumentException> {
-            stores.mls.saveRetainedEpochs(groupId, listOf(epoch1a + byteArrayOf(0x01)))
+                // Trailing bytes rejected before touching persisted storage.
+                assertFailsWith<IllegalArgumentException> {
+                    stores.mls.saveRetainedEpochs(groupId, listOf(epoch1a + byteArrayOf(0x01)))
+                }
+
+                // Multiple distinct secrets for the same epoch preserve exact sequence (e.g. A -> B -> A rewind).
+                val rewindSequence = listOf(epoch1a, epoch1b, epoch1a, epoch2)
+                stores.mls.saveRetainedEpochs(groupId, rewindSequence)
+                val firstLoaded = stores.mls.loadRetainedEpochs(groupId)
+                assertEquals(rewindSequence.size, firstLoaded.size)
+                rewindSequence.indices.forEach { idx ->
+                    assertContentEquals(rewindSequence[idx], firstLoaded[idx])
+                }
+                stores.preflightRecovery()
+                db.close()
+            }
+
+            // Order survives cold DB reopen.
+            openPersistentDb(dir.resolve("store")).also { databases += it }.let { db ->
+                val stores = DeviceGroupStores(db, owner)
+                stores.preflightRecovery()
+                val reopened = stores.mls.loadRetainedEpochs(groupId)
+                assertEquals(4, reopened.size)
+                assertContentEquals(epoch1a, reopened[0])
+                assertContentEquals(epoch1b, reopened[1])
+                assertContentEquals(epoch1a, reopened[2])
+                assertContentEquals(epoch2, reopened[3])
+
+                // Corrupt retained_epochs:* trailing byte fails closed.
+                val validBlob = assertNotNull(db.marmotDeviceGroupBlobDao().get(owner, "retained_epochs:$groupId"))
+                db.marmotDeviceGroupBlobDao().upsert(validBlob.copy(bytes = validBlob.bytes + byteArrayOf(0x42)))
+                assertFailsWith<IllegalArgumentException> { stores.preflightRecovery() }
+
+                // Empty window deletes the retained_epochs:* blob cleanly.
+                stores.mls.saveRetainedEpochs(groupId, emptyList())
+                assertTrue(stores.mls.loadRetainedEpochs(groupId).isEmpty())
+                assertNull(db.marmotDeviceGroupBlobDao().get(owner, "retained_epochs:$groupId"))
+                stores.preflightRecovery()
+
+                // Legacy MarmotDeviceGroupRetainedEpoch fallback reads cleanly, then clears when active blob writes.
+                db.marmotDeviceGroupRetainedEpochDao().upsert(MarmotDeviceGroupRetainedEpoch(owner, groupId, 1L, epoch1a))
+                stores.preflightRecovery()
+                assertContentEquals(epoch1a, stores.mls.loadRetainedEpochs(groupId).single())
+                stores.mls.saveRetainedEpochs(groupId, listOf(epoch1b))
+                assertTrue(db.marmotDeviceGroupRetainedEpochDao().get(owner, groupId).isEmpty())
+                assertContentEquals(epoch1b, stores.mls.loadRetainedEpochs(groupId).single())
+                db.close()
+            }
+        } finally {
+            dir.deleteRecursively()
         }
+    }
 
-        // Distinct payloads for the same epoch rejected (conflicting branches cannot silently overwrite one another).
-        assertFailsWith<IllegalArgumentException> {
-            stores.mls.saveRetainedEpochs(groupId, listOf(epoch1a, epoch1b))
+    @Test
+    fun `MlsGroupManager repeated same-epoch convergence rewind persists across cold reopen`() = runBlocking {
+        val dir = Files.createTempDirectory("giza-dg-rewind").toFile()
+        JvmKeyStore.unlock("giza-dg-rewind".toCharArray(), dir)
+        keyStoreEncryption("PHOENIX_KEY_NO_AUTH", byteArrayOf(0))
+        try {
+            val account = KeyPair()
+            val a = PersistentDevice(account, openPersistentDb(dir.resolve("a")))
+            val b = PersistentDevice(account, openPersistentDb(dir.resolve("b")))
+            a.engine.ensureRestored()
+            b.engine.ensureRestored()
+            val groupId = linkDevices(a, b, 1_800_000_000L)
+
+            // Capture parent epoch E, then produce two distinct states at the same next epoch (branch A vs branch Alt).
+            val stateE = com.vitorpamplona.mls.group.MlsGroupState.decodeTls(assertNotNull(a.stores.mls.load(groupId)))
+
+            val commitA = assertNotNull(a.groups.applyStaged(a.groups.stageAnnouncement("aa".repeat(32))).event)
+            val epochA = assertNotNull(a.manager.groupManager.getGroup(groupId)).epoch
+            val stateABytes = assertNotNull(a.stores.mls.load(groupId))
+            val stateA = com.vitorpamplona.mls.group.MlsGroupState.decodeTls(stateABytes)
+
+            a.manager.groupManager.installState(groupId, stateE)
+            assertNotNull(a.groups.applyStaged(a.groups.stageAnnouncement("bb".repeat(32))).event)
+            val epochAlt = assertNotNull(a.manager.groupManager.getGroup(groupId)).epoch
+            val stateAltBytes = assertNotNull(a.stores.mls.load(groupId))
+            val stateAlt = com.vitorpamplona.mls.group.MlsGroupState.decodeTls(stateAltBytes)
+            assertEquals(epochA, epochAlt)
+            assertFalse(stateABytes.contentEquals(stateAltBytes))
+
+            // Drive MlsGroupManager through A -> Alt -> A at the exact same epoch:
+            // each installState pushes the replaced branch's RetainedEpochSecrets at `epochA` and calls saveRetainedEpochs.
+            a.manager.groupManager.installState(groupId, stateA)
+            a.manager.groupManager.installState(groupId, stateAlt)
+            a.manager.groupManager.installState(groupId, stateA)
+
+            val sameEpochSecrets = a.stores.mls.loadRetainedEpochs(groupId).filter { bytes ->
+                RetainedEpochSecrets.decodeTls(TlsReader(bytes)).epoch == epochA
+            }
+            assertTrue(sameEpochSecrets.size >= 2)
+            assertFalse(sameEpochSecrets.first().contentEquals(sameEpochSecrets.last()))
+            a.db.close()
+
+            // Reopen cold, ensureRestored succeeds with preflightRecovery(), and same-epoch retained secrets remain intact.
+            val reopenedA = PersistentDevice(account, openPersistentDb(dir.resolve("a")))
+            reopenedA.engine.ensureRestored()
+            val reloadedSameEpoch = reopenedA.stores.mls.loadRetainedEpochs(groupId).filter { bytes ->
+                RetainedEpochSecrets.decodeTls(TlsReader(bytes)).epoch == epochA
+            }
+            assertEquals(sameEpochSecrets.size, reloadedSameEpoch.size)
+            sameEpochSecrets.indices.forEach { idx ->
+                assertContentEquals(sameEpochSecrets[idx], reloadedSameEpoch[idx])
+            }
+
+            // Advance B onto branch A cleanly from epoch E and confirm both devices advance on the next Commit after restart.
+            assertIs<MarmotIngestResult.Commit>(b.manager.ingest(commitA.signedEvent))
+            val followUp = assertNotNull(reopenedA.groups.applyStaged(reopenedA.groups.stageAnnouncement("cc".repeat(32))).event)
+            assertIs<MarmotIngestResult.Commit>(b.manager.ingest(followUp.signedEvent))
+            reopenedA.db.close()
+            b.db.close()
+        } finally {
+            dir.deleteRecursively()
         }
+    }
 
-        // Byte-identical duplicates collapse cleanly to one row per epoch.
-        stores.mls.saveRetainedEpochs(groupId, listOf(epoch1a, epoch1a, epoch2))
-        val firstSaved = stores.mls.loadRetainedEpochs(groupId)
-        assertEquals(2, firstSaved.size)
-        stores.preflightRecovery()
+    @Test
+    fun `legacy mixed-case DB rows recover and canonicalize on preflightRecovery while corrupt or duplicate rows fail closed`() = runBlocking {
+        val dir = Files.createTempDirectory("giza-dg-legacy-migration").toFile()
+        JvmKeyStore.unlock("giza-dg-legacy-migration".toCharArray(), dir)
+        keyStoreEncryption("PHOENIX_KEY_NO_AUTH", byteArrayOf(0))
+        try {
+            val account = KeyPair()
+            val ownerLower = account.pubKey.toHexKey().lowercase()
+            val ownerUpper = ownerLower.uppercase()
 
-        // Whole-window replacement overwrites prior epoch rows cleanly on single-branch advance/switch.
-        stores.mls.saveRetainedEpochs(groupId, listOf(epoch1b))
-        val replaced = stores.mls.loadRetainedEpochs(groupId)
-        assertEquals(1, replaced.size)
-        assertContentEquals(epoch1b, replaced.single())
-        stores.preflightRecovery()
+            // Produce genuine valid device-group state, trust, key packages, rotation snapshot, and convergence window.
+            val seedA = PersistentDevice(account, openPersistentDb(dir.resolve("seed-a")))
+            val seedB = PersistentDevice(account, openPersistentDb(dir.resolve("seed-b")))
+            seedA.engine.ensureRestored()
+            seedB.engine.ensureRestored()
+            val groupIdLower = linkDevices(seedA, seedB, 1_800_000_000L)
+            val groupIdMixed = groupIdLower.mapIndexed { idx, ch ->
+                if (idx % 2 == 0) ch.uppercaseChar() else ch.lowercaseChar()
+            }.joinToString("")
+
+            val trustBytes = assertNotNull(seedA.db.marmotDeviceGroupBlobDao().get(ownerLower, "trust")).bytes
+            val privKpBytes = com.vitorpamplona.marmot.features.deviceGroup.PrivateKeyPackages().encode()
+            val rotBytes = assertNotNull(seedB.db.marmotDeviceGroupBlobDao().get(ownerLower, "key_package_rotation")).bytes
+            val stateRow = assertNotNull(seedA.db.marmotDeviceGroupStateDao().get(ownerLower, groupIdLower))
+            val retained1 = retainedBytes(1L, seed = 0x11)
+            val pendingWelcome = """{"id":"${"a".repeat(64)}","pubkey":"$ownerLower","created_at":1,"kind":1059,"tags":[],"content":"","sig":"${"0".repeat(128)}"}"""
+            val pendingBytes = TlsWriter().apply {
+                putUint16(1)
+                putUint32(1)
+                putOpaque2("a".repeat(64).encodeToByteArray())
+                putOpaque2(groupIdMixed.encodeToByteArray())
+                putUint64(1L)
+                putUint32(0)
+                putUint64(1_900_000_000L)
+                putOpaque4(pendingWelcome.encodeToByteArray())
+            }.toByteArray()
+            seedA.db.close()
+            seedB.db.close()
+
+            // Seed a simulated pre-fix DB with uppercase ownerPublicKey and mixed-case nostrGroupId rows using legacy AAD.
+            val legacyDir = dir.resolve("legacy")
+            openPersistentDb(legacyDir).let { initDb ->
+                initDb.marmotDeviceGroupBlobDao().upsert(MarmotDeviceGroupBlob(ownerLower, "init_seed", ByteArray(1)))
+                initDb.marmotDeviceGroupBlobDao().delete(ownerLower, "init_seed")
+                initDb.close()
+            }
+            val dek = assertNotNull(DatabaseSecretKeyStore.loadExisting(legacyDir.absolutePath.toPath())).dek
+            val rawCipher = DatabaseSecretCipher(dek)
+
+            openPersistentDb(legacyDir).also { databases += it }.let { legacyDb ->
+                listOf(
+                    "trust" to trustBytes,
+                    "private_key_packages" to privKpBytes,
+                    "key_package_rotation" to rotBytes,
+                    "pending_link_welcomes" to pendingBytes,
+                ).forEach { (name, plain) ->
+                    legacyDb.rawMarmotDeviceGroupBlobDao().upsert(
+                        MarmotDeviceGroupBlob(
+                            ownerUpper,
+                            name,
+                            rawCipher.encryptBytes(plain, "MarmotDeviceGroupBlob", "bytes", "$ownerUpper:$name"),
+                        ),
+                    )
+                }
+                legacyDb.rawMarmotDeviceGroupStateDao().upsert(
+                    MarmotDeviceGroupState(
+                        ownerPublicKey = ownerUpper,
+                        nostrGroupId = groupIdMixed,
+                        state = stateRow.state?.let { rawCipher.encryptBytes(it, "MarmotDeviceGroupState", "state", "$ownerUpper:$groupIdMixed") },
+                        senderRatchet = stateRow.senderRatchet?.let { rawCipher.encryptBytes(it, "MarmotDeviceGroupState", "senderRatchet", "$ownerUpper:$groupIdMixed") },
+                        convergenceWindow = stateRow.convergenceWindow?.let { rawCipher.encryptBytes(it, "MarmotDeviceGroupState", "convergenceWindow", "$ownerUpper:$groupIdMixed") },
+                    ),
+                )
+                legacyDb.rawMarmotDeviceGroupRetainedEpochDao().upsert(
+                    MarmotDeviceGroupRetainedEpoch(
+                        ownerPublicKey = ownerUpper,
+                        nostrGroupId = groupIdMixed,
+                        epoch = 1L,
+                        record = rawCipher.encryptBytes(retained1, "MarmotDeviceGroupRetainedEpoch", "record", "$ownerUpper:$groupIdMixed:1"),
+                    ),
+                )
+                legacyDb.close()
+            }
+
+            // Reopen with upgraded client: preflightRecovery canonicalizes legacy rows in SQLite first,
+            // then ensureRestored loads and migrates retained epoch into exporterOnly retained_epochs blob.
+            PersistentDevice(account, openPersistentDb(legacyDir), ownerArg = ownerLower).let { dev ->
+                dev.stores.preflightRecovery()
+                assertContentEquals(retained1, dev.stores.mls.loadRetainedEpochs(groupIdLower).single())
+                assertEquals(groupIdLower, dev.stores.loadPendingLinkWelcomes().single().nostrGroupId)
+                assertNull(dev.db.rawMarmotDeviceGroupStateDao().get(ownerUpper, groupIdMixed))
+                assertNotNull(dev.db.rawMarmotDeviceGroupStateDao().get(ownerLower, groupIdLower))
+                assertTrue(dev.db.rawMarmotDeviceGroupRetainedEpochDao().get(ownerUpper, groupIdMixed).isEmpty())
+                assertEquals(1, dev.db.rawMarmotDeviceGroupRetainedEpochDao().get(ownerLower, groupIdLower).size)
+                assertNull(dev.db.rawMarmotDeviceGroupBlobDao().get(ownerUpper, "trust"))
+                assertNotNull(dev.db.rawMarmotDeviceGroupBlobDao().get(ownerLower, "trust"))
+                assertNull(dev.db.rawMarmotDeviceGroupBlobDao().get(ownerUpper, "private_key_packages"))
+                assertNotNull(dev.db.rawMarmotDeviceGroupBlobDao().get(ownerLower, "private_key_packages"))
+                assertNull(dev.db.rawMarmotDeviceGroupBlobDao().get(ownerUpper, "key_package_rotation"))
+                assertNotNull(dev.db.rawMarmotDeviceGroupBlobDao().get(ownerLower, "key_package_rotation"))
+
+                dev.engine.ensureRestored()
+                assertNotNull(dev.manager.groupManager.getGroup(groupIdLower))
+                assertEquals(listOf(groupIdLower), dev.stores.mls.listGroups())
+                val restoredRetained = RetainedEpochSecrets.decodeTls(
+                    TlsReader(dev.stores.mls.loadRetainedEpochs(groupIdLower).single()),
+                )
+                assertEquals(1L, restoredRetained.epoch)
+                assertContentEquals(ByteArray(32) { 0x13 }, restoredRetained.exporterSecret)
+                dev.db.close()
+            }
+
+            // Second cold reopen succeeds cleanly.
+            PersistentDevice(account, openPersistentDb(legacyDir), ownerArg = ownerLower).let { dev ->
+                dev.engine.ensureRestored()
+                assertNotNull(dev.manager.groupManager.getGroup(groupIdLower))
+
+                // Duplicate case-variant state rows must fail closed rather than silently picking one.
+                dev.db.rawMarmotDeviceGroupStateDao().upsert(
+                    MarmotDeviceGroupState(
+                        ownerPublicKey = ownerUpper,
+                        nostrGroupId = groupIdMixed,
+                        state = stateRow.state?.let { rawCipher.encryptBytes(it, "MarmotDeviceGroupState", "state", "$ownerUpper:$groupIdMixed") },
+                    ),
+                )
+                assertFailsWith<IllegalStateException> { dev.stores.preflightRecovery() }
+                assertFailsWith<IllegalStateException> { dev.db.marmotDeviceGroupStateDao().get(ownerLower, groupIdLower) }
+                dev.db.rawMarmotDeviceGroupStateDao().delete(ownerUpper, groupIdMixed)
+
+                // Corrupt legacy mixed-case row (with valid legacy AAD) fails closed on preflightRecovery & ensureRestored().
+                dev.db.rawMarmotDeviceGroupStateDao().delete(ownerLower, groupIdLower)
+                dev.db.rawMarmotDeviceGroupStateDao().upsert(
+                    MarmotDeviceGroupState(
+                        ownerPublicKey = ownerUpper,
+                        nostrGroupId = groupIdMixed,
+                        state = rawCipher.encryptBytes(byteArrayOf(0x01, 0x02), "MarmotDeviceGroupState", "state", "$ownerUpper:$groupIdMixed"),
+                    ),
+                )
+                dev.db.close()
+            }
+
+            PersistentDevice(account, openPersistentDb(legacyDir), ownerArg = ownerLower).let { corruptDev ->
+                assertFails { corruptDev.stores.preflightRecovery() }
+                assertFails { corruptDev.engine.ensureRestored() }
+                assertNotNull(corruptDev.db.rawMarmotDeviceGroupStateDao().get(ownerUpper, groupIdMixed))
+                corruptDev.db.close()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }
