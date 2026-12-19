@@ -5,6 +5,7 @@ import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.GroupEventResult
 import com.vitorpamplona.marmot.MarmotInboundProcessor
 import com.vitorpamplona.marmot.MarmotOutboundProcessor
+import com.vitorpamplona.marmot.client.MarmotManager
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.MlsGroupManager
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageRotationManager
@@ -92,20 +93,24 @@ import mobi.giza.compose.extensions.exporterSecret
 class MarmotEngine(
     private val database: GizaDatabase,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    managerFactory: (RoomMlsGroupStateStore, RoomPublishObligationStore) -> MarmotManager? = { _, _ -> null },
 ) {
     private val logger = Logger.withTag("MarmotEngine")
 
     val store = RoomMlsGroupStateStore(database)
-    val groupManager = MlsGroupManager(store)
-    val inbound = MarmotInboundProcessor(groupManager, KeyPackageRotationManager())
-    val outbound = MarmotOutboundProcessor(groupManager)
+    private val obligationStore = RoomPublishObligationStore(database)
+    // The factory receives these exact stores, so an injected manager cannot write through another pair.
+    private val manager = managerFactory(store, obligationStore)
+    val groupManager = manager?.groupManager ?: MlsGroupManager(store)
+    val inbound = manager?.inboundProcessor ?: MarmotInboundProcessor(groupManager, KeyPackageRotationManager())
+    val outbound = manager?.outboundProcessor ?: MarmotOutboundProcessor(groupManager)
 
     /**
      * Publish-before-apply for the commits this device makes: a commit is prepared
      * on a clone, recorded durably, broadcast, and installed only when a relay in its
      * scope has accepted it. See [RoomPublishObligationStore] and Phase 6.
      */
-    val gate = MarmotPublishGate(groupManager, RoomPublishObligationStore(database))
+    val gate = manager?.publishGate ?: MarmotPublishGate(groupManager, obligationStore)
 
     private val restoreMutex = Mutex()
 

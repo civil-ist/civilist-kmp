@@ -94,6 +94,10 @@ class RoomMlsGroupStateStore(
 
     override suspend fun saveRetainedEpochs(nostrGroupId: String, retainedSecrets: List<ByteArray>) {
         val chatRoomId = chatRoomIdFor(nostrGroupId)
+        if (!database.chatRoomDao().exists(chatRoomId)) {
+            logger.w("No room for $nostrGroupId; its retained epochs are not saved")
+            return
+        }
         val dao = database.marmotRetainedEpochSecretDao()
         // Decode all retained epoch secrets up front so a malformed TLS payload fails before
         // touching stored rows, then replace the whole window atomically inside a monotonic
