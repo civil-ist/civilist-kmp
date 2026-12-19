@@ -99,18 +99,27 @@ class BackgroundSyncPass(
 
             // Remote-signer identities have nostrPrivateKey == null and are intentionally skipped
             // during headless background sync so the pass never blocks waiting for remote approval.
-            val running = activeIdentity.value?.takeIf { it.nostrPrivateKey != null }
-            val identity = running ?: loadDefaultIdentity() ?: return Outcome.NoIdentity
+            val snapshot = activeIdentity.value
+            if (snapshot != null && snapshot.nostrPrivateKey == null) return Outcome.NoIdentity
+            val identity = snapshot ?: loadDefaultIdentity() ?: return Outcome.NoIdentity
             val publicKey = identity.nostrPublicKey
-            val activatedHere = running == null
+            val shouldActivate = snapshot == null
             if (ledger.getLedger(publicKey)?.enabled == false) return Outcome.Disabled
 
             logger.i { "Background ${kind.wire} pass for $publicKey, deadline $deadline" }
 
+            var activatedHere = false
+            var keptConnected = false
             val outcome = try {
                 startEngines()
-                if (activatedHere) transitionIdentity(identity)
+                if (shouldActivate) {
+                    if (!compareAndTransitionIdentity(null, identity)) {
+                        return if (isVisible.value) Outcome.Visible else Outcome.AlreadyRunning
+                    }
+                    activatedHere = true
+                }
                 keepConnected(AppLifecycle.KEEP_BACKGROUND_PASS)
+                keptConnected = true
 
                 val settled = withTimeoutOrNull(deadline) {
                     awaitQuiet(publicKey, minimum = if (kind == Kind.Quick) MINIMUM_QUICK else MINIMUM_FULL)
@@ -125,7 +134,7 @@ class BackgroundSyncPass(
                 logger.e("Background pass failed", failure)
                 Outcome.Failed
             } finally {
-                release(AppLifecycle.KEEP_BACKGROUND_PASS)
+                if (keptConnected) release(AppLifecycle.KEEP_BACKGROUND_PASS)
                 // Only what this pass started: a screen that came up meanwhile, or set the identity
                 // before the pass began, keeps it.
                 if (activatedHere && !isVisible.value) compareAndTransitionIdentity(identity, null)
@@ -157,10 +166,14 @@ class BackgroundSyncPass(
                 running.nostrPublicKey == userPublicKey && running.nostrPrivateKey != null -> running
                 else -> return false
             }
-            val activatedHere = running == null
+            val shouldActivate = running == null
+            var activatedHere = false
             try {
                 startEngines()
-                if (activatedHere) transitionIdentity(identity)
+                if (shouldActivate) {
+                    if (!compareAndTransitionIdentity(null, identity)) return false
+                    activatedHere = true
+                }
                 if (!work()) return false
                 withTimeoutOrNull(deadline) {
                     outboundQueued(userPublicKey)
