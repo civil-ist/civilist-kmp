@@ -31,7 +31,8 @@ dependencyResolutionManagement {
 plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
     // quartz, mls-kmp, marmot-kmp and crypto-kmp are released on Nostr + Blossom, not Maven Central,
-    // from quartz 2.19.0, mls 1.3.1, marmot 2.3.0 and crypto 2.1.1. Magpie serves the groups below
+    // from quartz 2.19.0, mls 1.3.1, marmot 2.3.0 and crypto 2.1.1; the app is now on the
+    // marmot 3.5.0 cohort. Magpie serves the groups below
     // and nothing else, trusting only the key vitorpamplona.com's nostr.json names as `releases`;
     // gradle/magpie.lock pins that key and the manifest of every module resolved. Needs a Java 21
     // daemon (gradle/gradle-daemon-jvm.properties). docs/quartz-mls-marmot-update.md

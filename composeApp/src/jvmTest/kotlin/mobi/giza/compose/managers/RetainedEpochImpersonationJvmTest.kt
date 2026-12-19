@@ -36,6 +36,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -215,21 +216,17 @@ class RetainedEpochImpersonationJvmTest {
             forgedText = "forged via prior-epoch outer",
         )
 
-        // Prove the forged ciphertext is genuinely valid AEAD (the unguarded library path accepts it).
+        // The forged ciphertext has valid outer AEAD, but current marmot-kmp verifies
+        // the former epoch's sender signature and rejects it even without Giza's guard.
         val unguardedEngine = MarmotEngine(db)
         assertNotNull(unguardedEngine.groupFor(roomId))
-        val unguardedResult = assertIs<GroupEventResult.ApplicationMessage>(
-            unguardedEngine.inbound.processGroupEvent(forgedPriorOuter),
-            "test fixture must produce valid AEAD accepted by the unguarded retained-epoch fallback",
-        )
-        assertEquals(victimLeafIndex, unguardedResult.senderLeafIndex)
+        assertIs<GroupEventResult.Error>(unguardedEngine.inbound.processGroupEvent(forgedPriorOuter))
 
         // Guarded MarmotEngine MUST reject both prior-outer and current-outer wrapped forgeries.
         val guardedEngine = MarmotEngine(db)
         val liveGroup = assertNotNull(guardedEngine.groupFor(roomId))
 
-        val priorOuterResult = assertIs<GroupEventResult.Error>(guardedEngine.processGroupEvent(forgedPriorOuter))
-        assertEquals(RetainedEpochAppGuard.REJECTION_REASON, priorOuterResult.message)
+        assertIs<GroupEventResult.Error>(guardedEngine.processGroupEvent(forgedPriorOuter))
 
         // Case 2: Forged prior-epoch PrivateMessage wrapped in CURRENT epoch's outer exporter key.
         val forgedCurrentOuter = forgeApplicationGroupEvent(
@@ -242,8 +239,8 @@ class RetainedEpochImpersonationJvmTest {
             forgedText = "forged via current-epoch outer",
             generation = 8,
         )
-        val currentOuterResult = assertIs<GroupEventResult.Error>(guardedEngine.processGroupEvent(forgedCurrentOuter))
-        assertEquals(RetainedEpochAppGuard.REJECTION_REASON, currentOuterResult.message)
+        assertIs<GroupEventResult.Error>(guardedEngine.processGroupEvent(forgedCurrentOuter))
+        Unit
     }
 
     @Test
@@ -526,8 +523,9 @@ class RetainedEpochImpersonationJvmTest {
             inbound = fx.observerInbound,
             groupEvent = attackerEvent,
         )
-        val error = assertIs<GroupEventResult.Error>(result)
-        assertEquals(RetainedEpochAppGuard.REJECTION_REASON, error.message)
+        // No delivery or witness is allowed for the losing branch's impersonation.
+        val candidate = assertIs<GroupEventResult.AppMessageOnCandidateBranch>(result)
+        assertFalse(candidate.countedAsWitness)
 
         // Canonical state settled to winning Branch B (victim owns sharedLeafIndex), not A.
         val liveGroup = assertNotNull(fx.observerManager.getGroup(fx.routingId))
@@ -626,8 +624,10 @@ class RetainedEpochImpersonationJvmTest {
             inbound = fx.observerInbound,
             groupEvent = attackerEvent,
         )
-        val error = assertIs<GroupEventResult.Error>(result)
-        assertEquals(RetainedEpochAppGuard.REJECTION_REASON, error.message)
+        // A candidate-branch result is not a delivery. The forged inner author must not
+        // count as a convergence witness or produce a chat row either.
+        val candidate = assertIs<GroupEventResult.AppMessageOnCandidateBranch>(result)
+        assertFalse(candidate.countedAsWitness)
         assertTrue(
             fx.observerManager.getGroup(fx.routingId)!!.exporterSecret().contentEquals(fx.winningBranchBGroup.exporterSecret()),
             "Canonical state must have swapped to Branch B during the mid-call settlement",
@@ -703,18 +703,13 @@ class RetainedEpochImpersonationJvmTest {
             processMessage(commitB.framedCommitBytes)
         }
 
-        // First prove the unguarded library path accepts this mixed B-outer / forged A-inner frame
-        // once canonical is B(N+1) and A(N+1) is retained.
+        // The mixed frame has valid outer AEAD, but the new verified former-epoch
+        // implementation refuses its bogus inner signature even without Giza's guard.
         val unguardedManager = MlsGroupManager(inMemoryMlsStateStore())
         unguardedManager.adoptGroup(routingId, MlsGroup.restore(observerOnA.saveState(), MarmotGroupPolicy))
         unguardedManager.installState(routingId, observerOnB.saveState())
         val unguardedInbound = MarmotInboundProcessor(unguardedManager, KeyPackageRotationManager())
-        val unguardedResult = assertIs<GroupEventResult.ApplicationMessage>(
-            unguardedInbound.processGroupEvent(mixedForgery),
-            "Precondition: unguarded inbound must accept the mixed B-outer / forged A-inner frame via retained A",
-        )
-        assertEquals(groupB.epoch, unguardedResult.epoch)
-        assertEquals(victimLeafOnB, unguardedResult.senderLeafIndex)
+        assertIs<GroupEventResult.Error>(unguardedInbound.processGroupEvent(mixedForgery))
 
         // Now exercise RetainedEpochAppGuard with concurrent N -> A(N+1) -> B(N+1) firing
         // between the guard's snapshot at N (no probe match) and inbound's decryption.
@@ -769,8 +764,7 @@ class RetainedEpochImpersonationJvmTest {
             inbound = observerInbound,
             groupEvent = mixedForgery,
         )
-        val error = assertIs<GroupEventResult.Error>(guardedResult)
-        assertEquals(RetainedEpochAppGuard.REJECTION_REASON, error.message)
+        assertIs<GroupEventResult.Error>(guardedResult)
         assertEquals(2L, observerManager.getGroup(routingId)!!.epoch)
         assertTrue(
             observerManager.getGroup(routingId)!!.exporterSecret().contentEquals(groupB.exporterSecret()),

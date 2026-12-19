@@ -56,7 +56,7 @@ class RetainedEpochAppGuardTest {
     }
 
     @Test
-    fun staleEpochApplicationsAreRejectedUnderPriorAndCurrentOuterKeys() = runTest {
+    fun verifiedFormerEpochApplicationsAreAcceptedUnderPriorAndCurrentOuterKeys() = runTest {
         val harness = TestHarness()
         val joined = harness.join(2)
         val priorAuthor = MlsGroup.restore(joined.authorGroup.saveState(), MarmotGroupPolicy)
@@ -70,12 +70,12 @@ class RetainedEpochAppGuardTest {
         listOf(priorOuterKey, currentOuterKey).forEachIndexed { index, outerKey ->
             val staleEvent = applicationEvent(
                 joined = joined,
-                text = "stale application $index",
+                text = "verified former application $index",
                 sendingGroup = priorAuthor,
                 outerKey = outerKey,
             )
-            val error = assertIs<GroupEventResult.Error>(process(harness, joined, staleEvent))
-            assertEquals(RetainedEpochAppGuard.REJECTION_REASON, error.message)
+            val delivered = assertIs<GroupEventResult.ApplicationMessage>(process(harness, joined, staleEvent))
+            assertTrue(delivered.innerEventJson.contains("verified former application $index"))
         }
     }
 

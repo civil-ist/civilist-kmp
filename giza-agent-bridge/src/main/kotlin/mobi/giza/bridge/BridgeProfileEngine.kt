@@ -61,6 +61,7 @@ import mobi.giza.compose.extensions.exporterSecret
 import mobi.giza.compose.extensions.parseEventQuietlyOrNull
 import mobi.giza.compose.managers.GovernanceGate
 import mobi.giza.compose.managers.RetainedEpochAppGuard
+import mobi.giza.compose.managers.applicationSenderIdentity
 import mobi.giza.compose.managers.WelcomeBundleMatch
 import mobi.giza.compose.managers.retentionSeconds
 import mobi.giza.compose.managers.roomDescription
@@ -1352,7 +1353,7 @@ class BridgeProfileEngine(
             if (encoded != null) stateStore.save(result.groupId, encoded)
 
             val currentGroup = groupManager.getGroup(routingId) ?: group
-            val senderIdentity = currentGroup.memberIdentityHex(result.senderLeafIndex)?.lowercase() ?: return result
+            val senderIdentity = currentGroup.applicationSenderIdentity(result)?.lowercase() ?: return result
             val innerEvent = MarmotAppEvent.decodeOrNull(result.innerEventJson)?.let { app ->
                 Event(app.id, app.pubKey, app.createdAt, app.kind, app.tags, app.content, "")
             } ?: parseEventQuietlyOrNull(result.innerEventJson) ?: return result

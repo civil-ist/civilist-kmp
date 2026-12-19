@@ -229,9 +229,18 @@ kotlin {
  * with an empty one. The pass is an optimization only; disabling it costs the redundant
  * initializer calls it would have removed and nothing else.
  *
- * Seen on 2.4.10. The app is on 2.4.21 now, which has not yet been linked on a mac without
+ * Seen on 2.4.10. The app is on 2.5.0 now, which has not yet been linked on a mac without
  * this flag; remove it only once a release link passes there (docs/dependency-update.md, C5).
  */
+// Local Android unit tests use the JVM loader, not the Android loader's System.loadLibrary
+// fallback. This keeps the custom ChillDKG fork and its native test library intact.
+afterEvaluate {
+    configurations.matching { it.name.endsWith("UnitTestImplementation") }.forEach { config ->
+        config.exclude(group = "fr.acinq.secp256k1", module = "secp256k1-kmp-jni-android")
+        dependencies.add(config.name, "fr.acinq.secp256k1:secp256k1-kmp-jni-jvm:0.24.0")
+    }
+}
+
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinNativeLink>().configureEach {
     if (name.startsWith("linkRelease")) {
         toolOptions.freeCompilerArgs.add("-Xdisable-phases=RemoveRedundantCallsToStaticInitializersPhase")

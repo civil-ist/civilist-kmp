@@ -630,11 +630,11 @@ Two things the app did by hand that the library does differently:
   six-step comparison do. The sort goes, and `forgetPendingCommits` becomes
   `resolveConvergence(groupId)` before the replay.
 
-The retained-epoch decrypt path's security note -- a late application message
-under a prior epoch is decrypted without verifying the sender's signature --
-survives this phase, because the library's `tryDecryptWithRetainedEpoch` has the
-same gap. Say so in the new code where the old warning was, rather than letting
-the rewrite look like it closed it.
+The retained-epoch decrypt path initially had a security gap: a late application
+message under a prior epoch was decrypted without verifying the sender's signature.
+mls-kmp 1.5.0 and marmot-kmp 3.3.0 have since closed it with complete verification
+against the former epoch's tree and GroupContext; Giza's guard now handles only the
+current-epoch/convergence race around that verified path.
 
 ### Driving convergence
 
