@@ -16,8 +16,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
 import mobi.giza.compose.ui.theme.spacing
 import mobi.giza.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
@@ -59,7 +61,8 @@ fun LandingScreen(
                 )
 
                 TextButton(
-                    onClick = onNavigateToLearnMore
+                    onClick = onNavigateToLearnMore,
+                    modifier = Modifier.testTag(UiTestTags.LANDING_LEARN_MORE),
                 ) {
                     Text(
                         text = stringResource(Res.string.learn_more),
@@ -72,7 +75,8 @@ fun LandingScreen(
                 )
 
                 Button(
-                    onClick = onNavigateToSignIn
+                    onClick = onNavigateToSignIn,
+                    modifier = Modifier.testTag(UiTestTags.LANDING_SIGN_IN),
                 ) {
 
                     Text(
@@ -93,7 +97,8 @@ fun LandingScreen(
                 )
 
                 Button(
-                    onClick = onNavigateToCreateProfile
+                    onClick = onNavigateToCreateProfile,
+                    modifier = Modifier.testTag(UiTestTags.LANDING_CREATE_PROFILE),
                 ) {
                     Text(
                         stringResource(Res.string.create_profile),

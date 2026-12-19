@@ -3,8 +3,10 @@ package mobi.giza.compose.ui.composable.navigation
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
 import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.unread_conversations
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -93,6 +95,7 @@ fun GizaNavigationSuite(
                 NavigationSuiteItem(
                     navigationSuiteType = suiteType,
                     selected = destination == selected,
+                    modifier = Modifier.testTag(UiTestTags.navDestination(destination.name)),
                     // Disabled rather than absent while the profile's event id is still
                     // being read. An item that appears and then disappears moves the two
                     // beside it, and a bar whose items move under a thumb is worse than

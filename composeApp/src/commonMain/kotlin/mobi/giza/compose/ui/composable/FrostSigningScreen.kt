@@ -57,6 +57,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -494,7 +496,8 @@ fun FrostSigningScreen(
                             Button(
                                 enabled = readable && seenEverything && allRequiredRawVisible &&
                                     !frostSigningViewModel.isActionPending.value,
-                                onClick = { frostSigningViewModel.approve(onNavigateBack) }
+                                onClick = { frostSigningViewModel.approve(onNavigateBack) },
+                                modifier = Modifier.testTag(UiTestTags.FROST_APPROVE_BUTTON),
                             ) {
                                 Icon(Icons.Default.Draw, contentDescription = Decorative)
                                 Spacer(modifier = Modifier.width(MaterialTheme.spacing.space125))
@@ -511,7 +514,8 @@ fun FrostSigningScreen(
                                     contentColor = MaterialTheme.colorScheme.error
                                 ),
                                 enabled = !frostSigningViewModel.isActionPending.value,
-                                onClick = { frostSigningViewModel.decline(onNavigateBack) }
+                                onClick = { frostSigningViewModel.decline(onNavigateBack) },
+                                modifier = Modifier.testTag(UiTestTags.FROST_DECLINE_BUTTON),
                             ) {
                                 Text(stringResource(Res.string.don_t_sign))
                             }
