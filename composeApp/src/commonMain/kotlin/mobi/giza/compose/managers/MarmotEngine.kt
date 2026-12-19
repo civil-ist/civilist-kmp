@@ -32,6 +32,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -103,7 +104,10 @@ class MarmotEngine(
     @kotlin.concurrent.Volatile
     private var active = true
 
-    private val roomStore = RoomMlsGroupStateStore(database)
+    internal val isActive: Boolean
+        get() = active
+
+    private val roomStore = RoomMlsGroupStateStore(database) { active }
     val store: EngineMlsGroupStateStore = deviceStores?.let {
         RoutedMlsGroupStateStore(database, roomStore, it.mls) { active }
     } ?: roomStore
@@ -121,8 +125,10 @@ class MarmotEngine(
      */
     val gate = manager?.publishGate ?: MarmotPublishGate(groupManager, obligationStore)
 
+    @kotlin.concurrent.Volatile
+    private var initializedRouter: DeviceGroupRouter? = null
     internal val deviceGroupRouter: DeviceGroupRouter? by lazy {
-        manager?.let { DeviceGroupRouter(this, database, it.publisher) }
+        manager?.let { DeviceGroupRouter(this, database, it.publisher, deviceStores).also { router -> initializedRouter = router } }
     }
 
     private val restoreMutex = Mutex()
@@ -316,6 +322,15 @@ class MarmotEngine(
         scope.cancel()
     }
 
+    /** Cancels engine work and waits for in-flight restore, transition, and router work to exit. */
+    internal suspend fun awaitDrained() {
+        active = false
+        scope.coroutineContext[Job]?.cancelAndJoin()
+        restoreMutex.withLock {}
+        stateTransitionMutex.withLock {}
+        initializedRouter?.awaitIdle()
+    }
+
     /**
      * Load every group from the store, once, and seed convergence with each.
      *
@@ -325,6 +340,7 @@ class MarmotEngine(
     suspend fun ensureRestored() {
         check(active) { "The profile's Marmot engine has been retired" }
         if (restored) return
+        database.drainRetiredEngines()
         restoreMutex.withLock {
             check(active) { "The profile's Marmot engine has been retired" }
             if (restored) return
@@ -350,6 +366,8 @@ class MarmotEngine(
                 deviceStores?.mls?.listGroups()?.forEach { groupId ->
                     manager.retryPendingPublishObligations(onlyGroupId = groupId)
                 }
+                deviceGroupRouter?.flushPendingWelcomes()
+                deviceGroupRouter?.completePendingFirstCommit()
             }
             restored = true
             logger.d("Restored ${groupManager.activeGroupIds().size} group(s)")
@@ -441,7 +459,10 @@ class MarmotEngine(
             val result = RetainedEpochAppGuard.processGroupEventVerified(groupManager, inbound, groupEvent)
             if (result is GroupEventResult.ApplicationMessage) {
                 val encoded = groupManager.readGroup(result.groupId) { it.saveState().encodeTls() }
-                if (encoded != null) store.save(result.groupId, encoded, advanceRollbackEpoch = false)
+                if (encoded != null) {
+                    check(active) { "The profile's Marmot engine has been retired" }
+                    store.save(result.groupId, encoded, advanceRollbackEpoch = false)
+                }
             }
             result
         }

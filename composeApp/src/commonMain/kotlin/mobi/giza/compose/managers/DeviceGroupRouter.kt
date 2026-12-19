@@ -22,7 +22,9 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.vitorpamplona.quartz.nip01Core.core.Event
 import mobi.giza.compose.database.GizaDatabase
+import mobi.giza.compose.nostr.DisappearingMessages
 
 /** Production-path pairing and hidden-event routing for one engine and one account. */
 @OptIn(ExperimentalEncodingApi::class)
@@ -30,6 +32,7 @@ class DeviceGroupRouter(
     private val engine: MarmotEngine,
     private val database: GizaDatabase,
     private val publisher: MarmotPublisher,
+    private val deviceStores: DeviceGroupStores? = null,
     private val clock: () -> Long = { TimeUtils.now() },
 ) {
     private val logger = Logger.withTag("DeviceGroupRouter")
@@ -39,6 +42,15 @@ class DeviceGroupRouter(
     private var newDevice: NewDevicePairing? = null
     private var existing: ExistingDevicePairing? = null
     private val publications = mutableMapOf<HexKey, Publication>()
+    private val pendingPairingWraps = mutableMapOf<Pair<HexKey, PairingPhase>, GiftWrapEvent>()
+
+    private enum class PairingPhase {
+        REQUEST,
+        ANSWER,
+        REVEAL,
+        CONFIRM_EXISTING,
+        CONFIRM_NEW,
+    }
 
     private data class Publication(
         val keyPackageBytes: ByteArray,
@@ -54,9 +66,29 @@ class DeviceGroupRouter(
     private suspend fun existing(): ExistingDevicePairing =
         existing ?: ExistingDevicePairing(manager.signer.pubKey, groups.trust().ownSlot).also { existing = it }
 
-    private suspend fun publish(message: PairingMessage) {
-        val wrap = DeviceGroupDelivery.wrapPairing(message, manager.signer, clock())
-        if (!publisher.publish(wrap, relays())) logger.w("Pairing ${message.kind} was not acknowledged")
+    private suspend fun publishRetained(sessionId: HexKey, phase: PairingPhase, message: PairingMessage): Boolean {
+        val key = sessionId to phase
+        val wrap = pendingPairingWraps[key]
+            ?: DeviceGroupDelivery.wrapPairing(message, manager.signer, clock()).also { pendingPairingWraps[key] = it }
+        val ack = publisher.publish(wrap, relays())
+        if (ack) {
+            pendingPairingWraps.remove(key)
+        } else {
+            logger.w("Pairing ${message.kind} was not acknowledged")
+        }
+        return ack
+    }
+
+    private suspend fun retryRetained(sessionId: HexKey, phase: PairingPhase): Boolean {
+        val key = sessionId to phase
+        val wrap = pendingPairingWraps[key] ?: return true
+        val ack = publisher.publish(wrap, relays())
+        if (ack) {
+            pendingPairingWraps.remove(key)
+        } else {
+            logger.w("Pairing wrap ${wrap.id.take(8)} was not acknowledged")
+        }
+        return ack
     }
 
     /** Publishes this device's KeyPackage and starts one internal, explicitly confirmed pairing session. */
@@ -69,8 +101,11 @@ class DeviceGroupRouter(
         val bytes = Base64.decode(keyPackage.content)
         val ref = KeyPackageUtils.decodeKeyPackage(bytes).reference().toHexKey()
         val session = NewDevicePairing.start(manager.signer.pubKey, keyPackage.id, ref, clock())
+        if (!publishRetained(session.sessionId, PairingPhase.REQUEST, session.requestMessage)) {
+            pendingPairingWraps.remove(session.sessionId to PairingPhase.REQUEST)
+            error("The pairing request was not acknowledged")
+        }
         newDevice = session
-        publish(session.requestMessage)
         session.sessionId
     }
 
@@ -79,6 +114,9 @@ class DeviceGroupRouter(
 
     private suspend fun answerPairingLocked(sessionId: HexKey): Boolean {
         engine.ensureRestored()
+        if ((sessionId to PairingPhase.ANSWER) in pendingPairingWraps) {
+            return retryRetained(sessionId, PairingPhase.ANSWER)
+        }
         val request = existing().liveRequests(clock()).firstOrNull { it.sessionId == sessionId } ?: return false
         if (request.answered) return true
         val row = database.marmotKeyPackageDao().getMarmotKeyPackageById(request.keyPackageEventId) ?: return false
@@ -95,19 +133,23 @@ class DeviceGroupRouter(
             clock(),
         )
         publications[sessionId] = Publication(row.tlsEncodedMarmotKeyPackage, slot)
-        publish(answer)
-        return true
+        return publishRetained(sessionId, PairingPhase.ANSWER, answer)
     }
 
     /** Internal dogfood confirmation replacing the future Devices UI's SAS comparison. */
     suspend fun confirmNewDevice(): Boolean = mutex.withLock {
         val session = newDevice ?: return@withLock false
+        if ((session.sessionId to PairingPhase.REVEAL) in pendingPairingWraps) {
+            if (!retryRetained(session.sessionId, PairingPhase.REVEAL)) return@withLock false
+        }
+        if ((session.sessionId to PairingPhase.CONFIRM_NEW) in pendingPairingWraps) {
+            return@withLock retryRetained(session.sessionId, PairingPhase.CONFIRM_NEW)
+        }
         when (val confirmation = session.confirmMatch(clock())) {
             NewDevicePairing.Confirmation.Waiting -> false
             is NewDevicePairing.Confirmation.Linked -> {
                 groups.recordLink(confirmation.link, clock())
-                publish(confirmation.confirm)
-                true
+                publishRetained(session.sessionId, PairingPhase.CONFIRM_NEW, confirmation.confirm)
             }
         }
     }
@@ -115,10 +157,22 @@ class DeviceGroupRouter(
     /** Internal dogfood confirmation for the existing device's matching SAS. */
     suspend fun confirmExistingDevice(sessionId: HexKey): Boolean = mutex.withLock {
         if (!answerPairingLocked(sessionId)) return@withLock false
+        if ((sessionId to PairingPhase.CONFIRM_EXISTING) in pendingPairingWraps) {
+            return@withLock retryRetained(sessionId, PairingPhase.CONFIRM_EXISTING)
+        }
         val (groupId, signatureKey) = groups.confirmTarget()
-        publish(existing().confirmLink(sessionId, groupId, signatureKey, clock()))
-        true
+        val confirm = existing().confirmLink(sessionId, groupId, signatureKey, clock())
+        publishRetained(sessionId, PairingPhase.CONFIRM_EXISTING, confirm)
     }
+
+    /** Retries any durably persisted device-link Welcomes whose Add commits have applied. */
+    suspend fun flushPendingWelcomes() = mutex.withLock { flushPendingWelcomesLocked() }
+
+    /** Completes a pending post-Welcome first Commit if the device group is ready to stage it. */
+    internal suspend fun completePendingFirstCommit() = mutex.withLock { completePendingFirstCommitLocked() }
+
+    /** Waits for any in-flight router operation to leave its critical section during retirement. */
+    internal suspend fun awaitIdle() = mutex.withLock {}
 
     /** Handles pairing and a reserved device-link Welcome; ordinary wraps return false. */
     suspend fun onGiftWrap(wrap: GiftWrapEvent): Boolean = mutex.withLock {
@@ -132,11 +186,9 @@ class DeviceGroupRouter(
         val confirmedGroup = welcome.nostrGroupId()?.let { groups.isOwnDeviceGroup(it) } == true
         if (!reserved && !confirmedGroup) return@withLock false
         when (val result = manager.ingestWelcome(welcome)) {
-            is MarmotIngestResult.JoinedGroup -> {
-                if (groups.firstCommitDue()) groups.applyStaged(groups.stageFirstCommit())
-            }
+            is MarmotIngestResult.JoinedGroup -> completePendingFirstCommitLocked()
             is MarmotIngestResult.Failure -> logger.w("Device-link Welcome failed closed: ${result.message}")
-            else -> Unit
+            else -> completePendingFirstCommitLocked()
         }
         true
     }
@@ -156,14 +208,18 @@ class DeviceGroupRouter(
     private suspend fun onPairing(message: PairingMessage, createdAt: Long) {
         newDevice?.takeIf { it.sessionId == message.sessionId }?.let { session ->
             when (val event = session.receive(message, clock())) {
-                is NewDevicePairing.Event.Reveal -> publish(event.reveal)
+                is NewDevicePairing.Event.Reveal -> publishRetained(session.sessionId, PairingPhase.REVEAL, event.reveal)
                 is NewDevicePairing.Event.Linked -> {
                     groups.recordLink(event.link, clock())
-                    publish(event.confirm)
+                    publishRetained(session.sessionId, PairingPhase.CONFIRM_NEW, event.confirm)
                 }
                 is NewDevicePairing.Event.Ended -> {
+                    pendingPairingWraps.keys.filter { it.first == session.sessionId }.forEach { pendingPairingWraps.remove(it) }
                     groups.cancelLink(session.sessionId)
-                    event.cancel?.let { publish(it) }
+                    event.cancel?.let { cancel ->
+                        val wrap = DeviceGroupDelivery.wrapPairing(cancel, manager.signer, clock())
+                        if (!publisher.publish(wrap, relays())) logger.w("Pairing ${cancel.kind} was not acknowledged")
+                    }
                 }
                 else -> Unit
             }
@@ -172,7 +228,13 @@ class DeviceGroupRouter(
         when (val event = existing().receive(message, createdAt, clock())) {
             is ExistingDevicePairing.Event.Requested -> answerPairingLocked(event.sessionId)
             is ExistingDevicePairing.Event.Linked -> approve(event)
-            is ExistingDevicePairing.Event.Ended -> event.cancel?.let { publish(it) }
+            is ExistingDevicePairing.Event.Ended -> {
+                pendingPairingWraps.keys.filter { it.first == event.sessionId }.forEach { pendingPairingWraps.remove(it) }
+                event.cancel?.let { cancel ->
+                    val wrap = DeviceGroupDelivery.wrapPairing(cancel, manager.signer, clock())
+                    if (!publisher.publish(wrap, relays())) logger.w("Pairing ${cancel.kind} was not acknowledged")
+                }
+            }
             else -> Unit
         }
     }
@@ -181,11 +243,12 @@ class DeviceGroupRouter(
         val publication = publications[event.link.sessionId] ?: error("Confirmed link has no validated KeyPackage")
         val newDeviceSlot = publication.newDeviceSlot
         val staged = groups.approve(event.link, publication.keyPackageBytes, newDeviceSlot, "Device", clock())
-        val applied = groups.applyStaged(staged)
+        val epochBefore = manager.groupManager.getGroup(staged.nostrGroupId)?.epoch
+        val minEpoch = if (staged.isFounding) 0L else (epochBefore ?: 0L) + 1L
         val keyPackageEventId = staged.linkKeyPackageEventId
-        if (applied.welcome != null && keyPackageEventId != null) {
-            val relaySet = relays()
-            val welcome = DeviceGroupDelivery.wrapWelcome(
+        val relaySet = relays()
+        val wrappedWelcome = if (staged.welcomeBytes != null && keyPackageEventId != null) {
+            DeviceGroupDelivery.wrapWelcome(
                 welcomeBytes = checkNotNull(staged.welcomeBytes),
                 recipientPubKey = manager.signer.pubKey,
                 keyPackageEventId = keyPackageEventId,
@@ -194,7 +257,58 @@ class DeviceGroupRouter(
                 signer = manager.signer,
                 createdAt = clock(),
             )
-            if (!publisher.publish(welcome.giftWrapEvent, relaySet)) logger.w("Device-link Welcome was not acknowledged")
+        } else {
+            null
         }
+        if (wrappedWelcome != null && deviceStores != null) {
+            val expiresAt = DisappearingMessages.expirationOf(wrappedWelcome.giftWrapEvent.tags, clock()) ?: (clock() + 1)
+            deviceStores.savePendingLinkWelcome(
+                PendingLinkWelcome(
+                    eventId = wrappedWelcome.giftWrapEvent.id,
+                    nostrGroupId = staged.nostrGroupId,
+                    minEpoch = minEpoch,
+                    relays = relaySet.map { it.url },
+                    expiresAt = expiresAt,
+                    eventJson = wrappedWelcome.giftWrapEvent.toJson(),
+                ),
+            )
+        }
+        val applied = groups.applyStaged(staged)
+        if (deviceStores != null) {
+            flushPendingWelcomesLocked()
+        } else if (applied.welcome != null && wrappedWelcome != null) {
+            if (!publisher.publish(wrappedWelcome.giftWrapEvent, relaySet)) {
+                logger.w("Device-link Welcome was not acknowledged")
+            }
+        }
+    }
+
+    private suspend fun flushPendingWelcomesLocked() {
+        val stores = deviceStores ?: return
+        val pending = stores.loadPendingLinkWelcomes()
+        if (pending.isEmpty()) return
+        val now = clock()
+        for (entry in pending) {
+            if (now >= entry.expiresAt) {
+                stores.removePendingLinkWelcome(entry.eventId)
+                continue
+            }
+            val group = manager.groupManager.getGroup(entry.nostrGroupId)
+            if (group == null || group.epoch < entry.minEpoch) continue
+            val targets = entry.relays.mapNotNull { RelayUrlNormalizer.normalizeOrNull(it) }.toSet().ifEmpty { relays() }
+            val event = Event.fromJson(entry.eventJson)
+            if (publisher.publish(event, targets)) {
+                stores.removePendingLinkWelcome(entry.eventId)
+            } else {
+                logger.w("Device-link Welcome ${entry.eventId.take(8)} was not acknowledged")
+            }
+        }
+    }
+
+    private suspend fun completePendingFirstCommitLocked() {
+        if (!groups.firstCommitDue()) return
+        val groupId = groups.deviceGroupNostrId() ?: return
+        if (!engine.gate.canPrepareLocalCommit(groupId)) return
+        groups.applyStaged(groups.stageFirstCommit())
     }
 }

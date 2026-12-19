@@ -1592,8 +1592,7 @@ class DatabaseNostrRepository(
             if (!DeviceGroupRoutingGuard.hasHiddenState(database, owner)) return false
             return when {
                 groupId != null -> DeviceGroupRoutingGuard.isHiddenGroup(database, owner, groupId)
-                wrap != null -> signerOf(activeKeyPair)?.let { DeviceGroupRoutingGuard.isHiddenWrap(database, owner, wrap, it) }
-                    ?: database.marmotDeviceGroupStateDao().listGroups(owner).isNotEmpty()
+                wrap != null -> signerOf(activeKeyPair)?.let { DeviceGroupRoutingGuard.isHiddenWrap(database, owner, wrap, it) } ?: false
                 else -> false
             }
         }

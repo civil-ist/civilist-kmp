@@ -108,6 +108,9 @@ class MarmotDeviceGroupLiveJvmTest {
         @Volatile
         var dropOk = false
 
+        @Volatile
+        var blockGiftWrapNetwork = false
+
         private lateinit var scope: CoroutineScope
         private lateinit var incoming: Channel<Event>
         private lateinit var eose: Channel<String>
@@ -150,6 +153,10 @@ class MarmotDeviceGroupLiveJvmTest {
             client = NostrClient(GroupBunkerWebsocketBuilder(scope, allowInsecureRelaysForTest = true), scope)
             val realPublisher = DeviceGroupMarmotPublisher(ClientTransport(client))
             val publisher = MarmotPublisher { event, relays ->
+                if (blockGiftWrapNetwork && event.kind == GiftWrapEvent.KIND) {
+                    publications += Publication(event, relays)
+                    return@MarmotPublisher false
+                }
                 val accepted = realPublisher.publish(event, relays)
                 publications += Publication(event, relays)
                 if (dropOk) false else accepted
@@ -158,7 +165,8 @@ class MarmotDeviceGroupLiveJvmTest {
                 deviceGroupOwner = owner,
                 identityToken = keys,
                 factory = { database ->
-                    val stores = DeviceGroupStores(database, owner)
+                    var isEngineActive: () -> Boolean = { true }
+                    val stores = DeviceGroupStores(database, owner) { isEngineActive() }
                     MarmotEngine(
                         database = database,
                         deviceStores = stores,
@@ -174,7 +182,7 @@ class MarmotDeviceGroupLiveJvmTest {
                                 deviceGroupConfig = stores.config(listOf(relayUrl)),
                             ).also { manager = it }
                         },
-                    )
+                    ).also { created -> isEngineActive = { created.isActive } }
                 },
             )
             engine = db.marmotEngine
@@ -325,8 +333,23 @@ class MarmotDeviceGroupLiveJvmTest {
                 eventually {
                     runCatching { a.router.confirmExistingDevice(session) }.getOrNull()?.let { if (it) Unit else null }
                 }
+                // Drop Welcome delivery over the network until A cold-restarts, proving durable retry
+                a.blockGiftWrapNetwork = true
                 eventually { if (b.router.confirmNewDevice()) Unit else null }
                 val groupId = eventually { a.groups.deviceGroupNostrId() }
+                val storesA = checkNotNull(a.engine.deviceStores)
+                val persistedWelcome = eventually { storesA.loadPendingLinkWelcomes().singleOrNull() }
+                eventually { a.publications.lastOrNull { it.event.id == persistedWelcome.eventId } }
+                a.pause()
+                assertNull(b.groups.deviceGroupNostrId())
+
+                a.blockGiftWrapNetwork = false
+                a.restart()
+                assertTrue(checkNotNull(a.engine.deviceStores).loadPendingLinkWelcomes().isEmpty())
+                assertTrue(a.publications.count { it.event.id == persistedWelcome.eventId } >= 2)
+                val retriedWelcome = a.publications.last { it.event.id == persistedWelcome.eventId }
+                assertEquals(persistedWelcome.eventJson, retriedWelcome.json)
+
                 eventually {
                     val made = a.groups.trust().approvals.singleOrNull()?.outcome == DeviceGroupTrust.Outcome.MADE
                     if (made && !b.groups.firstCommitDue() && b.groups.deviceGroupNostrId() == groupId) Unit else null

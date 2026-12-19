@@ -198,6 +198,7 @@ import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
 import mobi.giza.compose.database.model.SynchronizeNostrEventResult
 import mobi.giza.compose.database.model.UnsignedNostrEvent
 import mobi.giza.compose.database.model.Zap
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Instant
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
@@ -728,10 +729,45 @@ abstract class GizaDatabase: RoomDatabase() {
     )
 
     private val marmotEngineRef = kotlin.concurrent.atomics.AtomicReference(MarmotEngineSlot())
+    private val retiredEnginesRef = kotlin.concurrent.atomics.AtomicReference<List<MarmotEngine>>(emptyList())
+    private val retiredDrainMutex = Mutex()
     internal val deliveryReceiptDispatchRegistry = DeliveryReceiptDispatchRegistry()
 
     internal val deviceGroupOwner: String?
         get() = marmotEngineRef.load().deviceGroupOwner
+
+    private fun enqueueRetiredEngine(engine: MarmotEngine) {
+        engine.cancelForWipe()
+        while (true) {
+            val current = retiredEnginesRef.load()
+            if (retiredEnginesRef.compareAndSet(current, current + engine)) return
+        }
+    }
+
+    private fun reEnqueueRetiredEngines(engines: List<MarmotEngine>) {
+        if (engines.isEmpty()) return
+        while (true) {
+            val current = retiredEnginesRef.load()
+            if (retiredEnginesRef.compareAndSet(current, engines + current)) return
+        }
+    }
+
+    internal suspend fun drainRetiredEngines() {
+        retiredDrainMutex.withLock {
+            while (true) {
+                val retired = retiredEnginesRef.exchange(emptyList())
+                if (retired.isEmpty()) return
+                for (i in retired.indices) {
+                    try {
+                        retired[i].awaitDrained()
+                    } catch (e: CancellationException) {
+                        reEnqueueRetiredEngines(retired.subList(i, retired.size))
+                        throw e
+                    }
+                }
+            }
+        }
+    }
 
     /** Retires an opted-in engine before its identity changes; the default-to-default path is untouched. */
     internal fun prepareMarmotEngineForIdentity(
@@ -742,8 +778,10 @@ abstract class GizaDatabase: RoomDatabase() {
         while (true) {
             val current = marmotEngineRef.load()
             if (current.deviceGroupOwner == deviceGroupOwner && current.identityToken === identityToken) return
-            current.engine?.cancelForWipe()
-            if (marmotEngineRef.compareAndSet(current, MarmotEngineSlot(deviceGroupOwner, identityToken, factory))) return
+            if (marmotEngineRef.compareAndSet(current, MarmotEngineSlot(deviceGroupOwner, identityToken, factory))) {
+                current.engine?.let(::enqueueRetiredEngine)
+                return
+            }
         }
     }
 
@@ -1142,7 +1180,8 @@ abstract class GizaDatabase: RoomDatabase() {
      * mid-wipe crash can skip cold-open WAL+VACUUM scrubbing (M13).
      */
     suspend fun wipeData() {
-        marmotEngineRef.exchange(MarmotEngineSlot()).engine?.cancelForWipe()
+        marmotEngineRef.exchange(MarmotEngineSlot()).engine?.let(::enqueueRetiredEngine)
+        drainRetiredEngines()
         mobi.giza.compose.managers.MlsGroupCache.clear()
         withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
             useWriterConnection { transactor ->
@@ -1167,7 +1206,8 @@ abstract class GizaDatabase: RoomDatabase() {
             }
         }
         pendingWalScrub = false
-        marmotEngineRef.exchange(MarmotEngineSlot()).engine?.cancelForWipe()
+        marmotEngineRef.exchange(MarmotEngineSlot()).engine?.let(::enqueueRetiredEngine)
+        drainRetiredEngines()
         mobi.giza.compose.managers.MlsGroupCache.clear()
     }
 }

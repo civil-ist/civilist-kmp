@@ -90,25 +90,35 @@ class GizaRuntime(
     val activeIdentity: MutableStateFlow<Identity?> = MutableStateFlow(null)
 
     /** Session-scoped internal opt-ins; no Devices UI or default enablement. */
-    private val deviceGroupOptIns = mutableSetOf<String>()
+    @OptIn(ExperimentalAtomicApi::class)
+    private val deviceGroupOptIns = AtomicReference<Set<String>>(emptySet())
 
-    fun isDeviceGroupOptedIn(publicKey: String): Boolean = publicKey in deviceGroupOptIns
+    @OptIn(ExperimentalAtomicApi::class)
+    fun isDeviceGroupOptedIn(publicKey: String): Boolean = publicKey in deviceGroupOptIns.load()
 
+    @OptIn(ExperimentalAtomicApi::class)
     fun setDeviceGroupOptIn(publicKey: String, enabled: Boolean) {
-        if (enabled) deviceGroupOptIns += publicKey else deviceGroupOptIns -= publicKey
+        while (true) {
+            val current = deviceGroupOptIns.load()
+            val updated = if (enabled) current + publicKey else current - publicKey
+            if (deviceGroupOptIns.compareAndSet(current, updated)) break
+        }
         transitionActiveIdentity(activeIdentity.value)
     }
 
     /** Retire the previous owner-scoped engine before publishing a new active identity. */
+    @OptIn(ExperimentalAtomicApi::class)
     fun transitionActiveIdentity(identity: Identity?) {
+        val optedIn = deviceGroupOptIns.load()
         val owner = identity?.nostrPublicKey?.takeIf {
-            ExperimentalFeatures.deviceGroups && it in deviceGroupOptIns && identity.signer != null
+            ExperimentalFeatures.deviceGroups && it in optedIn && identity.signer != null
         }
         auxDatabaseManager.auxDatabase.prepareMarmotEngineForIdentity(
             deviceGroupOwner = owner,
             identityToken = identity.takeIf { owner != null },
             factory = if (owner == null) null else ({ database ->
-                val stores = DeviceGroupStores(database, owner)
+                var isEngineActive: () -> Boolean = { true }
+                val stores = DeviceGroupStores(database, owner) { isEngineActive() }
                 val signer = checkNotNull(identity?.signer)
                 check(signer.pubKey == owner) { "Device-group signer and profile owner differ" }
                 val engineScope = CoroutineScope(ioScope.coroutineContext + SupervisorJob(ioScope.coroutineContext[Job]))
@@ -131,7 +141,7 @@ class GizaRuntime(
                             },
                         )
                     },
-                )
+                ).also { created -> isEngineActive = { created.isActive } }
             }),
         )
         activeIdentity.value = identity

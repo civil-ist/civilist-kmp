@@ -13,10 +13,18 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
+import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.MarmotDeviceGroupState
+import mobi.giza.compose.database.model.NostrEvent
+import mobi.giza.compose.database.model.Profile
 
 class MarmotProfileLifecycleJvmTest {
     private val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
@@ -29,7 +37,8 @@ class MarmotProfileLifecycleJvmTest {
             deviceGroupOwner = owner.pubKey.toHexKey(),
             identityToken = token,
             factory = { database ->
-                val stores = DeviceGroupStores(database, owner.pubKey.toHexKey())
+                var isEngineActive: () -> Boolean = { true }
+                val stores = DeviceGroupStores(database, owner.pubKey.toHexKey()) { isEngineActive() }
                 MarmotEngine(
                     database = database,
                     deviceStores = stores,
@@ -44,7 +53,7 @@ class MarmotProfileLifecycleJvmTest {
                             deviceGroupConfig = stores.config(listOf("wss://relay.invalid")),
                         )
                     },
-                )
+                ).also { created -> isEngineActive = { created.isActive } }
             },
         )
     }
@@ -95,5 +104,64 @@ class MarmotProfileLifecycleJvmTest {
         assertNotSame(default, restoredDefault)
         assertNull(restoredDefault.manager)
         assertFailsWith<IllegalStateException> { enabledB.ensureRestored() }
+        assertFailsWith<IllegalStateException> { default.store.save("a".repeat(64), byteArrayOf(1)) }
+    }
+
+    @Test
+    fun replacementEngineWaitsForInFlightTransitionAndFencesRetiredStores() = runBlocking<Unit> {
+        val account = KeyPair()
+        val owner = account.pubKey.toHexKey()
+        enable(account, Any())
+        val first = db.marmotEngine
+        first.ensureRestored()
+        val roomId = "c".repeat(64)
+        val profileEventId = owner.take(32).padEnd(64, 'c')
+        db.nostrEventDao().upsert(
+            NostrEvent(id = profileEventId, pubKey = owner, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)),
+        )
+        db.profileDao().upsert(Profile(publicKey = owner, userName = "a", nostrEventId = profileEventId))
+        db.chatRoomDao().upsert(
+            ChatRoom(id = roomId, userPublicKey = owner, subject = "Hikers", description = null, mlsGroupState = null),
+        )
+
+        val inside = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val failure = CompletableDeferred<Throwable?>()
+        val inFlightScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + Dispatchers.Default,
+        )
+        try {
+            val inFlight = inFlightScope.async {
+                first.withStateTransition {
+                    inside.complete(Unit)
+                    release.await()
+                    val caught = runCatching { first.store.save(roomId, byteArrayOf(1)) }.exceptionOrNull()
+                    failure.complete(caught)
+                }
+            }
+            inside.await()
+
+            enable(account, Any())
+            val second = db.marmotEngine
+            val restoreTask = inFlightScope.async { second.ensureRestored() }
+            kotlinx.coroutines.delay(50)
+            assertFalse(restoreTask.isCompleted, "Replacement engine restored before retired engine drained")
+
+            release.complete(Unit)
+            inFlight.await()
+            val thrown = failure.await()
+            assertTrue(thrown is IllegalStateException, "Expected retired IllegalStateException, got $thrown")
+            restoreTask.await()
+        } finally {
+            inFlightScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+        assertNull(db.chatRoomDao().getMlsGroupState(roomId))
+        assertTrue(first.deviceStores != null)
+        assertFailsWith<IllegalStateException> { first.deviceStores!!.mls.save("d".repeat(64), byteArrayOf(1)) }
+        assertEqualsEmpty(db.marmotDeviceGroupStateDao().listGroups(owner))
+    }
+
+    private fun assertEqualsEmpty(items: List<*>) {
+        kotlin.test.assertTrue(items.isEmpty())
     }
 }
