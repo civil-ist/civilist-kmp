@@ -24,6 +24,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import shlex
 import socket
 import subprocess
@@ -384,14 +385,29 @@ class AndroidAdbBackend:
             cmd.extend(["-s", self.serial])
         return cmd
 
-    def _run_adb(self, args: list[str], timeout_s: float = 20.0, text: bool = True) -> subprocess.CompletedProcess:
+    def _run_adb(
+        self,
+        args: list[str],
+        timeout_s: float = 20.0,
+        text: bool = True,
+        stdin_input: str | bytes | None = None,
+        redact_label: str | None = None,
+        sensitive_values: tuple[str, ...] = (),
+    ) -> subprocess.CompletedProcess:
         cmd = self._adb_base() + args
-        proc = subprocess.run(cmd, capture_output=True, text=text, timeout=timeout_s)
+        run_kwargs: dict[str, Any] = {"capture_output": True, "text": text, "timeout": timeout_s}
+        if stdin_input is not None:
+            run_kwargs["input"] = stdin_input
+        proc = subprocess.run(cmd, **run_kwargs)
         if proc.returncode != 0:
             stderr = proc.stderr if text else proc.stderr.decode("utf-8", errors="replace")
             stdout = proc.stdout if text else proc.stdout.decode("utf-8", errors="replace")
             msg = (stderr or stdout).strip() or f"adb exited with {proc.returncode}"
-            raise RuntimeError(f"adb {' '.join(args)} failed: {msg}")
+            for secret in sensitive_values:
+                if secret:
+                    msg = msg.replace(secret, "<redacted>")
+            label = redact_label if redact_label is not None else " ".join(args)
+            raise RuntimeError(f"adb {label} failed: {msg}")
         return proc
 
     @classmethod
@@ -512,10 +528,22 @@ class AndroidAdbBackend:
         if "<?xml" in combined or "<hierarchy" in combined:
             return combined
 
-        remote_tmp = "/sdcard/giza-ui-dump.xml"
+        remote_tmp = f"/data/local/tmp/giza-ui-dump-{os.getpid()}-{secrets.token_hex(6)}.xml"
         try:
-            self._run_adb(["shell", "uiautomator", "dump", remote_tmp])
-            return self._run_adb(["exec-out", "cat", remote_tmp]).stdout
+            q_tmp = shlex.quote(remote_tmp)
+            self._run_adb(
+                [
+                    "shell",
+                    "sh",
+                    "-c",
+                    f"umask 077 && : > {q_tmp} && chmod 600 {q_tmp} && uiautomator dump {q_tmp}",
+                ],
+                redact_label="shell uiautomator dump (private tmp)",
+            )
+            return self._run_adb(
+                ["exec-out", "cat", remote_tmp],
+                redact_label="exec-out cat (private tmp)",
+            ).stdout
         finally:
             subprocess.run(self._adb_base() + ["shell", "rm", "-f", remote_tmp], capture_output=True)
 
@@ -591,7 +619,12 @@ class AndroidAdbBackend:
 
             if value:
                 encoded = self.encode_adb_input_text(value)
-                self._run_adb(["shell", f"input text {shlex.quote(encoded)}"])
+                self._run_adb(
+                    ["shell"],
+                    stdin_input=f"input text {shlex.quote(encoded)}\n",
+                    redact_label="shell input text <redacted>",
+                    sensitive_values=(value, encoded),
+                )
             if payload.get("submit"):
                 self._run_adb(["shell", "input", "keyevent", "66"])
             return {"ok": True, "matched": 1}
@@ -603,7 +636,12 @@ class AndroidAdbBackend:
                 self._run_adb(["shell", "input", "keyevent", str(self.KEYCODE_MAP[lowered])])
             elif len(key_name) == 1:
                 encoded = self.encode_adb_input_text(key_name)
-                self._run_adb(["shell", f"input text {shlex.quote(encoded)}"])
+                self._run_adb(
+                    ["shell"],
+                    stdin_input=f"input text {shlex.quote(encoded)}\n",
+                    redact_label="shell input text <redacted>",
+                    sensitive_values=(key_name, encoded),
+                )
             else:
                 raise RuntimeError(f"Unsupported Android key: '{key_name}'")
             return {"ok": True}
@@ -1170,7 +1208,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_type = sub.add_parser("type", parents=[common], help="Enter text into a field")
     add_selector_args(p_type)
-    p_type.add_argument("value", help="Text to enter")
+    p_type.add_argument("value", nargs="?", help="Text to enter (or use --text-stdin / --text-env)")
+    p_type.add_argument("--text-stdin", action="store_true", help="Read text line from stdin")
+    p_type.add_argument("--text-env", help="Read text from named environment variable")
     p_type.add_argument("--replace", action="store_true", help="Replace existing text")
     p_type.add_argument("--submit", action="store_true", help="Submit / press Enter after typing")
 
@@ -1225,9 +1265,21 @@ def main(argv: list[str] | None = None) -> int:
         elif not selector_fields(args):
             parser.error("tap requires either a selector (--tag/--text/--text-contains/--desc) or --x/--y")
     elif args.command == "type":
+        sources = sum([args.value is not None, bool(args.text_stdin), bool(args.text_env)])
+        if sources != 1:
+            parser.error("type requires exactly one of positional value, --text-stdin, or --text-env VAR")
+        if args.text_stdin:
+            text_val = sys.stdin.readline().rstrip("\r\n")
+        elif args.text_env:
+            if args.text_env not in os.environ:
+                print(f"Error: environment variable '{args.text_env}' is not set", file=sys.stderr)
+                return 2
+            text_val = os.environ[args.text_env]
+        else:
+            text_val = args.value
         req = {
             "cmd": "type",
-            "text": args.value,
+            "text": text_val,
             "replace": bool(args.replace),
             "submit": bool(args.submit),
             **selector_fields(args),

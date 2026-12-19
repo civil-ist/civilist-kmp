@@ -125,10 +125,10 @@ class AndroidAdbBackendTest(unittest.TestCase):
         self.assertEqual(send_node["role"], "Button")
         self.assertIn("click", send_node["actions"])
 
-        calls: list[list[str]] = []
+        calls: list[tuple[list[str], object]] = []
 
-        def fake_run(cmd, capture_output=True, text=True, timeout=20.0):
-            calls.append(cmd)
+        def fake_run(cmd, capture_output=True, text=True, timeout=20.0, input=None):
+            calls.append((cmd, input))
             joined = " ".join(cmd)
             cp = mock.Mock()
             cp.returncode = 0
@@ -146,31 +146,102 @@ class AndroidAdbBackendTest(unittest.TestCase):
         with mock.patch("subprocess.run", side_effect=fake_run):
             tap_res = backend.execute({"cmd": "tap", "tag": "chat-send-button"}, 10.0)
             self.assertTrue(tap_res["ok"])
-            self.assertIn(["adb", "-s", "R5CY23WCEZJ", "shell", "input", "tap", "980", "2160"], calls)
+            self.assertIn((["adb", "-s", "R5CY23WCEZJ", "shell", "input", "tap", "980", "2160"], None), calls)
 
             type_res = backend.execute(
                 {"cmd": "type", "tag": "chat-composer-input", "text": "hello world", "replace": True, "submit": True},
                 10.0,
             )
             self.assertTrue(type_res["ok"])
-            self.assertIn(["adb", "-s", "R5CY23WCEZJ", "shell", "input", "tap", "470", "2160"], calls)
-            self.assertIn(["adb", "-s", "R5CY23WCEZJ", "shell", "input", "keycombination", "113", "29"], calls)
-            self.assertIn(["adb", "-s", "R5CY23WCEZJ", "shell", "input text hello%sworld"], calls)
-            self.assertIn(["adb", "-s", "R5CY23WCEZJ", "shell", "input", "keyevent", "66"], calls)
+            self.assertIn((["adb", "-s", "R5CY23WCEZJ", "shell", "input", "tap", "470", "2160"], None), calls)
+            self.assertIn((["adb", "-s", "R5CY23WCEZJ", "shell", "input", "keycombination", "113", "29"], None), calls)
+            self.assertIn((["adb", "-s", "R5CY23WCEZJ", "shell"], "input text hello%sworld\n"), calls)
+            self.assertTrue(all("hello" not in " ".join(cmd) for cmd, _ in calls))
+            self.assertIn((["adb", "-s", "R5CY23WCEZJ", "shell", "input", "keyevent", "66"], None), calls)
 
             scroll_res = backend.execute({"cmd": "scroll", "dx": 0.0, "dy": 400.0}, 10.0)
             self.assertTrue(scroll_res["ok"])
             # Positive dy scrolls down -> finger swipes upward (y1=1400 -> y2=1000)
-            self.assertIn(["adb", "-s", "R5CY23WCEZJ", "shell", "input", "swipe", "540", "1400", "540", "1000", "250"], calls)
+            self.assertIn((["adb", "-s", "R5CY23WCEZJ", "shell", "input", "swipe", "540", "1400", "540", "1000", "250"], None), calls)
 
             key_res = backend.execute({"cmd": "key", "key": "back"}, 10.0)
             self.assertTrue(key_res["ok"])
-            self.assertIn(["adb", "-s", "R5CY23WCEZJ", "shell", "input", "keyevent", "4"], calls)
+            self.assertIn((["adb", "-s", "R5CY23WCEZJ", "shell", "input", "keyevent", "4"], None), calls)
 
             wait_ok = backend.execute({"cmd": "wait", "tag": "chat-send-button", "timeoutMs": 500}, 10.0)
             self.assertTrue(wait_ok["ok"])
             wait_absent = backend.execute({"cmd": "wait", "tag": "nonexistent", "absent": True, "timeoutMs": 500}, 10.0)
             self.assertTrue(wait_absent["ok"])
+
+    def test_android_fallback_dump_uses_private_tmp_and_type_redacts_canary(self) -> None:
+        backend = giza_ui.AndroidAdbBackend(serial="R5CY23WCEZJ", package="mobi.giza.android.debug")
+        dump_calls: list[list[str]] = []
+
+        def fake_dump(cmd, capture_output=True, text=True, timeout=20.0, input=None):
+            dump_calls.append(cmd)
+            joined = " ".join(cmd)
+            cp = mock.Mock()
+            if "/dev/tty" in joined:
+                cp.returncode = 1
+                cp.stdout = ""
+                cp.stderr = "ERROR: could not dump to /dev/tty"
+                return cp
+            if "exec-out cat" in joined:
+                cp.returncode = 1
+                cp.stdout = ""
+                cp.stderr = "cat failed"
+                return cp
+            cp.returncode = 0
+            cp.stdout = ""
+            cp.stderr = ""
+            return cp
+
+        with mock.patch("subprocess.run", side_effect=fake_dump):
+            with self.assertRaises(RuntimeError):
+                backend._dump_xml()
+
+        joined_all = "\n".join(" ".join(c) for c in dump_calls)
+        self.assertNotIn("/sdcard", joined_all)
+        self.assertIn("/data/local/tmp/giza-ui-dump-", joined_all)
+        self.assertIn("umask 077", joined_all)
+        self.assertIn("chmod 600", joined_all)
+        self.assertIn("rm -f /data/local/tmp/giza-ui-dump-", joined_all)
+
+        # Secret canary must never appear in argv or error messages when adb fails
+        canary = "canary-secret-phrase-987"
+        seen_cmds: list[list[str]] = []
+
+        def fake_offline(cmd, capture_output=True, text=True, timeout=20.0, input=None):
+            seen_cmds.append(cmd)
+            cp = mock.Mock()
+            cp.returncode = 1
+            cp.stdout = ""
+            cp.stderr = f"adb: device 'R5CY23WCEZJ' not found while running {canary}"
+            return cp
+
+        with mock.patch("subprocess.run", side_effect=fake_offline):
+            with self.assertRaises(RuntimeError) as ctx:
+                backend.execute({"cmd": "type", "text": canary}, 5.0)
+        self.assertNotIn(canary, str(ctx.exception))
+        self.assertIn("<redacted>", str(ctx.exception))
+        self.assertTrue(all(canary not in " ".join(c) for c in seen_cmds))
+
+        # Verify --text-stdin and --text-env CLI wiring
+        stderr_buf = io.StringIO()
+        with mock.patch("sys.stdin", io.StringIO(f"{canary}\n")), \
+             mock.patch("subprocess.run", side_effect=fake_offline), \
+             mock.patch("sys.stderr", stderr_buf):
+            rc = giza_ui.main(["--android", "--serial", "R5CY23WCEZJ", "type", "--text-stdin"])
+        self.assertEqual(rc, 1)
+        self.assertNotIn(canary, stderr_buf.getvalue())
+
+        stderr_env = io.StringIO()
+        with mock.patch.dict(os.environ, {"GIZA_TEST_CANARY": canary}), \
+             mock.patch("subprocess.run", side_effect=fake_offline), \
+             mock.patch("sys.stderr", stderr_env):
+            rc_env = giza_ui.main(["--android", "--serial", "R5CY23WCEZJ", "type", "--text-env", "GIZA_TEST_CANARY"])
+        self.assertEqual(rc_env, 1)
+        self.assertNotIn(canary, stderr_env.getvalue())
 
 
 class IosWdaBackendTest(unittest.TestCase):

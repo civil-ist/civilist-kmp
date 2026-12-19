@@ -1,6 +1,7 @@
 package mobi.giza.desktop.driver
 
 import kotlinx.serialization.json.Json
+import mobi.giza.compose.security.DesktopStoragePermissions
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.Closeable
@@ -12,15 +13,19 @@ import java.nio.channels.Channels
 import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
 import java.nio.charset.StandardCharsets
+import java.nio.file.FileSystems
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Local-only newline-delimited JSON server over a `0600` Unix domain socket.
+ * Local-only newline-delimited JSON server over a verified `0600` Unix domain socket inside a
+ * verified private (`0700` on POSIX) non-symlink parent directory.
  *
  * Strictly lives in `jvmTest` — never packaged in `jvmMain` or `createDistributable`.
  */
@@ -47,16 +52,33 @@ class UiDriverServer(
         require(pathBytes <= 103) {
             "Unix domain socket path exceeds portable length limit ($pathBytes > 103 bytes): $absPath"
         }
+        if (Files.isSymbolicLink(absPath)) {
+            throw SecurityException("Refusing to bind UI driver socket on symlink: $absPath")
+        }
 
         val parent = absPath.parent
-        if (parent != null && !Files.exists(parent)) {
-            Files.createDirectories(parent)
-            runCatching {
-                Files.setPosixFilePermissions(parent, PosixFilePermissions.fromString("rwx------"))
+            ?: throw SecurityException("UI driver socket path must have a parent directory: $absPath")
+        if (Files.isSymbolicLink(parent)) {
+            throw SecurityException("Refusing to bind UI driver socket in symlinked directory: $parent")
+        }
+        if (!Files.exists(parent, LinkOption.NOFOLLOW_LINKS)) {
+            DesktopStoragePermissions.createPrivateDirectory(parent)
+        } else if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) {
+            throw SecurityException("UI driver socket parent path is not a directory: $parent")
+        }
+        if (supportsPosix()) {
+            val parentPerms = Files.getPosixFilePermissions(parent, LinkOption.NOFOLLOW_LINKS)
+            val nonOwner = parentPerms.filter {
+                it.name.startsWith("GROUP_") || it.name.startsWith("OTHERS_")
+            }
+            if (nonOwner.isNotEmpty()) {
+                throw SecurityException(
+                    "Refusing to bind UI driver socket in non-private directory ($parentPerms): $parent",
+                )
             }
         }
 
-        if (Files.exists(absPath)) {
+        if (Files.exists(absPath, LinkOption.NOFOLLOW_LINKS)) {
             val active = runCatching {
                 SocketChannel.open(UnixDomainSocketAddress.of(absPath)).use { true }
             }.getOrDefault(false)
@@ -65,9 +87,22 @@ class UiDriverServer(
         }
 
         serverChannel = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
-        serverChannel.bind(UnixDomainSocketAddress.of(absPath))
-        runCatching {
-            Files.setPosixFilePermissions(absPath, PosixFilePermissions.fromString("rw-------"))
+        try {
+            serverChannel.bind(UnixDomainSocketAddress.of(absPath))
+            if (supportsPosix()) {
+                val expected = PosixFilePermissions.fromString("rw-------")
+                Files.setPosixFilePermissions(absPath, expected)
+                val actual = Files.getPosixFilePermissions(absPath, LinkOption.NOFOLLOW_LINKS)
+                if (actual != expected) {
+                    throw SecurityException(
+                        "UI driver socket permissions mismatch: expected $expected, got $actual",
+                    )
+                }
+            }
+        } catch (t: Throwable) {
+            runCatching { serverChannel.close() }
+            runCatching { Files.deleteIfExists(absPath) }
+            throw t
         }
 
         running.set(true)
@@ -84,6 +119,9 @@ class UiDriverServer(
             start()
         }
     }
+
+    private fun supportsPosix(): Boolean =
+        FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
 
     private fun handleClient(channel: SocketChannel) {
         channel.use { ch ->

@@ -57,6 +57,7 @@ import mobi.giza.compose.network.startPlatformNat64PrefixMonitoring
 import mobi.giza.compose.PlatformContext
 import mobi.giza.compose.defaultGizaDir
 import mobi.giza.compose.security.DesktopKeyStoreBootstrap
+import mobi.giza.compose.security.DesktopProfileLock
 import mobi.giza.compose.security.DesktopStoragePermissions
 import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.app_name
@@ -79,121 +80,131 @@ import java.io.File
  *  - one directory is handed to both the giza and the phoenix context, so a single install
  *    keeps a single place on disk rather than two named after different projects.
  */
-fun main() = application {
-    val appDir = remember { DesktopStoragePermissions.prepareApplicationDirectory(defaultGizaDir()) }
+fun main() {
+    val rawAppDir = defaultGizaDir()
+    val profileLock = DesktopProfileLock.acquire(rawAppDir)
+    val shutdownRelease = Thread { runCatching { profileLock.close() } }
+    Runtime.getRuntime().addShutdownHook(shutdownRelease)
+    try {
+        val appDir = DesktopStoragePermissions.prepareApplicationDirectory(rawAppDir)
+        application {
+            // Closed to the tray rather than quit, where there is a tray and syncing while closed is on:
+            // the process is what receives, so the window is only one way of looking at it. Some Linux
+            // sessions have no tray, and there closing quits, as it always did.
+            // docs/notifications-and-background-sync.md, Phase 12.
+            val trayAvailable = remember { ExperimentalFeatures.backgroundSync && SystemTray.isSupported() }
+            val trayState = rememberTrayState()
+            var windowVisible by remember { mutableStateOf(true) }
+            var toldStillRunning by remember { mutableStateOf(false) }
+            val appName = stringResource(Res.string.app_name)
+            val stillRunning = stringResource(Res.string.still_running)
+            val stillRunningDetail = stringResource(Res.string.still_running_detail)
 
-    // Closed to the tray rather than quit, where there is a tray and syncing while closed is on:
-    // the process is what receives, so the window is only one way of looking at it. Some Linux
-    // sessions have no tray, and there closing quits, as it always did.
-    // docs/notifications-and-background-sync.md, Phase 12.
-    val trayAvailable = remember { ExperimentalFeatures.backgroundSync && SystemTray.isSupported() }
-    val trayState = rememberTrayState()
-    var windowVisible by remember { mutableStateOf(true) }
-    var toldStillRunning by remember { mutableStateOf(false) }
-    val appName = stringResource(Res.string.app_name)
-    val stillRunning = stringResource(Res.string.still_running)
-    val stillRunningDetail = stringResource(Res.string.still_running_detail)
-
-    // A hidden window is nobody looking, whatever its lifecycle says; the policy posts for the
-    // room that was open in it.
-    LaunchedEffect(windowVisible) {
-        if (windowVisible) AppLifecycle.enteredForeground() else AppLifecycle.enteredBackground()
-    }
-
-    if (trayAvailable) {
-        DisposableEffect(trayState, appName) {
-            DesktopNotifier.appName = appName
-            DesktopNotifier.sink = { title, body -> trayState.sendNotification(Notification(title, body, Notification.Type.None)) }
-            onDispose { DesktopNotifier.sink = null }
-        }
-        Tray(
-            icon = painterResource(Res.drawable.compose_multiplatform),
-            state = trayState,
-            tooltip = appName,
-            onAction = { windowVisible = true },
-            menu = {
-                Item(stringResource(Res.string.tray_open), onClick = { windowVisible = true })
-                Item(stringResource(Res.string.tray_quit), onClick = ::exitApplication)
-            },
-        )
-    }
-
-    Window(
-        onCloseRequest = {
-            if (trayAvailable) {
-                windowVisible = false
-                if (!toldStillRunning) {
-                    toldStillRunning = true
-                    trayState.sendNotification(Notification(stillRunning, stillRunningDetail, Notification.Type.Info))
-                }
-            } else {
-                exitApplication()
+            // A hidden window is nobody looking, whatever its lifecycle says; the policy posts for the
+            // room that was open in it.
+            LaunchedEffect(windowVisible) {
+                if (windowVisible) AppLifecycle.enteredForeground() else AppLifecycle.enteredBackground()
             }
-        },
-        visible = windowVisible,
-        title = appName,
-        // The title bar and taskbar on Windows and X11. It is the in-app logo, the same one
-        // the QR codes carry. The installers' icons are the .icns/.ico/.png named in
-        // build.gradle.kts; the macOS dock and GNOME on Wayland take theirs from the bundle
-        // and the installed .desktop file, never from here (docs/giza-app-icon.md, Phase 4).
-        icon = painterResource(Res.drawable.compose_multiplatform),
-        // 1100dp is the expanded breakpoint -- 840 to 1199 -- which is the narrowest window
-        // M3 recommends two panes in, and so the smallest opening size at which a desktop
-        // user sees a desktop layout rather than a phone one stretched. It used to open at
-        // 480dp with a comment apologising for it; that was honest while the layouts had
-        // only ever been exercised at phone widths, and is no longer true.
-        //
-        // The content does not stretch to fill it. Screens are held to a readable measure
-        // and centred (see `readableContent`), so the extra width is margin, which is what
-        // M3's single-pane canonical layout does with a window wider than its content.
-        state = rememberWindowState(width = 1100.dp, height = 800.dp),
-    ) {
-        var unlocked by remember { mutableStateOf(false) }
 
-        // A floor rather than a preference. Compose Desktop has no minimum in WindowState,
-        // so without this the window can be dragged narrower than any layout in the app was
-        // written for -- and the compact breakpoint's own floor is a phone, not nothing.
-        // 400x600 is the narrowest window the phase's acceptance widths name.
-        LaunchedEffect(window) { window.minimumSize = Dimension(400, 600) }
+            if (trayAvailable) {
+                DisposableEffect(trayState, appName) {
+                    DesktopNotifier.appName = appName
+                    DesktopNotifier.sink = { title, body -> trayState.sendNotification(Notification(title, body, Notification.Type.None)) }
+                    onDispose { DesktopNotifier.sink = null }
+                }
+                Tray(
+                    icon = painterResource(Res.drawable.compose_multiplatform),
+                    state = trayState,
+                    tooltip = appName,
+                    onAction = { windowVisible = true },
+                    menu = {
+                        Item(stringResource(Res.string.tray_open), onClick = { windowVisible = true })
+                        Item(stringResource(Res.string.tray_quit), onClick = ::exitApplication)
+                    },
+                )
+            }
 
-        // GizaTheme wraps both branches, not just the app. PassphraseGate used to sit
-        // beside GizaApp -- which applies the theme itself -- so it composed under the
-        // default MaterialTheme and its colorScheme and typography were baseline M3
-        // rather than this app's. It is the first screen a desktop user sees.
-        //
-        // GizaApp still applies GizaTheme, so the unlocked branch is wrapped twice.
-        // That is deliberate: android and ios enter through GizaApp and would lose the
-        // theme entirely if it moved out, and a second application of the same values
-        // costs one composition of a CompositionLocalProvider.
-        GizaTheme {
-            if (unlocked) {
-                val navController = rememberNavController()
-                // After the passphrase, never before: the runtime's database and engines are
-                // the first things that read the key store. docs/notifications-and-background-sync.md, D4.
-                val runtime = remember {
-                    // A minimised window is reported as stopped, which would close every
-                    // subscription; a desktop process is not suspended, so it keeps them for as
-                    // long as it runs. docs/notifications-and-background-sync.md, Phase 8.
-                    AppLifecycle.keepConnected(AppLifecycle.KEEP_DESKTOP)
-                    val platformContext = PlatformContext(appDir)
-                    startPlatformNat64PrefixMonitoring(platformContext)
-                    GizaRuntime.getOrCreate {
-                        GizaRuntime(
-                            gizaGlobal = GizaGlobal(platformContext = platformContext),
-                            phoenixGlobal = PhoenixGlobal(
-                                ctx = fr.acinq.phoenix.utils.PlatformContext(applicationDir = appDir),
-                            ),
+            Window(
+                onCloseRequest = {
+                    if (trayAvailable) {
+                        windowVisible = false
+                        if (!toldStillRunning) {
+                            toldStillRunning = true
+                            trayState.sendNotification(Notification(stillRunning, stillRunningDetail, Notification.Type.Info))
+                        }
+                    } else {
+                        exitApplication()
+                    }
+                },
+                visible = windowVisible,
+                title = appName,
+                // The title bar and taskbar on Windows and X11. It is the in-app logo, the same one
+                // the QR codes carry. The installers' icons are the .icns/.ico/.png named in
+                // build.gradle.kts; the macOS dock and GNOME on Wayland take theirs from the bundle
+                // and the installed .desktop file, never from here (docs/giza-app-icon.md, Phase 4).
+                icon = painterResource(Res.drawable.compose_multiplatform),
+                // 1100dp is the expanded breakpoint -- 840 to 1199 -- which is the narrowest window
+                // M3 recommends two panes in, and so the smallest opening size at which a desktop
+                // user sees a desktop layout rather than a phone one stretched. It used to open at
+                // 480dp with a comment apologising for it; that was honest while the layouts had
+                // only ever been exercised at phone widths, and is no longer true.
+                //
+                // The content does not stretch to fill it. Screens are held to a readable measure
+                // and centred (see `readableContent`), so the extra width is margin, which is what
+                // M3's single-pane canonical layout does with a window wider than its content.
+                state = rememberWindowState(width = 1100.dp, height = 800.dp),
+            ) {
+                var unlocked by remember { mutableStateOf(false) }
+
+                // A floor rather than a preference. Compose Desktop has no minimum in WindowState,
+                // so without this the window can be dragged narrower than any layout in the app was
+                // written for -- and the compact breakpoint's own floor is a phone, not nothing.
+                // 400x600 is the narrowest window the phase's acceptance widths name.
+                LaunchedEffect(window) { window.minimumSize = Dimension(400, 600) }
+
+                // GizaTheme wraps both branches, not just the app. PassphraseGate used to sit
+                // beside GizaApp -- which applies the theme itself -- so it composed under the
+                // default MaterialTheme and its colorScheme and typography were baseline M3
+                // rather than this app's. It is the first screen a desktop user sees.
+                //
+                // GizaApp still applies GizaTheme, so the unlocked branch is wrapped twice.
+                // That is deliberate: android and ios enter through GizaApp and would lose the
+                // theme entirely if it moved out, and a second application of the same values
+                // costs one composition of a CompositionLocalProvider.
+                GizaTheme {
+                    if (unlocked) {
+                        val navController = rememberNavController()
+                        // After the passphrase, never before: the runtime's database and engines are
+                        // the first things that read the key store. docs/notifications-and-background-sync.md, D4.
+                        val runtime = remember {
+                            // A minimised window is reported as stopped, which would close every
+                            // subscription; a desktop process is not suspended, so it keeps them for as
+                            // long as it runs. docs/notifications-and-background-sync.md, Phase 8.
+                            AppLifecycle.keepConnected(AppLifecycle.KEEP_DESKTOP)
+                            val platformContext = PlatformContext(appDir)
+                            startPlatformNat64PrefixMonitoring(platformContext)
+                            GizaRuntime.getOrCreate {
+                                GizaRuntime(
+                                    gizaGlobal = GizaGlobal(platformContext = platformContext),
+                                    phoenixGlobal = PhoenixGlobal(
+                                        ctx = fr.acinq.phoenix.utils.PlatformContext(applicationDir = appDir),
+                                    ),
+                                )
+                            }
+                        }
+                        GizaApp(
+                            navController = navController,
+                            runtime = runtime,
                         )
+                    } else {
+                        PassphraseGate(appDir = appDir, onUnlocked = { unlocked = true })
                     }
                 }
-                GizaApp(
-                    navController = navController,
-                    runtime = runtime,
-                )
-            } else {
-                PassphraseGate(appDir = appDir, onUnlocked = { unlocked = true })
             }
         }
+    } finally {
+        runCatching { Runtime.getRuntime().removeShutdownHook(shutdownRelease) }
+        runCatching { profileLock.close() }
     }
 }
 

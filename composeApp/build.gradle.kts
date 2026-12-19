@@ -603,6 +603,59 @@ compose.desktop {
 }
 
 /**
+ * Splits a shell-like argument string into tokens, preserving spaces inside `'...'` or `"..."`
+ * and `\` escapes so paths such as `~/Library/Application Support/...` pass intact.
+ */
+private fun splitShellArgs(raw: String): List<String> {
+    val tokens = mutableListOf<String>()
+    val current = StringBuilder()
+    var inSingle = false
+    var inDouble = false
+    var escaping = false
+    var tokenStarted = false
+
+    for (ch in raw.trim()) {
+        when {
+            escaping -> {
+                current.append(ch)
+                escaping = false
+                tokenStarted = true
+            }
+            ch == '\\' && !inSingle -> {
+                escaping = true
+                tokenStarted = true
+            }
+            ch == '\'' && !inDouble -> {
+                inSingle = !inSingle
+                tokenStarted = true
+            }
+            ch == '"' && !inSingle -> {
+                inDouble = !inDouble
+                tokenStarted = true
+            }
+            ch.isWhitespace() && !inSingle && !inDouble -> {
+                if (tokenStarted) {
+                    tokens += current.toString()
+                    current.setLength(0)
+                    tokenStarted = false
+                }
+            }
+            else -> {
+                current.append(ch)
+                tokenStarted = true
+            }
+        }
+    }
+    require(!escaping && !inSingle && !inDouble) {
+        "Unterminated quote or escape in giza.uiDriverArgs"
+    }
+    if (tokenStarted) {
+        tokens += current.toString()
+    }
+    return tokens
+}
+
+/**
  * Test-only desktop runner exposing the local Unix-socket UI driver (`jvmTest` source set,
  * never packaged in `jvmMain` or native distributions).
  */
@@ -614,6 +667,6 @@ tasks.register<JavaExec>("runUiDriver") {
     classpath = files(jvmTestCompilation.output.allOutputs, jvmTestCompilation.runtimeDependencyFiles)
     mainClass.set("mobi.giza.desktop.driver.DesktopUiDriverMainKt")
     providers.gradleProperty("giza.uiDriverArgs").orNull?.let { raw ->
-        args(raw.trim().split(Regex("\\s+")).filter { it.isNotEmpty() })
+        args(splitShellArgs(raw))
     }
 }

@@ -31,8 +31,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import mobi.giza.compose.security.DesktopProfileLock
 import mobi.giza.compose.security.DesktopStoragePermissions
-import mobi.giza.compose.ui.composable.widgets.UiTestTags
 import mobi.giza.compose.ui.theme.GizaTheme
 import mobi.giza.desktop.PassphraseGate
 import java.io.BufferedReader
@@ -47,10 +47,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Base64
-import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -67,7 +67,7 @@ class DesktopUiDriverJvmTest {
         content: @Composable () -> Unit,
         block: (sockPath: Path, controller: UiDriverController) -> Unit,
     ) {
-        val dir = Files.createDirectories(Path.of("/tmp", "giza-drv-${UUID.randomUUID().toString().take(8)}"))
+        val dir = Files.createTempDirectory(Path.of("/tmp"), "giza-drv-")
         val sock = dir.resolve("ui.sock")
         val surface = HeadlessUiDriverSurface(width = 800, height = 600, density = 1.0f, content = content)
         val controller = UiDriverController(surface = surface, isUnlocked = isUnlocked)
@@ -339,5 +339,55 @@ class DesktopUiDriverJvmTest {
         assertFalse(fromCli.headless)
         assertEquals("/tmp/giza-cli-dir", fromCli.dataDir?.path)
         assertEquals("/tmp/s.sock", fromCli.socketPath?.toString())
+    }
+
+    @Test
+    fun `UiDriverServer refuses non-private parent directory and leaves no socket`() {
+        val nonPrivateDir = Files.createTempDirectory(Path.of("/tmp"), "giza-pub-")
+        val sock = nonPrivateDir.resolve("ui.sock")
+        val surface = HeadlessUiDriverSurface(width = 320, height = 240) { Text("x") }
+        val server = UiDriverServer(socketPath = sock, controller = UiDriverController(surface))
+        try {
+            Files.setPosixFilePermissions(nonPrivateDir, PosixFilePermissions.fromString("rwxr-xr-x"))
+            assertFailsWith<SecurityException> {
+                server.start()
+            }
+            assertFalse(Files.exists(sock))
+        } finally {
+            runCatching { server.close() }
+            runCatching { surface.close() }
+            nonPrivateDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `DesktopProfileLock enforces single active holder and rejects symlink lock`() {
+        val appDir = Files.createTempDirectory("giza-lock-").toFile()
+        try {
+            val first = DesktopProfileLock.acquire(appDir)
+            try {
+                assertFailsWith<IllegalStateException> {
+                    DesktopProfileLock.acquire(appDir)
+                }
+            } finally {
+                first.close()
+            }
+
+            // Re-acquiring succeeds once closed.
+            val second = DesktopProfileLock.acquire(appDir)
+            second.close()
+
+            // Symlinked lock file is rejected fail-closed.
+            val lockPath = appDir.toPath().resolve(DesktopProfileLock.LOCK_FILE_NAME)
+            Files.deleteIfExists(lockPath)
+            val target = appDir.toPath().resolve("other")
+            Files.writeString(target, "x")
+            Files.createSymbolicLink(lockPath, target)
+            assertFailsWith<SecurityException> {
+                DesktopProfileLock.acquire(appDir)
+            }
+        } finally {
+            appDir.deleteRecursively()
+        }
     }
 }

@@ -23,6 +23,7 @@ import mobi.giza.compose.defaultGizaDir
 import mobi.giza.compose.network.startPlatformNat64PrefixMonitoring
 import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.compose_multiplatform
+import mobi.giza.compose.security.DesktopProfileLock
 import mobi.giza.compose.security.DesktopStoragePermissions
 import mobi.giza.compose.ui.theme.GizaTheme
 import mobi.giza.desktop.PassphraseGate
@@ -109,19 +110,32 @@ internal fun parseDriverArgs(
 fun main(args: Array<String>) {
     val parsed = parseDriverArgs(args)
     val baseDir = parsed.dataDir?.absoluteFile ?: defaultGizaDir()
-    val appDir = DesktopStoragePermissions.prepareApplicationDirectory(baseDir)
-    val socketPath = (parsed.socketPath ?: appDir.toPath().resolve("ui-driver.sock"))
-        .toAbsolutePath()
-        .normalize()
+    val profileLock = DesktopProfileLock.acquire(baseDir)
+    val lockHook = Thread { runCatching { profileLock.close() } }
+    Runtime.getRuntime().addShutdownHook(lockHook)
+    try {
+        val appDir = DesktopStoragePermissions.prepareApplicationDirectory(baseDir)
+        val socketPath = (parsed.socketPath ?: appDir.toPath().resolve("ui-driver.sock"))
+            .toAbsolutePath()
+            .normalize()
 
-    if (parsed.headless) {
-        runHeadlessDriver(parsed, appDir, socketPath)
-    } else {
-        runWindowedDriver(parsed, appDir, socketPath)
+        if (parsed.headless) {
+            runHeadlessDriver(parsed, appDir, socketPath, profileLock)
+        } else {
+            runWindowedDriver(parsed, appDir, socketPath, profileLock)
+        }
+    } finally {
+        runCatching { Runtime.getRuntime().removeShutdownHook(lockHook) }
+        runCatching { profileLock.close() }
     }
 }
 
-private fun runHeadlessDriver(args: DriverArgs, appDir: File, socketPath: Path) {
+private fun runHeadlessDriver(
+    args: DriverArgs,
+    appDir: File,
+    socketPath: Path,
+    profileLock: DesktopProfileLock,
+) {
     System.setProperty("java.awt.headless", "true")
     val unlockedState = AtomicBoolean(false)
     val routeState = AtomicReference<String?>(null)
@@ -153,6 +167,7 @@ private fun runHeadlessDriver(args: DriverArgs, appDir: File, socketPath: Path) 
     val cleanup = Thread {
         runCatching { server.close() }
         runCatching { surface.close() }
+        runCatching { profileLock.close() }
     }
     Runtime.getRuntime().addShutdownHook(cleanup)
 
@@ -164,10 +179,16 @@ private fun runHeadlessDriver(args: DriverArgs, appDir: File, socketPath: Path) 
     runCatching { Runtime.getRuntime().removeShutdownHook(cleanup) }
     server.close()
     surface.close()
+    profileLock.close()
     exitProcess(0)
 }
 
-private fun runWindowedDriver(args: DriverArgs, appDir: File, socketPath: Path) {
+private fun runWindowedDriver(
+    args: DriverArgs,
+    appDir: File,
+    socketPath: Path,
+    profileLock: DesktopProfileLock,
+) {
     application {
         val unlockedState = remember { AtomicBoolean(false) }
         val routeState = remember { AtomicReference<String?>(null) }
@@ -176,6 +197,7 @@ private fun runWindowedDriver(args: DriverArgs, appDir: File, socketPath: Path) 
         Window(
             onCloseRequest = {
                 serverRef.getAndSet(null)?.close()
+                runCatching { profileLock.close() }
                 exitApplication()
             },
             title = args.title,
@@ -191,6 +213,7 @@ private fun runWindowedDriver(args: DriverArgs, appDir: File, socketPath: Path) 
                     window = window,
                     onClose = {
                         serverRef.getAndSet(null)?.close()
+                        runCatching { profileLock.close() }
                         exitApplication()
                     },
                 )
@@ -203,6 +226,7 @@ private fun runWindowedDriver(args: DriverArgs, appDir: File, socketPath: Path) 
                             Thread.sleep(40)
                             javax.swing.SwingUtilities.invokeLater {
                                 serverRef.getAndSet(null)?.close()
+                                runCatching { profileLock.close() }
                                 exitApplication()
                             }
                         }.apply { isDaemon = true }.start()

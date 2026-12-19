@@ -192,13 +192,14 @@ the same `resource-id` names.
 # 1. Local Linux desktop (flaco / bob)
 docs/tools/giza-ui --profile flaco tree
 
-# 2. Mac mini desktop over SSH (isolated profile via --data-dir)
-# On macmini: ./gradlew :composeApp:runUiDriver -Pgiza.uiDriverArgs="--headless --data-dir $HOME/Library/Application\ Support/giza-mac-flaco"
+# 2. Mac mini desktop over SSH (isolated profile via GIZA_UI_DRIVER_DATA_DIR or quoted --data-dir)
+# On macmini: GIZA_UI_DRIVER_DATA_DIR="$HOME/Library/Application Support/giza-mac-flaco" ./gradlew :composeApp:runUiDriver -Pgiza.uiDriverArgs="--headless"
 docs/tools/giza-ui --ssh macmini@192.168.0.129 --profile mac-flaco ping
 
-# 3. Attached Android device (SM_A566B via adb)
+# 3. Attached Android device (SM_A566B via adb; use --text-stdin for sensitive inputs)
 docs/tools/giza-ui --android --serial R5CY23WCEZJ tree
 docs/tools/giza-ui --android --serial R5CY23WCEZJ tap --tag chat-send-button
+printf '%s\n' "$MSG" | docs/tools/giza-ui --android --serial R5CY23WCEZJ type --tag chat-composer-input --text-stdin --submit
 
 # 4. Physical iPhone connected to macmini (standalone WebDriverAgent, zero app debug hooks)
 # Start WDA once in macmini's unlocked `build` tmux session:
