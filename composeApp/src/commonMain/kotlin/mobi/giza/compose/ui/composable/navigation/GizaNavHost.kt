@@ -1,6 +1,12 @@
 package mobi.giza.compose.ui.composable.navigation
 
 import com.vitorpamplona.quartz.nip46RemoteSigner.signer.NostrSignerRemote
+import mobi.giza.compose.security.rememberPlatformLocalAuthorizer
+import mobi.giza.compose.ui.composable.DevicesScreen
+import mobi.giza.compose.ui.composable.LinkDeviceScreen
+import mobi.giza.compose.ui.composable.navigation.routes.DevicesRoute
+import mobi.giza.compose.ui.composable.navigation.routes.LinkDeviceRoute
+import mobi.giza.compose.ui.view.model.DevicesViewModel
 import mobi.giza.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
 import mobi.giza.compose.ui.composable.navigation.routes.DeliveryReceiptsRoute
 import mobi.giza.compose.ui.composable.DeliveryReceiptsScreen
@@ -441,6 +447,12 @@ fun GizaNavHost(
             ?: flowOf(0)
     }.collectAsState(0)
 
+    val pendingDeviceLinks by remember(activeUserPublicKey) {
+        activeUserPublicKey
+            ?.let { publicKey -> runtime.observePendingDeviceLinkCount(publicKey) }
+            ?: flowOf(0)
+    }.collectAsState(0)
+
     // A tapped notification's room, opened once the identity it is for is the one running.
     // One for another profile waits for that profile. docs/notifications-and-background-sync.md, Phase 6.
     LaunchedEffect(activeUserPublicKey) {
@@ -528,6 +540,7 @@ fun GizaNavHost(
         activeUserPublicKey = activeUserPublicKey,
         activeProfileNostrEventId = activeProfileNostrEventId,
         unreadConversations = unreadConversations,
+        pendingDeviceLinks = pendingDeviceLinks,
     ) {
         NavHost(
             navController = navController,
@@ -953,10 +966,13 @@ fun GizaNavHost(
             composable<ActiveProfileRoute> { backStackEntry ->
                 val route = backStackEntry.toRoute<ActiveProfileRoute>()
 
+                val activeIdentityState by sovereignWalletViewModel.activeIdentity.collectAsState()
                 ActiveProfileScreen(
                     activeUserPublicKey = route.activeUserPublicKey,
                     nostrEventId = route.nostrEventId,
                     nostrRepository = databaseNostrRepository,
+                    hasLocalSecret = activeIdentityState?.supportsDeviceGroups == true,
+                    pendingDeviceLinks = pendingDeviceLinks,
                     onNavigateBack = {
                         navController.popBackStack()
                     },
@@ -1805,6 +1821,55 @@ fun GizaNavHost(
                     onNavigateBack = {
                         navController.popBackStack()
                     },
+                )
+            }
+            composable<DevicesRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<DevicesRoute>()
+                val devicesViewModel: DevicesViewModel = viewModel(
+                    factory = DevicesViewModel.factory(route.activeUserPublicKey, runtime),
+                )
+                val authorizer = rememberPlatformLocalAuthorizer(
+                    platformContext = runtime.gizaGlobal.platformContext,
+                    currentAccountPublicKey = { runtime.activeIdentity.value?.nostrPublicKey },
+                )
+
+                DevicesScreen(
+                    viewModel = devicesViewModel,
+                    authorizer = authorizer,
+                    onOpenLinkDevice = {
+                        navController.navigate(
+                            LinkDeviceRoute(
+                                activeUserPublicKey = route.activeUserPublicKey,
+                                incomingSessionId = null,
+                            ),
+                        )
+                    },
+                    onOpenIncomingRequest = { sessionId ->
+                        navController.navigate(
+                            LinkDeviceRoute(
+                                activeUserPublicKey = route.activeUserPublicKey,
+                                incomingSessionId = sessionId,
+                            ),
+                        )
+                    },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<LinkDeviceRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<LinkDeviceRoute>()
+                val devicesViewModel: DevicesViewModel = viewModel(
+                    factory = DevicesViewModel.factory(route.activeUserPublicKey, runtime),
+                )
+                val authorizer = rememberPlatformLocalAuthorizer(
+                    platformContext = runtime.gizaGlobal.platformContext,
+                    currentAccountPublicKey = { runtime.activeIdentity.value?.nostrPublicKey },
+                )
+
+                LinkDeviceScreen(
+                    viewModel = devicesViewModel,
+                    authorizer = authorizer,
+                    incomingSessionId = route.incomingSessionId,
+                    onNavigateBack = { navController.popBackStack() },
                 )
             }
             composable<ImplementationPendingRoute> { backStackEntry ->

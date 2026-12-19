@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import mobi.giza.compose.ui.composable.widgets.UiTestTags
 import mobi.giza.compose.resources.Res
+import mobi.giza.compose.resources.pending_device_links_badge
 import mobi.giza.compose.resources.unread_conversations
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -71,6 +72,7 @@ fun GizaNavigationSuite(
      * left out by the caller. docs/notifications-and-background-sync.md, Phase 4.
      */
     unreadConversations: Int = 0,
+    pendingDeviceLinks: Int = 0,
     content: @Composable () -> Unit,
 ) {
     val currentDestination: NavDestination? =
@@ -147,6 +149,15 @@ fun GizaNavigationSuite(
                                 badge = {
                                     Badge(modifier = Modifier.clearAndSetSemantics { contentDescription = description }) {
                                         Text(unreadConversations.toString())
+                                    }
+                                },
+                            ) { icon() }
+                        } else if (destination == TopLevelDestination.Profile && pendingDeviceLinks > 0) {
+                            val description = stringResource(Res.string.pending_device_links_badge, pendingDeviceLinks)
+                            BadgedBox(
+                                badge = {
+                                    Badge(modifier = Modifier.clearAndSetSemantics { contentDescription = description }) {
+                                        Text(pendingDeviceLinks.toString())
                                     }
                                 },
                             ) { icon() }
