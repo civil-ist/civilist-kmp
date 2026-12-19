@@ -500,6 +500,21 @@ class DeliveryReceiptsJvmTest {
         assertEquals(emptyList(), db.marmotInnerEventDao().getByKinds(listOf(DeliveryReceipt.KIND)))
     }
 
+    @Test
+    fun `what was owed before leaving is withheld without queueing into the closed room`(): Unit = runBlocking {
+        val roomId = marmotRoom()
+        settings.save(user, true)
+        fromAmethyst(roomId, "asks", arrayOf(DeliveryReceipt.REQUEST_TAG))
+        assertEquals(1, owed().size)
+
+        chats.leaveChatRoom(assertNotNull(db.chatRoomDao().findChatRoomById(roomId))) {}
+        assertNotNull(db.chatRoomDao().findChatRoomById(roomId)?.chatRoom?.leftGroupAt)
+
+        assertEquals(emptyList(), DeliveryReceipts.flush(db, user))
+        assertEquals(emptyList(), owed(), "a receipt owed by a former member was left unsent")
+        assertEquals(emptyList(), db.marmotInnerEventDao().getByKinds(listOf(DeliveryReceipt.KIND)))
+    }
+
     // -- Receiving (R7) ----------------------------------------------------------------------
 
     @Test

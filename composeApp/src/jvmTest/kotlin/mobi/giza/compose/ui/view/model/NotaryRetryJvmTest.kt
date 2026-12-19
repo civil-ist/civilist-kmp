@@ -254,6 +254,65 @@ class NotaryRetryJvmTest {
     }
 
     @Test
+    fun `failed delivery receipt flush retries after a later debt leaves the oldest unchanged`() = runTest {
+        val signer = ScriptedSigner(NostrSignerInternal(keyPair))
+        val oldest = Instant.fromEpochSeconds(1_700_000_000)
+        val owed = MutableSharedFlow<Instant?>(replay = 1, extraBufferCapacity = 4)
+        owed.tryEmit(oldest)
+        val flushAttempts = AtomicInteger(0)
+
+        val nostrRepo = object : NostrRepository by NostrRepository.NO_OP_NOSTR_REPOSITORY {
+            override suspend fun observeUnsignedNostrEvents(publicKey: HexKey): Flow<List<UnsignedNostrEvent>> = emptyFlow()
+        }
+        val chatRepo = object : ChatRepository by ChatRepository.NO_OP_CHAT_REPOSITORY {
+            override suspend fun observeUnsealedGiftWrapPayloads(publicKey: HexKey): Flow<List<GiftWrapPayload>> = emptyFlow()
+            override fun observeOldestOwedDeliveryReceipt(publicKey: HexKey): Flow<Instant?> = owed
+            override suspend fun flushDeliveryReceipts(publicKey: HexKey): Int {
+                if (flushAttempts.incrementAndGet() == 1) throw IllegalStateException("database locked")
+                owed.tryEmit(null)
+                return 1
+            }
+        }
+        val marmotRepo = object : MarmotRepository by MarmotRepository.NO_OP_MARMOT_KEY_PACKAGE_BUNDLE {
+            override suspend fun observeUnprocessedMarmotInnerEvents(publicKey: HexKey): Flow<List<MarmotInnerEvent>> = emptyFlow()
+            override suspend fun observeActiveMarmotKeyPackageBundles(publicKey: HexKey): Flow<List<MarmotKeyPackageBundle>> = emptyFlow()
+        }
+
+        val notaryScope = CoroutineScope(coroutineContext + Job())
+        try {
+            NotaryViewModel(
+                activeIdentityStateFlow = MutableStateFlow(remoteIdentity(signer)),
+                nostrRepository = nostrRepo,
+                chatRepository = chatRepo,
+                marmotRepository = marmotRepo,
+                scope = notaryScope,
+                initialRetryBackoff = 5.seconds,
+                maxRetryBackoff = 60.seconds,
+                maxTransientRetries = 1,
+                initialKeyPackageDelay = Duration.ZERO,
+                elapsedMillis = { testScheduler.currentTime },
+            )
+
+            runCurrent()
+            assertEquals(1, flushAttempts.get())
+
+            owed.tryEmit(oldest)
+            runCurrent()
+            assertEquals(1, flushAttempts.get(), "a later debt must not start a concurrent flush")
+
+            advanceTimeBy(4.seconds)
+            runCurrent()
+            assertEquals(1, flushAttempts.get(), "retry ran before its backoff")
+
+            advanceTimeBy(1.seconds)
+            runCurrent()
+            assertEquals(2, flushAttempts.get(), "unchanged oldest suppressed the retry after a later debt")
+        } finally {
+            notaryScope.cancel()
+        }
+    }
+
+    @Test
     fun `lone transient failures on gift wrap, marmot inner event, and key package bundle are automatically retried`() = runTest {
         val signer = ScriptedSigner(NostrSignerInternal(keyPair))
         val giftWrapAttempts = AtomicInteger(0)

@@ -123,6 +123,12 @@ object DeliveryReceipts {
 
         val queued = mutableListOf<MarmotInnerEvent>()
         owed.groupBy { it.chatRoomId }.forEach { (chatRoomId, rows) ->
+            val chatRoom = database.chatRoomDao().findChatRoomById(chatRoomId)?.chatRoom
+            if (chatRoom == null || chatRoom.leftGroupAt != null || chatRoom.toMlsGroup()?.isLocalMember() != true) {
+                logger.d("Withholding ${rows.size} receipt(s) in $chatRoomId: no live membership")
+                database.deliveryReceiptDao().markSent(rows.map { it.chatMessageId }, now, null)
+                return@forEach
+            }
             if (!everyoneAsks(database, userPublicKey, chatRoomId)) {
                 logger.d("Withholding ${rows.size} receipt(s) in $chatRoomId: not every member asks")
                 database.deliveryReceiptDao().markSent(rows.map { it.chatMessageId }, now, null)

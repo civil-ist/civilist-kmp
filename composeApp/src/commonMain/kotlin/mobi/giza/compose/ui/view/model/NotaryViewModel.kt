@@ -441,26 +441,27 @@ class NotaryViewModel(
      * a newer debt arriving during the wait does not restart it.
      */
     private suspend fun observeOwedDeliveryReceipts(publicKey: String) {
-        chatRepository.observeOldestOwedDeliveryReceipt(publicKey)
-            .distinctUntilChanged()
-            .collectLatest { oldest ->
-                if (oldest == null) return@collectLatest
-                val randomSeconds = kotlin.random.Random.nextLong(
-                    mobi.giza.compose.nostr.DeliveryReceipt.MIN_DELAY_SECONDS,
-                    mobi.giza.compose.nostr.DeliveryReceipt.MAX_DELAY_SECONDS + 1,
-                )
-                val dueAt = mobi.giza.compose.managers.DeliveryReceipts.dueAt(oldest, randomSeconds)
-                val wait = dueAt - kotlin.time.Clock.System.now()
-                if (wait.isPositive()) delay(wait)
-                try {
-                    chatRepository.flushDeliveryReceipts(publicKey)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // Left owed; the next debt, or the next start, tries again.
-                    logger.e("Could not send owed delivery receipts", e)
-                }
+        collectQueueWithRetry(
+            source = chatRepository.observeOldestOwedDeliveryReceipt(publicKey).map { listOfNotNull(it) },
+            rowKey = { publicKey },
+        ) { oldest ->
+            val randomSeconds = kotlin.random.Random.nextLong(
+                mobi.giza.compose.nostr.DeliveryReceipt.MIN_DELAY_SECONDS,
+                mobi.giza.compose.nostr.DeliveryReceipt.MAX_DELAY_SECONDS + 1,
+            )
+            val dueAt = mobi.giza.compose.managers.DeliveryReceipts.dueAt(oldest, randomSeconds)
+            val wait = dueAt - kotlin.time.Clock.System.now()
+            if (wait.isPositive()) delay(wait)
+            try {
+                chatRepository.flushDeliveryReceipts(publicKey)
+                NotarizationOutcome.SUCCEEDED
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.e("Could not send owed delivery receipts", e)
+                NotarizationOutcome.TRANSIENT_FAILURE
             }
+        }
     }
 
     /**
