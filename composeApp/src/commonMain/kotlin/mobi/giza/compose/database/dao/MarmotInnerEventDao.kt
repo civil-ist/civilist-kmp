@@ -4,6 +4,7 @@ import androidx.room3.Dao
 import androidx.room3.Query
 import androidx.room3.Transaction
 import androidx.room3.Upsert
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Instant
 import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.nostr.groupdm.GroupDmManifest
@@ -89,6 +90,18 @@ interface MarmotInnerEventDao {
 
     @Query("DELETE FROM MarmotInnerEvent WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query(
+        "DELETE FROM MarmotInnerEvent WHERE publicKey = :publicKey AND kind = :kind " +
+            "AND marmotGroupEventId IS NULL"
+    )
+    suspend fun deleteUnpublishedByPublicKeyAndKind(publicKey: HexKey, kind: Int): Int
+
+    @Query(
+        "DELETE FROM MarmotInnerEvent WHERE id = :id AND publicKey = :publicKey AND kind = :kind " +
+            "AND marmotGroupEventId IS NULL"
+    )
+    suspend fun deleteUnpublishedByIdAndPublicKeyAndKind(id: HexKey, publicKey: HexKey, kind: Int): Int
 
     /** Irreversibly removes purged inner payloads without breaking replay foreign keys. */
     @Query("UPDATE MarmotInnerEvent SET content = '', tags = '[]' WHERE id IN (:ids)")

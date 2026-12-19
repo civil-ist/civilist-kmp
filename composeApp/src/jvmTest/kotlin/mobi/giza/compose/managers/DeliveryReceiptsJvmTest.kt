@@ -272,6 +272,40 @@ class DeliveryReceiptsJvmTest {
         assertEquals(emptyList(), DeliveryReceipts.flush(db, user))
     }
 
+    @Test
+    fun `turning receipts off cancels a receipt queued but not sent`(): Unit = runBlocking {
+        val roomId = marmotRoom()
+        settings.save(user, true)
+        fromAmethyst(roomId, "asks", arrayOf(DeliveryReceipt.REQUEST_TAG))
+        val receipt = DeliveryReceipts.flush(db, user).single()
+        assertNull(receipt.marmotGroupEventId)
+
+        settings.save(user, false)
+        assertNull(db.marmotInnerEventDao().getById(receipt.id), "the queued receipt survived opt-out")
+
+        marmot.encryptAndSendMarmotInnerEvent(receipt, NostrSignerSync(userKeys))
+        assertNull(db.marmotInnerEventDao().getById(receipt.id), "the cancelled receipt was published")
+    }
+
+    @Test
+    fun `the send boundary drops a queued receipt after a direct opt-out write`(): Unit = runBlocking {
+        val roomId = marmotRoom()
+        settings.save(user, true)
+        fromAmethyst(roomId, "asks", arrayOf(DeliveryReceipt.REQUEST_TAG))
+        val receipt = DeliveryReceipts.flush(db, user).single()
+        db.deliveryReceiptDao().upsertSetting(
+            mobi.giza.compose.database.model.DeliveryReceiptSetting(
+                userPublicKey = user,
+                enabled = false,
+                updatedAt = kotlin.time.Clock.System.now(),
+            )
+        )
+
+        marmot.encryptAndSendMarmotInnerEvent(receipt, NostrSignerSync(userKeys))
+
+        assertNull(db.marmotInnerEventDao().getById(receipt.id), "the send boundary published an opted-out receipt")
+    }
+
     // -- Sending (R1, R2, R4) ----------------------------------------------------------------
 
     @Test

@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.DeliveryReceiptSetting
+import mobi.giza.compose.nostr.DeliveryReceipt
 
 /**
  * Whether an identity sends and asks for delivery receipts (docs/delivery-receipts.md, R3). On until
@@ -28,7 +29,13 @@ class DeliveryReceiptSettingsStore(private val database: GizaDatabase) {
     suspend fun save(userPublicKey: HexKey, enabled: Boolean) {
         database.withWriteTransaction {
             database.deliveryReceiptDao().upsertSetting(DeliveryReceiptSetting(userPublicKey, enabled, Clock.System.now()))
-            if (!enabled) database.deliveryReceiptDao().dropUnsent(userPublicKey)
+            if (!enabled) {
+                database.deliveryReceiptDao().dropUnsent(userPublicKey)
+                database.marmotInnerEventDao().deleteUnpublishedByPublicKeyAndKind(
+                    publicKey = userPublicKey,
+                    kind = DeliveryReceipt.KIND,
+                )
+            }
         }
     }
 

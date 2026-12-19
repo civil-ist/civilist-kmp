@@ -24,6 +24,7 @@ import mobi.giza.compose.database.model.MarmotKeyPackageBundle
 import mobi.giza.compose.database.model.UnsignedNostrEvent
 import mobi.giza.compose.exceptions.MarmotMissingChatGroupException
 import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.nostr.DeliveryReceipt
 import mobi.giza.compose.nostr.MarmotDirectMessage
 import mobi.giza.compose.nostr.MarmotProfile
 import mobi.giza.compose.repository.MarmotRepository
@@ -201,6 +202,20 @@ class DatabaseMarmotRepository(
         marmotInnerEvent: MarmotInnerEvent,
         signer: NostrSigner,
     ) {
+        // A queued receipt can outlive the setting change that made its author opt out. Drop it
+        // rather than broadcasting presence after that choice, even when the queue emission was old.
+        if (
+            marmotInnerEvent.kind == DeliveryReceipt.KIND &&
+            !DeliveryReceiptSettingsStore(database).isEnabled(signer.pubKey)
+        ) {
+            database.marmotInnerEventDao().deleteUnpublishedByIdAndPublicKeyAndKind(
+                id = marmotInnerEvent.id,
+                publicKey = signer.pubKey,
+                kind = DeliveryReceipt.KIND,
+            )
+            return
+        }
+
         val localChatRoom = database.chatRoomDao().findChatRoomById(marmotInnerEvent.chatRoomId)
             ?: throw MarmotMissingChatGroupException(
                 "Cannot send ${marmotInnerEvent.id}: no chat room ${marmotInnerEvent.chatRoomId}"
