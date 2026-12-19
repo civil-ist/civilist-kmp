@@ -21,6 +21,9 @@ import mobi.giza.compose.database.crypto.EncryptedGroupDmDao
 import mobi.giza.compose.database.crypto.EncryptedInboxKeyDao
 import mobi.giza.compose.database.crypto.EncryptedKeyShareDao
 import mobi.giza.compose.database.crypto.EncryptedMarmotCommitResultDao
+import mobi.giza.compose.database.crypto.EncryptedMarmotDeviceGroupBlobDao
+import mobi.giza.compose.database.crypto.EncryptedMarmotDeviceGroupRetainedEpochDao
+import mobi.giza.compose.database.crypto.EncryptedMarmotDeviceGroupStateDao
 import mobi.giza.compose.database.crypto.EncryptedMarmotKeyPackageBundleDao
 import mobi.giza.compose.database.crypto.EncryptedMarmotPublishObligationDao
 import mobi.giza.compose.database.crypto.EncryptedMarmotRetainedEpochSecretDao
@@ -71,6 +74,9 @@ import mobi.giza.compose.database.dao.MarmotRoutingDao
 import mobi.giza.compose.database.dao.MarmotPublishObligationDao
 import mobi.giza.compose.database.dao.MarmotKeyPackageDao
 import mobi.giza.compose.database.dao.MarmotRetainedEpochSecretDao
+import mobi.giza.compose.database.dao.MarmotDeviceGroupBlobDao
+import mobi.giza.compose.database.dao.MarmotDeviceGroupRetainedEpochDao
+import mobi.giza.compose.database.dao.MarmotDeviceGroupStateDao
 import mobi.giza.compose.database.dao.MarmotSenderRatchetDao
 import mobi.giza.compose.database.dao.MentionDao
 import mobi.giza.compose.database.dao.NegentropySynchronizeRequestDao
@@ -149,6 +155,9 @@ import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.MarmotKeyPackage
 import mobi.giza.compose.database.model.MarmotKeyPackageBundle
 import mobi.giza.compose.database.model.MarmotRouting
+import mobi.giza.compose.database.model.MarmotDeviceGroupBlob
+import mobi.giza.compose.database.model.MarmotDeviceGroupRetainedEpoch
+import mobi.giza.compose.database.model.MarmotDeviceGroupState
 import mobi.giza.compose.database.model.MarmotPublishObligation
 import mobi.giza.compose.database.model.MarmotOutboundGate
 import mobi.giza.compose.managers.MarmotEngine
@@ -260,6 +269,9 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         MarmotKeyPackage::class,
         MarmotKeyPackageBundle::class,
         MarmotRouting::class,
+        MarmotDeviceGroupBlob::class,
+        MarmotDeviceGroupRetainedEpoch::class,
+        MarmotDeviceGroupState::class,
         MarmotPublishObligation::class,
         MarmotOutboundGate::class,
         MarmotRetainedEpochSecret::class,
@@ -283,7 +295,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         UnsignedNostrEvent::class,
         Zap::class
     ],
-    version = 66,
+    version = 67,
     autoMigrations = [
         // v2 only adds the DkgSession/DkgParticipantMessage tables, so Room can
         // generate the migration itself — nothing existing changes shape.
@@ -650,6 +662,8 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         AutoMigration(from = 64, to = 65),
         // v66 adds the durable group-DM expiry ledger. Existing messages are enrolled by the sweeper.
         AutoMigration(from = 65, to = 66),
+        // v67 adds encrypted, room-independent device-group state and upstream snapshots.
+        AutoMigration(from = 66, to = 67),
     ]
 )
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -767,6 +781,15 @@ abstract class GizaDatabase: RoomDatabase() {
     private val encryptedGovernanceProposalDao: GovernanceProposalDao by lazy {
         EncryptedGovernanceProposalDao(this, rawGovernanceProposalDao(), secretCipherHolder)
     }
+    private val encryptedMarmotDeviceGroupBlobDao: MarmotDeviceGroupBlobDao by lazy {
+        EncryptedMarmotDeviceGroupBlobDao(this, rawMarmotDeviceGroupBlobDao(), secretCipherHolder)
+    }
+    private val encryptedMarmotDeviceGroupStateDao: MarmotDeviceGroupStateDao by lazy {
+        EncryptedMarmotDeviceGroupStateDao(this, rawMarmotDeviceGroupStateDao(), secretCipherHolder)
+    }
+    private val encryptedMarmotDeviceGroupRetainedEpochDao: MarmotDeviceGroupRetainedEpochDao by lazy {
+        EncryptedMarmotDeviceGroupRetainedEpochDao(this, rawMarmotDeviceGroupRetainedEpochDao(), secretCipherHolder)
+    }
     private val encryptedMarmotPublishObligationDao: MarmotPublishObligationDao by lazy {
         EncryptedMarmotPublishObligationDao(this, rawMarmotPublishObligationDao(), secretCipherHolder)
     }
@@ -861,6 +884,12 @@ abstract class GizaDatabase: RoomDatabase() {
     internal abstract fun rawMarmotKeyPackageBundleDao(): MarmotKeyPackageBundleDao
     fun marmotKeyPackageBundleDao(): MarmotKeyPackageBundleDao = encryptedMarmotKeyPackageBundleDao
     abstract fun marmotRoutingDao(): MarmotRoutingDao
+    internal abstract fun rawMarmotDeviceGroupBlobDao(): MarmotDeviceGroupBlobDao
+    fun marmotDeviceGroupBlobDao(): MarmotDeviceGroupBlobDao = encryptedMarmotDeviceGroupBlobDao
+    internal abstract fun rawMarmotDeviceGroupStateDao(): MarmotDeviceGroupStateDao
+    fun marmotDeviceGroupStateDao(): MarmotDeviceGroupStateDao = encryptedMarmotDeviceGroupStateDao
+    internal abstract fun rawMarmotDeviceGroupRetainedEpochDao(): MarmotDeviceGroupRetainedEpochDao
+    fun marmotDeviceGroupRetainedEpochDao(): MarmotDeviceGroupRetainedEpochDao = encryptedMarmotDeviceGroupRetainedEpochDao
     internal abstract fun rawMarmotPublishObligationDao(): MarmotPublishObligationDao
     fun marmotPublishObligationDao(): MarmotPublishObligationDao = encryptedMarmotPublishObligationDao
 

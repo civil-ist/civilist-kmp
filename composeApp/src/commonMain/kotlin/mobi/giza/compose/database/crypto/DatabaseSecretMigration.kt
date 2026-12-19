@@ -1624,6 +1624,21 @@ object DatabaseSecretMigration {
             pkColumns = listOf(PkColumn("id")),
             secretColumns = listOf("preCommitExporterSecret", "framedCommitBytes", "rejectedObligationBytes"),
         ),
+        BlobTableSpec(
+            table = "MarmotDeviceGroupBlob",
+            pkColumns = listOf(PkColumn("ownerPublicKey"), PkColumn("name")),
+            secretColumns = listOf("bytes"),
+        ),
+        BlobTableSpec(
+            table = "MarmotDeviceGroupState",
+            pkColumns = listOf(PkColumn("ownerPublicKey"), PkColumn("nostrGroupId")),
+            secretColumns = listOf("state", "senderRatchet", "convergenceWindow"),
+        ),
+        BlobTableSpec(
+            table = "MarmotDeviceGroupRetainedEpoch",
+            pkColumns = listOf(PkColumn("ownerPublicKey"), PkColumn("nostrGroupId"), PkColumn("epoch", isInteger = true)),
+            secretColumns = listOf("record"),
+        ),
     )
 
     internal fun readApplicationId(connection: SQLiteConnection): Long =

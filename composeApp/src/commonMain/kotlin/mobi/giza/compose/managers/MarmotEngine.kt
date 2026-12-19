@@ -94,6 +94,7 @@ class MarmotEngine(
     private val database: GizaDatabase,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     managerFactory: (RoomMlsGroupStateStore, RoomPublishObligationStore) -> MarmotManager? = { _, _ -> null },
+    private val restorePreflight: suspend () -> Unit = {},
 ) {
     private val logger = Logger.withTag("MarmotEngine")
 
@@ -308,11 +309,16 @@ class MarmotEngine(
         if (restored) return
         restoreMutex.withLock {
             if (restored) return
-            groupManager.restoreAll()
-            groupManager.activeGroupIds().forEach { inbound.trackGroup(it) }
-            // After the groups: an obligation restored names states of a group the
-            // manager has to hold already.
-            gate.restore()
+            if (manager != null) {
+                restorePreflight()
+                manager.restoreAll()
+            } else {
+                groupManager.restoreAll()
+                groupManager.activeGroupIds().forEach { inbound.trackGroup(it) }
+                // After the groups: an obligation restored names states of a group the
+                // manager has to hold already.
+                gate.restore()
+            }
             restored = true
             logger.d("Restored ${groupManager.activeGroupIds().size} group(s)")
         }
