@@ -318,105 +318,110 @@ class MarmotDeviceGroupLiveJvmTest {
         JvmKeyStore.unlock("giza-device-live".toCharArray(), directory)
         keyStoreEncryption("PHOENIX_KEY_NO_AUTH", byteArrayOf(0))
         DisposableWokRelay().use { relay ->
-            relay.start()
-            val account = KeyPair()
-            val a = LiveDevice(account, directory.resolve("a"), relay.url).also { devices += it }
-            val b = LiveDevice(account, directory.resolve("b"), relay.url).also { devices += it }
             try {
-                a.start()
-                b.start()
-                assertSame(a.manager.groupManager, a.engine.groupManager)
-                assertSame(b.manager.groupManager, b.engine.groupManager)
+                relay.start()
+                val account = KeyPair()
+                val a = LiveDevice(account, directory.resolve("a"), relay.url).also { devices += it }
+                val b = LiveDevice(account, directory.resolve("b"), relay.url).also { devices += it }
+                try {
+                    a.start()
+                    b.start()
+                    assertSame(a.manager.groupManager, a.engine.groupManager)
+                    assertSame(b.manager.groupManager, b.engine.groupManager)
 
-                val session = b.router.startPairing()
-                eventually { if (a.router.answerPairing(session)) Unit else null }
-                eventually {
-                    runCatching { a.router.confirmExistingDevice(session) }.getOrNull()?.let { if (it) Unit else null }
+                    val session = b.router.startPairing()
+                    eventually { if (a.router.answerPairing(session)) Unit else null }
+                    eventually {
+                        runCatching { a.router.confirmExistingDevice(session) }.getOrNull()?.let { if (it) Unit else null }
+                    }
+                    // Drop Welcome delivery over the network until A cold-restarts, proving durable retry
+                    a.blockGiftWrapNetwork = true
+                    eventually { if (b.router.confirmNewDevice()) Unit else null }
+                    val groupId = eventually { a.groups.deviceGroupNostrId() }
+                    val storesA = checkNotNull(a.engine.deviceStores)
+                    val persistedWelcome = eventually { storesA.loadPendingLinkWelcomes().singleOrNull() }
+                    eventually { a.publications.lastOrNull { it.event.id == persistedWelcome.eventId } }
+                    a.pause()
+                    assertNull(b.groups.deviceGroupNostrId())
+
+                    a.blockGiftWrapNetwork = false
+                    a.restart()
+                    assertTrue(checkNotNull(a.engine.deviceStores).loadPendingLinkWelcomes().isEmpty())
+                    assertTrue(a.publications.count { it.event.id == persistedWelcome.eventId } >= 2)
+                    val retriedWelcome = a.publications.last { it.event.id == persistedWelcome.eventId }
+                    assertEquals(persistedWelcome.eventJson, retriedWelcome.json)
+
+                    eventually {
+                        val made = a.groups.trust().approvals.singleOrNull()?.outcome == DeviceGroupTrust.Outcome.MADE
+                        if (made && !b.groups.firstCommitDue() && b.groups.deviceGroupNostrId() == groupId) Unit else null
+                    }
+                    assertEquals(groupId, b.groups.deviceGroupNostrId())
+                    assertTrue(a.groups.claims(groupId).isNotEmpty())
+                    assertTrue(a.db.marmotPublishObligationDao().getAll().isEmpty())
+                    assertTrue(b.db.marmotPublishObligationDao().getAll().isEmpty())
+                    a.publications.filter { it.event.kind == GiftWrapEvent.KIND }.forEach {
+                        assertTrue(it.event.tags.any { tag -> tag.size >= 2 && tag[0] == "expiration" })
+                    }
+                    assertHiddenSideEffectsAbsent(a, groupId)
+                    assertHiddenSideEffectsAbsent(b, groupId)
+
+                    val rosterBefore = a.groups.roster()
+                    a.restart()
+                    b.restart()
+                    assertEquals(rosterBefore, a.groups.roster())
+                    assertEquals(rosterBefore, b.groups.roster())
+                    assertEquals(groupId, a.groups.deviceGroupNostrId())
+                    assertEquals(groupId, b.groups.deviceGroupNostrId())
+
+                    val epochBefore = a.manager.groupManager.getGroup(groupId)!!.epoch
+                    val postRestart = assertNotNull(a.groups.applyStaged(a.groups.stageAnnouncement("a1".repeat(32))).event)
+                    assertNotNull(postRestart)
+                    eventually {
+                        val other = b.manager.groupManager.getGroup(groupId)
+                        if (other != null && other.epoch > epochBefore) Unit else null
+                    }
+                    assertEquals(a.manager.groupManager.getGroup(groupId)!!.epoch, b.manager.groupManager.getGroup(groupId)!!.epoch)
+
+                    a.pause()
+                    a.dropOk = true
+                    val pendingEpoch = a.manager.groupManager.getGroup(groupId)!!.epoch
+                    val unconfirmed = a.groups.applyStaged(a.groups.stageAnnouncement("b2".repeat(32)))
+                    assertNull(unconfirmed.event)
+                    assertEquals(pendingEpoch, a.manager.groupManager.getGroup(groupId)!!.epoch)
+                    assertEquals(GroupLifecycleState.PENDING_PUBLISH, a.engine.gate.lifecycle(groupId))
+                    assertEquals(1, a.db.marmotPublishObligationDao().getAll().size)
+                    val original = a.publications.last { it.event.kind == GroupEvent.KIND }
+
+                    a.dropOk = false
+                    a.restart()
+                    val retried = a.publications.last { it.event.kind == GroupEvent.KIND }
+                    assertEquals(original.json, retried.json)
+                    assertEquals(original.relays, retried.relays)
+                    assertTrue(a.db.marmotPublishObligationDao().getAll().isEmpty())
+                    assertEquals(GroupLifecycleState.STABLE, a.engine.gate.lifecycle(groupId))
+                    eventually {
+                        val left = a.manager.groupManager.getGroup(groupId)
+                        val right = b.manager.groupManager.getGroup(groupId)
+                        if (left != null && right != null && left.epoch == right.epoch && left.epoch > pendingEpoch) Unit else null
+                    }
+                    assertContentEquals(
+                        a.manager.groupManager.getGroup(groupId)!!.epochAuthenticator,
+                        b.manager.groupManager.getGroup(groupId)!!.epochAuthenticator,
+                    )
+
+                    assertNotNull(a.groups.applyStaged(a.groups.stageAnnouncement("c3".repeat(32))).event)
+                    assertTrue(a.db.marmotPublishObligationDao().getAll().isEmpty())
+                    assertHiddenSideEffectsAbsent(a, groupId)
+                    assertHiddenSideEffectsAbsent(b, groupId)
+                } finally {
+                    a.close()
+                    b.close()
+                    JvmKeyStore.lock()
+                    directory.deleteRecursively()
                 }
-                // Drop Welcome delivery over the network until A cold-restarts, proving durable retry
-                a.blockGiftWrapNetwork = true
-                eventually { if (b.router.confirmNewDevice()) Unit else null }
-                val groupId = eventually { a.groups.deviceGroupNostrId() }
-                val storesA = checkNotNull(a.engine.deviceStores)
-                val persistedWelcome = eventually { storesA.loadPendingLinkWelcomes().singleOrNull() }
-                eventually { a.publications.lastOrNull { it.event.id == persistedWelcome.eventId } }
-                a.pause()
-                assertNull(b.groups.deviceGroupNostrId())
-
-                a.blockGiftWrapNetwork = false
-                a.restart()
-                assertTrue(checkNotNull(a.engine.deviceStores).loadPendingLinkWelcomes().isEmpty())
-                assertTrue(a.publications.count { it.event.id == persistedWelcome.eventId } >= 2)
-                val retriedWelcome = a.publications.last { it.event.id == persistedWelcome.eventId }
-                assertEquals(persistedWelcome.eventJson, retriedWelcome.json)
-
-                eventually {
-                    val made = a.groups.trust().approvals.singleOrNull()?.outcome == DeviceGroupTrust.Outcome.MADE
-                    if (made && !b.groups.firstCommitDue() && b.groups.deviceGroupNostrId() == groupId) Unit else null
-                }
-                assertEquals(groupId, b.groups.deviceGroupNostrId())
-                assertTrue(a.groups.claims(groupId).isNotEmpty())
-                assertTrue(a.db.marmotPublishObligationDao().getAll().isEmpty())
-                assertTrue(b.db.marmotPublishObligationDao().getAll().isEmpty())
-                a.publications.filter { it.event.kind == GiftWrapEvent.KIND }.forEach {
-                    assertTrue(it.event.tags.any { tag -> tag.size >= 2 && tag[0] == "expiration" })
-                }
-                assertHiddenSideEffectsAbsent(a, groupId)
-                assertHiddenSideEffectsAbsent(b, groupId)
-
-                val rosterBefore = a.groups.roster()
-                a.restart()
-                b.restart()
-                assertEquals(rosterBefore, a.groups.roster())
-                assertEquals(rosterBefore, b.groups.roster())
-                assertEquals(groupId, a.groups.deviceGroupNostrId())
-                assertEquals(groupId, b.groups.deviceGroupNostrId())
-
-                val epochBefore = a.manager.groupManager.getGroup(groupId)!!.epoch
-                val postRestart = assertNotNull(a.groups.applyStaged(a.groups.stageAnnouncement("a1".repeat(32))).event)
-                assertNotNull(postRestart)
-                eventually {
-                    val other = b.manager.groupManager.getGroup(groupId)
-                    if (other != null && other.epoch > epochBefore) Unit else null
-                }
-                assertEquals(a.manager.groupManager.getGroup(groupId)!!.epoch, b.manager.groupManager.getGroup(groupId)!!.epoch)
-
-                a.pause()
-                a.dropOk = true
-                val pendingEpoch = a.manager.groupManager.getGroup(groupId)!!.epoch
-                val unconfirmed = a.groups.applyStaged(a.groups.stageAnnouncement("b2".repeat(32)))
-                assertNull(unconfirmed.event)
-                assertEquals(pendingEpoch, a.manager.groupManager.getGroup(groupId)!!.epoch)
-                assertEquals(GroupLifecycleState.PENDING_PUBLISH, a.engine.gate.lifecycle(groupId))
-                assertEquals(1, a.db.marmotPublishObligationDao().getAll().size)
-                val original = a.publications.last { it.event.kind == GroupEvent.KIND }
-
-                a.dropOk = false
-                a.restart()
-                val retried = a.publications.last { it.event.kind == GroupEvent.KIND }
-                assertEquals(original.json, retried.json)
-                assertEquals(original.relays, retried.relays)
-                assertTrue(a.db.marmotPublishObligationDao().getAll().isEmpty())
-                assertEquals(GroupLifecycleState.STABLE, a.engine.gate.lifecycle(groupId))
-                eventually {
-                    val left = a.manager.groupManager.getGroup(groupId)
-                    val right = b.manager.groupManager.getGroup(groupId)
-                    if (left != null && right != null && left.epoch == right.epoch && left.epoch > pendingEpoch) Unit else null
-                }
-                assertContentEquals(
-                    a.manager.groupManager.getGroup(groupId)!!.epochAuthenticator,
-                    b.manager.groupManager.getGroup(groupId)!!.epochAuthenticator,
-                )
-
-                assertNotNull(a.groups.applyStaged(a.groups.stageAnnouncement("c3".repeat(32))).event)
-                assertTrue(a.db.marmotPublishObligationDao().getAll().isEmpty())
-                assertHiddenSideEffectsAbsent(a, groupId)
-                assertHiddenSideEffectsAbsent(b, groupId)
-            } finally {
-                a.close()
-                b.close()
-                JvmKeyStore.lock()
-                directory.deleteRecursively()
+            } catch (failure: Throwable) {
+                runCatching { relay.preserveLog() }.onFailure { failure.addSuppressed(it) }
+                throw failure
             }
         }
     }

@@ -13,8 +13,21 @@ class DisposableWokRelay : AutoCloseable {
     private val port: Int = ServerSocket(0).use { it.localPort }
     val url: String = "ws://127.0.0.1:$port"
     private var process: Process? = null
+    private var preservedLogPath: Path? = null
+
+    internal fun workingDirectory(): Path = directory
 
     fun start() {
+        try {
+            startRelay()
+        } catch (failure: Throwable) {
+            runCatching { preserveLog() }.onFailure { failure.addSuppressed(it) }
+            close()
+            throw failure
+        }
+    }
+
+    private fun startRelay() {
         val binary = System.getenv("GIZA_E2E_WOK_BIN")
             ?.let { Path.of(it) }
             ?.takeIf { Files.isExecutable(it) }
@@ -68,12 +81,26 @@ class DisposableWokRelay : AutoCloseable {
         }
     }.getOrDefault(false)
 
+    /** Keeps a failure-artifact copy after [close] removes the original relay directory. */
+    fun preserveLog(): Path? {
+        preservedLogPath?.let { return it }
+        val source = directory.resolve("wok.log")
+        if (!Files.exists(source)) return null
+        val preserved = Files.createTempDirectory("giza-compose-wok-preserved-")
+        val copied = preserved.resolve("wok.log")
+        Files.copy(source, copied)
+        preservedLogPath = copied
+        return copied
+    }
+
     override fun close() {
         process?.let { proc ->
             proc.destroy()
             if (!proc.waitFor(5, TimeUnit.SECONDS)) {
                 proc.destroyForcibly()
-                proc.waitFor(5, TimeUnit.SECONDS)
+                check(proc.waitFor(5, TimeUnit.SECONDS)) {
+                    "wok did not terminate after forced shutdown; state retained at $directory"
+                }
             }
         }
         process = null

@@ -402,8 +402,9 @@ Magpie mirror, against the relay itself, and against Bennu's `bennu-kmp` at `2db
    `GiftWrapPayload` with `ON DELETE CASCADE`, so deleting a payload deletes its chat line. The
    debug log of the rumor JSON in `sealGiftWrapPayload` is real, and Phase 3 removes it.
 8. **Participants.** `createNip17ChatRoom` puts the local user in the room, and
-   `persistInboundChatMessage` already discards "our own message coming back". The self-copy is
-   sealed.
+   `persistInboundChatMessage` deduplicates own-account echoes matching the canonical
+   rumor hash while filing own-account messages from sibling devices as sent
+   (`isUserMessage = true`). The self-copy is sealed.
 9. **The Welcome.** marmot-kmp's own `WelcomeGiftWrap` sets no expiration, and its sources say
    nothing about a Welcome's lifetime. The seven-day floor stands.
 

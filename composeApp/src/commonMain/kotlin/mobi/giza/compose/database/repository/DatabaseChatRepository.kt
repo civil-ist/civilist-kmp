@@ -514,45 +514,37 @@ class DatabaseChatRepository(
 
     override fun observeNip17RumorAliasesByChatRoomId(chatRoomId: String): Flow<Map<HexKey, HexKey>> =
         database.giftWrapPayloadDao()
-            .observeByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND)
-            .map { payloads ->
-                buildMap {
-                    for (payload in payloads) {
-                        val localId = payload.id.lowercase()
-                        val rumorId = payload.rumorEventId()
-                        if (rumorId != localId) {
-                            put(rumorId, localId)
-                        }
-                    }
-                }
-            }
+            .observeFiledByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND)
+            .map { it.toRumorAliasMap() }
 
     override fun observeChatReactionsByChatRoomId(chatRoomId: String): Flow<List<ChatReaction>> =
         combine(
             database.chatReactionDao().observeByChatRoomId(chatRoomId),
-            database.giftWrapPayloadDao().observeByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND),
+            database.giftWrapPayloadDao().observeFiledByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND),
         ) { reactions, nip17MessagePayloads ->
             // Inbound NIP-17 messages store `ChatMessage.giftWrapPayloadId = seal.id`, while
             // NIP-25 reactions reference the canonical NIP-59 rumor hash. Map rumor -> local row id
             // for UI attachment without mutating stored protocol IDs.
-            val payloadIdByRumorId = buildMap {
-                for (payload in nip17MessagePayloads) {
-                    val localId = payload.id.lowercase()
-                    val rumorId = payload.rumorEventId()
-                    if (rumorId != localId) {
-                        put(rumorId, localId)
-                    }
-                }
-            }
+            val payloadIdByRumorId = nip17MessagePayloads.toRumorAliasMap()
             if (payloadIdByRumorId.isEmpty()) {
                 reactions
             } else {
                 reactions.map { reaction ->
-                    val mappedTarget = payloadIdByRumorId[reaction.targetEventId]
+                    val mappedTarget = payloadIdByRumorId[reaction.targetEventId.lowercase()]
                     if (mappedTarget != null) reaction.copy(targetEventId = mappedTarget) else reaction
                 }
             }
         }
+
+    private fun List<GiftWrapPayload>.toRumorAliasMap(): Map<HexKey, HexKey> = buildMap {
+        for (payload in this@toRumorAliasMap) {
+            val localId = payload.id.lowercase()
+            val rumorId = payload.rumorEventId()
+            if (rumorId != localId) {
+                put(rumorId, localId)
+            }
+        }
+    }
 
     override suspend fun toggleReaction(
         localChatRoom: LocalChatRoom,
@@ -1272,22 +1264,24 @@ class DatabaseChatRepository(
                 chatRoomId = localChatRoom.chatRoom.id,
                 publicKey = localChatRoom.chatRoom.userPublicKey
             )
-            database.giftWrapPayloadDao().upsert(payload)
+            database.withWriteTransaction {
+                database.giftWrapPayloadDao().upsert(payload)
 
-            database.chatMessageDao().upsert(
-                ChatMessage(
-                    content = text,
-                    chatRoomId = localChatRoom.chatRoom.id,
-                    senderPublicKey = localChatRoom.chatRoom.userPublicKey,
-                    isUserMessage = true,
-                    giftWrapPayloadId = giftWrapPayloadId,
-                    marmotGroupEventId = null,
-                    marmotInnerEventId = null,
-                    replyToMessageId = effectiveReplyToMessageId,
-                    replyToEventId = canonicalReplyToEventId,
-                    expiresAt = payload.expiresAt,
+                database.chatMessageDao().upsert(
+                    ChatMessage(
+                        content = text,
+                        chatRoomId = localChatRoom.chatRoom.id,
+                        senderPublicKey = localChatRoom.chatRoom.userPublicKey,
+                        isUserMessage = true,
+                        giftWrapPayloadId = giftWrapPayloadId,
+                        marmotGroupEventId = null,
+                        marmotInnerEventId = null,
+                        replyToMessageId = effectiveReplyToMessageId,
+                        replyToEventId = canonicalReplyToEventId,
+                        expiresAt = payload.expiresAt,
+                    )
                 )
-            )
+            }
         }
     }
 

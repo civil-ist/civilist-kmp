@@ -49,6 +49,16 @@ interface ChatMessageDao {
     @Query("SELECT * FROM ChatMessage WHERE giftWrapPayloadId = :giftWrapPayloadId ORDER BY createdAt DESC")
     suspend fun getChatMessagesByGiftWrapPayloadId(giftWrapPayloadId: HexKey): ChatMessage?
 
+    @Query(
+        "SELECT * FROM ChatMessage WHERE chatRoomId = :chatRoomId " +
+            "AND LOWER(giftWrapPayloadId) = LOWER(:giftWrapPayloadId) " +
+            "ORDER BY createdAt DESC LIMIT 1"
+    )
+    suspend fun getChatMessageByRoomAndGiftWrapPayloadId(
+        chatRoomId: String,
+        giftWrapPayloadId: HexKey,
+    ): ChatMessage?
+
     @Query("SELECT * FROM ChatMessage WHERE marmotInnerEventId = :marmotInnerEventId ORDER BY createdAt DESC")
     suspend fun getChatMessagesByMarmotInnerEventId(marmotInnerEventId: HexKey): ChatMessage?
 
