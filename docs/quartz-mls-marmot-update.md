@@ -1,12 +1,19 @@
 # quartz, mls-kmp and marmot-kmp: the update that is mostly a change of address
 
-## Current status addendum (2026-12-18, Marmot 3.5)
+## Current status addendum (2026-12-21, Marmot 3.6)
 
-The app has moved to the **marmot-kmp 3.5.0 cohort**: quartz **2.35.0**, MLS **1.6.0**, crypto-kmp
+The app has moved to the **marmot-kmp 3.6.0 cohort**: quartz **2.38.0**, MLS **1.7.0**, crypto-kmp
+**2.2.0** and Kotlin **2.5.0**, keeping the strict catalogue pins and frozen multi-target Magpie
+locks aligned across JVM, Android, and iOS. No new feature behavior is enabled in the upgrade;
+`DeviceGroupStores.validateRotationSnapshot` accepts both prior v5 KeyPackage snapshots and
+marmot-kmp 3.6.0's optional trailing `0x8014` wrap-key map.
+
+## Previous status addendum (2026-12-18, Marmot 3.5)
+
+The app moved to the **marmot-kmp 3.5.0 cohort**: quartz **2.35.0**, MLS **1.6.0**, crypto-kmp
 **2.1.2** and Kotlin **2.5.0**. The strict catalogue pins and Magpie lock moved together; quartz
-2.35.0 also brings negentropy 1.3.0 and schnorr256k1 1.1.0 into the resolved graph. Device groups
-remain disabled until Giza has its own `MarmotManager` integration and encrypted host stores.
-Earlier versions, availability findings and phase results below are historical, not current pins.
+2.35.0 also brought negentropy 1.3.0 and schnorr256k1 1.1.0 into the resolved graph. Earlier versions,
+availability findings and phase results below are historical, not current pins.
 
 ## Previous status addendum (2026-12-18)
 
