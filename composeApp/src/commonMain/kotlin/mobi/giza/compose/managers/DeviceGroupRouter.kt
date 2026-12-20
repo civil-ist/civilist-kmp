@@ -77,6 +77,7 @@ class DeviceGroupRouter(
 
     internal var readStateHookForTest: (suspend () -> Unit)? = null
     internal var keyPackageFetchHookForTest: (suspend (HexKey) -> Unit)? = null
+    internal var beforeRequestAdmissionHookForTest: (suspend () -> Unit)? = null
 
     private enum class PairingPhase {
         REQUEST,
@@ -158,14 +159,19 @@ class DeviceGroupRouter(
                 if (existingWrap != null) {
                     val publishRelays = relays()
                     check(engine.isActive) { "The profile's Marmot engine has been retired" }
+                    beforeRequestAdmissionHookForTest?.invoke()
                     withContext(NonCancellable) {
-                        check(engine.isActive) { "The profile's Marmot engine has been retired" }
-                        val ack = publishPreparedWrap(
-                            currentSession.sessionId,
-                            PairingPhase.REQUEST,
-                            existingWrap,
-                            publishRelays,
-                            "Pairing ${currentSession.requestMessage.kind}",
+                        val ack = engine.withAdmittedDeviceGroupPublish(
+                            onAdmitted = {},
+                            publish = {
+                                publishPreparedWrap(
+                                    currentSession.sessionId,
+                                    PairingPhase.REQUEST,
+                                    existingWrap,
+                                    publishRelays,
+                                    "Pairing ${currentSession.requestMessage.kind}",
+                                )
+                            },
                         )
                         if (newDevice === currentSession && newDevicePhase is NewDevicePairingPhase.WaitingForAnswer) {
                             newDevicePhase = NewDevicePairingPhase.WaitingForAnswer(
@@ -200,25 +206,31 @@ class DeviceGroupRouter(
             val requestWrap = DeviceGroupDelivery.wrapPairing(session.requestMessage, manager.signer, now)
             val publishRelays = relays()
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
-            // Zero suspension points between the engine.isActive guard above and NonCancellable wrap
-            // installation + publication, so concurrent retirement cannot slip a REQUEST out on a dead router.
+            beforeRequestAdmissionHookForTest?.invoke()
+            // Engine admission lock linearizes session installation + REQUEST publication against
+            // both cancelForWipe() and awaitDrained() across dispatchers before suspending in publish.
             withContext(NonCancellable) {
-                check(engine.isActive) { "The profile's Marmot engine has been retired" }
                 val key = session.sessionId to PairingPhase.REQUEST
-                pendingPairingWraps[key] = requestWrap
-                newDevice = session
-                linkedSessionId = null
-                newDevicePhase = NewDevicePairingPhase.WaitingForAnswer(
-                    sessionId = session.sessionId,
-                    requestPendingAck = true,
-                )
-                _state.value = _state.value.copy(newDevicePairing = newDevicePhase)
-                val ack = publishPreparedWrap(
-                    session.sessionId,
-                    PairingPhase.REQUEST,
-                    requestWrap,
-                    publishRelays,
-                    "Pairing ${session.requestMessage.kind}",
+                val ack = engine.withAdmittedDeviceGroupPublish(
+                    onAdmitted = {
+                        pendingPairingWraps[key] = requestWrap
+                        newDevice = session
+                        linkedSessionId = null
+                        newDevicePhase = NewDevicePairingPhase.WaitingForAnswer(
+                            sessionId = session.sessionId,
+                            requestPendingAck = true,
+                        )
+                        _state.value = _state.value.copy(newDevicePairing = newDevicePhase)
+                    },
+                    publish = {
+                        publishPreparedWrap(
+                            session.sessionId,
+                            PairingPhase.REQUEST,
+                            requestWrap,
+                            publishRelays,
+                            "Pairing ${session.requestMessage.kind}",
+                        )
+                    },
                 )
                 if (newDevice === session && newDevicePhase is NewDevicePairingPhase.WaitingForAnswer) {
                     newDevicePhase = NewDevicePairingPhase.WaitingForAnswer(

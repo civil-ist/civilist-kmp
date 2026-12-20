@@ -25,6 +25,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -733,5 +735,98 @@ class DeviceGroupRouterJvmTest {
         drainJob.join()
         assertTrue(b.attempts.none { it is GiftWrapEvent }, "Retired router must never publish a REQUEST GiftWrap")
         assertEquals(NewDevicePairingPhase.Idle, productionRouter.state.value.newDevicePairing)
+    }
+
+    @Test
+    fun crossThreadRetirementAtFinalRequestAdmissionBoundaryIsLinearizable() = runBlocking<Unit> {
+        // 1. cancelForWipe() wins on another dispatcher at the final REQUEST admission boundary.
+        run {
+            val b = Device(KeyPair())
+            b.engine.ensureRestored()
+            val productionRouter = assertNotNull(b.engine.deviceGroupRouter)
+            val atBoundary = CompletableDeferred<Unit>()
+            val proceed = CompletableDeferred<Unit>()
+            productionRouter.beforeRequestAdmissionHookForTest = {
+                atBoundary.complete(Unit)
+                proceed.await()
+            }
+            val startJob = launch(Dispatchers.Default) {
+                assertFailsWith<IllegalStateException> {
+                    productionRouter.startPairing()
+                }
+            }
+            atBoundary.await()
+            val retireJob = launch(Dispatchers.Default) {
+                b.engine.cancelForWipe()
+            }
+            retireJob.join()
+            proceed.complete(Unit)
+            startJob.join()
+            assertTrue(b.attempts.none { it is GiftWrapEvent }, "cancelForWipe at boundary must block REQUEST send")
+            assertEquals(NewDevicePairingPhase.Idle, productionRouter.state.value.newDevicePairing)
+        }
+
+        // 2. awaitDrained() wins on another dispatcher at the final REQUEST admission boundary.
+        run {
+            val b = Device(KeyPair())
+            b.engine.ensureRestored()
+            val productionRouter = assertNotNull(b.engine.deviceGroupRouter)
+            val atBoundary = CompletableDeferred<Unit>()
+            val proceed = CompletableDeferred<Unit>()
+            productionRouter.beforeRequestAdmissionHookForTest = {
+                atBoundary.complete(Unit)
+                proceed.await()
+            }
+            val startJob = launch(Dispatchers.Default) {
+                assertFailsWith<IllegalStateException> {
+                    productionRouter.startPairing()
+                }
+            }
+            atBoundary.await()
+            val drainJob = launch(Dispatchers.Default) {
+                b.engine.awaitDrained()
+            }
+            while (b.engine.isActive) {
+                yield()
+            }
+            proceed.complete(Unit)
+            startJob.join()
+            drainJob.join()
+            assertTrue(b.attempts.none { it is GiftWrapEvent }, "awaitDrained at boundary must block REQUEST send")
+            assertEquals(NewDevicePairingPhase.Idle, productionRouter.state.value.newDevicePairing)
+        }
+
+        // 3. Admission wins before awaitDrained(): awaitDrained() waits until in-flight REQUEST publish finishes.
+        run {
+            val b = Device(KeyPair())
+            b.engine.ensureRestored()
+            val productionRouter = assertNotNull(b.engine.deviceGroupRouter)
+            val requestInFlight = CompletableDeferred<Unit>()
+            val releaseRequest = CompletableDeferred<Boolean>()
+            b.publishInterceptor = { event ->
+                if (event is GiftWrapEvent) {
+                    requestInFlight.complete(Unit)
+                    releaseRequest.await()
+                } else {
+                    true
+                }
+            }
+            val startJob = launch(Dispatchers.Default) {
+                productionRouter.startPairing()
+            }
+            requestInFlight.await()
+            val drainJob = launch(Dispatchers.Default) {
+                b.engine.awaitDrained()
+            }
+            while (b.engine.isActive) {
+                yield()
+            }
+            delay(50)
+            assertTrue(drainJob.isActive, "awaitDrained must wait for admitted in-flight REQUEST publication")
+            releaseRequest.complete(true)
+            startJob.join()
+            drainJob.join()
+            assertEquals(DeviceGroupReadError.ENGINE_RETIRED, productionRouter.state.value.readError)
+        }
     }
 }

@@ -26,6 +26,7 @@ import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,6 +39,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import mobi.giza.compose.PlatformLock
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.GovernanceProposalStage
 import mobi.giza.compose.database.model.MarmotCommitResult
@@ -101,8 +103,12 @@ class MarmotEngine(
 ) {
     private val logger = Logger.withTag("MarmotEngine")
 
+    private val lifecycleLock = PlatformLock()
+
     @kotlin.concurrent.Volatile
     private var active = true
+    private var admittedDeviceGroupPublishes = 0
+    private var publishDrainSignal: CompletableDeferred<Unit>? = null
 
     internal val isActive: Boolean
         get() = active
@@ -339,19 +345,65 @@ class MarmotEngine(
         withStateTransitionLock { block() }
 
     internal fun cancelForWipe() {
-        active = false
+        lifecycleLock.withLock {
+            active = false
+        }
         scope.cancel()
     }
 
     /** Cancels engine work and waits for in-flight restore, transition, and router work to exit. */
     internal suspend fun awaitDrained() {
-        active = false
+        val waitForPublishes = lifecycleLock.withLock {
+            active = false
+            if (admittedDeviceGroupPublishes > 0) {
+                publishDrainSignal ?: CompletableDeferred<Unit>().also { publishDrainSignal = it }
+            } else {
+                null
+            }
+        }
         scope.coroutineContext[Job]?.cancelAndJoin()
+        waitForPublishes?.await()
         restoreMutex.withLock {}
         postRestoreMutex.withLock {}
         sideEffectsMutex.withLock {}
         stateTransitionMutex.withLock {}
         initializedRouter?.awaitIdle()
+    }
+
+    /**
+     * Atomically checks [active], records an in-flight device-group publication, and executes
+     * [onAdmitted] under [lifecycleLock] so [cancelForWipe] and [awaitDrained] are strictly
+     * linearizable against pairing publication admission across threads.
+     */
+    internal suspend fun <T> withAdmittedDeviceGroupPublish(
+        onAdmitted: () -> Unit,
+        publish: suspend () -> T,
+    ): T {
+        lifecycleLock.withLock {
+            check(active) { "The profile's Marmot engine has been retired" }
+            admittedDeviceGroupPublishes += 1
+            try {
+                onAdmitted()
+            } catch (t: Throwable) {
+                releaseDeviceGroupPublishLocked()
+                throw t
+            }
+        }
+        return try {
+            publish()
+        } finally {
+            lifecycleLock.withLock {
+                releaseDeviceGroupPublishLocked()
+            }
+        }
+    }
+
+    private fun releaseDeviceGroupPublishLocked() {
+        admittedDeviceGroupPublishes -= 1
+        if (admittedDeviceGroupPublishes == 0 && !active) {
+            publishDrainSignal?.complete(Unit)
+            publishDrainSignal = null
+        }
     }
 
     /**
