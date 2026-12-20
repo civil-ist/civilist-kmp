@@ -1,8 +1,16 @@
 package mobi.giza.compose.managers
 
 import androidx.room3.Room
+import com.vitorpamplona.crypto.xwing.XWing
+import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
+import com.vitorpamplona.marmot.appComponents.NostrWelcomeWrapKeyV1
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupTrust
+import com.vitorpamplona.marmot.features.devicePairing.ConfirmedLink
 import com.vitorpamplona.marmot.features.devicePairing.PairingMessage
+import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageRotationManager
+import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
+import com.vitorpamplona.marmot.mip01Groups.MlsCiphersuite
+import com.vitorpamplona.marmot.mip02Welcome.WelcomeGiftWrap
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
@@ -161,5 +169,68 @@ class DeviceGroupRoutingGuardJvmTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test
+    fun kind442WelcomeTargetingLinkOrPendingRefIsHiddenWithoutMutatingRotationStore() = runBlocking<Unit> {
+        val owner = signer.pubKey
+        val stores = DeviceGroupStores(db, owner)
+        val rotation = KeyPackageRotationManager(stores.keyPackageRotation, CurrentProfileGroupFactory.DEVICE_GROUP_SUPPORTED_COMPONENTS)
+        val linkBundle = rotation.generateCurrentProfileKeyPackage(signer)
+        rotation.recordPublishedEventId(KeyPackageUtils.PRIMARY_SLOT, "2".repeat(64))
+        val linkRefHex = linkBundle.keyPackage.reference().toHexKey()
+        val otherBundle = CurrentProfileGroupFactory.createKeyPackage(
+            signer = signer,
+            lastResort = true,
+            ciphersuite = MlsCiphersuite.DEFAULT,
+            supportedComponents = CurrentProfileGroupFactory.SUPPORTED_COMPONENTS,
+            joinsFromTreeReference = false,
+            welcomeWrapKey = XWing.generateKeyPair(),
+        ) { emptyList() }
+        val inviter = NostrSignerInternal(KeyPair())
+        val group = CurrentProfileGroupFactory.createGroup(
+            signer = inviter,
+            nostrGroupId = ByteArray(32) { 0x33 },
+            relays = listOf("ws://127.0.0.1:8080"),
+            supportedComponents = GIZA_ORDINARY_SUPPORTED_COMPONENTS,
+        )
+        val linkWelcomeBytes = checkNotNull(group.addMember(linkBundle.keyPackage.toTlsBytes()).welcomeBytes)
+        val otherWelcomeBytes = checkNotNull(group.addMember(otherBundle.keyPackage.toTlsBytes()).welcomeBytes)
+
+        val hiddenPqWrap = WelcomeGiftWrap.wrapPqForRecipient(
+            mlsWelcome = linkWelcomeBytes,
+            wrapKey = (NostrWelcomeWrapKeyV1.presenceIn(linkBundle.keyPackage) as NostrWelcomeWrapKeyV1.Presence.Present).key,
+            keyPackageRef = linkBundle.keyPackage.reference(),
+            recipientPubKey = owner,
+        )
+        val unrelatedPqWrap = WelcomeGiftWrap.wrapPqForRecipient(
+            mlsWelcome = otherWelcomeBytes,
+            wrapKey = (NostrWelcomeWrapKeyV1.presenceIn(otherBundle.keyPackage) as NostrWelcomeWrapKeyV1.Presence.Present).key,
+            keyPackageRef = otherBundle.keyPackage.reference(),
+            recipientPubKey = owner,
+        )
+
+        stores.trust.save(
+            DeviceGroupTrust(
+                ownSlot = "b".repeat(64),
+                pendingLink = DeviceGroupTrust.PendingLink(
+                    link = ConfirmedLink(
+                        sessionId = "1".repeat(64),
+                        keyPackageEventId = "2".repeat(64),
+                        keyPackageRef = linkRefHex,
+                        deviceGroupId = "3".repeat(32),
+                        welcomeSenderKey = "4".repeat(64),
+                        existingDeviceSlot = "5".repeat(64),
+                    ),
+                    waitUntil = TimeUtils.now() + 600,
+                ),
+            ),
+        )
+
+        val snapshotBefore = assertNotNull(stores.keyPackageRotation.load())
+        assertTrue(DeviceGroupRoutingGuard.isHiddenWrap(db, owner, hiddenPqWrap, signer))
+        assertFalse(DeviceGroupRoutingGuard.isHiddenWrap(db, owner, unrelatedPqWrap, signer))
+        val snapshotAfter = assertNotNull(stores.keyPackageRotation.load())
+        assertTrue(snapshotBefore.contentEquals(snapshotAfter), "Routing guard must be strictly read-only")
     }
 }

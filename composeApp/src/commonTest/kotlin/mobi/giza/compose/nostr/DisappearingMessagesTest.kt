@@ -2,6 +2,7 @@ package mobi.giza.compose.nostr
 
 import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupKinds
 import com.vitorpamplona.marmot.features.devicePairing.MarmotDevicePairingKinds
+import com.vitorpamplona.marmot.mip02Welcome.MarmotPqWelcomeV1
 import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip17Dm.messages.ChatMessageEvent
@@ -39,7 +40,7 @@ class DisappearingMessagesTest {
     private val knownProtocolKinds =
         DkgRitualEvents.ALL + FrostSigningEvents.ALL + ConfederationRitualEvents.ALL + ConfederationSigningEvents.ALL +
             InboxKeyRitualEvents.ALL + ShareRefreshEvents.ALL + ShareRepairEvents.ALL + GroupEcdhEvents.ALL +
-            ConfederationKinds.ALL + ConfederationKinds.CHANGE_KINDS + setOf(WelcomeEvent.KIND, GroupEvent.KIND, DeliveryReceipt.KIND) +
+            ConfederationKinds.ALL + ConfederationKinds.CHANGE_KINDS + setOf(WelcomeEvent.KIND, MarmotPqWelcomeV1.KIND, GroupEvent.KIND, DeliveryReceipt.KIND) +
             MarmotDevicePairingKinds.ALL + MarmotDeviceGroupKinds.ALL +
             mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES
 
@@ -81,6 +82,8 @@ class DisappearingMessagesTest {
         assertEquals(createdAt + DisappearingMessages.SIGNING_FLOOR, DisappearingMessages.expiryFor(nonce, createdAt, HOUR, emptyArray()))
         assertEquals(createdAt + 7 * DAY, DisappearingMessages.expiryFor(DkgRitualEvents.ROUND_1, createdAt, DAY, emptyArray()))
         assertEquals(createdAt + 7 * DAY, DisappearingMessages.expiryFor(WelcomeEvent.KIND, createdAt, OFF, emptyArray()))
+        assertEquals(ExpiryClass.Protocol(DisappearingMessages.CEREMONY_FLOOR, classified = true), DisappearingMessages.classOf(MarmotPqWelcomeV1.KIND))
+        assertEquals(createdAt + 7 * DAY, DisappearingMessages.expiryFor(MarmotPqWelcomeV1.KIND, createdAt, OFF, emptyArray()))
     }
 
     @Test

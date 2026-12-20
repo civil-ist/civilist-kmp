@@ -12,6 +12,7 @@ import com.vitorpamplona.marmot.client.MarmotIngestResult
 import com.vitorpamplona.marmot.client.MarmotManager
 import com.vitorpamplona.marmot.client.MarmotPublisher
 import com.vitorpamplona.marmot.client.ingest
+import com.vitorpamplona.marmot.client.ingestPqWelcome
 import com.vitorpamplona.marmot.client.ingestWelcome
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupTrust
 import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupManager
@@ -811,27 +812,57 @@ class DeviceGroupRouter(
                 refreshSnapshotLocked()
                 return@withLock true
             }
-            val welcome = DeviceGroupDelivery.unwrapWelcome(wrap, manager.signer) ?: return@withLock false
-            val reserved = groups.isReservedForLink(welcome.keyPackageEventId())
-            val confirmedGroup = welcome.nostrGroupId()?.let { groups.isOwnDeviceGroup(it) } == true
-            if (!reserved && !confirmedGroup) return@withLock false
-            val activeSessionId = newDevice?.sessionId ?: groups.trust().pendingLink?.link?.sessionId
-            when (val result = manager.ingestWelcome(welcome)) {
-                is MarmotIngestResult.JoinedGroup -> {
-                    newDevice = null
-                    linkedSessionId = activeSessionId
-                    newDevicePhase = NewDevicePairingPhase.FinishingFirstCommit(activeSessionId)
-                    completePendingFirstCommitLocked()
+            when (val unwrapped = DeviceGroupDelivery.unwrapWelcomeEnvelope(wrap, manager.signer)) {
+                null -> return@withLock false
+                is DeviceGroupDelivery.UnwrappedWelcome.Legacy -> {
+                    val welcome = unwrapped.welcome
+                    val reserved = groups.isReservedForLink(welcome.keyPackageEventId())
+                    val confirmedGroup = welcome.nostrGroupId()?.let { groups.isOwnDeviceGroup(it) } == true
+                    if (!reserved && !confirmedGroup) return@withLock false
+                    val activeSessionId = newDevice?.sessionId ?: groups.trust().pendingLink?.link?.sessionId
+                    handleDeviceLinkWelcomeResultLocked(manager.ingestWelcome(welcome), activeSessionId)
                 }
-                is MarmotIngestResult.Failure -> {
-                    logger.w("Device-link Welcome failed closed: ${result.message}")
-                }
-                else -> {
-                    completePendingFirstCommitLocked()
+                is DeviceGroupDelivery.UnwrappedWelcome.Pq -> {
+                    val (bundle, _) = manager.inboundProcessor
+                        .pqWelcomeTarget(unwrapped.rumor, manager.signer.pubKey)
+                        .getOrNull() ?: return@withLock false
+                    val ref = bundle.keyPackage.reference()
+                    val refHex = ref.toHexKey()
+                    val eventId = manager.keyPackageRotationManager.eventIdForRef(ref)
+                    val trust = groups.trust()
+                    val reserved = eventId != null && groups.isReservedForLink(eventId)
+                    val alreadyLinked = trust.linkedKeyPackageRef == refHex || trust.move?.linkedKeyPackageRef == refHex
+                    if (!reserved && !alreadyLinked) return@withLock false
+                    if (alreadyLinked && !reserved) {
+                        completePendingFirstCommitLocked()
+                    } else {
+                        val activeSessionId = newDevice?.sessionId ?: trust.pendingLink?.link?.sessionId
+                        handleDeviceLinkWelcomeResultLocked(manager.ingestPqWelcome(unwrapped.rumor), activeSessionId)
+                    }
                 }
             }
             refreshSnapshotLocked()
             true
+        }
+    }
+
+    private suspend fun handleDeviceLinkWelcomeResultLocked(
+        result: MarmotIngestResult,
+        activeSessionId: HexKey?,
+    ) {
+        when (result) {
+            is MarmotIngestResult.JoinedGroup -> {
+                newDevice = null
+                linkedSessionId = activeSessionId
+                newDevicePhase = NewDevicePairingPhase.FinishingFirstCommit(activeSessionId)
+                completePendingFirstCommitLocked()
+            }
+            is MarmotIngestResult.Failure -> {
+                logger.w("Device-link Welcome failed closed: ${result.message}")
+            }
+            else -> {
+                completePendingFirstCommitLocked()
+            }
         }
     }
 

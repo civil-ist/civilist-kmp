@@ -2,6 +2,7 @@ package mobi.giza.compose.nostr
 
 import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupKinds
 import com.vitorpamplona.marmot.features.devicePairing.MarmotDevicePairingKinds
+import com.vitorpamplona.marmot.mip02Welcome.MarmotPqWelcomeV1
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.rumors.Rumor
 import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
@@ -86,7 +87,7 @@ object DisappearingMessages {
 
     private val CEREMONY_KINDS: Set<Kind> =
         DkgRitualEvents.ALL + InboxKeyRitualEvents.ALL + ShareRefreshEvents.ALL +
-            ShareRepairEvents.ALL + ConfederationRitualEvents.ALL + setOf(WelcomeEvent.KIND) +
+            ShareRepairEvents.ALL + ConfederationRitualEvents.ALL + setOf(WelcomeEvent.KIND, MarmotPqWelcomeV1.KIND) +
             // A stored secret's deal waits on every holder, as a ceremony does, and a recovery
             // on t of them: neither has a resend (docs/group-stored-secrets.md, D12).
             StoredSecretEvents.MESSAGES

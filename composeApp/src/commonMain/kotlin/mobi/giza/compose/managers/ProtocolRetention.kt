@@ -1,5 +1,6 @@
 package mobi.giza.compose.managers
 
+import com.vitorpamplona.marmot.mip02Welcome.MarmotPqWelcomeV1
 import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.GiftWrapPayload
@@ -29,7 +30,7 @@ import mobi.giza.compose.nostr.frost.FrostSigningEvents
 object ProtocolRetention : PayloadRetention {
     override suspend fun isReleased(database: GizaDatabase, payload: GiftWrapPayload): Boolean = when {
         DisappearingMessages.classOf(payload.kind) == DisappearingMessages.ExpiryClass.Written -> true
-        payload.kind == WelcomeEvent.KIND -> true
+        payload.kind == WelcomeEvent.KIND || payload.kind == MarmotPqWelcomeV1.KIND -> true
         payload.kind in DkgRitualEvents.ALL -> {
             val session = DkgRitualEvents.parseSessionId(payload.tags)?.let { database.dkgSessionDao().getSessionById(it) }
             session == null || session.stage == DkgRitualStage.COMPLETE || session.stage == DkgRitualStage.FAILED

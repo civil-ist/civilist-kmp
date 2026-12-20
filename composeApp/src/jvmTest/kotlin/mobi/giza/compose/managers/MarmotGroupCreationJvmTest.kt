@@ -22,7 +22,11 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
+import com.vitorpamplona.marmot.appComponents.AppComponentIds
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
+import com.vitorpamplona.marmot.appComponents.NostrWelcomeWrapKeyV1
+import com.vitorpamplona.mls.components.AppDataDictionary
+import com.vitorpamplona.mls.components.ComponentsList
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.DkgSession
@@ -663,5 +667,34 @@ class MarmotGroupCreationJvmTest {
         )
         val blocked = assertIs<MarmotGroupCreation.Outcome.BlockedOn>(outcome)
         assertEquals(listOf(peerHex), blocked.missing)
+    }
+
+    @Test
+    fun `ordinary current-profile groups and key packages exclude 0x8014 wrap-key advertisement`() = runBlocking<Unit> {
+        val signer = NostrSignerInternal(KeyPair())
+        val created = MarmotGroupFactory.create(
+            creator = KeyPair(),
+            roomId = "9".repeat(64),
+            name = "Ordinary room",
+            description = null,
+            adminPublicKeys = emptyList(),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val leafDict = assertNotNull(
+            AppDataDictionary.fromExtensions(
+                created.group.view().leafNode(created.group.view().myLeafIndex)!!.extensions,
+            ),
+        )
+        val groupLeafComponents = ComponentsList.supportedOrRequired(leafDict)
+        assertTrue(AppComponentIds.NOSTR_WELCOME_WRAP_KEY_V1 !in groupLeafComponents)
+
+        val kpBundle = CurrentProfileGroupFactory.createKeyPackage(
+            signer = signer,
+            supportedComponents = GIZA_ORDINARY_SUPPORTED_COMPONENTS,
+        )
+        assertEquals(NostrWelcomeWrapKeyV1.Presence.Absent, NostrWelcomeWrapKeyV1.presenceIn(kpBundle.keyPackage))
+        val kpLeafDict = assertNotNull(AppDataDictionary.fromExtensions(kpBundle.keyPackage.leafNode.extensions))
+        assertTrue(AppComponentIds.NOSTR_WELCOME_WRAP_KEY_V1 !in ComponentsList.supportedOrRequired(kpLeafDict))
     }
 }
