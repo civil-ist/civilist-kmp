@@ -10,6 +10,8 @@ import com.vitorpamplona.marmot.client.MarmotPublisher
 import com.vitorpamplona.marmot.client.ingest
 import com.vitorpamplona.marmot.features.devicePairing.ExistingDevicePairing
 import com.vitorpamplona.marmot.features.devicePairing.NewDevicePairing
+import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageBundleStore
+import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageRotationManager
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
 import com.vitorpamplona.mls.codec.TlsReader
 import com.vitorpamplona.mls.codec.TlsWriter
@@ -431,28 +433,48 @@ class DeviceGroupStoresHardeningJvmTest {
                 DeviceGroupStores.validateRotationSnapshot(validSnapshot + byteArrayOf(0x55))
             }
 
-            // Legacy 3.5.0-style v5 snapshot ending right after retainedInfo (no wrapKeys table) still validates (C1).
-            val legacyV5WithoutWrapKeys = run {
-                val r = TlsReader(validSnapshot)
-                val w = TlsWriter()
-                w.putUint16(r.readUint16())
-                repeat(r.readUint32().toInt().also { w.putUint32(it.toLong()) }) {
-                    w.putOpaque2(r.readOpaque2()); w.putOpaque4(r.readOpaque4())
-                    repeat(3) { w.putOpaque2(r.readOpaque2()) }
-                }
-                repeat(r.readUint32().toInt().also { w.putUint32(it.toLong()) }) { w.putOpaque2(r.readOpaque2()) }
-                repeat(r.readUint32().toInt().also { w.putUint32(it.toLong()) }) { w.putOpaque2(r.readOpaque2()); w.putOpaque2(r.readOpaque2()) }
-                repeat(r.readUint32().toInt().also { w.putUint32(it.toLong()) }) { w.putOpaque2(r.readOpaque2()); w.putOpaque2(r.readOpaque2()) }
-                repeat(r.readUint32().toInt().also { w.putUint32(it.toLong()) }) {
-                    w.putOpaque2(r.readOpaque2()); w.putOpaque4(r.readOpaque4())
-                    repeat(3) { w.putOpaque2(r.readOpaque2()) }
-                }
-                repeat(r.readUint32().toInt().also { w.putUint32(it.toLong()) }) {
-                    w.putOpaque2(r.readOpaque2()); w.putOpaque2(r.readOpaque2()); w.putUint8(r.readUint8()); w.putUint64(r.readUint64())
-                }
-                w.toByteArray()
-            }
+            // Independent 3.5.0-format v5 snapshot constructed via TlsWriter from a non-0x8014 KeyPackage (ending after retainedInfo).
+            val legacyBundle = CurrentProfileGroupFactory.createKeyPackage(
+                signer = NostrSignerInternal(account),
+                supportedComponents = GIZA_ORDINARY_SUPPORTED_COMPONENTS,
+            )
+            val legacySlot = KeyPackageUtils.PRIMARY_SLOT
+            val legacyV5WithoutWrapKeys = TlsWriter().apply {
+                putUint16(5)
+                putUint32(1L) // activeBundles
+                putOpaque2(legacySlot.encodeToByteArray())
+                putOpaque4(legacyBundle.keyPackage.toTlsBytes())
+                putOpaque2(legacyBundle.initPrivateKey)
+                putOpaque2(legacyBundle.encryptionPrivateKey)
+                putOpaque2(legacyBundle.signaturePrivateKey)
+                putUint32(0L) // pendingRotations
+                putUint32(1L) // eventIdToSlot
+                putOpaque2("a".repeat(64).encodeToByteArray())
+                putOpaque2(legacySlot.encodeToByteArray())
+                putUint32(0L) // namedSlotDTags
+                putUint32(0L) // retainedBundles
+                putUint32(0L) // retainedInfo (stops before 3.6.0 wrapKeys table)
+            }.toByteArray()
             DeviceGroupStores.validateRotationSnapshot(legacyV5WithoutWrapKeys)
+            val inMemoryStore = object : KeyPackageBundleStore {
+                private var data: ByteArray? = legacyV5WithoutWrapKeys
+                override suspend fun load(): ByteArray? = data
+                override suspend fun save(bytes: ByteArray) {
+                    data = bytes
+                }
+                override suspend fun delete() {
+                    data = null
+                }
+            }
+            val restoredRotation = KeyPackageRotationManager(inMemoryStore)
+            restoredRotation.restoreFromStore()
+            val restoredLegacyBundle = assertNotNull(
+                restoredRotation.findBundleByRef(legacyBundle.keyPackage.reference()),
+            )
+            assertContentEquals(
+                legacyBundle.keyPackage.toTlsBytes(),
+                restoredLegacyBundle.keyPackage.toTlsBytes(),
+            )
 
             dev.db.marmotDeviceGroupBlobDao().upsert(MarmotDeviceGroupBlob(owner, "key_package_rotation", validSnapshot))
             dev.stores.preflightRecovery()
