@@ -7,7 +7,6 @@ import com.vitorpamplona.marmot.features.devicePairing.PairingMessage
 import com.vitorpamplona.marmot.mip01Groups.MlsCiphersuite
 import com.vitorpamplona.marmot.mip02Welcome.MarmotPqWelcomeV1
 import com.vitorpamplona.marmot.mip02Welcome.WelcomeGiftWrap
-import com.vitorpamplona.mls.group.MlsGroup
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher

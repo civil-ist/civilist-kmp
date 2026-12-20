@@ -40,6 +40,12 @@ import mobi.giza.compose.database.model.MarmotDeviceGroupBlob
 import mobi.giza.compose.database.model.MarmotKeyPackage
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Profile
+import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
+import mobi.giza.compose.database.repository.DatabaseNostrRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 
 @OptIn(ExperimentalEncodingApi::class)
 class DeviceGroupRouterJvmTest {
@@ -913,5 +919,168 @@ class DeviceGroupRouterJvmTest {
         assertTrue(restartedB.router.onGiftWrap(genuinePqWrap))
         assertTrue(restartedB.router.state.value.isLinked)
         assertEquals(emptyList(), restartedB.db.chatRoomDao().getChatRoomListByUserPublicKey(restartedB.owner))
+    }
+
+    @Test
+    fun kind442RetryableFailureRetainsWelcomeForTickReplayAndLeavesSyncUnprocessedOnStoreFailure() = runBlocking<Unit> {
+        val account = KeyPair()
+        val accountSigner = NostrSignerInternal(account)
+        val owner = account.pubKey.toHexKey()
+        val testNow = TimeUtils.now()
+        val a = Device(account, now = testNow)
+        val b = Device(account, now = testNow)
+        a.engine.ensureRestored()
+        b.engine.ensureRestored()
+
+        val sessionId = b.router.startPairing()
+        val linkKpEvent = b.acked.filterIsInstance<KeyPackageEvent>().last()
+        val linkKeyPackage = KeyPackageUtils.decodeKeyPackage(Base64.decode(linkKpEvent.content))
+        recordPublishedKeyPackage(a, linkKpEvent)
+
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.confirmExistingDevice(sessionId))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.confirmNewDevice())
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+
+        val a444Wrap = a.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        val inner444 = assertNotNull(DeviceGroupDelivery.unwrapWelcome(a444Wrap, accountSigner))
+        val groupId = assertNotNull(a.groups.deviceGroupNostrId())
+        val relay = NormalizedRelayUrl("wss://relay.invalid")
+        val genuinePqWrap = MarmotWelcomeSender(accountSigner).wrapWelcomeBytes(
+            welcomeBytes = Base64.decode(inner444.welcomeBase64()),
+            recipientPubKey = owner,
+            keyPackageEventId = linkKpEvent.id,
+            relays = listOf(relay),
+            nostrGroupId = groupId,
+            keyPackage = linkKeyPackage,
+        ).giftWrapEvent
+
+        // Transient ingestion failure retains the validated kind-442 wrap for automatic tick() replay.
+        b.stores.beforeTrustSaveHookForTest = {
+            b.stores.beforeTrustSaveHookForTest = null
+            error("transient sqlite write error")
+        }
+        assertEquals(DeviceGroupRouteOutcome.CONSUMED, b.router.onGiftWrapOutcome(genuinePqWrap))
+        assertFalse(b.router.state.value.isLinked)
+        assertNotNull(b.groups.trust().pendingLink)
+        assertEquals(listOf(genuinePqWrap.id), b.stores.loadPendingInboundLinkWelcomes().map { it.eventId })
+
+        b.router.tick()
+        assertTrue(b.router.state.value.isLinked)
+        assertFalse(b.groups.firstCommitDue())
+        assertEquals(null, b.groups.trust().pendingLink)
+        assertTrue(b.stores.loadPendingInboundLinkWelcomes().isEmpty())
+
+        // If retaining the failed Welcome also fails, DEFER_RETRY keeps the sync request unprocessed.
+        val dbC = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>()).also { databases += it }
+        var storesC: DeviceGroupStores? = null
+        val cAcked = mutableListOf<Event>()
+        dbC.prepareMarmotEngineForIdentity(
+            deviceGroupOwner = owner,
+            identityToken = Any(),
+            factory = { database ->
+                var isActive: () -> Boolean = { true }
+                val s = DeviceGroupStores(database, owner) { isActive() }.also { storesC = it }
+                MarmotEngine(
+                    database = database,
+                    deviceStores = s,
+                    managerFactory = { store, obligations ->
+                        MarmotManager(
+                            signer = accountSigner,
+                            store = store,
+                            messageStore = null,
+                            keyPackageStore = s.keyPackageRotation,
+                            publisher = MarmotPublisher { event, _ ->
+                                cAcked += event
+                                true
+                            },
+                            publishObligationStore = obligations,
+                            deviceGroupConfig = s.config(listOf(relay.url)),
+                        )
+                    },
+                ).also { created -> isActive = { created.isActive } }
+            },
+        )
+        dbC.marmotEngine.ensureRestored()
+        val routerC = assertNotNull(dbC.marmotEngine.deviceGroupRouter)
+        // Pair C with A reusing A's existing group.
+        val sessionIdC = routerC.startPairing()
+        val linkKpEventC = cAcked.filterIsInstance<KeyPackageEvent>().last()
+        val linkKeyPackageC = KeyPackageUtils.decodeKeyPackage(Base64.decode(linkKpEventC.content))
+        recordPublishedKeyPackage(a, linkKpEventC)
+        assertTrue(a.router.onGiftWrap(cAcked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(routerC.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.onGiftWrap(cAcked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.confirmExistingDevice(sessionIdC))
+        assertTrue(routerC.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(routerC.confirmNewDevice())
+        val aAcksBeforeCWelcome = a.acked.size
+        assertTrue(a.router.onGiftWrap(cAcked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        val c444Wrap = a.acked.drop(aAcksBeforeCWelcome).last { it is GiftWrapEvent } as GiftWrapEvent
+        val inner444C = assertNotNull(DeviceGroupDelivery.unwrapWelcome(c444Wrap, accountSigner))
+        val pqWrapC = MarmotWelcomeSender(accountSigner).wrapWelcomeBytes(
+            welcomeBytes = Base64.decode(inner444C.welcomeBase64()),
+            recipientPubKey = owner,
+            keyPackageEventId = linkKpEventC.id,
+            relays = listOf(relay),
+            nostrGroupId = groupId,
+            keyPackage = linkKeyPackageC,
+        ).giftWrapEvent
+
+        val activeStoresC = assertNotNull(storesC)
+        activeStoresC.beforeTrustSaveHookForTest = {
+            activeStoresC.beforeTrustSaveHookForTest = null
+            error("transient sqlite write error")
+        }
+        activeStoresC.beforeInboundWelcomeSaveHookForTest = {
+            activeStoresC.beforeInboundWelcomeSaveHookForTest = null
+            error("disk full retaining inbound welcome")
+        }
+        val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val syncReq = SynchronizeNostrEventRequest(
+                id = "defer-retry-on-retain-failure",
+                relayURL = relay.url,
+                synchronizationFilters = emptyArray(),
+                purpose = "test-defer-retry",
+                level = 0,
+            )
+            dbC.synchronizeNostrEventRequestDao().insert(listOf(syncReq))
+            val repo = DatabaseNostrRepository(dbC, repoScope, MutableStateFlow(null))
+            val nostrEventC = NostrEvent(
+                id = pqWrapC.id,
+                pubKey = pqWrapC.pubKey,
+                kind = pqWrapC.kind,
+                tags = pqWrapC.tags,
+                content = pqWrapC.content,
+                sig = pqWrapC.sig,
+                createdAt = Instant.fromEpochSeconds(pqWrapC.createdAt),
+            )
+            repo.saveNostrEvent(
+                nostrEvent = nostrEventC,
+                synchronizeNostrEventRequest = syncReq,
+                synchronizationRelayURLs = listOf(relay.url),
+                activeKeyPair = account,
+            )
+            assertEquals("pending", dbC.synchronizeNostrEventRequestDao().getAll().single { it.id == syncReq.id }.status)
+            assertEquals(null, dbC.nostrEventDao().getNostrEventById(pqWrapC.id))
+            assertTrue(activeStoresC.loadPendingInboundLinkWelcomes().isEmpty())
+
+            // Re-syncing the same request succeeds once the transient storage failures clear.
+            repo.saveNostrEvent(
+                nostrEvent = nostrEventC,
+                synchronizeNostrEventRequest = syncReq,
+                synchronizationRelayURLs = listOf(relay.url),
+                activeKeyPair = account,
+            )
+            assertEquals("processed", dbC.synchronizeNostrEventRequestDao().getAll().single { it.id == syncReq.id }.status)
+            assertTrue(routerC.state.value.isLinked)
+            assertEquals(null, dbC.nostrEventDao().getNostrEventById(pqWrapC.id))
+        } finally {
+            repoScope.cancel()
+        }
     }
 }

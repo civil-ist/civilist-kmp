@@ -25,9 +25,11 @@ import mobi.giza.compose.database.builder.getRoomDatabase
 import com.vitorpamplona.marmot.appComponents.AppComponentIds
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
 import com.vitorpamplona.marmot.appComponents.NostrWelcomeWrapKeyV1
+import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
 import com.vitorpamplona.mls.components.AppDataDictionary
 import com.vitorpamplona.mls.components.ComponentsList
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
+import kotlinx.coroutines.cancel
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.DkgSession
 import mobi.giza.compose.database.model.MarmotKeyPackage
@@ -37,6 +39,7 @@ import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Participant
 import mobi.giza.compose.database.model.Profile
 import mobi.giza.compose.database.repository.DatabaseChatRepository
+import mobi.giza.compose.database.repository.DatabaseMarmotRepository
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.nostr.MarmotProfile
 
@@ -696,5 +699,20 @@ class MarmotGroupCreationJvmTest {
         assertEquals(NostrWelcomeWrapKeyV1.Presence.Absent, NostrWelcomeWrapKeyV1.presenceIn(kpBundle.keyPackage))
         val kpLeafDict = assertNotNull(AppDataDictionary.fromExtensions(kpBundle.keyPackage.leafNode.extensions))
         assertTrue(AppComponentIds.NOSTR_WELCOME_WRAP_KEY_V1 !in ComponentsList.supportedOrRequired(kpLeafDict))
+
+        val repoScope = CoroutineScope(Dispatchers.Default)
+        try {
+            val marmotRepo = DatabaseMarmotRepository(db, repoScope)
+            marmotRepo.publishMarmotKeyPackageBundle(signer, setOf(MarmotProfile.CURRENT))
+            val persisted = assertNotNull(
+                db.marmotKeyPackageBundleDao().getAllMarmotKeyPackageBundles(signer.pubKey).singleOrNull(),
+            )
+            val publishedKp = KeyPackageUtils.decodeKeyPackage(persisted.tlsEncodedMarmotKeyPackage)
+            assertEquals(NostrWelcomeWrapKeyV1.Presence.Absent, NostrWelcomeWrapKeyV1.presenceIn(publishedKp))
+            val publishedDict = assertNotNull(AppDataDictionary.fromExtensions(publishedKp.leafNode.extensions))
+            assertTrue(AppComponentIds.NOSTR_WELCOME_WRAP_KEY_V1 !in ComponentsList.supportedOrRequired(publishedDict))
+        } finally {
+            repoScope.cancel()
+        }
     }
 }

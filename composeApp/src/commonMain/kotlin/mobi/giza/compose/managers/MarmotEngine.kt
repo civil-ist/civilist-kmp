@@ -464,6 +464,7 @@ class MarmotEngine(
                     deviceStores?.mls?.listGroups()?.forEach { groupId ->
                         manager.retryPendingPublishObligations(onlyGroupId = groupId)
                     }
+                    deviceGroupRouter?.flushPendingInboundLinkWelcomes()
                     deviceGroupRouter?.flushPendingWelcomes()
                     deviceGroupRouter?.completePendingFirstCommit()
                     postRestoreComplete = true
