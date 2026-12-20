@@ -696,4 +696,42 @@ class DeviceGroupRouterJvmTest {
         assertTrue(syncRows.isNotEmpty(), "Retry after enqueue failure must queue KeyPackage sync rows")
         assertTrue(a.router.state.value.incomingRequests.any { it.sessionId == sessionId })
     }
+
+    @Test
+    fun engineRetirementDuringKeyPackagePublishBlocksRequestSend() = runBlocking<Unit> {
+        val account = KeyPair()
+        val b = Device(account)
+        b.engine.ensureRestored()
+        val productionRouter = assertNotNull(b.engine.deviceGroupRouter)
+
+        val kpStarted = CompletableDeferred<Unit>()
+        val releaseKp = CompletableDeferred<Boolean>()
+        b.publishInterceptor = { event ->
+            if (event is KeyPackageEvent) {
+                kpStarted.complete(Unit)
+                releaseKp.await()
+            } else {
+                true
+            }
+        }
+
+        val startJob = launch {
+            assertFailsWith<IllegalStateException> {
+                productionRouter.startPairing()
+            }
+        }
+        kpStarted.await()
+
+        // Retire engine concurrently while startPairing() is suspended in KeyPackage publish.
+        val drainJob = launch { b.engine.awaitDrained() }
+        while (b.engine.isActive) {
+            yield()
+        }
+        releaseKp.complete(true)
+
+        startJob.join()
+        drainJob.join()
+        assertTrue(b.attempts.none { it is GiftWrapEvent }, "Retired router must never publish a REQUEST GiftWrap")
+        assertEquals(NewDevicePairingPhase.Idle, productionRouter.state.value.newDevicePairing)
+    }
 }

@@ -306,7 +306,7 @@ class DevicesScreensJvmTest {
                 }
             }
             onNodeWithText("Loading").assertIsDisplayed()
-            onNodeWithText("No linked devices found yet.").assertDoesNotExist()
+            onNodeWithText("No device group is active yet. Link another Giza device or approve an incoming request to start.").assertDoesNotExist()
             onNodeWithTag(UiTestTags.START_LINKING_BUTTON).assertDoesNotExist()
 
             val failedState = loadingState.copy(
@@ -337,7 +337,7 @@ class DevicesScreensJvmTest {
                 }
             }
             onNodeWithTag(UiTestTags.RETRY_DEVICES_BUTTON).assertIsDisplayed()
-            onNodeWithText("No linked devices found yet.").assertDoesNotExist()
+            onNodeWithText("No device group is active yet. Link another Giza device or approve an incoming request to start.").assertDoesNotExist()
             onNodeWithTag(UiTestTags.START_LINKING_BUTTON).assertDoesNotExist()
 
             setContent {

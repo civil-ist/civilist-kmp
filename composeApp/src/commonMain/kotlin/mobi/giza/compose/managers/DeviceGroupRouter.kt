@@ -110,43 +110,40 @@ class DeviceGroupRouter(
     private suspend fun existing(): ExistingDevicePairing =
         existing ?: ExistingDevicePairing(manager.signer.pubKey, groups.trust().ownSlot).also { existing = it }
 
+    private suspend fun publishPreparedWrap(
+        sessionId: HexKey,
+        phase: PairingPhase,
+        wrap: GiftWrapEvent,
+        publishRelays: Set<NormalizedRelayUrl>,
+        label: String,
+    ): Boolean {
+        val ack = try {
+            publisher.publish(wrap, publishRelays)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("$label failed: ${t.message}", t)
+            false
+        }
+        if (ack) {
+            pendingPairingWraps.remove(sessionId to phase)
+        } else {
+            logger.w("$label was not acknowledged")
+        }
+        return ack
+    }
+
     private suspend fun publishRetained(sessionId: HexKey, phase: PairingPhase, message: PairingMessage): Boolean {
         val key = sessionId to phase
         val wrap = pendingPairingWraps[key]
             ?: DeviceGroupDelivery.wrapPairing(message, manager.signer, clock()).also { pendingPairingWraps[key] = it }
-        val ack = try {
-            publisher.publish(wrap, relays())
-        } catch (e: CancellationException) {
-            throw e
-        } catch (t: Throwable) {
-            logger.w("Pairing ${message.kind} publish failed: ${t.message}", t)
-            false
-        }
-        if (ack) {
-            pendingPairingWraps.remove(key)
-        } else {
-            logger.w("Pairing ${message.kind} was not acknowledged")
-        }
-        return ack
+        return publishPreparedWrap(sessionId, phase, wrap, relays(), "Pairing ${message.kind}")
     }
 
     private suspend fun retryRetained(sessionId: HexKey, phase: PairingPhase): Boolean {
         val key = sessionId to phase
         val wrap = pendingPairingWraps[key] ?: return true
-        val ack = try {
-            publisher.publish(wrap, relays())
-        } catch (e: CancellationException) {
-            throw e
-        } catch (t: Throwable) {
-            logger.w("Pairing wrap ${wrap.id.take(8)} retry failed: ${t.message}", t)
-            false
-        }
-        if (ack) {
-            pendingPairingWraps.remove(key)
-        } else {
-            logger.w("Pairing wrap ${wrap.id.take(8)} was not acknowledged")
-        }
-        return ack
+        return publishPreparedWrap(sessionId, phase, wrap, relays(), "Pairing wrap ${wrap.id.take(8)}")
     }
 
     /** Publishes this device's KeyPackage and starts one internal, explicitly confirmed pairing session. */
@@ -156,9 +153,20 @@ class DeviceGroupRouter(
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
             val currentSession = newDevice
             if (currentSession != null && currentSession.endReason() == null && currentSession.linked() == null) {
-                if ((currentSession.sessionId to PairingPhase.REQUEST) in pendingPairingWraps) {
+                val existingKey = currentSession.sessionId to PairingPhase.REQUEST
+                val existingWrap = pendingPairingWraps[existingKey]
+                if (existingWrap != null) {
+                    val publishRelays = relays()
+                    check(engine.isActive) { "The profile's Marmot engine has been retired" }
                     withContext(NonCancellable) {
-                        val ack = retryRetained(currentSession.sessionId, PairingPhase.REQUEST)
+                        check(engine.isActive) { "The profile's Marmot engine has been retired" }
+                        val ack = publishPreparedWrap(
+                            currentSession.sessionId,
+                            PairingPhase.REQUEST,
+                            existingWrap,
+                            publishRelays,
+                            "Pairing ${currentSession.requestMessage.kind}",
+                        )
                         if (newDevice === currentSession && newDevicePhase is NewDevicePairingPhase.WaitingForAnswer) {
                             newDevicePhase = NewDevicePairingPhase.WaitingForAnswer(
                                 sessionId = currentSession.sessionId,
@@ -167,34 +175,65 @@ class DeviceGroupRouter(
                         }
                     }
                 }
-                refreshSnapshotLocked()
+                if (engine.isActive) {
+                    refreshSnapshotLocked()
+                } else {
+                    _state.value = _state.value.copy(
+                        newDevicePairing = newDevicePhase,
+                        readError = DeviceGroupReadError.ENGINE_RETIRED,
+                    )
+                }
                 return@withLock currentSession.sessionId
             }
             val relaySet = relays()
             check(relaySet.isNotEmpty()) { "No device-group relays configured" }
+            check(engine.isActive) { "The profile's Marmot engine has been retired" }
             val keyPackage = manager.generateKeyPackageEvent(relays = relaySet.toList())
+            check(engine.isActive) { "The profile's Marmot engine has been retired" }
             check(publisher.publish(keyPackage, relaySet)) { "The device KeyPackage was not acknowledged" }
+            check(engine.isActive) { "The profile's Marmot engine has been retired" }
             val bytes = Base64.decode(keyPackage.content)
             val ref = KeyPackageUtils.decodeKeyPackage(bytes).reference().toHexKey()
-            // Install session state before publishing REQUEST and run commit+publish under NonCancellable
-            // so post-send OK timeouts or Back navigation cannot leave an untracked orphan on relays.
+            val now = clock()
+            val session = NewDevicePairing.start(manager.signer.pubKey, keyPackage.id, ref, now)
+            // Build wrap before mutating session state so wrap-construction failures never stall newDevice.
+            val requestWrap = DeviceGroupDelivery.wrapPairing(session.requestMessage, manager.signer, now)
+            val publishRelays = relays()
+            check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            // Zero suspension points between the engine.isActive guard above and NonCancellable wrap
+            // installation + publication, so concurrent retirement cannot slip a REQUEST out on a dead router.
             withContext(NonCancellable) {
-                val session = NewDevicePairing.start(manager.signer.pubKey, keyPackage.id, ref, clock())
+                check(engine.isActive) { "The profile's Marmot engine has been retired" }
+                val key = session.sessionId to PairingPhase.REQUEST
+                pendingPairingWraps[key] = requestWrap
                 newDevice = session
                 linkedSessionId = null
                 newDevicePhase = NewDevicePairingPhase.WaitingForAnswer(
                     sessionId = session.sessionId,
                     requestPendingAck = true,
                 )
-                refreshSnapshotLocked()
-                val ack = publishRetained(session.sessionId, PairingPhase.REQUEST, session.requestMessage)
+                _state.value = _state.value.copy(newDevicePairing = newDevicePhase)
+                val ack = publishPreparedWrap(
+                    session.sessionId,
+                    PairingPhase.REQUEST,
+                    requestWrap,
+                    publishRelays,
+                    "Pairing ${session.requestMessage.kind}",
+                )
                 if (newDevice === session && newDevicePhase is NewDevicePairingPhase.WaitingForAnswer) {
                     newDevicePhase = NewDevicePairingPhase.WaitingForAnswer(
                         sessionId = session.sessionId,
                         requestPendingAck = !ack,
                     )
                 }
-                refreshSnapshotLocked()
+                if (engine.isActive) {
+                    refreshSnapshotLocked()
+                } else {
+                    _state.value = _state.value.copy(
+                        newDevicePairing = newDevicePhase,
+                        readError = DeviceGroupReadError.ENGINE_RETIRED,
+                    )
+                }
                 session.sessionId
             }
         }
@@ -265,9 +304,9 @@ class DeviceGroupRouter(
 
     private suspend fun enqueueKeyPackageFetchIfNeeded(keyPackageEventId: HexKey) {
         if (keyPackageEventId in keyPackageFetchRequested) return
-        val targets = KeyPackageByIdSync.targetRelayUrlsFor(database, manager.signer.pubKey)
-        if (targets.isEmpty()) return
         try {
+            val targets = KeyPackageByIdSync.targetRelayUrlsFor(database, manager.signer.pubKey)
+            if (targets.isEmpty()) return
             keyPackageFetchHookForTest?.invoke(keyPackageEventId)
             KeyPackageByIdSync.enqueueFetchById(
                 database = database,
