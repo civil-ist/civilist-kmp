@@ -36,4 +36,21 @@ object UiTestTags {
 
     const val FROST_APPROVE_BUTTON = "frost-approve-button"
     const val FROST_DECLINE_BUTTON = "frost-decline-button"
+
+    const val LINKED_DEVICES_ENTRY = "linked-devices-entry"
+    const val DEVICE_OPT_IN_SWITCH = "device-opt-in-switch"
+    const val START_LINKING_BUTTON = "start-linking-button"
+    const val RETRY_DEVICES_BUTTON = "retry-devices-button"
+    const val COMPLETE_LOCAL_UNLINK_BUTTON = "complete-local-unlink-button"
+    const val LINK_CONSENT_CHECKBOX = "link-consent-checkbox"
+    const val LINK_CONFIRM_BUTTON = "link-confirm-button"
+    const val LINK_MISMATCH_BUTTON = "link-mismatch-button"
+    const val LINK_CANCEL_BUTTON = "link-cancel-button"
+    const val DEVICE_AUTH_PASSPHRASE_FIELD = "device-auth-passphrase-field"
+    const val DEVICE_AUTH_CONFIRM_BUTTON = "device-auth-confirm-button"
+    const val DEVICE_RENAME_INPUT = "device-rename-input"
+    const val DEVICE_RENAME_SAVE_BUTTON = "device-rename-save-button"
+    const val DEVICE_KEEP_INACTIVE_SWITCH = "device-keep-inactive-switch"
+    const val DEVICE_REMOVE_BUTTON = "device-remove-button"
+    const val DEVICE_REMOVE_CONFIRM_BUTTON = "device-remove-confirm-button"
 }

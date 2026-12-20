@@ -20,6 +20,8 @@
 	<string>$(GIZA_DM_RELAYS)</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Giza uses the camera to scan nostrconnect QR codes for group remote signing.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Giza uses Face ID to confirm device linking and device removal on this device.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

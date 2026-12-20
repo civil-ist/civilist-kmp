@@ -1,7 +1,10 @@
 package mobi.giza.compose
 
 import com.vitorpamplona.marmot.client.MarmotManager
+import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupConfig
 import mobi.giza.compose.managers.DeviceGroupMarmotPublisher
+import mobi.giza.compose.managers.DeviceGroupOptInStore
+import mobi.giza.compose.managers.DeviceGroupRouter
 import mobi.giza.compose.managers.DeviceGroupStores
 import mobi.giza.compose.managers.DisappearingMessageSweeper
 import mobi.giza.compose.managers.MarmotEngine
@@ -22,9 +25,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import mobi.giza.compose.bunker.GroupBunkerManager
 import mobi.giza.compose.identity.DefaultIdentity
 import mobi.giza.compose.identity.remote.RemoteSignerPool
@@ -90,15 +100,25 @@ class GizaRuntime(
      */
     val activeIdentity: MutableStateFlow<Identity?> = MutableStateFlow(null)
 
+    /** Persistent per-profile explicit dogfooding opt-ins for device groups (off by default). */
+    val deviceGroupOptInStore: DeviceGroupOptInStore by lazy {
+        DeviceGroupOptInStore(phoenixGlobal)
+    }
+
     /** Serializes profile opt-in toggles and identity/engine transitions so activeIdentity and the active MarmotEngine slot never skew. */
     private val identityTransitions = IdentityTransitionCoordinator(
         activeIdentity = activeIdentity,
         databaseProvider = { auxDatabaseManager.auxDatabase },
+        deviceGroupsEnabled = { ExperimentalFeatures.deviceGroupsDogfoodUi },
+        loadInitialOptIns = { deviceGroupOptInStore.loadOptedInPublicKeys() },
+        persistOptIn = { publicKey, enabled -> deviceGroupOptInStore.setOptedIn(publicKey, enabled) },
         engineFactory = { owner, identity, database ->
             var isEngineActive: () -> Boolean = { true }
             val stores = DeviceGroupStores(database, owner) { isEngineActive() }
             val signer = checkNotNull(identity.signer)
+            check(identity.supportsDeviceGroups) { "Device groups require a local signing identity" }
             check(signer.pubKey == owner) { "Device-group signer and profile owner differ" }
+            val platform = getPlatform()
             val engineScope = CoroutineScope(ioScope.coroutineContext + SupervisorJob(ioScope.coroutineContext[Job]))
             MarmotEngine(
                 database = database,
@@ -113,20 +133,54 @@ class GizaRuntime(
                         publisher = DeviceGroupMarmotPublisher(synchronization.relaysSocketManager),
                         publishObligationStore = obligations,
                         scope = engineScope,
-                        deviceGroupConfig = stores.config(emptyList()) {
-                            chatRepository.getDmRelaysForPublicKey(owner).map { it.url }
-                                .ifEmpty { Relays.DefaultDMRelayList.map { relay -> relay.url } }
-                        },
+                        deviceGroupConfig = MarmotDeviceGroupConfig(
+                            trustStore = stores.trust,
+                            privateKeyPackageStore = stores.privateKeyPackages,
+                            relays = emptyList(),
+                            relayProvider = {
+                                chatRepository.getDmRelaysForPublicKey(owner).map { it.url }
+                                    .ifEmpty { Relays.DefaultDMRelayList.map { relay -> relay.url } }
+                            },
+                            client = "Giza",
+                            platform = platform.devicePlatformLabel,
+                        ),
                     )
                 },
             ).also { created -> isEngineActive = { created.isActive } }
         },
     )
 
+    val deviceGroupOptIns: StateFlow<Set<String>> get() = identityTransitions.optInPublicKeys
+    val activeDeviceGroupRouter: StateFlow<DeviceGroupRouter?> get() = identityTransitions.activeDeviceGroupRouter
+
     fun isDeviceGroupOptedIn(publicKey: String): Boolean = identityTransitions.isDeviceGroupOptedIn(publicKey)
 
     fun setDeviceGroupOptIn(publicKey: String, enabled: Boolean) =
         identityTransitions.setDeviceGroupOptIn(publicKey, enabled)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observePendingDeviceLinkCount(publicKey: String): Flow<Int> {
+        val normalized = publicKey.lowercase()
+        return combine(
+            activeIdentity,
+            deviceGroupOptIns,
+            activeDeviceGroupRouter.flatMapLatest { router -> router?.state ?: flowOf(null) },
+        ) { identity, optedIn, snapshot ->
+            if (
+                !ExperimentalFeatures.deviceGroupsDogfoodUi ||
+                identity == null ||
+                !identity.supportsDeviceGroups ||
+                !identity.nostrPublicKey.equals(normalized, ignoreCase = true) ||
+                normalized !in optedIn ||
+                snapshot == null ||
+                !snapshot.ownerPublicKey.equals(normalized, ignoreCase = true)
+            ) {
+                0
+            } else {
+                snapshot.pendingIncomingRequestCount
+            }
+        }.distinctUntilChanged()
+    }
 
     /** Retire the previous owner-scoped engine before publishing a new active identity. */
     fun transitionActiveIdentity(identity: Identity?) = identityTransitions.transitionActiveIdentity(identity)
@@ -435,21 +489,56 @@ internal class IdentityTransitionCoordinator(
     private val activeIdentity: MutableStateFlow<Identity?>,
     private val databaseProvider: () -> GizaDatabase,
     private val deviceGroupsEnabled: () -> Boolean = { ExperimentalFeatures.deviceGroups },
+    private val loadInitialOptIns: (() -> Set<String>)? = null,
+    private val persistOptIn: ((String, Boolean) -> Unit)? = null,
     private val engineFactory: (owner: String, identity: Identity, database: GizaDatabase) -> MarmotEngine,
 ) {
     private val transitionLock = PlatformLock()
     private val deviceGroupOptIns = AtomicReference<Set<String>>(emptySet())
+    private var optInsHydrated = false
+    private val _optInPublicKeys = MutableStateFlow<Set<String>>(emptySet())
+    val optInPublicKeys: StateFlow<Set<String>> = _optInPublicKeys.asStateFlow()
+    private val _activeDeviceGroupRouter = MutableStateFlow<DeviceGroupRouter?>(null)
+    val activeDeviceGroupRouter: StateFlow<DeviceGroupRouter?> = _activeDeviceGroupRouter.asStateFlow()
     internal var onSlotPreparedForTest: (() -> Unit)? = null
 
-    fun isDeviceGroupOptedIn(publicKey: String): Boolean = publicKey in deviceGroupOptIns.load()
-
-    fun setDeviceGroupOptIn(publicKey: String, enabled: Boolean) {
-        transitionLock.withLock {
+    private fun ensureOptInsLoadedLocked(): Set<String> {
+        if (!optInsHydrated) {
+            val loaded = loadInitialOptIns?.invoke()?.map { it.lowercase() }?.toSet().orEmpty()
             while (true) {
                 val current = deviceGroupOptIns.load()
-                val updated = if (enabled) current + publicKey else current - publicKey
-                if (deviceGroupOptIns.compareAndSet(current, updated)) break
+                val merged = current + loaded
+                if (deviceGroupOptIns.compareAndSet(current, merged)) {
+                    _optInPublicKeys.value = merged
+                    break
+                }
             }
+            optInsHydrated = true
+        }
+        return deviceGroupOptIns.load()
+    }
+
+    fun isDeviceGroupOptedIn(publicKey: String): Boolean =
+        transitionLock.withLock {
+            publicKey.lowercase() in ensureOptInsLoadedLocked()
+        }
+
+    fun setDeviceGroupOptIn(publicKey: String, enabled: Boolean) {
+        val normalized = publicKey.lowercase()
+        transitionLock.withLock {
+            val current = ensureOptInsLoadedLocked()
+            if (enabled) {
+                val active = activeIdentity.value
+                if (active != null && active.nostrPublicKey.equals(normalized, ignoreCase = true)) {
+                    check(active.supportsDeviceGroups) {
+                        "Device groups require a local recovery-phrase or nsec identity"
+                    }
+                }
+            }
+            persistOptIn?.invoke(normalized, enabled)
+            val updated = if (enabled) current + normalized else current - normalized
+            deviceGroupOptIns.store(updated)
+            _optInPublicKeys.value = updated
             transitionActiveIdentityLocked(activeIdentity.value)
         }
     }
@@ -468,21 +557,23 @@ internal class IdentityTransitionCoordinator(
         }
 
     private fun transitionActiveIdentityLocked(identity: Identity?) {
-        val optedIn = deviceGroupOptIns.load()
+        val optedIn = ensureOptInsLoadedLocked()
         val owner = identity?.nostrPublicKey?.takeIf {
-            deviceGroupsEnabled() && it in optedIn && identity.signer != null
+            deviceGroupsEnabled() && it.lowercase() in optedIn && identity.supportsDeviceGroups
         }
         val factory: ((GizaDatabase) -> MarmotEngine)? = if (owner != null && identity != null) {
             { database -> engineFactory(owner, identity, database) }
         } else {
             null
         }
-        databaseProvider().prepareMarmotEngineForIdentity(
+        val database = databaseProvider()
+        database.prepareMarmotEngineForIdentity(
             deviceGroupOwner = owner,
             identityToken = identity.takeIf { owner != null },
             factory = factory,
         )
         onSlotPreparedForTest?.invoke()
         activeIdentity.value = identity
+        _activeDeviceGroupRouter.value = if (owner != null) database.marmotEngine.deviceGroupRouter else null
     }
 }
