@@ -6,6 +6,7 @@ import androidx.room3.Query
 import androidx.room3.Upsert
 import mobi.giza.compose.database.model.GiftWrapPayload
 import com.vitorpamplona.quartz.nip01Core.core.Kind
+import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -61,6 +62,22 @@ interface GiftWrapPayloadDao {
      */
     @Query("SELECT * FROM GiftWrapPayload WHERE kind IN (:kinds) ORDER BY createdAt ASC")
     suspend fun getByKinds(kinds: List<Kind>): List<GiftWrapPayload>
+
+    @Query(
+        "SELECT p.* FROM GiftWrapPayload p " +
+            "INNER JOIN ChatMessage m ON m.giftWrapPayloadId = p.id " +
+            "WHERE p.chatRoomId = :chatRoomId AND p.kind = :kind AND p.publicKey = :publicKey " +
+            "AND p.createdAt = :createdAt AND p.content = :content AND p.id != :excludeId " +
+            "ORDER BY p.id ASC"
+    )
+    suspend fun getFiledSameRumorCandidates(
+        chatRoomId: String,
+        kind: Kind,
+        publicKey: String,
+        createdAt: Instant,
+        content: String,
+        excludeId: String,
+    ): List<GiftWrapPayload>
 
     @Upsert
     suspend fun upsert(giftWrapPayload: GiftWrapPayload)
