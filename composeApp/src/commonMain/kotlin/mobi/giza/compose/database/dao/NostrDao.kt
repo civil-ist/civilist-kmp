@@ -3114,7 +3114,11 @@ abstract class NostrDao(
         decryptedGiftWrapPayload: GiftWrapPayload,
         activeKeyPair: KeyPair
     ) {
-        if (database.chatMessageDao().getChatMessagesByGiftWrapPayloadId(decryptedGiftWrapPayload.id) != null) {
+        if (database.chatMessageDao().getChatMessageByRoomAndGiftWrapPayloadId(
+                decryptedGiftWrapPayload.chatRoomId,
+                decryptedGiftWrapPayload.id,
+            ) != null
+        ) {
             logger.d("Chat message for payload ${decryptedGiftWrapPayload.id} is already filed")
             return
         }
@@ -3122,7 +3126,10 @@ abstract class NostrDao(
         val isOwnAccount = decryptedGiftWrapPayload.publicKey.equals(activeKeyPair.pubKey.toHex(), ignoreCase = true)
         val canonicalRumorId = decryptedGiftWrapPayload.rumorEventId()
         if (!canonicalRumorId.equals(decryptedGiftWrapPayload.id, ignoreCase = true) &&
-            database.chatMessageDao().getChatMessagesByGiftWrapPayloadId(canonicalRumorId) != null
+            database.chatMessageDao().getChatMessageByRoomAndGiftWrapPayloadId(
+                decryptedGiftWrapPayload.chatRoomId,
+                canonicalRumorId,
+            ) != null
         ) {
             logger.d("Chat message for canonical rumor $canonicalRumorId is already filed")
             return

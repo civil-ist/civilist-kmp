@@ -51,8 +51,13 @@ interface GiftWrapPayloadDao {
     )
     suspend fun getByChatRoomAndKinds(chatRoomId: String, kinds: List<Kind>): List<GiftWrapPayload>
 
-    @Query("SELECT * FROM GiftWrapPayload WHERE chatRoomId = :chatRoomId AND kind = :kind")
-    fun observeByChatRoomAndKind(chatRoomId: String, kind: Kind): Flow<List<GiftWrapPayload>>
+    @Query(
+        "SELECT p.* FROM GiftWrapPayload p " +
+            "INNER JOIN ChatMessage m ON m.giftWrapPayloadId = p.id " +
+            "WHERE m.chatRoomId = :chatRoomId AND p.chatRoomId = :chatRoomId AND p.kind = :kind " +
+            "ORDER BY m.id ASC, p.id ASC"
+    )
+    fun observeFiledByChatRoomAndKind(chatRoomId: String, kind: Kind): Flow<List<GiftWrapPayload>>
 
     /**
      * Every payload of [kinds], in whichever room it was filed: a confederation's ceremony looks
@@ -66,7 +71,8 @@ interface GiftWrapPayloadDao {
     @Query(
         "SELECT p.* FROM GiftWrapPayload p " +
             "INNER JOIN ChatMessage m ON m.giftWrapPayloadId = p.id " +
-            "WHERE p.chatRoomId = :chatRoomId AND p.kind = :kind AND p.publicKey = :publicKey " +
+            "WHERE m.chatRoomId = :chatRoomId AND p.chatRoomId = :chatRoomId " +
+            "AND p.kind = :kind AND LOWER(p.publicKey) = LOWER(:publicKey) " +
             "AND p.createdAt = :createdAt AND p.content = :content AND p.id != :excludeId " +
             "ORDER BY p.id ASC"
     )

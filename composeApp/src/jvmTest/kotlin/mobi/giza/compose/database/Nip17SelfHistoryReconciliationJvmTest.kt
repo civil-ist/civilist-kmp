@@ -1,22 +1,29 @@
 package mobi.giza.compose.database
 
 import androidx.room3.Room
+import androidx.room3.useReaderConnection
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip17Dm.messages.ChatMessageEvent
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.ChatReaction
 import mobi.giza.compose.database.model.GiftWrapPayload
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Profile
+import mobi.giza.compose.database.repository.DatabaseChatRepository
 import mobi.giza.compose.notifications.NotificationClassifier
 
 class Nip17SelfHistoryReconciliationJvmTest {
@@ -187,4 +194,230 @@ class Nip17SelfHistoryReconciliationJvmTest {
             secondDeviceDb.nostrDao().persistInboundChatMessage(dupBatch19, me)
             assertEquals(22, secondDeviceDb.chatMessageDao().getChatMessagesByChatRoomId(roomId).size)
         }
+
+    @Test
+    fun unfiledSelfEchoDoesNotShadowSentRumorAliasesOrReactions() = runBlocking<Unit> {
+        val me = KeyPair()
+        val meHex = me.pubKey.toHexKey()
+        val peerHex = KeyPair().pubKey.toHexKey()
+        val db = openDb()
+        seedUsers(db, meHex, peerHex)
+
+        val localRoom = assertNotNull(db.nostrNip17Dao().createNip17ChatRoom(meHex, listOf(peerHex)))
+        val roomId = localRoom.chatRoom.id
+        val createdAt = Instant.fromEpochSeconds(1_700_200_000L)
+        val tags = arrayOf(arrayOf("p", peerHex))
+        val content = "Local send before echo"
+
+        val prototype = GiftWrapPayload(
+            id = "temp",
+            kind = ChatMessageEvent.KIND,
+            tags = tags,
+            createdAt = createdAt,
+            content = content,
+            chatRoomId = roomId,
+            publicKey = meHex,
+        )
+        val canonicalRumorId = prototype.rumorEventId()
+        db.giftWrapPayloadDao().upsert(prototype.copy(id = canonicalRumorId))
+        db.chatMessageDao().upsert(
+            ChatMessage(
+                senderPublicKey = meHex,
+                isUserMessage = true,
+                giftWrapPayloadId = canonicalRumorId,
+                marmotGroupEventId = null,
+                marmotInnerEventId = null,
+                chatRoomId = roomId,
+                content = content,
+                createdAt = createdAt,
+            ),
+        )
+
+        // Returning self-echo sits in GiftWrapPayload under its seal id, unfiled in ChatMessage.
+        val echoSealId = "e".repeat(64)
+        db.giftWrapPayloadDao().upsert(prototype.copy(id = echoSealId))
+        db.nostrDao().persistInboundChatMessage(prototype.copy(id = echoSealId), me)
+
+        // Reaction targets the canonical rumor id of the locally-sent message.
+        val reaction = ChatReaction(
+            eventId = "r".repeat(64),
+            chatRoomId = roomId,
+            targetEventId = canonicalRumorId,
+            reactorPublicKey = peerHex,
+            emoji = "👍",
+            createdAt = createdAt,
+        )
+        db.chatReactionDao().upsert(reaction)
+
+        val repo = DatabaseChatRepository(database = db, scope = CoroutineScope(Dispatchers.Unconfined))
+        val aliases = repo.observeNip17RumorAliasesByChatRoomId(roomId).first()
+        assertFalse(aliases.containsKey(canonicalRumorId), "Unfiled self-echo must not shadow local canonical rumor id")
+
+        val reactions = repo.observeChatReactionsByChatRoomId(roomId).first()
+        assertEquals(canonicalRumorId, reactions.single().targetEventId)
+    }
+
+    @Test
+    fun unfiledDuplicateInboundSealDoesNotShadowFiledRumorAliasesOrReactions() = runBlocking<Unit> {
+        val me = KeyPair()
+        val meHex = me.pubKey.toHexKey()
+        val peerHex = KeyPair().pubKey.toHexKey()
+        val db = openDb()
+        seedUsers(db, meHex, peerHex)
+
+        val localRoom = assertNotNull(db.nostrNip17Dao().createNip17ChatRoom(meHex, listOf(peerHex)))
+        val roomId = localRoom.chatRoom.id
+        val createdAt = Instant.fromEpochSeconds(1_700_300_000L)
+        val tags = arrayOf(arrayOf("p", meHex))
+        val content = "Inbound with duplicate wraps"
+
+        // Filed under seal1 ("11..."), then duplicate seal2 ("ff...") arrives later and sorts after seal1.
+        val seal1Id = "1".repeat(64)
+        val seal2Id = "f".repeat(64)
+        val base = GiftWrapPayload(
+            id = seal1Id,
+            kind = ChatMessageEvent.KIND,
+            tags = tags,
+            createdAt = createdAt,
+            content = content,
+            chatRoomId = roomId,
+            publicKey = peerHex,
+        )
+        val canonicalRumorId = base.rumorEventId()
+
+        db.giftWrapPayloadDao().upsert(base)
+        db.nostrDao().persistInboundChatMessage(base, me)
+
+        db.giftWrapPayloadDao().upsert(base.copy(id = seal2Id))
+        db.nostrDao().persistInboundChatMessage(base.copy(id = seal2Id), me)
+
+        db.chatReactionDao().upsert(
+            ChatReaction(
+                eventId = "a".repeat(64),
+                chatRoomId = roomId,
+                targetEventId = canonicalRumorId,
+                reactorPublicKey = meHex,
+                emoji = "🔥",
+                createdAt = createdAt,
+            ),
+        )
+
+        val repo = DatabaseChatRepository(database = db, scope = CoroutineScope(Dispatchers.Unconfined))
+        val aliases = repo.observeNip17RumorAliasesByChatRoomId(roomId).first()
+        assertEquals(seal1Id, aliases[canonicalRumorId])
+
+        val reactions = repo.observeChatReactionsByChatRoomId(roomId).first()
+        assertEquals(seal1Id, reactions.single().targetEventId)
+    }
+
+    @Test
+    fun mixedCaseSenderPublicKeyDeduplicatesAgainstFiledLowercaseRumor() = runBlocking<Unit> {
+        val me = KeyPair()
+        val meHex = me.pubKey.toHexKey()
+        val peerHex = KeyPair().pubKey.toHexKey()
+        val db = openDb()
+        seedUsers(db, meHex, peerHex)
+
+        val localRoom = assertNotNull(db.nostrNip17Dao().createNip17ChatRoom(meHex, listOf(peerHex)))
+        val roomId = localRoom.chatRoom.id
+        val createdAt = Instant.fromEpochSeconds(1_700_400_000L)
+        val tags = arrayOf(arrayOf("p", meHex))
+        val content = "Mixed-case pubkey duplicate"
+
+        val first = GiftWrapPayload(
+            id = "2".repeat(64),
+            kind = ChatMessageEvent.KIND,
+            tags = tags,
+            createdAt = createdAt,
+            content = content,
+            chatRoomId = roomId,
+            publicKey = peerHex.lowercase(),
+        )
+        db.giftWrapPayloadDao().upsert(first)
+        db.nostrDao().persistInboundChatMessage(first, me)
+
+        val second = first.copy(id = "3".repeat(64), publicKey = peerHex.uppercase())
+        db.giftWrapPayloadDao().upsert(second)
+        db.nostrDao().persistInboundChatMessage(second, me)
+
+        assertEquals(1, db.chatMessageDao().getChatMessagesByChatRoomId(roomId).size)
+    }
+
+    @Test
+    fun sendChatMessageAtomicallyPersistsPayloadAndRowSoReturningSelfEchoDeduplicatesCleanly() =
+        runBlocking<Unit> {
+            val me = KeyPair()
+            val meHex = me.pubKey.toHexKey()
+            val peerHex = KeyPair().pubKey.toHexKey()
+            val db = openDb()
+            seedUsers(db, meHex, peerHex)
+
+            val localRoom = assertNotNull(db.nostrNip17Dao().createNip17ChatRoom(meHex, listOf(peerHex)))
+            val roomId = localRoom.chatRoom.id
+            val repo = DatabaseChatRepository(database = db, scope = CoroutineScope(Dispatchers.Unconfined))
+
+            repo.sendChatMessage(
+                localChatRoom = localRoom,
+                text = "Atomic outbound test",
+            )
+
+            val filedRow = db.chatMessageDao().getChatMessagesByChatRoomId(roomId).single().chatMessage
+            val storedPayload = assertNotNull(db.giftWrapPayloadDao().getById(assertNotNull(filedRow.giftWrapPayloadId)))
+
+            val echo = storedPayload.copy(id = "d".repeat(64))
+            db.giftWrapPayloadDao().upsert(echo)
+            db.nostrDao().persistInboundChatMessage(echo, me)
+
+            assertEquals(1, db.chatMessageDao().getChatMessagesByChatRoomId(roomId).size)
+            assertFalse(repo.observeNip17RumorAliasesByChatRoomId(roomId).first().containsKey(storedPayload.id))
+        }
+
+    @Test
+    fun dedupAndFiledAliasQueriesUseChatRoomIndexWithoutFullTableScans() = runBlocking<Unit> {
+        val db = openDb()
+
+        suspend fun explain(sql: String): List<String> = db.useReaderConnection { connection ->
+            connection.usePrepared("EXPLAIN QUERY PLAN $sql") { stmt ->
+                buildList {
+                    while (stmt.step()) {
+                        add(stmt.getText(3))
+                    }
+                }
+            }
+        }
+
+        val candidatesPlan = explain(
+            """
+            SELECT p.* FROM GiftWrapPayload p
+            INNER JOIN ChatMessage m ON m.giftWrapPayloadId = p.id
+            WHERE m.chatRoomId = 'room' AND p.chatRoomId = 'room'
+              AND p.kind = 14 AND LOWER(p.publicKey) = LOWER('pub')
+              AND p.createdAt = 1700000000 AND p.content = 'hi' AND p.id != 'other'
+            ORDER BY p.id ASC
+            """.trimIndent(),
+        )
+        assertTrue(candidatesPlan.none { it.contains("SCAN ") }, "Unexpected scan in $candidatesPlan")
+        assertTrue(candidatesPlan.any { it.contains("index_ChatMessage_chatRoomId") }, "Missing room index in $candidatesPlan")
+
+        val filedAliasPlan = explain(
+            """
+            SELECT p.* FROM GiftWrapPayload p
+            INNER JOIN ChatMessage m ON m.giftWrapPayloadId = p.id
+            WHERE m.chatRoomId = 'room' AND p.chatRoomId = 'room' AND p.kind = 14
+            ORDER BY m.id ASC, p.id ASC
+            """.trimIndent(),
+        )
+        assertTrue(filedAliasPlan.none { it.contains("SCAN ") }, "Unexpected scan in $filedAliasPlan")
+        assertTrue(filedAliasPlan.any { it.contains("index_ChatMessage_chatRoomId") }, "Missing room index in $filedAliasPlan")
+
+        val byRoomAndPayloadPlan = explain(
+            """
+            SELECT * FROM ChatMessage WHERE chatRoomId = 'room'
+              AND LOWER(giftWrapPayloadId) = LOWER('id')
+            ORDER BY createdAt DESC LIMIT 1
+            """.trimIndent(),
+        )
+        assertTrue(byRoomAndPayloadPlan.none { it.contains("SCAN ") }, "Unexpected scan in $byRoomAndPayloadPlan")
+        assertTrue(byRoomAndPayloadPlan.any { it.contains("index_ChatMessage_chatRoomId") }, "Missing room index in $byRoomAndPayloadPlan")
+    }
 }
