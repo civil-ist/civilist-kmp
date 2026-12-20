@@ -426,6 +426,34 @@ class DeviceGroupStoresHardeningJvmTest {
             }
             assertTrue(oversizedError.message.orEmpty().contains("exceeds maximum size"))
 
+            // Trailing garbage after the optional 0x8014 wrapKeys section must also be rejected.
+            assertFailsWith<IllegalArgumentException> {
+                DeviceGroupStores.validateRotationSnapshot(validSnapshot + byteArrayOf(0x55))
+            }
+
+            // Legacy 3.5.0-style v5 snapshot ending right after retainedInfo (no wrapKeys table) still validates (C1).
+            val legacyV5WithoutWrapKeys = run {
+                val r = TlsReader(validSnapshot)
+                val w = TlsWriter()
+                w.putUint16(r.readUint16())
+                repeat(r.readUint32().toInt().also { w.putUint32(it.toLong()) }) {
+                    w.putOpaque2(r.readOpaque2()); w.putOpaque4(r.readOpaque4())
+                    repeat(3) { w.putOpaque2(r.readOpaque2()) }
+                }
+                repeat(r.readUint32().toInt().also { w.putUint32(it.toLong()) }) { w.putOpaque2(r.readOpaque2()) }
+                repeat(r.readUint32().toInt().also { w.putUint32(it.toLong()) }) { w.putOpaque2(r.readOpaque2()); w.putOpaque2(r.readOpaque2()) }
+                repeat(r.readUint32().toInt().also { w.putUint32(it.toLong()) }) { w.putOpaque2(r.readOpaque2()); w.putOpaque2(r.readOpaque2()) }
+                repeat(r.readUint32().toInt().also { w.putUint32(it.toLong()) }) {
+                    w.putOpaque2(r.readOpaque2()); w.putOpaque4(r.readOpaque4())
+                    repeat(3) { w.putOpaque2(r.readOpaque2()) }
+                }
+                repeat(r.readUint32().toInt().also { w.putUint32(it.toLong()) }) {
+                    w.putOpaque2(r.readOpaque2()); w.putOpaque2(r.readOpaque2()); w.putUint8(r.readUint8()); w.putUint64(r.readUint64())
+                }
+                w.toByteArray()
+            }
+            DeviceGroupStores.validateRotationSnapshot(legacyV5WithoutWrapKeys)
+
             dev.db.marmotDeviceGroupBlobDao().upsert(MarmotDeviceGroupBlob(owner, "key_package_rotation", validSnapshot))
             dev.stores.preflightRecovery()
         } finally {

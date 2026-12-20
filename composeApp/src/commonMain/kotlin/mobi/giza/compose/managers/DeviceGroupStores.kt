@@ -472,6 +472,13 @@ class DeviceGroupStores(
                 reader.readUint8()
                 reader.readUint64()
             }
+            // Optional trailing 0x8014 Welcome wrap-key table added in marmot-kmp 3.6.0 (v5).
+            if (reader.hasRemaining) {
+                repeat(count()) {
+                    reader.readOpaque2()
+                    reader.readOpaque2()
+                }
+            }
             require(!reader.hasRemaining) { "Trailing data in KeyPackage snapshot" }
         }
     }
