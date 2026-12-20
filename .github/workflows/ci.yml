@@ -120,6 +120,7 @@ jobs:
             giza-agent-bridge/build/test-results/test/
             composeApp/build/test-results/jvmTest/
             /tmp/giza-e2e-wok-*/wok.log
+            /tmp/giza-compose-wok-*/wok.log
           if-no-files-found: warn
           retention-days: 7
 
