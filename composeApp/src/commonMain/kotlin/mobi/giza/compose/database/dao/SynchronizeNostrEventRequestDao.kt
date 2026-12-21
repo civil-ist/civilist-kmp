@@ -44,8 +44,8 @@ interface SynchronizeNostrEventRequestDao {
     @Query("UPDATE SynchronizeNostrEventRequest SET status = 'pending', updatedAt = :updatedAt WHERE id = :id AND status = 'sent'")
     suspend fun resetSentToPending(id: String, updatedAt: kotlin.time.Instant): Int
 
-    @Query("UPDATE SynchronizeNostrEventRequest SET status = 'pending', updatedAt = :updatedAt WHERE status = 'sent' AND id LIKE :idPrefixPattern")
-    suspend fun requeueStaleDeviceGroupRetries(idPrefixPattern: String, updatedAt: kotlin.time.Instant): Int
+    @Query("UPDATE SynchronizeNostrEventRequest SET status = 'pending', updatedAt = :updatedAt WHERE status = 'sent'")
+    suspend fun requeueStaleSentSyncRequests(updatedAt: kotlin.time.Instant): Int
 
     @Query("UPDATE SynchronizeNostrEventRequest SET status = 'processed', updatedAt = :updatedAt WHERE id = :id AND status IN ('pending', 'sent')")
     suspend fun markProcessedIfUnsettled(id: String, updatedAt: kotlin.time.Instant): Int
@@ -58,4 +58,7 @@ interface SynchronizeNostrEventRequestDao {
 
     @Query("SELECT * FROM SynchronizeNostrEventRequest")
     suspend fun getAll(): List<mobi.giza.compose.database.model.SynchronizeNostrEventRequest>
+
+    @Query("SELECT * FROM SynchronizeNostrEventRequest WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): mobi.giza.compose.database.model.SynchronizeNostrEventRequest?
 }

@@ -187,8 +187,11 @@ interface NostrRepository {
      */
     suspend fun synchronizeNostrEventRequestCompleted(synchronizeNostrEventRequest: SynchronizeNostrEventRequest)
 
-    /** Resets device-group retry requests left in `sent` across shutdown/backoff back to `pending`. */
-    suspend fun requeueStaleDeviceGroupSyncRequests(): Int = 0
+    /** Resets stale `sent` sync requests (from process death or dual-write failure) back to `pending`. */
+    suspend fun requeueStaleSentSynchronizeNostrEventRequests(): Int = 0
+
+    /** Resets a single `sent` sync request back to `pending` (e.g., on backoff/permit cancellation or handler interruption). */
+    suspend fun resetSentSynchronizeNostrEventRequestToPending(synchronizeNostrEventRequest: SynchronizeNostrEventRequest) = Unit
 
     suspend fun negentropySynchronizeRequestProcessed(negentropySynchronizeRequest: NegentropySynchronizeRequest)
 

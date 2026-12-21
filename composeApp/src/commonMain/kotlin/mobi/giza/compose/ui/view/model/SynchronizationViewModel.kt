@@ -221,6 +221,7 @@ class SynchronizationViewModel(
 
     /** Guards the one-shot startup requeue against a second active-wallet emission. */
     private var hasRequeuedStaleBroadcasts = false
+    private var hasRequeuedStaleSyncRequests = false
 
     /** Mutex serializing periodic/reconnect retry sweeps for [failedBroadcastRetryTracker]. */
     private val failedBroadcastRetryMutex = Mutex()
@@ -290,11 +291,32 @@ class SynchronizationViewModel(
                     // collectLatest can fire again on a wallet switch, and re-running it then
                     // would resurrect rows whose publish is still in flight.
                     if (!hasRequeuedStaleBroadcasts) {
-                        hasRequeuedStaleBroadcasts = true
-                        runCatching { nostrRepository.requeueStaleBroadcastNostrEventRequests() }
-                            .onFailure { logger.e("Failed to requeue stale broadcasts", it) }
-                        runCatching { nostrRepository.requeueStaleDeviceGroupSyncRequests() }
-                            .onFailure { logger.e("Failed to requeue stale device-group sync retries", it) }
+                        val broadcastSucceeded = try {
+                            nostrRepository.requeueStaleBroadcastNostrEventRequests()
+                            true
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            logger.e("Failed to requeue stale broadcasts", t)
+                            false
+                        }
+                        if (broadcastSucceeded) {
+                            hasRequeuedStaleBroadcasts = true
+                        }
+                    }
+                    if (!hasRequeuedStaleSyncRequests) {
+                        val syncSucceeded = try {
+                            nostrRepository.requeueStaleSentSynchronizeNostrEventRequests()
+                            true
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            logger.e("Failed to requeue stale sent sync requests", t)
+                            false
+                        }
+                        if (syncSucceeded) {
+                            hasRequeuedStaleSyncRequests = true
+                        }
                     }
 
                     // Run the three pumps as children of collectLatest so a wallet switch
@@ -435,19 +457,22 @@ class SynchronizationViewModel(
                     nostrRepository.synchronizeNostrEventRequestProcessed(synchronizeNostrEventRequest)
 
                     launch(Dispatchers.IO) {
-                      val retryAttempt = mobi.giza.compose.database.repository.DatabaseNostrRepository
-                          .parseDeviceGroupRetryAttempt(synchronizeNostrEventRequest.id)
-                      if (retryAttempt > 0) {
-                          val backoff = deviceGroupRetryDelay(retryAttempt)
-                          if (backoff.isPositive()) delay(backoff)
-                      }
-                      subscriptionSlots.withPermit {
+                        var subscriptionOpened = false
+                        var interruptedByCancellation = false
                         val inFlightEventJobs = mutableListOf<Job>()
                         try {
-                            // Bounded for the same reason the negentropy exchange is: a relay
-                            // that answers a REQ with neither EOSE nor CLOSED would otherwise
-                            // hold a subscription slot for the life of the app.
-                            withTimeout(SUBSCRIPTION_TIMEOUT) {
+                            val retryAttempt = mobi.giza.compose.database.repository.DatabaseNostrRepository
+                                .parseDeviceGroupRetryAttempt(synchronizeNostrEventRequest.id)
+                            if (retryAttempt > 0) {
+                                val backoff = deviceGroupRetryDelay(retryAttempt)
+                                if (backoff.isPositive()) delay(backoff)
+                            }
+                            subscriptionSlots.withPermit {
+                                // Bounded for the same reason the negentropy exchange is: a relay
+                                // that answers a REQ with neither EOSE nor CLOSED would otherwise
+                                // hold a subscription slot for the life of the app.
+                                subscriptionOpened = true
+                                withTimeoutOrNull(SUBSCRIPTION_TIMEOUT) {
                             relaysSocketManager.query(
                                 reqCommand,
                                 synchronizeNostrEventRequest.relayURL
@@ -503,7 +528,10 @@ class SynchronizationViewModel(
                                 }
                             }
                             }
-
+                            }
+                        } catch (e: CancellationException) {
+                            interruptedByCancellation = true
+                            throw e
                         } catch (e: Throwable) {
                             logger.e("Failed to sync", e)
                         } finally {
@@ -512,17 +540,18 @@ class SynchronizationViewModel(
                             // hold a slot on both sides for the life of the app.
                             // NonCancellable so a cancelled pump still says goodbye.
                             withContext(NonCancellable) {
-                                runCatching {
-                                    relaysSocketManager.closeQuery(
-                                        CloseCmd(subId = synchronizeNostrEventRequest.id),
-                                        synchronizeNostrEventRequest.relayURL
-                                    )
-                                }
-                                runCatching {
-                                    withTimeoutOrNull(5_000) {
-                                        inFlightEventJobs.joinAll()
+                                if (subscriptionOpened) {
+                                    runCatching {
+                                        relaysSocketManager.closeQuery(
+                                            CloseCmd(subId = synchronizeNostrEventRequest.id),
+                                            synchronizeNostrEventRequest.relayURL
+                                        )
                                     }
                                 }
+                                val allHandlersSettled = runCatching {
+                                    inFlightEventJobs.joinAll()
+                                    inFlightEventJobs.none { it.isCancelled }
+                                }.getOrDefault(false)
                                 // And write down that the relay has finished, on every exit
                                 // too. Before this a request that got EOSE with nothing stayed
                                 // at `sent` for good, and "still searching" and "searched,
@@ -530,12 +559,17 @@ class SynchronizationViewModel(
                                 // waiting on a sign-in sync could never say the second thing.
                                 // Conditional on `sent` in the DAO: an event handler that has
                                 // already moved the row to `processed` wins.
-                                runCatching {
-                                    nostrRepository.synchronizeNostrEventRequestCompleted(synchronizeNostrEventRequest)
-                                }.onFailure { logger.e("Failed to record sync completion", it) }
+                                if (subscriptionOpened && !interruptedByCancellation && allHandlersSettled) {
+                                    runCatching {
+                                        nostrRepository.synchronizeNostrEventRequestCompleted(synchronizeNostrEventRequest)
+                                    }.onFailure { logger.e("Failed to record sync completion", it) }
+                                } else {
+                                    runCatching {
+                                        nostrRepository.resetSentSynchronizeNostrEventRequestToPending(synchronizeNostrEventRequest)
+                                    }.onFailure { logger.e("Failed to reset interrupted sync request", it) }
+                                }
                             }
                         }
-                      }
                     }
                 }
             }
