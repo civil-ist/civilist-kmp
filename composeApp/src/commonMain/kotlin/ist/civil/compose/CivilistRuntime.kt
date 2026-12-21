@@ -333,7 +333,7 @@ internal class BackgroundGraceCoordinator(
         graceJob?.cancel()
         graceJob = scope.launch {
             try {
-                runInBackgroundTask("giza-grace") {
+                runInBackgroundTask("civilist-grace") {
                     delay(grace)
                 }
             } finally {

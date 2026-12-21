@@ -35,9 +35,9 @@ import ist.civil.compose.nostr.groupdm.GroupDmSeal
  * With the feature off, every batch of seals is declined: a release build cannot read one.
  */
 object GroupDmRefusal {
-    const val REASON = "Giza doesn't sign a private message unless it can read it, and it says the same thing to everyone"
+    const val REASON = "civil.ist doesn't sign a private message unless it can read it, and it says the same thing to everyone"
     const val CANNOT_READ = "This device can't read what the group would be sending"
-    const val FEATURE_OFF = "Giza doesn't sign a private message it can't read"
+    const val FEATURE_OFF = "civil.ist doesn't sign a private message it can't read"
 
     /** How far a seal's `created_at` may be from now: NIP-59's two days back, and a little skew forward. */
     private const val TWO_DAYS = 2L * 24 * 60 * 60

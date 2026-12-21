@@ -65,7 +65,7 @@ import kotlinx.coroutines.launch
 import ist.civil.compose.ui.theme.spacing
 import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import ist.civil.compose.resources.giza
+import ist.civil.compose.resources.civilist
 import ist.civil.compose.resources.new_chat
 import ist.civil.compose.ui.composable.widgets.ErrorState
 import androidx.compose.material3.SnackbarHost
@@ -166,16 +166,19 @@ fun HomeScreen(
                         // default is `surface`/`onSurface` and needs no help.
                         TopAppBar(
                             title = {
-                                // "Giza". The launcher label, the desktop window title, the
+                                // "civil.ist". The launcher label, the desktop window title, the
                                 // landing screen and the package name all say so, and since the
                                 // fork so does `UserAgent.CLIENT_NAME` -- the one that goes on
                                 // the wire, as the `client` tag on a published relay list. The
                                 // brands before it are gone from live code too -- what was
-                                // `TorchTheme`, then `CuratedTheme`, `CurareTheme` and
-                                // `BennuTheme`, is `CivilistTheme`, and no error string names any of
-                                // them. Bennu survives only where it is protocol: the `bennu/`
-                                // derivation tags, which a Bennu peer has to share.
-                                Text(stringResource(Res.string.giza))
+                                // `TorchTheme`, then `CuratedTheme`, `CurareTheme`, `BennuTheme`
+                                // and `GizaTheme`, is `CivilistTheme`, and no error string names
+                                // any of them. Mantra to Curated to Curare to Bennu were
+                                // rebrands; Bennu to Giza, and Giza to civil.ist, were each a
+                                // fork. The older names survive only where they are protocol:
+                                // the `mantra/` derivation tags, and the `giza-` tags a Giza
+                                // peer reads (docs/civilist-fork.md).
+                                Text(stringResource(Res.string.civilist))
                             },
                             // No navigation icon and no actions. The avatar in the leading
                             // slot and the search icon in the trailing one were the app's only

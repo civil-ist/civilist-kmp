@@ -62,8 +62,9 @@ object SharedKeyDerivation {
      * coexist with keys already derived under this one, and distinct from any other
      * use of the same threshold key.
      *
-     * The `mantra/` prefix has now survived four renames on purpose -- Mantra to
-     * Curated, Curated to Curare, Curare to Bennu, and Bennu to Giza, as a fork -- for the
+     * The `mantra/` prefix has now survived five renames on purpose -- Mantra to
+     * Curated, Curated to Curare, Curare to Bennu, and Bennu to Giza and Giza to
+     * civil.ist, each as a fork -- for the
      * same reason [MARMOT_ADMIN_GROUP_PATH] has
      * to stay put: this string is an input to the derivation, so changing it changes
      * every key derived under it. That would orphan every room already created, and

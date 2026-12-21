@@ -1833,7 +1833,7 @@ data class ChatMessage(
                             isUserMessage = isUserMessage,
                             chatRoomId = groupId,
                             createdAt = createdAt,
-                            content = "The group signed a wallet into being. Giza doesn't take part in wallets"
+                            content = "The group signed a wallet into being. civil.ist doesn't take part in wallets"
                         )
                     } else null
 

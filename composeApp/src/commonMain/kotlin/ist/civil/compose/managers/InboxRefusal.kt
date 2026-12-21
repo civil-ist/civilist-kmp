@@ -33,20 +33,20 @@ import kotlin.time.Clock
  * through the same call.
  */
 object InboxRefusal {
-    const val KEY_NOT_MADE = "Giza doesn't sign an inbox key the group's admins didn't make together"
-    const val KEY_NOT_NEWEST = "Giza doesn't sign an inbox key the group has since replaced"
-    const val KEY_NOT_ADMINS = "Giza doesn't sign an inbox key made by anyone but the group's current admins"
-    const val KEY_SHAPE = "Giza doesn't sign an inbox key announcement it would not write"
-    const val RELAYS_SHAPE = "Giza doesn't sign a list of inbox relays a stranger could not reach"
+    const val KEY_NOT_MADE = "civil.ist doesn't sign an inbox key the group's admins didn't make together"
+    const val KEY_NOT_NEWEST = "civil.ist doesn't sign an inbox key the group has since replaced"
+    const val KEY_NOT_ADMINS = "civil.ist doesn't sign an inbox key made by anyone but the group's current admins"
+    const val KEY_SHAPE = "civil.ist doesn't sign an inbox key announcement it would not write"
+    const val RELAYS_SHAPE = "civil.ist doesn't sign a list of inbox relays a stranger could not reach"
 
     // A reply (D12): every signer reads it before signing it.
-    const val REPLY_UNREADABLE = "Giza doesn't sign a sealed message it can't read"
+    const val REPLY_UNREADABLE = "civil.ist doesn't sign a sealed message it can't read"
     const val REPLY_NO_KEY = "This device holds no inbox key for this group"
-    const val REPLY_MISMATCH = "Giza doesn't sign a reply whose copies don't all say the same thing to the people it names"
-    const val REPLY_WRONG_KEY = "Giza doesn't sign a reply sealed to a key its recipient didn't announce"
-    const val REPLY_BLANK = "Giza doesn't sign a reply with nothing in it"
-    const val REPLY_TIME = "Giza doesn't sign a reply dated outside the last two days"
-    const val REPLY_EXPIRY = "Giza doesn't sign a reply that would disappear sooner or later than any setting allows"
+    const val REPLY_MISMATCH = "civil.ist doesn't sign a reply whose copies don't all say the same thing to the people it names"
+    const val REPLY_WRONG_KEY = "civil.ist doesn't sign a reply sealed to a key its recipient didn't announce"
+    const val REPLY_BLANK = "civil.ist doesn't sign a reply with nothing in it"
+    const val REPLY_TIME = "civil.ist doesn't sign a reply dated outside the last two days"
+    const val REPLY_EXPIRY = "civil.ist doesn't sign a reply that would disappear sooner or later than any setting allows"
 
     private const val TWO_DAYS = 2 * 24 * 60 * 60L
     private const val CLOCK_SLACK = 10 * 60L

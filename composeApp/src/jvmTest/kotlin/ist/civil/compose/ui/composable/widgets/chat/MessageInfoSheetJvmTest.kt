@@ -197,7 +197,7 @@ class MessageInfoSheetJvmTest {
             }
 
             waitForIdle()
-            onNodeWithText("Giza didn't record who this message was for. It was sent before Giza kept track.")
+            onNodeWithText("civil.ist didn't record who this message was for. It was sent before it kept track.")
                 .assertExists()
         }
 }

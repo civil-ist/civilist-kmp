@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import ist.civil.compose.hermes.HERMES_PLATFORM
 import ist.civil.compose.hermes.HermesProfile
 import ist.civil.compose.hermes.HermesStartResult
 import ist.civil.compose.hermes.HermesStatusResult
@@ -555,7 +556,7 @@ private fun HermesProfileCard(
 
             status?.let {
                 Text(
-                    text = if (it.platform == "giza" && !it.bridgeConnected) {
+                    text = if (it.platform == HERMES_PLATFORM && !it.bridgeConnected) {
                         "${it.status} — ${stringResource(Res.string.hermes_bridge_not_connected)}"
                     } else {
                         it.status
@@ -566,7 +567,7 @@ private fun HermesProfileCard(
             }
 
             startResult?.let {
-                if (it.platform == "giza" && !it.bridgeConnected) {
+                if (it.platform == HERMES_PLATFORM && !it.bridgeConnected) {
                     Text(
                         text = stringResource(Res.string.hermes_bridge_not_connected),
                         style = MaterialTheme.typography.bodySmall,
@@ -594,7 +595,7 @@ private fun HermesProfileCard(
                     Spacer(Modifier.width(MaterialTheme.spacing.relatedGap))
                     Text(stringResource(Res.string.hermes_copy_npub))
                 }
-                if (profile.platform == "giza") {
+                if (profile.platform == HERMES_PLATFORM) {
                     OutlinedButton(onClick = onStartDm) {
                         Icon(Icons.Default.ChatBubbleOutline, contentDescription = Decorative)
                         Spacer(Modifier.width(MaterialTheme.spacing.relatedGap))

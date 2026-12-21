@@ -48,6 +48,7 @@ internal const val WINDOWS_DURABLE_REPLACE_FLAGS: Int =
     WinBase.MOVEFILE_REPLACE_EXISTING or WinBase.MOVEFILE_WRITE_THROUGH
 
 private const val ANCHOR_VERSION: Byte = 1
+// brand-exempt: a crypto domain over data in this app's sandbox, pinned by tests (docs/civilist-fork.md, D10)
 private const val ANCHOR_HMAC_DOMAIN: String = "giza-db-anchor-v1"
 private const val ANCHOR_HMAC_KEY_BYTES: Int = 32
 private const val ANCHOR_TAG_BYTES: Int = 32

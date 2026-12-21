@@ -639,6 +639,7 @@ class BridgeIpcServer(
                     val (canonicalName, profileDir) = resolveProfileDirStrict(validatedName)
                     resolvedDir = profileDir
                     val loaded = BridgeProfileConfig.loadFromProfileDir(profileDir)
+                        // brand-exempt: the bridge's contract with Hermes and agents.civil.ist profiles, which say giza (docs/civilist-fork.md, D11)
                         ?: throw IllegalArgumentException("Profile $canonicalName is not a valid giza profile")
                     if (loaded.name != canonicalName) {
                         throw IllegalArgumentException("profile.json name '${loaded.name}' does not match '$canonicalName'")

@@ -13,6 +13,7 @@ import ist.civil.compose.extensions.QuartzLogRedaction
 fun main(args: Array<String>) {
     QuartzLogRedaction.install()
     var profilesRoot = Path.of("/var/lib/hermes-profiles")
+    // brand-exempt: the socket path deployments of the bridge already use (docs/civilist-fork.md)
     var socketPath = Path.of("/run/giza-agent-bridge/bridge.sock")
 
     var i = 0

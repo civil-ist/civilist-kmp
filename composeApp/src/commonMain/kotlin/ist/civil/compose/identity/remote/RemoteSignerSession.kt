@@ -293,8 +293,8 @@ class RemoteSignerPool(
 
     companion object {
         private const val TAG = "RemoteSignerPool"
-        private const val CLIENT_NAME = "Giza"
-        private const val CLIENT_URL = "https://giza.mobi"
+        private const val CLIENT_NAME = "civil.ist"
+        private const val CLIENT_URL = "https://civil.ist"
 
         val CLIENT_METADATA = BunkerClientMetadata(
             name = CLIENT_NAME,

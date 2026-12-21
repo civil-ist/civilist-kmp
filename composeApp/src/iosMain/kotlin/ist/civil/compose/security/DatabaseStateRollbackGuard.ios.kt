@@ -2,6 +2,7 @@ package ist.civil.compose.security
 
 import okio.Path
 
+// brand-exempt: key-store names in this app's own sandbox (docs/civilist-fork.md, D10)
 private const val IOS_STATE_EPOCH_ACCOUNT_PREFIX = "giza_db_state_epoch_"
 private const val IOS_STATE_EPOCH_FORMAT_PREFIX = "v1:"
 private val IOS_ANCHOR_ID_REGEX = Regex("^[0-9a-f]{32}$")

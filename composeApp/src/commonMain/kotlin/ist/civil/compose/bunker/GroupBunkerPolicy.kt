@@ -115,7 +115,7 @@ object GroupBunkerPolicy {
         nowEpochSeconds: Long = Clock.System.now().epochSeconds,
     ): Decision {
         if (isBlockedKind(kind)) {
-            return Decision.Refused("Event kind $kind is reserved for internal Giza protocol use")
+            return Decision.Refused("Event kind $kind is reserved for the group's internal protocol use")
         }
         if (createdAt != null) {
             if (createdAt <= 0L) {

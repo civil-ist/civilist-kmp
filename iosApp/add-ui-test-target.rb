@@ -29,7 +29,7 @@ end
 test_target.build_configurations.each do |config|
   # Inherit the app's xcconfig so $(TEAM_ID) and the rest resolve exactly as they do for the app.
   config.base_configuration_reference = app_config.base_configuration_reference
-  # The xcconfig sets PRODUCT_NAME=Giza, which this target would inherit and collide with the
+  # The xcconfig sets PRODUCT_NAME=Civilist, which this target would inherit and collide with the
   # app's Swift module. Name it for itself.
   config.build_settings['PRODUCT_NAME'] = 'iosAppUITests'
   config.build_settings['PRODUCT_MODULE_NAME'] = 'iosAppUITests'

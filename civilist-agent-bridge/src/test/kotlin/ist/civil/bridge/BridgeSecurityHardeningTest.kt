@@ -338,7 +338,7 @@ class BridgeSecurityHardeningTest {
                 assertTrue(r2["ok"]!!.jsonPrimitive.boolean)
                 assertEquals(pub2, r2["pubkey"]!!.jsonPrimitive.content, "reload_profile must replace engine with new private key")
                 assertTrue(
-                    transport.removedSubscriptions.any { it.startsWith("giza:gw:ops-m1:") },
+                    transport.removedSubscriptions.any { it.startsWith("civilist:gw:ops-m1:") },
                     "old engine subscriptions must be torn down",
                 )
 
@@ -1184,18 +1184,18 @@ class BridgeSecurityHardeningTest {
                 assertTrue(rpc("""{"id":"r1","op":"reload_profile","profile":"$profileName"}""")["ok"]!!.jsonPrimitive.boolean)
                 waitUntil {
                     transport1.published.any { it is KeyPackageEvent } &&
-                        transport1.subscriptionHandlers.keys.any { it.startsWith("giza:gw:$profileName:") }
+                        transport1.subscriptionHandlers.keys.any { it.startsWith("civilist:gw:$profileName:") }
                 }
 
                 // Join the room through the server's real GiftWrap subscription callback.
                 val kpEvent = transport1.published.filterIsInstance<KeyPackageEvent>().last()
                 val kpBytes = KeyPackageUtils.decodeKeyPackage(Base64.decode(kpEvent.content)).toTlsBytes()
                 val addRes = group.addMember(kpBytes)
-                val gwHandler = transport1.subscriptionHandlers.entries.first { it.key.startsWith("giza:gw:$profileName:") }.value
+                val gwHandler = transport1.subscriptionHandlers.entries.first { it.key.startsWith("civilist:gw:$profileName:") }.value
                 gwHandler(buildWelcomeWrap(kemal, agentPubHex, addRes.welcomeBytes!!, kpEvent.id, relay))
 
                 waitUntil {
-                    transport1.subscriptionHandlers.keys.any { it.startsWith("giza:grp:$profileName:") }
+                    transport1.subscriptionHandlers.keys.any { it.startsWith("civilist:grp:$profileName:") }
                 }
 
                 // Issue an approval prompt via real IPC `send`.
@@ -1206,7 +1206,7 @@ class BridgeSecurityHardeningTest {
                 prompt1RumorId = sendResp["rumor_id"]!!.jsonPrimitive.content
 
                 // Deliver a valid approval reply with ZERO IPC subscribers connected.
-                val grpHandler = transport1.subscriptionHandlers.entries.first { it.key.startsWith("giza:grp:$profileName:") }.value
+                val grpHandler = transport1.subscriptionHandlers.entries.first { it.key.startsWith("civilist:grp:$profileName:") }.value
                 grpHandler(buildApprovalReplyGroupEvent("req-ipc-restart-1", prompt1RumorId, "once"))
             }
 
@@ -1234,7 +1234,7 @@ class BridgeSecurityHardeningTest {
 
             // Wait until server2's background engine.start() has finished startup publish + outbox flush attempt.
             waitUntil {
-                transport2.subscriptionHandlers.keys.any { it.startsWith("giza:grp:$profileName:") } &&
+                transport2.subscriptionHandlers.keys.any { it.startsWith("civilist:grp:$profileName:") } &&
                     transport2.published.isNotEmpty()
             }
             // Give the post-publish flushPendingInboundDeliveries() a moment to complete with 0 subscribers.
@@ -1302,7 +1302,7 @@ class BridgeSecurityHardeningTest {
                 prompt2RumorId = sendResp2["rumor_id"]!!.jsonPrimitive.content
             }
 
-            val grpHandler2 = transport2.subscriptionHandlers.entries.first { it.key.startsWith("giza:grp:$profileName:") }.value
+            val grpHandler2 = transport2.subscriptionHandlers.entries.first { it.key.startsWith("civilist:grp:$profileName:") }.value
             grpHandler2(buildApprovalReplyGroupEvent("req-ipc-restart-2", prompt2RumorId, "deny"))
             assertEquals(
                 1,
@@ -1404,16 +1404,16 @@ class BridgeSecurityHardeningTest {
                 assertTrue(rpc("""{"id":"r1","op":"reload_profile","profile":"$profileName"}""")["ok"]!!.jsonPrimitive.boolean)
                 waitUntil {
                     transport.published.any { it is KeyPackageEvent } &&
-                        transport.subscriptionHandlers.keys.any { it.startsWith("giza:gw:$profileName:") }
+                        transport.subscriptionHandlers.keys.any { it.startsWith("civilist:gw:$profileName:") }
                 }
 
                 val kpEvent = transport.published.filterIsInstance<KeyPackageEvent>().last()
                 val kpBytes = KeyPackageUtils.decodeKeyPackage(Base64.decode(kpEvent.content)).toTlsBytes()
                 val addRes = group.addMember(kpBytes)
-                val gwHandler = transport.subscriptionHandlers.entries.first { it.key.startsWith("giza:gw:$profileName:") }.value
+                val gwHandler = transport.subscriptionHandlers.entries.first { it.key.startsWith("civilist:gw:$profileName:") }.value
                 gwHandler(buildWelcomeWrap(kemal, agentPubHex, addRes.welcomeBytes!!, kpEvent.id, relay))
 
-                waitUntil { transport.subscriptionHandlers.keys.any { it.startsWith("giza:grp:$profileName:") } }
+                waitUntil { transport.subscriptionHandlers.keys.any { it.startsWith("civilist:grp:$profileName:") } }
 
                 val sendResp = rpc(
                     """{"id":"s1","op":"send","profile":"$profileName","room_id":"$roomId","text":"Approve while stalled?","approval":{"request_id":"req-stalled-1","command":"migrate.sh","reason":"ops","choices":["once","deny"]}}""",
@@ -1422,7 +1422,7 @@ class BridgeSecurityHardeningTest {
                 prompt1RumorId = sendResp["rumor_id"]!!.jsonPrimitive.content
             }
 
-            val grpHandler = transport.subscriptionHandlers.entries.first { it.key.startsWith("giza:grp:$profileName:") }.value
+            val grpHandler = transport.subscriptionHandlers.entries.first { it.key.startsWith("civilist:grp:$profileName:") }.value
 
             suspend fun buildChatGroupEvent(text: String): GroupEvent {
                 val rumor = RumorAssembler.assembleRumor(

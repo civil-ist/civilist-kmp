@@ -29,6 +29,7 @@ import ist.civil.compose.database.model.intermdiate.LocalChatMessage
  * plain-text fallback content (`Reply to this message or @agent /approve <short_id> ...`).
  */
 object AgentApprovals {
+    // brand-exempt: tag names Giza peers and the agent bridge read (docs/civilist-fork.md)
     const val TAG_APPROVAL = "giza-approval"
     const val TAG_CHOICES = "giza-approval-choices"
     const val TAG_REASON = "giza-approval-reason"

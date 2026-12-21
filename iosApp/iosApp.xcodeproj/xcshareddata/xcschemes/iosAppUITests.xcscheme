@@ -15,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "BED811E0E93AA4C859D6BD5F"
-               BuildableName = "Giza.app"
+               BuildableName = "Civilist.app"
                BlueprintName = "iosApp"
                ReferencedContainer = "container:iosApp.xcodeproj">
             </BuildableReference>
@@ -31,7 +31,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "BED811E0E93AA4C859D6BD5F"
-            BuildableName = "Giza.app"
+            BuildableName = "Civilist.app"
             BlueprintName = "iosApp"
             ReferencedContainer = "container:iosApp.xcodeproj">
          </BuildableReference>
@@ -64,7 +64,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "BED811E0E93AA4C859D6BD5F"
-            BuildableName = "Giza.app"
+            BuildableName = "Civilist.app"
             BlueprintName = "iosApp"
             ReferencedContainer = "container:iosApp.xcodeproj">
          </BuildableReference>
@@ -81,7 +81,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "BED811E0E93AA4C859D6BD5F"
-            BuildableName = "Giza.app"
+            BuildableName = "Civilist.app"
             BlueprintName = "iosApp"
             ReferencedContainer = "container:iosApp.xcodeproj">
          </BuildableReference>

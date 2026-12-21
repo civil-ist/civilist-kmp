@@ -569,9 +569,11 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
-            // The installers' product name, which is what the OS shows. It was the package
-            // name, `com.machankura.bennu.desktop`, until the Giza fork.
-            packageName = "Giza"
+            // The installers' product name, which is what the OS shows. `Civilist`, not
+            // `civil.ist`: macOS would name the bundle civil.ist.app, and Finder hiding
+            // extensions treats `.ist` as one (docs/civilist-fork.md, D4). The window title and
+            // every label say civil.ist. It was `Giza`, and before that the package name.
+            packageName = "Civilist"
             packageVersion = "1.0.0"
             // The packaged app runs on a jlinked runtime holding only the modules named here
             // and the plugin's defaults, and nothing fails at build time when one is missing.

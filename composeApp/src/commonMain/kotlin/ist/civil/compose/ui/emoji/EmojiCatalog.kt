@@ -329,7 +329,7 @@ object EmojiCatalog {
         entry("🏖️", "beach with umbrella", EmojiCategory.TRAVEL_AND_PLACES, "beach", "vacation"),
         entry("🏠", "house", EmojiCategory.TRAVEL_AND_PLACES, "home", "house"),
         entry("🏢", "office building", EmojiCategory.TRAVEL_AND_PLACES, "office", "work"),
-        entry("🏛️", "classical building", EmojiCategory.TRAVEL_AND_PLACES, "institution", "bank", "giza"),
+        entry("🏛️", "classical building", EmojiCategory.TRAVEL_AND_PLACES, "institution", "bank", "civic"),
         entry("🗼", "Tokyo tower", EmojiCategory.TRAVEL_AND_PLACES, "tower", "landmark"),
         entry("🗽", "statue of liberty", EmojiCategory.TRAVEL_AND_PLACES, "liberty", "new york"),
         entry("🌋", "volcano", EmojiCategory.TRAVEL_AND_PLACES, "volcano", "eruption"),
@@ -428,6 +428,7 @@ object EmojiCatalog {
         entry("🇳🇬", "flag: Nigeria", EmojiCategory.FLAGS, "nigeria", "ng"),
         entry("🇰🇪", "flag: Kenya", EmojiCategory.FLAGS, "kenya", "ke"),
         entry("🇬🇭", "flag: Ghana", EmojiCategory.FLAGS, "ghana", "gh"),
+        // brand-exempt: Giza the place, a search word for Egypt's flag
         entry("🇪🇬", "flag: Egypt", EmojiCategory.FLAGS, "egypt", "eg", "giza"),
         entry("🇩🇪", "flag: Germany", EmojiCategory.FLAGS, "germany", "de"),
         entry("🇫🇷", "flag: France", EmojiCategory.FLAGS, "france", "fr"),

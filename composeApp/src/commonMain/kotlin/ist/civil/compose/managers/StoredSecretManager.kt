@@ -244,7 +244,7 @@ object StoredSecretManager {
 
         val refuse: suspend (String) -> Unit = { reason -> decline(database, localChatRoom, secretId, userPublicKey, reason) }
 
-        if (!ExperimentalFeatures.storedSecrets) return refuse("This version of Giza can't hold stored secrets")
+        if (!ExperimentalFeatures.storedSecrets) return refuse("This version of civil.ist can't hold stored secrets")
 
         val plaintext = AdminSeal.open(AdminSeal.Sealed(event.content, slots), hostSecret, hostPublic, dealerHost)
             ?: return refuse("The deal doesn't open")

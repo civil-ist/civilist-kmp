@@ -141,7 +141,7 @@ class BridgeMessageHistoryStore(
     private var consecutiveTimerFailures: Int = 0
     private val compactionScheduler: ScheduledExecutorService =
         Executors.newSingleThreadScheduledExecutor { runnable ->
-            Thread(runnable, "giza-bridge-history-expiry-compactor").apply {
+            Thread(runnable, "civilist-bridge-history-expiry-compactor").apply {
                 isDaemon = true
             }
         }

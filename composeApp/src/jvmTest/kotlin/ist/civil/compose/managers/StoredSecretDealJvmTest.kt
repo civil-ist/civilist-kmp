@@ -147,7 +147,7 @@ class StoredSecretDealJvmTest {
         network.pump()
         ExperimentalFeatures.storedSecretsOverride = true
         assertEquals(StoredSecretState.FAILED, alice.secret(dealt.id)!!.state)
-        assertEquals("This version of Giza can't hold stored secrets", alice.secret(dealt.id)!!.failureReason)
+        assertEquals("This version of civil.ist can't hold stored secrets", alice.secret(dealt.id)!!.failureReason)
     }
 
     @Test

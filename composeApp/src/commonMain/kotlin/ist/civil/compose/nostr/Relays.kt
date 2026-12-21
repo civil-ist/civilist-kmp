@@ -8,8 +8,8 @@ import com.vitorpamplona.quartz.nip65RelayList.tags.AdvertisedRelayType
 import ist.civil.compose.getPlatform
 
 object Relays {
-    // Still on the mantra.press host four renames later -- Mantra to Curated, Curated
-    // to Curare, Curare to Bennu, Bennu to Giza -- because this is a running relay, not a
+    // Still on the mantra.press host five renames later -- Mantra to Curated, Curated to
+    // Curare, Curare to Bennu, Bennu to Giza, Giza to civil.ist -- because this is a running relay, not a
     // brand string. It is in the bootstrap, publish, finder and DM sets, so pointing it at
     // a name nobody has stood up yet would take the app off the network. When a Giza relay
     // exists, add it beside this one rather than in its place: Bennu users are still here,

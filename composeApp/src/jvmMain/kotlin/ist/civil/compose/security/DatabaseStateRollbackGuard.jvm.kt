@@ -6,6 +6,7 @@ import okio.Path
 
 private const val JVM_STATE_EPOCH_FILE_NAME = "aux-db-state-epoch.anchor"
 private const val JVM_STATE_EPOCH_TEMP_PREFIX = "aux-db-state-epoch.anchor.tmp"
+// brand-exempt: a crypto domain over data in this app's sandbox, pinned by tests (docs/civilist-fork.md, D10)
 private const val JVM_STATE_EPOCH_AAD = "giza-db-state-epoch-anchor-v1"
 private val JVM_STATE_EPOCH_ANCHOR_ID_REGEX = Regex("^[0-9a-f]{32}$")
 

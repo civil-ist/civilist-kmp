@@ -29,7 +29,7 @@ data class HermesProfilesUIState(
     val models: List<HermesModelInfo> = emptyList(),
     val selectedModelId: String = "",
     val nameDraft: String = "",
-    val relaysDraft: String = HermesValidation.DEFAULT_GIZA_RELAYS.joinToString("\n"),
+    val relaysDraft: String = HermesValidation.DEFAULT_HERMES_RELAYS.joinToString("\n"),
     val allowedUsersDraft: String = "",
     val allowedGroupsDraft: String = "",
     val requireMention: Boolean = true,

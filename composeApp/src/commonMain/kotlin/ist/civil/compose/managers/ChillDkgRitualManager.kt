@@ -100,8 +100,9 @@ object ChillDkgRitualManager {
      * flaw in either can reach the other. Deriving it from the same seed keeps it
      * recoverable from the wallet backup without being the same key.
      *
-     * The `mantra/` prefix has now survived four renames on purpose -- Mantra to
-     * Curated, Curated to Curare, Curare to Bennu, and Bennu to Giza, as a fork. It is an
+     * The `mantra/` prefix has now survived five renames on purpose -- Mantra to
+     * Curated, Curated to Curare, Curare to Bennu, and Bennu to Giza and Giza to
+     * civil.ist, each as a fork. It is an
      * input to the hash, so renaming it derives
      * a different host key from the same seed --
      * which loses the outputs of every DKG session already run, since ChillDKG needs

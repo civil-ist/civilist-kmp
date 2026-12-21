@@ -224,8 +224,8 @@ class BridgeProfileEngine(
     private val sideEffectLock = Any()
     private val activeSideEffects = LinkedHashSet<Job>()
     private val engineInstanceId: Long = ENGINE_INSTANCE_COUNTER.incrementAndGet()
-    internal val giftWrapSubscriptionId: String = "giza:gw:${config.name}:$engineInstanceId"
-    internal val groupsSubscriptionId: String = "giza:grp:${config.name}:$engineInstanceId"
+    internal val giftWrapSubscriptionId: String = "civilist:gw:${config.name}:$engineInstanceId"
+    internal val groupsSubscriptionId: String = "civilist:grp:${config.name}:$engineInstanceId"
     private var restored = false
     @Volatile
     private var stopped = false
@@ -1027,6 +1027,7 @@ class BridgeProfileEngine(
         val template = KeyPackageEvent.buildCurrentProfileFrom(
             keyPackage = bundle.keyPackage,
             dTagSlot = dTag,
+            // brand-exempt: the client name Hermes deployments know the bridge by (docs/civilist-fork.md)
             clientName = "giza-hermes-bridge",
             createdAt = now,
         )
@@ -2339,9 +2340,11 @@ class BridgeProfileEngine(
             return true
         }
 
+        // brand-exempt: tag names Giza peers and apps read (docs/civilist-fork.md)
         internal const val NOTICE_TAG_NAME = "giza-notice"
         internal val VALID_NOTICE_KINDS = setOf("lifecycle", "progress", "warning")
 
+        // brand-exempt: tag names Giza peers and apps read (docs/civilist-fork.md)
         internal const val APPROVAL_TAG_NAME = "giza-approval"
         internal const val APPROVAL_CHOICES_TAG_NAME = "giza-approval-choices"
         internal const val APPROVAL_REASON_TAG_NAME = "giza-approval-reason"

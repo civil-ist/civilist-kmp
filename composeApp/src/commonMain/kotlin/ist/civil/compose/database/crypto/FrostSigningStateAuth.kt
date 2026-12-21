@@ -20,6 +20,7 @@ import okio.Buffer
  * - deleting or reordering `FrostSigningItem` rows.
  */
 internal object FrostSigningStateAuth {
+    // brand-exempt: a crypto domain over data in this app's sandbox, pinned by tests (docs/civilist-fork.md, D10)
     private const val MAC_DOMAIN = "giza-frost-signing-state-v1"
     const val WIPED_NONCE_SENTINEL: String = ""
 

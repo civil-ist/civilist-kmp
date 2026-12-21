@@ -108,7 +108,7 @@ class StayConnectedService : Service() {
     companion object {
         private const val CHANNEL = "connection"
         private const val NOTIFICATION_ID = 2
-        private const val PREFERENCES = "giza_background"
+        private const val PREFERENCES = "civilist_background"
         private const val KEY_STAY_CONNECTED = "stay_connected"
 
         /** Whether the user turned it on. A device's choice, not a profile's. */

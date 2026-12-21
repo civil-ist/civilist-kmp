@@ -913,8 +913,8 @@ object Nip55AndroidBridge {
     internal fun boundOwnerForTest(): LifecycleOwner? =
         synchronized(lock) { boundOwner }
 
-    private const val LOGIN_KEY_PREFIX = "giza-nip55-login-"
-    private const val SIGNING_KEY_PREFIX = "giza-nip55-sign-"
+    private const val LOGIN_KEY_PREFIX = "civilist-nip55-login-"
+    private const val SIGNING_KEY_PREFIX = "civilist-nip55-sign-"
     private const val EXTRA_REQUEST_ID = "id"
     private const val EXTRA_REJECTED = "rejected"
     private const val EXTRA_BATCH_RESULTS = "results"

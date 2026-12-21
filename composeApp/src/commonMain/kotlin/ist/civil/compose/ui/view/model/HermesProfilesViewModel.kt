@@ -43,7 +43,7 @@ class HermesProfilesViewModel(
         HermesProfilesUIState(
             endpointUrl = loadEndpoint(),
             endpointDraft = loadEndpoint(),
-            relaysDraft = initialRelays.ifBlank { HermesValidation.DEFAULT_GIZA_RELAYS.joinToString("\n") },
+            relaysDraft = initialRelays.ifBlank { HermesValidation.DEFAULT_HERMES_RELAYS.joinToString("\n") },
             allowedUsersDraft = initialAllowedUsers,
             allowedGroupsDraft = initialAllowedGroups,
             requireMention = initialAllowedGroups.isNotBlank(),

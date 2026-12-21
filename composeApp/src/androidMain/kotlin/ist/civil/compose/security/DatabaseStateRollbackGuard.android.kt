@@ -7,6 +7,7 @@ import javax.crypto.KeyGenerator
 import okio.Path
 
 private const val ANDROID_KEY_STORE_NAME = "AndroidKeyStore"
+// brand-exempt: key-store names in this app's own sandbox (docs/civilist-fork.md, D10)
 private const val ANDROID_STATE_EPOCH_ALIAS_PREFIX = "giza_db_epoch_"
 private val ANDROID_ANCHOR_ID_REGEX = Regex("^[0-9a-f]{32}$")
 

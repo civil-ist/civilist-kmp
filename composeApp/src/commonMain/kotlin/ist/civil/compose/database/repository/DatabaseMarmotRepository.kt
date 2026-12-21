@@ -269,6 +269,6 @@ class DatabaseMarmotRepository(
         private const val TAG = "DatabaseMarmotRepository"
 
         /** The `client` tag on every kind:30443 this app publishes. */
-        const val CLIENT_NAME = "giza"
+        const val CLIENT_NAME = "civilist"
     }
 }

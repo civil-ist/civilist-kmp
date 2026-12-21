@@ -52,7 +52,7 @@ import ist.civil.compose.resources.copied_the_nsec
 import ist.civil.compose.resources.copy_nsec
 import ist.civil.compose.resources.could_not_forget_the_key_please_try_again
 import ist.civil.compose.resources.could_not_unlock_your_key_please_try
-import ist.civil.compose.resources.giza_will_delete_the_nsec_for_s_from_this
+import ist.civil.compose.resources.civilist_will_delete_the_nsec_for_s_from_this
 import ist.civil.compose.resources.display_nostr_secret_key
 import ist.civil.compose.resources.forget
 import ist.civil.compose.resources.forget_this_key
@@ -184,7 +184,7 @@ private fun NostrSecretContent(
             onDismissRequest = onCancelForget,
             icon = { Icon(Icons.Default.DeleteForever, contentDescription = Decorative) },
             title = { Text(stringResource(Res.string.forget_this_key_question)) },
-            text = { Text(stringResource(Res.string.giza_will_delete_the_nsec_for_s_from_this, npub ?: "")) },
+            text = { Text(stringResource(Res.string.civilist_will_delete_the_nsec_for_s_from_this, npub ?: "")) },
             confirmButton = {
                 TextButton(onClick = onForget) { Text(stringResource(Res.string.forget)) }
             },

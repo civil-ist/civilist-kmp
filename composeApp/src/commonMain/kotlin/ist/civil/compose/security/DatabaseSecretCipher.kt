@@ -200,12 +200,14 @@ class DatabaseSecretCipher(dek: ByteArray) {
         const val NONCE_BYTES: Int = 24
         const val TAG_BYTES: Int = 16
         const val ENVELOPE_VERSION: Byte = 1
+        // brand-exempt: a crypto domain over data in this app's sandbox, pinned by tests (docs/civilist-fork.md, D10)
         const val TEXT_MAGIC_PREFIX: String = "giza-aead-v"
         const val TEXT_MAGIC_PREFIX_HEX: String = "67697A612D616561642D76"
         const val TEXT_PREFIX: String = "giza-aead-v1:"
         val BLOB_MAGIC: ByteArray = "GIZAENC1".encodeToByteArray()
         const val BLOB_MAGIC_HEX: String = "47495A41454E4331"
 
+        // brand-exempt: a crypto domain over data in this app's sandbox, pinned by tests (docs/civilist-fork.md, D10)
         private const val AAD_DOMAIN: String = "giza-db-secret-v1"
         private const val MIN_RAW_ENVELOPE_BYTES: Int = 1 + NONCE_BYTES + TAG_BYTES
         private const val MIN_BLOB_BYTES: Int = 8 + MIN_RAW_ENVELOPE_BYTES

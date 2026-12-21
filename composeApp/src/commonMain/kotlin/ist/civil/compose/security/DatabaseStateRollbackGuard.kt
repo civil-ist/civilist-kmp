@@ -66,6 +66,7 @@ internal data class PlatformStateEpochSnapshot(
  * on both cold open and live in-process reads/writes (H2 residual + H3).
  */
 internal object DatabaseStateEpochAuth {
+    // brand-exempt: a crypto domain over data in this app's sandbox, pinned by tests (docs/civilist-fork.md, D10)
     private const val MAC_DOMAIN_LEGACY_V1: String = "giza-db-state-epoch-v1"
     private const val MAC_DOMAIN_V2: String = "giza-db-state-epoch-v2"
     private const val FROST_DIGEST_QUERY: String =

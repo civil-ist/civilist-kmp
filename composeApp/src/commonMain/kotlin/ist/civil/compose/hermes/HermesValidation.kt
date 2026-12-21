@@ -5,7 +5,7 @@ import ist.civil.compose.nostr.Relays
 object HermesValidation {
     const val DEFAULT_ENDPOINT_URL = "https://agents.civil.ist"
     const val MAX_API_KEY_LENGTH = 4096
-    val DEFAULT_GIZA_RELAYS: List<String> = listOf(Relays.ephemeral.url)
+    val DEFAULT_HERMES_RELAYS: List<String> = listOf(Relays.ephemeral.url)
 
     private val SLUG_REGEX = Regex("^[a-z0-9][a-z0-9-]{0,62}$")
     private val RESERVED_NAMES = setOf("default", "main")

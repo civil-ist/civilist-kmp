@@ -118,7 +118,7 @@ class HermesProvisioningClient(
         }
         val payload = buildJsonObject {
             put("action", "create")
-            put("platform", "giza")
+            put("platform", HERMES_PLATFORM)
             put("name", spec.name)
             put("relay_url", spec.relays.first())
             put("relays", buildJsonArray { spec.relays.forEach { add(JsonPrimitive(it)) } })

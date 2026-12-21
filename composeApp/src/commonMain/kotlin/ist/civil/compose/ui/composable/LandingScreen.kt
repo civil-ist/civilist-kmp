@@ -25,7 +25,7 @@ import ist.civil.compose.resources.create_profile
 import ist.civil.compose.resources.if_you_are_new_to_torch_or_just_want_to
 import ist.civil.compose.resources.keep_the_feed_alive
 import ist.civil.compose.resources.learn_more
-import ist.civil.compose.resources.giza
+import ist.civil.compose.resources.civilist
 import ist.civil.compose.resources.sign_in
 import ist.civil.compose.resources.sign_in_with_a_recovery_phrase_an_nsec_or
 import androidx.compose.material3.SnackbarHost
@@ -50,7 +50,7 @@ fun LandingScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = stringResource(Res.string.giza),
+                    text = stringResource(Res.string.civilist),
                     style = MaterialTheme.typography.headlineLarge
                 )
 

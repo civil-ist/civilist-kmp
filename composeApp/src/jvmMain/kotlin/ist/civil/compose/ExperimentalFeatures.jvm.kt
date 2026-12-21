@@ -7,4 +7,4 @@ package ist.civil.compose
  */
 actual fun isDevelopmentBuild(): Boolean =
     AppVersion::class.java.`package`?.implementationVersion == null ||
-        System.getProperty("giza.experimental") == "true"
+        System.getProperty("civilist.experimental") == "true"

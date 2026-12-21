@@ -72,6 +72,7 @@ data class BridgeProfileConfig(
                 return null
             }
             val meta = json.decodeFromString<ProfileJsonMetadata>(Files.readString(profileJsonPath))
+            // brand-exempt: the bridge's contract with Hermes and agents.civil.ist profiles, which say giza (docs/civilist-fork.md, D11)
             if (meta.platform != "giza") return null
             val privateKeyHex = parseDotenvKey(Files.readString(envPath), "GIZA_PRIVATE_KEY")
                 ?: throw IllegalStateException("Missing GIZA_PRIVATE_KEY in ${profileDir.fileName}/.env")
@@ -96,6 +97,7 @@ data class BridgeProfileConfig(
                 allowedUsersHex = allowedUsers,
                 allowedGroupsHex = allowedGroups,
                 requireMention = meta.requireMention,
+                // brand-exempt: the state directory existing bridge deployments already hold (docs/civilist-fork.md)
                 stateDir = profileDir.resolve("giza-bridge-state"),
                 prReviewAllowedRepos = prReviewAllowedRepos,
             )

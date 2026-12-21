@@ -45,6 +45,7 @@ import platform.posix.stat
 import platform.posix.unlink
 import platform.posix.write
 
+// brand-exempt: key-store names in this app's own sandbox (docs/civilist-fork.md, D10)
 private const val COMPLETE_ANCHOR_ACCOUNT_PREFIX = "giza_db_complete_"
 private const val IOS_AEAD_KEK_ACCOUNT_PREFIX = "giza_db_dek_kek_v2_"
 private const val IOS_KEY_LOCK_FILE_NAME = "aux-db-key.lock"

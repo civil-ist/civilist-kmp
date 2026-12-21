@@ -30,7 +30,7 @@ class BackgroundSyncWorker(context: Context, parameters: WorkerParameters) : Cor
     }
 
     companion object {
-        private const val UNIQUE_NAME = "giza-background-sync"
+        private const val UNIQUE_NAME = "civilist-background-sync"
 
         /** Asks for the pass every fifteen minutes, with a network. Keeps a schedule already there. */
         fun schedule(context: Context) {

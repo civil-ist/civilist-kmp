@@ -20,6 +20,7 @@ import javax.crypto.spec.GCMParameterSpec
 import okio.Path
 
 private const val ANDROID_KEY_STORE = "AndroidKeyStore"
+// brand-exempt: key-store names in this app's own sandbox (docs/civilist-fork.md, D10)
 private const val COMPLETE_ANCHOR_ALIAS_PREFIX = "giza_db_complete_"
 private const val ANDROID_GCM_DEK_ALIAS_PREFIX = "giza_db_dek_gcm_"
 private const val ANDROID_KEY_LOCK_FILE_NAME = "aux-db-key.lock"

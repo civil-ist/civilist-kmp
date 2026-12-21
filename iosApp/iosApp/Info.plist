@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- The name under the icon. PRODUCT_NAME, which names the bundle and the binary, is
+	     Civilist: a dot in it would make civil.ist.app (docs/civilist-fork.md, D4). -->
+	<key>CFBundleDisplayName</key>
+	<string>civil.ist</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<!-- Syncing while closed: a short refresh when iOS chooses, and a longer one overnight.

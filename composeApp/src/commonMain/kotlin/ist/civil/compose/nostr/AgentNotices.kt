@@ -16,6 +16,7 @@ import ist.civil.compose.database.model.intermdiate.LocalChatMessage
  * Unknown or missing tag values fall back to ordinary `ChatMessage.TYPE_MESSAGE`.
  */
 object AgentNotices {
+    // brand-exempt: a tag name Giza peers and the agent bridge read (docs/civilist-fork.md)
     const val TAG_NAME = "giza-notice"
     const val KIND_LIFECYCLE = "lifecycle"
     const val KIND_PROGRESS = "progress"

@@ -83,6 +83,7 @@ object DatabaseSecretKeyStore {
     const val TEMP_FILE_NAME: String = "aux-db-dek.enc.tmp"
     internal const val VERSION_V1: Byte = 1
     internal const val VERSION_V2: Byte = 2
+    // brand-exempt: a crypto domain over data in this app's sandbox, pinned by tests (docs/civilist-fork.md, D10)
     private const val HMAC_DOMAIN_V1: String = "giza-db-dek-v1"
     private const val AEAD_DOMAIN_V2: String = "giza-db-dek-v2"
     private const val ANCHOR_DOMAIN: String = "giza-db-complete-anchor-v1"

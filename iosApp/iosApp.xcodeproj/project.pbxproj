@@ -21,7 +21,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		41CB266BF907B985085BE6EC /* Giza.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Giza.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		41CB266BF907B985085BE6EC /* Civilist.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Civilist.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		9926FE5B160A278F7B3DBC45 /* iosAppUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = iosAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C87D9010C56A6365952843B4 /* iosAppUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = iosAppUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -110,7 +110,7 @@
 		ECDAFDDED408A506DEFE0AF1 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				41CB266BF907B985085BE6EC /* Giza.app */,
+				41CB266BF907B985085BE6EC /* Civilist.app */,
 				9926FE5B160A278F7B3DBC45 /* iosAppUITests.xctest */,
 			);
 			name = Products;
@@ -155,7 +155,7 @@
 			);
 			name = iosApp;
 			productName = iosApp;
-			productReference = 41CB266BF907B985085BE6EC /* Giza.app */;
+			productReference = 41CB266BF907B985085BE6EC /* Civilist.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */

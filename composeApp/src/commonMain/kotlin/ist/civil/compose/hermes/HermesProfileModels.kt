@@ -3,6 +3,15 @@ package ist.civil.compose.hermes
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+
+/**
+ * The `platform` value agents.civil.ist provisions an agent for, sent on create and compared
+ * on every profile the service returns.
+ */
+// brand-exempt: a value agents.civil.ist reads, not a name; it moves only when that service
+// accepts another (docs/civilist-fork.md, D11).
+const val HERMES_PLATFORM = "giza"
+
 @Serializable
 data class HermesProviderInfo(
     val id: String,
@@ -62,7 +71,7 @@ data class HermesProfile(
 @Serializable
 data class HermesStartResult(
     val name: String,
-    val platform: String = "giza",
+    val platform: String = HERMES_PLATFORM,
     val status: String,
     @SerialName("bridge_connected") val bridgeConnected: Boolean = false,
     @SerialName("key_package_published") val keyPackagePublished: Boolean = false,
@@ -72,7 +81,7 @@ data class HermesStartResult(
 @Serializable
 data class HermesStatusResult(
     val name: String,
-    val platform: String = "giza",
+    val platform: String = HERMES_PLATFORM,
     val status: String,
     @SerialName("bridge_connected") val bridgeConnected: Boolean = false,
     @SerialName("key_package_valid") val keyPackageValid: Boolean? = null,
