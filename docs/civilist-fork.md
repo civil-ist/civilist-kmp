@@ -40,6 +40,18 @@ What is *different* this time is the reason this plan is not a copy of it:
 `wss://relay.twentyone.ist`. It is not part of this plan: land it on Giza or drop it before
 Phase 0 records the baseline, so the baseline is a commit.
 
+### Where the build stands
+
+Built on `civilist`, one commit per phase, against the Phase 0 baseline: `jvmTest` 2,706 run,
+0 failed, 0 skipped; `:giza-agent-bridge:test` 114 run, 0 failed, 9 skipped; the `m3Audit`
+report saved before any change; `brand-audit.sh` and `wallet-audit.sh` clean; `git grep -ic
+giza` 14,139 lines.
+
+| phase | state |
+|---|---|
+| 0 | the baseline above, at `a95c3138`'s parent. The relay line was set aside in `git stash` (*relay.twentyone.ist line, set aside during the civil.ist fork*) and is put back at the end. **Not done:** the domain, repository, store reservations, signing key and the designer's vector, which are the owner's |
+| 1 | `a95c3138`: CI on `civilist` in all three workflows, `Protect civilist`, the CI script fixtures on `civil-ist/civilist-kmp`, the README's fork line. **Not done:** creating that repository and its ruleset |
+
 The attached icon is committed as [brand/civilist-braces-1024.png](./brand/civilist-braces-1024.png):
 1024 px, opaque, two colours -- `#2563EB` (37, 99, 235) and `#FFFFFF`. It is a raster; the
 generator needs a vector master (D13).
