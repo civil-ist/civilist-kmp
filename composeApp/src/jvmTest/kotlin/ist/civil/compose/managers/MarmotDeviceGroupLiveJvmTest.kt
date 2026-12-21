@@ -312,7 +312,7 @@ class MarmotDeviceGroupLiveJvmTest {
 
     @Test
     fun twoProfilesLinkRestartAndRecoverAnUnconfirmedCommitOverLocalWok() = runBlocking {
-        val binary = System.getenv("GIZA_E2E_WOK_BIN")
+        val binary = System.getenv("CIVILIST_E2E_WOK_BIN")
         assumeTrue("local wok binary is not configured", binary != null && File(binary).canExecute())
         val directory = Files.createTempDirectory("giza-device-live").toFile()
         JvmKeyStore.unlock("giza-device-live".toCharArray(), directory)

@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit
 
 /** A fresh loopback-only wok relay for composeApp integration tests. */
 class DisposableWokRelay : AutoCloseable {
-    private val directory: Path = Files.createTempDirectory("giza-compose-wok-")
+    private val directory: Path = Files.createTempDirectory("civilist-compose-wok-")
     private val port: Int = ServerSocket(0).use { it.localPort }
     val url: String = "ws://127.0.0.1:$port"
     private var process: Process? = null
@@ -28,10 +28,10 @@ class DisposableWokRelay : AutoCloseable {
     }
 
     private fun startRelay() {
-        val binary = System.getenv("GIZA_E2E_WOK_BIN")
+        val binary = System.getenv("CIVILIST_E2E_WOK_BIN")
             ?.let { Path.of(it) }
             ?.takeIf { Files.isExecutable(it) }
-            ?: error("Set GIZA_E2E_WOK_BIN to a wok 0.7.x binary")
+            ?: error("Set CIVILIST_E2E_WOK_BIN to a wok 0.7.x binary")
         val config = directory.resolve("wok.toml")
         Files.createDirectories(directory.resolve("db"))
         Files.writeString(
@@ -86,7 +86,7 @@ class DisposableWokRelay : AutoCloseable {
         preservedLogPath?.let { return it }
         val source = directory.resolve("wok.log")
         if (!Files.exists(source)) return null
-        val preserved = Files.createTempDirectory("giza-compose-wok-preserved-")
+        val preserved = Files.createTempDirectory("civilist-compose-wok-preserved-")
         val copied = preserved.resolve("wok.log")
         Files.copy(source, copied)
         preservedLogPath = copied
