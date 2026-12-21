@@ -154,11 +154,22 @@ class GroupDmWireTest {
         )
         val text = payload.encode()
         val decoded = assertNotNull(GroupEcdhPayload.decode(text))
+        assertEquals(GroupEcdhPayload.VERSION, decoded.version)
         assertEquals(text, decoded.encode())
         assertEquals(evidence.id, decoded.items[1].evidence?.id)
-        assertNull(GroupEcdhPayload.decode(text.replace("\"v\":1", "\"v\": 1")), "another spelling")
+        assertNull(GroupEcdhPayload.decode(text.replace("\"v\":2", "\"v\": 2")), "another spelling")
         assertNull(GroupEcdhPayload.decode(text.replace("\"purpose\":\"wrap\"", "\"purpose\":\"recipient\"")), "a recipient with a ref")
-        assertNull(GroupEcdhPayload.decode("""{"v":1,"generation":0,"from":0,"items":[]}"""), "nothing in it")
+        assertNull(GroupEcdhPayload.decode("""{"v":2,"generation":0,"from":0,"items":[]}"""), "nothing in it")
+        assertNull(GroupEcdhPayload.decode(text.replace("\"v\":2", "\"v\":99")), "unknown version")
+        val legacy = GroupEcdhPayload(
+            generation = 0,
+            from = 0,
+            items = listOf(GroupEcdhPayload.Item(w, EcdhPurpose.WRAP, ref = "a".repeat(64), partial = partial, proof = proof)),
+            version = GroupEcdhPayload.LEGACY_VERSION,
+        )
+        val decodedLegacy = assertNotNull(GroupEcdhPayload.decode(legacy.encode()))
+        assertEquals(GroupEcdhPayload.LEGACY_VERSION, decodedLegacy.version)
+        assertEquals(legacy.encode(), decodedLegacy.encode())
     }
 
     @Test

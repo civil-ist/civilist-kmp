@@ -75,7 +75,11 @@ abstract class DisappearingDao {
     abstract suspend fun duePayloads(now: Instant): List<GiftWrapPayload>
 
     /** The soonest expiry still on this device, which is when the sweeper next has work. */
-    @Query("SELECT MIN(expiresAt) FROM GiftWrapPayload WHERE expiresAt IS NOT NULL")
+    @Query(
+        "SELECT MIN(expiresAt) FROM (" +
+            "SELECT expiresAt FROM GiftWrapPayload WHERE expiresAt IS NOT NULL " +
+            "UNION ALL SELECT expiresAt FROM GroupDmMessage WHERE expiresAt IS NOT NULL)"
+    )
     abstract fun observeNextPayloadExpiry(): Flow<Instant?>
 
     @Query("SELECT id FROM ChatMessage WHERE giftWrapPayloadId = :payloadId")
@@ -147,29 +151,8 @@ abstract class DisappearingDao {
 
     // -- a group's conversations (Phase 7) ----------------------------------------------------
     //
-    // A wrap the group opened is kept as an empty row rather than deleted: it is the ledger that
-    // stops a re-sync from opening and filing the same message again.
-
-    @Query("SELECT rumorJson FROM GroupDmMessage WHERE signingSessionId = :signingSessionId LIMIT 1")
-    abstract suspend fun groupDmRumorOf(signingSessionId: String): String?
-
-    @Query(
-        "UPDATE GroupDmWrap SET wrapJson = '', sealJson = NULL WHERE id IN (SELECT wrapId FROM GroupDmMessage " +
-            "WHERE expiresAt IS NOT NULL AND expiresAt <= :now AND wrapId IS NOT NULL)"
-    )
-    abstract suspend fun blankExpiredGroupDmWraps(now: Instant): Int
-
-    @Query(
-        "DELETE FROM GroupDmOutbound WHERE signingSessionId IN (SELECT signingSessionId FROM GroupDmMessage " +
-            "WHERE expiresAt IS NOT NULL AND expiresAt <= :now AND signingSessionId IS NOT NULL)"
-    )
-    abstract suspend fun deleteExpiredGroupDmOutbound(now: Instant): Int
-
-    @Query("DELETE FROM GroupDmMessage WHERE expiresAt IS NOT NULL AND expiresAt <= :now")
-    abstract suspend fun deleteExpiredGroupDmMessages(now: Instant): Int
-
-    @Query("UPDATE GroupDmWrap SET wrapJson = '', sealJson = NULL WHERE id = :wrapId")
-    abstract suspend fun blankGroupDmWrap(wrapId: HexKey): Int
+    // Group DM expiry is driven by GroupDmScrubJobDao so the signing artifacts survive as durable
+    // work after the visible row goes. Inbox replies have no signing batch and can go in one pass.
 
     @Query(
         "UPDATE GroupInboxWrap SET wrapJson = '' WHERE id IN (SELECT wrapId FROM GroupInboxMessage " +
@@ -189,20 +172,13 @@ abstract class DisappearingDao {
     @Query("UPDATE GroupInboxWrap SET wrapJson = '' WHERE id = :wrapId")
     abstract suspend fun blankInboxWrap(wrapId: HexKey): Int
 
-    /**
-     * A group's expired messages, in both of its conversation kinds: what the group was sent and
-     * what it sent, the wraps' words, and anything still owed to a relay. Only the kinds a person
-     * writes: a confederation's statements are filed elsewhere and are the confederation's record.
-     */
+    /** A group's expired inbox replies; a confederation's statements remain its record. */
     @Transaction
-    open suspend fun sweepGroupMessages(now: Instant): Int {
+    open suspend fun sweepGroupInboxMessages(now: Instant): Int {
         val kinds = ist.civil.compose.nostr.DisappearingMessages.WRITTEN_KINDS.toList()
-        blankExpiredGroupDmWraps(now)
-        deleteExpiredGroupDmOutbound(now)
-        val dms = deleteExpiredGroupDmMessages(now)
         blankExpiredInboxWraps(now, kinds)
         deleteExpiredInboxPublications(now, kinds)
-        return dms + deleteExpiredInboxMessages(now, kinds)
+        return deleteExpiredInboxMessages(now, kinds)
     }
 
     /**

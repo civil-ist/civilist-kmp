@@ -1,5 +1,22 @@
 # The confederation's key ceremony through its groups' inboxes
 
+## Current contract addendum (2026-12-18)
+
+The signed inner ceremony event carries `confederation_ceremony`,
+`confederation_proposal_id`, and `confederation_attempt`. Those are not all fields of the outer
+30379 envelope. An envelope written into a member group's Marmot room also carries
+`confederation_proposal_id` alongside `room`; an inbox envelope starts with the proposal-scope tag
+and receives its expiration when stamped.
+`ConfederationKinds.MAX_CARRIED_BYTES` is the single constant for the 26,000-byte carried-content
+ceiling, including one person's single ceremony message. The separate constant name
+`MAX_CEREMONY_MESSAGE_BYTES` below was never introduced.
+
+Since [confederation-auto-join.md](./confederation-auto-join.md), first attempts and legacy
+unapproved ceremonies join automatically once every group has accepted and `joinable` passes. A
+device never starts the next retry itself; it follows an attempt signed by another roster member.
+Manual Join/Try again remains for cases the device leaves alone, so the statement below that every
+admin still decides whether to join is superseded.
+
 A phased plan to take the NIP-17 room out of the confederation's key ceremony. Each person's rounds
 go into the Marmot room of each group they hold a seat in. Each group's admins carry them, one at a
 time and in order, to every member group's inbox, which is how the confederation's signing already

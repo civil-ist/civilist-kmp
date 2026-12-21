@@ -3,9 +3,12 @@ package ist.civil.compose.ui.composable.navigation
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import ist.civil.compose.ui.composable.widgets.UiTestTags
 import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.pending_device_links_badge
 import ist.civil.compose.resources.unread_conversations
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -69,6 +72,7 @@ fun CivilistNavigationSuite(
      * left out by the caller. docs/notifications-and-background-sync.md, Phase 4.
      */
     unreadConversations: Int = 0,
+    pendingDeviceLinks: Int = 0,
     content: @Composable () -> Unit,
 ) {
     val currentDestination: NavDestination? =
@@ -93,6 +97,7 @@ fun CivilistNavigationSuite(
                 NavigationSuiteItem(
                     navigationSuiteType = suiteType,
                     selected = destination == selected,
+                    modifier = Modifier.testTag(UiTestTags.navDestination(destination.name)),
                     // Disabled rather than absent while the profile's event id is still
                     // being read. An item that appears and then disappears moves the two
                     // beside it, and a bar whose items move under a thumb is worse than
@@ -144,6 +149,15 @@ fun CivilistNavigationSuite(
                                 badge = {
                                     Badge(modifier = Modifier.clearAndSetSemantics { contentDescription = description }) {
                                         Text(unreadConversations.toString())
+                                    }
+                                },
+                            ) { icon() }
+                        } else if (destination == TopLevelDestination.Profile && pendingDeviceLinks > 0) {
+                            val description = stringResource(Res.string.pending_device_links_badge, pendingDeviceLinks)
+                            BadgedBox(
+                                badge = {
+                                    Badge(modifier = Modifier.clearAndSetSemantics { contentDescription = description }) {
+                                        Text(pendingDeviceLinks.toString())
                                     }
                                 },
                             ) { icon() }

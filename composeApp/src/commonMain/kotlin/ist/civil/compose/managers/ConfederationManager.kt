@@ -96,6 +96,15 @@ object ConfederationManager {
             logger.w("Statement ${rumor.id.take(8)} of kind ${rumor.kind} is not well formed; dropping")
             return false
         }
+        if (rumor.kind != ConfederationKinds.PROPOSAL) {
+            val answer = ConfederationStatements.parseAnswer(rumor) ?: return false
+            proposal(database, proposalId)?.let { proposal ->
+                if (!answer.answers(proposal)) {
+                    logger.w("Statement ${rumor.id.take(8)} does not answer its proposal as a listed group; dropping")
+                    return false
+                }
+            }
+        }
 
         val filed = database.confederationDao().record(
             ConfederationEvent(
@@ -131,6 +140,10 @@ object ConfederationManager {
      */
     private suspend fun announce(database: CivilistDatabase, statement: Event, proposalId: HexKey) {
         val proposal = proposal(database, proposalId) ?: return
+        if (statement.kind != ConfederationKinds.PROPOSAL) {
+            val answer = ConfederationStatements.parseAnswer(statement) ?: return
+            if (!answer.answers(proposal)) return
+        }
         val rooms = proposal.groupPublicKeys.mapNotNull { database.chatRoomDao().findChatRoomById(it) }
         if (rooms.isEmpty()) return
 

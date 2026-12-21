@@ -25,12 +25,12 @@ sealed interface ConfederationChangeUIState {
 
         /** Another group's change this group has not answered, still open. */
         val canEndorseOrObject: Boolean
-            get() = canAnswer && pendingSessionId == null && live &&
+            get() = canAnswer && pendingSessionId == null && live && status.change.names(roomId) &&
                 status.change.proposingGroup != roomId && !status.hasAnswered(roomId)
 
         /** This group's own change, not yet published or closed. */
         val canWithdraw: Boolean
-            get() = canAnswer && pendingSessionId == null && live && status.change.proposingGroup == roomId
+            get() = canAnswer && pendingSessionId == null && live && status.change.names(roomId) && status.change.proposingGroup == roomId
     }
 
     enum class FieldName { NAME, ABOUT, PICTURE, WEBSITE, NIP05 }

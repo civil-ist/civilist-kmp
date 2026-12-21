@@ -60,13 +60,23 @@ object InboxWrap {
      * none does. Newest key first is the caller's order to give: a wrap is far likelier to be to
      * the key the group announces now than to one it retired.
      */
-    fun open(wrap: Event, secrets: List<ByteArray>): Pair<Int, Event>? {
-        if (wrap.kind != KIND || !wrap.verify()) return null
+    fun open(wrap: Event, secrets: List<ByteArray>): Pair<Int, Event>? =
+        (openWithResult(wrap, secrets) as? OpenResult.Ok)?.let { it.index to it.seal }
+
+    sealed interface OpenResult {
+        data class Ok(val index: Int, val seal: Event) : OpenResult
+        data object Invalid : OpenResult
+        data object Unreadable : OpenResult
+    }
+
+    fun openWithResult(wrap: Event, secrets: List<ByteArray>): OpenResult {
+        if (wrap.kind != KIND || !wrap.verify()) return OpenResult.Invalid
         secrets.forEachIndexed { index, secret ->
             val json = InboxWire.decrypt(wrap.content, InboxWire.conversationKey(secret, wrap.pubKey)) ?: return@forEachIndexed
-            val seal = ist.civil.compose.extensions.parseEventQuietlyOrNull(json) ?: return@forEachIndexed
-            if (seal.kind == InboxSeal.KIND) return index to seal
+            val seal = ist.civil.compose.extensions.parseEventQuietlyOrNull(json) ?: return OpenResult.Invalid
+            if (seal.kind != InboxSeal.KIND) return OpenResult.Invalid
+            return OpenResult.Ok(index, seal)
         }
-        return null
+        return OpenResult.Unreadable
     }
 }

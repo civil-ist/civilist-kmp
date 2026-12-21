@@ -36,18 +36,23 @@ import com.vitorpamplona.quartz.nip77Negentropy.NegOpenCmd
 import ist.civil.compose.identity.Identity
 import ist.civil.compose.identity.toKeyPair
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import ist.civil.compose.nostr.FailedBroadcastRetryTracker
 import ist.civil.compose.nostr.normalizedRelayComparisonKey
 import kotlin.time.Clock
@@ -86,12 +91,15 @@ class SynchronizationViewModel(
     val confederationRepository: ConfederationRepository? = null,
     val groupDmRepository: ist.civil.compose.repository.GroupDmRepository? = null,
     val groupInboxRepository: GroupInboxRepository? = null,
+    private val database: ist.civil.compose.database.CivilistDatabase? = null,
     nostrSocketClientFactory: NostrSocketClientFactory = DefaultNostrSocketClientFactory,
     internal val failedBroadcastRetryTracker: FailedBroadcastRetryTracker = FailedBroadcastRetryTracker(),
     internal val maxConcurrentPublishes: Int = MAX_CONCURRENT_PUBLISHES,
     internal val reservedConnectedPublishSlots: Int = RESERVED_CONNECTED_PUBLISH_SLOTS,
     internal val maxConcurrentPublishesPerConnectedRelay: Int = MAX_CONCURRENT_PUBLISHES_PER_CONNECTED_RELAY,
     internal val maxConcurrentPublishesPerDisconnectedRelay: Int = MAX_CONCURRENT_PUBLISHES_PER_DISCONNECTED_RELAY,
+    internal val deviceGroupRetryDelay: (Int) -> kotlin.time.Duration =
+        ist.civil.compose.database.repository.DatabaseNostrRepository::defaultDeviceGroupRetryDelay,
 ): ViewModel() {
 
     val relaysSocketManager = RelaysSocketManager(
@@ -114,6 +122,7 @@ class SynchronizationViewModel(
         confederationRepository = confederationRepository,
         groupDmRepository = groupDmRepository,
         groupInboxRepository = groupInboxRepository,
+        database = database,
     )
 
     /** Sends the confederation events this device signed for (docs/confederation.md, D9). */
@@ -213,6 +222,7 @@ class SynchronizationViewModel(
 
     /** Guards the one-shot startup requeue against a second active-wallet emission. */
     private var hasRequeuedStaleBroadcasts = false
+    private var hasRequeuedStaleSyncRequests = false
 
     /** Mutex serializing periodic/reconnect retry sweeps for [failedBroadcastRetryTracker]. */
     private val failedBroadcastRetryMutex = Mutex()
@@ -282,9 +292,32 @@ class SynchronizationViewModel(
                     // collectLatest can fire again on a wallet switch, and re-running it then
                     // would resurrect rows whose publish is still in flight.
                     if (!hasRequeuedStaleBroadcasts) {
-                        hasRequeuedStaleBroadcasts = true
-                        runCatching { nostrRepository.requeueStaleBroadcastNostrEventRequests() }
-                            .onFailure { logger.e("Failed to requeue stale broadcasts", it) }
+                        val broadcastSucceeded = try {
+                            nostrRepository.requeueStaleBroadcastNostrEventRequests()
+                            true
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            logger.e("Failed to requeue stale broadcasts", t)
+                            false
+                        }
+                        if (broadcastSucceeded) {
+                            hasRequeuedStaleBroadcasts = true
+                        }
+                    }
+                    if (!hasRequeuedStaleSyncRequests) {
+                        val syncSucceeded = try {
+                            nostrRepository.requeueStaleSentSynchronizeNostrEventRequests()
+                            true
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            logger.e("Failed to requeue stale sent sync requests", t)
+                            false
+                        }
+                        if (syncSucceeded) {
+                            hasRequeuedStaleSyncRequests = true
+                        }
                     }
 
                     // Run the three pumps as children of collectLatest so a wallet switch
@@ -422,47 +455,90 @@ class SynchronizationViewModel(
                         }
                     )
 
-                    nostrRepository.synchronizeNostrEventRequestProcessed(synchronizeNostrEventRequest)
+                    try {
+                        nostrRepository.synchronizeNostrEventRequestProcessed(synchronizeNostrEventRequest)
+                    } catch (e: CancellationException) {
+                        withContext(NonCancellable) {
+                            runCatching {
+                                nostrRepository.resetSentSynchronizeNostrEventRequestToPending(synchronizeNostrEventRequest)
+                            }.onFailure { logger.e("Failed to reset claimed sync request on cancellation", it) }
+                        }
+                        throw e
+                    }
 
-                    launch(Dispatchers.IO) {
-                      subscriptionSlots.withPermit {
+                    launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) {
+                        var subscriptionOpened = false
+                        var interruptedByCancellation = false
+                        val inFlightEventJobs = mutableListOf<Job>()
+                        val handlerFailureSignal = CompletableDeferred<Unit>()
                         try {
-                            // Bounded for the same reason the negentropy exchange is: a relay
-                            // that answers a REQ with neither EOSE nor CLOSED would otherwise
-                            // hold a subscription slot for the life of the app.
-                            withTimeout(SUBSCRIPTION_TIMEOUT) {
+                            nostrRepository.beginSynchronizeRequestTracking(synchronizeNostrEventRequest)
+                            val retryAttempt = ist.civil.compose.database.repository.DatabaseNostrRepository
+                                .parseDeviceGroupRetryAttempt(synchronizeNostrEventRequest.id)
+                            if (retryAttempt > 0) {
+                                val backoff = deviceGroupRetryDelay(retryAttempt)
+                                if (backoff.isPositive()) delay(backoff)
+                            }
+                            subscriptionSlots.withPermit {
+                                // Bounded for the same reason the negentropy exchange is: a relay
+                                // that answers a REQ with neither EOSE nor CLOSED would otherwise
+                                // hold a subscription slot for the life of the app.
+                                subscriptionOpened = true
+                                withTimeoutOrNull(SUBSCRIPTION_TIMEOUT) {
                             relaysSocketManager.query(
                                 reqCommand,
                                 synchronizeNostrEventRequest.relayURL
                             ).collect { nostrIncomingMessage ->
                                 when (nostrIncomingMessage) {
                                     is NostrIncomingMessage.EventMessage -> {
-                                        launch(Dispatchers.IO) {
-                                            logger.d("Import message: id=${nostrIncomingMessage.nostrEvent?.id?.take(8)}… kind=${nostrIncomingMessage.nostrEvent?.kind}")
-                                            nostrIncomingMessage.nostrEvent?.let {
-                                                nostrRepository.saveNostrEvent(
-                                                    nostrEvent = it,
-                                                    synchronizeNostrEventRequest,
-                                                    synchronizationRelayURLs = listOf(synchronizeNostrEventRequest.relayURL),
-                                                    activeKeyPair = keyPair
-                                                    // TODO: + Relays.eventPublishRelaySet.map { normalizedRelayUrl -> normalizedRelayUrl.url }
-                                                )
-                                                followSignInHop(it, synchronizeNostrEventRequest)
+                                        inFlightEventJobs.removeAll { it.isCompleted }
+                                        inFlightEventJobs += launch(Dispatchers.IO) {
+                                            try {
+                                                logger.d("Import message: id=${nostrIncomingMessage.nostrEvent?.id?.take(8)}… kind=${nostrIncomingMessage.nostrEvent?.kind}")
+                                                nostrIncomingMessage.nostrEvent?.let {
+                                                    nostrRepository.saveNostrEvent(
+                                                        nostrEvent = it,
+                                                        synchronizeNostrEventRequest,
+                                                        synchronizationRelayURLs = listOf(synchronizeNostrEventRequest.relayURL),
+                                                        activeKeyPair = keyPair
+                                                        // TODO: + Relays.eventPublishRelaySet.map { normalizedRelayUrl -> normalizedRelayUrl.url }
+                                                    )
+                                                    followSignInHop(it, synchronizeNostrEventRequest)
+                                                }
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: ist.civil.compose.security.DatabaseStateRollbackException) {
+                                                throw e
+                                            } catch (t: Throwable) {
+                                                handlerFailureSignal.complete(Unit)
+                                                logger.e("Failed to handle sync EventMessage", t)
                                             }
                                         }
                                     }
                                     is NostrIncomingMessage.EventsMessage -> {
-                                        logger.d("Import messages: count=${nostrIncomingMessage.nostrEvents.size}")
+                                        inFlightEventJobs.removeAll { it.isCompleted }
+                                        inFlightEventJobs += launch(Dispatchers.IO) {
+                                            try {
+                                                logger.d("Import messages: count=${nostrIncomingMessage.nostrEvents.size}")
 
-                                        nostrIncomingMessage.nostrEvents.forEach { nostrEvent ->
-                                            nostrRepository.saveNostrEvent(
-                                                nostrEvent = nostrEvent,
-                                                synchronizeNostrEventRequest,
-                                                synchronizationRelayURLs = listOf(synchronizeNostrEventRequest.relayURL),
-                                                activeKeyPair = keyPair
-                                                // TODO: + Relays.eventPublishRelaySet.map { normalizedRelayUrl -> normalizedRelayUrl.url }
-                                            )
-                                            followSignInHop(nostrEvent, synchronizeNostrEventRequest)
+                                                nostrIncomingMessage.nostrEvents.forEach { nostrEvent ->
+                                                    nostrRepository.saveNostrEvent(
+                                                        nostrEvent = nostrEvent,
+                                                        synchronizeNostrEventRequest,
+                                                        synchronizationRelayURLs = listOf(synchronizeNostrEventRequest.relayURL),
+                                                        activeKeyPair = keyPair
+                                                        // TODO: + Relays.eventPublishRelaySet.map { normalizedRelayUrl -> normalizedRelayUrl.url }
+                                                    )
+                                                    followSignInHop(nostrEvent, synchronizeNostrEventRequest)
+                                                }
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: ist.civil.compose.security.DatabaseStateRollbackException) {
+                                                throw e
+                                            } catch (t: Throwable) {
+                                                handlerFailureSignal.complete(Unit)
+                                                logger.e("Failed to handle sync EventsMessage", t)
+                                            }
                                         }
                                     }
                                     is NostrIncomingMessage.EoseMessage -> {
@@ -485,7 +561,10 @@ class SynchronizationViewModel(
                                 }
                             }
                             }
-
+                            }
+                        } catch (e: CancellationException) {
+                            interruptedByCancellation = true
+                            throw e
                         } catch (e: Throwable) {
                             logger.e("Failed to sync", e)
                         } finally {
@@ -494,12 +573,18 @@ class SynchronizationViewModel(
                             // hold a slot on both sides for the life of the app.
                             // NonCancellable so a cancelled pump still says goodbye.
                             withContext(NonCancellable) {
-                                runCatching {
-                                    relaysSocketManager.closeQuery(
-                                        CloseCmd(subId = synchronizeNostrEventRequest.id),
-                                        synchronizeNostrEventRequest.relayURL
-                                    )
+                                if (subscriptionOpened) {
+                                    runCatching {
+                                        relaysSocketManager.closeQuery(
+                                            CloseCmd(subId = synchronizeNostrEventRequest.id),
+                                            synchronizeNostrEventRequest.relayURL
+                                        )
+                                    }
                                 }
+                                val allHandlersSettled = runCatching {
+                                    inFlightEventJobs.joinAll()
+                                    !handlerFailureSignal.isCompleted && inFlightEventJobs.none { it.isCancelled }
+                                }.getOrDefault(false)
                                 // And write down that the relay has finished, on every exit
                                 // too. Before this a request that got EOSE with nothing stayed
                                 // at `sent` for good, and "still searching" and "searched,
@@ -507,12 +592,26 @@ class SynchronizationViewModel(
                                 // waiting on a sign-in sync could never say the second thing.
                                 // Conditional on `sent` in the DAO: an event handler that has
                                 // already moved the row to `processed` wins.
-                                runCatching {
-                                    nostrRepository.synchronizeNostrEventRequestCompleted(synchronizeNostrEventRequest)
-                                }.onFailure { logger.e("Failed to record sync completion", it) }
+                                if (subscriptionOpened && !interruptedByCancellation && allHandlersSettled) {
+                                    try {
+                                        nostrRepository.synchronizeNostrEventRequestCompleted(synchronizeNostrEventRequest)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: ist.civil.compose.security.DatabaseStateRollbackException) {
+                                        throw e
+                                    } catch (t: Throwable) {
+                                        logger.e("Failed to record sync completion; resetting to pending", t)
+                                        runCatching {
+                                            nostrRepository.resetSentSynchronizeNostrEventRequestToPending(synchronizeNostrEventRequest)
+                                        }.onFailure { logger.e("Failed to reset unacknowledged sync request", it) }
+                                    }
+                                } else {
+                                    runCatching {
+                                        nostrRepository.resetSentSynchronizeNostrEventRequestToPending(synchronizeNostrEventRequest)
+                                    }.onFailure { logger.e("Failed to reset interrupted sync request", it) }
+                                }
                             }
                         }
-                      }
                     }
                 }
             }
@@ -1114,7 +1213,21 @@ class SynchronizationViewModel(
         // so a publish that neither completes nor throws would strand them there.
         // `.catch` only sees errors from the flow, not from the suspend call that
         // builds it, hence the outer try/catch and the outer timeout.
+        var registeredPublishJob: Job? = null
         try {
+            val request = localBroadcastNostrEventRequest.broadcastNostrEventRequest
+            val publishJob = currentCoroutineContext().job
+            if (!nostrRepository.registerDeliveryReceiptPublish(request.nostrEventId, publishJob)) {
+                // A receipt queued before an offline period must not publish after its author opted
+                // out while disconnected. Rejected is terminal, so a reconnect cannot retry it.
+                nostrRepository.broadcastProcessed(
+                    request,
+                    BroadcastStatus.REJECTED,
+                    reason = "Delivery receipts disabled",
+                )
+                return
+            }
+            registeredPublishJob = publishJob
             withTimeout(PUBLISH_ATTEMPT_TIMEOUT) {
                 // Broadcast to the intended relay...
                 relaysSocketManager.publishEvent(
@@ -1195,6 +1308,15 @@ class SynchronizationViewModel(
                 localBroadcastNostrEventRequest.broadcastNostrEventRequest,
                 "failed"
             )
+        } finally {
+            registeredPublishJob?.let { job ->
+                withContext(NonCancellable) {
+                    nostrRepository.unregisterDeliveryReceiptPublish(
+                        localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId,
+                        job,
+                    )
+                }
+            }
         }
     }
 

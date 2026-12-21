@@ -1,5 +1,9 @@
 package ist.civil.bridge.e2e
 
+import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
+import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -104,6 +108,61 @@ class MultiClientScenariosTest {
                 caughtUp,
                 "catch-up must preserve relay order",
             )
+        }
+    }
+
+    @Test
+    fun lateMessageKeepsRemovedSenderAcrossLeafReuseRestartAndRedelivery() = runBlocking {
+        withScenario { scenario ->
+            val joined = scenario.joinAll(2)
+            val observer = joined.clients[0]
+            val departed = joined.clients[1]
+            val departedLeaf = joined.group.members().first {
+                joined.group.memberIdentityHex(it.first).equals(departed.pubkeyHex, ignoreCase = true)
+            }.first
+            // Encrypt with the departed client's own MLS leaf, then hold the event back from
+            // every subscriber so it can arrive genuinely late after removal and replacement.
+            scenario.bus.fault.dropWhen = { _, event -> event.kind == GroupEvent.KIND }
+            val late = departed.engine.sendMessage(joined.roomId, "late from the removed sender")
+            scenario.bus.fault.dropWhen = { _, _ -> false }
+
+            val removal = joined.group.removeMember(departedLeaf)
+            scenario.deliver(
+                NostrSignerInternal(KeyPair()).sign(
+                    GroupEvent.build(
+                        encryptedContentBase64 = GroupEventEncryption.encrypt(
+                            removal.framedCommitBytes,
+                            removal.preCommitExporterSecret,
+                        ),
+                        nostrGroupId = joined.routingId,
+                    ),
+                ),
+            )
+            scenario.awaitUntil(description = "observer applied the removal") {
+                observer.engine.status().joinedRooms.single().members == 2
+            }
+
+            val replacement = scenario.newClients(1, allowedGroups = setOf(joined.roomId)).single()
+            val expanded = scenario.addMember(joined, replacement, awaitClients = listOf(observer, replacement))
+            val replacementLeaf = expanded.group.members().first {
+                expanded.group.memberIdentityHex(it.first).equals(replacement.pubkeyHex, ignoreCase = true)
+            }.first
+            assertEquals(departedLeaf, replacementLeaf, "the fixture did not recycle the departed leaf")
+
+            observer.restart()
+            scenario.bus.fault.duplicateCopies = 2
+            scenario.deliver(late)
+            scenario.bus.fault.duplicateCopies = 1
+            // The per-client relay queue is ordered. A later sentinel proves both copies
+            // have settled, rather than letting the count assertion race the second copy.
+            scenario.deliver(chatEvent(scenario.human, expanded.group, expanded.routingId, "after the late duplicates"))
+            scenario.awaitUntil(description = "restarted observer settled both late copies") {
+                observer.messageTexts().contains("after the late duplicates")
+            }
+            val deliveries = observer.inbox.filter { it.text == "late from the removed sender" }
+            assertEquals(1, deliveries.size, "relay redelivery must not duplicate the late message")
+            assertEquals(departed.pubkeyHex, deliveries.single().senderPubkey)
+            assertTrue(observer.messagesFrom(replacement.pubkeyHex).isEmpty(), "the replacement leaf inherited the late message")
         }
     }
 

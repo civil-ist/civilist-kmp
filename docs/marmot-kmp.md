@@ -1,5 +1,25 @@
 # Marmot comes from marmot-kmp, not from quartz
 
+## Current-pin addendum (2026-12-20, Marmot 3.6)
+
+The app is now on **quartz 2.38.0, marmot-kmp 3.6.0, mls-kmp 1.7.0, crypto-kmp 2.2.0 and Kotlin
+2.5.0**, the coordinated cohort marmot-kmp 3.6.0 was built against. Ordinary rooms and the agent
+bridge explicitly exclude `0x8014` (`CIVILIST_ORDINARY_SUPPORTED_COMPONENTS`), while opt-in device-group
+linking mints `0x8014` wrap keys via `MarmotManager` (`DEVICE_GROUP_SUPPORTED_COMPONENTS`) and accepts
+both kind-444 and kind-442 (`MarmotPqWelcomeV1`) device-link Welcomes.
+
+## Previous-pin addendum (2026-12-18, Marmot 3.5)
+
+The app previously moved to the **quartz 2.35.0, marmot-kmp 3.5.0, mls-kmp 1.6.0, crypto-kmp 2.1.2
+and Kotlin 2.5.0** cohort, bringing negentropy 1.3.0 and schnorr256k1 1.1.0 into `gradle/magpie.lock`.
+The earlier pins and migration phases below remain as history.
+
+## Previous migration addenda
+
+The supersession note below should read quartz **2.20.0**. That was the catalogue's strict
+pin and the target set present in `gradle/magpie.lock`; 2.20.1 was not retained because its iOS
+artifacts were unavailable. Original phase versions remain unchanged as history.
+
 quartz 2.3.0 took the Marmot engine out of quartz. What this app imports from
 `com.vitorpamplona.quartz.marmot` — the MLS engine, the three processors, the
 convergence engine, the publish gate, the app components, the KeyPackage managers — is

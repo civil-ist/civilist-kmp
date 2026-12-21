@@ -5,6 +5,7 @@ import fr.acinq.bitcoin.Crypto
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.PublicKey
 import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.groupdm.EcdhPurpose
 
 /**
  * A Chaum-Pedersen proof that `log_G(Yᵢ) = log_P(Dᵢ)`: that a partial was made with the share
@@ -49,6 +50,9 @@ object Dleq {
      */
     fun context(room: String, generation: Int, id: Int): ByteArray =
         room.encodeToByteArray() + int(generation) + int(id)
+
+    fun context(room: String, generation: Int, id: Int, purpose: EcdhPurpose): ByteArray =
+        context(room, generation, id) + purpose.wire.encodeToByteArray()
 
     private fun int(v: Int) = byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
 

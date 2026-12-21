@@ -83,6 +83,9 @@ interface FrostSigningRepository {
 
     suspend fun getSessionById(sessionId: String): FrostSigningSession?
 
+    /** Returns previously group-signed events stored locally in [chatRoomId] for [kind]. */
+    suspend fun signedEventsByKind(chatRoomId: String, kind: Kind): List<Event> = emptyList()
+
     /** Whether this room holds a key it can sign with, so the UI offers nothing that would fail. */
     suspend fun canSign(chatRoomId: String): Boolean
 
@@ -123,6 +126,10 @@ interface FrostSigningRepository {
     /**
      * Opens a signing session originated by an external NIP-46 client without auto-approving
      * the coordinator's own share, so `t` real admins must explicitly approve the request.
+     *
+     * Cold-start expiry is deliberately not inferred from nullable approval fields, which do not
+     * encode external provenance. Durable origin plus deadline needs an authenticated schema/sidecar
+     * design; it remains deferred rather than overloading protocol fields or changing Room schema.
      */
     suspend fun proposeExternalSigning(
         localChatRoom: LocalChatRoom,
@@ -131,7 +138,15 @@ interface FrostSigningRepository {
         tags: Array<Array<String>>,
         content: String,
         createdAt: Long,
+        signAs: String? = null,
     ): FrostSigningSession? = null
+
+    /** Terminally aborts a pending external request, preserving any completed valid signature. */
+    suspend fun abortExternalSigning(
+        localChatRoom: LocalChatRoom,
+        sessionId: String,
+        reason: String,
+    ): Boolean = false
 
     /**
      * Opens one session over several events, so a group answers once instead of

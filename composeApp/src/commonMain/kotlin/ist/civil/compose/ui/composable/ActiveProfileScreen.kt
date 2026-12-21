@@ -1,12 +1,24 @@
 package ist.civil.compose.ui.composable
 
 import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.ui.composable.navigation.routes.DevicesRoute
 import ist.civil.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
+import ist.civil.compose.ui.composable.navigation.routes.DeliveryReceiptsRoute
 import ist.civil.compose.ui.composable.navigation.routes.HermesProfilesRoute
 import ist.civil.compose.resources.disappearing_messages
+import ist.civil.compose.resources.delivery_receipts
 import ist.civil.compose.resources.hermes_agents
+import ist.civil.compose.resources.linked_devices
+import ist.civil.compose.resources.pending_device_links_badge
+import ist.civil.compose.ui.composable.widgets.UiTestTags
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.HourglassBottom
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material3.Badge
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -103,6 +115,8 @@ fun ActiveProfileScreen(
     onNavigateBack: () -> Unit,
     onNavigateToRoute: (Route) -> Unit,
     nostrRepository: NostrRepository,
+    hasLocalSecret: Boolean = true,
+    pendingDeviceLinks: Int = 0,
     // Sign out is real for a read-only identity only -- there is nothing on the device
     // to lose -- and these are what it takes. Null where the screen is composed without
     // an identity to sign out of (previews, tests), in which case the button keeps its
@@ -404,6 +418,68 @@ fun ActiveProfileScreen(
                                     )
 
                                     Text(stringResource(Res.string.disappearing_messages))
+                                }
+                            }
+
+                            // Receipts between Giza devices, off until turned on.
+                            // docs/delivery-receipts.md, Phase 7e.
+                            if (canSign) item {
+                                TextButton(
+                                    onClick = {
+                                        onNavigateToRoute.invoke(
+                                            DeliveryReceiptsRoute(activeUserPublicKey = activeUserPublicKey)
+                                        )
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Default.DoneAll,
+                                        contentDescription = Decorative
+                                    )
+
+                                    Spacer(
+                                        modifier = Modifier.width(MaterialTheme.spacing.space125)
+                                    )
+
+                                    Text(stringResource(Res.string.delivery_receipts))
+                                }
+                            }
+
+                            if (canSign && hasLocalSecret && ExperimentalFeatures.deviceGroupsDogfoodUi) item {
+                                TextButton(
+                                    onClick = {
+                                        onNavigateToRoute.invoke(
+                                            DevicesRoute(activeUserPublicKey = activeUserPublicKey)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag(UiTestTags.LINKED_DEVICES_ENTRY),
+                                ) {
+                                    Icon(
+                                        Icons.Default.Devices,
+                                        contentDescription = Decorative
+                                    )
+
+                                    Spacer(
+                                        modifier = Modifier.width(MaterialTheme.spacing.space125)
+                                    )
+
+                                    Text(stringResource(Res.string.linked_devices))
+
+                                    if (pendingDeviceLinks > 0) {
+                                        val badgeDescription = stringResource(
+                                            Res.string.pending_device_links_badge,
+                                            pendingDeviceLinks,
+                                        )
+                                        Spacer(
+                                            modifier = Modifier.width(MaterialTheme.spacing.space100)
+                                        )
+                                        Badge(
+                                            modifier = Modifier.clearAndSetSemantics {
+                                                contentDescription = badgeDescription
+                                            },
+                                        ) {
+                                            Text(pendingDeviceLinks.toString())
+                                        }
+                                    }
                                 }
                             }
 

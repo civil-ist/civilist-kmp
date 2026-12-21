@@ -1,0 +1,318 @@
+package ist.civil.compose.ui.view.model
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
+import fr.acinq.bitcoin.ByteVector32
+import fr.acinq.bitcoin.PrivateKey
+import fr.acinq.phoenix.utils.preferences.InternalPrefs
+import fr.acinq.phoenix.utils.preferences.UserPrefs
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.IdentityKind
+import ist.civil.compose.identity.remote.RemoteSignerConfig
+import ist.civil.compose.identity.toWalletId
+import ist.civil.compose.managers.DeviceGroupReadError
+import ist.civil.compose.managers.DeviceGroupSnapshot
+import ist.civil.compose.managers.DeviceRosterStatus
+import ist.civil.compose.managers.LinkedDeviceItem
+import ist.civil.compose.security.LocalAuthorizationAction
+import ist.civil.compose.security.LocalAuthorizationRequest
+import ist.civil.compose.security.LocalAuthorizationResult
+import ist.civil.compose.security.LocalDeviceAuthorizer
+import ist.civil.compose.ui.view.state.DeviceActionFeedback
+import ist.civil.compose.ui.view.state.DeviceGroupGateway
+import ist.civil.compose.ui.view.state.DeviceGroupOperations
+import okio.Path.Companion.toPath
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DevicesViewModelJvmTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @BeforeTest
+    fun setupMain() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+    }
+
+    @AfterTest
+    fun tearDownMain() {
+        Dispatchers.resetMain()
+    }
+
+    private class FakeOperations(
+        override val ownerPublicKey: HexKey,
+        initialSnapshot: DeviceGroupSnapshot = DeviceGroupSnapshot(ownerPublicKey = ownerPublicKey),
+    ) : DeviceGroupOperations {
+        override val state = MutableStateFlow(initialSnapshot)
+        var startCalls = 0
+        var approveCalls = 0
+        var removeCalls = 0
+        var unlinkCalls = 0
+        var refreshCalls = 0
+        var nextRefreshResult = true
+        var startGate: CompletableDeferred<Unit>? = null
+
+        override suspend fun refresh(): Boolean {
+            refreshCalls++
+            if (nextRefreshResult) {
+                state.value = state.value.copy(readError = null, hasLoadedSuccessfully = true)
+            } else {
+                state.value = state.value.copy(readError = DeviceGroupReadError.STATE_READ_FAILED)
+            }
+            return nextRefreshResult
+        }
+
+        override suspend fun tick() = Unit
+        override suspend fun startPairing(): HexKey {
+            startCalls++
+            startGate?.await()
+            return "s1"
+        }
+        override suspend fun confirmNewDevice() = true
+        override suspend fun rejectNewDeviceSas() = true
+        override suspend fun cancelNewDevicePairing() = true
+        override suspend fun resetNewDevicePairingUi() = Unit
+        override suspend fun confirmExistingDevice(sessionId: HexKey, label: String): Boolean {
+            approveCalls++
+            return true
+        }
+        override suspend fun rejectIncomingPairing(sessionId: HexKey) = true
+        override suspend fun declineIncomingPairing(sessionId: HexKey) = true
+        override suspend fun dismissIncomingPrompt(sessionId: HexKey) = Unit
+        override suspend fun renameDevice(slot: HexKey, newLabel: String) = true
+        override suspend fun setKeepWhileInactive(slot: HexKey, keepWhileInactive: Boolean) = true
+        override suspend fun removeDevice(slot: HexKey): Boolean {
+            removeCalls++
+            return true
+        }
+        override suspend fun completeLocalUnlink(): Boolean {
+            unlinkCalls++
+            state.value = state.value.copy(isLinked = false, isUnlinked = false, thisDevice = null, otherDevices = emptyList())
+            return true
+        }
+    }
+
+    private class FakeGateway(
+        initialIdentity: Identity?,
+    ) : DeviceGroupGateway {
+        override val activeIdentity = MutableStateFlow(initialIdentity)
+        override val optedInPublicKeys = MutableStateFlow<Set<String>>(emptySet())
+        override val activeOperations = MutableStateFlow<DeviceGroupOperations?>(null)
+        var dogfoodAvailable = true
+
+        override fun isDogfoodUiAvailable(): Boolean = dogfoodAvailable
+
+        override fun setDeviceGroupOptIn(publicKey: String, enabled: Boolean) {
+            val normalized = publicKey.lowercase()
+            optedInPublicKeys.value = if (enabled) {
+                optedInPublicKeys.value + normalized
+            } else {
+                optedInPublicKeys.value - normalized
+            }
+        }
+    }
+
+    private fun signingIdentity(key: KeyPair = KeyPair()): Identity {
+        val priv = PrivateKey(ByteVector32(checkNotNull(key.privKey)))
+        fun prefs(name: String) = PreferenceDataStoreFactory.createWithPath {
+            tempFolder.newFolder().resolve("$name.preferences_pb").path.toPath()
+        }
+        return Identity.signing(
+            id = priv.publicKey().xOnly().toWalletId(),
+            kind = IdentityKind.NostrSecret,
+            nostrPrivateKey = priv,
+            userPrefs = UserPrefs(prefs("u")),
+            internalPrefs = InternalPrefs(prefs("i")),
+        )
+    }
+
+    private fun remoteIdentity(key: KeyPair = KeyPair()): Identity {
+        val pubHex = key.pubKey.toHexKey()
+        val priv = PrivateKey(ByteVector32(checkNotNull(key.privKey)))
+        fun prefs(name: String) = PreferenceDataStoreFactory.createWithPath {
+            tempFolder.newFolder().resolve("$name.preferences_pb").path.toPath()
+        }
+        return Identity.remoteSigner(
+            id = priv.publicKey().xOnly().toWalletId(),
+            config = RemoteSignerConfig(
+                userPublicKey = pubHex,
+                remoteSignerPublicKey = pubHex,
+                relays = listOf("wss://relay.invalid"),
+                clientPrivateKey = priv,
+                hostKeySeed = ByteArray(32) { 1 },
+            ),
+            signer = NostrSignerInternal(key),
+            userPrefs = UserPrefs(prefs("ur")),
+            internalPrefs = InternalPrefs(prefs("ir")),
+        )
+    }
+
+    @Test
+    fun freshLocalAuthorizationGatesStartApproveAndRemoveAndRejectsAccountSwitch() = runBlocking {
+        val idA = signingIdentity()
+        val idB = signingIdentity()
+        val gateway = FakeGateway(idA)
+        val ops = FakeOperations(idA.nostrPublicKey)
+        gateway.setDeviceGroupOptIn(idA.nostrPublicKey, true)
+        gateway.activeOperations.value = ops
+
+        val vm = DevicesViewModel(idA.nostrPublicKey, gateway, tickIntervalMs = 0L) { "Desktop" }
+        val recordedActions = mutableListOf<LocalAuthorizationAction>()
+
+        val cancellingAuth = object : LocalDeviceAuthorizer {
+            override suspend fun authorize(request: LocalAuthorizationRequest): LocalAuthorizationResult {
+                recordedActions += request.action
+                return LocalAuthorizationResult.Cancelled
+            }
+        }
+        assertFalse(vm.startLinking(cancellingAuth, "Title", "Sub"))
+        assertEquals(0, ops.startCalls)
+        assertEquals(DeviceActionFeedback.AUTH_CANCELLED, vm.uiState.value.feedback)
+
+        val unavailableAuth = object : LocalDeviceAuthorizer {
+            override suspend fun authorize(request: LocalAuthorizationRequest): LocalAuthorizationResult {
+                recordedActions += request.action
+                return LocalAuthorizationResult.Unavailable
+            }
+        }
+        assertFalse(vm.approveIncomingLink("sess1", "Phone", unavailableAuth, "Title", "Sub"))
+        assertEquals(0, ops.approveCalls)
+        assertEquals(DeviceActionFeedback.AUTH_UNAVAILABLE, vm.uiState.value.feedback)
+
+        val switchingAuth = object : LocalDeviceAuthorizer {
+            override suspend fun authorize(request: LocalAuthorizationRequest): LocalAuthorizationResult {
+                recordedActions += request.action
+                gateway.activeIdentity.value = idB
+                return LocalAuthorizationResult.Authorized
+            }
+        }
+        assertFalse(vm.removeDevice("slot1", switchingAuth, "Title", "Sub"))
+        assertEquals(0, ops.removeCalls)
+        assertEquals(DeviceActionFeedback.AUTH_CONTEXT_CHANGED, vm.uiState.value.feedback)
+
+        gateway.activeIdentity.value = idA
+        val okAuth = object : LocalDeviceAuthorizer {
+            override suspend fun authorize(request: LocalAuthorizationRequest): LocalAuthorizationResult {
+                recordedActions += request.action
+                return LocalAuthorizationResult.Authorized
+            }
+        }
+        assertTrue(vm.startLinking(okAuth, "Title", "Sub"))
+        assertTrue(vm.approveIncomingLink("sess1", "Phone", okAuth, "Title", "Sub"))
+        assertTrue(vm.removeDevice("slot1", okAuth, "Title", "Sub"))
+        assertEquals(1, ops.startCalls)
+        assertEquals(1, ops.approveCalls)
+        assertEquals(1, ops.removeCalls)
+        assertEquals(
+            listOf(
+                LocalAuthorizationAction.START_LINKING,
+                LocalAuthorizationAction.APPROVE_LINK,
+                LocalAuthorizationAction.REMOVE_DEVICE,
+                LocalAuthorizationAction.START_LINKING,
+                LocalAuthorizationAction.APPROVE_LINK,
+                LocalAuthorizationAction.REMOVE_DEVICE,
+            ),
+            recordedActions,
+        )
+    }
+
+    @Test
+    fun doubleTapSingleFlightIneligibleRejectUnknownIsNotEmptyAndLocalUnlinkPreservesOtherProfiles() = runBlocking<Unit> {
+        val remote = remoteIdentity()
+        val remoteGateway = FakeGateway(remote)
+        val remoteVm = DevicesViewModel(remote.nostrPublicKey, remoteGateway, tickIntervalMs = 0L)
+        assertFalse(remoteVm.uiState.value.isEligibleForDeviceGroups)
+        assertFalse(remoteVm.setOptIn(true))
+
+        val idA = signingIdentity()
+        val idB = signingIdentity()
+        val priorOther = LinkedDeviceItem(
+            slot = "slot-other",
+            label = "Other Phone",
+            client = "Giza",
+            platform = "Android",
+            linkedAt = 1_700_000_000L,
+            lastActiveAt = 1_700_000_100L,
+            status = DeviceRosterStatus.ACTIVE,
+            keepWhileInactive = false,
+            isThisDevice = false,
+            canRemove = true,
+        )
+        val ops = FakeOperations(
+            ownerPublicKey = idA.nostrPublicKey,
+            initialSnapshot = DeviceGroupSnapshot(
+                ownerPublicKey = idA.nostrPublicKey,
+                isLinked = true,
+                otherDevices = listOf(priorOther),
+                hasLoadedSuccessfully = true,
+            ),
+        )
+        val gateway = FakeGateway(idA)
+        gateway.setDeviceGroupOptIn(idA.nostrPublicKey, true)
+        gateway.setDeviceGroupOptIn(idB.nostrPublicKey, true)
+        gateway.activeOperations.value = ops
+
+        val vm = DevicesViewModel(idA.nostrPublicKey, gateway, tickIntervalMs = 0L)
+        // Double-tap concurrency guard
+        val gate = CompletableDeferred<Unit>()
+        ops.startGate = gate
+        val okAuth = object : LocalDeviceAuthorizer {
+            override suspend fun authorize(request: LocalAuthorizationRequest) = LocalAuthorizationResult.Authorized
+        }
+        coroutineScope {
+            val first = async { vm.startLinking(okAuth, "T", "S") }
+            while (ops.startCalls == 0) delay(10)
+            val second = vm.startLinking(okAuth, "T", "S")
+            assertFalse(second)
+            gate.complete(Unit)
+            assertTrue(first.await())
+            assertEquals(1, ops.startCalls)
+        }
+        ops.startGate = null
+
+        // Unknown is not empty: read failure retains prior devices and clears on retry
+        ops.nextRefreshResult = false
+        assertFalse(vm.retryRefresh())
+        assertEquals(DeviceGroupReadError.STATE_READ_FAILED, vm.uiState.value.snapshot?.readError)
+        assertEquals(listOf(priorOther), vm.uiState.value.snapshot?.otherDevices)
+        ops.nextRefreshResult = true
+        assertTrue(vm.retryRefresh())
+        assertNull(vm.uiState.value.snapshot?.readError)
+
+        // Profile switch resets transient selection and completeLocalUnlink leaves idB opted in
+        vm.selectDevice("slot-other")
+        assertNotNull(vm.uiState.value.selectedDeviceSlot)
+        gateway.activeIdentity.value = idB
+        delay(20)
+        assertNull(vm.uiState.value.selectedDeviceSlot)
+
+        gateway.activeIdentity.value = idA
+        delay(20)
+        assertTrue(vm.completeLocalUnlink())
+        assertFalse(idA.nostrPublicKey in gateway.optedInPublicKeys.value)
+        assertTrue(idB.nostrPublicKey in gateway.optedInPublicKeys.value)
+    }
+}

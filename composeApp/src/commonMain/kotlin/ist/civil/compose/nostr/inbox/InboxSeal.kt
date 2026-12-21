@@ -63,27 +63,34 @@ object InboxSeal {
 
     data class Opened(val seal: Event, val rumor: Event, val senderEncryptionKey: HexKey)
 
+    /** An authenticated failure is terminal; content no candidate key opens may be waiting for an announcement. */
+    sealed interface OpenResult {
+        data class Ok(val opened: Opened) : OpenResult
+        data object Invalid : OpenResult
+        data object Unreadable : OpenResult
+    }
+
+    fun open(seal: Event, receiverSecret: ByteArray, senderAnnouncedKey: HexKey? = null): Opened? =
+        (openWithResult(seal, receiverSecret, senderAnnouncedKey) as? OpenResult.Ok)?.opened
+
     /**
-     * [seal], received, opened with [receiverSecret]. Null for every way that can fail: not a
-     * seal, a signature that does not verify, a key that does not open it, a rumor that is not
-     * one, or a rumor claiming an author the seal does not have -- NIP-17's impersonation check,
-     * the one thing that makes the seal's signature mean the rumor's author.
-     *
-     * If the seal names no `n`, [senderAnnouncedKey] is tried before the identity, and then the
-     * identity, since a sender's app may decouple without writing the tag.
+     * [seal], received, opened with [receiverSecret]. A bad signature, malformed rumor, or rumor/seal
+     * author mismatch is [OpenResult.Invalid]. Failure under every candidate encryption key is only
+     * [OpenResult.Unreadable], since a sender's decoupled 10044 may legitimately arrive later.
      */
-    fun open(seal: Event, receiverSecret: ByteArray, senderAnnouncedKey: HexKey? = null): Opened? {
-        if (seal.kind != KIND || !seal.verify()) return null
+    fun openWithResult(seal: Event, receiverSecret: ByteArray, senderAnnouncedKey: HexKey? = null): OpenResult {
+        if (seal.kind != KIND || !seal.verify()) return OpenResult.Invalid
         val candidates = buildList {
             encryptionKeyOf(seal.tags)?.let(::add)
             senderAnnouncedKey?.let(::add)
             add(seal.pubKey)
         }.distinct()
         for (key in candidates) {
-            val rumor = rumorInside(seal.content, InboxWire.conversationKey(receiverSecret, key), seal.pubKey) ?: continue
-            return Opened(seal, rumor, key)
+            val json = InboxWire.decrypt(seal.content, InboxWire.conversationKey(receiverSecret, key)) ?: continue
+            val rumor = parseRumor(json, seal.pubKey) ?: return OpenResult.Invalid
+            return OpenResult.Ok(Opened(seal, rumor, key))
         }
-        return null
+        return OpenResult.Unreadable
     }
 
     /**
@@ -91,8 +98,10 @@ object InboxSeal {
      * than trusted, or null. [author] is the seal's pubkey: a rumor claiming anyone else is
      * refused here, so no caller can forget to.
      */
-    fun rumorInside(content: String, conversationKey: ByteArray, author: HexKey): Event? {
-        val json = InboxWire.decrypt(content, conversationKey) ?: return null
+    fun rumorInside(content: String, conversationKey: ByteArray, author: HexKey): Event? =
+        InboxWire.decrypt(content, conversationKey)?.let { parseRumor(it, author) }
+
+    private fun parseRumor(json: String, author: HexKey): Event? {
         val rumor = runCatching { Rumor.fromJson(json) }.getOrNull() ?: return null
         if (rumor.pubKey != author) return null
         val kind = rumor.kind ?: return null

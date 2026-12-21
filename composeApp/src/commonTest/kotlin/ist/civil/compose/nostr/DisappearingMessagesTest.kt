@@ -1,6 +1,10 @@
 package ist.civil.compose.nostr
 
+import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupKinds
+import com.vitorpamplona.marmot.features.devicePairing.MarmotDevicePairingKinds
+import com.vitorpamplona.marmot.mip02Welcome.MarmotPqWelcomeV1
 import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
+import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip17Dm.messages.ChatMessageEvent
 import ist.civil.compose.nostr.DisappearingMessages.DAY
 import ist.civil.compose.nostr.DisappearingMessages.ExpiryClass
@@ -36,7 +40,8 @@ class DisappearingMessagesTest {
     private val knownProtocolKinds =
         DkgRitualEvents.ALL + FrostSigningEvents.ALL + ConfederationRitualEvents.ALL + ConfederationSigningEvents.ALL +
             InboxKeyRitualEvents.ALL + ShareRefreshEvents.ALL + ShareRepairEvents.ALL + GroupEcdhEvents.ALL +
-            ConfederationKinds.ALL + setOf(WelcomeEvent.KIND) +
+            ConfederationKinds.ALL + ConfederationKinds.CHANGE_KINDS + setOf(WelcomeEvent.KIND, MarmotPqWelcomeV1.KIND, GroupEvent.KIND, DeliveryReceipt.KIND) +
+            MarmotDevicePairingKinds.ALL + MarmotDeviceGroupKinds.ALL +
             ist.civil.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES
 
     @Test
@@ -44,6 +49,16 @@ class DisappearingMessagesTest {
         val unclassified = knownProtocolKinds.filter { (DisappearingMessages.classOf(it) as? ExpiryClass.Protocol)?.classified == false }
         assertEquals(emptyList(), unclassified)
         DisappearingMessages.WRITTEN_KINDS.forEach { assertSame(ExpiryClass.Written, DisappearingMessages.classOf(it)) }
+    }
+
+    @Test
+    fun `confederation change kinds are classified at their own ceiling`() {
+        ConfederationKinds.CHANGE_KINDS.forEach { kind ->
+            assertEquals(
+                ExpiryClass.Protocol(ConfederationKinds.MAX_CHANGE_EXPIRY_SECONDS, classified = true),
+                DisappearingMessages.classOf(kind),
+            )
+        }
     }
 
     @Test
@@ -67,6 +82,16 @@ class DisappearingMessagesTest {
         assertEquals(createdAt + DisappearingMessages.SIGNING_FLOOR, DisappearingMessages.expiryFor(nonce, createdAt, HOUR, emptyArray()))
         assertEquals(createdAt + 7 * DAY, DisappearingMessages.expiryFor(DkgRitualEvents.ROUND_1, createdAt, DAY, emptyArray()))
         assertEquals(createdAt + 7 * DAY, DisappearingMessages.expiryFor(WelcomeEvent.KIND, createdAt, OFF, emptyArray()))
+        assertEquals(ExpiryClass.Protocol(DisappearingMessages.CEREMONY_FLOOR, classified = true), DisappearingMessages.classOf(MarmotPqWelcomeV1.KIND))
+        assertEquals(createdAt + 7 * DAY, DisappearingMessages.expiryFor(MarmotPqWelcomeV1.KIND, createdAt, OFF, emptyArray()))
+    }
+
+    @Test
+    fun `pairing and hidden device coordination always expire`() {
+        (MarmotDevicePairingKinds.ALL + MarmotDeviceGroupKinds.ALL + GroupEvent.KIND + DeliveryReceipt.KIND).forEach { kind ->
+            assertEquals(ExpiryClass.Protocol(DAY), DisappearingMessages.classOf(kind))
+            assertEquals(createdAt + DAY, DisappearingMessages.expiryFor(kind, createdAt, OFF, emptyArray()))
+        }
     }
 
     @Test

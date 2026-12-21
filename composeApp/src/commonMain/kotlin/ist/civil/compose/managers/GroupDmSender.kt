@@ -37,6 +37,9 @@ import ist.civil.compose.nostr.groupdm.GroupDmSeal
 object GroupDmSender {
     private val logger = Logger.withTag("GroupDmSender")
 
+    internal var beforeWrapWriteForTest: (suspend (String) -> Unit)? = null
+    internal var afterProposeBeforeRecordForTest: (suspend (String) -> Unit)? = null
+
     private const val TWO_DAYS = 2L * 24 * 60 * 60
 
     sealed interface Outcome {
@@ -128,6 +131,7 @@ object GroupDmSender {
             key = context.key,
             proposalTags = manifest.toTags(context.sealToAdmins(manifest.encode())),
         )
+        afterProposeBeforeRecordForTest?.invoke(session.id)
         record(database, session, roomId, rumor, manifest)
         return Outcome.Proposed(session.id)
     }
@@ -146,6 +150,10 @@ object GroupDmSender {
      * waiting for the signature. Idempotent.
      */
     suspend fun record(database: CivilistDatabase, session: FrostSigningSession, roomId: HexKey, rumor: Event, manifest: GroupDmManifest) {
+        if (database.groupDmScrubJobDao().hasSigningSession(session.id) ||
+            database.groupDmScrubJobDao().hasPendingAdminRemoval(roomId) ||
+            RoomAdmins.of(database, roomId)?.admins?.let { session.userPublicKey !in it } == true
+        ) return
         val dao = database.groupDmDao()
         dao.insertMessage(
             GroupDmMessage(
@@ -190,21 +198,23 @@ object GroupDmSender {
      * signed seals every signer holds, and owes them again. Whether there was anything to send.
      */
     suspend fun sendAgain(database: CivilistDatabase, signingSessionId: String): Boolean {
+        if (database.groupDmScrubJobDao().hasSigningSession(signingSessionId)) return false
         val signed = database.groupDmDao().getOutbound(signingSessionId).mapNotNull { row ->
             database.groupSignedEventDao().getById(row.sealId)?.toEvent()
         }
         val rows = wrapOwed(database, signingSessionId, signed)
         database.groupDmDao().getOutbound(signingSessionId).filter { it.publishedAt == null && it.wrapJson != null }.forEach {
-            database.groupDmDao().upsertOutbound(it.copy(attempts = 0, nextAttemptAt = null))
+            database.groupDmDao().resetOutboundRetryIfActive(signingSessionId, it.sealId)
         }
         return rows > 0 || database.groupDmDao().getOutbound(signingSessionId).any { it.publishedAt == null }
     }
 
     private suspend fun wrapOwed(database: CivilistDatabase, signingSessionId: String, signedEvents: List<Event>): Int {
+        if (database.groupDmScrubJobDao().hasSigningSession(signingSessionId)) return 0
         val dao = database.groupDmDao()
         var wrapped = 0
         // The rumor's lifetime, which quartz turns into the wrap's own expiry (D5).
-        val lifetime = database.disappearingDao().groupDmRumorOf(signingSessionId)?.let { json ->
+        val lifetime = database.groupDmDao().getMessageBySigningSession(signingSessionId)?.rumorJson?.let { json ->
             val createdAt = runCatching { com.vitorpamplona.quartz.nip59Giftwrap.rumors.Rumor.fromJson(json).createdAt }.getOrNull()
             val expiry = DisappearingMessages.expirationOfRumorJson(json)
             if (createdAt != null && expiry != null) expiry - createdAt else null
@@ -213,8 +223,8 @@ object GroupDmSender {
             val signed = signedEvents.firstOrNull { it.id == row.sealId }?.takeIf { it.verify() } ?: return@forEach
             // Ordinary NIP-59: a fresh key of this device's, no group secret involved.
             val wrap = GiftWrapEvent.create(event = signed, recipientPubKey = row.recipient, expirationDelta = lifetime)
-            dao.upsertOutbound(row.copy(wrapJson = wrap.toJson()))
-            wrapped += 1
+            beforeWrapWriteForTest?.invoke(signingSessionId)
+            if (dao.setOutboundWrapIfActive(signingSessionId, row.sealId, wrap.toJson()) == 1) wrapped += 1
         }
         if (wrapped > 0) logger.i { "Wrapped $wrapped seal(s) of $signingSessionId for their recipients" }
         return wrapped

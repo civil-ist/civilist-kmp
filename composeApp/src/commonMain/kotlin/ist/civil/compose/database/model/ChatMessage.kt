@@ -1,5 +1,6 @@
 package ist.civil.compose.database.model
 
+import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupKinds
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import ist.civil.compose.nostr.GroupNostrProfile
 import ist.civil.compose.nostr.RetiredKinds
@@ -924,6 +925,7 @@ data class ChatMessage(
 
             return fresh.copy(
                 id = existing.id,
+                updatedAt = if (freshIsPlaceholder && existingIsPlaceholder) existing.updatedAt else fresh.updatedAt,
                 savedAt = existing.savedAt,
                 viewedAt = existing.viewedAt,
             )
@@ -1223,6 +1225,9 @@ data class ChatMessage(
                                 "len=${groupEventResult.innerEventJson.length})"
                         )
 
+                    // Device-group coordination is never an ordinary-room inner row or bubble.
+                    if (MarmotDeviceGroupKinds.isDeviceGroupKind(event.kind)) return null
+
                     // A key ceremony's or a signing session's own message. Decided
                     // first: 30310-30312 were nip30303 document kinds too, and round
                     // 1 of a subgroup's ceremony (30312) was read as a document
@@ -1254,18 +1259,30 @@ data class ChatMessage(
                             event.kind in ConfederationSigningEvents.ALL
                     )
 
-                    database.marmotInnerEventDao().upsert(
-                        MarmotInnerEvent(
-                            id = event.id,
-                            publicKey = event.pubKey,
-                            marmotGroupEventId = groupEvent.id,
-                            tags = event.tags,
-                            content = event.content,
-                            chatRoomId = groupEventResult.groupId,
-                            kind = event.kind,
-                            createdAt = Instant.fromEpochSeconds(event.createdAt)
-                        )
+                    // A stored-secret DEAL has one inner row but may arrive in many outer events.
+                    // Delegate to StoredSecretManager.fileDealTransport so previous outer copies are
+                    // erased and terminal secrets / already-sanitized rows stay scrubbed.
+                    val filedInner = MarmotInnerEvent(
+                        id = event.id,
+                        publicKey = event.pubKey,
+                        marmotGroupEventId = groupEvent.id,
+                        tags = event.tags,
+                        content = event.content,
+                        chatRoomId = groupEventResult.groupId,
+                        kind = event.kind,
+                        createdAt = Instant.fromEpochSeconds(event.createdAt)
                     )
+                    if (event.kind == ist.civil.compose.nostr.storedsecret.StoredSecretEvents.DEAL) {
+                        ist.civil.compose.managers.StoredSecretManager.fileDealTransport(
+                            database = database,
+                            innerEvent = filedInner,
+                            outerEvent = null,
+                            outerGroupEvent = null,
+                            outerGroupEventId = groupEvent.id,
+                        )
+                    } else {
+                        database.marmotInnerEventDao().upsert(filedInner)
+                    }
 
                     if (isProtocolMessage) return null
 
@@ -1780,6 +1797,10 @@ data class ChatMessage(
                 // a White Noise member. Every other unknown kind keeps the bubble,
                 // which is the only trace an unrecognised payload leaves.
                 MarmotAppEvent.KIND_SYSTEM, MarmotAppEvent.KIND_EDIT -> null
+
+                // A member's delivery receipt. It is evidence, recorded by DeliveryEvidence,
+                // and never a line (docs/delivery-receipts.md, R7).
+                ist.civil.compose.nostr.DeliveryReceipt.KIND -> null
 
                 // A member's reaction to a message, and NIP-09 reaction retractions.
                 // DeliveryEvidence has already recorded the reaction citation before this runs.

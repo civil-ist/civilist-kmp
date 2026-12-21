@@ -21,6 +21,8 @@ import ist.civil.compose.nostr.confederation.ConfederationRosterBuilder.Plan
 object ConfederationFormation {
     private val logger = Logger.withTag("ConfederationFormation")
 
+    internal var afterConfederationWriteForTest: ((ConfederationCeremony) -> Unit)? = null
+
     /**
      * The id a confederation's key derives, which is the npub it signs as (D10): the same function as
      * every keyed room's id, though it names no room (docs/confederation-room-removal.md, D1).
@@ -67,6 +69,7 @@ object ConfederationFormation {
         )
         val known = database.confederationCeremonyDao().getConfederation(confederation.id) != null
         database.confederationCeremonyDao().upsertConfederation(confederation)
+        afterConfederationWriteForTest?.invoke(ceremony)
         database.confederationCeremonyDao().insertMembers(plan.groups.map { ConfederationMember(confederation.id, it) })
 
         if (!known) {

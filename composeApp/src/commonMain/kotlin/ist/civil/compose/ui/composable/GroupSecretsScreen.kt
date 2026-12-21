@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -32,6 +33,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import ist.civil.compose.bunker.ActiveGroupBunker
+import ist.civil.compose.bunker.GroupBunkerManager
 import ist.civil.compose.database.model.StoredSecret
 import ist.civil.compose.database.model.types.StoredSecretState
 import ist.civil.compose.extensions.toNpub
@@ -41,6 +44,8 @@ import ist.civil.compose.repository.FrostSigningRepository
 import ist.civil.compose.repository.StoredSecretRepository
 import ist.civil.compose.resources.Res
 import ist.civil.compose.resources.store_a_secret
+import ist.civil.compose.resources.stored_secret_bunker_connected
+import ist.civil.compose.resources.stored_secret_bunker_listening
 import ist.civil.compose.resources.stored_secret_kind_nsec
 import ist.civil.compose.resources.stored_secret_kind_opaque
 import ist.civil.compose.resources.stored_secret_open_proposals
@@ -81,6 +86,7 @@ fun GroupSecretsScreen(
     chatRepository: ChatRepository,
     frostSigningRepository: FrostSigningRepository,
     storedSecretRepository: StoredSecretRepository,
+    groupBunkerManager: GroupBunkerManager? = null,
     onNavigateToRoute: (Route) -> Unit,
     onNavigateBack: () -> Unit,
 ) {
@@ -138,13 +144,15 @@ fun GroupSecretsScreen(
                         modifier = Modifier.fillMaxSize().padding(padding).readableContent(),
                     )
                 } else {
+                    val activeBunkers = groupBunkerManager?.activeBunkers?.collectAsState()?.value.orEmpty()
                     LazyColumn(
                         modifier = Modifier.fillMaxSize().padding(padding).readableContent(),
                         contentPadding = PaddingValues(MaterialTheme.spacing.screenMargin),
                         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
                     ) {
                         items(state.secrets, key = { it.secret.id }) { row ->
-                            SecretCard(row) {
+                            val bunker = activeBunkers[GroupBunkerManager.bunkerKey(chatRoomId, row.secret.id)]
+                            SecretCard(row, bunker) {
                                 onNavigateToRoute(GroupSecretRoute(activeUserPublicKey, chatRoomId, row.secret.id))
                             }
                         }
@@ -156,7 +164,11 @@ fun GroupSecretsScreen(
 }
 
 @Composable
-private fun SecretCard(row: GroupSecretsUIState.Row, onClick: () -> Unit) {
+private fun SecretCard(
+    row: GroupSecretsUIState.Row,
+    activeBunker: ActiveGroupBunker?,
+    onClick: () -> Unit,
+) {
     val secret = row.secret
     Card(onClick = onClick) {
         ListItem(
@@ -189,6 +201,17 @@ private fun SecretCard(row: GroupSecretsUIState.Row, onClick: () -> Unit) {
                 Text(stateText(secret))
                 if (row.openProposals > 0) {
                     Text(stringResource(Res.string.stored_secret_open_proposals, row.openProposals))
+                }
+                if (secret.type == StoredSecretType.NSEC && secret.state == StoredSecretState.HELD && activeBunker != null) {
+                    Text(
+                        text = if (activeBunker.pairedClientCount > 0) {
+                            stringResource(Res.string.stored_secret_bunker_connected, activeBunker.pairedClientCount)
+                        } else {
+                            stringResource(Res.string.stored_secret_bunker_listening)
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
                 }
             },

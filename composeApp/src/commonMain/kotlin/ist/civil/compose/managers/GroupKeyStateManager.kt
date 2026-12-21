@@ -271,11 +271,15 @@ object GroupKeyStateManager {
         val members = database.keyShareDao().getMembers(state.dkgSessionId, generation)
         val changed = bindings.mapNotNull { binding ->
             val row = members.firstOrNull { it.participantId == binding.participantId } ?: return@mapNotNull null
+            if (row.memberPublicKey.equals(binding.memberPublicKey, ignoreCase = true) &&
+                row.hostPublicKey.equals(binding.hostPublicKey, ignoreCase = true)
+            ) {
+                return@mapNotNull null
+            }
             if (row.standing == ShareStanding.LIVE) {
                 logger.w("Key state binds live id ${binding.participantId} of ${state.dkgSessionId} elsewhere; ignoring that binding")
                 return@mapNotNull null
             }
-            if (row.memberPublicKey == binding.memberPublicKey && row.hostPublicKey.equals(binding.hostPublicKey, ignoreCase = true)) return@mapNotNull null
             row.copy(memberPublicKey = binding.memberPublicKey, hostPublicKey = binding.hostPublicKey, standing = ShareStanding.STALE, updatedAt = Clock.System.now())
         }
         if (changed.isEmpty()) return
@@ -370,13 +374,29 @@ object GroupKeyStateManager {
                 publicSharesHash = ShareGenerations.publicSharesHash(table),
                 refreshId = refreshId,
                 retiredIds = shares.roster.filter { it.standing == ShareStanding.RETIRED }.map { it.participantId },
-                // Bindings already in force at this generation stay said, so a
-                // later state does not quietly undo them; a new one replaces any
-                // earlier binding of the same id.
-                bindings = (
-                    GroupKeyStateEvent.MemberBinding.decodeAll(current?.takeIf { it.generation == shares.generation }?.memberBindings)
-                        .filter { it.participantId != newBinding?.participantId } + listOfNotNull(newBinding)
-                    ),
+                // Bindings already in force at this generation stay said, so a later state
+                // does not quietly undo them; when introducing/rebinding a member binding,
+                // sign the complete active roster so fresh recipients do not trust unauthenticated
+                // handover JSON. New-generation pure rotations keep `bindings` empty to stay auto-vouchable,
+                // while same-generation updates without `newBinding` preserve prior bindings at that generation.
+                bindings = if (newBinding != null) {
+                    val rosterBindings = shares.roster.map { entry ->
+                        GroupKeyStateEvent.MemberBinding(
+                            participantId = entry.participantId,
+                            memberPublicKey = entry.memberPublicKey.lowercase(),
+                            hostPublicKey = entry.hostPublicKey.lowercase(),
+                        )
+                    }
+                    val priorBindings = GroupKeyStateEvent.MemberBinding
+                        .decodeAll(current?.takeIf { it.generation == shares.generation }?.memberBindings)
+                        .filter { prior -> shares.roster.none { it.participantId == prior.participantId } }
+                    (rosterBindings + priorBindings)
+                        .filter { it.participantId != newBinding.participantId } + newBinding
+                } else {
+                    GroupKeyStateEvent.MemberBinding.decodeAll(
+                        current?.takeIf { it.generation == shares.generation }?.memberBindings,
+                    )
+                },
             ),
         )
         // Later than the state it amends, by a second if it must be. Two states

@@ -24,9 +24,18 @@ object InboxAnnouncements {
                 (it.kind == InboxAnnouncement.KEY_KIND || it.kind == InboxAnnouncement.RELAYS_KIND)
         }
         if (ours.isEmpty()) return
+        val now = Clock.System.now().epochSeconds
+        if (ours.any { InboxAnnouncement.overFutureSkew(it.createdAt, now) }) return
 
-        ours.firstOrNull { it.kind == InboxAnnouncement.KEY_KIND }?.let { announcement ->
-            InboxAnnouncement.groupKeyOf(announcement)?.let { key -> settle(database, roomId, session.userPublicKey, key, announcement.id) }
+        val announcements = ours.filter { it.kind == InboxAnnouncement.KEY_KIND }
+        val stored = database.groupSignedEventDao().getByChatRoomIdAndKind(roomId, InboxAnnouncement.KEY_KIND).map { it.toEvent() }
+        InboxAnnouncement.newest(announcements + stored, now, createdAt = { it.createdAt }, id = { it.id })?.let { announcement ->
+            InboxAnnouncement.groupKeyOf(announcement)?.let { key ->
+                // Recovery may replay an older session after a newer rotation; only the canonical newest settles.
+                if (announcements.any { it.id == announcement.id }) {
+                    settle(database, roomId, session.userPublicKey, key, announcement.id)
+                }
+            }
         }
 
         // Only the device that asked for the signature sends it, as for a confederation
@@ -34,7 +43,7 @@ object InboxAnnouncements {
         if (!session.isCoordinator()) return
         val relays = (relaysOf(database, roomId, signedEvents) + Relays.DefaultDMRelayList).distinct()
         ours.forEach { event ->
-            database.groupInboxDao().upsertPublication(
+            database.groupInboxDao().insertPublication(
                 GroupInboxPublication(
                     eventId = event.id,
                     chatRoomId = roomId,
@@ -59,7 +68,7 @@ object InboxAnnouncements {
         val now = Clock.System.now()
         keys.forEach { held ->
             val next = when {
-                held.generation == named.generation -> held.copy(state = InboxKeyState.ANNOUNCED, announcementEventId = eventId, announcedAt = now)
+                held.generation == named.generation -> held.copy(state = InboxKeyState.ANNOUNCED, announcementEventId = eventId, announcedAt = held.announcedAt ?: now)
                 held.generation < named.generation && held.state != InboxKeyState.WIPED -> held.copy(state = InboxKeyState.RETIRED)
                 else -> held
             }
@@ -69,11 +78,13 @@ object InboxAnnouncements {
 
     /** The relays the group's mail should go to: this batch's 10050, else the newest one it signed. */
     suspend fun relaysOf(database: CivilistDatabase, roomId: String, batch: List<Event> = emptyList()): List<NormalizedRelayUrl> {
-        batch.firstOrNull { it.kind == InboxAnnouncement.RELAYS_KIND && it.pubKey.equals(roomId, ignoreCase = true) }
-            ?.let { InboxAnnouncement.groupRelaysOf(it) }?.let { return it }
+        InboxAnnouncement.newest(
+            batch.filter { it.kind == InboxAnnouncement.RELAYS_KIND && it.pubKey.equals(roomId, ignoreCase = true) },
+            createdAt = { it.createdAt }, id = { it.id },
+        )?.let { InboxAnnouncement.groupRelaysOf(it) }?.let { return it }
         return database.groupSignedEventDao().getByChatRoomIdAndKind(roomId, InboxAnnouncement.RELAYS_KIND)
             .filter { it.publicKey.equals(roomId, ignoreCase = true) }
-            .maxByOrNull { it.createdAt }
+            .let { rows -> InboxAnnouncement.newest(rows, createdAt = { it.createdAt.epochSeconds }, id = { it.id }) }
             ?.let { InboxAnnouncement.groupRelaysOf(it.kind, it.tags, it.content) }
             .orEmpty()
     }
@@ -82,6 +93,6 @@ object InboxAnnouncements {
     suspend fun announcedKey(database: CivilistDatabase, roomId: String): String? =
         database.groupSignedEventDao().getByChatRoomIdAndKind(roomId, InboxAnnouncement.KEY_KIND)
             .filter { it.publicKey.equals(roomId, ignoreCase = true) }
-            .maxByOrNull { it.createdAt }
+            .let { rows -> InboxAnnouncement.newest(rows, createdAt = { it.createdAt.epochSeconds }, id = { it.id }) }
             ?.let { InboxAnnouncement.groupKeyOf(it.kind, it.tags, it.content) }
 }

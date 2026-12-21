@@ -107,12 +107,24 @@ class ElementChatUxJvmTest {
     }
 
     @Test
-    fun `insertEmojiShortcodeIntoComposer replaces active token cleanly`() {
+    fun `insertEmojiShortcodeIntoComposer replaces active token mid-word and before space cleanly`() {
         val state = TextFieldState("let's ship :roc", TextRange(15))
         val query = EmojiCatalog.activeShortcodeQuery(state.text, state.selection.start)!!
         insertEmojiShortcodeIntoComposer(state, query, "🚀")
         assertEquals("let's ship 🚀 ", state.text.toString())
         assertEquals(TextRange(14), state.selection)
+
+        val midWord = TextFieldState("let's ship :rocket", TextRange(15))
+        val midQuery = EmojiCatalog.activeShortcodeQuery(midWord.text, midWord.selection.start)!!
+        insertEmojiShortcodeIntoComposer(midWord, midQuery, "🚀")
+        assertEquals("let's ship 🚀 ", midWord.text.toString())
+        assertEquals(TextRange(14), midWord.selection)
+
+        val beforeSpace = TextFieldState("let's ship :roc world", TextRange(15))
+        val spaceQuery = EmojiCatalog.activeShortcodeQuery(beforeSpace.text, beforeSpace.selection.start)!!
+        insertEmojiShortcodeIntoComposer(beforeSpace, spaceQuery, "🚀")
+        assertEquals("let's ship 🚀 world", beforeSpace.text.toString())
+        assertEquals(TextRange(14), beforeSpace.selection)
     }
 
     @Test

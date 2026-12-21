@@ -1,5 +1,11 @@
 # Every group a member makes is robust
 
+## Current-floor addendum (2026-12-18)
+
+The creation floor was later lowered to **two people, creator included**, including 2-of-2 governed
+groups. `Quorum.MINIMUM_GROUP_SIZE = 2` and the member picker requires one other person. D2's
+original three-person decision and its rationale remain below as history, not the current rule.
+
 Group creation ends on a choice between two kinds of group: **convenient**, which the
 creator runs alone, and **robust**, which every member runs together under a t-of-n
 key. This note is the plan that takes the choice away. Every group a Giza member makes
@@ -27,7 +33,7 @@ Written against `e78dfe50`.
 
 `FoundingAdmins.Check.NotKeyBacked`, which the phases below name as the test for "no key
 behind the room", is gone with the rest of that check
-([remove-founding-admins-card.md](./remove-founding-admins-card.md)). The same test is
+([remove-founding-admins-card.md](./retired/remove-founding-admins-card.md)). The same test is
 now a room with no `GroupKeyState` row, which is what `RobustGroupAdminsJvmTest` asserts.
 
 Read [robust-group-admins.md](./robust-group-admins.md) first; it describes what a robust
@@ -107,7 +113,7 @@ member into. Receiving, reading, sending, leaving and the creator's own governan
 (removing a member, disbanding) all stay. There is no migration, and there is **no
 upgrade path**. A Marmot room cannot host its own ceremony
 (`ChillDkgRitualManager.proposeRitual` requires it, see
-[ceremony-creation.md](./ceremony-creation.md)), and a robust room's id is derived from
+[ceremony-creation.md](./retired/ceremony-creation.md)), and a robust room's id is derived from
 its key. "Make this group robust" therefore means making a new group with the same
 people. That is a possible follow-up, not part of this plan.
 
@@ -383,7 +389,7 @@ detail screen, and a Bennu peer's convenient group still reaches them.
 - [robust-group-admins.md](./robust-group-admins.md): the diagram's first line names
   the renamed view model, and "Out of scope: Convenient groups" points here.
 - [subgroups.md](./subgroups.md) (lines 801 and 859),
-  [ceremony-creation.md](./ceremony-creation.md) (127 and 279),
+  [ceremony-creation.md](./retired/ceremony-creation.md) (127 and 279),
   [shared-key-ceremony.md](./shared-key-ceremony.md) (158) and
   [marmot-membership.md](./marmot-membership.md) (108): rename
   `SelectChatRoomTypeViewModel` and `ChatRoomType.MINIMUM_ROBUST_GROUP_SIZE`. The

@@ -1,6 +1,13 @@
 package ist.civil.compose
 
+import com.vitorpamplona.marmot.client.MarmotManager
+import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupConfig
+import ist.civil.compose.managers.DeviceGroupMarmotPublisher
+import ist.civil.compose.managers.DeviceGroupOptInStore
+import ist.civil.compose.managers.DeviceGroupRouter
+import ist.civil.compose.managers.DeviceGroupStores
 import ist.civil.compose.managers.DisappearingMessageSweeper
+import ist.civil.compose.managers.MarmotEngine
 import ist.civil.compose.managers.ProtocolRetention
 import co.touchlab.kermit.Logger
 import fr.acinq.phoenix.PhoenixGlobal
@@ -18,9 +25,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import ist.civil.compose.bunker.GroupBunkerManager
 import ist.civil.compose.identity.DefaultIdentity
 import ist.civil.compose.identity.remote.RemoteSignerPool
@@ -34,6 +48,7 @@ import ist.civil.compose.notifications.NotificationResources
 import ist.civil.compose.notifications.PlatformNotifier
 import ist.civil.compose.notifications.VisibleConversation
 import ist.civil.compose.notifications.platformNotifier
+import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.repository.DatabaseChatRepository
 import ist.civil.compose.database.repository.DatabaseConfederationRepository
 import ist.civil.compose.database.repository.DatabaseDkgRepository
@@ -44,6 +59,7 @@ import ist.civil.compose.database.repository.DatabaseNostrRepository
 import ist.civil.compose.database.repository.DatabaseSearchRepository
 import ist.civil.compose.identity.Identity
 import ist.civil.compose.managers.AuxDatabaseManager
+import ist.civil.compose.nostr.Relays
 import ist.civil.compose.ui.view.model.NotaryViewModel
 import ist.civil.compose.ui.view.model.SynchronizationViewModel
 
@@ -83,6 +99,95 @@ class CivilistRuntime(
      * which live as long as the process, are not left holding a flow an old activity owned.
      */
     val activeIdentity: MutableStateFlow<Identity?> = MutableStateFlow(null)
+
+    /** Persistent per-profile explicit dogfooding opt-ins for device groups (off by default). */
+    val deviceGroupOptInStore: DeviceGroupOptInStore by lazy {
+        DeviceGroupOptInStore(phoenixGlobal)
+    }
+
+    /** Serializes profile opt-in toggles and identity/engine transitions so activeIdentity and the active MarmotEngine slot never skew. */
+    private val identityTransitions = IdentityTransitionCoordinator(
+        activeIdentity = activeIdentity,
+        databaseProvider = { auxDatabaseManager.auxDatabase },
+        deviceGroupsEnabled = { ExperimentalFeatures.deviceGroupsDogfoodUi },
+        loadInitialOptIns = { deviceGroupOptInStore.loadOptedInPublicKeys() },
+        persistOptIn = { publicKey, enabled -> deviceGroupOptInStore.setOptedIn(publicKey, enabled) },
+        engineFactory = { owner, identity, database ->
+            var isEngineActive: () -> Boolean = { true }
+            val stores = DeviceGroupStores(database, owner) { isEngineActive() }
+            val signer = checkNotNull(identity.signer)
+            check(identity.supportsDeviceGroups) { "Device groups require a local signing identity" }
+            check(signer.pubKey == owner) { "Device-group signer and profile owner differ" }
+            val platform = getPlatform()
+            val engineScope = CoroutineScope(ioScope.coroutineContext + SupervisorJob(ioScope.coroutineContext[Job]))
+            MarmotEngine(
+                database = database,
+                scope = engineScope,
+                deviceStores = stores,
+                managerFactory = { store, obligations ->
+                    MarmotManager(
+                        signer = signer,
+                        store = store,
+                        messageStore = null,
+                        keyPackageStore = stores.keyPackageRotation,
+                        publisher = DeviceGroupMarmotPublisher(synchronization.relaysSocketManager),
+                        publishObligationStore = obligations,
+                        scope = engineScope,
+                        deviceGroupConfig = MarmotDeviceGroupConfig(
+                            trustStore = stores.trust,
+                            privateKeyPackageStore = stores.privateKeyPackages,
+                            relays = emptyList(),
+                            relayProvider = {
+                                chatRepository.getDmRelaysForPublicKey(owner).map { it.url }
+                                    .ifEmpty { Relays.DefaultDMRelayList.map { relay -> relay.url } }
+                            },
+                            client = "civil.ist",
+                            platform = platform.devicePlatformLabel,
+                        ),
+                    )
+                },
+            ).also { created -> isEngineActive = { created.isActive } }
+        },
+    )
+
+    val deviceGroupOptIns: StateFlow<Set<String>> get() = identityTransitions.optInPublicKeys
+    val activeDeviceGroupRouter: StateFlow<DeviceGroupRouter?> get() = identityTransitions.activeDeviceGroupRouter
+
+    fun isDeviceGroupOptedIn(publicKey: String): Boolean = identityTransitions.isDeviceGroupOptedIn(publicKey)
+
+    fun setDeviceGroupOptIn(publicKey: String, enabled: Boolean) =
+        identityTransitions.setDeviceGroupOptIn(publicKey, enabled)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observePendingDeviceLinkCount(publicKey: String): Flow<Int> {
+        val normalized = publicKey.lowercase()
+        return combine(
+            activeIdentity,
+            deviceGroupOptIns,
+            activeDeviceGroupRouter.flatMapLatest { router -> router?.state ?: flowOf(null) },
+        ) { identity, optedIn, snapshot ->
+            if (
+                !ExperimentalFeatures.deviceGroupsDogfoodUi ||
+                identity == null ||
+                !identity.supportsDeviceGroups ||
+                !identity.nostrPublicKey.equals(normalized, ignoreCase = true) ||
+                normalized !in optedIn ||
+                snapshot == null ||
+                !snapshot.ownerPublicKey.equals(normalized, ignoreCase = true)
+            ) {
+                0
+            } else {
+                snapshot.pendingIncomingRequestCount
+            }
+        }.distinctUntilChanged()
+    }
+
+    /** Retire the previous owner-scoped engine before publishing a new active identity. */
+    fun transitionActiveIdentity(identity: Identity?) = identityTransitions.transitionActiveIdentity(identity)
+
+    /** Atomically verifies [expected] under the identity transition lock before retiring and switching to [next]. */
+    fun compareAndTransitionActiveIdentity(expected: Identity?, next: Identity?): Boolean =
+        identityTransitions.compareAndTransitionActiveIdentity(expected, next)
 
     /** Dedicated NIP-46 bunker client & signer factory, isolated from Giza's DM/outbox relay pool. */
     val remoteSignerPool: RemoteSignerPool by lazy {
@@ -192,6 +297,7 @@ class CivilistRuntime(
             confederationRepository = confederationRepository,
             groupDmRepository = groupDmRepository,
             groupInboxRepository = groupInboxRepository,
+            database = auxDatabaseManager.auxDatabase,
         )
     }
 
@@ -247,6 +353,8 @@ class CivilistRuntime(
     val backgroundSync: BackgroundSyncPass by lazy {
         BackgroundSyncPass(
             activeIdentity = activeIdentity,
+            transitionIdentity = ::transitionActiveIdentity,
+            compareAndTransitionIdentity = ::compareAndTransitionActiveIdentity,
             loadDefaultIdentity = { DefaultIdentity.load(phoenixGlobal) },
             startEngines = {
                 synchronization
@@ -372,5 +480,100 @@ internal class ProcessSingleton<T : Any> {
         reference.load()?.let { return it }
         val made = create()
         return if (reference.compareAndSet(null, made)) made else reference.load()!!
+    }
+}
+
+/** Serializes identity/opt-in transitions so `activeIdentity` never skews from `CivilistDatabase`'s active `MarmotEngine` slot. */
+@OptIn(ExperimentalAtomicApi::class)
+internal class IdentityTransitionCoordinator(
+    private val activeIdentity: MutableStateFlow<Identity?>,
+    private val databaseProvider: () -> CivilistDatabase,
+    private val deviceGroupsEnabled: () -> Boolean = { ExperimentalFeatures.deviceGroups },
+    private val loadInitialOptIns: (() -> Set<String>)? = null,
+    private val persistOptIn: ((String, Boolean) -> Unit)? = null,
+    private val engineFactory: (owner: String, identity: Identity, database: CivilistDatabase) -> MarmotEngine,
+) {
+    private val transitionLock = PlatformLock()
+    private val deviceGroupOptIns = AtomicReference<Set<String>>(emptySet())
+    private var optInsHydrated = false
+    private val _optInPublicKeys = MutableStateFlow<Set<String>>(emptySet())
+    val optInPublicKeys: StateFlow<Set<String>> = _optInPublicKeys.asStateFlow()
+    private val _activeDeviceGroupRouter = MutableStateFlow<DeviceGroupRouter?>(null)
+    val activeDeviceGroupRouter: StateFlow<DeviceGroupRouter?> = _activeDeviceGroupRouter.asStateFlow()
+    internal var onSlotPreparedForTest: (() -> Unit)? = null
+
+    private fun ensureOptInsLoadedLocked(): Set<String> {
+        if (!optInsHydrated) {
+            val loaded = loadInitialOptIns?.invoke()?.map { it.lowercase() }?.toSet().orEmpty()
+            while (true) {
+                val current = deviceGroupOptIns.load()
+                val merged = current + loaded
+                if (deviceGroupOptIns.compareAndSet(current, merged)) {
+                    _optInPublicKeys.value = merged
+                    break
+                }
+            }
+            optInsHydrated = true
+        }
+        return deviceGroupOptIns.load()
+    }
+
+    fun isDeviceGroupOptedIn(publicKey: String): Boolean =
+        transitionLock.withLock {
+            publicKey.lowercase() in ensureOptInsLoadedLocked()
+        }
+
+    fun setDeviceGroupOptIn(publicKey: String, enabled: Boolean) {
+        val normalized = publicKey.lowercase()
+        transitionLock.withLock {
+            val current = ensureOptInsLoadedLocked()
+            if (enabled) {
+                val active = activeIdentity.value
+                if (active != null && active.nostrPublicKey.equals(normalized, ignoreCase = true)) {
+                    check(active.supportsDeviceGroups) {
+                        "Device groups require a local recovery-phrase or nsec identity"
+                    }
+                }
+            }
+            persistOptIn?.invoke(normalized, enabled)
+            val updated = if (enabled) current + normalized else current - normalized
+            deviceGroupOptIns.store(updated)
+            _optInPublicKeys.value = updated
+            transitionActiveIdentityLocked(activeIdentity.value)
+        }
+    }
+
+    fun transitionActiveIdentity(identity: Identity?) {
+        transitionLock.withLock {
+            transitionActiveIdentityLocked(identity)
+        }
+    }
+
+    fun compareAndTransitionActiveIdentity(expected: Identity?, next: Identity?): Boolean =
+        transitionLock.withLock {
+            if (activeIdentity.value != expected) return@withLock false
+            transitionActiveIdentityLocked(next)
+            true
+        }
+
+    private fun transitionActiveIdentityLocked(identity: Identity?) {
+        val optedIn = ensureOptInsLoadedLocked()
+        val owner = identity?.nostrPublicKey?.takeIf {
+            deviceGroupsEnabled() && it.lowercase() in optedIn && identity.supportsDeviceGroups
+        }
+        val factory: ((CivilistDatabase) -> MarmotEngine)? = if (owner != null && identity != null) {
+            { database -> engineFactory(owner, identity, database) }
+        } else {
+            null
+        }
+        val database = databaseProvider()
+        database.prepareMarmotEngineForIdentity(
+            deviceGroupOwner = owner,
+            identityToken = identity.takeIf { owner != null },
+            factory = factory,
+        )
+        onSlotPreparedForTest?.invoke()
+        activeIdentity.value = identity
+        _activeDeviceGroupRouter.value = if (owner != null) database.marmotEngine.deviceGroupRouter else null
     }
 }

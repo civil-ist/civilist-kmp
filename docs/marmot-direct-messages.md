@@ -1,5 +1,15 @@
 # Direct messages inside a Marmot group
 
+## Current-reference addendum (2026-12-20)
+
+`GroupEventResult` now comes from `com.vitorpamplona.marmot` (marmot-kmp 3.6.0), not the historical
+quartz 1.14.0 binary. Quartz is separately pinned at 2.38.0.
+
+The blanket testing-infrastructure claim below is obsolete. `DeliveryRecipientsJvmTest` uses real
+Room, `RemoteMarmotInboundJvmTest` uses a real joined MLS group, and desktop Compose UI testing is
+declared and used by `ChatRoomComposerKeyboardJvmTest`. Only assertions still uncovered should be
+listed as untested, not those entire infrastructure categories.
+
 A one-to-one message carried as an MLS application message: an ordinary NIP-59 gift
 wrap, ephemeral-keyed and signed the way NIP-59 says, addressed to one member and
 never broadcast to a relay. Every member of the group sees that a private message

@@ -52,6 +52,7 @@ import ist.civil.compose.repository.NostrRepository
 import ist.civil.compose.ui.composable.navigation.routes.Route
 import ist.civil.compose.ui.composable.navigation.routes.SignInRoute
 import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.UiTestTags
 import ist.civil.compose.ui.composable.widgets.dialogs.NewChatBottomSheetDialog
 import ist.civil.compose.ui.composable.widgets.dialogs.StartDirectMessageToNpubOrNip05Dialog
 import ist.civil.compose.ui.theme.CivilistTheme
@@ -213,6 +214,7 @@ fun HomeScreen(
                         ) {
                             HomeScreenType.entries.forEachIndexed { index, destination ->
                                 Tab(
+                                    modifier = Modifier.testTag(UiTestTags.homeTab(destination.name)),
                                     selected = homeScreenViewModel.pagerState.currentPage == index,
                                     onClick = {
                                         scope.launch {
@@ -496,6 +498,7 @@ private fun NewChatButton(onClick: () -> Unit) {
             )
         },
         onClick = onClick,
+        modifier = Modifier.testTag(UiTestTags.HOME_NEW_CHAT),
     )
 }
 

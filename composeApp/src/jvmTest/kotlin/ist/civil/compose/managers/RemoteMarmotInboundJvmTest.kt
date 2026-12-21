@@ -323,7 +323,7 @@ class RemoteMarmotInboundJvmTest {
         val sessionId = "converted-local-dkg-session"
         val now = TimeUtils.now()
         val proposalTags = DkgRitualEvents.assembleTags(sessionId = sessionId, threshold = 2, parentChatRoomId = roomId) +
-            arrayOf(PTag.assemble(amethyst.hex, null), PTag.assemble(userHex, null))
+            arrayOf(PTag.assemble(userHex, null))
         val proposalAppEvent = MarmotAppEvent(
             id = EventHasher.hashId(amethyst.hex, now, DkgRitualEvents.PROPOSAL, proposalTags, ""),
             pubKey = amethyst.hex,

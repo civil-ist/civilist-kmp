@@ -5,12 +5,29 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.navigation.compose.rememberNavController
+import ist.civil.android.BuildConfig
 import ist.civil.android.background.StayConnectedService
 import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.CivilistApp
+import ist.civil.compose.bunker.NostrConnectDeepLinks
+import ist.civil.compose.bunker.GroupBunkerNostrConnectUri
 import ist.civil.compose.identity.remote.Nip55AndroidBridge
 import ist.civil.compose.notifications.NotificationTaps
+
+internal fun rootAccessibilityModifier(enableTestTagsAsResourceId: Boolean): Modifier =
+    if (enableTestTagsAsResourceId) {
+        Modifier
+            .fillMaxSize()
+            .semantics { testTagsAsResourceId = true }
+    } else {
+        Modifier.fillMaxSize()
+    }
 
 class MainActivity : ComponentActivity() {
 
@@ -24,6 +41,7 @@ class MainActivity : ComponentActivity() {
         val runtime = (application as CivilistApplication).runtime
 
         tapped(intent)
+        handleNostrConnect(intent)
 
         // From here, in front, because Android will not start a foreground service from the
         // background: a reboot or a killed process brings it back on the next launch.
@@ -34,10 +52,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             val navController = rememberNavController()
 
-            CivilistApp(
-                navController = navController,
-                runtime = runtime,
-            )
+            Box(
+                modifier = rootAccessibilityModifier(BuildConfig.DEBUG),
+            ) {
+                CivilistApp(
+                    navController = navController,
+                    runtime = runtime,
+                )
+            }
         }
     }
 
@@ -45,6 +67,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         tapped(intent)
+        handleNostrConnect(intent)
     }
 
     /** Hands a tapped notification's room to the navigation host. Phase 6. */
@@ -52,5 +75,14 @@ class MainActivity : ComponentActivity() {
         val userPublicKey = intent?.getStringExtra(NotificationTaps.EXTRA_USER_PUBLIC_KEY) ?: return
         val chatRoomId = intent.getStringExtra(NotificationTaps.EXTRA_CHAT_ROOM_ID) ?: return
         NotificationTaps.opened(userPublicKey, chatRoomId)
+    }
+
+    /** Captures an incoming `nostrconnect://` deep link once and clears data against replay on recreation. */
+    private fun handleNostrConnect(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val data = intent.dataString ?: return
+        if (!data.trimStart().startsWith(GroupBunkerNostrConnectUri.SCHEME, ignoreCase = true)) return
+        NostrConnectDeepLinks.received(data)
+        intent.data = null
     }
 }

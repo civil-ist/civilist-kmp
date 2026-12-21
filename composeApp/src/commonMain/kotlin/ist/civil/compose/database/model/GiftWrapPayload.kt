@@ -136,7 +136,7 @@ data class GiftWrapPayload(
      * Differs from [id] on inbound rows where [GiftWrapSeal.decryptGiftWrapPayload] stored `seal.id`.
      */
     fun rumorEventId(): HexKey = EventHasher.hashId(
-        pubKey = publicKey,
+        pubKey = publicKey.lowercase(),
         createdAt = createdAt.epochSeconds,
         kind = kind,
         tags = tags,

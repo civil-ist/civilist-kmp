@@ -1,5 +1,49 @@
 # Storing a secret with the group
 
+## Current contract addendum (2026-12-18)
+
+The merged protocol differs from the plan in these load-bearing details:
+
+- **Blinding is part of the deal.** `SecretDealer.deal` sums deterministic deals of the secret,
+  random `z`, and `-z`; no post-deal refresh follows. Consequently there is no generation-1 refresh
+  example in the current flow.
+- **Secret id:** `StoredSecretEvents.secretId` is
+  `Crypto.taggedHash(UTF8(chatRoomId) ‖ compressedPointHex(X) ‖ rawDealNonce,
+  "mantra/stored-secret/id/v1")`. It is not plain SHA-256 over a `giza/` domain string.
+- **Statements:** a RECORD is versioned JSON with only `v`, `secret`, and `deal`, where `deal` is
+  SHA-256 of the exact opened deal plaintext. Type, label, point, shares, threshold, holders, and
+  capsule fields are committed transitively inside that sealed `StoredSecretDeal`. RETIRE omits
+  `deal` and has no reason payload.
+- **Tags versus sealed fields:** outer constants are `stored_secret`, `secret_request`,
+  `secret_share`, `secret_proof`, `secret_host_key`, and `secret_to`. DEAL construction uses
+  `stored_secret`, `frost_key`, `secret_host_key`, AdminSeal `slot`, and `secret_share`; type,
+  recipients, threshold, and related data live in the sealed deal, not the unbuilt
+  `secret_recipients`/`secret_withheld`/`secret_type` tags.
+- **Timeouts and refusal:** neither deals nor recoveries currently fail on a one-week deadline.
+  Recovery fails once `holders − declines < threshold`, i.e. after `n − t + 1` declines; the
+  requester's own share counts as an approval. Transport expiry is not a state-machine timeout.
+- **Authorization:** proposing as a stored nsec requires a current share of that dealt key, not
+  merely any admin role. DECLINE carries `stored_secret` and a reason, not the planned bad-share
+  evidence payload.
+- **Memory:** immutable Kotlin `String`/`PrivateKey` values and the three deal share sets are not
+  securely overwritten before return. No such guarantee should be inferred; they become eligible
+  for garbage collection.
+- **Schema:** delivery recipients took v62 and stored secrets arrived in **62→63**; HEAD is v68.
+  Current fields include `dealerPublicKey`, `createdAt`, `recordSessionId`, `dealEventId`,
+  `dealHash`, and WAL-scrub fields. States are `DEALING`, `AWAITING_RECORD`, `HELD`, `FAILED`, and
+  `RETIRED`; there is no `REFRESHING` state.
+- **Additional limits:** labels are at most 80 characters, encoded deal ciphertext at most 12,000
+  characters, and recovery request/decline reasons at most 280 characters. The plaintext cap remains
+  8 KiB.
+
+For generation-CAS WAL cleanup, terminal DEAL replay fences, and verified physical scrubbing, see
+[storage-security.md](./storage-security.md).
+
+The proposal UI observes room session/tally flows and filters rows by `keyId`; it does not use the
+planned `observeSessionsForKey` or `observeSignerTalliesForKey` methods. Current list/header and
+recovery sections do not show the planned kind-0 profile identity, generation number, or “Store a
+new version” action. Blinding also makes the generation-1 example inappropriate.
+
 A plan for one member to hand a secret they already have to their group. The secret is
 split by a trusted dealer so that no device ever holds it whole again:
 

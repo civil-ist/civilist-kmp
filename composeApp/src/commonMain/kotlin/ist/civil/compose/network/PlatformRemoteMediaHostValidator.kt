@@ -22,6 +22,16 @@ internal expect fun createPlatformSafeRemoteMediaClient(
 ): HttpClient
 
 /**
+ * Creates a hardened WebSocket-capable [HttpClient] for NIP-46 bunker and NIP-34 lookups.
+ * On JVM and Android, configures Ktor CIO with `proxy = null` and a custom `dnsResolver` that
+ * pins validated public IP addresses at connect time while preserving TLS SNI and hostname
+ * verification.
+ */
+internal expect fun createPlatformSafeWebSocketClient(
+    resolvePublicIps: suspend (String) -> List<String>,
+): HttpClient
+
+/**
  * True when [createPlatformSafeRemoteMediaClient] enforces validated IP resolution directly at
  * socket-connect time (so [SafeRemoteMediaHttpClient] does not perform a separate pre-connect DNS
  * lookup).

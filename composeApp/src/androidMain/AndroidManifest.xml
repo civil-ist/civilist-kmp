@@ -6,6 +6,13 @@
     <!-- To observe active network LinkProperties for RFC 6052 NAT64 prefix SSRF protection -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
 
+    <!-- To scan nostrconnect:// QR codes when pairing external Nostr apps with a group bunker -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+
+    <!-- To confirm local device presence before starting, approving, or removing linked devices -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+
     <!-- To tell you a message arrived. Asked for when notifications are turned on, not at
          first launch. docs/notifications-and-background-sync.md, Phase 6. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
@@ -49,6 +56,14 @@
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data android:scheme="nostrconnect" />
             </intent-filter>
         </activity>
         <receiver

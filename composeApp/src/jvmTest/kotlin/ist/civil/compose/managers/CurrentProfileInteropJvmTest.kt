@@ -6,10 +6,12 @@ import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import com.vitorpamplona.quartz.nip25Reactions.ReactionEvent
 import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlin.test.AfterTest
@@ -74,6 +76,59 @@ class CurrentProfileInteropJvmTest {
     private suspend fun transcript(roomId: String) =
         db.chatMessageDao().getChatMessagesByChatRoomId(roomId).map { it.chatMessage }
 
+    private suspend fun addPeer(roomId: String, peer: MarmotStandIn) {
+        peer.makeBundle()
+        val staged = amethyst.manager.stageAddMember(roomId, peer.bundle.keyPackage.toTlsBytes())
+        val event = amethyst.outbound.buildCommitEvent(roomId, staged.result.framedCommitBytes, staged.result.preCommitExporterSecret).signedEvent
+        store(event)
+        amethyst.manager.installState(roomId, staged.pendingState)
+        peer.manager.processWelcome(assertNotNull(staged.result.welcomeBytes), peer.bundle)
+        peer.inbound.trackGroup(roomId)
+    }
+
+    private fun leafIndex(roomId: String, identity: HexKey): Int? {
+        val group = assertNotNull(amethyst.manager.getGroup(roomId))
+        return group.members().firstOrNull { (leaf, _) -> group.memberIdentityHex(leaf) == identity }?.first
+    }
+
+    private suspend fun removePeer(roomId: String, peer: MarmotStandIn) {
+        val staged = amethyst.manager.stageRemoveMember(roomId, assertNotNull(leafIndex(roomId, peer.hex)))
+        val event = amethyst.outbound.buildCommitEvent(roomId, staged.result.framedCommitBytes, staged.result.preCommitExporterSecret).signedEvent
+        store(event)
+        amethyst.manager.installState(roomId, staged.pendingState)
+    }
+
+    @Test
+    fun `a late reaction from a removed member is not attributed to the new leaf at the recycled index`() = runBlocking {
+        val roomId = joinedRoom()
+        val departed = MarmotStandIn()
+        addPeer(roomId, departed)
+        val departedLeaf = assertNotNull(leafIndex(roomId, departed.hex))
+        val lateInner = MarmotAppEvent.build(
+            pubKey = departed.hex,
+            kind = ReactionEvent.KIND,
+            content = "+",
+            tags = arrayOf(arrayOf("e", "1".repeat(64))),
+            createdAt = TimeUtils.now(),
+        )
+        val late = departed.outbound.buildAppEvent(roomId, lateInner).signedEvent
+
+        removePeer(roomId, departed)
+        val replacement = MarmotStandIn()
+        addPeer(roomId, replacement)
+        val replacementLeaf = assertNotNull(leafIndex(roomId, replacement.hex))
+        assertEquals(departedLeaf, replacementLeaf, "the fixture did not recycle the departed leaf index")
+
+        store(late)
+
+        val reaction = assertNotNull(
+            db.chatReactionDao().getByChatRoomId(roomId).singleOrNull { it.eventId == lateInner.id },
+            "the late reaction was not filed",
+        )
+        assertEquals(departed.hex, reaction.reactorPublicKey)
+        assertFalse(reaction.reactorPublicKey == replacement.hex)
+    }
+
     @Test
     fun `a message from the other implementation is read and attributed to its sender`() = runBlocking {
         val roomId = joinedRoom()
@@ -136,12 +191,11 @@ class CurrentProfileInteropJvmTest {
     }
 
     /**
-     * Retained epoch secrets survive an engine rebuild over the same database, while
-     * prior-epoch APPLICATION messages are rejected until upstream verifies the sender's
-     * FramedContentTBS signature against retained past-epoch leaf keys (H1).
+     * Retained epoch secrets survive an engine rebuild over the same database, and the
+     * verified former-epoch path accepts a genuine late message after that rebuild.
      */
     @Test
-    fun `a message from the prior epoch is rejected after the engine is rebuilt while retained secrets still restore`() = runBlocking {
+    fun `a genuine message from the prior epoch is accepted after the engine is rebuilt`() = runBlocking {
         val roomId = joinedRoom()
         val late = theirMessage(roomId, "sent before the commit")
 
@@ -152,7 +206,7 @@ class CurrentProfileInteropJvmTest {
         val rebuilt = MarmotEngine(db)
         assertNotNull(rebuilt.groupFor(roomId), "the rebuilt engine does not restore the room")
         assertTrue(rebuilt.groupManager.retainedExporterSecrets(roomId).isNotEmpty(), "retained epoch secrets did not restore")
-        val result = assertIs<GroupEventResult.Error>(rebuilt.processGroupEvent(late))
-        assertEquals(RetainedEpochAppGuard.REJECTION_REASON, result.message)
+        val result = assertIs<GroupEventResult.ApplicationMessage>(rebuilt.processGroupEvent(late))
+        assertTrue(result.innerEventJson.contains("sent before the commit"))
     }
 }

@@ -22,8 +22,14 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.runBlocking
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.builder.getRoomDatabase
+import com.vitorpamplona.marmot.appComponents.AppComponentIds
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
+import com.vitorpamplona.marmot.appComponents.NostrWelcomeWrapKeyV1
+import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
+import com.vitorpamplona.mls.components.AppDataDictionary
+import com.vitorpamplona.mls.components.ComponentsList
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
+import kotlinx.coroutines.cancel
 import ist.civil.compose.database.model.ChatRoom
 import ist.civil.compose.database.model.DkgSession
 import ist.civil.compose.database.model.MarmotKeyPackage
@@ -33,6 +39,7 @@ import ist.civil.compose.database.model.NostrEvent
 import ist.civil.compose.database.model.Participant
 import ist.civil.compose.database.model.Profile
 import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
 import ist.civil.compose.extensions.toHex
 import ist.civil.compose.nostr.MarmotProfile
 
@@ -663,5 +670,49 @@ class MarmotGroupCreationJvmTest {
         )
         val blocked = assertIs<MarmotGroupCreation.Outcome.BlockedOn>(outcome)
         assertEquals(listOf(peerHex), blocked.missing)
+    }
+
+    @Test
+    fun `ordinary current-profile groups and key packages exclude 0x8014 wrap-key advertisement`() = runBlocking<Unit> {
+        val signer = NostrSignerInternal(KeyPair())
+        val created = MarmotGroupFactory.create(
+            creator = KeyPair(),
+            roomId = "9".repeat(64),
+            name = "Ordinary room",
+            description = null,
+            adminPublicKeys = emptyList(),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val leafDict = assertNotNull(
+            AppDataDictionary.fromExtensions(
+                created.group.view().leafNode(created.group.view().myLeafIndex)!!.extensions,
+            ),
+        )
+        val groupLeafComponents = ComponentsList.supportedOrRequired(leafDict)
+        assertTrue(AppComponentIds.NOSTR_WELCOME_WRAP_KEY_V1 !in groupLeafComponents)
+
+        val kpBundle = CurrentProfileGroupFactory.createKeyPackage(
+            signer = signer,
+            supportedComponents = CIVILIST_ORDINARY_SUPPORTED_COMPONENTS,
+        )
+        assertEquals(NostrWelcomeWrapKeyV1.Presence.Absent, NostrWelcomeWrapKeyV1.presenceIn(kpBundle.keyPackage))
+        val kpLeafDict = assertNotNull(AppDataDictionary.fromExtensions(kpBundle.keyPackage.leafNode.extensions))
+        assertTrue(AppComponentIds.NOSTR_WELCOME_WRAP_KEY_V1 !in ComponentsList.supportedOrRequired(kpLeafDict))
+
+        val repoScope = CoroutineScope(Dispatchers.Default)
+        try {
+            val marmotRepo = DatabaseMarmotRepository(db, repoScope)
+            marmotRepo.publishMarmotKeyPackageBundle(signer, setOf(MarmotProfile.CURRENT))
+            val persisted = assertNotNull(
+                db.marmotKeyPackageBundleDao().getAllMarmotKeyPackageBundles(signer.pubKey).singleOrNull(),
+            )
+            val publishedKp = KeyPackageUtils.decodeKeyPackage(persisted.tlsEncodedMarmotKeyPackage)
+            assertEquals(NostrWelcomeWrapKeyV1.Presence.Absent, NostrWelcomeWrapKeyV1.presenceIn(publishedKp))
+            val publishedDict = assertNotNull(AppDataDictionary.fromExtensions(publishedKp.leafNode.extensions))
+            assertTrue(AppComponentIds.NOSTR_WELCOME_WRAP_KEY_V1 !in ComponentsList.supportedOrRequired(publishedDict))
+        } finally {
+            repoScope.cancel()
+        }
     }
 }

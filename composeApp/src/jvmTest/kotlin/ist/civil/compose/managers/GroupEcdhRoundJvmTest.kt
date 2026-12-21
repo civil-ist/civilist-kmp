@@ -100,7 +100,7 @@ class GroupEcdhRoundJvmTest {
 
         assertNull(d.context(), "no part to take")
         assertEquals(emptyList(), d.db.groupDmDao().getAllOpenRounds())
-        assertNull(d.db.groupDmDao().getRound(GroupEcdhPayload.roundId(net.roomId, 0, wrap.pubKey)))
+        assertNull(d.db.groupDmDao().getRound(GroupEcdhPayload.roundId(net.roomId, 0, wrap.pubKey, EcdhPurpose.WRAP, wrap.id)))
         // Partials reaching a device that is not an admin make it forget what it held (D14).
         assertNull(d.db.groupDmDao().getWrap(wrap.id)?.sealJson)
         assertEquals(emptyList(), net.outbox(d), "and sends nothing")
@@ -157,7 +157,7 @@ class GroupEcdhRoundJvmTest {
             b,
         )
 
-        val roundId = GroupEcdhPayload.roundId(net.roomId, 0, wrap.pubKey)
+        val roundId = GroupEcdhPayload.roundId(net.roomId, 0, wrap.pubKey, EcdhPurpose.WRAP, wrap.id)
         val bad = b.db.groupDmDao().getPartials(roundId).single { it.participantId == aId }
         assertFalse(bad.verified)
         assertNotNull(bad.blamedAt, "named")
@@ -188,7 +188,7 @@ class GroupEcdhRoundJvmTest {
 
         // B holds A's partial but no wrap: it stores it and does not answer.
         net.pump(between = listOf(a, b))
-        val roundId = GroupEcdhPayload.roundId(net.roomId, 0, unseen.pubKey)
+        val roundId = GroupEcdhPayload.roundId(net.roomId, 0, unseen.pubKey, EcdhPurpose.WRAP, unseen.id)
         assertEquals(listOf(net.idOf[0]), b.db.groupDmDao().getPartials(roundId).map { it.participantId })
         assertEquals(emptyList(), net.outbox(b))
         net.ledger(b, unseen)
@@ -228,12 +228,12 @@ class GroupEcdhRoundJvmTest {
         // A generation-0 partial reaches B at generation 1: ignored, not combined with anything.
         net.deliver(stale, b)
         b.received += stale.id
-        assertNull(b.db.groupDmDao().getRound(GroupEcdhPayload.roundId(net.roomId, 0, wrap.pubKey)))
+        assertNull(b.db.groupDmDao().getRound(GroupEcdhPayload.roundId(net.roomId, 0, wrap.pubKey, EcdhPurpose.WRAP, wrap.id)))
 
         // A's sweep restarts its round at the new generation.
         GroupEcdhManager.advance(a.db, a.context()!!)
-        assertEquals(GroupEcdhRoundState.FAILED, a.db.groupDmDao().getRound(GroupEcdhPayload.roundId(net.roomId, 0, wrap.pubKey))!!.state)
-        val fresh = assertNotNull(a.db.groupDmDao().getRound(GroupEcdhPayload.roundId(net.roomId, 1, wrap.pubKey)))
+        assertEquals(GroupEcdhRoundState.FAILED, a.db.groupDmDao().getRound(GroupEcdhPayload.roundId(net.roomId, 0, wrap.pubKey, EcdhPurpose.WRAP, wrap.id))!!.state)
+        val fresh = assertNotNull(a.db.groupDmDao().getRound(GroupEcdhPayload.roundId(net.roomId, 1, wrap.pubKey, EcdhPurpose.WRAP, wrap.id)))
         assertNotNull(fresh.partialSentAt)
 
         net.pump()

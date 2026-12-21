@@ -136,6 +136,7 @@ class ProtocolRetentionJvmTest {
     fun `a Welcome and what a person wrote are released at their expiry`(): Unit = runBlocking {
         val room = room()
         assertTrue(ProtocolRetention.isReleased(db, expiredRound(room, WelcomeEvent.KIND, emptyArray())))
+        assertTrue(ProtocolRetention.isReleased(db, expiredRound(room, com.vitorpamplona.marmot.mip02Welcome.MarmotPqWelcomeV1.KIND, emptyArray())))
         assertTrue(ProtocolRetention.isReleased(db, expiredRound(room, 14, emptyArray())))
         assertEquals(DisappearingMessages.ExpiryClass.Written, DisappearingMessages.classOf(14))
     }

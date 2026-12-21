@@ -5,6 +5,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import ist.civil.compose.resources.Res
 import ist.civil.compose.resources.back
 import org.jetbrains.compose.resources.stringResource
@@ -41,7 +43,10 @@ import org.jetbrains.compose.resources.stringResource
  */
 @Composable
 fun NavigateBackButton(onNavigateBack: () -> Unit) {
-    IconButton(onClick = onNavigateBack) {
+    IconButton(
+        onClick = onNavigateBack,
+        modifier = Modifier.testTag(UiTestTags.NAVIGATE_BACK),
+    ) {
         Icon(
             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
             contentDescription = stringResource(Res.string.back),

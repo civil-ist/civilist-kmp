@@ -13,12 +13,17 @@ import ist.civil.compose.database.model.GroupConversationKey
 import ist.civil.compose.database.model.GroupDmMessage
 import ist.civil.compose.database.model.GroupDmOutbound
 import ist.civil.compose.database.model.GroupDmWrap
+import ist.civil.compose.database.model.GroupDmWrapState
 import ist.civil.compose.database.model.GroupEcdhPartial
 import ist.civil.compose.database.model.GroupEcdhRound
 
 /** A group's direct messages and the rounds that open them (docs/group-threshold-ecdh.md, Phase 4). */
 @Dao
 abstract class GroupDmDao {
+    companion object {
+        const val PENDING_WRAP_LIMIT = 64
+    }
+
     // --- rounds
 
     @Query("SELECT * FROM GroupEcdhRound WHERE id = :id")
@@ -74,29 +79,43 @@ abstract class GroupDmDao {
     @Query("SELECT * FROM GroupDmWrap WHERE id = :id")
     abstract suspend fun getWrap(id: HexKey): GroupDmWrap?
 
-    @Query("SELECT * FROM GroupDmWrap WHERE chatRoomId = :chatRoomId AND state = :state ORDER BY createdAt DESC")
+    @Query(
+        "SELECT * FROM GroupDmWrap WHERE chatRoomId = :chatRoomId AND state = :state " +
+            "ORDER BY receivedAt DESC, id DESC " +
+            "LIMIT CASE WHEN :state IN ('WAITING', 'QUEUED') THEN $PENDING_WRAP_LIMIT ELSE -1 END"
+    )
     abstract suspend fun getWrapsInState(chatRoomId: HexKey, state: String): List<GroupDmWrap>
 
-    @Query("SELECT * FROM GroupDmWrap WHERE chatRoomId = :chatRoomId AND state IN ('WAITING', 'QUEUED') ORDER BY createdAt DESC")
+    @Query("SELECT * FROM GroupDmWrap WHERE chatRoomId = :chatRoomId AND state IN ('WAITING', 'QUEUED') ORDER BY receivedAt DESC, id DESC")
     abstract fun observePendingWraps(chatRoomId: HexKey): Flow<List<GroupDmWrap>>
 
     /** Emits as the ledger grows, so the subscription's catch-up window moves with it. */
-    @Query("SELECT MAX(createdAt) FROM GroupDmWrap")
+    @Query("SELECT MAX(receivedAt) FROM GroupDmWrap")
     abstract fun observeNewestWrapTimes(): Flow<Instant?>
 
-    @Query("SELECT MAX(createdAt) FROM GroupDmWrap WHERE chatRoomId = :chatRoomId")
+    @Query("SELECT MAX(receivedAt) FROM GroupDmWrap WHERE chatRoomId = :chatRoomId")
     abstract suspend fun newestWrapCreatedAt(chatRoomId: HexKey): Instant?
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     abstract suspend fun insertWrap(wrap: GroupDmWrap): Long
+
+    @Transaction
+    open suspend fun insertWrapIfQueueHasRoom(wrap: GroupDmWrap, maxQueued: Int): Long {
+        if (getWrap(wrap.id) != null) return -1L
+        val capacity = maxQueued.coerceIn(0, PENDING_WRAP_LIMIT)
+        val pending = getWrapsInState(wrap.chatRoomId, GroupDmWrapState.WAITING.name).size +
+            getWrapsInState(wrap.chatRoomId, GroupDmWrapState.QUEUED.name).size
+        if (pending >= capacity) return -1L
+        return insertWrap(wrap)
+    }
 
     @Upsert
     abstract suspend fun upsertWrap(wrap: GroupDmWrap)
 
     // --- messages
 
-    @Query("SELECT * FROM GroupDmMessage WHERE rumorId = :rumorId")
-    abstract suspend fun getMessage(rumorId: HexKey): GroupDmMessage?
+    @Query("SELECT * FROM GroupDmMessage WHERE chatRoomId = :chatRoomId AND rumorId = :rumorId")
+    abstract suspend fun getMessage(chatRoomId: HexKey, rumorId: HexKey): GroupDmMessage?
 
     @Query("SELECT * FROM GroupDmMessage WHERE signingSessionId = :signingSessionId LIMIT 1")
     abstract suspend fun getMessageBySigningSession(signingSessionId: String): GroupDmMessage?
@@ -137,6 +156,25 @@ abstract class GroupDmDao {
 
     @Query("UPDATE GroupDmOutbound SET attempts = attempts + 1, nextAttemptAt = :next WHERE signingSessionId = :signingSessionId AND sealId = :sealId")
     abstract suspend fun markAttempt(signingSessionId: String, sealId: HexKey, next: Instant)
+
+    @Query(
+        "UPDATE GroupDmOutbound SET wrapJson = :wrapJson " +
+            "WHERE signingSessionId = :signingSessionId AND sealId = :sealId AND wrapJson IS NULL " +
+            "AND NOT EXISTS (SELECT 1 FROM GroupDmScrubJob WHERE signingSessionId = :signingSessionId) " +
+            "AND NOT EXISTS (SELECT 1 FROM GroupDmScrubJob WHERE chatRoomId = GroupDmOutbound.chatRoomId " +
+            "AND reason = 'ADMIN_REMOVAL' AND storageScrubbedAt IS NULL)"
+    )
+    abstract suspend fun setOutboundWrapIfActive(signingSessionId: String, sealId: HexKey, wrapJson: String): Int
+
+    @Query(
+        "UPDATE GroupDmOutbound SET attempts = 0, nextAttemptAt = NULL " +
+            "WHERE signingSessionId = :signingSessionId AND sealId = :sealId " +
+            "AND publishedAt IS NULL AND wrapJson IS NOT NULL " +
+            "AND NOT EXISTS (SELECT 1 FROM GroupDmScrubJob WHERE signingSessionId = :signingSessionId) " +
+            "AND NOT EXISTS (SELECT 1 FROM GroupDmScrubJob WHERE chatRoomId = GroupDmOutbound.chatRoomId " +
+            "AND reason = 'ADMIN_REMOVAL' AND storageScrubbedAt IS NULL)"
+    )
+    abstract suspend fun resetOutboundRetryIfActive(signingSessionId: String, sealId: HexKey): Int
 
     @Query("SELECT * FROM GroupDmOutbound WHERE signingSessionId = :signingSessionId")
     abstract suspend fun getOutbound(signingSessionId: String): List<GroupDmOutbound>

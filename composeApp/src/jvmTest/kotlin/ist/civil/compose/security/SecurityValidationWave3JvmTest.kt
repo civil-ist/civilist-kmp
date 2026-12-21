@@ -989,6 +989,9 @@ class SecurityValidationWave3JvmTest {
                 // v64's reactions and v65's inline quoted replies.
                 raw.execSQL("DROP TABLE IF EXISTS `ChatReaction`")
                 raw.execSQL("ALTER TABLE `ChatMessage` DROP COLUMN `replyToEventId`")
+                // v66's Group DM scrub ledger and duplicate-wrap attribution.
+                raw.execSQL("DROP TABLE IF EXISTS `GroupDmScrubJob`")
+                raw.execSQL("ALTER TABLE `GroupDmWrap` DROP COLUMN `rumorId`")
                 DatabaseStateEpochAuth.writeRow(raw, currentEpoch, legacyV1StateMac)
                 raw.execSQL("PRAGMA user_version = 59")
             }

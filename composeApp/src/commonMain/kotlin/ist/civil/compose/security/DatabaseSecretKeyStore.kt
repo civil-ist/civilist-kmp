@@ -89,6 +89,7 @@ object DatabaseSecretKeyStore {
     private const val ANCHOR_DOMAIN: String = "giza-db-complete-anchor-v1"
     private const val ANCHOR_DOMAIN_V2: String = "giza-db-complete-anchor-v2"
     private const val ANCHOR_DOMAIN_STATE_EPOCH_V2: String = "giza-db-state-epoch-v2-anchor-v1"
+    private const val ANCHOR_DOMAIN_GROUP_DM_SECRETS: String = "giza-db-group-dm-secret-complete-anchor-v1"
     private const val HMAC_KEY_BYTES: Int = 32
     private const val TAG_BYTES: Int = 32
     private const val MAX_IV_BYTES: Int = 64
@@ -118,6 +119,10 @@ object DatabaseSecretKeyStore {
      */
     internal fun computeStateEpochV2AnchorId(dek: ByteArray): String =
         Digest.sha256().hmac(dek, ANCHOR_DOMAIN_STATE_EPOCH_V2.encodeToByteArray(), 64).toHex().take(32)
+
+    /** Completion anchor for the GZE2 -> GZE3 Group DM rumor/partial encryption generation. */
+    internal fun computeGroupDmSecretMigrationAnchorId(dek: ByteArray): String =
+        Digest.sha256().hmac(dek, ANCHOR_DOMAIN_GROUP_DM_SECRETS.encodeToByteArray(), 64).toHex().take(32)
 
     /**
      * Loads and authenticates an existing `aux-db-dek.enc`, returning `null` ONLY if the file

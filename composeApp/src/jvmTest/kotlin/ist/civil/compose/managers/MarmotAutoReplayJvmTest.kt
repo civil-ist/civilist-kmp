@@ -64,6 +64,9 @@ import com.vitorpamplona.mls.tree.Credential
 import okio.Path.Companion.toPath
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
+import fr.acinq.phoenix.security.JvmKeyStore
+import ist.civil.compose.security.DatabaseSecretKeySource
+import java.io.File
 
 /**
  * Verifies automatic replay of out-of-order Marmot events when an epoch advances,
@@ -92,6 +95,7 @@ class MarmotAutoReplayJvmTest {
         db.nostrDao().beforeProtocolDispatchForTest = null
         db.nostrDao().afterProtocolDispatchForTest = null
         db.nostrDao().beforeAutoReplaySweepForTest = null
+        db.nostrDao().autoReplayCandidatesForTest = null
         MarmotInboundManager.beforeMembershipChangesForTest = null
         db.close()
     }
@@ -609,6 +613,275 @@ class MarmotAutoReplayJvmTest {
 
         assertEquals(ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER, db.chatMessageDao().getChatMessagesByMarmotGroupEventId(preJoinId)!!.messageType)
         assertEquals(ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER, db.chatMessageDao().getChatMessagesByMarmotGroupEventId(garbageId)!!.messageType)
+    }
+
+    @Test
+    fun `newest permanent failures cannot starve an older recoverable event across epoch advances`() = runBlocking {
+        val routingId = setupRoom(governed = false)
+        val initialEpoch = db.marmotEngine.groupFor(routingId)!!.epoch
+        val replayBase = db.chatRoomDao().findChatRoomById(routingId)!!.chatRoom.joinedGroupAt!!.epochSeconds + 10
+
+        val (commitResult1, pendingState1) = commitAddPeer(routingId)
+        val commitEvent1 = dana.outbound.buildCommitEvent(
+            routingId,
+            commitResult1.framedCommitBytes,
+            commitResult1.preCommitExporterSecret,
+        ).signedEvent
+        dana.manager.installState(routingId, pendingState1)
+
+        val (commitResult2, pendingState2) = commitAddPeer(routingId)
+        val commitEvent2 = dana.outbound.buildCommitEvent(
+            routingId,
+            commitResult2.framedCommitBytes,
+            commitResult2.preCommitExporterSecret,
+        ).signedEvent
+        dana.manager.installState(routingId, pendingState2)
+
+        val recoverable = buildChatGroupEvent(routingId, "older recoverable message", createdAt = replayBase)
+        MarmotStandIn.storeInApp(db, user, recoverable)
+
+        val noiseIds = mutableSetOf<HexKey>()
+        repeat(101) { index ->
+            val id = index.toString(16).padStart(64, '0')
+            val createdAt = Instant.fromEpochSeconds(replayBase + 100L + index)
+            noiseIds += id
+            db.nostrEventDao().upsert(
+                NostrEvent(
+                    id = id,
+                    pubKey = dana.hex,
+                    kind = GroupEvent.KIND,
+                    tags = arrayOf(arrayOf("h", routingId)),
+                    content = "not-valid-ciphertext-$index",
+                    sig = "0".repeat(128),
+                    createdAt = createdAt,
+                )
+            )
+            db.marmotGroupEventDao().upsert(
+                MarmotGroupEvent(
+                    id = id,
+                    userPublicKey = userHex,
+                    publicKey = dana.hex,
+                    chatRoomId = routingId,
+                    signature = "0".repeat(128),
+                    encryptedContent = "not-valid-ciphertext-$index",
+                    createdAt = createdAt,
+                    expiresAt = null,
+                )
+            )
+            db.chatMessageDao().upsert(
+                ChatMessage(
+                    content = "Undecryptable Message",
+                    messageType = ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+                    chatRoomId = routingId,
+                    senderPublicKey = dana.hex,
+                    isUserMessage = false,
+                    giftWrapPayloadId = null,
+                    marmotGroupEventId = id,
+                    marmotInnerEventId = null,
+                    createdAt = createdAt,
+                )
+            )
+        }
+
+        val candidatePages = mutableListOf<List<HexKey>>()
+        db.nostrDao().autoReplayCandidatesForTest = { candidatePages.add(it) }
+
+        MarmotStandIn.storeInApp(db, user, commitEvent1)
+
+        assertEquals(initialEpoch + 1, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(1, candidatePages.size)
+        assertEquals(100, candidatePages.single().size)
+        assertEquals(
+            ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+            transcript(routingId).single { it.marmotGroupEventId == recoverable.id }.messageType,
+        )
+
+        MarmotStandIn.storeInApp(db, user, commitEvent2)
+
+        assertEquals(initialEpoch + 2, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(2, candidatePages.size)
+        assertTrue(candidatePages.all { it.size <= 100 })
+        assertEquals(102, candidatePages.flatten().toSet().size)
+        assertTrue(
+            transcript(routingId).any {
+                it.marmotGroupEventId == recoverable.id &&
+                    it.messageType == ChatMessage.TYPE_MESSAGE &&
+                    it.content == "older recoverable message"
+            }
+        )
+        assertEquals(
+            noiseIds.size,
+            transcript(routingId).count {
+                it.marmotGroupEventId in noiseIds && it.messageType == ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER
+            },
+        )
+    }
+
+    @Test
+    fun `sustained older-than-cursor backfill cannot starve newly arrived recoverable events`() = runBlocking {
+        val routingId = setupRoom(governed = false)
+        val nowSeconds = TimeUtils.now()
+        val room = db.chatRoomDao().findChatRoomById(routingId)!!.chatRoom
+        db.chatRoomDao().upsert(room.copy(joinedGroupAt = Instant.fromEpochSeconds(nowSeconds - 3600)))
+
+        val (c1, p1) = commitAddPeer(routingId)
+        val commit1 = dana.outbound.buildCommitEvent(routingId, c1.framedCommitBytes, c1.preCommitExporterSecret).signedEvent
+        dana.manager.installState(routingId, p1)
+
+        val (c2, p2) = commitAddPeer(routingId)
+        val commit2 = dana.outbound.buildCommitEvent(routingId, c2.framedCommitBytes, c2.preCommitExporterSecret).signedEvent
+        dana.manager.installState(routingId, p2)
+
+        // Built at epoch+2 BEFORE any epoch+3 commit so commit2 unlocks it.
+        val freshRecoverable = buildChatGroupEvent(routingId, "newer legitimate arrival", createdAt = nowSeconds)
+
+        suspend fun seedBackdatedNoise(prefix: String, count: Int, baseCreatedAt: Long) {
+            repeat(count) { index ->
+                val id = (prefix + index.toString(16).padStart(4, '0')).padEnd(64, 'a')
+                val createdAt = Instant.fromEpochSeconds(baseCreatedAt - index)
+                db.nostrEventDao().upsert(
+                    NostrEvent(
+                        id = id,
+                        pubKey = dana.hex,
+                        kind = GroupEvent.KIND,
+                        tags = arrayOf(arrayOf("h", routingId)),
+                        content = "backfill-$prefix-$index",
+                        sig = "0".repeat(128),
+                        createdAt = createdAt,
+                    )
+                )
+                db.marmotGroupEventDao().upsert(
+                    MarmotGroupEvent(
+                        id = id,
+                        userPublicKey = userHex,
+                        publicKey = dana.hex,
+                        chatRoomId = routingId,
+                        signature = "0".repeat(128),
+                        encryptedContent = "backfill-$prefix-$index",
+                        createdAt = createdAt,
+                        expiresAt = null,
+                    )
+                )
+                db.chatMessageDao().upsert(
+                    ChatMessage(
+                        content = "Undecryptable Message",
+                        messageType = ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+                        chatRoomId = routingId,
+                        senderPublicKey = dana.hex,
+                        isUserMessage = false,
+                        giftWrapPayloadId = null,
+                        marmotGroupEventId = id,
+                        marmotInnerEventId = null,
+                        createdAt = createdAt,
+                    )
+                )
+            }
+        }
+
+        // Seed initial 110 backdated failures (T-500..T-609) -> Epoch 1 establishes an active cursor.
+        seedBackdatedNoise("11", count = 110, baseCreatedAt = nowSeconds - 500)
+        val candidatePages = mutableListOf<List<HexKey>>()
+        db.nostrDao().autoReplayCandidatesForTest = { candidatePages.add(it) }
+
+        MarmotStandIn.storeInApp(db, user, commit1)
+        assertEquals(1, candidatePages.size)
+        assertEquals(100, candidatePages[0].size)
+
+        // Sustained older-than-cursor backfill (100 rows older than cursor) + legitimate newer arrival (at nowSeconds).
+        seedBackdatedNoise("22", count = 100, baseCreatedAt = nowSeconds - 700)
+        MarmotStandIn.storeInApp(db, user, freshRecoverable)
+        seedBackdatedNoise("33", count = 100, baseCreatedAt = nowSeconds - 900)
+
+        MarmotStandIn.storeInApp(db, user, commit2)
+
+        assertEquals(2, candidatePages.size)
+        assertTrue(candidatePages.all { it.size <= 100 })
+        assertTrue(freshRecoverable.id in candidatePages[1], "Fresh recoverable arrival must not be starved behind backdated backfill")
+        assertTrue(
+            transcript(routingId).any {
+                it.marmotGroupEventId == freshRecoverable.id &&
+                    it.messageType == ChatMessage.TYPE_MESSAGE &&
+                    it.content == "newer legitimate arrival"
+            }
+        )
+    }
+
+    @Test
+    fun `exact 100-row backlog page does not waste the next recovery trigger`() = runBlocking {
+        val routingId = setupRoom(governed = false)
+        val nowSeconds = TimeUtils.now()
+        val room = db.chatRoomDao().findChatRoomById(routingId)!!.chatRoom
+        db.chatRoomDao().upsert(room.copy(joinedGroupAt = Instant.fromEpochSeconds(nowSeconds - 3600)))
+
+        val (c1, p1) = commitAddPeer(routingId)
+        val commit1 = dana.outbound.buildCommitEvent(routingId, c1.framedCommitBytes, c1.preCommitExporterSecret).signedEvent
+        dana.manager.installState(routingId, p1)
+
+        val (c2, p2) = commitAddPeer(routingId)
+        val commit2 = dana.outbound.buildCommitEvent(routingId, c2.framedCommitBytes, c2.preCommitExporterSecret).signedEvent
+        dana.manager.installState(routingId, p2)
+
+        repeat(100) { index ->
+            val id = ("99" + index.toString(16).padStart(4, '0')).padEnd(64, 'b')
+            val createdAt = Instant.fromEpochSeconds(nowSeconds - 1000 + index)
+            db.nostrEventDao().upsert(
+                NostrEvent(
+                    id = id,
+                    pubKey = dana.hex,
+                    kind = GroupEvent.KIND,
+                    tags = arrayOf(arrayOf("h", routingId)),
+                    content = "exact-100-$index",
+                    sig = "0".repeat(128),
+                    createdAt = createdAt,
+                )
+            )
+            db.marmotGroupEventDao().upsert(
+                MarmotGroupEvent(
+                    id = id,
+                    userPublicKey = userHex,
+                    publicKey = dana.hex,
+                    chatRoomId = routingId,
+                    signature = "0".repeat(128),
+                    encryptedContent = "exact-100-$index",
+                    createdAt = createdAt,
+                    expiresAt = null,
+                )
+            )
+            db.chatMessageDao().upsert(
+                ChatMessage(
+                    content = "Undecryptable Message",
+                    messageType = ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+                    chatRoomId = routingId,
+                    senderPublicKey = dana.hex,
+                    isUserMessage = false,
+                    giftWrapPayloadId = null,
+                    marmotGroupEventId = id,
+                    marmotInnerEventId = null,
+                    createdAt = createdAt,
+                )
+            )
+        }
+
+        val candidatePages = mutableListOf<List<HexKey>>()
+        db.nostrDao().autoReplayCandidatesForTest = { candidatePages.add(it) }
+
+        MarmotStandIn.storeInApp(db, user, commit1)
+        assertEquals(1, candidatePages.size)
+        assertEquals(100, candidatePages[0].size)
+
+        val arrivedAfterFullPage = buildChatGroupEvent(routingId, "recovered immediately", createdAt = nowSeconds)
+        MarmotStandIn.storeInApp(db, user, arrivedAfterFullPage)
+        MarmotStandIn.storeInApp(db, user, commit2)
+
+        assertEquals(2, candidatePages.size)
+        assertTrue(arrivedAfterFullPage.id in candidatePages[1])
+        assertTrue(
+            transcript(routingId).any {
+                it.marmotGroupEventId == arrivedAfterFullPage.id &&
+                    it.messageType == ChatMessage.TYPE_MESSAGE &&
+                    it.content == "recovered immediately"
+            }
+        )
     }
 
     @Test
@@ -1618,5 +1891,203 @@ class MarmotAutoReplayJvmTest {
         assertTrue(transcript(roomId).none { it.messageType == ChatMessage.TYPE_CHANGE_NOT_APPLIED })
         assertEquals(0, report.failed)
         assertEquals(0, report.unresolved)
+    }
+
+    @Test
+    fun `durable replay rotation persists across database restart even after a completed backlog scan`() = runBlocking {
+        val dbDir = temporaryFolder.newFolder()
+        val dbFile = File(dbDir, "auto-replay-restart.db")
+        val secretKeySource = DatabaseSecretKeySource.PlatformKeyStore(dbDir.absolutePath.toPath())
+        JvmKeyStore.unlock("auto-replay-restart".toCharArray(), dbDir)
+        val fileDb1 = getRoomDatabase(
+            builder = Room.databaseBuilder<CivilistDatabase>(name = dbFile.absolutePath),
+            secretKeySource = secretKeySource,
+        )
+        var fileDb2: CivilistDatabase? = null
+        try {
+            MarmotStandIn.seedProfile(fileDb1, userHex, "us")
+            MarmotStandIn.seedProfile(fileDb1, dana.hex, "Dana")
+            val routingId = dana.createGroup("ungoverned-restart")
+            dana.inviteApp(fileDb1, DatabaseMarmotRepository(fileDb1, scope), user, routingId, roomId = routingId)
+            val initialEpoch = fileDb1.marmotEngine.groupFor(routingId)!!.epoch
+            val replayBase = fileDb1.chatRoomDao().findChatRoomById(routingId)!!.chatRoom.joinedGroupAt!!.epochSeconds + 10
+
+            val (c1, p1) = commitAddPeer(routingId)
+            val commit1 = dana.outbound.buildCommitEvent(routingId, c1.framedCommitBytes, c1.preCommitExporterSecret).signedEvent
+            dana.manager.installState(routingId, p1)
+
+            val (c2, p2) = commitAddPeer(routingId)
+            val commit2 = dana.outbound.buildCommitEvent(routingId, c2.framedCommitBytes, c2.preCommitExporterSecret).signedEvent
+            dana.manager.installState(routingId, p2)
+
+            val recoverable = buildChatGroupEvent(routingId, "survives restart backlog", createdAt = replayBase)
+            MarmotStandIn.storeInApp(fileDb1, user, recoverable)
+            repeat(101) { index ->
+                val id = ("e" + index.toString(16).padStart(4, '0')).padEnd(64, '0')
+                val createdAt = Instant.fromEpochSeconds(replayBase + 100L + index)
+                fileDb1.nostrEventDao().upsert(
+                    NostrEvent(
+                        id = id,
+                        pubKey = dana.hex,
+                        kind = GroupEvent.KIND,
+                        tags = arrayOf(arrayOf("h", routingId)),
+                        content = "not-valid-ciphertext-$index",
+                        sig = "0".repeat(128),
+                        createdAt = createdAt,
+                    )
+                )
+                fileDb1.marmotGroupEventDao().upsert(
+                    MarmotGroupEvent(
+                        id = id,
+                        userPublicKey = userHex,
+                        publicKey = dana.hex,
+                        chatRoomId = routingId,
+                        signature = "0".repeat(128),
+                        encryptedContent = "not-valid-ciphertext-$index",
+                        createdAt = createdAt,
+                        expiresAt = null,
+                    )
+                )
+                fileDb1.chatMessageDao().upsert(
+                    ChatMessage(
+                        content = "Undecryptable Message",
+                        messageType = ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+                        chatRoomId = routingId,
+                        senderPublicKey = dana.hex,
+                        isUserMessage = false,
+                        giftWrapPayloadId = null,
+                        marmotGroupEventId = id,
+                        marmotInnerEventId = null,
+                        createdAt = createdAt,
+                    )
+                )
+            }
+
+            val pagesBeforeRestart = mutableListOf<List<HexKey>>()
+            fileDb1.nostrDao().autoReplayCandidatesForTest = { pagesBeforeRestart.add(it) }
+            // Sweep 1 (newest 100 noise rows) + Sweep 2 (completes scan over all 102 rows before commit2 unlocks).
+            MarmotStandIn.storeInApp(fileDb1, user, commit1)
+            assertEquals(initialEpoch + 1, fileDb1.marmotEngine.groupFor(routingId)!!.epoch)
+            fileDb1.nostrDao().autoReplayUnresolvedMarmotGroupEvents(routingId, user)
+            assertEquals(2, pagesBeforeRestart.size)
+            assertTrue(pagesBeforeRestart.all { it.size <= 100 })
+            assertEquals(102, pagesBeforeRestart.flatten().toSet().size)
+            fileDb1.flushPendingStateEpochCommit()
+            fileDb1.flushPendingWalScrubIfNeeded()
+            fileDb1.close()
+
+            // Reopen fresh DB instance with zero process-local cursor state, advance epoch, and recover.
+            val opened = getRoomDatabase(
+                builder = Room.databaseBuilder<CivilistDatabase>(name = dbFile.absolutePath),
+                secretKeySource = secretKeySource,
+            )
+            fileDb2 = opened
+            val pagesAfterRestart = mutableListOf<List<HexKey>>()
+            opened.nostrDao().autoReplayCandidatesForTest = { pagesAfterRestart.add(it) }
+            MarmotStandIn.storeInApp(opened, user, commit2)
+            assertEquals(initialEpoch + 2, opened.marmotEngine.groupFor(routingId)!!.epoch)
+            if (opened.chatMessageDao().getChatMessagesByMarmotGroupEventId(recoverable.id)?.messageType != ChatMessage.TYPE_MESSAGE) {
+                opened.nostrDao().autoReplayUnresolvedMarmotGroupEvents(routingId, user)
+            }
+
+            assertTrue(pagesAfterRestart.isNotEmpty())
+            assertTrue(pagesAfterRestart.all { it.size <= 100 })
+            val recovered = opened.chatMessageDao().getChatMessagesByMarmotGroupEventId(recoverable.id)
+            assertNotNull(recovered)
+            assertEquals(ChatMessage.TYPE_MESSAGE, recovered.messageType)
+            assertEquals("survives restart backlog", recovered.content)
+        } finally {
+            fileDb2?.close()
+            runCatching { fileDb1.close() }
+            JvmKeyStore.lock()
+        }
+    }
+
+    @Test
+    fun `sustained floods of over 100 new untried arrivals per sweep cannot starve an older untried recoverable event`() = runBlocking {
+        val routingId = setupRoom(governed = false)
+        val initialEpoch = db.marmotEngine.groupFor(routingId)!!.epoch
+        val replayBase = db.chatRoomDao().findChatRoomById(routingId)!!.chatRoom.joinedGroupAt!!.epochSeconds + 10
+
+        val (c1, p1) = commitAddPeer(routingId)
+        val commit1 = dana.outbound.buildCommitEvent(routingId, c1.framedCommitBytes, c1.preCommitExporterSecret).signedEvent
+        dana.manager.installState(routingId, p1)
+
+        val (c2, p2) = commitAddPeer(routingId)
+        val commit2 = dana.outbound.buildCommitEvent(routingId, c2.framedCommitBytes, c2.preCommitExporterSecret).signedEvent
+        dana.manager.installState(routingId, p2)
+
+        suspend fun seedNoise(prefix: String, count: Int, baseCreatedAt: Long) {
+            repeat(count) { index ->
+                val id = (prefix + index.toString(16).padStart(4, '0')).padEnd(64, '0')
+                val createdAt = Instant.fromEpochSeconds(baseCreatedAt + index)
+                db.nostrEventDao().upsert(
+                    NostrEvent(
+                        id = id,
+                        pubKey = dana.hex,
+                        kind = GroupEvent.KIND,
+                        tags = arrayOf(arrayOf("h", routingId)),
+                        content = "flood-$prefix-$index",
+                        sig = "0".repeat(128),
+                        createdAt = createdAt,
+                    )
+                )
+                db.marmotGroupEventDao().upsert(
+                    MarmotGroupEvent(
+                        id = id,
+                        userPublicKey = userHex,
+                        publicKey = dana.hex,
+                        chatRoomId = routingId,
+                        signature = "0".repeat(128),
+                        encryptedContent = "flood-$prefix-$index",
+                        createdAt = createdAt,
+                        expiresAt = null,
+                    )
+                )
+                db.chatMessageDao().upsert(
+                    ChatMessage(
+                        content = "Undecryptable Message",
+                        messageType = ChatMessage.TYPE_UNDECRYPTABLE_OUTER_LAYER,
+                        chatRoomId = routingId,
+                        senderPublicKey = dana.hex,
+                        isUserMessage = false,
+                        giftWrapPayloadId = null,
+                        marmotGroupEventId = id,
+                        marmotInnerEventId = null,
+                        createdAt = createdAt,
+                    )
+                )
+            }
+        }
+
+        // Seed 30 older noise rows, then recoverable (row #31), then 110 newer noise rows.
+        seedNoise("a", 30, replayBase)
+        val recoverable = buildChatGroupEvent(routingId, "older untried under >100 arrival flood", createdAt = replayBase + 50L)
+        MarmotStandIn.storeInApp(db, user, recoverable)
+        seedNoise("b", 110, replayBase + 100L)
+
+        val candidatePages = mutableListOf<List<HexKey>>()
+        db.nostrDao().autoReplayCandidatesForTest = { candidatePages.add(it) }
+
+        MarmotStandIn.storeInApp(db, user, commit1)
+        assertEquals(initialEpoch + 1, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(1, candidatePages.size)
+        assertEquals(100, candidatePages[0].size)
+        assertFalse(recoverable.id in candidatePages[0])
+
+        // Flood another 110 even newer untried arrivals before the next sweep + epoch advance.
+        seedNoise("c", 110, replayBase + 500L)
+        MarmotStandIn.storeInApp(db, user, commit2)
+        assertEquals(initialEpoch + 2, db.marmotEngine.groupFor(routingId)!!.epoch)
+        assertEquals(2, candidatePages.size)
+        assertEquals(100, candidatePages[1].size)
+        assertTrue(recoverable.id in candidatePages[1], "oldest-untried FIFO slice must reach row #31 despite >100 new arrivals")
+        assertTrue(
+            transcript(routingId).any {
+                it.marmotGroupEventId == recoverable.id &&
+                    it.messageType == ChatMessage.TYPE_MESSAGE &&
+                    it.content == "older untried under >100 arrival flood"
+            }
+        )
     }
 }

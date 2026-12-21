@@ -96,7 +96,7 @@ class DatabaseGroupDmRepository(
             database.groupDmDao().observeOpenPartials(chatRoomId),
         ) { wraps, _ -> wraps }.map { wraps ->
             val waiting = wraps.filter { it.state == ist.civil.compose.database.model.GroupDmWrapState.WAITING }
-            val newest = waiting.maxByOrNull { it.createdAt }
+            val newest = waiting.maxByOrNull { it.receivedAt }
             val (needed, notYet) = newest?.let { ist.civil.compose.managers.GroupDmReceiver.waitingOn(database, chatRoomId, it) }
                 ?: (0 to emptyList())
             ist.civil.compose.ui.view.state.GroupDmPending(

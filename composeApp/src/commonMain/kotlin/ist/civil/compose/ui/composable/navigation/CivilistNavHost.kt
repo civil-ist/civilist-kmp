@@ -1,7 +1,16 @@
 package ist.civil.compose.ui.composable.navigation
 
 import com.vitorpamplona.quartz.nip46RemoteSigner.signer.NostrSignerRemote
+import ist.civil.compose.security.rememberPlatformLocalAuthorizer
+import ist.civil.compose.ui.composable.DevicesScreen
+import ist.civil.compose.ui.composable.LinkDeviceScreen
+import ist.civil.compose.ui.composable.navigation.routes.DevicesRoute
+import ist.civil.compose.ui.composable.navigation.routes.LinkDeviceRoute
+import ist.civil.compose.ui.view.model.DevicesViewModel
 import ist.civil.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
+import ist.civil.compose.ui.composable.navigation.routes.DeliveryReceiptsRoute
+import ist.civil.compose.ui.composable.DeliveryReceiptsScreen
+import ist.civil.compose.database.repository.DeliveryReceiptSettingsStore
 import ist.civil.compose.ui.composable.DisappearingMessagesScreen
 import ist.civil.compose.ui.composable.navigation.routes.HermesProfilesRoute
 import ist.civil.compose.ui.composable.HermesProfilesScreen
@@ -71,7 +80,15 @@ import ist.civil.compose.database.repository.DatabaseMarmotRepository
 import ist.civil.compose.database.repository.DatabaseNostrRepository
 import ist.civil.compose.database.repository.DatabaseSearchRepository
 import ist.civil.compose.CivilistRuntime
+import ist.civil.compose.bunker.GroupBunkerNostrConnectUri
+import ist.civil.compose.bunker.NostrConnectDeepLinks
+import ist.civil.compose.bunker.PendingNostrConnectLink
 import ist.civil.compose.notifications.NotificationTaps
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.group_bunker_paste_invalid
+import ist.civil.compose.ui.composable.widgets.dialogs.InvalidNostrConnectDialog
+import ist.civil.compose.ui.composable.widgets.dialogs.NostrConnectApprovalDialog
+import org.jetbrains.compose.resources.stringResource
 import ist.civil.compose.notifications.NotificationSettingsStore
 import ist.civil.compose.ui.composable.NotificationSettingsScreen
 import ist.civil.compose.ui.composable.navigation.routes.NotificationSettingsRoute
@@ -216,6 +233,7 @@ fun CivilistNavHost(
             phoenixGlobal = phoenixGlobal,
             activeIdentityState = runtime.activeIdentity,
             remoteSignerPool = runtime.remoteSignerPool,
+            identityTransition = runtime::transitionActiveIdentity,
         )
     )
 
@@ -429,6 +447,12 @@ fun CivilistNavHost(
             ?: flowOf(0)
     }.collectAsState(0)
 
+    val pendingDeviceLinks by remember(activeUserPublicKey) {
+        activeUserPublicKey
+            ?.let { publicKey -> runtime.observePendingDeviceLinkCount(publicKey) }
+            ?: flowOf(0)
+    }.collectAsState(0)
+
     // A tapped notification's room, opened once the identity it is for is the one running.
     // One for another profile waits for that profile. docs/notifications-and-background-sync.md, Phase 6.
     LaunchedEffect(activeUserPublicKey) {
@@ -442,6 +466,73 @@ fun CivilistNavHost(
         }
     }
 
+    // Incoming `nostrconnect://` deep links from Android/iOS OS intent handling wait until an
+    // active signing identity is unlocked, then prompt for explicit group selection and approval.
+    val activeIdentity by sovereignWalletViewModel.activeIdentity.collectAsState()
+    val invalidNostrConnectFallback = stringResource(Res.string.group_bunker_paste_invalid)
+    var activeDeepLink by remember { mutableStateOf<PendingNostrConnectLink?>(null) }
+    var parsedDeepLinkUri by remember { mutableStateOf<GroupBunkerNostrConnectUri?>(null) }
+    var deepLinkError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(activeIdentity) {
+        val signedIn = activeIdentity?.takeIf { it.canSign } ?: return@LaunchedEffect
+        NostrConnectDeepLinks.pending.collect { link ->
+            if (link == null || activeDeepLink?.id == link.id) return@collect
+            activeDeepLink = link
+            GroupBunkerNostrConnectUri.parse(link.rawUri)
+                .onSuccess { parsed ->
+                    deepLinkError = null
+                    parsedDeepLinkUri = parsed
+                }
+                .onFailure { err ->
+                    parsedDeepLinkUri = null
+                    deepLinkError = err.message ?: invalidNostrConnectFallback
+                }
+        }
+    }
+
+    val currentDeepLink = activeDeepLink
+    val currentDeepLinkUser = activeIdentity?.takeIf { it.canSign }?.nostrPublicKey
+    if (currentDeepLink != null && currentDeepLinkUser != null) {
+        val parsed = parsedDeepLinkUri
+        val error = deepLinkError
+        when {
+            parsed != null -> {
+                NostrConnectApprovalDialog(
+                    parsedUri = parsed,
+                    groupBunkerManager = runtime.groupBunkerManager,
+                    fixedChatRoomId = null,
+                    activeUserPublicKey = currentDeepLinkUser,
+                    chatRepository = databaseChatRepository,
+                    frostSigningRepository = databaseFrostSigningRepository,
+                    onConnected = {
+                        NostrConnectDeepLinks.consumed(currentDeepLink)
+                        activeDeepLink = null
+                        parsedDeepLinkUri = null
+                        deepLinkError = null
+                    },
+                    onDismiss = {
+                        NostrConnectDeepLinks.consumed(currentDeepLink)
+                        activeDeepLink = null
+                        parsedDeepLinkUri = null
+                        deepLinkError = null
+                    },
+                )
+            }
+            error != null -> {
+                InvalidNostrConnectDialog(
+                    reason = error,
+                    onDismiss = {
+                        NostrConnectDeepLinks.consumed(currentDeepLink)
+                        activeDeepLink = null
+                        parsedDeepLinkUri = null
+                        deepLinkError = null
+                    },
+                )
+            }
+        }
+    }
+
     ProvideSigningCapability(sovereignWalletViewModel.activeIdentity) {
     CivilistNavigationSuite(
         navController = navController,
@@ -449,6 +540,7 @@ fun CivilistNavHost(
         activeUserPublicKey = activeUserPublicKey,
         activeProfileNostrEventId = activeProfileNostrEventId,
         unreadConversations = unreadConversations,
+        pendingDeviceLinks = pendingDeviceLinks,
     ) {
         NavHost(
             navController = navController,
@@ -874,10 +966,13 @@ fun CivilistNavHost(
             composable<ActiveProfileRoute> { backStackEntry ->
                 val route = backStackEntry.toRoute<ActiveProfileRoute>()
 
+                val activeIdentityState by sovereignWalletViewModel.activeIdentity.collectAsState()
                 ActiveProfileScreen(
                     activeUserPublicKey = route.activeUserPublicKey,
                     nostrEventId = route.nostrEventId,
                     nostrRepository = databaseNostrRepository,
+                    hasLocalSecret = activeIdentityState?.supportsDeviceGroups == true,
+                    pendingDeviceLinks = pendingDeviceLinks,
                     onNavigateBack = {
                         navController.popBackStack()
                     },
@@ -960,6 +1055,14 @@ fun CivilistNavHost(
                 NotificationSettingsScreen(
                     activeUserPublicKey = route.activeUserPublicKey,
                     store = remember(runtime) { NotificationSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<DeliveryReceiptsRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<DeliveryReceiptsRoute>()
+                DeliveryReceiptsScreen(
+                    activeUserPublicKey = route.activeUserPublicKey,
+                    store = remember(runtime) { DeliveryReceiptSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
                     onNavigateBack = { navController.popBackStack() },
                 )
             }
@@ -1101,6 +1204,7 @@ fun CivilistNavHost(
                     chatRepository = databaseChatRepository,
                     frostSigningRepository = databaseFrostSigningRepository,
                     storedSecretRepository = runtime.storedSecretRepository,
+                    groupBunkerManager = runtime.groupBunkerManager,
                     onNavigateToRoute = { next -> navController.navigate(route = next) },
                     onNavigateBack = { navController.popBackStack() },
                 )
@@ -1135,6 +1239,7 @@ fun CivilistNavHost(
                     nostrRepository = databaseNostrRepository,
                     frostSigningRepository = databaseFrostSigningRepository,
                     storedSecretRepository = runtime.storedSecretRepository,
+                    groupBunkerManager = runtime.groupBunkerManager,
                     onNavigateToRoute = { next -> navController.navigate(route = next) },
                     onNavigateBack = { navController.popBackStack() },
                 )
@@ -1213,6 +1318,7 @@ fun CivilistNavHost(
                     sessionId = route.sessionId,
                     chatRepository = databaseChatRepository,
                     frostSigningRepository = databaseFrostSigningRepository,
+                    confederationRepository = databaseConfederationRepository,
                     onNavigateBack = {
                         navController.popBackStack()
                     }
@@ -1715,6 +1821,69 @@ fun CivilistNavHost(
                     onNavigateBack = {
                         navController.popBackStack()
                     },
+                )
+            }
+            composable<DevicesRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<DevicesRoute>()
+                val devicesViewModel: DevicesViewModel = viewModel(
+                    factory = DevicesViewModel.factory(route.activeUserPublicKey, runtime),
+                )
+                val authorizer = rememberPlatformLocalAuthorizer(
+                    platformContext = runtime.civilistGlobal.platformContext,
+                    currentAccountPublicKey = { runtime.activeIdentity.value?.nostrPublicKey },
+                )
+
+                DevicesScreen(
+                    viewModel = devicesViewModel,
+                    authorizer = authorizer,
+                    onOpenLinkDevice = {
+                        navController.navigate(
+                            LinkDeviceRoute(
+                                activeUserPublicKey = route.activeUserPublicKey,
+                                incomingSessionId = null,
+                            ),
+                        )
+                    },
+                    onOpenIncomingRequest = { sessionId ->
+                        navController.navigate(
+                            LinkDeviceRoute(
+                                activeUserPublicKey = route.activeUserPublicKey,
+                                incomingSessionId = sessionId,
+                            ),
+                        )
+                    },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<LinkDeviceRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<LinkDeviceRoute>()
+                val parentDevicesEntry = remember(backStackEntry, route.activeUserPublicKey) {
+                    runCatching { navController.getBackStackEntry<DevicesRoute>() }
+                        .getOrNull()
+                        ?.takeIf {
+                            it.toRoute<DevicesRoute>().activeUserPublicKey.equals(route.activeUserPublicKey, ignoreCase = true)
+                        }
+                }
+                val devicesViewModel: DevicesViewModel = if (parentDevicesEntry != null) {
+                    viewModel(
+                        viewModelStoreOwner = parentDevicesEntry,
+                        factory = DevicesViewModel.factory(route.activeUserPublicKey, runtime),
+                    )
+                } else {
+                    viewModel(
+                        factory = DevicesViewModel.factory(route.activeUserPublicKey, runtime),
+                    )
+                }
+                val authorizer = rememberPlatformLocalAuthorizer(
+                    platformContext = runtime.civilistGlobal.platformContext,
+                    currentAccountPublicKey = { runtime.activeIdentity.value?.nostrPublicKey },
+                )
+
+                LinkDeviceScreen(
+                    viewModel = devicesViewModel,
+                    authorizer = authorizer,
+                    incomingSessionId = route.incomingSessionId,
+                    onNavigateBack = { navController.popBackStack() },
                 )
             }
             composable<ImplementationPendingRoute> { backStackEntry ->

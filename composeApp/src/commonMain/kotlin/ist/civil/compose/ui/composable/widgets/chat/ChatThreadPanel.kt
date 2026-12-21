@@ -80,6 +80,7 @@ import ist.civil.compose.resources.thread_title
 import ist.civil.compose.resources.view_reactions
 import ist.civil.compose.resources.you
 import ist.civil.compose.ui.composable.ChatMessageComposer
+import ist.civil.compose.ui.composable.widgets.UiTestTags
 import ist.civil.compose.ui.composable.dismissKeyboardOnTap
 import ist.civil.compose.ui.composable.rememberDismissKeyboard
 import ist.civil.compose.ui.composable.widgets.Decorative
@@ -407,6 +408,9 @@ fun ChatThreadPanel(
                             textFieldState = threadTextFieldState,
                         )
                     },
+                    inputTestTag = UiTestTags.THREAD_COMPOSER_INPUT,
+                    sendTestTag = UiTestTags.THREAD_SEND_BUTTON,
+                    emojiTestTag = UiTestTags.THREAD_EMOJI_BUTTON,
                 )
             }
         }
