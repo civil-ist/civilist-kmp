@@ -18,6 +18,7 @@ import com.vitorpamplona.marmot.features.accountSync.HistoryBundles
 import com.vitorpamplona.marmot.features.accountSync.HistoryDelivery
 import com.vitorpamplona.marmot.features.accountSync.HistoryEvent
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupTrust
+import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupWork
 import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupManager
 import com.vitorpamplona.marmot.features.devicePairing.CancelReason
 import com.vitorpamplona.marmot.features.devicePairing.ExistingDevicePairing
@@ -41,6 +42,7 @@ import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -694,11 +696,30 @@ class DeviceGroupRouter(
             flushPendingInboundLinkWelcomesLocked()
             flushPendingWelcomesLocked()
             completePendingFirstCommitLocked()
+            flushPendingHistoryDeliveriesLocked(now)
             deliverOwedHistoryLocked(now)
             flushPendingHistoryDeliveriesLocked(now)
             importPendingHistoryLocked(now)
             refreshSnapshotLocked()
+            if (_state.value.historyStatus.hasPendingWork) {
+                engine.scheduleHistoryRecoveryPump()
+            }
         }
+    }
+
+    /**
+     * Engine-owned post-restore history recovery (called directly from [MarmotEngine.ensureRestored]
+     * without re-entering `ensureRestored()`).
+     */
+    internal suspend fun recoverHistoryAfterRestore(): DeviceGroupHistoryStatus = mutex.withLock {
+        check(engine.isActive) { "The profile's Marmot engine has been retired" }
+        val now = clock()
+        flushPendingHistoryDeliveriesLocked(now)
+        deliverOwedHistoryLocked(now)
+        flushPendingHistoryDeliveriesLocked(now)
+        importPendingHistoryLocked(now)
+        refreshSnapshotLocked()
+        _state.value.historyStatus
     }
 
     /** Explicitly drives owed history delivery, outbound retry, and kept-delivery import. */
@@ -707,10 +728,14 @@ class DeviceGroupRouter(
         return mutex.withLock {
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
             val now = clock()
+            flushPendingHistoryDeliveriesLocked(now)
             deliverOwedHistoryLocked(now)
             flushPendingHistoryDeliveriesLocked(now)
             importPendingHistoryLocked(now)
             refreshSnapshotLocked()
+            if (_state.value.historyStatus.hasPendingWork) {
+                engine.scheduleHistoryRecoveryPump()
+            }
             _state.value.historyStatus
         }
     }
@@ -728,6 +753,10 @@ class DeviceGroupRouter(
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
             groups.importedFileKey(nostrGroupId, ciphertextSha256.lowercase())
                 ?: groups.importedFileKey(nostrGroupId.lowercase(), ciphertextSha256.lowercase())
+                ?: deviceStores?.work?.load()?.attachmentKeys?.firstOrNull { key ->
+                    key.chat.equals(nostrGroupId, ignoreCase = true) &&
+                        key.ciphertextSha256.equals(ciphertextSha256, ignoreCase = true)
+                }?.fileKey?.hexToByteArray()
         }
     }
 
@@ -1115,16 +1144,31 @@ class DeviceGroupRouter(
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
             val groupId = event.groupId() ?: return@withLock false
             if (!groups.isOwnDeviceGroup(groupId)) return@withLock false
-            when (val result = manager.ingest(event)) {
-                is MarmotIngestResult.Failure -> logger.w("Hidden group event failed closed: ${result.message}")
+            deviceStores?.clearWorkSaveFailure()
+            runCatching { deviceStores?.flushPendingWorkAndUncommittedDeliveriesIfNeeded() }
+                .onFailure { t ->
+                    if (t is CancellationException) throw t
+                    if (t is mobi.giza.compose.security.DatabaseStateRollbackException) throw t
+                    logger.w("Retrying prior device-group work save failed: ${t.message}", t)
+                }
+            val ingestResult = manager.ingest(event)
+            deviceStores?.consumeWorkSaveFailure()?.let { failure ->
+                throw failure
+            }
+            when (ingestResult) {
+                is MarmotIngestResult.Failure -> logger.w("Hidden group event failed closed: ${ingestResult.message}")
                 else -> {
                     val now = clock()
                     importPendingHistoryLocked(now)
+                    flushPendingHistoryDeliveriesLocked(now)
                     deliverOwedHistoryLocked(now)
                     flushPendingHistoryDeliveriesLocked(now)
                 }
             }
             refreshSnapshotLocked()
+            if (_state.value.historyStatus.hasPendingWork) {
+                engine.scheduleHistoryRecoveryPump()
+            }
             true
         }
     }
@@ -1377,20 +1421,71 @@ class DeviceGroupRouter(
 
     private suspend fun deliverOwedHistoryLocked(now: Long) {
         val stores = deviceStores
+        if (stores != null) {
+            try {
+                stores.flushPendingWorkAndUncommittedDeliveriesIfNeeded()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                throw e
+            } catch (e: PendingHistoryCapacityException) {
+                logger.w("Pending history delivery queue reached capacity while retrying uncommitted deliveries: ${e.message}")
+                return
+            } catch (t: Throwable) {
+                logger.w("Retrying uncommitted history work failed: ${t.message}", t)
+                return
+            }
+        }
         val roster = groups.roster()
         val owedBefore = stores?.work?.load()?.owed.orEmpty()
+        if (owedBefore.isEmpty() && groups.owedHistoryCount() == 0) return
+
+        // Non-evicting backpressure: never consume owed history if the outbound retry queue
+        // does not have guaranteed capacity for a full bounded delivery batch.
+        if (stores != null) {
+            val requiredSlots = MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES
+            val requiredBytes = requiredSlots.toLong() * HistoryDelivery.MAX_CONTENT_BYTES
+            if (!stores.canAcceptPendingHistoryDeliveries(requiredSlots, requiredBytes)) {
+                logger.w("Pending history delivery queue is at capacity; deferring owed history build")
+                return
+            }
+        }
+
+        val targets = relays()
+        val relayUrls = targets.map { it.url }
+        val expiresAt = now + HistoryDelivery.LIFETIME_SECS
         val built = try {
-            groups.historyDeliveries(now)
+            if (stores != null) {
+                stores.stageWorkSaveAndCommitAtomically {
+                    val events = groups.historyDeliveries(now)
+                    val entries = events.map { outbound ->
+                        PendingHistoryDelivery(
+                            eventId = outbound.signedEvent.id,
+                            chatNostrGroupId = outbound.nostrGroupId,
+                            relays = relayUrls,
+                            expiresAt = expiresAt,
+                            eventJson = outbound.signedEvent.toJson(),
+                        )
+                    }
+                    events to entries
+                }
+            } else {
+                groups.historyDeliveries(now)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
             throw e
+        } catch (e: PendingHistoryCapacityException) {
+            logger.w("Pending history delivery queue reached capacity; leaving owed history intact: ${e.message}")
+            emptyList()
         } catch (t: Throwable) {
             logger.w("Building owed history deliveries failed: ${t.message}", t)
             emptyList()
         }
         if (built.isEmpty()) return
-        if (owedBefore.isNotEmpty() && groups.historyBlobUploader == null && roster != null) {
+
+        if (owedBefore.isNotEmpty() && roster != null) {
             val owedAfter = stores?.work?.load()?.owed.orEmpty().toSet()
             val deliveredChats = owedBefore
                 .asSequence()
@@ -1400,24 +1495,10 @@ class DeviceGroupRouter(
                 .distinct()
                 .toList()
             if (deliveredChats.isNotEmpty()) {
-                recordInlineTruncationIfExceededLocked(deliveredChats, now)
+                reconcileExportTruncationStatusLocked(deliveredChats, now)
             }
         }
-        val targets = relays()
-        val relayUrls = targets.map { it.url }
-        val expiresAt = now + HistoryDelivery.LIFETIME_SECS
-        if (stores != null) {
-            val entries = built.map { outbound ->
-                PendingHistoryDelivery(
-                    eventId = outbound.signedEvent.id,
-                    chatNostrGroupId = outbound.nostrGroupId,
-                    relays = relayUrls,
-                    expiresAt = expiresAt,
-                    eventJson = outbound.signedEvent.toJson(),
-                )
-            }
-            stores.savePendingHistoryDeliveries(entries)
-        } else {
+        if (stores == null) {
             for (outbound in built) {
                 if (!publisher.publish(outbound.signedEvent, targets)) {
                     logger.w("History delivery ${outbound.signedEvent.id.take(8)}… was not acknowledged")
@@ -1426,11 +1507,18 @@ class DeviceGroupRouter(
         }
     }
 
-    private suspend fun recordInlineTruncationIfExceededLocked(chatNostrIds: List<HexKey>, now: Long) {
+    private suspend fun reconcileExportTruncationStatusLocked(chatNostrIds: List<HexKey>, now: Long) {
         val deviceGroupId = groups.deviceGroupNostrId() ?: return
         val suite = manager.groupManager.getGroup(deviceGroupId)?.cipherSuite ?: return
+        val hasBlossomUploader = groups.historyBlobUploader != null
         val maxPlaintext = HistoryBundles.inlineMaxPlaintext(suite)
         for (nostrGroupId in chatNostrIds) {
+            val normalizedId = nostrGroupId.lowercase()
+            if (hasBlossomUploader) {
+                transientIncompleteHistoryChats -= normalizedId
+                runCatching { deviceStores?.markHistoryIncomplete(normalizedId, false) }
+                continue
+            }
             val group = manager.groupManager.getGroup(nostrGroupId) ?: continue
             val chat = group.groupId.toHexKey()
             if (chat.length !in 2..512 || chat.length % 2 != 0 || !chat.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
@@ -1452,15 +1540,17 @@ class DeviceGroupRouter(
                 }
                 .distinctBy { it.event.id }
                 .sortedBy { it.position }
-            if (events.isEmpty()) continue
-            val inlineBundles = HistoryBundles.split(chat, events, maxPlaintext)
+            val inlineBundles = if (events.isEmpty()) emptyList() else HistoryBundles.split(chat, events, maxPlaintext)
             if (inlineBundles.size > MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES) {
                 logger.w(
                     "Inline history for ${nostrGroupId.take(8)}… requires ${inlineBundles.size} bundles " +
                         "(cap=${MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES}); sending newest bundles only",
                 )
-                transientIncompleteHistoryChats += nostrGroupId.lowercase()
-                runCatching { deviceStores?.markHistoryIncomplete(nostrGroupId, true) }
+                transientIncompleteHistoryChats += normalizedId
+                runCatching { deviceStores?.markHistoryIncomplete(normalizedId, true) }
+            } else {
+                transientIncompleteHistoryChats -= normalizedId
+                runCatching { deviceStores?.markHistoryIncomplete(normalizedId, false) }
             }
         }
     }
@@ -1500,6 +1590,7 @@ class DeviceGroupRouter(
         try {
             groups.importKeptHistory(now, fetch = groups.historyBlobFetcher != null)
             groups.drainImportedHistory()
+            importKeptOverflowDeliveriesLocked(now)
         } catch (e: CancellationException) {
             throw e
         } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
@@ -1509,15 +1600,94 @@ class DeviceGroupRouter(
         }
     }
 
+    private suspend fun importKeptOverflowDeliveriesLocked(now: Long) {
+        val stores = deviceStores ?: return
+        val overflow = stores.loadKeptHistoryOverflow()
+        if (overflow.isEmpty()) return
+        val roster = groups.roster()
+        val fetcher = groups.historyBlobFetcher
+        for (entry in overflow) {
+            val hashHex = entry.hash.toHexKey()
+            val delivery = HistoryDelivery.parse(entry.content)
+            if (delivery == null || now >= entry.readAt + HistoryDelivery.LIFETIME_SECS || roster?.device(delivery.from) == null) {
+                stores.removeKeptHistoryOverflow(hashHex)
+                continue
+            }
+            val nostrId = manager.groupManager.activeGroupIds().firstOrNull { id ->
+                manager.groupManager.getGroup(id)?.groupId?.toHexKey().equals(delivery.chat, ignoreCase = true)
+            } ?: continue
+            val ciphertext = delivery.bundle ?: if (fetcher != null) {
+                delivery.blossom.orEmpty().firstNotNullOfOrNull { server ->
+                    runCatching {
+                        fetcher(HistoryDelivery.blobUrl(server, entry.hash), MAX_OVERFLOW_BUNDLE_CIPHERTEXT)
+                    }.getOrNull()?.takeIf { bytes ->
+                        bytes.size <= MAX_OVERFLOW_BUNDLE_CIPHERTEXT &&
+                            HistoryDelivery.hash(bytes).contentEquals(entry.hash)
+                    }
+                }
+            } else {
+                null
+            } ?: continue
+            if (!HistoryDelivery.hash(ciphertext).contentEquals(entry.hash)) {
+                if (delivery.bundle != null) {
+                    stores.removeKeptHistoryOverflow(hashHex)
+                }
+                continue
+            }
+            val plaintext = HistoryBundles.decrypt(ciphertext, entry.key)
+            val bundle = plaintext?.let { HistoryBundles.parse(it.decodeToString(), delivery.chat, now) }
+            if (bundle == null) {
+                stores.removeKeptHistoryOverflow(hashHex)
+                continue
+            }
+            try {
+                engine.beforeHistoryImportHookForTest?.invoke(nostrId, bundle.events.map { it.event })
+                MarmotHistoryImporter.importBatch(
+                    database = database,
+                    ownerPublicKey = manager.signer.pubKey,
+                    nostrGroupId = nostrId,
+                    events = bundle.events.map { it.event },
+                    importedAt = Instant.fromEpochSeconds(now),
+                    retentionSeconds = manager.groupManager.getGroup(nostrId)?.retentionSeconds(),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                throw e
+            } catch (t: Throwable) {
+                logger.w("Overflow history import deferred for ${nostrId.take(8)}…: ${t.message}", t)
+                continue
+            }
+            bundle.events.forEach { item ->
+                manager.persistDecryptedMessage(nostrId, item.event.toJson(), item.epoch)
+            }
+            val newAttachmentKeys = bundle.events.flatMap { item ->
+                item.keys.map { k -> DeviceGroupWork.AttachmentKey(nostrId, k.ciphertextSha256, k.fileKey) }
+            }
+            if (newAttachmentKeys.isNotEmpty()) {
+                val currentWork = stores.work.load() ?: DeviceGroupWork()
+                val mergedKeys = LinkedHashMap<Pair<HexKey, HexKey>, DeviceGroupWork.AttachmentKey>()
+                currentWork.attachmentKeys.forEach { mergedKeys[it.chat to it.ciphertextSha256] = it }
+                newAttachmentKeys.forEach { mergedKeys[it.chat to it.ciphertextSha256] = it }
+                stores.work.save(currentWork.copy(attachmentKeys = mergedKeys.values.toList()))
+            }
+            stores.removeKeptHistoryOverflow(hashHex)
+        }
+    }
+
     private suspend fun computeHistoryStatusLocked(): DeviceGroupHistoryStatus {
         val stores = deviceStores
         val storedWork = runCatching { stores?.work?.load() }.getOrNull()
-        val pendingOutbound = runCatching { stores?.loadPendingHistoryDeliveries()?.size }.getOrNull() ?: 0
+        val overflowKept = runCatching { stores?.loadKeptHistoryOverflow() }.getOrNull().orEmpty()
+        val pendingOutbound = (runCatching { stores?.pendingHistoryCapacity()?.count }.getOrNull() ?: 0) +
+            (stores?.uncommittedHistoryDeliveryCount() ?: 0)
+        val pendingWorkRetry = if (stores?.hasPendingWorkRetry() == true) 1 else 0
         val incomplete = linkedSetOf<HexKey>()
         incomplete += transientIncompleteHistoryChats
         runCatching { stores?.loadIncompleteHistoryGroups() }.getOrNull()?.let { incomplete += it }
-        if (groups.historyBlobFetcher == null && storedWork != null) {
-            for (kept in storedWork.kept) {
+        if (groups.historyBlobFetcher == null) {
+            val allKept = storedWork?.kept.orEmpty() + overflowKept
+            for (kept in allKept) {
                 val parsed = HistoryDelivery.parse(kept.content) ?: continue
                 if (parsed.blossom != null) {
                     val matchedNostrId = manager.groupManager.activeGroupIds().firstOrNull { id ->
@@ -1529,10 +1699,14 @@ class DeviceGroupRouter(
         }
         return DeviceGroupHistoryStatus(
             owedHistoryCount = maxOf(groups.owedHistoryCount(), storedWork?.owed?.size ?: 0),
-            keptDeliveryCount = maxOf(groups.keptHistoryCount(), storedWork?.kept?.size ?: 0),
-            pendingOutboundDeliveryCount = pendingOutbound,
+            keptDeliveryCount = maxOf(groups.keptHistoryCount(), storedWork?.kept?.size ?: 0) + overflowKept.size,
+            pendingOutboundDeliveryCount = pendingOutbound.coerceAtLeast(pendingWorkRetry),
             incompleteHistoryChatIds = incomplete,
         )
+    }
+
+    companion object {
+        private const val MAX_OVERFLOW_BUNDLE_CIPHERTEXT = 8L * 1024L * 1024L + 16L
     }
 
     private suspend fun refreshSnapshotLocked(): Boolean {

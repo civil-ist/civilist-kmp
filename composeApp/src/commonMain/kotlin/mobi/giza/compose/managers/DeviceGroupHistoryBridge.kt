@@ -14,6 +14,7 @@ import com.vitorpamplona.quartz.nip25Reactions.ReactionEvent
 import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlinx.coroutines.CancellationException
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.MarmotInnerEvent
@@ -48,6 +49,9 @@ object DeviceGroupHistoryPolicy {
         DeletionRequestEvent.KIND,
         MarmotAppEvent.KIND_EDIT,
     )
+
+    /** Reject imported history timestamps further in the future than 15 minutes so `since` cursors cannot be poisoned. */
+    const val MAX_FUTURE_CLOCK_SKEW_SECONDS: Long = 15 * 60L
 
     private val ALLOWLISTED_KIND_SET: Set<Int> = ALLOWLISTED_KINDS.toSet()
 
@@ -147,6 +151,7 @@ object DeviceGroupHistoryPolicy {
     fun validateForImport(event: Event, nowSeconds: Long): ValidatedImportEvent? {
         if (!isAllowlistedKind(event.kind)) return null
         if (!isHex64(event.id) || !isHex64(event.pubKey)) return null
+        if (event.createdAt > nowSeconds + MAX_FUTURE_CLOCK_SKEW_SECONDS) return null
         val normalizedId = event.id.lowercase()
         val normalizedPubKey = event.pubKey.lowercase()
         val computedId = EventHasher.hashId(
@@ -256,7 +261,14 @@ class GizaHistoryMessageStore(
     override suspend fun delete(nostrGroupId: String) {
         // Only clear device-group history metadata; never wipe Giza's ChatRoom/ChatMessage tables.
         runCatching { stores.deleteHistoryGroupMeta(nostrGroupId) }
-            .onFailure { err -> logger.w("Failed to clear history metadata for ${nostrGroupId.take(8)}…: ${err.message}") }
+            .onFailure { err ->
+                if (err is CancellationException ||
+                    err is mobi.giza.compose.security.DatabaseStateRollbackException
+                ) {
+                    throw err
+                }
+                logger.w("Failed to clear history metadata for ${nostrGroupId.take(8)}…: ${err.message}")
+            }
     }
 
     override suspend fun recordEpoch(nostrGroupId: String, innerEventId: String, epoch: Long) {
@@ -339,7 +351,14 @@ class GizaHistoryMessageStore(
     override suspend fun removeMessages(nostrGroupId: String, eventIds: Set<String>) {
         if (eventIds.isEmpty()) return
         runCatching { stores.removeHistoryEventMeta(nostrGroupId, eventIds) }
-            .onFailure { err -> logger.w("Failed to remove history metadata for ${nostrGroupId.take(8)}…: ${err.message}") }
+            .onFailure { err ->
+                if (err is CancellationException ||
+                    err is mobi.giza.compose.security.DatabaseStateRollbackException
+                ) {
+                    throw err
+                }
+                logger.w("Failed to remove history metadata for ${nostrGroupId.take(8)}…: ${err.message}")
+            }
     }
 
     companion object {

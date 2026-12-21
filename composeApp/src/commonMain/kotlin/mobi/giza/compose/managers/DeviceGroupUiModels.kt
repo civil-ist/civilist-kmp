@@ -167,6 +167,9 @@ data class DeviceGroupHistoryStatus(
 ) {
     val hasIncompleteHistory: Boolean
         get() = incompleteHistoryChatIds.isNotEmpty()
+
+    val hasPendingWork: Boolean
+        get() = owedHistoryCount > 0 || keptDeliveryCount > 0 || pendingOutboundDeliveryCount > 0
 }
 
 /** Immutable snapshot of device-group pairing and roster state for one profile. */

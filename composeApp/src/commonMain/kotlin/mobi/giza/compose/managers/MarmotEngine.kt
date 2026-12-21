@@ -110,6 +110,9 @@ class MarmotEngine(
     private var active = true
     private var admittedDeviceGroupPublishes = 0
     private var publishDrainSignal: CompletableDeferred<Unit>? = null
+    private var historyRecoveryJob: Job? = null
+    private var historyRecoveryRescheduleRequested = false
+    internal var historyRecoveryBaseDelayMsForTest: Long = HISTORY_RECOVERY_BASE_DELAY_MS
 
     internal val isActive: Boolean
         get() = active
@@ -489,7 +492,87 @@ class MarmotEngine(
                     deviceGroupRouter?.flushPendingInboundLinkWelcomes()
                     deviceGroupRouter?.flushPendingWelcomes()
                     deviceGroupRouter?.completePendingFirstCommit()
+                    var scheduleHistoryPump = false
+                    try {
+                        val historyStatus = deviceGroupRouter?.recoverHistoryAfterRestore()
+                        scheduleHistoryPump = historyStatus?.hasPendingWork == true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        logger.w("Post-restore history recovery failed; scheduling background retry: ${t.message}", t)
+                        scheduleHistoryPump = true
+                    }
                     postRestoreComplete = true
+                    if (scheduleHistoryPump) {
+                        scheduleHistoryRecoveryPump()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Launches a single-flight, engine-owned background recovery pump with exponential backoff
+     * whenever pending history work remains (owed history, unacknowledged outbound deliveries,
+     * or deferred inbound deliveries), independent of whether the Devices UI is open.
+     *
+     * Runs inside [scope] so [awaitDrained] and [cancelForWipe] cleanly cancel and join it.
+     */
+    internal fun scheduleHistoryRecoveryPump() {
+        val router = initializedRouter ?: deviceGroupRouter ?: return
+        lifecycleLock.withLock {
+            if (!active) return@withLock
+            if (historyRecoveryJob?.isActive == true) {
+                historyRecoveryRescheduleRequested = true
+                return@withLock
+            }
+            historyRecoveryRescheduleRequested = false
+            historyRecoveryJob = scope.launch {
+                var delayMs = historyRecoveryBaseDelayMsForTest.coerceAtLeast(1L)
+                try {
+                    while (active) {
+                        delay(delayMs)
+                        if (!active) break
+                        val status = try {
+                            router.recoverHistoryAfterRestore()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                            logger.w("History recovery pump stopping after rollback exception: ${e.message}", e)
+                            break
+                        } catch (t: Throwable) {
+                            logger.w("History recovery pump pass failed: ${t.message}", t)
+                            router.state.value.historyStatus
+                        }
+                        if (!status.hasPendingWork) {
+                            val shouldContinue = lifecycleLock.withLock {
+                                if (historyRecoveryRescheduleRequested && active) {
+                                    historyRecoveryRescheduleRequested = false
+                                    delayMs = historyRecoveryBaseDelayMsForTest.coerceAtLeast(1L)
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            if (!shouldContinue) break
+                        } else {
+                            delayMs = (delayMs * 2L).coerceAtMost(HISTORY_RECOVERY_MAX_DELAY_MS)
+                        }
+                    }
+                } finally {
+                    val needsRestart = lifecycleLock.withLock {
+                        if (historyRecoveryJob === coroutineContext[Job]) {
+                            historyRecoveryJob = null
+                        }
+                        val requested = historyRecoveryRescheduleRequested && active
+                        historyRecoveryRescheduleRequested = false
+                        requested
+                    }
+                    if (needsRestart) {
+                        scheduleHistoryRecoveryPump()
+                    }
                 }
             }
         }
@@ -1623,6 +1706,12 @@ class MarmotEngine(
     companion object {
         /** The convergence policy's quiescence window: a pass may settle after one quiet second. */
         const val SETTLE_TICK_MS = 1_000L
+
+        /** Initial backoff delay for engine-owned history recovery retries. */
+        const val HISTORY_RECOVERY_BASE_DELAY_MS = 2_000L
+
+        /** Maximum backoff delay for engine-owned history recovery retries. */
+        const val HISTORY_RECOVERY_MAX_DELAY_MS = 60_000L
 
         /** How many ticks [awaitSettled] gives a pass before handing the wait back to the queue. */
         const val MAX_SETTLE_WAIT_TICKS = 3
