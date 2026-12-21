@@ -48,8 +48,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import mobi.giza.compose.nostr.FailedBroadcastRetryTracker
 import mobi.giza.compose.nostr.normalizedRelayComparisonKey
 import kotlin.time.Clock
@@ -95,6 +97,8 @@ class SynchronizationViewModel(
     internal val reservedConnectedPublishSlots: Int = RESERVED_CONNECTED_PUBLISH_SLOTS,
     internal val maxConcurrentPublishesPerConnectedRelay: Int = MAX_CONCURRENT_PUBLISHES_PER_CONNECTED_RELAY,
     internal val maxConcurrentPublishesPerDisconnectedRelay: Int = MAX_CONCURRENT_PUBLISHES_PER_DISCONNECTED_RELAY,
+    internal val deviceGroupRetryDelay: (Int) -> kotlin.time.Duration =
+        mobi.giza.compose.database.repository.DatabaseNostrRepository::defaultDeviceGroupRetryDelay,
 ): ViewModel() {
 
     val relaysSocketManager = RelaysSocketManager(
@@ -289,6 +293,8 @@ class SynchronizationViewModel(
                         hasRequeuedStaleBroadcasts = true
                         runCatching { nostrRepository.requeueStaleBroadcastNostrEventRequests() }
                             .onFailure { logger.e("Failed to requeue stale broadcasts", it) }
+                        runCatching { nostrRepository.requeueStaleDeviceGroupSyncRequests() }
+                            .onFailure { logger.e("Failed to requeue stale device-group sync retries", it) }
                     }
 
                     // Run the three pumps as children of collectLatest so a wallet switch
@@ -429,7 +435,14 @@ class SynchronizationViewModel(
                     nostrRepository.synchronizeNostrEventRequestProcessed(synchronizeNostrEventRequest)
 
                     launch(Dispatchers.IO) {
+                      val retryAttempt = mobi.giza.compose.database.repository.DatabaseNostrRepository
+                          .parseDeviceGroupRetryAttempt(synchronizeNostrEventRequest.id)
+                      if (retryAttempt > 0) {
+                          val backoff = deviceGroupRetryDelay(retryAttempt)
+                          if (backoff.isPositive()) delay(backoff)
+                      }
                       subscriptionSlots.withPermit {
+                        val inFlightEventJobs = mutableListOf<Job>()
                         try {
                             // Bounded for the same reason the negentropy exchange is: a relay
                             // that answers a REQ with neither EOSE nor CLOSED would otherwise
@@ -441,7 +454,8 @@ class SynchronizationViewModel(
                             ).collect { nostrIncomingMessage ->
                                 when (nostrIncomingMessage) {
                                     is NostrIncomingMessage.EventMessage -> {
-                                        launch(Dispatchers.IO) {
+                                        inFlightEventJobs.removeAll { it.isCompleted }
+                                        inFlightEventJobs += launch(Dispatchers.IO) {
                                             logger.d("Import message: id=${nostrIncomingMessage.nostrEvent?.id?.take(8)}… kind=${nostrIncomingMessage.nostrEvent?.kind}")
                                             nostrIncomingMessage.nostrEvent?.let {
                                                 nostrRepository.saveNostrEvent(
@@ -503,6 +517,11 @@ class SynchronizationViewModel(
                                         CloseCmd(subId = synchronizeNostrEventRequest.id),
                                         synchronizeNostrEventRequest.relayURL
                                     )
+                                }
+                                runCatching {
+                                    withTimeoutOrNull(5_000) {
+                                        inFlightEventJobs.joinAll()
+                                    }
                                 }
                                 // And write down that the relay has finished, on every exit
                                 // too. Before this a request that got EOSE with nothing stayed

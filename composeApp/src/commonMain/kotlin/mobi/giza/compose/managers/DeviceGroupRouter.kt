@@ -995,6 +995,7 @@ class DeviceGroupRouter(
                 manager.subscriptionManager.unsubscribeGroup(nostrGroupId)
             }.onFailure { t ->
                 if (t is CancellationException) throw t
+                if (t is mobi.giza.compose.security.DatabaseStateRollbackException) throw t
                 logger.w("Failed to clean up orphaned partial-join device group ${nostrGroupId.take(8)}…: ${t.message}", t)
             }
         }
@@ -1028,6 +1029,7 @@ class DeviceGroupRouter(
         runCatching { stores.clearPendingInboundLinkWelcomes() }
             .onFailure { t ->
                 if (t is CancellationException) throw t
+                if (t is mobi.giza.compose.security.DatabaseStateRollbackException) throw t
                 logger.w("Failed to clear pending inbound link Welcomes: ${t.message}", t)
             }
     }

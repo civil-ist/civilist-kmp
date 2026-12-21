@@ -41,6 +41,18 @@ interface SynchronizeNostrEventRequestDao {
     @Query("UPDATE SynchronizeNostrEventRequest SET status = :status, updatedAt = :updatedAt WHERE id = :id AND status = 'sent'")
     suspend fun markCompleteIfSent(id: String, status: String, updatedAt: kotlin.time.Instant): Int
 
+    @Query("UPDATE SynchronizeNostrEventRequest SET status = 'pending', updatedAt = :updatedAt WHERE id = :id AND status = 'sent'")
+    suspend fun resetSentToPending(id: String, updatedAt: kotlin.time.Instant): Int
+
+    @Query("UPDATE SynchronizeNostrEventRequest SET status = 'pending', updatedAt = :updatedAt WHERE status = 'sent' AND id LIKE :idPrefixPattern")
+    suspend fun requeueStaleDeviceGroupRetries(idPrefixPattern: String, updatedAt: kotlin.time.Instant): Int
+
+    @Query("UPDATE SynchronizeNostrEventRequest SET status = 'processed', updatedAt = :updatedAt WHERE id = :id AND status IN ('pending', 'sent')")
+    suspend fun markProcessedIfUnsettled(id: String, updatedAt: kotlin.time.Instant): Int
+
+    @Query("SELECT COUNT(*) FROM SynchronizeNostrEventRequest WHERE status IN ('pending', 'sent') AND relayURL = :relayURL AND id LIKE :idPattern AND id != :excludeId")
+    suspend fun countActiveDeviceGroupRetries(idPattern: String, relayURL: String, excludeId: String): Int
+
     @Insert
     suspend fun insert(synchronizeNostrEventRequests: List<mobi.giza.compose.database.model.SynchronizeNostrEventRequest>)
 

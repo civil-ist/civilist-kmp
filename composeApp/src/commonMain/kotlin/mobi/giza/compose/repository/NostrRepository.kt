@@ -187,6 +187,9 @@ interface NostrRepository {
      */
     suspend fun synchronizeNostrEventRequestCompleted(synchronizeNostrEventRequest: SynchronizeNostrEventRequest)
 
+    /** Resets device-group retry requests left in `sent` across shutdown/backoff back to `pending`. */
+    suspend fun requeueStaleDeviceGroupSyncRequests(): Int = 0
+
     suspend fun negentropySynchronizeRequestProcessed(negentropySynchronizeRequest: NegentropySynchronizeRequest)
 
     suspend fun saveBroadcastReceipt(broadcastNostrEventReceipt: BroadcastNostrEventReceipt)
