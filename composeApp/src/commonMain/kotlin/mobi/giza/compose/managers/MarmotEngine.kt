@@ -120,8 +120,11 @@ class MarmotEngine(
     private val obligationStore = RoomPublishObligationStore(database) { active }
     // The factory receives these exact stores, so an injected manager cannot write through another pair.
     internal val manager = managerFactory(store, obligationStore)
-    val groupManager = manager?.groupManager ?: MlsGroupManager(store)
-    val inbound = manager?.inboundProcessor ?: MarmotInboundProcessor(groupManager, KeyPackageRotationManager())
+    val groupManager = manager?.groupManager ?: MlsGroupManager(store, GIZA_ORDINARY_SUPPORTED_COMPONENTS)
+    val inbound = manager?.inboundProcessor ?: MarmotInboundProcessor(
+        groupManager,
+        KeyPackageRotationManager(supportedComponents = GIZA_ORDINARY_SUPPORTED_COMPONENTS),
+    )
     val outbound = manager?.outboundProcessor ?: MarmotOutboundProcessor(groupManager)
 
     /**
@@ -461,6 +464,7 @@ class MarmotEngine(
                     deviceStores?.mls?.listGroups()?.forEach { groupId ->
                         manager.retryPendingPublishObligations(onlyGroupId = groupId)
                     }
+                    deviceGroupRouter?.flushPendingInboundLinkWelcomes()
                     deviceGroupRouter?.flushPendingWelcomes()
                     deviceGroupRouter?.completePendingFirstCommit()
                     postRestoreComplete = true

@@ -59,6 +59,7 @@ import kotlinx.serialization.json.put
 import mobi.giza.compose.extensions.QuartzLogRedaction
 import mobi.giza.compose.extensions.exporterSecret
 import mobi.giza.compose.extensions.parseEventQuietlyOrNull
+import mobi.giza.compose.managers.GIZA_ORDINARY_SUPPORTED_COMPONENTS
 import mobi.giza.compose.managers.GovernanceGate
 import mobi.giza.compose.managers.RetainedEpochAppGuard
 import mobi.giza.compose.managers.applicationSenderIdentity
@@ -202,13 +203,16 @@ class BridgeProfileEngine(
                 ownerPubkey = pubkeyHex,
             )
             openedHistory = initializedHistoryStore
-            val initializedGroupManager = MlsGroupManager(initializedStateStore)
+            val initializedGroupManager = MlsGroupManager(initializedStateStore, GIZA_ORDINARY_SUPPORTED_COMPONENTS)
             stateDirLock = acquiredLock
             stateStore = initializedStateStore
             frostStore = initializedFrostStore
             historyStore = initializedHistoryStore
             groupManager = initializedGroupManager
-            inbound = MarmotInboundProcessor(initializedGroupManager, KeyPackageRotationManager())
+            inbound = MarmotInboundProcessor(
+                initializedGroupManager,
+                KeyPackageRotationManager(supportedComponents = GIZA_ORDINARY_SUPPORTED_COMPONENTS),
+            )
             outbound = MarmotOutboundProcessor(initializedGroupManager)
         } catch (t: Throwable) {
             runCatching { openedHistory?.close() }
@@ -1022,7 +1026,10 @@ class BridgeProfileEngine(
             }
         }
         val now = TimeUtils.now()
-        val bundle = CurrentProfileGroupFactory.createKeyPackage(signer)
+        val bundle = CurrentProfileGroupFactory.createKeyPackage(
+            signer = signer,
+            supportedComponents = GIZA_ORDINARY_SUPPORTED_COMPONENTS,
+        )
         val dTag = stateStore.allBundles().lastOrNull { it.matchesOwner(pubkeyHex) }?.dTag
             ?: KeyPackageUtils.generateRandomDTag()
         val template = KeyPackageEvent.buildCurrentProfileFrom(

@@ -4,6 +4,7 @@ import com.vitorpamplona.marmot.MarmotInboundProcessor
 import com.vitorpamplona.marmot.WelcomeDelivery
 import com.vitorpamplona.marmot.features.devicePairing.PairingDelivery
 import com.vitorpamplona.marmot.features.devicePairing.PairingMessage
+import com.vitorpamplona.marmot.mip02Welcome.MarmotPqWelcomeV1
 import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -23,6 +24,11 @@ import mobi.giza.compose.nostr.DisappearingMessages
 
 /** NIP-17 delivery with Giza's mandatory expiry on both rumor and wrap. */
 object DeviceGroupDelivery {
+    sealed interface UnwrappedWelcome {
+        data class Legacy(val welcome: WelcomeEvent) : UnwrappedWelcome
+        data class Pq(val rumor: Event) : UnwrappedWelcome
+    }
+
     suspend fun wrapPairing(
         message: PairingMessage,
         signer: NostrSigner,
@@ -46,13 +52,29 @@ object DeviceGroupDelivery {
     suspend fun unwrapPairing(wrap: GiftWrapEvent, signer: NostrSigner): PairingDelivery.Received? =
         PairingDelivery.unwrap(wrap, signer)
 
-    suspend fun unwrapWelcome(wrap: GiftWrapEvent, signer: NostrSigner): WelcomeEvent? {
+    suspend fun unwrapWelcome(wrap: GiftWrapEvent, signer: NostrSigner): WelcomeEvent? =
+        (unwrapWelcomeEnvelope(wrap, signer) as? UnwrappedWelcome.Legacy)?.welcome
+
+    suspend fun unwrapWelcomeEnvelope(wrap: GiftWrapEvent, signer: NostrSigner): UnwrappedWelcome? {
         val seal = wrap.unwrapOrNull(signer) as? SealEvent ?: return null
         if (!seal.verify()) return null
         val unsealed = runCatching { seal.unsealRumorThrowing(signer) }.getOrNull() ?: return null
         if (unsealed.pubKey != null && unsealed.pubKey != seal.pubKey) return null
         val rumor = seal.unsealed(unsealed)
-        return if (MarmotInboundProcessor.isWelcomeEvent(rumor) && rumor is WelcomeEvent) rumor else null
+        if (rumor.kind == MarmotPqWelcomeV1.KIND) {
+            val onlyUs =
+                wrap.tags.size == 1 &&
+                    wrap.tags[0].size >= 2 &&
+                    wrap.tags[0][0] == "p" &&
+                    wrap.tags[0][1] == signer.pubKey
+            if (!onlyUs || seal.tags.isNotEmpty() || rumor.tags.isNotEmpty()) return null
+            return UnwrappedWelcome.Pq(rumor)
+        }
+        return if (MarmotInboundProcessor.isWelcomeEvent(rumor) && rumor is WelcomeEvent) {
+            UnwrappedWelcome.Legacy(rumor)
+        } else {
+            null
+        }
     }
 
     @OptIn(ExperimentalEncodingApi::class)

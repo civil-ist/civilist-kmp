@@ -25,6 +25,7 @@ import mobi.giza.compose.database.model.MarmotKeyPackageBundle
 import mobi.giza.compose.database.model.UnsignedNostrEvent
 import mobi.giza.compose.exceptions.MarmotMissingChatGroupException
 import mobi.giza.compose.extensions.toHex
+import mobi.giza.compose.managers.GIZA_ORDINARY_SUPPORTED_COMPONENTS
 import mobi.giza.compose.nostr.DeliveryReceipt
 import mobi.giza.compose.nostr.MarmotDirectMessage
 import mobi.giza.compose.nostr.MarmotProfile
@@ -81,7 +82,10 @@ class DatabaseMarmotRepository(
         val now = TimeUtils.now()
 
         if (MarmotProfile.CURRENT in profiles) {
-            val bundle = CurrentProfileGroupFactory.createKeyPackage(signer)
+            val bundle = CurrentProfileGroupFactory.createKeyPackage(
+                signer = signer,
+                supportedComponents = GIZA_ORDINARY_SUPPORTED_COMPONENTS,
+            )
             val existingForProfile = database.marmotKeyPackageBundleDao()
                 .getAllMarmotKeyPackageBundles(publicKey)
                 .filter { it.profileOrLegacy == MarmotProfile.CURRENT }

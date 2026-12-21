@@ -14,6 +14,7 @@ import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.mls.group.RetainedEpochSecrets
 import com.vitorpamplona.mls.messages.MlsKeyPackage
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.database.GizaDatabase
@@ -30,6 +31,13 @@ data class PendingLinkWelcome(
     val eventJson: String,
 )
 
+data class PendingInboundLinkWelcome(
+    val eventId: String,
+    val keyPackageRef: String,
+    val expiresAt: Long,
+    val eventJson: String,
+)
+
 /** Encrypted, room-independent stores for one account's hidden device group. */
 class DeviceGroupStores(
     private val database: GizaDatabase,
@@ -38,6 +46,9 @@ class DeviceGroupStores(
 ) {
     private val owner = ownerPublicKey.lowercase()
     private val pendingWelcomeMutex = Mutex()
+    private val pendingInboundWelcomeMutex = Mutex()
+    internal var beforeTrustSaveHookForTest: (() -> Unit)? = null
+    internal var beforeInboundWelcomeSaveHookForTest: (() -> Unit)? = null
 
     private fun checkActive() = check(active()) { "The profile's Marmot engine has been retired" }
 
@@ -135,7 +146,10 @@ class DeviceGroupStores(
     val trust = object : DeviceGroupTrustStore {
         override suspend fun load(): DeviceGroupTrust? = loadBlob(TRUST)?.let { DeviceGroupTrust.decode(it) }
 
-        override suspend fun save(trust: DeviceGroupTrust) = saveBlob(TRUST, trust.encode())
+        override suspend fun save(trust: DeviceGroupTrust) {
+            beforeTrustSaveHookForTest?.invoke()
+            saveBlob(TRUST, trust.encode())
+        }
     }
 
     val privateKeyPackages = object : PrivateKeyPackageStore {
@@ -190,6 +204,59 @@ class DeviceGroupStores(
         }
     }
 
+    suspend fun loadPendingInboundLinkWelcomes(): List<PendingInboundLinkWelcome> =
+        loadBlob(PENDING_INBOUND_LINK_WELCOMES)?.let(::decodePendingInboundLinkWelcomes).orEmpty()
+
+    suspend fun savePendingInboundLinkWelcome(welcome: PendingInboundLinkWelcome) {
+        checkActive()
+        val normalized = welcome.copy(
+            eventId = welcome.eventId.lowercase(),
+            keyPackageRef = welcome.keyPackageRef.lowercase(),
+        )
+        pendingInboundWelcomeMutex.withLock {
+            checkActive()
+            val updated = (
+                loadPendingInboundLinkWelcomes()
+                    .filter { it.keyPackageRef == normalized.keyPackageRef && it.eventId != normalized.eventId } +
+                    normalized
+                ).takeLast(MAX_PENDING_INBOUND_LINK_WELCOMES)
+            beforeInboundWelcomeSaveHookForTest?.invoke()
+            saveBlob(PENDING_INBOUND_LINK_WELCOMES, encodePendingInboundLinkWelcomes(updated))
+        }
+    }
+
+    suspend fun removePendingInboundLinkWelcome(eventId: String) {
+        checkActive()
+        val target = eventId.lowercase()
+        pendingInboundWelcomeMutex.withLock {
+            checkActive()
+            val current = loadPendingInboundLinkWelcomes()
+            val remaining = current.filterNot { it.eventId == target }
+            if (remaining.size == current.size) return
+            database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+                val blobDao = database.marmotDeviceGroupBlobDao()
+                if (remaining.isEmpty()) {
+                    blobDao.deleteIgnoringOwnerCase(owner, PENDING_INBOUND_LINK_WELCOMES)
+                } else {
+                    blobDao.upsert(
+                        MarmotDeviceGroupBlob(owner, PENDING_INBOUND_LINK_WELCOMES, encodePendingInboundLinkWelcomes(remaining)),
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun clearPendingInboundLinkWelcomes() {
+        checkActive()
+        pendingInboundWelcomeMutex.withLock {
+            checkActive()
+            if (loadBlob(PENDING_INBOUND_LINK_WELCOMES) == null) return
+            database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+                database.marmotDeviceGroupBlobDao().deleteIgnoringOwnerCase(owner, PENDING_INBOUND_LINK_WELCOMES)
+            }
+        }
+    }
+
     /** Decode every recovery record before startup can replace it with fresh state. */
     suspend fun preflightRecovery(allowCanonicalizationWrite: Boolean = true) {
         val blobDao = database.marmotDeviceGroupBlobDao()
@@ -197,6 +264,7 @@ class DeviceGroupStores(
         val knownValidators: List<Pair<String, (ByteArray) -> Unit>> = listOf(
             KEY_PACKAGE_ROTATION to ::validateRotationSnapshot,
             PENDING_LINK_WELCOMES to { decodePendingLinkWelcomes(it) },
+            PENDING_INBOUND_LINK_WELCOMES to { decodePendingInboundLinkWelcomes(it) },
             TRUST to { DeviceGroupTrust.decode(it) },
             PRIVATE_KEY_PACKAGES to { PrivateKeyPackages.decode(it) },
         )
@@ -315,10 +383,13 @@ class DeviceGroupStores(
         private const val PRIVATE_KEY_PACKAGES = "private_key_packages"
         private const val KEY_PACKAGE_ROTATION = "key_package_rotation"
         private const val PENDING_LINK_WELCOMES = "pending_link_welcomes"
+        private const val PENDING_INBOUND_LINK_WELCOMES = "pending_inbound_link_welcomes"
         private const val RETAINED_EPOCHS_PREFIX = "retained_epochs:"
         private const val RETAINED_EPOCHS_PREFIX_END = "retained_epochs;"
         private const val ROTATION_SNAPSHOT_VERSION = 5
         private const val PENDING_WELCOMES_VERSION = 1
+        private const val PENDING_INBOUND_LINK_WELCOMES_VERSION = 1
+        private const val MAX_PENDING_INBOUND_LINK_WELCOMES = 8
         private const val RETAINED_EPOCHS_VERSION = 1
         private const val MAX_SNAPSHOT_ITEMS = 4096
         private const val MAX_RETAINED_EPOCHS = 64
@@ -434,6 +505,57 @@ class DeviceGroupStores(
                 )
             }
             require(!reader.hasRemaining) { "Trailing data in pending Welcome snapshot" }
+            return entries
+        }
+
+        private fun encodePendingInboundLinkWelcomes(entries: List<PendingInboundLinkWelcome>): ByteArray {
+            require(entries.size <= MAX_PENDING_INBOUND_LINK_WELCOMES) {
+                "Too many pending inbound link Welcomes: ${entries.size}"
+            }
+            val writer = TlsWriter()
+            writer.putUint16(PENDING_INBOUND_LINK_WELCOMES_VERSION)
+            writer.putUint32(entries.size.toLong())
+            entries.forEach { entry ->
+                writer.putOpaque2(entry.eventId.lowercase().encodeToByteArray())
+                writer.putOpaque2(entry.keyPackageRef.lowercase().encodeToByteArray())
+                writer.putUint64(entry.expiresAt)
+                writer.putOpaque4(entry.eventJson.encodeToByteArray())
+            }
+            return writer.toByteArray().also {
+                require(it.size <= MAX_SNAPSHOT_BYTES) {
+                    "Pending inbound Welcome snapshot exceeds maximum size: ${it.size}"
+                }
+            }
+        }
+
+        private fun decodePendingInboundLinkWelcomes(bytes: ByteArray): List<PendingInboundLinkWelcome> {
+            require(bytes.size <= MAX_SNAPSHOT_BYTES) {
+                "Pending inbound Welcome snapshot exceeds maximum size: ${bytes.size}"
+            }
+            val reader = TlsReader(bytes)
+            require(reader.readUint16() == PENDING_INBOUND_LINK_WELCOMES_VERSION) {
+                "Unsupported pending inbound Welcome snapshot"
+            }
+            val count = reader.readUint32().toInt()
+            require(count in 0..MAX_PENDING_INBOUND_LINK_WELCOMES) {
+                "Invalid pending inbound Welcome count: $count"
+            }
+            val entries = List(count) {
+                val eventId = reader.readOpaque2().decodeToString().lowercase()
+                val keyPackageRef = reader.readOpaque2().decodeToString().lowercase()
+                val expiresAt = reader.readUint64()
+                val eventJson = reader.readOpaque4().decodeToString()
+                require(Event.fromJson(eventJson) is GiftWrapEvent) {
+                    "Pending inbound Welcome is not a GiftWrapEvent"
+                }
+                PendingInboundLinkWelcome(
+                    eventId = eventId,
+                    keyPackageRef = keyPackageRef,
+                    expiresAt = expiresAt,
+                    eventJson = eventJson,
+                )
+            }
+            require(!reader.hasRemaining) { "Trailing data in pending inbound Welcome snapshot" }
             return entries
         }
 

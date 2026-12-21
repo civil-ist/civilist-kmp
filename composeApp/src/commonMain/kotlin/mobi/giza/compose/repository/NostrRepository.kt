@@ -187,6 +187,15 @@ interface NostrRepository {
      */
     suspend fun synchronizeNostrEventRequestCompleted(synchronizeNostrEventRequest: SynchronizeNostrEventRequest)
 
+    /** Marks a sync request as actively streaming so multi-event handlers defer `processed` acknowledgement until all handlers settle. */
+    suspend fun beginSynchronizeRequestTracking(synchronizeNostrEventRequest: SynchronizeNostrEventRequest) = Unit
+
+    /** Resets stale `sent` sync requests (from process death or dual-write failure) back to `pending`. */
+    suspend fun requeueStaleSentSynchronizeNostrEventRequests(): Int = 0
+
+    /** Resets a single `sent` sync request back to `pending` (e.g., on backoff/permit cancellation or handler interruption). */
+    suspend fun resetSentSynchronizeNostrEventRequestToPending(synchronizeNostrEventRequest: SynchronizeNostrEventRequest) = Unit
+
     suspend fun negentropySynchronizeRequestProcessed(negentropySynchronizeRequest: NegentropySynchronizeRequest)
 
     suspend fun saveBroadcastReceipt(broadcastNostrEventReceipt: BroadcastNostrEventReceipt)

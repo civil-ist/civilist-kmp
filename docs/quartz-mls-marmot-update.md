@@ -1,12 +1,15 @@
 # quartz, mls-kmp and marmot-kmp: the update that is mostly a change of address
 
-## Current status addendum (2026-12-21, Marmot 3.6)
+## Current status addendum (2026-12-20, Marmot 3.6)
 
 The app has moved to the **marmot-kmp 3.6.0 cohort**: quartz **2.38.0**, MLS **1.7.0**, crypto-kmp
 **2.2.0** and Kotlin **2.5.0**, keeping the strict catalogue pins and frozen multi-target Magpie
-locks aligned across JVM, Android, and iOS. No new feature behavior is enabled in the upgrade;
-`DeviceGroupStores.validateRotationSnapshot` accepts both prior v5 KeyPackage snapshots and
-marmot-kmp 3.6.0's optional trailing `0x8014` wrap-key map.
+locks aligned across JVM, Android, and iOS. Ordinary rooms and the agent bridge explicitly exclude
+`0x8014` (`GIZA_ORDINARY_SUPPORTED_COMPONENTS`), while opt-in device-group linking mints `0x8014`
+wrap keys via `MarmotManager` (`DEVICE_GROUP_SUPPORTED_COMPONENTS`) and accepts both kind-444 and
+kind-442 (`MarmotPqWelcomeV1`) device-link Welcomes. `DeviceGroupStores.validateRotationSnapshot`
+accepts both prior v5 KeyPackage snapshots and marmot-kmp 3.6.0's optional trailing `0x8014`
+wrap-key map.
 
 ## Previous status addendum (2026-12-18, Marmot 3.5)
 

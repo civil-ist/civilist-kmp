@@ -12,6 +12,7 @@ import com.vitorpamplona.marmot.client.MarmotIngestResult
 import com.vitorpamplona.marmot.client.MarmotManager
 import com.vitorpamplona.marmot.client.MarmotPublisher
 import com.vitorpamplona.marmot.client.ingest
+import com.vitorpamplona.marmot.client.ingestPqWelcome
 import com.vitorpamplona.marmot.client.ingestWelcome
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupTrust
 import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupManager
@@ -24,6 +25,7 @@ import com.vitorpamplona.marmot.features.devicePairing.PairingException
 import com.vitorpamplona.marmot.features.devicePairing.PairingMessage
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
 import com.vitorpamplona.marmot.protocolCore.GroupLifecycleState
+import com.vitorpamplona.mls.messages.KeyPackageBundle
 import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -404,6 +406,7 @@ class DeviceGroupRouter(
                         publisher.publish(wrap, relays())
                     }
                     groups.cancelLink(session.sessionId)
+                    clearPendingInboundLinkWelcomesLocked()
                     newDevicePhase = NewDevicePairingPhase.Ended(session.sessionId, DeviceLinkEndReason.TIMED_OUT)
                     newDevice = null
                 }
@@ -427,6 +430,7 @@ class DeviceGroupRouter(
             }
             pendingPairingWraps.keys.filter { it.first == session.sessionId }.forEach { pendingPairingWraps.remove(it) }
             groups.cancelLink(session.sessionId)
+            clearPendingInboundLinkWelcomesLocked()
             val ack = cancel?.let {
                 val wrap = DeviceGroupDelivery.wrapPairing(it, manager.signer, now)
                 publisher.publish(wrap, relays())
@@ -458,6 +462,7 @@ class DeviceGroupRouter(
             }
             if (sessionId != null) {
                 groups.cancelLink(sessionId)
+                clearPendingInboundLinkWelcomesLocked()
             }
             newDevicePhase = NewDevicePairingPhase.Ended(sessionId, DeviceLinkEndReason.CANCELLED)
             refreshSnapshotLocked()
@@ -623,11 +628,13 @@ class DeviceGroupRouter(
                     val wrap = DeviceGroupDelivery.wrapPairing(cancel, manager.signer, now)
                     if (!publisher.publish(wrap, relays())) logger.w("Pairing ${cancel.kind} was not acknowledged")
                     groups.cancelLink(session.sessionId)
+                    clearPendingInboundLinkWelcomesLocked()
                     newDevicePhase = NewDevicePairingPhase.Ended(session.sessionId, DeviceLinkEndReason.TIMED_OUT)
                     newDevice = null
                 } ?: run {
                     if (session.endReason() == PairingEndReason.Timeout) {
                         groups.cancelLink(session.sessionId)
+                        clearPendingInboundLinkWelcomesLocked()
                         newDevicePhase = NewDevicePairingPhase.Ended(session.sessionId, DeviceLinkEndReason.TIMED_OUT)
                         newDevice = null
                     }
@@ -661,6 +668,7 @@ class DeviceGroupRouter(
             groups.trust().pendingLink?.let { pending ->
                 if (now >= pending.waitUntil) {
                     groups.cancelLink(pending.link.sessionId)
+                    clearPendingInboundLinkWelcomesLocked()
                     if (newDevicePhase is NewDevicePairingPhase.WaitingForWelcome ||
                         newDevicePhase is NewDevicePairingPhase.WaitingForOtherDevice
                     ) {
@@ -674,6 +682,7 @@ class DeviceGroupRouter(
             groups.deviceGroupNostrId()?.let { groupId ->
                 manager.retryPendingPublishObligations(onlyGroupId = groupId)
             }
+            flushPendingInboundLinkWelcomesLocked()
             flushPendingWelcomesLocked()
             completePendingFirstCommitLocked()
             refreshSnapshotLocked()
@@ -769,6 +778,7 @@ class DeviceGroupRouter(
                 stores.loadPendingLinkWelcomes().forEach { pending ->
                     stores.removePendingLinkWelcome(pending.eventId)
                 }
+                clearPendingInboundLinkWelcomesLocked()
             }
             groups.resetLocalCopy()
             newDevice = null
@@ -782,6 +792,13 @@ class DeviceGroupRouter(
             newDevicePhase = NewDevicePairingPhase.Idle
             refreshSnapshotLocked()
         }
+    }
+
+    /** Retries any durably retained inbound device-link Welcomes after engine startup. */
+    suspend fun flushPendingInboundLinkWelcomes() = mutex.withLock {
+        check(engine.isActive) { "The profile's Marmot engine has been retired" }
+        flushPendingInboundLinkWelcomesLocked()
+        refreshSnapshotLocked()
     }
 
     /** Retries any durably persisted device-link Welcomes whose Add commits have applied. */
@@ -802,37 +819,219 @@ class DeviceGroupRouter(
     internal suspend fun awaitIdle() = mutex.withLock {}
 
     /** Handles pairing and a reserved device-link Welcome; ordinary wraps return false. */
-    suspend fun onGiftWrap(wrap: GiftWrapEvent): Boolean {
+    suspend fun onGiftWrap(wrap: GiftWrapEvent): Boolean =
+        onGiftWrapOutcome(wrap) != DeviceGroupRouteOutcome.NOT_HIDDEN
+
+    internal suspend fun onGiftWrapOutcome(wrap: GiftWrapEvent): DeviceGroupRouteOutcome {
         engine.ensureRestored()
         return mutex.withLock {
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
-            DeviceGroupDelivery.unwrapPairing(wrap, manager.signer)?.let { received ->
-                onPairing(received.message, received.createdAt)
-                refreshSnapshotLocked()
-                return@withLock true
-            }
-            val welcome = DeviceGroupDelivery.unwrapWelcome(wrap, manager.signer) ?: return@withLock false
-            val reserved = groups.isReservedForLink(welcome.keyPackageEventId())
-            val confirmedGroup = welcome.nostrGroupId()?.let { groups.isOwnDeviceGroup(it) } == true
-            if (!reserved && !confirmedGroup) return@withLock false
-            val activeSessionId = newDevice?.sessionId ?: groups.trust().pendingLink?.link?.sessionId
-            when (val result = manager.ingestWelcome(welcome)) {
-                is MarmotIngestResult.JoinedGroup -> {
-                    newDevice = null
-                    linkedSessionId = activeSessionId
-                    newDevicePhase = NewDevicePairingPhase.FinishingFirstCommit(activeSessionId)
-                    completePendingFirstCommitLocked()
-                }
-                is MarmotIngestResult.Failure -> {
-                    logger.w("Device-link Welcome failed closed: ${result.message}")
-                }
-                else -> {
-                    completePendingFirstCommitLocked()
+            processGiftWrapLocked(wrap, fromPendingReplay = false).also { outcome ->
+                if (outcome != DeviceGroupRouteOutcome.NOT_HIDDEN) {
+                    refreshSnapshotLocked()
                 }
             }
-            refreshSnapshotLocked()
-            true
         }
+    }
+
+    private suspend fun processGiftWrapLocked(
+        wrap: GiftWrapEvent,
+        fromPendingReplay: Boolean,
+    ): DeviceGroupRouteOutcome {
+        DeviceGroupDelivery.unwrapPairing(wrap, manager.signer)?.let { received ->
+            onPairing(received.message, received.createdAt)
+            return DeviceGroupRouteOutcome.CONSUMED
+        }
+        return when (val unwrapped = DeviceGroupDelivery.unwrapWelcomeEnvelope(wrap, manager.signer)) {
+            null -> DeviceGroupRouteOutcome.NOT_HIDDEN
+            is DeviceGroupDelivery.UnwrappedWelcome.Legacy -> {
+                val welcome = unwrapped.welcome
+                val reserved = groups.isReservedForLink(welcome.keyPackageEventId())
+                val confirmedGroup = welcome.nostrGroupId()?.let { groups.isOwnDeviceGroup(it) } == true
+                if (!reserved && !confirmedGroup) return DeviceGroupRouteOutcome.NOT_HIDDEN
+                val trust = groups.trust()
+                val pending = if (reserved) trust.pendingLink else null
+                val activeSessionId = newDevice?.sessionId ?: trust.pendingLink?.link?.sessionId
+                val welcomeBytes = if (pending != null) {
+                    runCatching { Base64.decode(welcome.welcomeBase64()) }.getOrNull()
+                } else {
+                    null
+                }
+                val bundle = pending?.let {
+                    runCatching { it.link.keyPackageRef.hexToByteArray() }.getOrNull()
+                        ?.let { refBytes -> manager.keyPackageRotationManager.findBundleByRef(refBytes) }
+                }
+                if (pending != null) cleanupOrphanedPendingLinkGroupLocked(pending)
+                handleDeviceLinkWelcomeResultLocked(
+                    result = manager.ingestWelcome(welcome),
+                    activeSessionId = activeSessionId,
+                    wrap = wrap,
+                    pending = pending,
+                    welcomeBytes = welcomeBytes,
+                    bundle = bundle,
+                    fromPendingReplay = fromPendingReplay,
+                )
+            }
+            is DeviceGroupDelivery.UnwrappedWelcome.Pq -> {
+                val (bundle, payload) = manager.inboundProcessor
+                    .pqWelcomeTarget(unwrapped.rumor, manager.signer.pubKey)
+                    .getOrNull() ?: return DeviceGroupRouteOutcome.NOT_HIDDEN
+                val ref = bundle.keyPackage.reference()
+                val refHex = ref.toHexKey()
+                val eventId = manager.keyPackageRotationManager.eventIdForRef(ref)
+                val trust = groups.trust()
+                val reserved = eventId != null && groups.isReservedForLink(eventId)
+                val alreadyLinked = trust.linkedKeyPackageRef == refHex || trust.move?.linkedKeyPackageRef == refHex
+                if (!reserved && !alreadyLinked) return DeviceGroupRouteOutcome.NOT_HIDDEN
+                if (alreadyLinked && !reserved) {
+                    completePendingFirstCommitLocked()
+                    if (trust.pendingLink == null) clearPendingInboundLinkWelcomesLocked()
+                    DeviceGroupRouteOutcome.CONSUMED
+                } else {
+                    val pending = trust.pendingLink
+                    val activeSessionId = newDevice?.sessionId ?: pending?.link?.sessionId
+                    if (pending != null) cleanupOrphanedPendingLinkGroupLocked(pending)
+                    handleDeviceLinkWelcomeResultLocked(
+                        result = manager.ingestPqWelcome(unwrapped.rumor),
+                        activeSessionId = activeSessionId,
+                        wrap = wrap,
+                        pending = pending,
+                        welcomeBytes = payload.mlsWelcome,
+                        bundle = bundle,
+                        fromPendingReplay = fromPendingReplay,
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun handleDeviceLinkWelcomeResultLocked(
+        result: MarmotIngestResult,
+        activeSessionId: HexKey?,
+        wrap: GiftWrapEvent,
+        pending: DeviceGroupTrust.PendingLink?,
+        welcomeBytes: ByteArray?,
+        bundle: KeyPackageBundle?,
+        fromPendingReplay: Boolean,
+    ): DeviceGroupRouteOutcome = when (result) {
+        is MarmotIngestResult.JoinedGroup -> {
+            newDevice = null
+            linkedSessionId = activeSessionId
+            newDevicePhase = NewDevicePairingPhase.FinishingFirstCommit(activeSessionId)
+            completePendingFirstCommitLocked()
+            clearPendingInboundLinkWelcomesLocked()
+            DeviceGroupRouteOutcome.CONSUMED
+        }
+        is MarmotIngestResult.Failure -> {
+            val canRetry = pending != null &&
+                clock() < pending.waitUntil &&
+                welcomeBytes != null &&
+                bundle != null &&
+                DeviceGroupRoutingGuard.isValidPendingLinkWelcome(welcomeBytes, bundle, pending.link)
+            if (!canRetry || pending == null) {
+                logger.w("Device-link Welcome failed closed: ${result.message}")
+                DeviceGroupRouteOutcome.CONSUMED
+            } else {
+                cleanupOrphanedPendingLinkGroupLocked(pending)
+                if (fromPendingReplay) {
+                    logger.w("Retrying retained device-link Welcome later after failure: ${result.message}")
+                    DeviceGroupRouteOutcome.DEFER_RETRY
+                } else {
+                    val stores = deviceStores
+                    if (stores == null) {
+                        logger.w("Deferring device-link Welcome without local store after retryable failure: ${result.message}")
+                        DeviceGroupRouteOutcome.DEFER_RETRY
+                    } else {
+                        try {
+                            stores.savePendingInboundLinkWelcome(
+                                PendingInboundLinkWelcome(
+                                    eventId = wrap.id,
+                                    keyPackageRef = pending.link.keyPackageRef,
+                                    expiresAt = pending.waitUntil,
+                                    eventJson = wrap.toJson(),
+                                ),
+                            )
+                            logger.w("Retained device-link Welcome ${wrap.id.take(8)}… after retryable failure: ${result.message}")
+                            DeviceGroupRouteOutcome.CONSUMED
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            logger.w("Failed to retain device-link Welcome after retryable failure; deferring sync ack: ${t.message}", t)
+                            DeviceGroupRouteOutcome.DEFER_RETRY
+                        }
+                    }
+                }
+            }
+        }
+        else -> {
+            completePendingFirstCommitLocked()
+            DeviceGroupRouteOutcome.CONSUMED
+        }
+    }
+
+    /**
+     * Rolls back an orphaned MLS group adopted by `joinLinkWelcome` when persisting trust (or
+     * recovering after a crash between `adoptJoinedDeviceGroup` and `saveTrust`) left `pendingLink`
+     * open and `trustedNostrGroupId` unset, so replay can re-adopt cleanly without hitting
+     * `Group <nostrGroupId> already exists`.
+     */
+    private suspend fun cleanupOrphanedPendingLinkGroupLocked(pending: DeviceGroupTrust.PendingLink) {
+        val trust = groups.trust()
+        val protectedIds = setOfNotNull(
+            trust.trustedNostrGroupId?.lowercase(),
+            trust.move?.nostrGroupId?.lowercase(),
+        )
+        val targetMlsGroupId = pending.link.deviceGroupId.lowercase()
+        for (nostrGroupId in manager.groupManager.activeGroupIds()) {
+            if (nostrGroupId.lowercase() in protectedIds) continue
+            val mlsGroupId = manager.groupManager.getGroup(nostrGroupId)?.groupId?.toHexKey()?.lowercase()
+            if (mlsGroupId != targetMlsGroupId) continue
+            val isOrdinaryRoom = database.chatRoomDao().exists(database.marmotRoutingDao().chatRoomIdFor(nostrGroupId))
+            if (isOrdinaryRoom) continue
+            runCatching {
+                manager.groupManager.removeGroupState(nostrGroupId)
+                manager.subscriptionManager.unsubscribeGroup(nostrGroupId)
+            }.onFailure { t ->
+                if (t is CancellationException) throw t
+                if (t is mobi.giza.compose.security.DatabaseStateRollbackException) throw t
+                logger.w("Failed to clean up orphaned partial-join device group ${nostrGroupId.take(8)}…: ${t.message}", t)
+            }
+        }
+    }
+
+    private suspend fun flushPendingInboundLinkWelcomesLocked() {
+        val stores = deviceStores ?: return
+        val pending = stores.loadPendingInboundLinkWelcomes()
+        if (pending.isEmpty()) return
+        val now = clock()
+        for (entry in pending) {
+            val trustPending = groups.trust().pendingLink
+            if (trustPending == null || entry.keyPackageRef != trustPending.link.keyPackageRef || now >= entry.expiresAt) {
+                stores.removePendingInboundLinkWelcome(entry.eventId)
+                continue
+            }
+            val wrap = runCatching { Event.fromJson(entry.eventJson) as? GiftWrapEvent }.getOrNull()
+            if (wrap == null) {
+                stores.removePendingInboundLinkWelcome(entry.eventId)
+                continue
+            }
+            val outcome = processGiftWrapLocked(wrap, fromPendingReplay = true)
+            if (outcome != DeviceGroupRouteOutcome.DEFER_RETRY || groups.trust().pendingLink == null) {
+                stores.removePendingInboundLinkWelcome(entry.eventId)
+            }
+        }
+    }
+
+    private suspend fun clearPendingInboundLinkWelcomesLocked() {
+        val stores = deviceStores ?: return
+        runCatching { stores.clearPendingInboundLinkWelcomes() }
+            .onFailure { t ->
+                if (t is CancellationException) throw t
+                if (t is mobi.giza.compose.security.DatabaseStateRollbackException) throw t
+                logger.w("Failed to clear pending inbound link Welcomes: ${t.message}", t)
+            }
     }
 
     /** Handles hidden kind:445 traffic before ordinary indexing, with no generic-storage fallback. */
@@ -882,6 +1081,7 @@ class DeviceGroupRouter(
                 is NewDevicePairing.Event.Ended -> {
                     pendingPairingWraps.keys.filter { it.first == session.sessionId }.forEach { pendingPairingWraps.remove(it) }
                     groups.cancelLink(session.sessionId)
+                    clearPendingInboundLinkWelcomesLocked()
                     event.cancel?.let { cancel ->
                         val wrap = DeviceGroupDelivery.wrapPairing(cancel, manager.signer, now)
                         if (!publisher.publish(wrap, relays())) logger.w("Pairing ${cancel.kind} was not acknowledged")
