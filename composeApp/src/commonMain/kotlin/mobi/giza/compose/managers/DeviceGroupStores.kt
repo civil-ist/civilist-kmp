@@ -2,6 +2,8 @@ package mobi.giza.compose.managers
 
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupTrust
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupTrustStore
+import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupWork
+import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupWorkStore
 import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupConfig
 import com.vitorpamplona.marmot.features.deviceGroup.PrivateKeyPackageStore
 import com.vitorpamplona.marmot.features.deviceGroup.PrivateKeyPackages
@@ -13,6 +15,7 @@ import com.vitorpamplona.mls.group.MlsGroupState
 import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.mls.group.RetainedEpochSecrets
 import com.vitorpamplona.mls.messages.MlsKeyPackage
+import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import kotlinx.coroutines.sync.Mutex
@@ -38,6 +41,20 @@ data class PendingInboundLinkWelcome(
     val eventJson: String,
 )
 
+data class PendingHistoryDelivery(
+    val eventId: String,
+    val chatNostrGroupId: String,
+    val relays: List<String>,
+    val expiresAt: Long,
+    val eventJson: String,
+)
+
+data class HistoryGroupMeta(
+    val epochs: Map<String, Long> = emptyMap(),
+    val expiries: Map<String, Long> = emptyMap(),
+    val incomplete: Boolean = false,
+)
+
 /** Encrypted, room-independent stores for one account's hidden device group. */
 class DeviceGroupStores(
     private val database: GizaDatabase,
@@ -45,10 +62,14 @@ class DeviceGroupStores(
     private val active: () -> Boolean = { true },
 ) {
     private val owner = ownerPublicKey.lowercase()
+    val ownerPublicKey: String get() = owner
     private val pendingWelcomeMutex = Mutex()
     private val pendingInboundWelcomeMutex = Mutex()
+    private val pendingHistoryDeliveryMutex = Mutex()
+    private val historyMetaMutex = Mutex()
     internal var beforeTrustSaveHookForTest: (() -> Unit)? = null
     internal var beforeInboundWelcomeSaveHookForTest: (() -> Unit)? = null
+    internal var beforeWorkSaveHookForTest: (() -> Unit)? = null
 
     private fun checkActive() = check(active()) { "The profile's Marmot engine has been retired" }
 
@@ -171,6 +192,183 @@ class DeviceGroupStores(
         }
     }
 
+    val work = object : DeviceGroupWorkStore {
+        override suspend fun load(): DeviceGroupWork? = loadBlob(DEVICE_GROUP_WORK)?.let { DeviceGroupWork.decode(it) }
+
+        override suspend fun save(work: DeviceGroupWork) {
+            beforeWorkSaveHookForTest?.invoke()
+            saveBlob(DEVICE_GROUP_WORK, work.encode())
+        }
+    }
+
+    suspend fun loadPendingHistoryDeliveries(): List<PendingHistoryDelivery> =
+        loadBlob(PENDING_HISTORY_DELIVERIES)?.let(::decodePendingHistoryDeliveries).orEmpty()
+
+    suspend fun savePendingHistoryDeliveries(deliveries: List<PendingHistoryDelivery>) {
+        if (deliveries.isEmpty()) return
+        checkActive()
+        pendingHistoryDeliveryMutex.withLock {
+            checkActive()
+            val normalized = deliveries.map {
+                it.copy(
+                    eventId = it.eventId.lowercase(),
+                    chatNostrGroupId = it.chatNostrGroupId.lowercase(),
+                )
+            }
+            val incomingIds = normalized.mapTo(HashSet()) { it.eventId }
+            val merged = (
+                loadPendingHistoryDeliveries().filterNot { it.eventId in incomingIds } + normalized
+                ).takeLast(MAX_PENDING_HISTORY_DELIVERIES)
+            saveBlob(PENDING_HISTORY_DELIVERIES, encodePendingHistoryDeliveries(merged))
+        }
+    }
+
+    suspend fun removePendingHistoryDelivery(eventId: String) {
+        checkActive()
+        val target = eventId.lowercase()
+        pendingHistoryDeliveryMutex.withLock {
+            checkActive()
+            val current = loadPendingHistoryDeliveries()
+            val remaining = current.filterNot { it.eventId == target }
+            if (remaining.size == current.size) return
+            database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+                val blobDao = database.marmotDeviceGroupBlobDao()
+                if (remaining.isEmpty()) {
+                    blobDao.deleteIgnoringOwnerCase(owner, PENDING_HISTORY_DELIVERIES)
+                } else {
+                    blobDao.upsert(
+                        MarmotDeviceGroupBlob(
+                            owner,
+                            PENDING_HISTORY_DELIVERIES,
+                            encodePendingHistoryDeliveries(remaining),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun loadHistoryGroupMeta(nostrGroupId: String): HistoryGroupMeta =
+        loadBlob(historyMetaBlobName(nostrGroupId))?.let(::decodeHistoryGroupMeta) ?: HistoryGroupMeta()
+
+    suspend fun loadIncompleteHistoryGroups(): Set<String> {
+        val blobs = database.marmotDeviceGroupBlobDao().getByNameRange(owner, HISTORY_META_PREFIX, HISTORY_META_PREFIX_END)
+        val result = linkedSetOf<String>()
+        for (blob in blobs) {
+            val groupId = blob.name.removePrefix(HISTORY_META_PREFIX).lowercase()
+            if (groupId.isEmpty()) continue
+            if (decodeHistoryGroupMeta(blob.bytes).incomplete) {
+                result += groupId
+            }
+        }
+        return result
+    }
+
+    suspend fun recordHistoryEventMeta(
+        nostrGroupId: String,
+        eventId: String,
+        epoch: Long? = null,
+        expiresAt: Long? = null,
+    ) {
+        if (epoch == null && expiresAt == null) return
+        checkActive()
+        val normalizedGroupId = nostrGroupId.lowercase()
+        val normalizedEventId = eventId.lowercase()
+        historyMetaMutex.withLock {
+            checkActive()
+            val current = loadHistoryGroupMeta(normalizedGroupId)
+            val nextEpochs = if (epoch != null) {
+                val updated = LinkedHashMap(current.epochs)
+                updated.remove(normalizedEventId)
+                updated[normalizedEventId] = epoch
+                trimBoundedMap(updated, MAX_HISTORY_META_ENTRIES)
+            } else {
+                current.epochs
+            }
+            val nextExpiries = if (expiresAt != null) {
+                val updated = LinkedHashMap(current.expiries)
+                updated.remove(normalizedEventId)
+                updated[normalizedEventId] = expiresAt
+                trimBoundedMap(updated, MAX_HISTORY_META_ENTRIES)
+            } else {
+                current.expiries
+            }
+            if (nextEpochs == current.epochs && nextExpiries == current.expiries) return
+            val encoded = encodeHistoryGroupMeta(current.copy(epochs = nextEpochs, expiries = nextExpiries))
+            // Directly upsert through EncryptedMarmotDeviceGroupBlobDao (AEAD-encrypted) so
+            // live room transactions that already hold a monotonic state-epoch advance do not nest.
+            database.marmotDeviceGroupBlobDao().upsert(
+                MarmotDeviceGroupBlob(owner, historyMetaBlobName(normalizedGroupId), encoded),
+            )
+        }
+    }
+
+    suspend fun markHistoryIncomplete(nostrGroupId: String, incomplete: Boolean) {
+        checkActive()
+        val normalizedGroupId = nostrGroupId.lowercase()
+        historyMetaMutex.withLock {
+            checkActive()
+            val current = loadHistoryGroupMeta(normalizedGroupId)
+            if (current.incomplete == incomplete) return
+            val encoded = encodeHistoryGroupMeta(current.copy(incomplete = incomplete))
+            database.marmotDeviceGroupBlobDao().upsert(
+                MarmotDeviceGroupBlob(owner, historyMetaBlobName(normalizedGroupId), encoded),
+            )
+        }
+    }
+
+    suspend fun removeHistoryEventMeta(nostrGroupId: String, eventIds: Set<String>) {
+        if (eventIds.isEmpty()) return
+        checkActive()
+        val normalizedGroupId = nostrGroupId.lowercase()
+        val normalizedIds = eventIds.mapTo(HashSet()) { it.lowercase() }
+        historyMetaMutex.withLock {
+            checkActive()
+            val current = loadHistoryGroupMeta(normalizedGroupId)
+            val nextEpochs = current.epochs.filterKeys { it !in normalizedIds }
+            val nextExpiries = current.expiries.filterKeys { it !in normalizedIds }
+            if (nextEpochs.size == current.epochs.size && nextExpiries.size == current.expiries.size) return
+            val blobName = historyMetaBlobName(normalizedGroupId)
+            if (nextEpochs.isEmpty() && nextExpiries.isEmpty() && !current.incomplete) {
+                database.marmotDeviceGroupBlobDao().delete(owner, blobName)
+            } else {
+                val encoded = encodeHistoryGroupMeta(current.copy(epochs = nextEpochs, expiries = nextExpiries))
+                database.marmotDeviceGroupBlobDao().upsert(MarmotDeviceGroupBlob(owner, blobName, encoded))
+            }
+        }
+    }
+
+    suspend fun deleteHistoryGroupMeta(nostrGroupId: String) {
+        checkActive()
+        val normalizedGroupId = nostrGroupId.lowercase()
+        historyMetaMutex.withLock {
+            checkActive()
+            database.marmotDeviceGroupBlobDao().delete(owner, historyMetaBlobName(normalizedGroupId))
+        }
+    }
+
+    suspend fun clearWorkAndHistory() {
+        checkActive()
+        pendingHistoryDeliveryMutex.withLock {
+            historyMetaMutex.withLock {
+                checkActive()
+                val historyBlobs = database.marmotDeviceGroupBlobDao()
+                    .getByNameRange(owner, HISTORY_META_PREFIX, HISTORY_META_PREFIX_END)
+                val hasWork = loadBlob(DEVICE_GROUP_WORK) != null
+                val hasPending = loadBlob(PENDING_HISTORY_DELIVERIES) != null
+                if (!hasWork && !hasPending && historyBlobs.isEmpty()) return
+                database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+                    val blobDao = database.marmotDeviceGroupBlobDao()
+                    blobDao.deleteIgnoringOwnerCase(owner, DEVICE_GROUP_WORK)
+                    blobDao.deleteIgnoringOwnerCase(owner, PENDING_HISTORY_DELIVERIES)
+                    historyBlobs.forEach { blob ->
+                        blobDao.deleteIgnoringOwnerCase(owner, blob.name)
+                    }
+                }
+            }
+        }
+    }
+
     suspend fun loadPendingLinkWelcomes(): List<PendingLinkWelcome> =
         loadBlob(PENDING_LINK_WELCOMES)?.let(::decodePendingLinkWelcomes).orEmpty()
 
@@ -265,6 +463,8 @@ class DeviceGroupStores(
             KEY_PACKAGE_ROTATION to ::validateRotationSnapshot,
             PENDING_LINK_WELCOMES to { decodePendingLinkWelcomes(it) },
             PENDING_INBOUND_LINK_WELCOMES to { decodePendingInboundLinkWelcomes(it) },
+            PENDING_HISTORY_DELIVERIES to { decodePendingHistoryDeliveries(it) },
+            DEVICE_GROUP_WORK to { DeviceGroupWork.decode(it) },
             TRUST to { DeviceGroupTrust.decode(it) },
             PRIVATE_KEY_PACKAGES to { PrivateKeyPackages.decode(it) },
         )
@@ -273,6 +473,22 @@ class DeviceGroupStores(
             validator(blob.bytes)
             if (blob.ownerPublicKey != owner) {
                 legacyKnownBlobs += blob
+            }
+        }
+
+        val historyMetaBlobs = blobDao.getByNameRange(owner, HISTORY_META_PREFIX, HISTORY_META_PREFIX_END)
+        val seenHistoryMetaGroups = hashSetOf<String>()
+        val nonCanonicalHistoryMetaBlobs = mutableListOf<MarmotDeviceGroupBlob>()
+        for (blob in historyMetaBlobs) {
+            val suffix = blob.name.removePrefix(HISTORY_META_PREFIX)
+            require(suffix.isNotEmpty()) { "Missing group id in history metadata blob name" }
+            val normalizedGroupId = suffix.lowercase()
+            check(seenHistoryMetaGroups.add(normalizedGroupId)) {
+                "Duplicate case-variant history metadata blobs for $normalizedGroupId"
+            }
+            decodeHistoryGroupMeta(blob.bytes)
+            if (blob.ownerPublicKey != owner || suffix != normalizedGroupId) {
+                nonCanonicalHistoryMetaBlobs += blob
             }
         }
 
@@ -341,6 +557,7 @@ class DeviceGroupStores(
         if (
             allowCanonicalizationWrite && (
                 legacyKnownBlobs.isNotEmpty() ||
+                nonCanonicalHistoryMetaBlobs.isNotEmpty() ||
                 nonCanonicalRetainedBlobs.isNotEmpty() ||
                 nonCanonicalStates.isNotEmpty() ||
                 groupsNeedingLegacyCanonicalization.isNotEmpty()
@@ -350,6 +567,13 @@ class DeviceGroupStores(
             database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
                 legacyKnownBlobs.forEach { blob ->
                     blobDao.upsert(blob.copy(ownerPublicKey = owner))
+                }
+                nonCanonicalHistoryMetaBlobs.forEach { blob ->
+                    val canonicalName = historyMetaBlobName(blob.name.removePrefix(HISTORY_META_PREFIX))
+                    if (blob.name != canonicalName) {
+                        blobDao.deleteIgnoringOwnerCase(owner, blob.name)
+                    }
+                    blobDao.upsert(MarmotDeviceGroupBlob(owner, canonicalName, blob.bytes))
                 }
                 nonCanonicalRetainedBlobs.forEach { blob ->
                     val canonicalName = retainedEpochsBlobName(blob.name.removePrefix(RETAINED_EPOCHS_PREFIX))
@@ -376,26 +600,158 @@ class DeviceGroupStores(
         privateKeyPackageStore = privateKeyPackages,
         relays = relays,
         relayProvider = relayProvider,
+        workStore = work,
     )
 
     companion object {
         private const val TRUST = "trust"
         private const val PRIVATE_KEY_PACKAGES = "private_key_packages"
         private const val KEY_PACKAGE_ROTATION = "key_package_rotation"
+        private const val DEVICE_GROUP_WORK = "device_group_work"
         private const val PENDING_LINK_WELCOMES = "pending_link_welcomes"
         private const val PENDING_INBOUND_LINK_WELCOMES = "pending_inbound_link_welcomes"
+        private const val PENDING_HISTORY_DELIVERIES = "pending_history_deliveries"
         private const val RETAINED_EPOCHS_PREFIX = "retained_epochs:"
         private const val RETAINED_EPOCHS_PREFIX_END = "retained_epochs;"
+        private const val HISTORY_META_PREFIX = "history_meta:"
+        private const val HISTORY_META_PREFIX_END = "history_meta;"
         private const val ROTATION_SNAPSHOT_VERSION = 5
         private const val PENDING_WELCOMES_VERSION = 1
         private const val PENDING_INBOUND_LINK_WELCOMES_VERSION = 1
+        private const val PENDING_HISTORY_DELIVERIES_VERSION = 1
+        private const val HISTORY_META_VERSION = 1
         private const val MAX_PENDING_INBOUND_LINK_WELCOMES = 8
+        private const val MAX_PENDING_HISTORY_DELIVERIES = 256
+        private const val MAX_HISTORY_META_ENTRIES = 16_384
         private const val RETAINED_EPOCHS_VERSION = 1
         private const val MAX_SNAPSHOT_ITEMS = 4096
         private const val MAX_RETAINED_EPOCHS = 64
         internal const val MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
 
         private fun retainedEpochsBlobName(groupId: String): String = "$RETAINED_EPOCHS_PREFIX${groupId.lowercase()}"
+
+        private fun historyMetaBlobName(groupId: String): String = "$HISTORY_META_PREFIX${groupId.lowercase()}"
+
+        private fun trimBoundedMap(map: LinkedHashMap<String, Long>, maxSize: Int): Map<String, Long> {
+            while (map.size > maxSize) {
+                val oldest = map.keys.firstOrNull() ?: break
+                map.remove(oldest)
+            }
+            return map
+        }
+
+        private fun encodePendingHistoryDeliveries(entries: List<PendingHistoryDelivery>): ByteArray {
+            require(entries.size <= MAX_PENDING_HISTORY_DELIVERIES) {
+                "Too many pending history deliveries: ${entries.size}"
+            }
+            val writer = TlsWriter()
+            writer.putUint16(PENDING_HISTORY_DELIVERIES_VERSION)
+            writer.putUint32(entries.size.toLong())
+            entries.forEach { entry ->
+                writer.putOpaque2(entry.eventId.lowercase().encodeToByteArray())
+                writer.putOpaque2(entry.chatNostrGroupId.lowercase().encodeToByteArray())
+                require(entry.relays.size <= MAX_SNAPSHOT_ITEMS) { "Too many history delivery relays: ${entry.relays.size}" }
+                writer.putUint32(entry.relays.size.toLong())
+                entry.relays.forEach { relay -> writer.putOpaque2(relay.encodeToByteArray()) }
+                writer.putUint64(entry.expiresAt)
+                writer.putOpaque4(entry.eventJson.encodeToByteArray())
+            }
+            return writer.toByteArray().also {
+                require(it.size <= MAX_SNAPSHOT_BYTES) {
+                    "Pending history deliveries snapshot exceeds maximum size: ${it.size}"
+                }
+            }
+        }
+
+        private fun decodePendingHistoryDeliveries(bytes: ByteArray): List<PendingHistoryDelivery> {
+            require(bytes.size <= MAX_SNAPSHOT_BYTES) {
+                "Pending history deliveries snapshot exceeds maximum size: ${bytes.size}"
+            }
+            val reader = TlsReader(bytes)
+            require(reader.readUint16() == PENDING_HISTORY_DELIVERIES_VERSION) {
+                "Unsupported pending history deliveries snapshot"
+            }
+            val count = reader.readUint32().toInt()
+            require(count in 0..MAX_PENDING_HISTORY_DELIVERIES) {
+                "Invalid pending history deliveries count: $count"
+            }
+            val entries = List(count) {
+                val eventId = reader.readOpaque2().decodeToString().lowercase()
+                val chatNostrGroupId = reader.readOpaque2().decodeToString().lowercase()
+                val relayCount = reader.readUint32().toInt()
+                require(relayCount in 0..MAX_SNAPSHOT_ITEMS) { "Invalid history delivery relay count: $relayCount" }
+                val relays = List(relayCount) { reader.readOpaque2().decodeToString() }
+                val expiresAt = reader.readUint64()
+                val eventJson = reader.readOpaque4().decodeToString()
+                require(Event.fromJson(eventJson) is GroupEvent) {
+                    "Pending history delivery is not a GroupEvent"
+                }
+                PendingHistoryDelivery(
+                    eventId = eventId,
+                    chatNostrGroupId = chatNostrGroupId,
+                    relays = relays,
+                    expiresAt = expiresAt,
+                    eventJson = eventJson,
+                )
+            }
+            require(!reader.hasRemaining) { "Trailing data in pending history deliveries snapshot" }
+            return entries
+        }
+
+        private fun encodeHistoryGroupMeta(meta: HistoryGroupMeta): ByteArray {
+            require(meta.epochs.size <= MAX_HISTORY_META_ENTRIES) { "Too many history epoch entries: ${meta.epochs.size}" }
+            require(meta.expiries.size <= MAX_HISTORY_META_ENTRIES) { "Too many history expiry entries: ${meta.expiries.size}" }
+            val writer = TlsWriter()
+            writer.putUint16(HISTORY_META_VERSION)
+            writer.putUint8(if (meta.incomplete) 1 else 0)
+            writer.putUint32(meta.epochs.size.toLong())
+            meta.epochs.forEach { (id, epoch) ->
+                writer.putOpaque2(id.lowercase().encodeToByteArray())
+                writer.putUint64(epoch)
+            }
+            writer.putUint32(meta.expiries.size.toLong())
+            meta.expiries.forEach { (id, expiresAt) ->
+                writer.putOpaque2(id.lowercase().encodeToByteArray())
+                writer.putUint64(expiresAt)
+            }
+            return writer.toByteArray().also {
+                require(it.size <= MAX_SNAPSHOT_BYTES) {
+                    "History metadata snapshot exceeds maximum size: ${it.size}"
+                }
+            }
+        }
+
+        private fun decodeHistoryGroupMeta(bytes: ByteArray): HistoryGroupMeta {
+            require(bytes.size <= MAX_SNAPSHOT_BYTES) {
+                "History metadata snapshot exceeds maximum size: ${bytes.size}"
+            }
+            val reader = TlsReader(bytes)
+            require(reader.readUint16() == HISTORY_META_VERSION) { "Unsupported history metadata snapshot" }
+            val incompleteFlag = reader.readUint8()
+            require(incompleteFlag == 0 || incompleteFlag == 1) { "Invalid history incomplete flag: $incompleteFlag" }
+            val epochCount = reader.readUint32().toInt()
+            require(epochCount in 0..MAX_HISTORY_META_ENTRIES) { "Invalid history epoch count: $epochCount" }
+            val epochs = LinkedHashMap<String, Long>(epochCount)
+            repeat(epochCount) {
+                val id = reader.readOpaque2().decodeToString().lowercase()
+                val epoch = reader.readUint64()
+                epochs[id] = epoch
+            }
+            val expiryCount = reader.readUint32().toInt()
+            require(expiryCount in 0..MAX_HISTORY_META_ENTRIES) { "Invalid history expiry count: $expiryCount" }
+            val expiries = LinkedHashMap<String, Long>(expiryCount)
+            repeat(expiryCount) {
+                val id = reader.readOpaque2().decodeToString().lowercase()
+                val expiresAt = reader.readUint64()
+                expiries[id] = expiresAt
+            }
+            require(!reader.hasRemaining) { "Trailing data in history metadata snapshot" }
+            return HistoryGroupMeta(
+                epochs = epochs,
+                expiries = expiries,
+                incomplete = incompleteFlag == 1,
+            )
+        }
 
         internal fun validateConvergenceWindow(bytes: ByteArray) {
             require(bytes.size <= MAX_SNAPSHOT_BYTES) { "Convergence window exceeds maximum size: ${bytes.size}" }
