@@ -1,0 +1,1014 @@
+package mobi.giza.compose.managers
+
+import androidx.room3.Room
+import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
+import com.vitorpamplona.marmot.appComponents.GroupProfileV1
+import com.vitorpamplona.marmot.client.MarmotManager
+import com.vitorpamplona.marmot.client.MarmotPublisher
+import com.vitorpamplona.marmot.client.ingest
+import com.vitorpamplona.marmot.client.ingestWelcome
+import com.vitorpamplona.marmot.features.accountSync.HistoryAttachmentKey
+import com.vitorpamplona.marmot.features.accountSync.HistoryBundles
+import com.vitorpamplona.marmot.features.accountSync.HistoryDelivery
+import com.vitorpamplona.marmot.features.accountSync.HistoryEvent
+import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupWork
+import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupManager
+import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
+import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
+import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
+import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
+import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
+import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
+import com.vitorpamplona.quartz.nip25Reactions.ReactionEvent
+import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
+import com.vitorpamplona.quartz.utils.TimeUtils
+import java.io.File
+import java.nio.file.Files
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import mobi.giza.compose.database.GizaDatabase
+import mobi.giza.compose.database.builder.getRoomDatabase
+import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.MarmotGroupEvent
+import mobi.giza.compose.database.model.MarmotInnerEvent
+import mobi.giza.compose.database.model.MarmotKeyPackage
+import mobi.giza.compose.database.model.NostrEvent
+import mobi.giza.compose.database.model.Profile
+import mobi.giza.compose.nostr.MarmotDirectMessage
+import mobi.giza.compose.nostr.dkg.DkgRitualEvents
+import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import mobi.giza.compose.nostr.frost.OwnCommitEvent
+import mobi.giza.compose.nostr.frost.ShareRefreshEvents
+import mobi.giza.compose.nostr.frost.ShareRepairEvents
+import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
+import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
+import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
+import mobi.giza.compose.notifications.NotificationDispatcher
+import mobi.giza.compose.notifications.NotificationStrings
+import mobi.giza.compose.notifications.PlatformNotifier
+import mobi.giza.compose.notifications.RoomNotification
+import fr.acinq.phoenix.security.JvmKeyStore
+import mobi.giza.compose.security.DatabaseSecretKeySource
+import okio.Path.Companion.toPath
+
+@OptIn(ExperimentalEncodingApi::class)
+class DeviceGroupHistorySyncJvmTest {
+    private val openDatabases = mutableListOf<GizaDatabase>()
+    private val tempDirs = mutableListOf<File>()
+
+    @AfterTest
+    fun tearDown() {
+        openDatabases.forEach { db -> try { db.close() } catch (_: Throwable) {} }
+        openDatabases.clear()
+        JvmKeyStore.lock()
+        tempDirs.forEach { dir -> try { dir.deleteRecursively() } catch (_: Throwable) {} }
+        tempDirs.clear()
+    }
+
+    private fun openFileDb(appDir: File): GizaDatabase {
+        appDir.mkdirs()
+        JvmKeyStore.unlock("phase3b-history-test".toCharArray(), appDir)
+        val dbFile = File(appDir, "aux.db")
+        return getRoomDatabase(
+            builder = Room.databaseBuilder<GizaDatabase>(name = dbFile.absolutePath),
+            secretKeySource = DatabaseSecretKeySource.PlatformKeyStore(appDir.absolutePath.toPath()),
+        ).also { openDatabases += it }
+    }
+
+    private fun openMemoryDb(): GizaDatabase =
+        getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>()).also { openDatabases += it }
+
+    private inner class HistoryDevice(
+        val keys: KeyPair,
+        var now: Long = TimeUtils.now(),
+        val db: GizaDatabase = openMemoryDb(),
+    ) {
+        val owner = keys.pubKey.toHexKey()
+        var allowAck = true
+        val acked = mutableListOf<Event>()
+        val attempts = mutableListOf<Event>()
+        lateinit var manager: MarmotManager
+            private set
+        private var isEngineActive: () -> Boolean = { true }
+        val stores = DeviceGroupStores(db, owner) { isEngineActive() }
+        val messageStore = GizaHistoryMessageStore(db, owner, stores) { now }
+        val engine: MarmotEngine = MarmotEngine(
+            database = db,
+            deviceStores = stores,
+            managerFactory = { store, obligations ->
+                MarmotManager(
+                    signer = NostrSignerInternal(keys),
+                    store = store,
+                    messageStore = messageStore,
+                    keyPackageStore = stores.keyPackageRotation,
+                    publisher = MarmotPublisher { event, _ ->
+                        attempts += event
+                        if (!allowAck) {
+                            false
+                        } else {
+                            acked += event
+                            true
+                        }
+                    },
+                    publishObligationStore = obligations,
+                    deviceGroupConfig = stores.config(listOf("wss://relay.invalid")),
+                ).also { manager = it }
+            },
+        ).also { created -> isEngineActive = { created.isActive } }
+        val router = DeviceGroupRouter(engine, db, engine.manager!!.publisher, stores) { now }
+        val groups get() = manager.deviceGroups!!
+    }
+
+    private fun buildRumor(
+        pubKey: HexKey,
+        kind: Int,
+        content: String,
+        createdAt: Long,
+        tags: Array<Array<String>> = emptyArray(),
+    ): Event {
+        val normalizedPub = pubKey.lowercase()
+        val id = EventHasher.hashId(normalizedPub, createdAt, kind, tags, content)
+        return Event(
+            id = id,
+            pubKey = normalizedPub,
+            createdAt = createdAt,
+            kind = kind,
+            tags = tags,
+            content = content,
+            sig = "",
+        )
+    }
+
+    private suspend fun ensureProfile(db: GizaDatabase, pubKey: HexKey) {
+        val normalized = pubKey.lowercase()
+        val profileEventId = normalized.take(32).padEnd(64, 'a')
+        db.nostrEventDao().upsert(
+            NostrEvent(
+                id = profileEventId,
+                pubKey = normalized,
+                kind = 0,
+                tags = emptyArray(),
+                content = "{}",
+                sig = "0".repeat(128),
+            ),
+        )
+        db.profileDao().upsert(
+            Profile(publicKey = normalized, userName = "user", nostrEventId = profileEventId),
+        )
+    }
+
+    private suspend fun recordPublishedKeyPackage(target: HistoryDevice, event: KeyPackageEvent) {
+        ensureProfile(target.db, target.owner)
+        target.db.nostrEventDao().upsert(
+            NostrEvent(
+                id = event.id,
+                pubKey = event.pubKey,
+                kind = event.kind,
+                tags = event.tags,
+                content = event.content,
+                sig = event.sig,
+                createdAt = Instant.fromEpochSeconds(event.createdAt),
+            ),
+        )
+        target.db.marmotKeyPackageDao().upsert(
+            MarmotKeyPackage(
+                id = event.id,
+                publicKey = target.owner,
+                tlsEncodedMarmotKeyPackage = Base64.decode(event.content),
+            ),
+        )
+    }
+
+    private suspend fun linkDevices(existing: HistoryDevice, joining: HistoryDevice) {
+        existing.engine.ensureRestored()
+        joining.engine.ensureRestored()
+
+        val sessionId = joining.router.startPairing()
+        val kpEvent = joining.acked.filterIsInstance<KeyPackageEvent>().last()
+        recordPublishedKeyPackage(existing, kpEvent)
+        val requestWrap = joining.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        assertTrue(existing.router.onGiftWrap(requestWrap))
+        val answerWrap = existing.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        assertTrue(joining.router.onGiftWrap(answerWrap))
+        val revealWrap = joining.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        assertTrue(existing.router.onGiftWrap(revealWrap))
+        assertTrue(existing.router.confirmExistingDevice(sessionId, "Phone"))
+        val confirmExisting = existing.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        assertTrue(joining.router.onGiftWrap(confirmExisting))
+        assertTrue(joining.router.confirmNewDevice())
+        val confirmNew = joining.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        assertTrue(existing.router.onGiftWrap(confirmNew))
+
+        val welcomeWrap = existing.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        assertTrue(joining.router.onGiftWrap(welcomeWrap))
+        val firstCommit = joining.acked.filterIsInstance<GroupEvent>().last()
+        assertTrue(existing.router.onGroupEvent(firstCommit))
+        assertTrue(existing.router.refresh())
+        assertTrue(joining.router.refresh())
+        assertTrue(existing.router.state.value.isLinked)
+        assertTrue(joining.router.state.value.isLinked)
+    }
+
+    private suspend fun createCurrentProfileRoom(
+        device: HistoryDevice,
+        nostrGroupId: HexKey,
+        roomName: String = "Test Room",
+    ) {
+        ensureProfile(device.db, device.owner)
+        val group = CurrentProfileGroupFactory.createGroup(
+            signer = NostrSignerInternal(device.keys),
+            nostrGroupId = nostrGroupId.hexToByteArray(),
+            relays = listOf("wss://relay.invalid"),
+            profile = GroupProfileV1(name = roomName, description = ""),
+        )
+        device.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = nostrGroupId,
+                userPublicKey = device.owner,
+                subject = roomName,
+                description = null,
+                mlsGroupState = "",
+            ),
+        )
+        device.manager.groupManager.adoptGroup(nostrGroupId, group)
+        device.manager.inboundProcessor.trackGroup(nostrGroupId)
+        device.groups.onChatAdmitted(nostrGroupId, founded = true)
+    }
+
+    private suspend fun seedWireMessage(
+        device: HistoryDevice,
+        chatRoomId: HexKey,
+        event: Event,
+        epoch: Long,
+        messageType: String = ChatMessage.TYPE_MESSAGE,
+        expiresAt: Instant? = null,
+        deletedAt: Instant? = null,
+        directMessageRecipient: HexKey? = null,
+        includeOuterGroupEvent: Boolean = true,
+    ) {
+        val outerId = if (includeOuterGroupEvent) {
+            EventHasher.hashId(device.owner, event.createdAt, GroupEvent.KIND, arrayOf(arrayOf("h", chatRoomId)), event.id)
+        } else {
+            null
+        }
+        if (outerId != null) {
+            device.db.nostrEventDao().upsert(
+                NostrEvent(
+                    id = outerId,
+                    pubKey = device.owner,
+                    kind = GroupEvent.KIND,
+                    tags = arrayOf(arrayOf("h", chatRoomId)),
+                    content = "enc",
+                    sig = "0".repeat(128),
+                    createdAt = Instant.fromEpochSeconds(event.createdAt),
+                ),
+            )
+            device.db.marmotGroupEventDao().upsert(
+                MarmotGroupEvent(
+                    id = outerId,
+                    userPublicKey = device.owner,
+                    publicKey = device.owner,
+                    encryptedContent = "enc",
+                    chatRoomId = chatRoomId,
+                    createdAt = Instant.fromEpochSeconds(event.createdAt),
+                    expiresAt = expiresAt,
+                    signature = "0".repeat(128),
+                ),
+            )
+        }
+        device.db.marmotInnerEventDao().upsert(
+            MarmotInnerEvent(
+                id = event.id,
+                publicKey = event.pubKey,
+                chatRoomId = chatRoomId,
+                kind = event.kind,
+                tags = event.tags,
+                content = event.content,
+                marmotGroupEventId = outerId,
+                directMessageRecipientPublicKey = directMessageRecipient,
+                createdAt = Instant.fromEpochSeconds(event.createdAt),
+                deletedAt = deletedAt,
+            ),
+        )
+        if (event.kind == ChatEvent.KIND && directMessageRecipient == null) {
+            device.db.chatMessageDao().upsert(
+                ChatMessage(
+                    senderPublicKey = event.pubKey,
+                    isUserMessage = event.pubKey.equals(device.owner, ignoreCase = true),
+                    giftWrapPayloadId = null,
+                    marmotGroupEventId = outerId,
+                    marmotInnerEventId = event.id,
+                    chatRoomId = chatRoomId,
+                    content = event.content,
+                    messageType = messageType,
+                    expiresAt = expiresAt,
+                    createdAt = Instant.fromEpochSeconds(event.createdAt),
+                    deletedAt = deletedAt,
+                ),
+            )
+        }
+        if (includeOuterGroupEvent) {
+            device.stores.recordHistoryEventMeta(
+                nostrGroupId = chatRoomId,
+                eventId = event.id,
+                epoch = epoch,
+                expiresAt = expiresAt?.epochSeconds,
+            )
+        }
+    }
+
+    private suspend fun sendDirectHistoryBundle(
+        sender: HistoryDevice,
+        recipient: HistoryDevice,
+        chatMlsGroupId: HexKey,
+        events: List<HistoryEvent>,
+        blossomServers: List<String>? = null,
+    ): GroupEvent {
+        val deviceGroupId = requireNotNull(sender.groups.deviceGroupNostrId())
+        val roster = requireNotNull(sender.groups.roster())
+        val recipientSlot = recipient.groups.trust().ownSlot
+        val senderSlot = sender.groups.trust().ownSlot
+        val recipientEntry = requireNotNull(roster.device(recipientSlot))
+        val suite = requireNotNull(sender.manager.groupManager.getGroup(deviceGroupId)).cipherSuite
+        val historyKey = requireNotNull(recipientEntry.historyKey).hexToByteArray()
+
+        val sorted = events.sortedBy { it.position }
+        val plaintext = HistoryBundles.encode(chatMlsGroupId, sorted.first().position, sorted.last().position, sorted).encodeToByteArray()
+        val (key, ciphertext) = HistoryBundles.encrypt(plaintext)
+        val sealed = HistoryDelivery.seal(historyKey, senderSlot, recipientSlot, chatMlsGroupId, key, HistoryDelivery.hash(ciphertext), suite)
+        val content = if (blossomServers != null) {
+            HistoryDelivery(senderSlot, recipientSlot, chatMlsGroupId, sealed, null, blossomServers).content()
+        } else {
+            HistoryDelivery(senderSlot, recipientSlot, chatMlsGroupId, sealed, ciphertext, null).content()
+        }
+
+        val rumor = buildRumor(
+            pubKey = sender.owner,
+            kind = HistoryDelivery.KIND,
+            content = content,
+            createdAt = sender.now,
+        )
+        val payload = MarmotAppEvent.fromEvent(rumor).encodeToPayload()
+        return sender.manager.outboundProcessor.buildGroupEventFromBytes(deviceGroupId, payload).signedEvent
+    }
+
+    private suspend fun joinReceiverToChat(
+        sender: HistoryDevice,
+        receiver: HistoryDevice,
+        chatNostrGroupId: HexKey,
+    ) {
+        ensureProfile(receiver.db, receiver.owner)
+        val kpEvent = receiver.manager.generateKeyPackageEvent(
+            relays = listOf(NormalizedRelayUrl("wss://relay.invalid")),
+            slotName = "chat-${chatNostrGroupId.take(8)}",
+        )
+        val kpBytes = KeyPackageUtils.decodeKeyPackage(Base64.decode(kpEvent.content)).toTlsBytes()
+        val addResult = sender.manager.groupManager.addMember(
+            nostrGroupId = chatNostrGroupId,
+            keyPackageBytes = kpBytes,
+        )
+        val welcomeBytes = requireNotNull(addResult.welcomeBytes)
+        val welcomeEvent = WelcomeEvent(
+            id = EventHasher.hashId(
+                sender.owner,
+                sender.now,
+                WelcomeEvent.KIND,
+                arrayOf(arrayOf("e", kpEvent.id), arrayOf("relays", "wss://relay.invalid")),
+                Base64.encode(welcomeBytes),
+            ),
+            pubKey = sender.owner,
+            createdAt = sender.now,
+            tags = arrayOf(arrayOf("e", kpEvent.id), arrayOf("relays", "wss://relay.invalid")),
+            content = Base64.encode(welcomeBytes),
+            sig = "",
+        )
+        receiver.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = chatNostrGroupId,
+                userPublicKey = receiver.owner,
+                subject = "Test Room",
+                description = null,
+                mlsGroupState = "",
+            ),
+        )
+        val joined = receiver.manager.ingestWelcome(welcomeEvent)
+        assertTrue(joined is com.vitorpamplona.marmot.client.MarmotIngestResult.JoinedGroup, "Expected JoinedGroup, got $joined")
+    }
+
+    @Test
+    fun endToEndEncryptedInlineHistoryPreservesOrderThreadsReactionsEditsAndIsIdempotent() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val a = HistoryDevice(account, now = now)
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+
+        val chatId = "1".repeat(64)
+        createCurrentProfileRoom(a, chatId)
+        joinReceiverToChat(a, b, chatId)
+
+        val peerPub = peer.pubKey.toHexKey()
+        val m1 = buildRumor(peerPub, ChatEvent.KIND, "First message", now - 90)
+        val m2 = buildRumor(a.owner, ChatEvent.KIND, "Second message same sec A", now - 80)
+        val m3 = buildRumor(
+            peerPub,
+            ChatEvent.KIND,
+            "Threaded reply",
+            now - 80,
+            tags = arrayOf(
+                arrayOf("e", m1.id, "", "root"),
+                arrayOf("e", m2.id, "", "reply"),
+                arrayOf("p", a.owner),
+            ),
+        )
+        val editV1 = buildRumor(peerPub, MarmotAppEvent.KIND_EDIT, "First message edited v1", now - 70, arrayOf(arrayOf("e", m1.id)))
+        val editV2 = buildRumor(peerPub, MarmotAppEvent.KIND_EDIT, "First message edited v2", now - 60, arrayOf(arrayOf("e", m1.id)))
+        val editV3Retracted = buildRumor(peerPub, MarmotAppEvent.KIND_EDIT, "Should be retracted", now - 50, arrayOf(arrayOf("e", m1.id)))
+        val forgedEdit = buildRumor(a.owner, MarmotAppEvent.KIND_EDIT, "Spoofed edit by wrong author", now - 10, arrayOf(arrayOf("e", m1.id)))
+        val reactKeep = buildRumor(a.owner, ReactionEvent.KIND, "👍", now - 45, arrayOf(arrayOf("e", m1.id)))
+        val reactRetracted = buildRumor(peerPub, ReactionEvent.KIND, "🔥", now - 44, arrayOf(arrayOf("e", m1.id)))
+        val retractByPeer = buildRumor(
+            peerPub,
+            DeletionRequestEvent.KIND,
+            "",
+            now - 40,
+            arrayOf(arrayOf("e", reactRetracted.id), arrayOf("e", editV3Retracted.id), arrayOf("e", reactKeep.id)),
+        )
+
+        seedWireMessage(a, chatId, m1, epoch = 1L)
+        seedWireMessage(a, chatId, m2, epoch = 1L)
+        seedWireMessage(a, chatId, m3, epoch = 2L)
+        seedWireMessage(a, chatId, editV1, epoch = 2L)
+        seedWireMessage(a, chatId, editV2, epoch = 2L)
+        seedWireMessage(a, chatId, editV3Retracted, epoch = 2L)
+        seedWireMessage(a, chatId, forgedEdit, epoch = 2L)
+        seedWireMessage(a, chatId, reactKeep, epoch = 2L)
+        seedWireMessage(a, chatId, reactRetracted, epoch = 2L)
+        seedWireMessage(a, chatId, retractByPeer, epoch = 2L)
+
+        // Queue owed history on Device A via persisted work store (same state produced by addSiblingToChat).
+        val existingWork = a.stores.work.load() ?: DeviceGroupWork()
+        a.stores.work.save(
+            existingWork.copy(
+                owed = existingWork.owed + DeviceGroupWork.OwedHistory(chatId, b.groups.trust().ownSlot, a.now),
+            ),
+        )
+        // Cold-refresh Device A's engine work by constructing deliveries on a fresh router sync pass.
+        val aDb = a.db
+        val a2 = HistoryDevice(account, now = a.now, db = aDb)
+        a2.engine.ensureRestored()
+        a2.router.syncHistory()
+
+        val deliveries = a2.acked.filterIsInstance<GroupEvent>()
+        assertTrue(deliveries.isNotEmpty(), "Expected at least one encrypted HistoryDelivery kind:445")
+
+        deliveries.forEach { ev -> assertTrue(b.router.onGroupEvent(ev)) }
+        b.router.syncHistory()
+
+        val imported = b.db.chatMessageDao().getChatMessagesByChatRoomId(chatId).map { it.chatMessage }
+        assertEquals(3, imported.size, "Edits/reactions/deletions must never create duplicate ChatMessage rows")
+        val byInnerId = imported.associateBy { it.marmotInnerEventId }
+        assertEquals("First message edited v2", byInnerId[m1.id]?.content)
+        assertEquals(Instant.fromEpochSeconds(now - 90), byInnerId[m1.id]?.createdAt)
+        assertEquals(Instant.fromEpochSeconds(now - 60), byInnerId[m1.id]?.updatedAt)
+        assertEquals(m1.id, byInnerId[m3.id]?.threadRootEventId)
+        assertEquals(m2.id, byInnerId[m3.id]?.replyToEventId)
+        assertTrue(byInnerId[m2.id]?.isUserMessage == true)
+        assertTrue(byInnerId[m1.id]?.isUserMessage == false)
+        assertTrue(imported.all { it.viewedAt != null }, "All imported history messages must be marked read")
+
+        val reactions = b.db.chatReactionDao().getByChatRoomId(chatId)
+        assertEquals(1, reactions.size, "Peer's own reaction retracted; peer cannot delete owner's reaction")
+        assertEquals(reactKeep.id, reactions.single().eventId)
+        assertEquals("👍", reactions.single().emoji)
+
+        // Own imported messages must NEVER be queued for outbound re-broadcast by NotaryViewModel.
+        val queuedOutbound = b.db.marmotInnerEventDao().observeUnprocessedMarmotInnerEvents(b.owner).first()
+        assertTrue(queuedOutbound.isEmpty(), "Imported own messages must not be re-broadcast by NotaryViewModel")
+
+        // Re-delivering the exact same bundle and calling syncHistory again must be 100% idempotent.
+        deliveries.forEach { ev -> assertTrue(b.router.onGroupEvent(ev)) }
+        b.router.syncHistory()
+        assertEquals(3, b.db.chatMessageDao().getChatMessagesByChatRoomId(chatId).size)
+        assertEquals(1, b.db.chatReactionDao().getByChatRoomId(chatId).size)
+    }
+
+    @Test
+    fun importedHistoryIsMarkedReadBeforeStorePreservesLiveUnreadAndPostsZeroNotifications() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val a = HistoryDevice(account, now = now)
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+
+        val chatId = "2".repeat(64)
+        createCurrentProfileRoom(a, chatId)
+        joinReceiverToChat(a, b, chatId)
+
+        // Arm notifications on Device B BEFORE live message arrives, then insert one live unread message.
+        assertTrue(b.db.notificationDao().arm(b.owner, Instant.fromEpochSeconds(now - 100)))
+        val liveRumor = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Fresh live unread message", now - 10)
+        seedWireMessage(b, chatId, liveRumor, epoch = 1L)
+        assertEquals(1, b.db.notificationDao().unreadCount(chatId))
+
+        // Send recent (< 72h, inside NotificationPolicy.HORIZON) historical messages to Device B.
+        val hist1 = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Recent history 1", now - 300)
+        val hist2 = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Recent history 2", now - 200)
+        val chatMlsId = requireNotNull(a.manager.groupManager.getGroup(chatId)).groupId.toHexKey()
+        val deliveryEvent = sendDirectHistoryBundle(
+            sender = a,
+            recipient = b,
+            chatMlsGroupId = chatMlsId,
+            events = listOf(HistoryEvent(hist1, epoch = 0L), HistoryEvent(hist2, epoch = 0L)),
+        )
+        assertTrue(b.router.onGroupEvent(deliveryEvent))
+        b.router.syncHistory()
+
+        // Live unread count must still be exactly 1 (neither inflated by history nor wiped!).
+        assertEquals(1, b.db.notificationDao().unreadCount(chatId))
+
+        val posted = mutableListOf<RoomNotification>()
+        val dispatcher = NotificationDispatcher(
+            database = b.db,
+            notifier = object : PlatformNotifier {
+                override val supportsReliableWithdrawal: Boolean = true
+                override fun canPost(): Boolean = true
+                override fun post(notification: RoomNotification) { posted += notification }
+                override fun cancel(key: String) = Unit
+            },
+            strings = { NotificationStrings("New message", "Note to self", "Someone", { "$it more" }) },
+            appVisible = MutableStateFlow(false),
+            visibleChatRoomId = MutableStateFlow(null),
+            syncPending = { flowOf(false) },
+            clock = { Instant.fromEpochSeconds(now) },
+        )
+        dispatcher.dispatchPending(b.owner)
+
+        assertEquals(1, posted.size, "Only the live unread message may notify; imported history must stay silent")
+        assertEquals(1, posted.single().lines.size)
+        assertTrue(posted.single().lines.single().text.contains("Fresh live unread message"))
+    }
+
+    @Test
+    fun senderColdRestartRetriesUnackedOutboundHistoryDeliveryByteIdentically() = runBlocking<Unit> {
+        val dirA = Files.createTempDirectory("giza-history-sender-restart").toFile().also { tempDirs += it }
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+
+        val chatId = "3".repeat(64)
+        val m1 = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Survives sender cold restart", now - 50)
+        val b = HistoryDevice(account, now = now)
+        val firstFailedEventId: HexKey
+
+        run {
+            val a = HistoryDevice(account, now = now, db = openFileDb(dirA))
+            linkDevices(a, b)
+            createCurrentProfileRoom(a, chatId)
+            joinReceiverToChat(a, b, chatId)
+            seedWireMessage(a, chatId, m1, epoch = 1L)
+            val work = a.stores.work.load() ?: DeviceGroupWork()
+            a.stores.work.save(work.copy(owed = work.owed + DeviceGroupWork.OwedHistory(chatId, b.groups.trust().ownSlot, now)))
+            a.db.close()
+        }
+
+        // Sender cold restart #1: relay refuses ACK -> PendingHistoryDelivery persisted in encrypted blob.
+        run {
+            val a = HistoryDevice(account, now = now, db = openFileDb(dirA))
+            a.allowAck = false
+            a.engine.ensureRestored()
+            a.router.syncHistory()
+            val pending = a.stores.loadPendingHistoryDeliveries()
+            assertEquals(1, pending.size, "Unacknowledged history delivery must persist for retry")
+            firstFailedEventId = pending.single().eventId
+            assertEquals(1, a.router.state.value.historyStatus.pendingOutboundDeliveryCount)
+            a.db.close()
+        }
+
+        // Sender cold restart #2: relay accepts ACK -> exact byte-identical event published and cleared.
+        val publishedDelivery: GroupEvent
+        run {
+            val a = HistoryDevice(account, now = now + 5, db = openFileDb(dirA))
+            a.allowAck = true
+            a.engine.ensureRestored()
+            a.router.tick()
+            publishedDelivery = a.acked.filterIsInstance<GroupEvent>().single()
+            assertEquals(firstFailedEventId, publishedDelivery.id)
+            assertTrue(a.stores.loadPendingHistoryDeliveries().isEmpty())
+            assertEquals(0, a.router.state.value.historyStatus.pendingOutboundDeliveryCount)
+            a.db.close()
+        }
+
+        assertTrue(b.router.onGroupEvent(publishedDelivery))
+        b.router.syncHistory()
+        val messages = b.db.chatMessageDao().getChatMessagesByChatRoomId(chatId)
+        assertEquals(1, messages.size)
+        assertEquals(m1.content, messages.single().chatMessage.content)
+        assertNotNull(messages.single().chatMessage.viewedAt)
+    }
+
+    @Test
+    fun receiverColdRestartResumesPreJoinKeptDeliveryAndBeforeImportFailure() = runBlocking<Unit> {
+        val dirB = Files.createTempDirectory("giza-history-receiver-restart").toFile().also { tempDirs += it }
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+
+        val chatId = "c".repeat(64)
+        val m1 = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Survives receiver pre-join and hook failure restarts", now - 50)
+        val a = HistoryDevice(account, now = now)
+        val publishedDelivery: GroupEvent
+
+        run {
+            val b = HistoryDevice(account, now = now, db = openFileDb(dirB))
+            linkDevices(a, b)
+            createCurrentProfileRoom(a, chatId)
+            val chatMlsId = requireNotNull(a.manager.groupManager.getGroup(chatId)).groupId.toHexKey()
+            publishedDelivery = sendDirectHistoryBundle(
+                sender = a,
+                recipient = b,
+                chatMlsGroupId = chatMlsId,
+                events = listOf(HistoryEvent(m1, epoch = 1L)),
+            )
+            // Receiver gets delivery BEFORE joining the chat -> durably kept in encrypted workStore.
+            assertTrue(b.router.onGroupEvent(publishedDelivery))
+            assertEquals(1, b.router.state.value.historyStatus.keptDeliveryCount)
+            assertTrue(b.db.chatMessageDao().getChatMessagesByChatRoomId(chatId).isEmpty())
+            b.db.close()
+        }
+
+        // Receiver cold restart #1: joins chat, then beforeHistoryImport throws once -> delivery stays kept.
+        run {
+            val b = HistoryDevice(account, now = now + 15, db = openFileDb(dirB))
+            b.engine.ensureRestored()
+            b.router.beforeHistoryImportHookForTest = { _, _ -> error("Simulated SQLite write failure") }
+            joinReceiverToChat(a, b, chatId)
+            b.router.syncHistory()
+            assertEquals(1, b.router.state.value.historyStatus.keptDeliveryCount)
+            assertTrue(b.db.chatMessageDao().getChatMessagesByChatRoomId(chatId).isEmpty())
+            b.db.close()
+        }
+
+        // Receiver cold restart #2: failure cleared -> syncHistory imports cleanly and clears kept delivery.
+        run {
+            val b = HistoryDevice(account, now = now + 20, db = openFileDb(dirB))
+            b.engine.ensureRestored()
+            b.router.syncHistory()
+            val messages = b.db.chatMessageDao().getChatMessagesByChatRoomId(chatId)
+            assertEquals(1, messages.size)
+            assertEquals(m1.content, messages.single().chatMessage.content)
+            assertNotNull(messages.single().chatMessage.viewedAt)
+            assertEquals(0, b.router.state.value.historyStatus.keptDeliveryCount)
+            b.db.close()
+        }
+    }
+
+    @Test
+    fun exportAndHostileImportExcludeAllSecretsProtocolKindsSystemRowsDeletedAndExpired() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val a = HistoryDevice(account, now = now)
+        a.engine.ensureRestored()
+
+        val chatId = "4".repeat(64)
+        val otherRoomId = "5".repeat(64)
+        createCurrentProfileRoom(a, chatId)
+        createCurrentProfileRoom(a, otherRoomId, "Other Room")
+
+        val peerPub = peer.pubKey.toHexKey()
+        val validMsg = buildRumor(peerPub, ChatEvent.KIND, "Safe canonical chat message", now - 100)
+        seedWireMessage(a, chatId, validMsg, epoch = 1L)
+
+        // Seed EVERY forbidden protocol/secret/system/deleted/expired/draft category in Device A's room.
+        val forbiddenEvents = listOf(
+            buildRumor(peerPub, DkgRitualEvents.ALL.first(), "dkg-transcript-secret", now - 90),
+            buildRumor(peerPub, FrostSigningEvents.ALL.first(), "frost-signing-proposal", now - 89),
+            buildRumor(peerPub, ShareRefreshEvents.ALL.first(), "frost-share-refresh", now - 88),
+            buildRumor(peerPub, ShareRepairEvents.ALL.first(), "frost-share-repair", now - 87),
+            buildRumor(peerPub, StoredSecretEvents.DEAL, "stored-secret-deal-ciphertext", now - 86),
+            buildRumor(peerPub, GroupEcdhEvents.ALL.first(), "group-ecdh-partial", now - 85),
+            buildRumor(peerPub, OwnCommitEvent.KIND, "governance-commit", now - 84),
+            buildRumor(peerPub, InboxKeyRitualEvents.ALL.first(), "inbox-dkg-round", now - 83),
+            buildRumor(peerPub, MarmotAppEvent.KIND_SYSTEM, "Alice became an admin", now - 82),
+            buildRumor(peerPub, GiftWrapEvent.KIND, "giftwrap-dm", now - 81),
+            buildRumor(peerPub, MarmotDirectMessage.ENVELOPE_KIND, "dm-envelope", now - 80),
+            buildRumor(peerPub, ChatEvent.KIND, "Approve command?", now - 79, arrayOf(arrayOf("giza-approval", "req-1"))),
+        )
+        forbiddenEvents.forEach { seedWireMessage(a, chatId, it, epoch = 1L) }
+
+        val inGroupDm = buildRumor(a.owner, ChatEvent.KIND, "Private DM secret", now - 78)
+        seedWireMessage(a, chatId, inGroupDm, epoch = 1L, directMessageRecipient = peerPub)
+
+        val softDeleted = buildRumor(peerPub, ChatEvent.KIND, "Deleted message", now - 77)
+        seedWireMessage(a, chatId, softDeleted, epoch = 1L, deletedAt = Instant.fromEpochSeconds(now - 5))
+
+        val expired = buildRumor(peerPub, ChatEvent.KIND, "Expired message", now - 76, arrayOf(arrayOf("expiration", (now - 1).toString())))
+        seedWireMessage(a, chatId, expired, epoch = 1L, expiresAt = Instant.fromEpochSeconds(now - 1))
+
+        val unsentDraft = buildRumor(a.owner, ChatEvent.KIND, "Unsent local draft", now - 75)
+        seedWireMessage(a, chatId, unsentDraft, epoch = 1L, includeOuterGroupEvent = false)
+
+        val exported = a.messageStore.loadMessages(chatId).mapNotNull { Event.fromJsonOrNull(it) }
+        assertEquals(listOf(validMsg.id), exported.map { it.id }, "Export allowlist must include ONLY safe canonical chat events")
+
+        // Now test hostile import targeting otherRoomId, including cross-room ID collision with validMsg in chatId.
+        val legitOther = buildRumor(peerPub, ChatEvent.KIND, "Legit imported message", now - 50)
+        val forgedBadId = Event(
+            id = "f".repeat(64),
+            pubKey = peerPub,
+            createdAt = now - 49,
+            kind = ChatEvent.KIND,
+            tags = emptyArray(),
+            content = "Forged event ID",
+            sig = "",
+        )
+        val expiredImport = buildRumor(peerPub, ChatEvent.KIND, "Already expired", now - 48, arrayOf(arrayOf("expiration", (now - 1).toString())))
+        val hostileBatch = forbiddenEvents + listOf(validMsg, forgedBadId, expiredImport, legitOther)
+
+        val outcome = MarmotHistoryImporter.importBatch(
+            database = a.db,
+            ownerPublicKey = a.owner,
+            nostrGroupId = otherRoomId,
+            events = hostileBatch,
+            importedAt = Instant.fromEpochSeconds(now),
+        )
+
+        assertEquals(1, outcome.importedMessages)
+        assertTrue(outcome.skippedDisallowedOrInvalid >= forbiddenEvents.size + 3)
+        val importedInOther = a.db.chatMessageDao().getChatMessagesByChatRoomId(otherRoomId).map { it.chatMessage }
+        assertEquals(listOf(legitOther.id), importedInOther.map { it.marmotInnerEventId })
+        assertTrue(importedInOther.all { it.messageType == ChatMessage.TYPE_MESSAGE })
+        // Cross-room collision must NOT touch chatId's original MarmotInnerEvent!
+        assertEquals(chatId, a.db.marmotInnerEventDao().getById(validMsg.id)?.chatRoomId)
+        // Zero fabricated participants/admins/FROST rows!
+        assertTrue(a.db.participantDao().findParticipantsByChatRoomId(otherRoomId).isEmpty())
+    }
+
+    @Test
+    fun importedAttachmentKeysAreScopedToNamedObjectAndSurviveColdRestart() = runBlocking<Unit> {
+        val dir = Files.createTempDirectory("giza-history-att-keys").toFile().also { tempDirs += it }
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+
+        val chatId1 = "6".repeat(64)
+        val chatId2 = "7".repeat(64)
+        val hashA = "a".repeat(64)
+        val hashOther = "b".repeat(64)
+        val plaintextHashA = "c".repeat(64)
+        val nonceHex = "1".repeat(24)
+        val keyA = ByteArray(32) { (it + 7).toByte() }
+        val keyAHex = keyA.toHexKey()
+        val unreferencedKeyHex = ByteArray(32) { (it + 99).toByte() }.toHexKey()
+
+        run {
+            val a = HistoryDevice(account, now = now)
+            val b = HistoryDevice(account, now = now, db = openFileDb(dir))
+            linkDevices(a, b)
+            createCurrentProfileRoom(a, chatId1, "Media Room")
+            joinReceiverToChat(a, b, chatId1)
+            val chatMlsId = requireNotNull(a.manager.groupManager.getGroup(chatId1)).groupId.toHexKey()
+
+            val imetaTag = arrayOf(
+                "imeta",
+                "v encrypted-media-v2",
+                "m image/png",
+                "filename photo.png",
+                "ciphertext_sha256 $hashA",
+                "plaintext_sha256 $plaintextHashA",
+                "nonce $nonceHex",
+                "locator url https://blossom.example.com/$hashA",
+            )
+            val msgWithMedia = buildRumor(
+                peer.pubKey.toHexKey(),
+                ChatEvent.KIND,
+                "Photo caption",
+                now - 20,
+                tags = arrayOf(imetaTag),
+            )
+            val delivery = sendDirectHistoryBundle(
+                sender = a,
+                recipient = b,
+                chatMlsGroupId = chatMlsId,
+                events = listOf(
+                    HistoryEvent(
+                        event = msgWithMedia,
+                        epoch = 0L,
+                        keys = listOf(
+                            HistoryAttachmentKey(ciphertextSha256 = hashA, fileKey = keyAHex),
+                            HistoryAttachmentKey(ciphertextSha256 = hashOther, fileKey = unreferencedKeyHex),
+                        ),
+                    ),
+                ),
+            )
+            assertTrue(b.router.onGroupEvent(delivery))
+            b.router.syncHistory()
+            assertContentEquals(keyA, b.router.importedAttachmentFileKey(chatId1, hashA))
+            assertNull(b.router.importedAttachmentFileKey(chatId1, hashOther))
+            assertNull(b.router.importedAttachmentFileKey(chatId2, hashA))
+            b.db.close()
+        }
+
+        // Cold restart Device B: per-object attachment key survives in encrypted DeviceGroupWorkStore.
+        run {
+            val b = HistoryDevice(account, now = now + 10, db = openFileDb(dir))
+            b.engine.ensureRestored()
+            b.router.syncHistory()
+            assertContentEquals(keyA, b.router.importedAttachmentFileKey(chatId1, hashA))
+            assertNull(b.router.importedAttachmentFileKey(chatId1, hashOther))
+            assertNull(b.router.importedAttachmentFileKey(chatId2, hashA))
+            b.db.close()
+        }
+    }
+
+    @Test
+    fun longHistoryHonorsInlineBundleBoundAndReportsIncompleteHistoryHonestly() = runBlocking<Unit> {
+        val dir = Files.createTempDirectory("giza-history-bounds").toFile().also { tempDirs += it }
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "8".repeat(64)
+
+        val b = HistoryDevice(account, now = now)
+        val deliveries: List<GroupEvent>
+        run {
+            val a = HistoryDevice(account, now = now, db = openFileDb(dir))
+            linkDevices(a, b)
+            createCurrentProfileRoom(a, chatId, "Long Room")
+            joinReceiverToChat(a, b, chatId)
+
+            // Seed > 8 * 23,552 bytes (~240 KB) of canonical messages to exceed MAX_HISTORY_BUNDLES inline cap.
+            val payload = "x".repeat(4_000)
+            for (i in 0 until 65) {
+                val rumor = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "msg-$i-$payload", now - 10_000 + i)
+                seedWireMessage(a, chatId, rumor, epoch = 1L)
+            }
+
+            val work = a.stores.work.load() ?: DeviceGroupWork()
+            a.stores.work.save(work.copy(owed = work.owed + DeviceGroupWork.OwedHistory(chatId, b.groups.trust().ownSlot, now)))
+            a.db.close()
+        }
+
+        // Cold restart Device A to run syncHistory and verify inline bundle cap + persistent incomplete flag.
+        run {
+            val a = HistoryDevice(account, now = now + 5, db = openFileDb(dir))
+            a.engine.ensureRestored()
+            val status = a.router.syncHistory()
+            deliveries = a.acked.filterIsInstance<GroupEvent>()
+            assertEquals(
+                MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES,
+                deliveries.size,
+                "Inline-only sender must cap deliveries at MAX_HISTORY_BUNDLES",
+            )
+            assertTrue(status.hasIncompleteHistory)
+            assertTrue(chatId in status.incompleteHistoryChatIds)
+            assertTrue(a.stores.loadHistoryGroupMeta(chatId).incomplete)
+            a.db.close()
+        }
+
+        // Receiver imports the newest capped inline bundles cleanly.
+        deliveries.forEach { ev -> assertTrue(b.router.onGroupEvent(ev)) }
+        b.router.syncHistory()
+        val importedOnB = b.db.chatMessageDao().getChatMessagesByChatRoomId(chatId).map { it.chatMessage }
+        assertTrue(importedOnB.isNotEmpty() && importedOnB.size < 65)
+        assertTrue(importedOnB.any { it.content.startsWith("msg-64-") }, "Newest messages must be preserved under truncation")
+
+        // Blossom-only delivery arriving without a historyBlobFetcher stays kept and reports incomplete honestly.
+        val aBlossom = HistoryDevice(account, now = now + 10, db = openFileDb(dir))
+        aBlossom.engine.ensureRestored()
+        val chatMlsId = requireNotNull(aBlossom.manager.groupManager.getGroup(chatId)).groupId.toHexKey()
+        val remoteMsg = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Blossom offloaded message", now - 1)
+        val blossomDelivery = sendDirectHistoryBundle(
+            sender = aBlossom,
+            recipient = b,
+            chatMlsGroupId = chatMlsId,
+            events = listOf(HistoryEvent(remoteMsg, epoch = 1L)),
+            blossomServers = listOf("https://blossom.example.com"),
+        )
+        assertTrue(b.router.onGroupEvent(blossomDelivery))
+        val bStatus = b.router.syncHistory()
+        assertEquals(1, bStatus.keptDeliveryCount)
+        assertTrue(bStatus.hasIncompleteHistory)
+        assertTrue(chatId in bStatus.incompleteHistoryChatIds)
+        aBlossom.db.close()
+    }
+
+    @Test
+    fun multiProfileIsolationAndLocalUnlinkScrubWorkAndHistoryWithoutTouchingOtherProfile() = runBlocking<Unit> {
+        val sharedDb = openMemoryDb()
+        val accountA = KeyPair()
+        val accountB = KeyPair()
+        val now = TimeUtils.now()
+
+        val devA = HistoryDevice(accountA, now = now, db = sharedDb)
+        val devB = HistoryDevice(accountB, now = now, db = sharedDb)
+        devA.engine.ensureRestored()
+        devB.engine.ensureRestored()
+
+        val roomA = "9".repeat(64)
+        val roomB = "a".repeat(64)
+        createCurrentProfileRoom(devA, roomA, "Profile A Room")
+        createCurrentProfileRoom(devB, roomB, "Profile B Room")
+
+        val msgA = buildRumor(devA.owner, ChatEvent.KIND, "Profile A secret chat", now - 30)
+        val msgB = buildRumor(devB.owner, ChatEvent.KIND, "Profile B secret chat", now - 20)
+        seedWireMessage(devA, roomA, msgA, epoch = 1L)
+        seedWireMessage(devB, roomB, msgB, epoch = 1L)
+
+        // Profile A's message store MUST NOT read Profile B's room.
+        assertTrue(devA.messageStore.loadMessages(roomB).isEmpty())
+        assertTrue(devA.messageStore.loadEpochs(roomB).isEmpty())
+        assertEquals(1, devA.messageStore.loadMessages(roomA).size)
+
+        // Profile A's importer MUST refuse importing into Profile B's room.
+        val crossImport = buildRumor(devA.owner, ChatEvent.KIND, "Cross-profile injection", now - 10)
+        assertFailsWith<HistoryImportDeferredException> {
+            MarmotHistoryImporter.importBatch(
+                database = sharedDb,
+                ownerPublicKey = devA.owner,
+                nostrGroupId = roomB,
+                events = listOf(crossImport),
+                importedAt = Instant.fromEpochSeconds(now),
+            )
+        }
+        assertEquals(1, sharedDb.chatMessageDao().getChatMessagesByChatRoomId(roomB).size)
+
+        // Seed work & history metadata on both profiles, then unlink Profile A.
+        devA.stores.work.save(DeviceGroupWork(owed = listOf(DeviceGroupWork.OwedHistory(roomA, "1".repeat(64), now))))
+        devB.stores.work.save(DeviceGroupWork(owed = listOf(DeviceGroupWork.OwedHistory(roomB, "2".repeat(64), now))))
+        assertTrue(devA.router.completeLocalUnlink())
+
+        assertNull(devA.stores.work.load(), "Profile A workStore must be scrubbed on unlink")
+        assertTrue(devA.stores.loadHistoryGroupMeta(roomA).epochs.isEmpty(), "Profile A history meta must be scrubbed")
+        // Profile A's ordinary ChatMessage stays intact, and Profile B's work/history is completely untouched.
+        assertEquals(1, sharedDb.chatMessageDao().getChatMessagesByChatRoomId(roomA).size)
+        assertNotNull(devB.stores.work.load())
+        assertEquals(1, devB.stores.loadHistoryGroupMeta(roomB).epochs.size)
+        assertEquals(1, sharedDb.chatMessageDao().getChatMessagesByChatRoomId(roomB).size)
+    }
+
+    @Test
+    fun roomRetentionPinsExpiresAtDropsExpiredHistoryAndRetiredEngineRefusesImport() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val dev = HistoryDevice(account, now = now)
+        dev.engine.ensureRestored()
+
+        val chatId = "d".repeat(64)
+        createCurrentProfileRoom(dev, chatId, "Disappearing Room")
+
+        val peerPub = peer.pubKey.toHexKey()
+        val tooOld = buildRumor(peerPub, ChatEvent.KIND, "Already expired under retention", now - 600)
+        val stillFresh = buildRumor(peerPub, ChatEvent.KIND, "Still fresh under retention", now - 60)
+        val outcome = MarmotHistoryImporter.importBatch(
+            database = dev.db,
+            ownerPublicKey = dev.owner,
+            nostrGroupId = chatId,
+            events = listOf(tooOld, stillFresh),
+            importedAt = Instant.fromEpochSeconds(now),
+            retentionSeconds = 300L,
+        )
+        assertEquals(1, outcome.importedMessages)
+        assertEquals(1, outcome.skippedDisallowedOrInvalid)
+        val stored = dev.db.chatMessageDao().getChatMessagesByChatRoomId(chatId).single().chatMessage
+        assertEquals(stillFresh.id, stored.marmotInnerEventId)
+        assertEquals(Instant.fromEpochSeconds(stillFresh.createdAt + 300L), stored.expiresAt)
+
+        // Retired engine must fail closed if beforeHistoryImport is invoked.
+        dev.engine.awaitDrained()
+        val hook = requireNotNull(dev.groups.beforeHistoryImport)
+        val lateMsg = buildRumor(peerPub, ChatEvent.KIND, "Late after retirement", now - 10)
+        assertFailsWith<IllegalStateException> {
+            hook(chatId, listOf(lateMsg))
+        }
+        assertEquals(1, dev.db.chatMessageDao().getChatMessagesByChatRoomId(chatId).size)
+    }
+}
