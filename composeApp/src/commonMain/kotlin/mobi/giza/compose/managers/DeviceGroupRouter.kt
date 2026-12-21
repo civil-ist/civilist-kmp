@@ -51,6 +51,8 @@ import mobi.giza.compose.getPlatform
 import mobi.giza.compose.nostr.DisappearingMessages
 import mobi.giza.compose.nostr.KeyPackageByIdSync
 
+private const val DEFAULT_NEW_DEVICE_LABEL = "Linked device"
+
 /** Production-path pairing and hidden-event routing for one engine and one account. */
 @OptIn(ExperimentalEncodingApi::class)
 class DeviceGroupRouter(
@@ -487,7 +489,7 @@ class DeviceGroupRouter(
     /** Confirms the SAS match on the existing device; idempotent on duplicate taps. */
     suspend fun confirmExistingDevice(
         sessionId: HexKey,
-        label: String = defaultDeviceLabel(),
+        label: String = DEFAULT_NEW_DEVICE_LABEL,
     ): Boolean {
         engine.ensureRestored()
         return mutex.withLock {
@@ -521,9 +523,7 @@ class DeviceGroupRouter(
                 refreshSnapshotLocked()
                 return@withLock false
             }
-            val resolvedLabel = boundedDeviceLabel(label).ifBlank {
-                boundedDeviceLabel(defaultDeviceLabel()).ifBlank { "Device" }
-            }
+            val resolvedLabel = boundedDeviceLabel(label).ifBlank { DEFAULT_NEW_DEVICE_LABEL }
             currentPrompt?.approvedLabel = resolvedLabel
             try {
                 val (groupId, signatureKey) = groups.confirmTarget()
@@ -1216,8 +1216,7 @@ class DeviceGroupRouter(
         val publication = publications[event.link.sessionId] ?: error("Confirmed link has no validated KeyPackage")
         val newDeviceSlot = publication.newDeviceSlot
         val prompt = incomingPrompts[event.link.sessionId]
-        val newDeviceLabel = prompt?.approvedLabel
-            ?: boundedDeviceLabel(defaultDeviceLabel()).ifBlank { "Device" }
+        val newDeviceLabel = prompt?.approvedLabel ?: DEFAULT_NEW_DEVICE_LABEL
         val ownDeviceLabel = boundedDeviceLabel(defaultDeviceLabel()).ifBlank { "Device" }
         val staged = groups.approve(
             link = event.link,

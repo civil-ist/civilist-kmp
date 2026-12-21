@@ -73,6 +73,7 @@ class DevicesViewModelJvmTest {
         var unlinkCalls = 0
         var refreshCalls = 0
         var nextRefreshResult = true
+        var lastApproveLabel: String? = null
         var startGate: CompletableDeferred<Unit>? = null
 
         override suspend fun refresh(): Boolean {
@@ -97,6 +98,7 @@ class DevicesViewModelJvmTest {
         override suspend fun resetNewDevicePairingUi() = Unit
         override suspend fun confirmExistingDevice(sessionId: HexKey, label: String): Boolean {
             approveCalls++
+            lastApproveLabel = label
             return true
         }
         override suspend fun rejectIncomingPairing(sessionId: HexKey) = true
@@ -314,5 +316,26 @@ class DevicesViewModelJvmTest {
         assertTrue(vm.completeLocalUnlink())
         assertFalse(idA.nostrPublicKey in gateway.optedInPublicKeys.value)
         assertTrue(idB.nostrPublicKey in gateway.optedInPublicKeys.value)
+    }
+
+    @Test
+    fun approveIncomingLinkWithBlankLabelUsesNeutralFallback() = runBlocking<Unit> {
+        val id = signingIdentity()
+        val ops = FakeOperations(ownerPublicKey = id.nostrPublicKey)
+        val gateway = FakeGateway(id)
+        gateway.setDeviceGroupOptIn(id.nostrPublicKey, true)
+        gateway.activeOperations.value = ops
+
+        val vm = DevicesViewModel(
+            profilePublicKey = id.nostrPublicKey,
+            gateway = gateway,
+            tickIntervalMs = 0L,
+            defaultDeviceLabel = { "Approver Desktop" },
+        )
+        val okAuth = object : LocalDeviceAuthorizer {
+            override suspend fun authorize(request: LocalAuthorizationRequest) = LocalAuthorizationResult.Authorized
+        }
+        assertTrue(vm.approveIncomingLink("sess1", "   ", okAuth, "Title", "Sub"))
+        assertEquals("Linked device", ops.lastApproveLabel)
     }
 }

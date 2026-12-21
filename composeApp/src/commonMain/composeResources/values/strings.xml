@@ -1400,6 +1400,7 @@
     <string name="link_device_start_button">Start linking</string>
     <string name="link_device_resume_button">View progress</string>
     <string name="link_device_new_device_label_hint">Label for new device</string>
+    <string name="link_device_new_device_label_placeholder">New device</string>
     <string name="link_device_consent_warning">Only link a device you physically control. Someone who convinces you to confirm matching emojis without owning both devices can read your future group activity.</string>
     <string name="link_device_consent_checkbox">I control both devices and understand what linking grants</string>
     <string name="link_device_compare_title">Compare these 7 verification emojis</string>
@@ -1418,6 +1419,7 @@
     <string name="link_device_phase_rate_limited">Too many link attempts right now. Wait a moment before trying again.</string>
     <string name="link_device_phase_linked">Linked</string>
     <string name="link_device_phase_linked_detail">First device-group commit succeeded. This device is now linked in the group.</string>
+    <string name="link_device_phase_linked_existing_detail">First device-group commit succeeded. The new device is now linked in the group.</string>
     <string name="link_device_ended_declined">Link request declined</string>
     <string name="link_device_ended_cancelled">Linking cancelled</string>
     <string name="link_device_ended_mismatch">Verification emojis didn't match</string>

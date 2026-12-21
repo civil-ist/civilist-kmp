@@ -58,6 +58,7 @@ class DeviceGroupRouterJvmTest {
         val keys: KeyPair,
         var now: Long = 1_800_000_000L,
         database: GizaDatabase? = null,
+        defaultLabel: () -> String = { "Desktop" },
     ) {
         val db = (database ?: getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())).also { databases += it }
         val owner = keys.pubKey.toHexKey()
@@ -94,7 +95,7 @@ class DeviceGroupRouterJvmTest {
                 ).also { manager = it }
             },
         ).also { created -> isEngineActive = { created.isActive } }
-        val router = DeviceGroupRouter(engine, db, engine.manager!!.publisher, stores) { now }
+        val router = DeviceGroupRouter(engine, db, engine.manager!!.publisher, stores, defaultLabel) { now }
         val groups get() = manager.deviceGroups!!
     }
 
@@ -1098,5 +1099,36 @@ class DeviceGroupRouterJvmTest {
         } finally {
             repoScope.cancel()
         }
+    }
+
+    @Test
+    fun confirmExistingDeviceWithBlankLabelUsesNeutralFallbackInsteadOfApproverLabel() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account, defaultLabel = { "Approver Desktop" })
+        val b = Device(account, defaultLabel = { "Joining Desktop" })
+        a.engine.ensureRestored()
+        b.engine.ensureRestored()
+
+        val sessionId = b.router.startPairing()
+        recordPublishedKeyPackage(a, b.acked.filterIsInstance<KeyPackageEvent>().last())
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+
+        assertTrue(a.router.confirmExistingDevice(sessionId, "   "))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.confirmNewDevice())
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+
+        val welcomeWrap = a.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        assertTrue(b.router.onGiftWrap(welcomeWrap))
+        val firstCommit = b.acked.last { it is GroupEvent } as GroupEvent
+        assertTrue(a.router.onGroupEvent(firstCommit))
+
+        val roster = assertNotNull(a.groups.roster())
+        val ownEntry = assertNotNull(roster.device(a.groups.trust().ownSlot))
+        val siblingEntry = assertNotNull(roster.device(b.groups.trust().ownSlot))
+        assertEquals("Approver Desktop", ownEntry.label)
+        assertEquals("Linked device", siblingEntry.label)
     }
 }
