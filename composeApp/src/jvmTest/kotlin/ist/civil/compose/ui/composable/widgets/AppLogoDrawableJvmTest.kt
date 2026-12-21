@@ -20,38 +20,41 @@ import kotlin.test.assertTrue
 
 /**
  * The in-app logo -- `compose-multiplatform.xml`, drawn in the middle of every QR code and as
- * the desktop window's icon -- is the sphinx from docs/brand/giza-sphinx.svg on black.
+ * the desktop window's icon -- is the braces from docs/brand/civilist-braces.svg, white on
+ * civil.ist's blue.
  *
  * The drawable is generated (docs/scripts/app-icons.py), and nothing else would notice it
  * going wrong: a QR code with the wrong mark in it still scans. So this samples it where the
- * master is unambiguous -- each point sits in the middle of an 11 px patch of one colour in
- * ImageMagick's 256 px render of the master -- and asks for the master's colour back:
+ * master is unambiguous -- each point sits in the middle of a 7 px patch of one colour in
+ * ImageMagick's 256 px render of the master (the braces' strokes are 12 px wide there) --
+ * and asks for the master's colour back:
  *
- *  - sand in the face and in the disc, which a dropped or recoloured mark changes;
- *  - black in a cutout inside the disc (the band between the left lappet's stripes), which a
- *    master whose cutouts filled in changes. Today's master has no nested sub-paths, so its
- *    fill rule does not matter; a redraw that nests them would, and this is where it shows;
- *  - black in the corner, which a dropped background changes.
+ *  - white in each brace's stem, above and below its point, which a dropped, recoloured or
+ *    mirrored mark changes;
+ *  - blue between the braces, which a mark whose outlines closed into one shape changes;
+ *  - blue in the corner, which a dropped background changes.
  *
  * The test density is 1, so 256.dp is 256 pixels and the points are the render's own.
- * See docs/giza-app-icon.md, Phase 2.
+ * See docs/civilist-fork.md, Phase 5. (It was the sphinx on black, docs/giza-app-icon.md.)
  */
 @OptIn(ExperimentalTestApi::class)
 class AppLogoDrawableJvmTest {
 
     // The brand's own two colours, which the drawable is checked against.
-    private val sand = Color(0xFFD2AB5E)
-    private val black = Color(0xFF000000)
+    private val white = Color(0xFFFFFFFF)
+    private val blue = Color(0xFF2563EB)
 
     private val expected = listOf(
-        Triple("the face", Point(128, 140), sand),
-        Triple("the disc", Point(62, 62), sand),
-        Triple("a cutout inside the disc", Point(61, 146), black),
-        Triple("the corner", Point(10, 10), black),
+        Triple("the left brace, above its point", Point(98, 95), white),
+        Triple("the left brace, below its point", Point(98, 160), white),
+        Triple("the right brace, above its point", Point(157, 95), white),
+        Triple("the right brace, below its point", Point(157, 160), white),
+        Triple("between the braces", Point(128, 128), blue),
+        Triple("the corner", Point(10, 10), blue),
     )
 
     @Test
-    fun `the logo is the sphinx on black`() = runDesktopComposeUiTest(width = 256, height = 256) {
+    fun `the logo is the braces on blue`() = runDesktopComposeUiTest(width = 256, height = 256) {
         setContent {
             Image(
                 painter = painterResource(Res.drawable.compose_multiplatform),

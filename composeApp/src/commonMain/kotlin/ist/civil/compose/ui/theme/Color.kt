@@ -65,10 +65,23 @@ val redPillDark = ColorFamily(
     onColorContainer = Color(0xFFFFDAD3)
 )
 
-val primaryLight = Color(0xFF000000)
+// ---------------------------------------------------------------------------
+// The six schemes
+// ---------------------------------------------------------------------------
+//
+// The primary family -- primary, its container and their content, inversePrimary -- is
+// civil.ist's blue, written by docs/scripts/civilist-palette.py: maximum in-gamut chroma at
+// the brand's Lab hue, 292.8, at M3's role tones, with primaryLight the brand colour itself,
+// #2563EB, so the light theme's filled buttons are the icon's blue (docs/civilist-fork.md,
+// D9). Rerun the script rather than editing those values by hand.
+//
+// Everything else is Giza's. The neutrals, and tertiary, which is the black-and-grey family
+// primary was before the fork; secondary is the gold.
+
+val primaryLight = Color(0xFF2563EB)
 val onPrimaryLight = Color(0xFFFFFFFF)
-val primaryContainerLight = Color(0xFF1B1B1B)
-val onPrimaryContainerLight = Color(0xFF848484)
+val primaryContainerLight = Color(0xFFE1E0FF)
+val onPrimaryContainerLight = Color(0xFF001849)
 val secondaryLight = Color(0xFF745B00)
 val onSecondaryLight = Color(0xFFFFFFFF)
 val secondaryContainerLight = Color(0xFFEFBF04)
@@ -92,7 +105,7 @@ val outlineVariantLight = Color(0xFFCFC4C5)
 val scrimLight = Color(0xFF000000)
 val inverseSurfaceLight = Color(0xFF303030)
 val inverseOnSurfaceLight = Color(0xFFF1F1F1)
-val inversePrimaryLight = Color(0xFFC6C6C6)
+val inversePrimaryLight = Color(0xFFC1C1FF)
 val surfaceDimLight = Color(0xFFDADADA)
 val surfaceBrightLight = Color(0xFFF9F9F9)
 val surfaceContainerLowestLight = Color(0xFFFFFFFF)
@@ -101,10 +114,10 @@ val surfaceContainerLight = Color(0xFFEEEEEE)
 val surfaceContainerHighLight = Color(0xFFE8E8E8)
 val surfaceContainerHighestLight = Color(0xFFE2E2E2)
 
-val primaryLightMediumContrast = Color(0xFF000000)
+val primaryLightMediumContrast = Color(0xFF003FA3)
 val onPrimaryLightMediumContrast = Color(0xFFFFFFFF)
-val primaryContainerLightMediumContrast = Color(0xFF1B1B1B)
-val onPrimaryContainerLightMediumContrast = Color(0xFFA7A7A7)
+val primaryContainerLightMediumContrast = Color(0xFF0055D4)
+val onPrimaryContainerLightMediumContrast = Color(0xFFFFFFFF)
 val secondaryLightMediumContrast = Color(0xFF443400)
 val onSecondaryLightMediumContrast = Color(0xFFFFFFFF)
 val secondaryContainerLightMediumContrast = Color(0xFF866A00)
@@ -128,7 +141,7 @@ val outlineVariantLightMediumContrast = Color(0xFF736B6C)
 val scrimLightMediumContrast = Color(0xFF000000)
 val inverseSurfaceLightMediumContrast = Color(0xFF303030)
 val inverseOnSurfaceLightMediumContrast = Color(0xFFF1F1F1)
-val inversePrimaryLightMediumContrast = Color(0xFFC6C6C6)
+val inversePrimaryLightMediumContrast = Color(0xFFC1C1FF)
 val surfaceDimLightMediumContrast = Color(0xFFC6C6C6)
 val surfaceBrightLightMediumContrast = Color(0xFFF9F9F9)
 val surfaceContainerLowestLightMediumContrast = Color(0xFFFFFFFF)
@@ -137,10 +150,10 @@ val surfaceContainerLightMediumContrast = Color(0xFFE8E8E8)
 val surfaceContainerHighLightMediumContrast = Color(0xFFDDDDDD)
 val surfaceContainerHighestLightMediumContrast = Color(0xFFD1D1D1)
 
-val primaryLightHighContrast = Color(0xFF000000)
+val primaryLightHighContrast = Color(0xFF002B74)
 val onPrimaryLightHighContrast = Color(0xFFFFFFFF)
-val primaryContainerLightHighContrast = Color(0xFF1B1B1B)
-val onPrimaryContainerLightHighContrast = Color(0xFFD0D0D0)
+val primaryContainerLightHighContrast = Color(0xFF003FA3)
+val onPrimaryContainerLightHighContrast = Color(0xFFFFFFFF)
 val secondaryLightHighContrast = Color(0xFF382A00)
 val onSecondaryLightHighContrast = Color(0xFFFFFFFF)
 val secondaryContainerLightHighContrast = Color(0xFF5A4700)
@@ -164,7 +177,7 @@ val outlineVariantLightHighContrast = Color(0xFF4F4749)
 val scrimLightHighContrast = Color(0xFF000000)
 val inverseSurfaceLightHighContrast = Color(0xFF303030)
 val inverseOnSurfaceLightHighContrast = Color(0xFFFFFFFF)
-val inversePrimaryLightHighContrast = Color(0xFFC6C6C6)
+val inversePrimaryLightHighContrast = Color(0xFFC1C1FF)
 val surfaceDimLightHighContrast = Color(0xFFB9B9B9)
 val surfaceBrightLightHighContrast = Color(0xFFF9F9F9)
 val surfaceContainerLowestLightHighContrast = Color(0xFFFFFFFF)
@@ -173,10 +186,10 @@ val surfaceContainerLightHighContrast = Color(0xFFE2E2E2)
 val surfaceContainerHighLightHighContrast = Color(0xFFD4D4D4)
 val surfaceContainerHighestLightHighContrast = Color(0xFFC6C6C6)
 
-val primaryDark = Color(0xFFC6C6C6)
-val onPrimaryDark = Color(0xFF303030)
-val primaryContainerDark = Color(0xFF000000)
-val onPrimaryContainerDark = Color(0xFF757575)
+val primaryDark = Color(0xFFC1C1FF)
+val onPrimaryDark = Color(0xFF002B74)
+val primaryContainerDark = Color(0xFF003FA3)
+val onPrimaryContainerDark = Color(0xFFE1E0FF)
 val secondaryDark = Color(0xFFFFDE82)
 val onSecondaryDark = Color(0xFF3D2F00)
 val secondaryContainerDark = Color(0xFFEFBF04)
@@ -200,7 +213,7 @@ val outlineVariantDark = Color(0xFF4C4546)
 val scrimDark = Color(0xFF000000)
 val inverseSurfaceDark = Color(0xFFE2E2E2)
 val inverseOnSurfaceDark = Color(0xFF303030)
-val inversePrimaryDark = Color(0xFF5E5E5E)
+val inversePrimaryDark = Color(0xFF0055D4)
 val surfaceDimDark = Color(0xFF131313)
 val surfaceBrightDark = Color(0xFF393939)
 val surfaceContainerLowestDark = Color(0xFF0E0E0E)
@@ -209,9 +222,9 @@ val surfaceContainerDark = Color(0xFF1F1F1F)
 val surfaceContainerHighDark = Color(0xFF2A2A2A)
 val surfaceContainerHighestDark = Color(0xFF353535)
 
-val primaryDarkMediumContrast = Color(0xFFDCDCDC)
-val onPrimaryDarkMediumContrast = Color(0xFF262626)
-val primaryContainerDarkMediumContrast = Color(0xFF919191)
+val primaryDarkMediumContrast = Color(0xFFD1D0FF)
+val onPrimaryDarkMediumContrast = Color(0xFF001849)
+val primaryContainerDarkMediumContrast = Color(0xFF7287FF)
 val onPrimaryContainerDarkMediumContrast = Color(0xFF000000)
 val secondaryDarkMediumContrast = Color(0xFFFFDE82)
 val onSecondaryDarkMediumContrast = Color(0xFF342700)
@@ -236,7 +249,7 @@ val outlineVariantDarkMediumContrast = Color(0xFF988E8F)
 val scrimDarkMediumContrast = Color(0xFF000000)
 val inverseSurfaceDarkMediumContrast = Color(0xFFE2E2E2)
 val inverseOnSurfaceDarkMediumContrast = Color(0xFF2A2A2A)
-val inversePrimaryDarkMediumContrast = Color(0xFF484848)
+val inversePrimaryDarkMediumContrast = Color(0xFF003FA3)
 val surfaceDimDarkMediumContrast = Color(0xFF131313)
 val surfaceBrightDarkMediumContrast = Color(0xFF444444)
 val surfaceContainerLowestDarkMediumContrast = Color(0xFF070707)
@@ -245,10 +258,10 @@ val surfaceContainerDarkMediumContrast = Color(0xFF282828)
 val surfaceContainerHighDarkMediumContrast = Color(0xFF323232)
 val surfaceContainerHighestDarkMediumContrast = Color(0xFF3E3E3E)
 
-val primaryDarkHighContrast = Color(0xFFF0F0F0)
+val primaryDarkHighContrast = Color(0xFFF0EFFF)
 val onPrimaryDarkHighContrast = Color(0xFF000000)
-val primaryContainerDarkHighContrast = Color(0xFFC2C2C2)
-val onPrimaryContainerDarkHighContrast = Color(0xFF0B0B0B)
+val primaryContainerDarkHighContrast = Color(0xFFC1C1FF)
+val onPrimaryContainerDarkHighContrast = Color(0xFF000000)
 val secondaryDarkHighContrast = Color(0xFFFFEFCA)
 val onSecondaryDarkHighContrast = Color(0xFF000000)
 val secondaryContainerDarkHighContrast = Color(0xFFEFBF04)
@@ -272,7 +285,7 @@ val outlineVariantDarkHighContrast = Color(0xFFCBC0C1)
 val scrimDarkHighContrast = Color(0xFF000000)
 val inverseSurfaceDarkHighContrast = Color(0xFFE2E2E2)
 val inverseOnSurfaceDarkHighContrast = Color(0xFF000000)
-val inversePrimaryDarkHighContrast = Color(0xFF484848)
+val inversePrimaryDarkHighContrast = Color(0xFF003FA3)
 val surfaceDimDarkHighContrast = Color(0xFF131313)
 val surfaceBrightDarkHighContrast = Color(0xFF505050)
 val surfaceContainerLowestDarkHighContrast = Color(0xFF000000)
@@ -298,11 +311,12 @@ val surfaceContainerHighestDarkHighContrast = Color(0xFF474747)
 //
 // **How these were derived.** Tone is CIE L*, so a tone of a chroma-0 palette is
 // exactly the sRGB grey at that L*. Inverting L* -> Y -> sRGB reproduces this
-// palette's existing greys to the byte: tone 0 = #000000 (primaryLight), tone 10 =
-// #1B1B1B (primaryContainerLight, onSurfaceLight), tone 20 = #303030 (onPrimaryDark),
-// tone 40 = #5E5E5E (inversePrimaryDark), tone 80 = #C6C6C6 (primaryDark), tone 90 =
-// #E2E2E2 (onSurfaceDark), tone 95 = #F1F1F1 (inverseOnSurfaceLight), tone 100 =
-// #FFFFFF. So the neutral family below is computed, not chosen.
+// palette's existing greys to the byte: tone 0 = #000000 (tertiaryLight), tone 10 =
+// #1B1B1B (tertiaryContainerLight, onSurfaceLight), tone 20 = #303030 (onTertiaryDark),
+// tone 80 = #C6C6C6 (tertiaryDark), tone 90 = #E2E2E2 (onSurfaceDark), tone 95 =
+// #F1F1F1 (inverseOnSurfaceLight), tone 100 = #FFFFFF. So the neutral family below is
+// computed, not chosen. (Until the civil.ist fork primary was this neutral family too.
+// It is blue now, from the same derivation at the brand's hue -- see the six schemes.)
 //
 // The secondary palette is gold at Lab hue 87.5 degrees, and its dark half is
 // maximum in-gamut chroma at that hue -- which regenerates onSecondaryDark (#3D2F00,
@@ -317,13 +331,11 @@ val surfaceContainerHighestDarkHighContrast = Color(0xFF474747)
 // 0.1 of M3's own baseline fixed family (13.30/7.17/10.08/5.44 here against
 // 13.32/7.23/10.08/5.47 for source #6750A4). Tone, not hue, sets the ratio.
 
-val primaryFixed = Color(0xFFE2E2E2)              // neutral tone 90
-val primaryFixedDim = Color(0xFFC6C6C6)           // neutral tone 80
+val primaryFixed = Color(0xFFE1E0FF)              // blue tone 90
+val primaryFixedDim = Color(0xFFC1C1FF)           // blue tone 80
 val secondaryFixed = Color(0xFFFFDE82)            // gold tone 90, = secondaryDark
 val secondaryFixedDim = Color(0xFFEFBF04)         // gold tone 80, = secondaryContainer
-// The tertiary family is a copy of primary throughout this palette -- compare
-// tertiaryLight to primaryLight. Regenerate these two with primary's, or give
-// tertiary its own hue and regenerate all six.
+// The tertiary family is the neutral one, which primary was too until the civil.ist fork.
 val tertiaryFixed = Color(0xFFE2E2E2)
 val tertiaryFixedDim = Color(0xFFC6C6C6)
 
@@ -331,22 +343,22 @@ val tertiaryFixedDim = Color(0xFFC6C6C6)
 // they are the brand-visible half -- and the content darkens, which is the same move
 // Color.kt already makes for onSurface (#1B1B1B -> #111111 -> #000000) and
 // onSurfaceVariant. Tones 10/30, then 5/20, then 0/10.
-val onPrimaryFixed = Color(0xFF1B1B1B)            // neutral tone 10
-val onPrimaryFixedVariant = Color(0xFF474747)     // neutral tone 30
+val onPrimaryFixed = Color(0xFF001849)            // blue tone 10
+val onPrimaryFixedVariant = Color(0xFF003FA3)     // blue tone 30
 val onSecondaryFixed = Color(0xFF241A00)          // gold tone 10
 val onSecondaryFixedVariant = Color(0xFF584400)   // gold tone 30
 val onTertiaryFixed = Color(0xFF1B1B1B)
 val onTertiaryFixedVariant = Color(0xFF474747)
 
-val onPrimaryFixedMediumContrast = Color(0xFF111111)            // neutral tone 5
-val onPrimaryFixedVariantMediumContrast = Color(0xFF303030)     // neutral tone 20
+val onPrimaryFixedMediumContrast = Color(0xFF000D36)            // blue tone 5
+val onPrimaryFixedVariantMediumContrast = Color(0xFF002B74)     // blue tone 20
 val onSecondaryFixedMediumContrast = Color(0xFF171000)          // gold tone 5
 val onSecondaryFixedVariantMediumContrast = Color(0xFF3D2F00)   // gold tone 20
 val onTertiaryFixedMediumContrast = Color(0xFF111111)
 val onTertiaryFixedVariantMediumContrast = Color(0xFF303030)
 
-val onPrimaryFixedHighContrast = Color(0xFF000000)              // neutral tone 0
-val onPrimaryFixedVariantHighContrast = Color(0xFF1B1B1B)       // neutral tone 10
+val onPrimaryFixedHighContrast = Color(0xFF000000)              // blue tone 0
+val onPrimaryFixedVariantHighContrast = Color(0xFF001849)       // blue tone 10
 val onSecondaryFixedHighContrast = Color(0xFF000000)            // gold tone 0 -- no
 val onSecondaryFixedVariantHighContrast = Color(0xFF241A00)     // chroma survives L*=0
 val onTertiaryFixedHighContrast = Color(0xFF000000)

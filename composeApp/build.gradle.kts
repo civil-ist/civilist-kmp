@@ -583,22 +583,22 @@ compose.desktop {
             // after adding a JVM dependency, and check a profile can be created in
             // `createDistributable`'s build, which is the only place a gap shows.
             modules("java.instrument", "java.management", "java.naming", "java.sql", "jdk.unsupported")
-            // Generated from docs/brand/giza-sphinx.svg by docs/scripts/app-icons.py
-            // (docs/giza-app-icon.md, Phase 4). Edit the master and rerun, not these.
+            // Generated from docs/brand/civilist-braces.svg by docs/scripts/app-icons.py
+            // (docs/civilist-fork.md, Phase 5). Edit the master and rerun, not these.
             macOS {
                 // Explicit, so the civil.ist and Giza .app bundles never share an identity or
                 // their preferences (docs/civilist-fork.md, Phase 2).
                 bundleID = "ist.civil.desktop"
-                iconFile.set(project.file("desktop-icons/giza.icns"))
+                iconFile.set(project.file("desktop-icons/civilist.icns"))
             }
             // A package name of its own, so installing civil.ist's .deb never replaces Giza's
             // (docs/civilist-fork.md, Phase 2).
             linux {
                 packageName = "civilist"
-                iconFile.set(project.file("desktop-icons/giza.png"))
+                iconFile.set(project.file("desktop-icons/civilist.png"))
             }
             windows {
-                iconFile.set(project.file("desktop-icons/giza.ico"))
+                iconFile.set(project.file("desktop-icons/civilist.ico"))
                 // Fixed, so one civil.ist MSI upgrades another, and its own, so it never
                 // upgrades a Giza MSI (Giza's is 43e5b023-…) or a Bennu one
                 // (docs/civilist-fork.md, Phase 2). Never change it: a new value makes the next

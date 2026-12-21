@@ -502,7 +502,7 @@ private fun ProposalCard(
     // #1B1B1B on #1B1B1B: 1.00:1, invisible, and applied to exactly the proposals that
     // await your signature. The icon tint (`primary`) was 1.22:1, the supporting text
     // 1.84:1 and the error line 2.67:1. Only the dark scheme was legible, because there
-    // `primaryContainer` is black.
+    // `primaryContainer` was black.
     val cardColors = if (proposal.awaitsYou) {
         CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer
@@ -511,9 +511,10 @@ private fun ProposalCard(
         CardDefaults.cardColors()
     }
     // `primaryContainer` is kept as the highlight so this stays a fix rather than a
-    // restyle. It is a near-black card in the light scheme, and `secondaryContainer` --
-    // the brand gold, 4.56:1 against its own content -- would read more like "this needs
-    // you". That is a design call, not an accessibility one.
+    // restyle. It was a near-black card in the light scheme; since the civil.ist fork it is
+    // the brand blue's tone 90 (docs/civilist-fork.md, D9), and `secondaryContainer` -- the
+    // gold, 4.56:1 against its own content -- would still read more like "this needs you".
+    // That is a design call, not an accessibility one.
     val cardContentColor = cardColors.contentColor
 
     Card(
