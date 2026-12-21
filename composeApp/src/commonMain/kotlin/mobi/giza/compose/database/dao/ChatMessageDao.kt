@@ -62,6 +62,22 @@ interface ChatMessageDao {
     @Query("SELECT * FROM ChatMessage WHERE marmotInnerEventId = :marmotInnerEventId ORDER BY createdAt DESC")
     suspend fun getChatMessagesByMarmotInnerEventId(marmotInnerEventId: HexKey): ChatMessage?
 
+    @Query(
+        "SELECT * FROM ChatMessage WHERE chatRoomId = :chatRoomId " +
+            "AND LOWER(marmotInnerEventId) = LOWER(:marmotInnerEventId) " +
+            "ORDER BY createdAt DESC LIMIT 1"
+    )
+    suspend fun getChatMessageByRoomAndMarmotInnerEventId(
+        chatRoomId: String,
+        marmotInnerEventId: HexKey,
+    ): ChatMessage?
+
+    @Query("SELECT * FROM ChatMessage WHERE chatRoomId = :chatRoomId AND marmotInnerEventId IN (:marmotInnerEventIds)")
+    suspend fun getByRoomAndMarmotInnerEventIds(
+        chatRoomId: String,
+        marmotInnerEventIds: List<HexKey>,
+    ): List<ChatMessage>
+
     /**
      * The messages this device sent in [chatRoomId] whose protocol id -- the NIP-17 rumor id, or
      * the Marmot inner event id -- is one of [protocolIds]. What an inbound event citing those ids

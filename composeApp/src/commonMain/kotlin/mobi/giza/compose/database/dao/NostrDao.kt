@@ -1954,6 +1954,32 @@ abstract class NostrDao(
                     evidenceEventId = innerEvent.id,
                     kind = innerEvent.kind,
                 )
+                val deviceStores = database.marmotEngine.deviceStores
+                if (
+                    deviceStores != null &&
+                    deviceStores.ownerPublicKey.equals(localChatRoom.chatRoom.userPublicKey, ignoreCase = true) &&
+                    mobi.giza.compose.managers.DeviceGroupHistoryPolicy.isExportableEventContent(
+                        kind = innerEvent.kind,
+                        tags = innerEvent.tags,
+                        content = innerEvent.content,
+                    )
+                ) {
+                    runCatching {
+                        deviceStores.recordHistoryEventMeta(
+                            nostrGroupId = localChatRoom.routingId,
+                            eventId = innerEvent.id,
+                            epoch = groupEventResult.epoch,
+                            expiresAt = groupEvent.expiration(),
+                        )
+                    }.onFailure { err ->
+                        if (err is CancellationException ||
+                            err is mobi.giza.compose.security.DatabaseStateRollbackException
+                        ) {
+                            throw err
+                        }
+                        logger.w("Failed to record history epoch metadata for ${innerEvent.id.take(8)}…: ${err.message}")
+                    }
+                }
             }
         }
 

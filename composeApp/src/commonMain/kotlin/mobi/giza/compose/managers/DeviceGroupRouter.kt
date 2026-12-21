@@ -14,6 +14,9 @@ import com.vitorpamplona.marmot.client.MarmotPublisher
 import com.vitorpamplona.marmot.client.ingest
 import com.vitorpamplona.marmot.client.ingestPqWelcome
 import com.vitorpamplona.marmot.client.ingestWelcome
+import com.vitorpamplona.marmot.features.accountSync.HistoryBundles
+import com.vitorpamplona.marmot.features.accountSync.HistoryDelivery
+import com.vitorpamplona.marmot.features.accountSync.HistoryEvent
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupTrust
 import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupManager
 import com.vitorpamplona.marmot.features.devicePairing.CancelReason
@@ -80,6 +83,12 @@ class DeviceGroupRouter(
     internal var readStateHookForTest: (suspend () -> Unit)? = null
     internal var keyPackageFetchHookForTest: (suspend (HexKey) -> Unit)? = null
     internal var beforeRequestAdmissionHookForTest: (suspend () -> Unit)? = null
+    internal var beforeHistoryImportHookForTest: (suspend (HexKey, List<Event>) -> Unit)?
+        get() = engine.beforeHistoryImportHookForTest
+        set(value) { engine.beforeHistoryImportHookForTest = value }
+    private val transientIncompleteHistoryChats = linkedSetOf<HexKey>()
+
+    internal fun currentClockSeconds(): Long = clock()
 
     private enum class PairingPhase {
         REQUEST,
@@ -685,7 +694,40 @@ class DeviceGroupRouter(
             flushPendingInboundLinkWelcomesLocked()
             flushPendingWelcomesLocked()
             completePendingFirstCommitLocked()
+            deliverOwedHistoryLocked(now)
+            flushPendingHistoryDeliveriesLocked(now)
+            importPendingHistoryLocked(now)
             refreshSnapshotLocked()
+        }
+    }
+
+    /** Explicitly drives owed history delivery, outbound retry, and kept-delivery import. */
+    suspend fun syncHistory(): DeviceGroupHistoryStatus {
+        engine.ensureRestored()
+        return mutex.withLock {
+            check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            val now = clock()
+            deliverOwedHistoryLocked(now)
+            flushPendingHistoryDeliveriesLocked(now)
+            importPendingHistoryLocked(now)
+            refreshSnapshotLocked()
+            _state.value.historyStatus
+        }
+    }
+
+    /**
+     * Returns the per-object `file_key` brought by imported history for [ciphertextSha256] in
+     * [nostrGroupId], scoped strictly to that named object and chat, or null if none is held.
+     */
+    suspend fun importedAttachmentFileKey(
+        nostrGroupId: HexKey,
+        ciphertextSha256: HexKey,
+    ): ByteArray? {
+        engine.ensureRestored()
+        return mutex.withLock {
+            check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            groups.importedFileKey(nostrGroupId, ciphertextSha256.lowercase())
+                ?: groups.importedFileKey(nostrGroupId.lowercase(), ciphertextSha256.lowercase())
         }
     }
 
@@ -740,6 +782,36 @@ class DeviceGroupRouter(
         }
     }
 
+    /** Toggles `bringHistory` for [slot] via a roster update Commit. */
+    suspend fun setBringHistory(slot: HexKey, bringHistory: Boolean): Boolean {
+        engine.ensureRestored()
+        return mutex.withLock {
+            check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            val nostrId = groups.deviceGroupNostrId() ?: error("No trusted device group")
+            check(engine.gate.canPrepareLocalCommit(nostrId)) {
+                "Another device-group change is waiting for relay confirmation"
+            }
+            val roster = checkNotNull(groups.roster()) { "Device roster is unavailable" }
+            val entry = checkNotNull(roster.device(slot)) { "The roster does not list that device" }
+            val nextSettings = if (bringHistory) {
+                entry.settings or DeviceEntryV1.BRING_HISTORY
+            } else {
+                entry.settings and DeviceEntryV1.BRING_HISTORY.inv()
+            }
+            if (nextSettings == entry.settings) {
+                refreshSnapshotLocked()
+                return@withLock true
+            }
+            val renameId = RandomInstance.bytes(DeviceRosterV1.RENAME_ID_SIZE).toHexKey()
+            val updated = entry.copy(settings = nextSettings, renameId = renameId)
+            val update = DeviceRosterUpdateV1.of(listOf(RosterOperationV1.SetDevice(updated))).encode()
+            val staged = manager.groupManager.stageAppDataUpdate(nostrId, DeviceRosterV1.COMPONENT_ID, update)
+            val applied = groups.applyStaged(MarmotDeviceGroupManager.Staged(nostrId, staged))
+            refreshSnapshotLocked()
+            applied.event != null
+        }
+    }
+
     /** Removes a sibling device from the device group (Phase 2: roster/device-group removal only). */
     suspend fun removeDevice(slot: HexKey): Boolean {
         engine.ensureRestored()
@@ -779,8 +851,10 @@ class DeviceGroupRouter(
                     stores.removePendingLinkWelcome(pending.eventId)
                 }
                 clearPendingInboundLinkWelcomesLocked()
+                stores.clearWorkAndHistory()
             }
             groups.resetLocalCopy()
+            transientIncompleteHistoryChats.clear()
             newDevice = null
             existing = null
             publications.clear()
@@ -1043,7 +1117,12 @@ class DeviceGroupRouter(
             if (!groups.isOwnDeviceGroup(groupId)) return@withLock false
             when (val result = manager.ingest(event)) {
                 is MarmotIngestResult.Failure -> logger.w("Hidden group event failed closed: ${result.message}")
-                else -> Unit
+                else -> {
+                    val now = clock()
+                    importPendingHistoryLocked(now)
+                    deliverOwedHistoryLocked(now)
+                    flushPendingHistoryDeliveriesLocked(now)
+                }
             }
             refreshSnapshotLocked()
             true
@@ -1296,6 +1375,166 @@ class DeviceGroupRouter(
         groups.applyStaged(groups.stageFirstCommit())
     }
 
+    private suspend fun deliverOwedHistoryLocked(now: Long) {
+        val stores = deviceStores
+        val roster = groups.roster()
+        val owedBefore = stores?.work?.load()?.owed.orEmpty()
+        val built = try {
+            groups.historyDeliveries(now)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Building owed history deliveries failed: ${t.message}", t)
+            emptyList()
+        }
+        if (built.isEmpty()) return
+        if (owedBefore.isNotEmpty() && groups.historyBlobUploader == null && roster != null) {
+            val owedAfter = stores?.work?.load()?.owed.orEmpty().toSet()
+            val deliveredChats = owedBefore
+                .asSequence()
+                .filter { it !in owedAfter }
+                .filter { roster.device(it.slot)?.bringHistory == true }
+                .map { it.chat }
+                .distinct()
+                .toList()
+            if (deliveredChats.isNotEmpty()) {
+                recordInlineTruncationIfExceededLocked(deliveredChats, now)
+            }
+        }
+        val targets = relays()
+        val relayUrls = targets.map { it.url }
+        val expiresAt = now + HistoryDelivery.LIFETIME_SECS
+        if (stores != null) {
+            val entries = built.map { outbound ->
+                PendingHistoryDelivery(
+                    eventId = outbound.signedEvent.id,
+                    chatNostrGroupId = outbound.nostrGroupId,
+                    relays = relayUrls,
+                    expiresAt = expiresAt,
+                    eventJson = outbound.signedEvent.toJson(),
+                )
+            }
+            stores.savePendingHistoryDeliveries(entries)
+        } else {
+            for (outbound in built) {
+                if (!publisher.publish(outbound.signedEvent, targets)) {
+                    logger.w("History delivery ${outbound.signedEvent.id.take(8)}… was not acknowledged")
+                }
+            }
+        }
+    }
+
+    private suspend fun recordInlineTruncationIfExceededLocked(chatNostrIds: List<HexKey>, now: Long) {
+        val deviceGroupId = groups.deviceGroupNostrId() ?: return
+        val suite = manager.groupManager.getGroup(deviceGroupId)?.cipherSuite ?: return
+        val maxPlaintext = HistoryBundles.inlineMaxPlaintext(suite)
+        for (nostrGroupId in chatNostrIds) {
+            val group = manager.groupManager.getGroup(nostrGroupId) ?: continue
+            val chat = group.groupId.toHexKey()
+            if (chat.length !in 2..512 || chat.length % 2 != 0 || !chat.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                continue
+            }
+            val epochs = manager.storedEpochs(nostrGroupId)
+            val expiries = manager.messageExpiries(nostrGroupId)
+            val events = manager.loadStoredMessages(nostrGroupId)
+                .mapNotNull { json ->
+                    val event = Event.fromJsonOrNull(json) ?: return@mapNotNull null
+                    val epoch = epochs[event.id] ?: return@mapNotNull null
+                    val expiry = expiries[event.id]
+                    if (expiry != null && expiry <= now) return@mapNotNull null
+                    HistoryEvent(
+                        event = event,
+                        epoch = epoch,
+                        retention = expiry?.let { (it - event.createdAt).coerceAtLeast(1L) },
+                    )
+                }
+                .distinctBy { it.event.id }
+                .sortedBy { it.position }
+            if (events.isEmpty()) continue
+            val inlineBundles = HistoryBundles.split(chat, events, maxPlaintext)
+            if (inlineBundles.size > MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES) {
+                logger.w(
+                    "Inline history for ${nostrGroupId.take(8)}… requires ${inlineBundles.size} bundles " +
+                        "(cap=${MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES}); sending newest bundles only",
+                )
+                transientIncompleteHistoryChats += nostrGroupId.lowercase()
+                runCatching { deviceStores?.markHistoryIncomplete(nostrGroupId, true) }
+            }
+        }
+    }
+
+    private suspend fun flushPendingHistoryDeliveriesLocked(now: Long) {
+        val stores = deviceStores ?: return
+        val pending = stores.loadPendingHistoryDeliveries()
+        if (pending.isEmpty()) return
+        for (entry in pending) {
+            if (now >= entry.expiresAt) {
+                stores.removePendingHistoryDelivery(entry.eventId)
+                continue
+            }
+            val targets = entry.relays.mapNotNull { RelayUrlNormalizer.normalizeOrNull(it) }.toSet().ifEmpty { relays() }
+            val event = runCatching { Event.fromJson(entry.eventJson) }.getOrNull()
+            if (event == null) {
+                stores.removePendingHistoryDelivery(entry.eventId)
+                continue
+            }
+            val ack = try {
+                publisher.publish(event, targets)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                logger.w("Publishing pending history delivery ${entry.eventId.take(8)}… failed: ${t.message}", t)
+                false
+            }
+            if (ack) {
+                stores.removePendingHistoryDelivery(entry.eventId)
+            } else {
+                logger.w("Pending history delivery ${entry.eventId.take(8)}… was not acknowledged")
+            }
+        }
+    }
+
+    private suspend fun importPendingHistoryLocked(now: Long) {
+        try {
+            groups.importKeptHistory(now, fetch = groups.historyBlobFetcher != null)
+            groups.drainImportedHistory()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Importing kept history deliveries failed: ${t.message}", t)
+        }
+    }
+
+    private suspend fun computeHistoryStatusLocked(): DeviceGroupHistoryStatus {
+        val stores = deviceStores
+        val storedWork = runCatching { stores?.work?.load() }.getOrNull()
+        val pendingOutbound = runCatching { stores?.loadPendingHistoryDeliveries()?.size }.getOrNull() ?: 0
+        val incomplete = linkedSetOf<HexKey>()
+        incomplete += transientIncompleteHistoryChats
+        runCatching { stores?.loadIncompleteHistoryGroups() }.getOrNull()?.let { incomplete += it }
+        if (groups.historyBlobFetcher == null && storedWork != null) {
+            for (kept in storedWork.kept) {
+                val parsed = HistoryDelivery.parse(kept.content) ?: continue
+                if (parsed.blossom != null) {
+                    val matchedNostrId = manager.groupManager.activeGroupIds().firstOrNull { id ->
+                        manager.groupManager.getGroup(id)?.groupId?.toHexKey().equals(parsed.chat, ignoreCase = true)
+                    }
+                    incomplete += (matchedNostrId ?: parsed.chat).lowercase()
+                }
+            }
+        }
+        return DeviceGroupHistoryStatus(
+            owedHistoryCount = maxOf(groups.owedHistoryCount(), storedWork?.owed?.size ?: 0),
+            keptDeliveryCount = maxOf(groups.keptHistoryCount(), storedWork?.kept?.size ?: 0),
+            pendingOutboundDeliveryCount = pendingOutbound,
+            incompleteHistoryChatIds = incomplete,
+        )
+    }
+
     private suspend fun refreshSnapshotLocked(): Boolean {
         val previous = _state.value
         return try {
@@ -1352,6 +1591,7 @@ class DeviceGroupRouter(
                         keepWhileInactive = entry.keepWhileInactive,
                         isThisDevice = isOwn,
                         canRemove = !isOwn && isMade && !isBeingRemoved,
+                        bringHistory = entry.bringHistory,
                     )
                 }
             }
@@ -1364,6 +1604,7 @@ class DeviceGroupRouter(
 
             val resolvedNewDevicePhase = resolveNewDevicePhaseLocked(trust, deviceGroupId, firstCommitDue, lifecycle, now)
             newDevicePhase = resolvedNewDevicePhase
+            val historyStatus = computeHistoryStatusLocked()
             _state.value = DeviceGroupSnapshot(
                 ownerPublicKey = manager.signer.pubKey,
                 ownSlot = trust.ownSlot,
@@ -1378,6 +1619,7 @@ class DeviceGroupRouter(
                 competingRequests = existing?.competingRequests(now) == true,
                 hasLoadedSuccessfully = true,
                 readError = null,
+                historyStatus = historyStatus,
             )
             true
         } catch (e: CancellationException) {

@@ -23,6 +23,7 @@ import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
@@ -136,8 +137,29 @@ class MarmotEngine(
 
     @kotlin.concurrent.Volatile
     private var initializedRouter: DeviceGroupRouter? = null
+    internal var beforeHistoryImportHookForTest: (suspend (HexKey, List<Event>) -> Unit)? = null
     internal val deviceGroupRouter: DeviceGroupRouter? by lazy {
         manager?.let { DeviceGroupRouter(this, database, it.publisher, deviceStores).also { router -> initializedRouter = router } }
+    }
+
+    init {
+        manager?.deviceGroups?.let { deviceGroups ->
+            deviceGroups.beforeHistoryImport = { nostrGroupId, events ->
+                check(active) { "The profile's Marmot engine has been retired" }
+                beforeHistoryImportHookForTest?.invoke(nostrGroupId, events)
+                val importedAt = Instant.fromEpochSeconds(
+                    initializedRouter?.currentClockSeconds() ?: TimeUtils.now(),
+                )
+                MarmotHistoryImporter.importBatch(
+                    database = database,
+                    ownerPublicKey = manager.signer.pubKey,
+                    nostrGroupId = nostrGroupId,
+                    events = events,
+                    importedAt = importedAt,
+                    retentionSeconds = groupManager.getGroup(nostrGroupId)?.retentionSeconds(),
+                )
+            }
+        }
     }
 
     private val restoreMutex = Mutex()

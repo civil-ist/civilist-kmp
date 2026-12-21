@@ -76,6 +76,7 @@ data class LinkedDeviceItem(
     val keepWhileInactive: Boolean,
     val isThisDevice: Boolean,
     val canRemove: Boolean,
+    val bringHistory: Boolean = true,
 )
 
 /** Observable phase of this device acting as the new device being linked. */
@@ -157,6 +158,17 @@ enum class DeviceGroupReadError {
     ENGINE_RETIRED,
 }
 
+/** Honest snapshot of device-group canonical history sync state for one profile. */
+data class DeviceGroupHistoryStatus(
+    val owedHistoryCount: Int = 0,
+    val keptDeliveryCount: Int = 0,
+    val pendingOutboundDeliveryCount: Int = 0,
+    val incompleteHistoryChatIds: Set<HexKey> = emptySet(),
+) {
+    val hasIncompleteHistory: Boolean
+        get() = incompleteHistoryChatIds.isNotEmpty()
+}
+
 /** Immutable snapshot of device-group pairing and roster state for one profile. */
 data class DeviceGroupSnapshot(
     val ownerPublicKey: HexKey,
@@ -172,6 +184,7 @@ data class DeviceGroupSnapshot(
     val competingRequests: Boolean = false,
     val hasLoadedSuccessfully: Boolean = false,
     val readError: DeviceGroupReadError? = null,
+    val historyStatus: DeviceGroupHistoryStatus = DeviceGroupHistoryStatus(),
 ) {
     val pendingIncomingRequestCount: Int
         get() = incomingRequests.count { it.isLive }

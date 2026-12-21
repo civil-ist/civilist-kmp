@@ -1653,7 +1653,7 @@ abstract class MarmotOutboundDao(
 
         logger.d("plainTextBytes: ${plainTextBytes.size}B")
 
-        val groupEvent: GroupEvent = if (isCurrentProfileRoom) {
+        val (groupEvent: GroupEvent, sentEpoch: Long?) = if (isCurrentProfileRoom) {
             // The library's outbound processor over the engine's live group: MLS
             // encrypt, the outer layer, the template with its expiration, the
             // ephemeral signer -- and the manager persists the ratchet it advanced,
@@ -1662,13 +1662,14 @@ abstract class MarmotOutboundDao(
             // encrypt: two instances of one ratchet is how a message gets a key the
             // other side has already moved past.
             val engine = database.marmotEngine
-            engine.groupFor(localChatRoom.routingId)
+            val liveGroup = engine.groupFor(localChatRoom.routingId)
                 ?: throw MarmotMissingChatGroupException("No live group for ${localChatRoom.chatRoom.id}")
             // Not while a fork is being settled: a message keyed under the branch
             // that loses is one no peer can read. The row stays queued if the
             // pass outlasts the wait.
             engine.awaitSettled(localChatRoom.routingId)
-            engine.outbound.buildGroupEventFromBytes(localChatRoom.routingId, plainTextBytes).signedEvent
+            val built = engine.outbound.buildGroupEventFromBytes(localChatRoom.routingId, plainTextBytes)
+            built.signedEvent to (built.epoch ?: liveGroup.epoch)
         } else {
             // Step 1: MLS encrypt
             val mlsCipherText = mlsGroup.encrypt(plainTextBytes)
@@ -1709,7 +1710,7 @@ abstract class MarmotOutboundDao(
                 )
             )
 
-            signed
+            signed to mlsGroup.epoch
         }
         logger.d("groupEvent: id=${groupEvent.id.take(8)}… kind=${groupEvent.kind}")
 
@@ -1759,6 +1760,33 @@ abstract class MarmotOutboundDao(
                     }
                 )
             )
+            val deviceStores = database.marmotEngine.deviceStores
+            if (
+                deviceStores != null &&
+                marmotInnerEvent.directMessageRecipientPublicKey == null &&
+                deviceStores.ownerPublicKey.equals(localChatRoom.chatRoom.userPublicKey, ignoreCase = true) &&
+                mobi.giza.compose.managers.DeviceGroupHistoryPolicy.isExportableEventContent(
+                    kind = marmotInnerEvent.kind,
+                    tags = marmotInnerEvent.tags,
+                    content = marmotInnerEvent.content,
+                )
+            ) {
+                runCatching {
+                    deviceStores.recordHistoryEventMeta(
+                        nostrGroupId = localChatRoom.routingId,
+                        eventId = marmotInnerEvent.id,
+                        epoch = sentEpoch,
+                        expiresAt = groupEvent.expiration(),
+                    )
+                }.onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException ||
+                        err is mobi.giza.compose.security.DatabaseStateRollbackException
+                    ) {
+                        throw err
+                    }
+                    logger.w("Failed to record outbound history epoch metadata for ${marmotInnerEvent.id.take(8)}…: ${err.message}")
+                }
+            }
         }
 
         // Keyed on the queued row, not on `innerEvent.id`. For a direct message those
