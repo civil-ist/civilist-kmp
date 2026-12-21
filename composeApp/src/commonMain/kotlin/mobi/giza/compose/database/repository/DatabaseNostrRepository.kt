@@ -163,7 +163,7 @@ class DatabaseNostrRepository(
         val purpose: String,
         val level: Int,
         var nextAttempt: Int,
-        val sourceRequestId: String?,
+        val sourceRequestIds: MutableSet<String> = linkedSetOf(),
         val activeKeyPair: KeyPair,
     )
 
@@ -172,11 +172,13 @@ class DatabaseNostrRepository(
     private val inMemoryDeferredDeviceGroupEvents = LinkedHashMap<HexKey, DeferredDeviceGroupEvent>()
     private val activeSynchronizeRequestIds = LinkedHashSet<String>()
     private val receivedDurableEventByRequestId = LinkedHashMap<String, HexKey?>()
-    private val unpersistedResetRequests = LinkedHashMap<String, Pair<mobi.giza.compose.database.model.SynchronizeNostrEventRequest, Int>>()
+    private val unpersistedResetRequests = LinkedHashMap<String, Int>()
     private var deferredRetryFlusherJob: Job? = null
     internal var beforeDeferredSyncInsertHookForTest: (() -> Unit)? = null
     internal var beforeDeferredSyncResetHookForTest: (() -> Unit)? = null
     internal var beforeStaleSyncRequeueHookForTest: (() -> Unit)? = null
+    internal var beforeStoreNostrEventHookForTest: ((NostrEvent) -> Unit)? = null
+    internal var beforeSyncCompletionWriteHookForTest: ((String) -> Unit)? = null
     internal var deferredInMemoryRetryDelayForTest: ((Int) -> Duration)? = null
     internal var onBeforeRouteDeviceGroupEventForTest: (suspend (NostrEvent) -> Unit)? = null
 
@@ -1377,17 +1379,17 @@ class DatabaseNostrRepository(
         excludingEventId: HexKey? = null,
     ): Boolean {
         val hasLiveEvent = inMemoryDeferredDeviceGroupEvents.values.any {
-            it.sourceRequestId == requestId && (excludingEventId == null || it.nostrEvent.id != excludingEventId)
+            requestId in it.sourceRequestIds && (excludingEventId == null || it.nostrEvent.id != excludingEventId)
         }
         return hasLiveEvent || (excludingEventId == null && requestId in unpersistedDeferredRequestIds)
     }
 
     private fun schedulePendingResetRetryLocked(
-        request: mobi.giza.compose.database.model.SynchronizeNostrEventRequest,
-        minAttempt: Int = maxOf(1, parseDeviceGroupRetryAttempt(request.id)),
+        requestId: String,
+        minAttempt: Int = maxOf(1, parseDeviceGroupRetryAttempt(requestId)),
     ) {
-        val existingAttempt = unpersistedResetRequests[request.id]?.second ?: 1
-        unpersistedResetRequests[request.id] = request to maxOf(minAttempt, existingAttempt)
+        val existingAttempt = unpersistedResetRequests[requestId] ?: 1
+        unpersistedResetRequests[requestId] = maxOf(minAttempt, existingAttempt)
         ensureDeferredRetryFlusherLocked()
     }
 
@@ -1441,7 +1443,7 @@ class DatabaseNostrRepository(
                 t,
             )
             deviceGroupRetryMutex.withLock {
-                schedulePendingResetRetryLocked(synchronizeNostrEventRequest)
+                schedulePendingResetRetryLocked(synchronizeNostrEventRequest.id)
             }
         }
     }
@@ -1473,110 +1475,125 @@ class DatabaseNostrRepository(
                     t,
                 )
                 deviceGroupRetryMutex.withLock {
-                    schedulePendingResetRetryLocked(synchronizeNostrEventRequest)
+                    schedulePendingResetRetryLocked(synchronizeNostrEventRequest.id)
                 }
             }
             return
         }
-        if (hadDurableEvent) {
-            database.synchronizeNostrEventRequestDao().markProcessedIfUnsettled(
-                id = synchronizeNostrEventRequest.id,
-                updatedAt = Clock.System.now(),
-                nostrEventId = durableEventId,
-            )
-            return
-        }
-        if (synchronizeNostrEventRequest.id.startsWith(DEVICE_GROUP_RETRY_ID_PREFIX)) {
-            var scheduleResetForDualFailureAttempt: Int? = null
-            deviceGroupRetryMutex.withLock {
-                val dao = database.synchronizeNostrEventRequestDao()
-                val current = dao.getById(synchronizeNostrEventRequest.id)
-                if (current?.status != "sent") return
-                val eventId = parseDeviceGroupRetryEventId(synchronizeNostrEventRequest.id)
-                    ?: synchronizeNostrEventRequest.synchronizationFilters.firstOrNull()?.ids?.firstOrNull()
-                val existingActive = if (eventId != null) {
-                    dao.countActiveDeviceGroupRetries(
-                        idPattern = "$DEVICE_GROUP_RETRY_ID_PREFIX%:$eventId:%",
-                        relayURL = synchronizeNostrEventRequest.relayURL,
-                        excludeId = synchronizeNostrEventRequest.id,
-                    )
-                } else {
-                    0
-                }
-                if (existingActive == 0 &&
-                    eventId != null &&
-                    hasActivePendingDeviceGroupLink(synchronizeNostrEventRequest.ownerPublicKey)
-                ) {
-                    val now = Clock.System.now()
-                    val nextAttempt = parseDeviceGroupRetryAttempt(synchronizeNostrEventRequest.id) + 1
-                    val retryId = "$DEVICE_GROUP_RETRY_ID_PREFIX$nextAttempt:$eventId:${RandomInstance.bytes(6).toHexKey()}"
-                    val inserted = try {
-                        beforeDeferredSyncInsertHookForTest?.invoke()
-                        dao.insert(
-                            listOf(
-                                mobi.giza.compose.database.model.SynchronizeNostrEventRequest(
-                                    id = retryId,
-                                    purpose = synchronizeNostrEventRequest.purpose,
-                                    status = "pending",
-                                    relayURL = synchronizeNostrEventRequest.relayURL,
-                                    level = synchronizeNostrEventRequest.level,
-                                    synchronizationFilters = arrayOf(SynchronizationFilter(ids = arrayOf(eventId))),
-                                    unsignedNostrEventId = synchronizeNostrEventRequest.unsignedNostrEventId,
-                                    ownerPublicKey = synchronizeNostrEventRequest.ownerPublicKey,
-                                    createdAt = now,
-                                    updatedAt = now,
-                                ),
-                            ),
-                        )
-                        true
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
-                        throw e
-                    } catch (t: Throwable) {
-                        logger.w(
-                            "Failed to advance empty device-group retry ${synchronizeNostrEventRequest.id.take(16)}…: ${t.message}",
-                            t,
-                        )
-                        false
-                    }
-                    if (inserted) {
-                        dao.markCompleteIfSent(
-                            id = synchronizeNostrEventRequest.id,
-                            status = mobi.giza.compose.nostr.SignInSync.STATUS_COMPLETE,
-                            updatedAt = now,
+        try {
+            if (hadDurableEvent) {
+                beforeSyncCompletionWriteHookForTest?.invoke(synchronizeNostrEventRequest.id)
+                database.synchronizeNostrEventRequestDao().markProcessedIfUnsettled(
+                    id = synchronizeNostrEventRequest.id,
+                    updatedAt = Clock.System.now(),
+                    nostrEventId = durableEventId,
+                )
+                return
+            }
+            if (synchronizeNostrEventRequest.id.startsWith(DEVICE_GROUP_RETRY_ID_PREFIX)) {
+                var scheduleResetForDualFailureAttempt: Int? = null
+                deviceGroupRetryMutex.withLock {
+                    val dao = database.synchronizeNostrEventRequestDao()
+                    val current = dao.getById(synchronizeNostrEventRequest.id)
+                    if (current?.status != "sent") return
+                    val eventId = parseDeviceGroupRetryEventId(synchronizeNostrEventRequest.id)
+                        ?: synchronizeNostrEventRequest.synchronizationFilters.firstOrNull()?.ids?.firstOrNull()
+                    val existingActive = if (eventId != null) {
+                        dao.countActiveDeviceGroupRetries(
+                            idPattern = "$DEVICE_GROUP_RETRY_ID_PREFIX%:$eventId:%",
+                            relayURL = synchronizeNostrEventRequest.relayURL,
+                            excludeId = synchronizeNostrEventRequest.id,
                         )
                     } else {
-                        try {
-                            beforeDeferredSyncResetHookForTest?.invoke()
-                            dao.resetSentToPending(
-                                id = synchronizeNostrEventRequest.id,
-                                updatedAt = now,
+                        0
+                    }
+                    if (existingActive == 0 &&
+                        eventId != null &&
+                        hasActivePendingDeviceGroupLink(synchronizeNostrEventRequest.ownerPublicKey)
+                    ) {
+                        val now = Clock.System.now()
+                        val nextAttempt = parseDeviceGroupRetryAttempt(synchronizeNostrEventRequest.id) + 1
+                        val retryId = "$DEVICE_GROUP_RETRY_ID_PREFIX$nextAttempt:$eventId:${RandomInstance.bytes(6).toHexKey()}"
+                        val inserted = try {
+                            beforeDeferredSyncInsertHookForTest?.invoke()
+                            dao.insert(
+                                listOf(
+                                    mobi.giza.compose.database.model.SynchronizeNostrEventRequest(
+                                        id = retryId,
+                                        purpose = synchronizeNostrEventRequest.purpose,
+                                        status = "pending",
+                                        relayURL = synchronizeNostrEventRequest.relayURL,
+                                        level = synchronizeNostrEventRequest.level,
+                                        synchronizationFilters = arrayOf(SynchronizationFilter(ids = arrayOf(eventId))),
+                                        unsignedNostrEventId = synchronizeNostrEventRequest.unsignedNostrEventId,
+                                        ownerPublicKey = synchronizeNostrEventRequest.ownerPublicKey,
+                                        createdAt = now,
+                                        updatedAt = now,
+                                    ),
+                                ),
                             )
+                            true
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
                             throw e
                         } catch (t: Throwable) {
                             logger.w(
-                                "Failed to reset unresolved device-group retry ${synchronizeNostrEventRequest.id.take(16)}… to pending; scheduling in-memory recovery: ${t.message}",
+                                "Failed to advance empty device-group retry ${synchronizeNostrEventRequest.id.take(16)}…: ${t.message}",
                                 t,
                             )
-                            scheduleResetForDualFailureAttempt = nextAttempt
+                            false
                         }
+                        if (inserted) {
+                            beforeSyncCompletionWriteHookForTest?.invoke(synchronizeNostrEventRequest.id)
+                            dao.markCompleteIfSent(
+                                id = synchronizeNostrEventRequest.id,
+                                status = mobi.giza.compose.nostr.SignInSync.STATUS_COMPLETE,
+                                updatedAt = now,
+                            )
+                        } else {
+                            try {
+                                beforeDeferredSyncResetHookForTest?.invoke()
+                                dao.resetSentToPending(
+                                    id = synchronizeNostrEventRequest.id,
+                                    updatedAt = now,
+                                )
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                                throw e
+                            } catch (t: Throwable) {
+                                logger.w(
+                                    "Failed to reset unresolved device-group retry ${synchronizeNostrEventRequest.id.take(16)}… to pending; scheduling in-memory recovery: ${t.message}",
+                                    t,
+                                )
+                                scheduleResetForDualFailureAttempt = nextAttempt
+                            }
+                        }
+                        scheduleResetForDualFailureAttempt?.let { attempt ->
+                            schedulePendingResetRetryLocked(synchronizeNostrEventRequest.id, attempt)
+                        }
+                        return
                     }
-                    scheduleResetForDualFailureAttempt?.let { attempt ->
-                        schedulePendingResetRetryLocked(synchronizeNostrEventRequest, attempt)
-                    }
-                    return
                 }
             }
+            beforeSyncCompletionWriteHookForTest?.invoke(synchronizeNostrEventRequest.id)
+            database.synchronizeNostrEventRequestDao().markCompleteIfSent(
+                id = synchronizeNostrEventRequest.id,
+                status = mobi.giza.compose.nostr.SignInSync.STATUS_COMPLETE,
+                updatedAt = Clock.System.now(),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w(
+                "Terminal sync completion write failed for ${synchronizeNostrEventRequest.id.take(16)}…; falling back to pending reset: ${t.message}",
+                t,
+            )
+            resetSentSynchronizeNostrEventRequestToPending(synchronizeNostrEventRequest)
         }
-        database.synchronizeNostrEventRequestDao().markCompleteIfSent(
-            id = synchronizeNostrEventRequest.id,
-            status = mobi.giza.compose.nostr.SignInSync.STATUS_COMPLETE,
-            updatedAt = Clock.System.now(),
-        )
     }
 
     override suspend fun requeueStaleSentSynchronizeNostrEventRequests(): Int {
@@ -2002,6 +2019,10 @@ class DatabaseNostrRepository(
                 unpersistedDeferredRequestIds.add(sourceRequestId)
             }
             val existing = inMemoryDeferredDeviceGroupEvents[nostrEvent.id]
+            val mergedSources = LinkedHashSet<String>().apply {
+                existing?.sourceRequestIds?.let(::addAll)
+                sourceRequestId?.let(::add)
+            }
             inMemoryDeferredDeviceGroupEvents[nostrEvent.id] = DeferredDeviceGroupEvent(
                 nostrEvent = nostrEvent,
                 relayURL = relayURL,
@@ -2009,7 +2030,7 @@ class DatabaseNostrRepository(
                 purpose = purpose,
                 level = level,
                 nextAttempt = maxOf(nextAttempt, existing?.nextAttempt ?: 1),
-                sourceRequestId = sourceRequestId ?: existing?.sourceRequestId,
+                sourceRequestIds = mergedSources,
                 activeKeyPair = activeKeyPair,
             )
             ensureDeferredRetryFlusherLocked()
@@ -2030,8 +2051,9 @@ class DatabaseNostrRepository(
                             }
                             return@launch
                         }
-                        inMemoryDeferredDeviceGroupEvents.values.map { it.copy() } to
-                            unpersistedResetRequests.values.toList()
+                        inMemoryDeferredDeviceGroupEvents.values.map {
+                            it.copy(sourceRequestIds = it.sourceRequestIds.toMutableSet())
+                        } to unpersistedResetRequests.entries.map { it.key to it.value }
                     }
                     val minAttempt = (eventSnapshot.map { it.nextAttempt } + resetSnapshot.map { it.second }).min()
                     val backoff = deferredInMemoryRetryDelayForTest?.invoke(minAttempt)
@@ -2041,29 +2063,29 @@ class DatabaseNostrRepository(
                         try {
                             when (routeDeviceGroupEvent(entry.nostrEvent, entry.activeKeyPair)) {
                                 DeviceGroupRouteOutcome.CONSUMED -> {
-                                    var stillUnresolvedForSource = false
-                                    var isStillStreaming = false
+                                    val sourcesToAck = mutableListOf<String>()
                                     deviceGroupRetryMutex.withLock {
-                                        val current = inMemoryDeferredDeviceGroupEvents[entry.nostrEvent.id]
-                                        if (current == null || current.sourceRequestId == entry.sourceRequestId) {
-                                            inMemoryDeferredDeviceGroupEvents.remove(entry.nostrEvent.id)
+                                        val removed = inMemoryDeferredDeviceGroupEvents.remove(entry.nostrEvent.id)
+                                        val settledSources = LinkedHashSet<String>().apply {
+                                            addAll(entry.sourceRequestIds)
+                                            removed?.sourceRequestIds?.let(::addAll)
                                         }
-                                        val sourceId = entry.sourceRequestId
-                                        if (sourceId != null) {
-                                            stillUnresolvedForSource =
-                                                inMemoryDeferredDeviceGroupEvents.values.any { it.sourceRequestId == sourceId }
-                                            if (!stillUnresolvedForSource) {
+                                        for (sourceId in settledSources) {
+                                            val stillUnresolved =
+                                                inMemoryDeferredDeviceGroupEvents.values.any { sourceId in it.sourceRequestIds }
+                                            if (!stillUnresolved) {
                                                 unpersistedDeferredRequestIds.remove(sourceId)
-                                            }
-                                            isStillStreaming = sourceId in activeSynchronizeRequestIds
-                                            if (!stillUnresolvedForSource && isStillStreaming) {
-                                                receivedDurableEventByRequestId[sourceId] = null
+                                                if (sourceId in activeSynchronizeRequestIds) {
+                                                    receivedDurableEventByRequestId[sourceId] = null
+                                                } else {
+                                                    sourcesToAck += sourceId
+                                                }
                                             }
                                         }
                                     }
-                                    val sourceId = entry.sourceRequestId
-                                    if (sourceId != null && !stillUnresolvedForSource && !isStillStreaming) {
+                                    for (sourceId in sourcesToAck) {
                                         try {
+                                            beforeSyncCompletionWriteHookForTest?.invoke(sourceId)
                                             database.synchronizeNostrEventRequestDao().markProcessedIfUnsettled(
                                                 id = sourceId,
                                                 updatedAt = Clock.System.now(),
@@ -2072,21 +2094,28 @@ class DatabaseNostrRepository(
                                             throw e
                                         } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
                                             throw e
-                                        } catch (_: Throwable) {
+                                        } catch (t: Throwable) {
+                                            logger.w(
+                                                "Failed to settle consumed deferred source request ${sourceId.take(16)}…; scheduling reset retry: ${t.message}",
+                                                t,
+                                            )
+                                            deviceGroupRetryMutex.withLock {
+                                                schedulePendingResetRetryLocked(sourceId)
+                                            }
                                         }
                                     }
                                 }
                                 DeviceGroupRouteOutcome.NOT_HIDDEN -> {
                                     deviceGroupRetryMutex.withLock {
-                                        val current = inMemoryDeferredDeviceGroupEvents[entry.nostrEvent.id]
-                                        if (current == null || current.sourceRequestId == entry.sourceRequestId) {
-                                            inMemoryDeferredDeviceGroupEvents.remove(entry.nostrEvent.id)
+                                        val removed = inMemoryDeferredDeviceGroupEvents.remove(entry.nostrEvent.id)
+                                        val settledSources = LinkedHashSet<String>().apply {
+                                            addAll(entry.sourceRequestIds)
+                                            removed?.sourceRequestIds?.let(::addAll)
                                         }
-                                        val sourceId = entry.sourceRequestId
-                                        if (sourceId != null &&
-                                            inMemoryDeferredDeviceGroupEvents.values.none { it.sourceRequestId == sourceId }
-                                        ) {
-                                            unpersistedDeferredRequestIds.remove(sourceId)
+                                        for (sourceId in settledSources) {
+                                            if (inMemoryDeferredDeviceGroupEvents.values.none { sourceId in it.sourceRequestIds }) {
+                                                unpersistedDeferredRequestIds.remove(sourceId)
+                                            }
                                         }
                                     }
                                 }
@@ -2097,34 +2126,34 @@ class DatabaseNostrRepository(
                                         ownerPublicKey = entry.ownerPublicKey,
                                         purpose = entry.purpose,
                                         level = entry.level,
-                                        sourceRequestId = entry.sourceRequestId,
+                                        sourceRequestId = entry.sourceRequestIds.firstOrNull(),
                                         activeKeyPair = entry.activeKeyPair,
                                         minNextAttempt = entry.nextAttempt,
                                     )
                                     if (persisted) {
-                                        var stillUnresolvedForSource = false
-                                        var isStillStreaming = false
-                                        var hadDurableEvent = false
-                                        var durableEventId: HexKey? = null
+                                        val sourcesToFinalize = mutableListOf<Triple<String, Boolean, HexKey?>>()
                                         deviceGroupRetryMutex.withLock {
-                                            inMemoryDeferredDeviceGroupEvents.remove(entry.nostrEvent.id)
-                                            val sourceId = entry.sourceRequestId
-                                            if (sourceId != null) {
-                                                stillUnresolvedForSource =
-                                                    inMemoryDeferredDeviceGroupEvents.values.any { it.sourceRequestId == sourceId }
-                                                if (!stillUnresolvedForSource) {
+                                            val removed = inMemoryDeferredDeviceGroupEvents.remove(entry.nostrEvent.id)
+                                            val settledSources = LinkedHashSet<String>().apply {
+                                                addAll(entry.sourceRequestIds)
+                                                removed?.sourceRequestIds?.let(::addAll)
+                                            }
+                                            for (sourceId in settledSources) {
+                                                val stillUnresolved =
+                                                    inMemoryDeferredDeviceGroupEvents.values.any { sourceId in it.sourceRequestIds }
+                                                if (!stillUnresolved) {
                                                     unpersistedDeferredRequestIds.remove(sourceId)
-                                                }
-                                                isStillStreaming = sourceId in activeSynchronizeRequestIds
-                                                if (!stillUnresolvedForSource && !isStillStreaming) {
-                                                    hadDurableEvent = receivedDurableEventByRequestId.containsKey(sourceId)
-                                                    durableEventId = receivedDurableEventByRequestId.remove(sourceId)
+                                                    if (sourceId !in activeSynchronizeRequestIds) {
+                                                        val hadDurableEvent = receivedDurableEventByRequestId.containsKey(sourceId)
+                                                        val durableEventId = receivedDurableEventByRequestId.remove(sourceId)
+                                                        sourcesToFinalize += Triple(sourceId, hadDurableEvent, durableEventId)
+                                                    }
                                                 }
                                             }
                                         }
-                                        val sourceId = entry.sourceRequestId
-                                        if (sourceId != null && !stillUnresolvedForSource && !isStillStreaming) {
+                                        for ((sourceId, hadDurableEvent, durableEventId) in sourcesToFinalize) {
                                             try {
+                                                beforeSyncCompletionWriteHookForTest?.invoke(sourceId)
                                                 val dao = database.synchronizeNostrEventRequestDao()
                                                 if (hadDurableEvent) {
                                                     dao.markProcessedIfUnsettled(
@@ -2143,14 +2172,23 @@ class DatabaseNostrRepository(
                                                 throw e
                                             } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
                                                 throw e
-                                            } catch (_: Throwable) {
+                                            } catch (t: Throwable) {
+                                                logger.w(
+                                                    "Failed to finalize persisted deferred source request ${sourceId.take(16)}…; scheduling reset retry: ${t.message}",
+                                                    t,
+                                                )
+                                                deviceGroupRetryMutex.withLock {
+                                                    schedulePendingResetRetryLocked(sourceId)
+                                                }
                                             }
                                         }
                                     } else {
                                         deviceGroupRetryMutex.withLock {
                                             inMemoryDeferredDeviceGroupEvents[entry.nostrEvent.id]?.let { live ->
                                                 live.nextAttempt = maxOf(live.nextAttempt, entry.nextAttempt + 1)
+                                                live.sourceRequestIds.addAll(entry.sourceRequestIds)
                                             }
+                                            unpersistedDeferredRequestIds.addAll(entry.sourceRequestIds)
                                         }
                                     }
                                 }
@@ -2167,26 +2205,28 @@ class DatabaseNostrRepository(
                             deviceGroupRetryMutex.withLock {
                                 inMemoryDeferredDeviceGroupEvents[entry.nostrEvent.id]?.let { live ->
                                     live.nextAttempt = maxOf(live.nextAttempt, entry.nextAttempt + 1)
+                                    live.sourceRequestIds.addAll(entry.sourceRequestIds)
                                 }
+                                unpersistedDeferredRequestIds.addAll(entry.sourceRequestIds)
                             }
                         }
                     }
-                    for ((req, attempt) in resetSnapshot) {
+                    for ((reqId, attempt) in resetSnapshot) {
                         try {
                             val dao = database.synchronizeNostrEventRequestDao()
-                            val current = dao.getById(req.id)
+                            val current = dao.getById(reqId)
                             if (current == null || current.status != "sent") {
                                 deviceGroupRetryMutex.withLock {
-                                    unpersistedResetRequests.remove(req.id)
+                                    unpersistedResetRequests.remove(reqId)
                                 }
                             } else {
                                 beforeDeferredSyncResetHookForTest?.invoke()
                                 dao.resetSentToPending(
-                                    id = req.id,
+                                    id = reqId,
                                     updatedAt = Clock.System.now(),
                                 )
                                 deviceGroupRetryMutex.withLock {
-                                    unpersistedResetRequests.remove(req.id)
+                                    unpersistedResetRequests.remove(reqId)
                                 }
                             }
                         } catch (e: CancellationException) {
@@ -2195,12 +2235,12 @@ class DatabaseNostrRepository(
                             throw e
                         } catch (t: Throwable) {
                             logger.w(
-                                "Deferred reset-to-pending retry failed for ${req.id.take(16)}…: ${t.message}",
+                                "Deferred reset-to-pending retry failed for ${reqId.take(16)}…: ${t.message}",
                                 t,
                             )
                             deviceGroupRetryMutex.withLock {
-                                unpersistedResetRequests[req.id]?.let { (liveReq, liveAttempt) ->
-                                    unpersistedResetRequests[req.id] = liveReq to maxOf(liveAttempt, attempt + 1)
+                                unpersistedResetRequests[reqId]?.let { liveAttempt ->
+                                    unpersistedResetRequests[reqId] = maxOf(liveAttempt, attempt + 1)
                                 }
                             }
                         }
@@ -2261,11 +2301,13 @@ class DatabaseNostrRepository(
         var preExistingEvent: NostrEvent? = null
         var stored = false
         var handledWithoutException = false
+        var storeFailure: Throwable? = null
         remotePreOpenMutex.withLock {
             val preOpened = preOpenIfRemote(nostrEvent, activeKeyPair)
         storeNostrEventMutex.withLock {
             logger.d("saveNostrEvent: id=${nostrEvent.id.take(8)}… kind=${nostrEvent.kind}")
             try {
+                beforeStoreNostrEventHookForTest?.invoke(nostrEvent)
                 val existing = database.nostrEventDao().getNostrEventById(nostrEvent.id)
                 preExistingEvent = existing
                 if (isMismatchedOutboundOverwrite(existing, nostrEvent)) {
@@ -2291,6 +2333,7 @@ class DatabaseNostrRepository(
             } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
                 throw e
             } catch (e: Throwable) {
+                storeFailure = e
                 logger.e("Failed to save nostrEvent ${nostrEvent.id}", e)
             } finally {
                 withContext(NonCancellable) {
@@ -2298,6 +2341,12 @@ class DatabaseNostrRepository(
                 }
             }
         }
+        }
+        storeFailure?.let { failure ->
+            deviceGroupRetryMutex.withLock {
+                receivedDurableEventByRequestId.remove(synchronizeNostrEventRequest.id)
+            }
+            throw failure
         }
         if (handledWithoutException) {
             val markProcessedNow = deviceGroupRetryMutex.withLock {

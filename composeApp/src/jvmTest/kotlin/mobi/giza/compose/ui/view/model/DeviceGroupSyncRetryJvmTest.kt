@@ -1332,4 +1332,283 @@ class DeviceGroupSyncRetryJvmTest {
             }
         }
     }
+
+    @Test
+    fun `storePersistenceFailureInBatchOrSingleEventResetsRequestAndRetries`(): Unit = runBlocking {
+        val scenario = setupPendingLinkScenario("wss://dg-store-failure.invalid")
+        val nowSec = TimeUtils.now()
+        val note1 = NostrEvent(
+            id = "a".repeat(64),
+            pubKey = scenario.owner,
+            kind = 1,
+            tags = emptyArray(),
+            content = "note 1",
+            sig = "0".repeat(128),
+            createdAt = Instant.fromEpochSeconds(nowSec),
+        )
+        val note2 = NostrEvent(
+            id = "b".repeat(64),
+            pubKey = scenario.owner,
+            kind = 1,
+            tags = emptyArray(),
+            content = "note 2",
+            sig = "0".repeat(128),
+            createdAt = Instant.fromEpochSeconds(nowSec + 1),
+        )
+        val note3 = NostrEvent(
+            id = "c".repeat(64),
+            pubKey = scenario.owner,
+            kind = 1,
+            tags = emptyArray(),
+            content = "note 3",
+            sig = "0".repeat(128),
+            createdAt = Instant.fromEpochSeconds(nowSec + 2),
+        )
+
+        val batchReqId = "batch-store-failure-req"
+        val singleReqId = "single-store-failure-req"
+        val batchAttempts = AtomicInteger(0)
+        val singleAttempts = AtomicInteger(0)
+        val failNote2Once = AtomicInteger(1)
+        val failNote3Once = AtomicInteger(1)
+        val batchFirstFailed = CompletableDeferred<Unit>()
+        val singleFirstFailed = CompletableDeferred<Unit>()
+        val allowBatchRetry = CompletableDeferred<Unit>()
+        val allowSingleRetry = CompletableDeferred<Unit>()
+
+        val scopeVm = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scopeRepo = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val (repo, _) = startSyncViewModel(
+                scenario = scenario,
+                name = "device-c-store-fail",
+                initialReqId = batchReqId,
+                targetVmScope = scopeVm,
+                targetRepoScope = scopeRepo,
+                onTargetReq = { subId, emit ->
+                    when (subId) {
+                        batchReqId -> {
+                            val attempt = batchAttempts.incrementAndGet()
+                            if (attempt == 2) allowBatchRetry.await()
+                            emit(NostrIncomingMessage.EventsMessage(subId, listOf(note1, note2)))
+                            emit(NostrIncomingMessage.EoseMessage(subId))
+                        }
+                        else -> {
+                            val attempt = singleAttempts.incrementAndGet()
+                            if (attempt == 2) allowSingleRetry.await()
+                            emit(NostrIncomingMessage.EventMessage(subId, note3))
+                            emit(NostrIncomingMessage.EoseMessage(subId))
+                        }
+                    }
+                },
+            )
+            // Also match singleReqId in socket client by registering via live request below after batch passes.
+            repo.beforeStoreNostrEventHookForTest = { event ->
+                when (event.id) {
+                    note2.id -> if (failNote2Once.getAndDecrement() > 0) {
+                        batchFirstFailed.complete(Unit)
+                        error("transient store failure for note2")
+                    }
+                    note3.id -> if (failNote3Once.getAndDecrement() > 0) {
+                        singleFirstFailed.complete(Unit)
+                        error("transient store failure for note3")
+                    }
+                }
+            }
+
+            scenario.dbC.synchronizeNostrEventRequestDao().insert(
+                listOf(
+                    SynchronizeNostrEventRequest(
+                        id = batchReqId,
+                        purpose = "deviceGroupTest",
+                        relayURL = scenario.relay.url,
+                        level = 0,
+                        synchronizationFilters = arrayOf(SynchronizationFilter(ids = arrayOf(note1.id, note2.id))),
+                        ownerPublicKey = scenario.owner,
+                    ),
+                ),
+            )
+
+            withTimeout(10_000) {
+                batchFirstFailed.await()
+            }
+            // Before attempt 2 completes, the failed batch must have reset to pending/sent (never processed/complete).
+            withTimeout(5_000) {
+                while (batchAttempts.get() < 2) delay(10)
+            }
+            val batchStatusBeforeRetry = scenario.dbC.synchronizeNostrEventRequestDao().getById(batchReqId)?.status
+            assertTrue(batchStatusBeforeRetry == "pending" || batchStatusBeforeRetry == "sent")
+            assertEquals(null, scenario.dbC.nostrEventDao().getNostrEventById(note2.id))
+
+            allowBatchRetry.complete(Unit)
+            withTimeout(10_000) {
+                while (scenario.dbC.synchronizeNostrEventRequestDao().getById(batchReqId)?.status != "processed") {
+                    delay(15)
+                }
+            }
+            assertNotNull(scenario.dbC.nostrEventDao().getNostrEventById(note1.id))
+            assertNotNull(scenario.dbC.nostrEventDao().getNostrEventById(note2.id))
+
+            // Single-event EventMessage persistence failure resets sent -> pending and retries cleanly on a dg-retry row.
+            val singleRetryId = "dg-retry:1:${note3.id}:aabbccddeeff"
+            scenario.dbC.synchronizeNostrEventRequestDao().insert(
+                listOf(
+                    SynchronizeNostrEventRequest(
+                        id = singleRetryId,
+                        purpose = "deviceGroupTest",
+                        relayURL = scenario.relay.url,
+                        level = 0,
+                        synchronizationFilters = arrayOf(SynchronizationFilter(ids = arrayOf(note3.id))),
+                        ownerPublicKey = scenario.owner,
+                    ),
+                ),
+            )
+            withTimeout(10_000) {
+                singleFirstFailed.await()
+            }
+            withTimeout(5_000) {
+                while (singleAttempts.get() < 2) delay(10)
+            }
+            val singleStatusBeforeRetry = scenario.dbC.synchronizeNostrEventRequestDao().getById(singleRetryId)?.status
+            assertTrue(singleStatusBeforeRetry == "pending" || singleStatusBeforeRetry == "sent")
+            assertEquals(null, scenario.dbC.nostrEventDao().getNostrEventById(note3.id))
+
+            allowSingleRetry.complete(Unit)
+            withTimeout(10_000) {
+                while (scenario.dbC.synchronizeNostrEventRequestDao().getById(singleRetryId)?.status != "processed") {
+                    delay(15)
+                }
+            }
+            assertNotNull(scenario.dbC.nostrEventDao().getNostrEventById(note3.id))
+            Unit
+        } finally {
+            scopeVm.cancel()
+            scopeRepo.cancel()
+        }
+    }
+
+    @Test
+    fun `terminalCompletionWriteFailureResetsAndRecoversRequest`() = runBlocking {
+        val scenario = setupPendingLinkScenario("wss://dg-terminal-write-fail.invalid")
+        val reqId = "terminal-write-fail-req"
+        val completionHookHit = CompletableDeferred<Unit>()
+        val resetHookHit = CompletableDeferred<Unit>()
+        val (repo, clientsByUrl) = startSyncViewModel(
+            scenario = scenario,
+            name = "device-c-terminal-fail",
+            initialReqId = reqId,
+            inMemoryRetryDelay = { 80.milliseconds },
+        )
+
+        var failCompletionOnce = true
+        var failResetOnce = true
+        repo.beforeSyncCompletionWriteHookForTest = { id ->
+            if (id == reqId && failCompletionOnce) {
+                failCompletionOnce = false
+                completionHookHit.complete(Unit)
+                error("sqlite busy on markProcessedIfUnsettled")
+            }
+        }
+        repo.beforeDeferredSyncResetHookForTest = {
+            if (failResetOnce) {
+                failResetOnce = false
+                resetHookHit.complete(Unit)
+                error("sqlite busy on fallback resetSentToPending")
+            }
+        }
+
+        scenario.dbC.synchronizeNostrEventRequestDao().insert(
+            listOf(
+                SynchronizeNostrEventRequest(
+                    id = reqId,
+                    purpose = "deviceGroupTest",
+                    relayURL = scenario.relay.url,
+                    level = 0,
+                    synchronizationFilters = arrayOf(SynchronizationFilter(ids = arrayOf(scenario.nostrEventC.id))),
+                    ownerPublicKey = scenario.owner,
+                ),
+            ),
+        )
+
+        withTimeout(10_000) {
+            completionHookHit.await()
+            resetHookHit.await()
+        }
+        // While both completion and initial reset fail, the in-memory reset flusher keeps retrying until writable.
+        withTimeout(15_000) {
+            while (true) {
+                val status = scenario.dbC.synchronizeNostrEventRequestDao().getById(reqId)?.status
+                if (scenario.routerC.state.value.isLinked &&
+                    status == "processed" &&
+                    assertNotNull(clientsByUrl[scenario.relay.url]).requestedSubIds.count { it == reqId } >= 2
+                ) {
+                    break
+                }
+                delay(20)
+            }
+        }
+    }
+
+    @Test
+    fun `duplicateDeliveryUnderTwoRequestsSettlesBothWithoutOrphaningFirst`() = runBlocking {
+        val scenario = setupPendingLinkScenario("wss://dg-two-req-dup.invalid")
+        val dupRepoJob = SupervisorJob()
+        val dupRepoScope = CoroutineScope(dupRepoJob + Dispatchers.IO)
+        try {
+            val repo = DatabaseNostrRepository(scenario.dbC, dupRepoScope).apply {
+                deferredInMemoryRetryDelayForTest = { 120.milliseconds }
+            }
+            val req1 = SynchronizeNostrEventRequest(
+                id = "dup-source-req-1",
+                purpose = "deviceGroupTest",
+                status = "sent",
+                relayURL = scenario.relay.url,
+                level = 0,
+                synchronizationFilters = arrayOf(SynchronizationFilter(ids = arrayOf(scenario.nostrEventC.id))),
+                ownerPublicKey = scenario.owner,
+            )
+            val req2 = req1.copy(id = "dup-source-req-2")
+            scenario.dbC.synchronizeNostrEventRequestDao().insert(listOf(req1, req2))
+
+            scenario.storesC.beforeTrustSaveHookForTest = { error("transient trust failure") }
+            scenario.storesC.beforeInboundWelcomeSaveHookForTest = { error("transient retention failure") }
+            repo.beforeDeferredSyncInsertHookForTest = { error("sqlite full on dg-retry insert") }
+
+            // Defer the SAME event twice under req1 then req2 while DB insert fails.
+            repo.saveNostrEvent(
+                nostrEvent = scenario.nostrEventC,
+                synchronizeNostrEventRequest = req1,
+                synchronizationRelayURLs = listOf(scenario.relay.url),
+                activeKeyPair = scenario.account,
+            )
+            repo.saveNostrEvent(
+                nostrEvent = scenario.nostrEventC,
+                synchronizeNostrEventRequest = req2,
+                synchronizationRelayURLs = listOf(scenario.relay.url),
+                activeKeyPair = scenario.account,
+            )
+
+            // Clear failures so the flusher consumes nostrEventC and settles BOTH req1 and req2.
+            scenario.storesC.beforeTrustSaveHookForTest = null
+            scenario.storesC.beforeInboundWelcomeSaveHookForTest = null
+            repo.beforeDeferredSyncInsertHookForTest = null
+
+            withTimeout(15_000) {
+                while (true) {
+                    val r1 = scenario.dbC.synchronizeNostrEventRequestDao().getById(req1.id)?.status
+                    val r2 = scenario.dbC.synchronizeNostrEventRequestDao().getById(req2.id)?.status
+                    if (scenario.routerC.state.value.isLinked && r1 == "processed" && r2 == "processed") break
+                    delay(20)
+                }
+            }
+
+            // Re-running completion on either request must keep both processed (no orphaned reset-to-pending).
+            repo.synchronizeNostrEventRequestCompleted(req1)
+            repo.synchronizeNostrEventRequestCompleted(req2)
+            assertEquals("processed", scenario.dbC.synchronizeNostrEventRequestDao().getById(req1.id)?.status)
+            assertEquals("processed", scenario.dbC.synchronizeNostrEventRequestDao().getById(req2.id)?.status)
+        } finally {
+            dupRepoScope.cancel()
+        }
+    }
 }

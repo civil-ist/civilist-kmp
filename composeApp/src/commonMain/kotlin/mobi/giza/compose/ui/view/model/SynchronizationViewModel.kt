@@ -507,6 +507,8 @@ class SynchronizationViewModel(
                                                 }
                                             } catch (e: CancellationException) {
                                                 throw e
+                                            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                                                throw e
                                             } catch (t: Throwable) {
                                                 handlerFailureSignal.complete(Unit)
                                                 logger.e("Failed to handle sync EventMessage", t)
@@ -530,6 +532,8 @@ class SynchronizationViewModel(
                                                     followSignInHop(nostrEvent, synchronizeNostrEventRequest)
                                                 }
                                             } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
                                                 throw e
                                             } catch (t: Throwable) {
                                                 handlerFailureSignal.complete(Unit)
@@ -589,9 +593,18 @@ class SynchronizationViewModel(
                                 // Conditional on `sent` in the DAO: an event handler that has
                                 // already moved the row to `processed` wins.
                                 if (subscriptionOpened && !interruptedByCancellation && allHandlersSettled) {
-                                    runCatching {
+                                    try {
                                         nostrRepository.synchronizeNostrEventRequestCompleted(synchronizeNostrEventRequest)
-                                    }.onFailure { logger.e("Failed to record sync completion", it) }
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                                        throw e
+                                    } catch (t: Throwable) {
+                                        logger.e("Failed to record sync completion; resetting to pending", t)
+                                        runCatching {
+                                            nostrRepository.resetSentSynchronizeNostrEventRequestToPending(synchronizeNostrEventRequest)
+                                        }.onFailure { logger.e("Failed to reset unacknowledged sync request", it) }
+                                    }
                                 } else {
                                     runCatching {
                                         nostrRepository.resetSentSynchronizeNostrEventRequestToPending(synchronizeNostrEventRequest)
