@@ -84,7 +84,7 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP"
           binary="$RUNNER_TEMP/wok-${WOK_VERSION}-x86_64-unknown-linux-gnu/wok"
           test -x "$binary"
-          echo "GIZA_E2E_WOK_BIN=$binary" >> "$GITHUB_ENV"
+          echo "CIVILIST_E2E_WOK_BIN=$binary" >> "$GITHUB_ENV"
           "$binary" --version
 
       - name: Live relay scenarios
@@ -111,7 +111,7 @@ jobs:
           name: live-wok-test-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             civilist-agent-bridge/build/test-results/test/
-            /tmp/giza-e2e-wok-*/wok.log
+            /tmp/civilist-e2e-wok-*/wok.log
           if-no-files-found: warn
           retention-days: 7
 

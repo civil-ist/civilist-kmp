@@ -10,12 +10,12 @@ cd "$root"
 for tool in java cmake python3; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 2; }
 done
-[[ -n "${GIZA_E2E_WOK_BIN:-}" && -x "$GIZA_E2E_WOK_BIN" ]] || {
-    echo "Set GIZA_E2E_WOK_BIN to an executable wok 0.7.x macOS arm64 binary." >&2
+[[ -n "${CIVILIST_E2E_WOK_BIN:-}" && -x "$CIVILIST_E2E_WOK_BIN" ]] || {
+    echo "Set CIVILIST_E2E_WOK_BIN to an executable wok 0.7.x macOS arm64 binary." >&2
     exit 2
 }
 # Live scenarios must use disposable wok, never an inherited external relay.
-unset GIZA_E2E_RELAY
+unset CIVILIST_E2E_RELAY
 
 ./gradlew :composeApp:jvmTest --console=plain
 ./gradlew :civilist-agent-bridge:cleanTest :civilist-agent-bridge:test \

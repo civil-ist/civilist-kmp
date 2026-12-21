@@ -63,7 +63,7 @@ object Relays {
         }
 
     private val dmRelayOverrides: List<NormalizedRelayUrl> =
-        parseDmRelayOverrides(getPlatform().env("GIZA_DM_RELAYS"))
+        parseDmRelayOverrides(getPlatform().env("CIVILIST_DM_RELAYS"))
 
     val bootstrapInboxRelaySet = (dmRelayOverrides + listOf(ephemeral, damus, primal, mom, nos, bitcoiner, oxtr, yabu)).toSet()
     val eventFinderRelaySet = (dmRelayOverrides + listOf(ephemeral, wine, damus, mom, primal, nos, bitcoiner, oxtr)).toSet()

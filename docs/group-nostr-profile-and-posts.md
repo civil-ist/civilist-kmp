@@ -67,7 +67,7 @@ and they reshaped every file the revert would touch:
 
 | what moved since `b21f4c4d` | what it means for this port |
 |---|---|
-| the rebrand (`com/machankura/bennu` → `mobi/giza`, `BennuNavHost` → `GizaNavHost`) | every path and import changes, and `brand-audit.sh` fails on a stray Bennu name |
+| the rebrand (`com/machankura/bennu` → `mobi/giza`, `BennuNavHost` → Giza's nav host) | every path and import changes, and `brand-audit.sh` fails on a stray Bennu name |
 | wallet removal | `SignedWorkRow` and `GroupSignedWorkRowsJvmTest` went with the wallet row (`8e0f1bd3`). The detail screen has no row helper to put these rows back into |
 | member-admin-promotion, robust groups, rotations | `ChatRoomDetailScreen` is now 1,931 lines and its sections are different. `canSign` is computed once in the view model "for the two things that need it" |
 | M3 conformance | each ported screen has to meet `m3Audit`'s budgets as it lands, not afterwards |

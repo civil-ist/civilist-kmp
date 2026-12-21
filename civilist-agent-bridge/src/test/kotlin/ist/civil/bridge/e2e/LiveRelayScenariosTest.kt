@@ -18,9 +18,9 @@ import org.junit.Assume.assumeTrue
  * Scenarios over a real relay and the real WebSocket transport -- no in-memory fabric.
  *
  * Backend selection:
- * - `GIZA_E2E_RELAY=wss://...` -- use an existing relay (e.g. `relay.twentyone.ist`), provided
+ * - `CIVILIST_E2E_RELAY=wss://...` -- use an existing relay (e.g. `relay.twentyone.ist`), provided
  *   every identity in [TestIdentityPool] is allowlisted there.
- * - `GIZA_E2E_WOK_BIN=/path/to/wok` -- start a disposable local wok relay instead.
+ * - `CIVILIST_E2E_WOK_BIN=/path/to/wok` -- start a disposable local wok relay instead.
  *
  * Skipped when neither is set, so an ordinary `./gradlew test` stays fast and hermetic.
  */
@@ -228,14 +228,14 @@ class LiveRelayScenariosTest {
     }
 
     private suspend fun withLiveScenario(block: suspend (ScenarioContext) -> Unit) {
-        val externalRelay = System.getenv("GIZA_E2E_RELAY")?.takeIf { it.isNotBlank() }
-        val wokBinary = System.getenv("GIZA_E2E_WOK_BIN")?.takeIf { it.isNotBlank() }
+        val externalRelay = System.getenv("CIVILIST_E2E_RELAY")?.takeIf { it.isNotBlank() }
+        val wokBinary = System.getenv("CIVILIST_E2E_WOK_BIN")?.takeIf { it.isNotBlank() }
         assumeTrue(
-            "Set GIZA_E2E_RELAY (allowlisted identities) or GIZA_E2E_WOK_BIN (disposable wok) to run live scenarios",
+            "Set CIVILIST_E2E_RELAY (allowlisted identities) or CIVILIST_E2E_WOK_BIN (disposable wok) to run live scenarios",
             externalRelay != null || wokBinary != null,
         )
 
-        val root = Files.createTempDirectory("giza-e2e-live-")
+        val root = Files.createTempDirectory("civilist-e2e-live-")
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         var relay: DisposableWokRelay? = null
         var scenario: ScenarioContext? = null

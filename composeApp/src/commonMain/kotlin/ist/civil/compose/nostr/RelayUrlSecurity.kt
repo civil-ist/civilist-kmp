@@ -11,7 +11,7 @@ import ist.civil.compose.getPlatform
  * when explicitly opted into development mode via [ALLOW_LOOPBACK_WS_ENV].
  */
 object RelayUrlSecurity {
-    const val ALLOW_LOOPBACK_WS_ENV = "GIZA_ALLOW_LOOPBACK_WS"
+    const val ALLOW_LOOPBACK_WS_ENV = "CIVILIST_ALLOW_LOOPBACK_WS"
 
     @Volatile
     internal var allowLoopbackCleartextOverride: Boolean? = null

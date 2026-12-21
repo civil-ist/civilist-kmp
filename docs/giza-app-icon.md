@@ -1,5 +1,10 @@
 # The sphinx icon on iOS, desktop and in the app
 
+> **Since [civilist-fork.md](./civilist-fork.md), Phase 5:** civil.ist's icon is the braces,
+> and `docs/scripts/app-icons.py` renders them from `docs/brand/civilist-braces.svg` on every
+> platform, Android included. What this note says about the generator, iOS's three appearances
+> and the desktop plates still holds; the sphinx, its sand and its black are Giza's.
+
 Giza's icon is the desert sphinx: one path in sand, `#D2AB5E`, whose cutouts show
 whatever is behind it. Android has it already (`a4f54ad4`, *Update icon.*, on `giza`). This plan
 puts the same artwork on the three places that still show something else:

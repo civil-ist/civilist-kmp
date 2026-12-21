@@ -10,12 +10,12 @@ import java.net.URISyntaxException
  *
  * Production builds require `wss://`. Cleartext `ws://` is permitted strictly for
  * loopback addresses (`localhost`, `127.0.0.0/8`, `[::1]`) only when explicitly opted in
- * via `GIZA_ALLOW_LOOPBACK_WS=1|true|yes` (or test override).
+ * via `CIVILIST_ALLOW_LOOPBACK_WS=1|true|yes` (or test override).
  */
 object BridgeRelayUrlPolicy {
     private val logger = Logger.withTag("BridgeRelayUrlPolicy")
 
-    const val LOOPBACK_WS_ENV_VAR = "GIZA_ALLOW_LOOPBACK_WS"
+    const val LOOPBACK_WS_ENV_VAR = "CIVILIST_ALLOW_LOOPBACK_WS"
     const val MAX_URL_LENGTH = 2048
     const val MAX_ROOM_RELAYS = 16
     const val MAX_RELAYS_PER_PUBLISH = 16

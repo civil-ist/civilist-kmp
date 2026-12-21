@@ -660,7 +660,7 @@ to relay operators -- a network identity question rather than a content one. Tha
 settled when the app was rebranded to Curated: both it and `CLIENT_NAME` were moved off
 Torch there, and the later rebrands carried them to "Curare" and then "Bennu", so the
 `client` tag on a published relay list names the client that published it. `TorchTheme`
-became `CuratedTheme` in that same change, `CurareTheme` in the next, `GizaTheme` in
+became `CuratedTheme` in that same change, `CurareTheme` in the next, Giza's own in
 the one after and `CivilistTheme` at the civil.ist fork, and the two error strings that told a user to install Torch name Bennu
 now, so no live code answers to
 that brand any more. What is left of it is this note, the finding above, and one test

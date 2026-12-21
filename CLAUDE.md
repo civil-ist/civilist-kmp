@@ -188,30 +188,45 @@ tween(300)                                                   // no
 `MaterialTheme.motionScheme` is the public surface. Honour `MaterialTheme.reducedMotion`
 — it means drop the movement, not the transition.
 
-## The app is Giza; Bennu is only protocol
+## The app is civil.ist; Giza and Bennu are only protocol
 
-Giza is a fork of Bennu ([docs/giza-rebrand.md](docs/giza-rebrand.md)). Name the app Giza
-everywhere a person reads it, and never name Bennu outside a comment.
+civil.ist is a fork of Giza ([docs/civilist-fork.md](docs/civilist-fork.md)), which is a fork of
+Bennu ([docs/giza-rebrand.md](docs/giza-rebrand.md)). Name the app civil.ist everywhere a
+person reads it, and never name Giza or Bennu outside a comment, except as below.
+
+The name has three spellings. A person reads `civil.ist`, lowercase even at the start of a
+sentence. Code says `Civilist` (`CivilistDatabase`, `CivilistTheme`). A file system or package
+manager gets `Civilist` for a product bundle and `civilist` for a slug. The packages are
+`ist.civil.*`.
 
 The derivation tags -- `mantra/…` -- look like brand strings and are hash inputs. Renaming one
-derives different keys from the same seed and cuts Giza off from every Bennu peer. Leave them
-spelled as they are.
+derives different keys from the same seed and cuts civil.ist off from every Giza and Bennu
+peer. Leave them spelled as they are. Some `giza` strings are protocol in the same way: tag
+names Giza peers and the agent bridge read (`giza-approval*`, `giza-notice`), the value
+agents.civil.ist is sent (`HERMES_PLATFORM`), and the at-rest crypto domains. Each is kept
+under a comment that says why, and the comment covers the lines after it up to a blank line:
 
 ```kotlin
 private const val TWEAK_TAG = "mantra/shared-key/tweak/v1"   // yes, protocol
-Text("Open Bennu")                                         // no
+
+// brand-exempt: tag names Giza peers and the agent bridge read (docs/civilist-fork.md)
+const val TAG_APPROVAL = "giza-approval"                      // yes, protocol, and says so
+
+Text("Open Giza")                                           // no
 ```
 
-`./gradlew check` runs `docs/scripts/brand-audit.sh --check`, which fails on Bennu anywhere
-in `composeApp` or `iosApp` but a comment. There used to be `bennu/…` tags too; every one was
-a wallet's, so one appearing now is a wallet coming back, and fails.
+`./gradlew check` runs `docs/scripts/brand-audit.sh --check`, which fails on Bennu anywhere in
+the code but a comment, and on Giza anywhere but a comment or a `brand-exempt:` block. There
+used to be `bennu/…` tags too; every one was a wallet's, so one appearing now is a wallet
+coming back, and fails. A fix taken from Giza goes through `docs/scripts/civilist-rename.sh`
+(docs/civilist-fork.md, Phase 9).
 
-## Giza keeps no wallet
+## civil.ist keeps no wallet
 
-The wallets Giza inherited from Bennu are gone ([docs/giza-wallet-removal.md](docs/giza-wallet-removal.md)).
-Bennu still has them, and a Bennu member can put one to a group Giza is in, so:
+The wallets Giza inherited from Bennu, and civil.ist from Giza, are gone ([docs/giza-wallet-removal.md](docs/giza-wallet-removal.md)).
+Bennu still has them, and a Bennu member can put one to a group civil.ist is in, so:
 
-- A proposal Giza cannot check -- a wallet's kind, a transaction, a certificate with wallet
+- A proposal civil.ist cannot check -- a wallet's kind, a transaction, a certificate with wallet
   tags -- is *declined*, out loud, through `WalletRefusal`. Never dropped silently, which the
   group cannot tell from a phone in a pocket, and never signed.
 - The wallet's kind numbers (`RetiredKinds`) stay Bennu's. Nothing new goes on them.

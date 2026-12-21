@@ -12,7 +12,7 @@ import ist.civil.compose.database.model.NostrEvent
 /**
  * Validated, bounded DM (`kind:10050`) and Marmot room relay routing helpers.
  *
- * Keeps [Relays.DefaultDMRelayList] (including `GIZA_DM_RELAYS`) as the guaranteed fallback floor
+ * Keeps [Relays.DefaultDMRelayList] (including `CIVILIST_DM_RELAYS`) as the guaranteed fallback floor
  * while incorporating verified user/recipient `kind:10050` announcements and Marmot room relays.
  */
 object DmRelayRouting {

@@ -258,8 +258,8 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        val dmRelays = providers.gradleProperty("giza.dmRelays")
-            .orElse(providers.environmentVariable("GIZA_DM_RELAYS"))
+        val dmRelays = providers.gradleProperty("civilist.dmRelays")
+            .orElse(providers.environmentVariable("CIVILIST_DM_RELAYS"))
             .orElse("")
             .get()
             .trim()
@@ -268,7 +268,7 @@ android {
             .replace("\"", "\\\"")
             .replace("\r", "")
             .replace("\n", "")
-        buildConfigField("String", "GIZA_DM_RELAYS", "\"$escapedDmRelays\"")
+        buildConfigField("String", "CIVILIST_DM_RELAYS", "\"$escapedDmRelays\"")
     }
     // The upload key, from outside the repository: gradle properties (~/.gradle/gradle.properties,
     // or -P on the command line) or the environment, under the names below. Without them a
@@ -276,18 +276,18 @@ android {
     //
     // Never Bennu's key. Two apps sharing a key is half of what Android needs to let one read
     // the other's data, and Giza must never be able to open Bennu's (giza-rebrand.md, Phase 0).
-    val uploadStoreFile = providers.gradleProperty("giza.upload.storeFile")
-        .orElse(providers.environmentVariable("GIZA_UPLOAD_STORE_FILE"))
+    val uploadStoreFile = providers.gradleProperty("civilist.upload.storeFile")
+        .orElse(providers.environmentVariable("CIVILIST_UPLOAD_STORE_FILE"))
     signingConfigs {
         if (uploadStoreFile.isPresent) {
             create("upload") {
                 storeFile = file(uploadStoreFile.get())
-                storePassword = providers.gradleProperty("giza.upload.storePassword")
-                    .orElse(providers.environmentVariable("GIZA_UPLOAD_STORE_PASSWORD")).get()
-                keyAlias = providers.gradleProperty("giza.upload.keyAlias")
-                    .orElse(providers.environmentVariable("GIZA_UPLOAD_KEY_ALIAS")).get()
-                keyPassword = providers.gradleProperty("giza.upload.keyPassword")
-                    .orElse(providers.environmentVariable("GIZA_UPLOAD_KEY_PASSWORD")).get()
+                storePassword = providers.gradleProperty("civilist.upload.storePassword")
+                    .orElse(providers.environmentVariable("CIVILIST_UPLOAD_STORE_PASSWORD")).get()
+                keyAlias = providers.gradleProperty("civilist.upload.keyAlias")
+                    .orElse(providers.environmentVariable("CIVILIST_UPLOAD_KEY_ALIAS")).get()
+                keyPassword = providers.gradleProperty("civilist.upload.keyPassword")
+                    .orElse(providers.environmentVariable("CIVILIST_UPLOAD_KEY_PASSWORD")).get()
             }
         }
     }
@@ -423,17 +423,18 @@ val m3Audit = tasks.register("m3Audit") {
 tasks.named("check") { dependsOn(m3Audit) }
 
 /**
- * Bennu named only in comments (docs/giza-rebrand.md, Phase 6). The `bennu/` derivation tags
- * that were also allowed were all the wallets', and went with them (docs/giza-wallet-removal.md).
- * Anything else is a leftover of the fork, or a Bennu string that came in with a fix taken
- * from Bennu, and fails `check` before it ships.
+ * Bennu named only in comments (docs/giza-rebrand.md, Phase 6), and Giza only in comments or
+ * under a `brand-exempt:` comment that says why the string is protocol (docs/civilist-fork.md,
+ * Phase 6). The `bennu/` derivation tags that were also allowed were all the wallets', and went
+ * with them (docs/giza-wallet-removal.md). Anything else is a leftover of a fork, or a string
+ * that came in with a fix taken from Giza or Bennu, and fails `check` before it ships.
  *
  * Reads tracked files with git grep, so it has no inputs gradle could track; it is cheap
  * enough to run every time.
  */
 val brandAudit = tasks.register("brandAudit") {
     group = "verification"
-    description = "Checks that the pre-fork name appears only in comments."
+    description = "Checks that the pre-fork names appear only in comments, or as protocol that says so."
 
     val script = rootProject.layout.projectDirectory.file("docs/scripts/brand-audit.sh").asFile
     val projectDirectory = rootProject.layout.projectDirectory.asFile
@@ -451,7 +452,7 @@ val brandAudit = tasks.register("brandAudit") {
         }
         logger.lifecycle(result.standardOutput.asText.get())
         if (result.result.get().exitValue != 0) {
-            throw GradleException("The pre-fork name appears outside a comment. See the report above.")
+            throw GradleException("A pre-fork name appears outside a comment. See the report above.")
         }
     }
 }

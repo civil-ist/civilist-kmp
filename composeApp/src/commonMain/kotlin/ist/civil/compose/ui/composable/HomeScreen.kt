@@ -172,7 +172,7 @@ fun HomeScreen(
                                 // the wire, as the `client` tag on a published relay list. The
                                 // brands before it are gone from live code too -- what was
                                 // `TorchTheme`, then `CuratedTheme`, `CurareTheme`, `BennuTheme`
-                                // and `GizaTheme`, is `CivilistTheme`, and no error string names
+                                // and Giza's own, is `CivilistTheme`, and no error string names
                                 // any of them. Mantra to Curated to Curare to Bennu were
                                 // rebrands; Bennu to Giza, and Giza to civil.ist, were each a
                                 // fork. The older names survive only where they are protocol:

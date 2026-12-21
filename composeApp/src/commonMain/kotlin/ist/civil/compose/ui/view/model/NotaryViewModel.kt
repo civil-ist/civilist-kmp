@@ -523,7 +523,7 @@ class NotaryViewModel(
     /**
      * Re-queues already-signed active KeyPackages onto any newly configured default DM or NIP-65
      * outbox relay that has no prior broadcast request (e.g., when a device upgrades into a new
-     * `GIZA_DM_RELAYS` build with an existing active bundle).
+     * `CIVILIST_DM_RELAYS` build with an existing active bundle).
      */
     private suspend fun backfillActiveKeyPackageBroadcasts(publicKey: HexKey) {
         marmotRepository.observeActiveMarmotKeyPackageBundles(publicKey)

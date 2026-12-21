@@ -20,7 +20,7 @@
 		<string>ist.civil.refresh</string>
 		<string>ist.civil.sync</string>
 	</array>
-	<key>GIZA_DM_RELAYS</key>
-	<string>$(GIZA_DM_RELAYS)</string>
+	<key>CIVILIST_DM_RELAYS</key>
+	<string>$(CIVILIST_DM_RELAYS)</string>
 </dict>
 </plist>

@@ -13,10 +13,10 @@ import java.util.concurrent.TimeUnit
  * can exercise the actual WebSocket transport without touching `relay.twentyone.ist` or its
  * allowlist.
  *
- * Requires a wok 0.7.x binary in `GIZA_E2E_WOK_BIN`; [start] throws if it is unset or missing.
+ * Requires a wok 0.7.x binary in `CIVILIST_E2E_WOK_BIN`; [start] throws if it is unset or missing.
  */
 class DisposableWokRelay : AutoCloseable {
-    private val directory: Path = Files.createTempDirectory("giza-e2e-wok-")
+    private val directory: Path = Files.createTempDirectory("civilist-e2e-wok-")
     private val port: Int = ServerSocket(0).use { it.localPort }
     val url: String = "ws://127.0.0.1:$port"
 
@@ -32,10 +32,10 @@ class DisposableWokRelay : AutoCloseable {
     }
 
     private fun startRelay() {
-        val binary = System.getenv("GIZA_E2E_WOK_BIN")
+        val binary = System.getenv("CIVILIST_E2E_WOK_BIN")
             ?.let { Path.of(it) }
             ?.takeIf { Files.isExecutable(it) }
-            ?: error("Set GIZA_E2E_WOK_BIN to a wok 0.7.x binary to run live scenarios")
+            ?: error("Set CIVILIST_E2E_WOK_BIN to a wok 0.7.x binary to run live scenarios")
 
         val config = directory.resolve("wok.toml")
         Files.createDirectories(directory.resolve("db"))
@@ -52,7 +52,7 @@ class DisposableWokRelay : AutoCloseable {
             nofiles = 0
 
             [relay.info]
-            name = "giza-e2e-disposable"
+            name = "civilist-e2e-disposable"
 
             [relay.auth]
             enabled = false
@@ -94,7 +94,7 @@ class DisposableWokRelay : AutoCloseable {
     fun preserveLog() {
         val source = directory.resolve("wok.log")
         if (!Files.exists(source)) return
-        val preserved = Files.createTempDirectory("giza-e2e-wok-preserved-")
+        val preserved = Files.createTempDirectory("civilist-e2e-wok-preserved-")
         Files.copy(source, preserved.resolve("wok.log"))
     }
 

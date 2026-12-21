@@ -75,7 +75,7 @@ class KeyPackageBroadcastBackfillJvmTest {
         val initialRequests = db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestsByNostrEventId(event.id)
         assertEquals(listOf("wss://ephemeral.mantra.press/"), initialRequests.map { it.relayURL })
 
-        // App restarts with GIZA_DM_RELAYS pointing to twentyone.ist (also verify unsafe cleartext is dropped).
+        // App restarts with CIVILIST_DM_RELAYS pointing to twentyone.ist (also verify unsafe cleartext is dropped).
         val added = marmotRepository.ensureActiveKeyPackageBroadcasts(
             publicKey = userHex,
             targetRelays = listOf("wss://relay.twentyone.ist", "ws://evil.example.com"),

@@ -43,8 +43,9 @@ jobs:
         run: docs/scripts/m3-audit.sh --check
 
       # Not Material Design, but the same kind of check: grep, no gradle. Bennu may only be
-      # named in comments (docs/giza-rebrand.md, Phase 6; docs/giza-wallet-removal.md).
-      - name: Check where Bennu is still named
+      # named in comments, and Giza in comments or as protocol that says so under a
+      # brand-exempt: comment (docs/civilist-fork.md, Phase 6; docs/giza-rebrand.md, Phase 6).
+      - name: Check where Giza and Bennu are still named
         run: docs/scripts/brand-audit.sh --check
 
       # And that the wallets stay removed (docs/giza-wallet-removal.md, Phase 8).

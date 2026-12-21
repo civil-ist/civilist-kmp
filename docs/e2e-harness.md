@@ -24,7 +24,7 @@ cross-compiler-less host cannot build.
 Get a wok 0.7.x binary (the relay runbook's `deploy/fetch-wok.sh` does this), then:
 
 ```bash
-GIZA_E2E_WOK_BIN=/path/to/wok ./gradlew :civilist-agent-bridge:test \
+CIVILIST_E2E_WOK_BIN=/path/to/wok ./gradlew :civilist-agent-bridge:test \
   --tests 'ist.civil.bridge.e2e.LiveRelayScenariosTest' -x ...same exclusions...
 ```
 
@@ -34,7 +34,7 @@ open writes and no auth, and tears it down afterwards. No allowlist, no load on 
 ### Against an existing relay
 
 ```bash
-GIZA_E2E_RELAY=wss://relay.twentyone.ist ./gradlew :civilist-agent-bridge:test \
+CIVILIST_E2E_RELAY=wss://relay.twentyone.ist ./gradlew :civilist-agent-bridge:test \
   --tests 'ist.civil.bridge.e2e.LiveRelayScenariosTest' -x ...same exclusions...
 ```
 
@@ -182,10 +182,10 @@ file-backed desktop keystore, AWT window/tray behavior, or jlinked DMG runtime. 
 automated lane supports macOS arm64 and runs from a configured checkout with JDK 21, CMake,
 and the Android SDK paths described in the README.
 
-Set `GIZA_E2E_WOK_BIN` to a checksum-verified wok 0.7.x macOS arm64 binary, then run:
+Set `CIVILIST_E2E_WOK_BIN` to a checksum-verified wok 0.7.x macOS arm64 binary, then run:
 
 ```bash
-GIZA_E2E_WOK_BIN=/path/to/wok bash docs/scripts/macos-desktop-smoke.sh
+CIVILIST_E2E_WOK_BIN=/path/to/wok bash docs/scripts/macos-desktop-smoke.sh
 ```
 
 The script runs the full JVM suite, all 21 bridge scenarios (12 hermetic and nine live against
@@ -197,7 +197,7 @@ Launching the executable directly over plain SSH is headless. To supply the dogf
 this inside the desktop `build` tmux session rather than through Finder:
 
 ```bash
-GIZA_DM_RELAYS=wss://relay.twentyone.ist \
+CIVILIST_DM_RELAYS=wss://relay.twentyone.ist \
   "$HOME/Applications/Giza.app/Contents/MacOS/Giza"
 ```
 

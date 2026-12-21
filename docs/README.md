@@ -1,12 +1,13 @@
-# Giza docs
+# civil.ist docs
 
 Notes on the parts of this app whose behaviour is not recoverable by reading the
 code alone — where the reasoning lives in a protocol, a failure mode that is
 silent, or a decision that looked arbitrary and was not.
 
-Most of them were written while the app was Bennu, before the fork, and they say so where it
-matters: a decision taken in Bennu was taken in Bennu. Source paths in them point at
-`mobi/giza`. Strings spelled `bennu/…` in their formulas were derivation tags the fork kept on
+Most of them were written while the app was Bennu or Giza, before the forks
+([giza-rebrand.md](./giza-rebrand.md), [civilist-fork.md](./civilist-fork.md)), and they say so
+where it matters: a decision taken in Giza was taken in Giza. Source paths in them point at
+`ist/civil`. Strings spelled `bennu/…` in their formulas were derivation tags the fork kept on
 purpose ([giza-rebrand.md](./giza-rebrand.md)); every one was a wallet's, and they appear only in
 the [retired](./retired/) notes now.
 
