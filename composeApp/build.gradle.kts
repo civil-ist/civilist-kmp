@@ -252,8 +252,9 @@ android {
         applicationId = "ist.civil.android"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        // Giza's own numbering, from the start (docs/giza-rebrand.md, D7). A new
-        // applicationId has no versions in the store to stay above; Bennu's ran to 9, 0.1.5.
+        // civil.ist's own numbering, from the start (docs/civilist-fork.md, D6). A new
+        // applicationId has no versions in the store to stay above. Giza restarted here too
+        // (docs/giza-rebrand.md, D7), after Bennu's ran to 9, 0.1.5.
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -274,8 +275,9 @@ android {
     // or -P on the command line) or the environment, under the names below. Without them a
     // release build is unsigned, as Bennu's always were from this script, and is signed by hand.
     //
-    // Never Bennu's key. Two apps sharing a key is half of what Android needs to let one read
-    // the other's data, and Giza must never be able to open Bennu's (giza-rebrand.md, Phase 0).
+    // Never Giza's key, nor Bennu's. Two apps sharing a key is half of what Android needs to
+    // let one read the other's data, and civil.ist must never be able to open either's
+    // (docs/civilist-fork.md, Phase 0; giza-rebrand.md, Phase 0).
     val uploadStoreFile = providers.gradleProperty("civilist.upload.storeFile")
         .orElse(providers.environmentVariable("CIVILIST_UPLOAD_STORE_FILE"))
     signingConfigs {
