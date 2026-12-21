@@ -23,8 +23,11 @@ import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import mobi.giza.compose.PlatformLock
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.MarmotDeviceGroupBlob
 import mobi.giza.compose.database.model.MarmotDeviceGroupRetainedEpoch
@@ -81,16 +84,18 @@ class DeviceGroupStores(
     val ownerPublicKey: String get() = owner
     private val pendingWelcomeMutex = Mutex()
     private val pendingInboundWelcomeMutex = Mutex()
-    @kotlin.concurrent.Volatile
-    private var deferringWorkSave: Boolean = false
-    @kotlin.concurrent.Volatile
-    private var stagedWorkDuringAtomicCommit: DeviceGroupWork? = null
+    private val workStateLock = PlatformLock()
     @kotlin.concurrent.Volatile
     private var pendingFailedWorkSave: DeviceGroupWork? = null
     @kotlin.concurrent.Volatile
-    private var uncommittedHistoryDeliveries: Pair<List<PendingHistoryDelivery>, List<DeviceGroupWork.OwedHistory>>? = null
-    @kotlin.concurrent.Volatile
     private var lastWorkSaveFailure: Throwable? = null
+    @kotlin.concurrent.Volatile
+    private var workScrubbedUntilRelink: Boolean = false
+    private val consumedOwedInProcess = linkedSetOf<DeviceGroupWork.OwedHistory>()
+    private val retainedOverflowAttachmentKeys = linkedMapOf<Pair<String, String>, DeviceGroupWork.AttachmentKey>()
+    private val scrubbedPreUnlinkOwed = linkedSetOf<DeviceGroupWork.OwedHistory>()
+    private val scrubbedPreUnlinkKeptHashes = linkedSetOf<String>()
+    private val scrubbedPreUnlinkAttachmentKeys = linkedSetOf<Pair<String, String>>()
     internal var maxHistoryMetaEntriesForTest: Int = MAX_HISTORY_META_ENTRIES
     internal var beforeTrustSaveHookForTest: (() -> Unit)? = null
     internal var beforeInboundWelcomeSaveHookForTest: (() -> Unit)? = null
@@ -211,6 +216,9 @@ class DeviceGroupStores(
         override suspend fun save(trust: DeviceGroupTrust) {
             beforeTrustSaveHookForTest?.invoke()
             saveBlob(TRUST, trust.encode())
+            if (trust.trustsDeviceGroup && !trust.unlinked) {
+                workScrubbedUntilRelink = false
+            }
         }
     }
 
@@ -241,53 +249,123 @@ class DeviceGroupStores(
             try {
                 checkActive()
                 beforeWorkSaveHookForTest?.invoke()
-                if (deferringWorkSave) {
-                    stagedWorkDuringAtomicCommit = work
-                    return
-                }
                 database.withMonotonicStateAdvance {
                     persistWorkWithOverflowLocked(work)
                 }
                 pendingFailedWorkSave = null
                 lastWorkSaveFailure = null
             } catch (t: Throwable) {
-                if (!deferringWorkSave) {
-                    pendingFailedWorkSave = work
-                }
+                pendingFailedWorkSave = work
                 lastWorkSaveFailure = t
                 throw t
             }
         }
     }
 
-    fun hasPendingWorkRetry(): Boolean =
-        pendingFailedWorkSave != null || uncommittedHistoryDeliveries != null
+    fun hasPendingWorkSaveFailure(): Boolean = pendingFailedWorkSave != null
 
-    fun uncommittedHistoryDeliveryCount(): Int =
-        uncommittedHistoryDeliveries?.first?.size ?: 0
+    fun isWorkScrubbedUntilRelink(): Boolean = workScrubbedUntilRelink
 
-    suspend fun flushPendingWorkAndUncommittedDeliveriesIfNeeded() {
-        checkActive()
-        pendingFailedWorkSave?.let { failedWork ->
-            beforeWorkSaveHookForTest?.invoke()
-            database.withMonotonicStateAdvance {
-                persistWorkWithOverflowLocked(failedWork)
-            }
-            pendingFailedWorkSave = null
-            lastWorkSaveFailure = null
+    fun isOwedConsumedInProcess(owed: DeviceGroupWork.OwedHistory): Boolean =
+        workStateLock.withLock { owed in consumedOwedInProcess }
+
+    fun consumedOwedCount(): Int =
+        workStateLock.withLock { consumedOwedInProcess.size }
+
+    fun retainedOverflowAttachmentKey(nostrGroupId: String, ciphertextSha256: String): ByteArray? =
+        workStateLock.withLock {
+            retainedOverflowAttachmentKeys[nostrGroupId.lowercase() to ciphertextSha256.lowercase()]
+                ?.fileKey
+                ?.let { hex ->
+                    ByteArray(hex.length / 2) { idx ->
+                        hex.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+                    }
+                }
         }
-        val uncommitted = uncommittedHistoryDeliveries ?: return
-        val (deliveries, consumedOwed) = uncommitted
-        beforeAtomicDeliveryCommitHookForTest?.invoke()
+
+    suspend fun flushPendingWorkSaveIfNeeded() {
+        checkActive()
+        val failedWork = pendingFailedWorkSave ?: return
+        beforeWorkSaveHookForTest?.invoke()
+        database.withMonotonicStateAdvance {
+            persistWorkWithOverflowLocked(failedWork)
+        }
+        pendingFailedWorkSave = null
+        lastWorkSaveFailure = null
+    }
+
+    suspend fun recordOverflowAttachmentKeys(newKeys: List<DeviceGroupWork.AttachmentKey>) {
+        if (newKeys.isEmpty()) return
+        checkActive()
+        database.withMonotonicStateAdvance {
+            val blobDao = database.marmotDeviceGroupBlobDao()
+            val currentWork = blobDao.get(owner, DEVICE_GROUP_WORK)?.bytes?.let { DeviceGroupWork.decode(it) }
+                ?: DeviceGroupWork()
+            val merged = LinkedHashMap<Pair<String, String>, DeviceGroupWork.AttachmentKey>()
+            currentWork.attachmentKeys.forEach { key ->
+                merged[key.chat.lowercase() to key.ciphertextSha256.lowercase()] = key
+            }
+            newKeys.forEach { key ->
+                merged[key.chat.lowercase() to key.ciphertextSha256.lowercase()] = key
+            }
+            while (merged.size > MAX_OVERFLOW_ATTACHMENT_KEYS) {
+                val oldest = merged.keys.firstOrNull() ?: break
+                merged.remove(oldest)
+            }
+            blobDao.upsert(
+                MarmotDeviceGroupBlob(
+                    owner,
+                    DEVICE_GROUP_WORK,
+                    currentWork.copy(attachmentKeys = merged.values.toList()).encode(),
+                ),
+            )
+        }
+        withContext(NonCancellable) {
+            workStateLock.withLock {
+                newKeys.forEach { key ->
+                    val mapKey = key.chat.lowercase() to key.ciphertextSha256.lowercase()
+                    retainedOverflowAttachmentKeys.remove(mapKey)
+                    retainedOverflowAttachmentKeys[mapKey] = key
+                    scrubbedPreUnlinkAttachmentKeys.remove(mapKey)
+                }
+                while (retainedOverflowAttachmentKeys.size > MAX_OVERFLOW_ATTACHMENT_KEYS) {
+                    val oldest = retainedOverflowAttachmentKeys.keys.firstOrNull() ?: break
+                    retainedOverflowAttachmentKeys.remove(oldest)
+                }
+            }
+        }
+    }
+
+    fun estimatePendingHistoryDeliveriesBytes(deliveries: List<PendingHistoryDelivery>): Long =
+        deliveries.sumOf { entry ->
+            val normalized = entry.copy(
+                eventId = entry.eventId.lowercase(),
+                chatNostrGroupId = entry.chatNostrGroupId.lowercase(),
+            )
+            encodeSinglePendingHistoryDelivery(normalized).size.toLong()
+        }
+
+    /**
+     * Atomically commits one owed-history row's built deliveries (0..8 sharded blobs) AND removes
+     * ONLY that [owed] entry from `DEVICE_GROUP_WORK` in a single `withMonotonicStateAdvance`
+     * SQLite transaction.
+     *
+     * On any failure or capacity breach, SQLite rolls back both writes so [owed] remains durable.
+     */
+    suspend fun commitOwedHistoryDeliveriesAtomically(
+        owed: DeviceGroupWork.OwedHistory,
+        deliveries: List<PendingHistoryDelivery>,
+    ) {
+        checkActive()
         database.withMonotonicStateAdvance {
             if (deliveries.isNotEmpty()) {
                 persistPendingHistoryDeliveriesLocked(deliveries)
             }
             val blobDao = database.marmotDeviceGroupBlobDao()
             val currentWork = blobDao.get(owner, DEVICE_GROUP_WORK)?.bytes?.let { DeviceGroupWork.decode(it) }
-            if (currentWork != null && consumedOwed.isNotEmpty()) {
-                val consumedSet = consumedOwed.toSet()
-                val updatedOwed = currentWork.owed.filterNot { it in consumedSet }
+            if (currentWork != null) {
+                val consumed = workStateLock.withLock { consumedOwedInProcess.toSet() }
+                val updatedOwed = currentWork.owed.filterNot { it == owed || it in consumed }
                 if (updatedOwed.size != currentWork.owed.size) {
                     blobDao.upsert(
                         MarmotDeviceGroupBlob(
@@ -298,22 +376,63 @@ class DeviceGroupStores(
                     )
                 }
             }
+            // Invoked inside the transaction after writes so test-injected errors exercise real SQLite rollback.
+            beforeAtomicDeliveryCommitHookForTest?.invoke()
         }
-        uncommittedHistoryDeliveries = null
+        withContext(NonCancellable) {
+            workStateLock.withLock {
+                consumedOwedInProcess += owed
+            }
+        }
     }
 
-    private suspend fun persistWorkWithOverflowLocked(
-        work: DeviceGroupWork,
-        preserveUncommittedOwed: Boolean = true,
-    ) {
+    private suspend fun persistWorkWithOverflowLocked(work: DeviceGroupWork) {
         val blobDao = database.marmotDeviceGroupBlobDao()
+        if (workScrubbedUntilRelink) {
+            blobDao.deleteIgnoringOwnerCase(owner, DEVICE_GROUP_WORK)
+            return
+        }
+        val (consumedOwed, preUnlinkOwed, preUnlinkKept, preUnlinkAtt, retainedAtt) = workStateLock.withLock {
+            WorkPersistenceOverlay(
+                consumedOwed = consumedOwedInProcess.toSet(),
+                preUnlinkOwed = scrubbedPreUnlinkOwed.toSet(),
+                preUnlinkKeptHashes = scrubbedPreUnlinkKeptHashes.toSet(),
+                preUnlinkAttachmentKeys = scrubbedPreUnlinkAttachmentKeys.toSet(),
+                retainedAttachmentKeys = retainedOverflowAttachmentKeys.values.toList(),
+            )
+        }
+        val filteredOwed = work.owed.filterNot { it in consumedOwed || it in preUnlinkOwed }
+        val filteredKept = work.kept.filterNot { it.hash.toHexKey() in preUnlinkKept }
+        val mergedAtt = LinkedHashMap<Pair<String, String>, DeviceGroupWork.AttachmentKey>()
+        work.attachmentKeys.forEach { key ->
+            val mapKey = key.chat.lowercase() to key.ciphertextSha256.lowercase()
+            if (mapKey !in preUnlinkAtt) {
+                mergedAtt[mapKey] = key
+            }
+        }
+        retainedAtt.forEach { key ->
+            val mapKey = key.chat.lowercase() to key.ciphertextSha256.lowercase()
+            if (mapKey !in mergedAtt) {
+                mergedAtt[mapKey] = key
+            }
+        }
+        while (mergedAtt.size > MAX_OVERFLOW_ATTACHMENT_KEYS) {
+            val oldest = mergedAtt.keys.firstOrNull() ?: break
+            mergedAtt.remove(oldest)
+        }
+        val effectiveWork = work.copy(
+            owed = filteredOwed,
+            kept = filteredKept,
+            attachmentKeys = mergedAtt.values.toList(),
+        )
+
         val existingWork = blobDao.get(owner, DEVICE_GROUP_WORK)?.bytes?.let { DeviceGroupWork.decode(it) }
         val previousKept = existingWork?.kept.orEmpty()
         if (
             previousKept.size >= MarmotDeviceGroupManager.MAX_KEPT_DELIVERIES &&
-            work.kept.size >= MarmotDeviceGroupManager.MAX_KEPT_DELIVERIES
+            effectiveWork.kept.size >= MarmotDeviceGroupManager.MAX_KEPT_DELIVERIES
         ) {
-            val retainedHashes = work.kept.mapTo(HashSet()) { it.hash.toHexKey() }
+            val retainedHashes = effectiveWork.kept.mapTo(HashSet()) { it.hash.toHexKey() }
             val evicted = previousKept.filter { it.hash.toHexKey() !in retainedHashes }
             if (evicted.isNotEmpty()) {
                 val existingOverflow = blobDao.getByNameRange(
@@ -336,70 +455,16 @@ class DeviceGroupStores(
                 }
             }
         }
-        val retainedOwed = if (preserveUncommittedOwed) uncommittedHistoryDeliveries?.second.orEmpty() else emptyList()
-        val effectiveWork = if (retainedOwed.isEmpty()) {
-            work
-        } else {
-            val merged = LinkedHashMap<Pair<String, String>, DeviceGroupWork.OwedHistory>()
-            work.owed.forEach { merged[it.chat to it.slot] = it }
-            retainedOwed.forEach { merged.putIfAbsent(it.chat to it.slot, it) }
-            work.copy(owed = merged.values.toList())
-        }
         blobDao.upsert(MarmotDeviceGroupBlob(owner, DEVICE_GROUP_WORK, effectiveWork.encode()))
     }
 
-    /**
-     * Stages any `DeviceGroupWorkStore.save` emitted during [build] and commits BOTH the
-     * updated `DEVICE_GROUP_WORK` blob and all newly built sharded [PendingHistoryDelivery]
-     * blobs in a single atomic `withMonotonicStateAdvance` SQLite transaction.
-     *
-     * If capacity is exceeded or persistence fails, nothing is committed and owed history
-     * remains intact in `DEVICE_GROUP_WORK` (both on disk for crash recovery and protected
-     * against overwrite by later in-process work saves).
-     */
-    suspend fun <T> stageWorkSaveAndCommitAtomically(
-        build: suspend () -> Pair<T, List<PendingHistoryDelivery>>,
-    ): T {
-        checkActive()
-        val preCommitOwed = loadBlob(DEVICE_GROUP_WORK)?.let { DeviceGroupWork.decode(it).owed }.orEmpty()
-        deferringWorkSave = true
-        stagedWorkDuringAtomicCommit = null
-        val result: T
-        val deliveries: List<PendingHistoryDelivery>
-        val stagedWork: DeviceGroupWork?
-        try {
-            val built = build()
-            result = built.first
-            deliveries = built.second
-            stagedWork = stagedWorkDuringAtomicCommit
-        } finally {
-            deferringWorkSave = false
-            stagedWorkDuringAtomicCommit = null
-        }
-        if (stagedWork == null && deliveries.isEmpty()) return result
-        try {
-            beforeAtomicDeliveryCommitHookForTest?.invoke()
-            database.withMonotonicStateAdvance {
-                if (deliveries.isNotEmpty()) {
-                    persistPendingHistoryDeliveriesLocked(deliveries)
-                }
-                if (stagedWork != null) {
-                    persistWorkWithOverflowLocked(stagedWork)
-                }
-            }
-        } catch (t: Throwable) {
-            val stagedOwedSet = stagedWork?.owed?.toSet().orEmpty()
-            val consumedOwed = if (stagedWork != null) preCommitOwed.filter { it !in stagedOwedSet } else emptyList()
-            if (deliveries.isNotEmpty() || consumedOwed.isNotEmpty()) {
-                val prior = uncommittedHistoryDeliveries
-                val mergedDeliveries = ((prior?.first.orEmpty()) + deliveries).distinctBy { it.eventId.lowercase() }
-                val mergedOwed = ((prior?.second.orEmpty()) + consumedOwed).distinctBy { it.chat to it.slot }
-                uncommittedHistoryDeliveries = mergedDeliveries to mergedOwed
-            }
-            throw t
-        }
-        return result
-    }
+    private data class WorkPersistenceOverlay(
+        val consumedOwed: Set<DeviceGroupWork.OwedHistory>,
+        val preUnlinkOwed: Set<DeviceGroupWork.OwedHistory>,
+        val preUnlinkKeptHashes: Set<String>,
+        val preUnlinkAttachmentKeys: Set<Pair<String, String>>,
+        val retainedAttachmentKeys: List<DeviceGroupWork.AttachmentKey>,
+    )
 
     suspend fun loadKeptHistoryOverflow(): List<DeviceGroupWork.KeptDelivery> {
         val blobs = database.marmotDeviceGroupBlobDao()
@@ -617,13 +682,16 @@ class DeviceGroupStores(
         checkActive()
         val normalizedGroupId = nostrGroupId.lowercase()
         val normalizedIds = eventIds.mapTo(HashSet()) { it.lowercase() }
-        withRoomWriterSerialization {
+        database.withMonotonicStateAdvance(
+            requireVerifiedScrubBeforeFinalize = true,
+            allowDeferredScrubInOuterTx = true,
+        ) {
             checkActive()
             val current = loadHistoryGroupMeta(normalizedGroupId)
             val nextEpochs = current.epochs.filterKeys { it !in normalizedIds }
             val nextExpiries = current.expiries.filterKeys { it !in normalizedIds }
             if (nextEpochs.size == current.epochs.size && nextExpiries.size == current.expiries.size) {
-                return@withRoomWriterSerialization
+                return@withMonotonicStateAdvance
             }
             val blobName = historyMetaBlobName(normalizedGroupId)
             if (nextEpochs.isEmpty() && nextExpiries.isEmpty() && !current.incomplete) {
@@ -638,7 +706,10 @@ class DeviceGroupStores(
     suspend fun deleteHistoryGroupMeta(nostrGroupId: String) {
         checkActive()
         val normalizedGroupId = nostrGroupId.lowercase()
-        withRoomWriterSerialization {
+        database.withMonotonicStateAdvance(
+            requireVerifiedScrubBeforeFinalize = true,
+            allowDeferredScrubInOuterTx = true,
+        ) {
             checkActive()
             database.marmotDeviceGroupBlobDao().delete(owner, historyMetaBlobName(normalizedGroupId))
         }
@@ -646,9 +717,13 @@ class DeviceGroupStores(
 
     suspend fun clearWorkAndHistory() {
         checkActive()
+        var diskWorkBeforeScrub: DeviceGroupWork? = null
         database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
             checkActive()
             val blobDao = database.marmotDeviceGroupBlobDao()
+            diskWorkBeforeScrub = blobDao.get(owner, DEVICE_GROUP_WORK)?.bytes?.let {
+                runCatching { DeviceGroupWork.decode(it) }.getOrNull()
+            }
             val historyBlobs = blobDao.getByNameRange(owner, HISTORY_META_PREFIX, HISTORY_META_PREFIX_END)
             val pendingShards = blobDao.getByNameRange(
                 owner,
@@ -666,9 +741,24 @@ class DeviceGroupStores(
             overflowBlobs.forEach { blob -> blobDao.deleteIgnoringOwnerCase(owner, blob.name) }
             historyBlobs.forEach { blob -> blobDao.deleteIgnoringOwnerCase(owner, blob.name) }
         }
-        pendingFailedWorkSave = null
-        uncommittedHistoryDeliveries = null
-        lastWorkSaveFailure = null
+        withContext(NonCancellable) {
+            workStateLock.withLock {
+                listOfNotNull(diskWorkBeforeScrub, pendingFailedWorkSave).forEach { w ->
+                    scrubbedPreUnlinkOwed += w.owed
+                    w.kept.forEach { k -> scrubbedPreUnlinkKeptHashes += k.hash.toHexKey() }
+                    w.attachmentKeys.forEach { k ->
+                        scrubbedPreUnlinkAttachmentKeys += (k.chat.lowercase() to k.ciphertextSha256.lowercase())
+                    }
+                }
+                scrubbedPreUnlinkOwed += consumedOwedInProcess
+                scrubbedPreUnlinkAttachmentKeys += retainedOverflowAttachmentKeys.keys
+                consumedOwedInProcess.clear()
+                retainedOverflowAttachmentKeys.clear()
+            }
+            workScrubbedUntilRelink = true
+            pendingFailedWorkSave = null
+            lastWorkSaveFailure = null
+        }
     }
 
     suspend fun loadPendingLinkWelcomes(): List<PendingLinkWelcome> =
@@ -997,6 +1087,7 @@ class DeviceGroupStores(
         internal const val MAX_PENDING_HISTORY_DELIVERIES = 256
         internal const val MAX_PENDING_HISTORY_TOTAL_BYTES = 16L * 1024L * 1024L
         internal const val MAX_KEPT_HISTORY_OVERFLOW = 2048
+        internal const val MAX_OVERFLOW_ATTACHMENT_KEYS = 4096
         internal const val MAX_HISTORY_META_ENTRIES = 16_384
         private const val RETAINED_EPOCHS_VERSION = 1
         private const val MAX_SNAPSHOT_ITEMS = 4096

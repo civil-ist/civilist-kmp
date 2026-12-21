@@ -543,10 +543,10 @@ class MarmotEngine(
                             logger.w("History recovery pump stopping after rollback exception: ${e.message}", e)
                             break
                         } catch (t: Throwable) {
-                            logger.w("History recovery pump pass failed: ${t.message}", t)
-                            router.state.value.historyStatus
+                            logger.w("History recovery pump pass failed; retrying with backoff: ${t.message}", t)
+                            DeviceGroupHistoryStatus(hasRecoveryError = true)
                         }
-                        if (!status.hasPendingWork) {
+                        if (!status.hasPendingWork && !status.hasRecoveryError) {
                             val shouldContinue = lifecycleLock.withLock {
                                 if (historyRecoveryRescheduleRequested && active) {
                                     historyRecoveryRescheduleRequested = false

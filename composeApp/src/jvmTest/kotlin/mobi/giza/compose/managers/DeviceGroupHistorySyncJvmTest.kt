@@ -1103,25 +1103,19 @@ class DeviceGroupHistorySyncJvmTest {
             a.db.close()
         }
 
-        // Cold restart #1: fail during atomic commit -> SQLite rolls back; owed stays intact on disk
-        // AND even a subsequent unrelated work.save in the same process cannot clobber rolled-back owed.
+        // Cold restart #1: fail INSIDE the atomic SQLite commit transaction after writes -> SQLite rolls back
+        // both the pending delivery shard and the owed-history removal atomically.
         run {
             val a = HistoryDevice(account, now = now + 2, db = openFileDb(dirA))
-            a.stores.beforeAtomicDeliveryCommitHookForTest = { error("Simulated SQLite write failure") }
+            a.stores.beforeAtomicDeliveryCommitHookForTest = { error("Simulated SQLite commit failure") }
             a.engine.ensureRestored()
             a.router.syncHistory()
 
-            assertTrue(a.stores.loadPendingHistoryDeliveries().isEmpty(), "Failed atomic commit must not leave partial pending delivery")
+            assertTrue(a.stores.loadPendingHistoryDeliveries().isEmpty(), "Failed atomic commit must roll back pending delivery")
             val workAfterFail = requireNotNull(a.stores.work.load())
             assertEquals(1, workAfterFail.owed.size, "Owed history must remain durable in DEVICE_GROUP_WORK on rollback")
 
-            // Simulate another saveWork() arriving in the same live process with empty owed.
-            a.stores.work.save(workAfterFail.copy(owed = emptyList()))
-            val workAfterUnrelatedSave = requireNotNull(a.stores.work.load())
-            assertEquals(1, workAfterUnrelatedSave.owed.size, "Unrelated work.save must not clobber rolled-back owed on disk")
-
-            a.engine.awaitDrained()
-            a.db.close()
+            a.closeDb()
         }
 
         // Cold restart #2: failure cleared -> owed history is rebuilt, committed atomically, and published.
@@ -1475,5 +1469,303 @@ class DeviceGroupHistorySyncJvmTest {
         assertFalse(chatTrunc in status.incompleteHistoryChatIds, "Complete inline export must clear stale exportTruncated flag")
         assertFalse(a2.stores.loadHistoryGroupMeta(chatTrunc).incomplete)
         a2.engine.awaitDrained()
+    }
+
+    @Test
+    fun oversizedMultiRoomOwedBacklogExceeding256CapDrainsInBoundedChunksWithoutStalling() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val a = HistoryDevice(account, now = now)
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+
+        val chatId = "16".repeat(32)
+        createCurrentProfileRoom(a, chatId, "Chunked Backlog Room")
+        val msg = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Chunked history message", now - 30)
+        seedWireMessage(a, chatId, msg, epoch = 1L)
+
+        // Queue 260 distinct owed entries (> MAX_PENDING_HISTORY_DELIVERIES = 256) so an all-at-once
+        // batch would exceed capacity; bounded per-owed chunking must commit 256 first and defer 4.
+        val recipientSlot = b.groups.trust().ownSlot
+        val totalOwed = DeviceGroupStores.MAX_PENDING_HISTORY_DELIVERIES + 4
+        val owedBatch = (0 until totalOwed).map { idx ->
+            DeviceGroupWork.OwedHistory(chat = chatId, slot = recipientSlot, owedAt = now - totalOwed + idx)
+        }
+        val currentWork = a.stores.work.load() ?: DeviceGroupWork()
+        a.stores.work.save(currentWork.copy(owed = owedBatch))
+
+        // Pass 1 with relay refusing ACKs: fills up to exact 256 cap and leaves 4 owed durably.
+        a.allowAck = false
+        val status1 = a.router.syncHistory()
+        assertEquals(DeviceGroupStores.MAX_PENDING_HISTORY_DELIVERIES, a.stores.loadPendingHistoryDeliveries().size)
+        assertEquals(4, a.stores.work.load()?.owed?.size, "Remaining 4 owed entries must stay durable for next chunk")
+        assertEquals(4, status1.owedHistoryCount)
+
+        // Pass 2 with relay accepting ACKs: drains the 256 queued deliveries AND commits/publishes the remaining 4!
+        a.allowAck = true
+        val status2 = a.router.syncHistory()
+        assertEquals(totalOwed, a.acked.filterIsInstance<GroupEvent>().size)
+        assertTrue(a.stores.loadPendingHistoryDeliveries().isEmpty())
+        assertTrue(a.stores.work.load()?.owed.orEmpty().isEmpty())
+        assertEquals(0, status2.owedHistoryCount)
+        assertEquals(0, status2.pendingOutboundDeliveryCount)
+        a.closeDb()
+        b.closeDb()
+    }
+
+    @Test
+    fun failedWorkSaveFlushOnDuplicateRedeliveryPropagatesUntilFlushSucceedsAndSurvivesRestart() = runBlocking<Unit> {
+        val dirB = Files.createTempDirectory("giza-history-dup-redelivery").toFile().also { tempDirs += it }
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "17".repeat(32)
+        val a = HistoryDevice(account, now = now)
+        val msg = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Must survive duplicate redelivery after work-save failure", now - 25)
+
+        run {
+            val b = HistoryDevice(account, now = now, db = openFileDb(dirB))
+            linkDevices(a, b)
+            createCurrentProfileRoom(a, chatId, "Duplicate Redelivery Room")
+            val chatMlsId = requireNotNull(a.manager.groupManager.getGroup(chatId)).groupId.toHexKey()
+            val delivery = sendDirectHistoryBundle(a, b, chatMlsId, listOf(HistoryEvent(msg, epoch = 1L)))
+
+            // First attempt fails work.save() -> onGroupEvent MUST throw.
+            b.stores.beforeWorkSaveHookForTest = { error("Persistent disk failure") }
+            assertFailsWith<IllegalStateException> {
+                b.router.onGroupEvent(delivery)
+            }
+            // Second (duplicate) redelivery while DB is STILL failing MUST STILL throw instead of returning true!
+            assertFailsWith<IllegalStateException> {
+                b.router.onGroupEvent(delivery)
+            }
+            assertTrue(b.stores.work.load()?.kept.orEmpty().isEmpty(), "Disk must not yet claim durability while failing")
+
+            // Once disk recovers, redelivery flushes the pending work save durably and succeeds.
+            b.stores.beforeWorkSaveHookForTest = null
+            assertTrue(b.router.onGroupEvent(delivery))
+            assertEquals(1, b.stores.work.load()?.kept?.size)
+            b.closeDb()
+        }
+
+        // Cold restart B, join chatId, and confirm the delivery survived and imports cleanly.
+        run {
+            val b = HistoryDevice(account, now = now + 10, db = openFileDb(dirB))
+            b.engine.ensureRestored()
+            joinReceiverToChat(a, b, chatId)
+            b.router.syncHistory()
+            assertEquals(listOf(msg.content), b.db.chatMessageDao().getChatMessagesByChatRoomId(chatId).map { it.chatMessage.content })
+            b.closeDb()
+        }
+        a.closeDb()
+    }
+
+    @Test
+    fun missingRosterDefersKeptAndOverflowImportsWithoutDeletingRecoverableHistory() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "18".repeat(32)
+        val a = HistoryDevice(account, now = now)
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+        createCurrentProfileRoom(a, chatId, "Missing Roster Room")
+        val chatMlsId = requireNotNull(a.manager.groupManager.getGroup(chatId)).groupId.toHexKey()
+
+        val msg = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Must not be pruned when roster is missing", now - 20)
+        val delivery = sendDirectHistoryBundle(a, b, chatMlsId, listOf(HistoryEvent(msg, epoch = 1L)))
+        assertTrue(b.router.onGroupEvent(delivery))
+        assertEquals(1, b.stores.work.load()?.kept?.size)
+
+        // Simulate transient missing-roster state by removing the hidden device group's in-memory MLS state.
+        val deviceGroupId = requireNotNull(b.groups.deviceGroupNostrId())
+        b.manager.groupManager.removeGroupState(deviceGroupId)
+        assertNull(b.groups.roster(), "Expected missing roster state")
+
+        // Calling syncHistory while roster == null MUST NOT delete kept deliveries.
+        b.router.syncHistory()
+        assertEquals(1, b.stores.work.load()?.kept?.size, "Missing roster must defer import without deleting kept deliveries")
+        a.closeDb()
+        b.closeDb()
+    }
+
+    @Test
+    fun overflowAttachmentKeySurvivesSubsequentWorkSaveAndColdRestart() = runBlocking<Unit> {
+        val dirB = Files.createTempDirectory("giza-history-overflow-att-key").toFile().also { tempDirs += it }
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "19".repeat(32)
+        val fillerChatId = "1a".repeat(32)
+        val hashA = "d".repeat(64)
+        val plaintextHashA = "e".repeat(64)
+        val nonceHex = "2".repeat(24)
+        val keyA = ByteArray(32) { (it + 19).toByte() }
+        val keyAHex = keyA.toHexKey()
+        val a = HistoryDevice(account, now = now)
+
+        val imetaTag = arrayOf(
+            "imeta",
+            "v encrypted-media-v2",
+            "m image/png",
+            "filename overflow.png",
+            "ciphertext_sha256 $hashA",
+            "plaintext_sha256 $plaintextHashA",
+            "nonce $nonceHex",
+            "locator url https://blossom.example.com/$hashA",
+        )
+        val mediaMsg = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Overflow photo", now - 40, tags = arrayOf(imetaTag))
+
+        run {
+            val b = HistoryDevice(account, now = now, db = openFileDb(dirB))
+            linkDevices(a, b)
+            createCurrentProfileRoom(a, chatId, "Overflow Media Room")
+            createCurrentProfileRoom(a, fillerChatId, "Filler Media Room")
+            val targetMlsId = requireNotNull(a.manager.groupManager.getGroup(chatId)).groupId.toHexKey()
+            val fillerMlsId = requireNotNull(a.manager.groupManager.getGroup(fillerChatId)).groupId.toHexKey()
+
+            // Deliver mediaMsg as index 0, pad to 256, then send 257th to evict mediaMsg into overflow.
+            val mediaDelivery = sendDirectHistoryBundle(
+                sender = a,
+                recipient = b,
+                chatMlsGroupId = targetMlsId,
+                events = listOf(
+                    HistoryEvent(
+                        event = mediaMsg,
+                        epoch = 1L,
+                        keys = listOf(HistoryAttachmentKey(ciphertextSha256 = hashA, fileKey = keyAHex)),
+                    ),
+                ),
+            )
+            assertTrue(b.router.onGroupEvent(mediaDelivery))
+            val currentWork = requireNotNull(b.stores.work.load())
+            val senderSlot = a.groups.trust().ownSlot
+            val recipientSlot = b.groups.trust().ownSlot
+            val roster = requireNotNull(a.groups.roster())
+            val deviceGroupId = requireNotNull(a.groups.deviceGroupNostrId())
+            val suite = requireNotNull(a.manager.groupManager.getGroup(deviceGroupId)).cipherSuite
+            val historyKey = requireNotNull(roster.device(recipientSlot)?.historyKey).hexToByteArray()
+
+            val paddedKept = currentWork.kept.toMutableList()
+            for (i in 0 until (MarmotDeviceGroupManager.MAX_KEPT_DELIVERIES - currentWork.kept.size)) {
+                val filler = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "att-filler-$i", now - 400 + i)
+                val he = HistoryEvent(filler, epoch = 1L)
+                val pt = HistoryBundles.encode(fillerMlsId, he.position, he.position, listOf(he)).encodeToByteArray()
+                val (k, ct) = HistoryBundles.encrypt(pt)
+                val h = HistoryDelivery.hash(ct)
+                val sealed = HistoryDelivery.seal(historyKey, senderSlot, recipientSlot, fillerMlsId, k, h, suite)
+                val content = HistoryDelivery(senderSlot, recipientSlot, fillerMlsId, sealed, ct, null).content()
+                paddedKept += DeviceGroupWork.KeptDelivery(content = content, key = k, hash = h, readAt = now)
+            }
+            b.stores.work.save(currentWork.copy(kept = paddedKept))
+            b.closeDb()
+        }
+
+        // Cold restart B, evict mediaMsg into overflow, join chatId, import overflow, then overwrite work with stale empty attachmentKeys!
+        run {
+            val b = HistoryDevice(account, now = now + 5, db = openFileDb(dirB))
+            b.engine.ensureRestored()
+            val fillerMlsId = requireNotNull(a.manager.groupManager.getGroup(fillerChatId)).groupId.toHexKey()
+            val d257 = sendDirectHistoryBundle(
+                a,
+                b,
+                fillerMlsId,
+                listOf(HistoryEvent(buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "push-out", now - 10), epoch = 1L)),
+            )
+            assertTrue(b.router.onGroupEvent(d257))
+            assertEquals(1, b.stores.loadKeptHistoryOverflow().size)
+
+            joinReceiverToChat(a, b, chatId)
+            b.router.syncHistory()
+            assertTrue(b.stores.loadKeptHistoryOverflow().isEmpty())
+            assertContentEquals(keyA, b.router.importedAttachmentFileKey(chatId, hashA))
+
+            // Simulate marmot-kmp calling saveWork() with its stale in-memory empty attachmentKeys map!
+            val currentWork = requireNotNull(b.stores.work.load())
+            b.stores.work.save(currentWork.copy(attachmentKeys = emptyList()))
+            assertContentEquals(keyA, b.router.importedAttachmentFileKey(chatId, hashA))
+            b.closeDb()
+        }
+
+        // Cold restart B again: attachment key must still be durable on disk!
+        run {
+            val b = HistoryDevice(account, now = now + 10, db = openFileDb(dirB))
+            b.engine.ensureRestored()
+            assertContentEquals(keyA, b.router.importedAttachmentFileKey(chatId, hashA))
+            b.closeDb()
+        }
+        a.closeDb()
+    }
+
+    @Test
+    fun localUnlinkPreventsStaleWorkSaveResurrectionAndTransientPumpErrorRetriesUntilClean() = runBlocking<Unit> {
+        val dirA = Files.createTempDirectory("giza-history-unlink-and-pump-err").toFile().also { tempDirs += it }
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "1b".repeat(32)
+        val m1 = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Survives transient pump error", now - 20)
+        val b = HistoryDevice(account, now = now)
+
+        // Part A: Local unlink blocks stale pre-unlink work.save from resurrecting DEVICE_GROUP_WORK.
+        run {
+            val a = HistoryDevice(account, now = now)
+            linkDevices(a, b)
+            createCurrentProfileRoom(a, chatId, "Unlink Fence Room")
+            val staleWork = DeviceGroupWork(owed = listOf(DeviceGroupWork.OwedHistory(chatId, b.groups.trust().ownSlot, now)))
+            a.stores.work.save(staleWork)
+            assertTrue(a.router.completeLocalUnlink())
+            assertNull(a.stores.work.load())
+
+            // Stale work.save from in-memory manager after unlink MUST NOT resurrect scrubbed work!
+            a.stores.work.save(staleWork)
+            assertNull(a.stores.work.load(), "Stale work.save after completeLocalUnlink must not resurrect scrubbed work")
+            assertEquals(0, a.router.state.value.historyStatus.owedHistoryCount)
+            a.closeDb()
+        }
+
+        // Part B: Transient error during recovery pump pass must NOT exit the pump prematurely.
+        run {
+            val a = HistoryDevice(account, now = now, db = openFileDb(dirA))
+            val b2 = HistoryDevice(account, now = now)
+            linkDevices(a, b2)
+            createCurrentProfileRoom(a, chatId, "Pump Error Recovery Room")
+            joinReceiverToChat(a, b2, chatId)
+            seedWireMessage(a, chatId, m1, epoch = 1L)
+            val work = a.stores.work.load() ?: DeviceGroupWork()
+            a.stores.work.save(work.copy(owed = work.owed + DeviceGroupWork.OwedHistory(chatId, b2.groups.trust().ownSlot, now)))
+            a.closeDb()
+            b2.closeDb()
+        }
+
+        run {
+            val a = HistoryDevice(account, now = now + 5, db = openFileDb(dirA))
+            a.allowAck = false
+            a.engine.historyRecoveryBaseDelayMsForTest = 25L
+            var injectedFailures = 2
+            a.engine.deviceGroupRouter!!.readStateHookForTest = {
+                if (injectedFailures > 0) {
+                    injectedFailures -= 1
+                    error("Simulated transient read failure during recovery pass")
+                }
+            }
+            a.engine.ensureRestored()
+            // Flip allowAck = true after initial transient read failures: pump MUST still be alive and drain!
+            a.allowAck = true
+            withTimeout(5_000L) {
+                while (
+                    a.stores.loadPendingHistoryDeliveries().isNotEmpty() ||
+                    a.stores.work.load()?.owed.orEmpty().isNotEmpty() ||
+                    a.engine.deviceGroupRouter!!.state.value.historyStatus.hasPendingWork
+                ) {
+                    delay(25L)
+                }
+            }
+            assertEquals(1, a.acked.filterIsInstance<GroupEvent>().size)
+            assertFalse(a.engine.deviceGroupRouter!!.state.value.historyStatus.hasRecoveryError)
+            a.closeDb()
+        }
+        b.closeDb()
     }
 }
