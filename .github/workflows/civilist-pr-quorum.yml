@@ -8,10 +8,10 @@ name: Civilist FROST PR Quorum Check
 #   `["pull_request_target", "issue_comment", "workflow_dispatch"]`. Any fork or
 #   mirror of this public repo must configure an equivalent scoped event policy
 #   before `pull_request_target` runs will execute.
-# - `pull_request_target` (scoped to `branches: [giza]`) executes this workflow
-#   YAML strictly from the protected default branch (`giza`), never from a PR
+# - `pull_request_target` (scoped to `branches: [civilist]`) executes this workflow
+#   YAML strictly from the protected default branch (`civilist`), never from a PR
 #   branch, and NEVER checks out untrusted PR head code.
-# - The verifier scripts are checked out solely from `default_branch` (`giza`),
+# - The verifier scripts are checked out solely from `default_branch` (`civilist`),
 #   never from `pull_request.base.sha` or `pull_request.head.sha`.
 # - `civilist-quorum-bot` credentials are ONLY accessed after `verify_pr_quorum.py`
 #   verifies signed `kind:31981` reviews (for review-trail comments) or `kind:31980`
@@ -22,14 +22,14 @@ name: Civilist FROST PR Quorum Check
 #   `workflow_dispatch` or trusted `issue_comment` (never on `pull_request_target`)
 #   and holds `actions: write` solely to re-run a failed `pull_request_target`
 #   `verify-quorum` run for that exact `head_sha` so the PR's check status turns green.
-# - Repository ruleset `Protect giza` enforces `dismiss_stale_reviews_on_push`
+# - Repository ruleset `Protect civilist` enforces `dismiss_stale_reviews_on_push`
 #   and `require_last_push_approval` with no bypass actors so approvals auto-expire
 #   on any subsequent push.
 
 on:
   pull_request_target:
     branches:
-      - giza
+      - civilist
     types: [opened, synchronize, reopened, ready_for_review]
   issue_comment:
     types: [created, edited]

@@ -1,5 +1,7 @@
 # Giza
 
+*civil.ist is a fork of [Giza](https://github.com/civil-ist/giza-kmp) ([docs/civilist-fork.md](docs/civilist-fork.md)).*
+
 Giza is a group chat app where the group can speak as one. Groups talk over
 [nostr](https://github.com/nostr-protocol/nips) using the Marmot protocol's MLS encryption. A group can also run a key ceremony that gives it a threshold key, which no
 single member holds. The group uses that key to sign as one: what it decides, who it makes a

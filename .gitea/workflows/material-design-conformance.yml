@@ -16,7 +16,7 @@ name: Material Design conformance
 
 on:
   push:
-    branches: [giza]
+    branches: [civilist]
   pull_request:
 
 permissions:

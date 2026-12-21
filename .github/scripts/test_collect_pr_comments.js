@@ -93,7 +93,7 @@ test('R9 - continues bounded pagination past 200 untrusted comments to recover o
   const result = await collectTrustedPrComments({
     github,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
+    repo: 'civilist-kmp',
     prNumber: 37,
     eventName: 'pull_request_target',
   });
@@ -119,7 +119,7 @@ test('R9 - enforces raw-page ceiling and trusted-comment cap independently', asy
   const spamResult = await collectTrustedPrComments({
     github: spamGithub,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
+    repo: 'civilist-kmp',
     prNumber: 37,
   });
   assert.equal(spamResult.rawPagesScanned, MAX_RAW_COMMENT_PAGES);
@@ -149,7 +149,7 @@ test('R9 - enforces raw-page ceiling and trusted-comment cap independently', asy
   const trustedResult = await collectTrustedPrComments({
     github: trustedGithub,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
+    repo: 'civilist-kmp',
     prNumber: 37,
   });
   assert.equal(trustedResult.rawPagesScanned, 2);
@@ -161,7 +161,7 @@ test('R9 - enforces raw-page ceiling and trusted-comment cap independently', asy
 test('R9 - explicit workflow_dispatch comment_id bypasses comment flood and fails closed on untrusted or foreign comments', async () => {
   const validComment = {
     id: 987654321,
-    issue_url: 'https://api.github.com/repos/civil-ist/giza-kmp/issues/37',
+    issue_url: 'https://api.github.com/repos/civil-ist/civilist-kmp/issues/37',
     author_association: 'OWNER',
     body: 'x'.repeat(MAX_COMMENT_BODY_CHARS + 500),
   };
@@ -185,7 +185,7 @@ test('R9 - explicit workflow_dispatch comment_id bypasses comment flood and fail
   const okResult = await collectTrustedPrComments({
     github: okGithub,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
+    repo: 'civilist-kmp',
     prNumber: 37,
     eventName: 'workflow_dispatch',
     explicitCommentId: ' 987654321 ',
@@ -205,7 +205,7 @@ test('R9 - explicit workflow_dispatch comment_id bypasses comment flood and fail
           return {
             data: {
               id: 111,
-              issue_url: 'https://api.github.com/repos/civil-ist/giza-kmp/issues/37',
+              issue_url: 'https://api.github.com/repos/civil-ist/civilist-kmp/issues/37',
               author_association: 'FIRST_TIME_CONTRIBUTOR',
               body: 'forged',
             },
@@ -218,7 +218,7 @@ test('R9 - explicit workflow_dispatch comment_id bypasses comment flood and fail
     collectTrustedPrComments({
       github: untrustedGithub,
       owner: 'civil-ist',
-      repo: 'giza-kmp',
+      repo: 'civilist-kmp',
       prNumber: 37,
       eventName: 'workflow_dispatch',
       explicitCommentId: '111',
@@ -228,9 +228,9 @@ test('R9 - explicit workflow_dispatch comment_id bypasses comment flood and fail
 
   // Comment belonging to a different PR or different repo fails closed.
   for (const foreignUrl of [
-    'https://api.github.com/repos/civil-ist/giza-kmp/issues/38',
-    'https://api.github.com/repos/evil/giza-kmp/issues/37',
-    'https://api.github.com/repos/evil/civil-ist/giza-kmp/issues/37',
+    'https://api.github.com/repos/civil-ist/civilist-kmp/issues/38',
+    'https://api.github.com/repos/evil/civilist-kmp/issues/37',
+    'https://api.github.com/repos/evil/civil-ist/civilist-kmp/issues/37',
   ]) {
     const foreignGithub = {
       rest: {
@@ -252,12 +252,12 @@ test('R9 - explicit workflow_dispatch comment_id bypasses comment flood and fail
       collectTrustedPrComments({
         github: foreignGithub,
         owner: 'civil-ist',
-        repo: 'giza-kmp',
+        repo: 'civilist-kmp',
         prNumber: 37,
         eventName: 'workflow_dispatch',
         explicitCommentId: '222',
       }),
-      /does not belong to civil-ist\/giza-kmp#37/
+      /does not belong to civil-ist\/civilist-kmp#37/
     );
   }
 
@@ -265,8 +265,8 @@ test('R9 - explicit workflow_dispatch comment_id bypasses comment flood and fail
   for (const bad of ['0', '-5', '12.3', 'abc', '0123', '99999999999999999999']) {
     assert.throws(() => parsePositiveCommentId(bad), /Invalid comment_id/);
   }
-  assert.equal(isCommentForPullRequest('https://ghe.internal/api/v3/repos/Civil-ist/Giza-Kmp/issues/37', 'civil-ist', 'giza-kmp', 37), true);
-  assert.equal(isCommentForPullRequest('not-a-url', 'civil-ist', 'giza-kmp', 37), false);
+  assert.equal(isCommentForPullRequest('https://ghe.internal/api/v3/repos/Civil-ist/Civilist-Kmp/issues/37', 'civil-ist', 'civilist-kmp', 37), true);
+  assert.equal(isCommentForPullRequest('not-a-url', 'civil-ist', 'civilist-kmp', 37), false);
 });
 
 test('R9 - issue_comment pins live-verified triggering comment last (deduplicated) and drops revoked/deleted trigger', async () => {
@@ -279,7 +279,7 @@ test('R9 - issue_comment pins live-verified triggering comment last (deduplicate
   baseGithub.rest.issues.getComment = async ({ comment_id }) => ({
     data: {
       id: comment_id,
-      issue_url: 'https://api.github.com/repos/civil-ist/giza-kmp/issues/37',
+      issue_url: 'https://api.github.com/repos/civil-ist/civilist-kmp/issues/37',
       author_association: 'OWNER',
       body: 'live-edited-trigger',
     },
@@ -288,7 +288,7 @@ test('R9 - issue_comment pins live-verified triggering comment last (deduplicate
   const pinnedRes = await collectTrustedPrComments({
     github: baseGithub,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
+    repo: 'civilist-kmp',
     prNumber: 37,
     eventName: 'issue_comment',
     triggeringCommentId: 500,
@@ -313,7 +313,7 @@ test('R9 - issue_comment pins live-verified triggering comment last (deduplicate
   const deletedRes = await collectTrustedPrComments({
     github: deletedGithub,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
+    repo: 'civilist-kmp',
     prNumber: 37,
     eventName: 'issue_comment',
     triggeringCommentId: 599,
@@ -327,7 +327,7 @@ test('R9 - issue_comment pins live-verified triggering comment last (deduplicate
   revokedGithub.rest.issues.getComment = async ({ comment_id }) => ({
     data: {
       id: comment_id,
-      issue_url: 'https://api.github.com/repos/civil-ist/giza-kmp/issues/37',
+      issue_url: 'https://api.github.com/repos/civil-ist/civilist-kmp/issues/37',
       author_association: 'NONE',
       body: 'revoked-user',
     },
@@ -335,7 +335,7 @@ test('R9 - issue_comment pins live-verified triggering comment last (deduplicate
   const revokedRes = await collectTrustedPrComments({
     github: revokedGithub,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
+    repo: 'civilist-kmp',
     prNumber: 37,
     eventName: 'issue_comment',
     triggeringCommentId: 701,
@@ -363,7 +363,7 @@ test('R9 - breaks immediately if GraphQL returns a repeated cursor', async () =>
   const res = await collectTrustedPrComments({
     github: loopingGithub,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
+    repo: 'civilist-kmp',
     prNumber: 37,
   });
   assert.equal(calls, 2);
@@ -411,7 +411,7 @@ test('R9 - end-to-end with verify_pr_quorum.py verifies valid FROST approval bur
   const { comments } = await collectTrustedPrComments({
     github,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
+    repo: 'civilist-kmp',
     prNumber: 37,
     eventName: 'pull_request_target',
   });
@@ -429,7 +429,7 @@ test('R9 - end-to-end with verify_pr_quorum.py verifies valid FROST approval bur
         '--group-pubkey',
         pub,
         '--repo',
-        'civil-ist/giza-kmp',
+        'civil-ist/civilist-kmp',
         '--pr',
         '37',
         '--head-sha',
@@ -456,7 +456,7 @@ test('Low-5 - reports truncated=true when raw-page cap is hit with older comment
   const res = await collectTrustedPrComments({
     github: makeGraphqlMock(spamPages),
     owner: 'civil-ist',
-    repo: 'giza-kmp',
+    repo: 'civilist-kmp',
     prNumber: 41,
   });
   assert.equal(res.rawPagesScanned, MAX_RAW_COMMENT_PAGES);
@@ -465,7 +465,7 @@ test('Low-5 - reports truncated=true when raw-page cap is hit with older comment
   const shortRes = await collectTrustedPrComments({
     github: makeGraphqlMock(spamPages.slice(0, 2)),
     owner: 'civil-ist',
-    repo: 'giza-kmp',
+    repo: 'civilist-kmp',
     prNumber: 41,
   });
   assert.equal(shortRes.rawPagesScanned, 2);
@@ -502,7 +502,7 @@ test('M8 - findBotReviewTrailComment is bounded, ignores spoofed humans, and mat
   const found = await findBotReviewTrailComment({
     github: foundGithub,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
+    repo: 'civilist-kmp',
     prNumber: 41,
     appSlug: 'civilist-quorum-bot',
     marker,
@@ -523,7 +523,7 @@ test('M8 - findBotReviewTrailComment is bounded, ignores spoofed humans, and mat
   const floodRes = await findBotReviewTrailComment({
     github: floodGithub,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
+    repo: 'civilist-kmp',
     prNumber: 41,
     appSlug: 'civilist-quorum-bot',
     marker,
@@ -580,7 +580,7 @@ test('M8 - hasBotApprovedCommit is bounded and pins exact bot identity and head 
   const hit = await hasBotApprovedCommit({
     github,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
+    repo: 'civilist-kmp',
     prNumber: 41,
     appSlug: 'civilist-quorum-bot',
     headSha,
@@ -596,7 +596,7 @@ test('M8 - hasBotApprovedCommit is bounded and pins exact bot identity and head 
   const miss = await hasBotApprovedCommit({
     github: floodGithub,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
+    repo: 'civilist-kmp',
     prNumber: 41,
     appSlug: 'civilist-quorum-bot',
     headSha,

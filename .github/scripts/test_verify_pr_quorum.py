@@ -67,7 +67,7 @@ def _sign_bip340_test_only(msg32: bytes, privkey_int: int, aux32: bytes = b"\x00
 def make_signed_approval(
     privkey_int: int = 3,
     *,
-    repo: str = "civil-ist/giza-kmp",
+    repo: str = "civil-ist/civilist-kmp",
     pr: int = 5,
     head_sha: str = "d4ce1981677d6d10a48ffe77cc30f60f6f9d7650",
     verdict: str = "approve",
@@ -110,7 +110,7 @@ def make_signed_review(
     *,
     reviewer: str = "pr-glm",
     panel_pubkey: str = "99" * 32,
-    repo: str = "civil-ist/giza-kmp",
+    repo: str = "civil-ist/civilist-kmp",
     pr: int = 32,
     commit: str = "d4ce1981677d6d10a48ffe77cc30f60f6f9d7650",
     verdict: str = "approve",
@@ -181,7 +181,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
         ok, msg = verify_pr_approval_event(
             ev,
             expected_group_pubkey=pub,
-            expected_repo="civil-ist/giza-kmp",
+            expected_repo="civil-ist/civilist-kmp",
             expected_pr=5,
             expected_head_sha="d4ce1981677d6d10a48ffe77cc30f60f6f9d7650",
         )
@@ -194,7 +194,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
         ok, _ = verify_pr_approval_event(
             ev,
             expected_group_pubkey=pub,
-            expected_repo="civil-ist/giza-kmp",
+            expected_repo="civil-ist/civilist-kmp",
             expected_pr=5,
             expected_head_sha="deadbeef1234567890abcdef1234567890abcdef",
         )
@@ -203,7 +203,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
         ok, _ = verify_pr_approval_event(
             ev,
             expected_group_pubkey=pub,
-            expected_repo="civil-ist/giza-kmp",
+            expected_repo="civil-ist/civilist-kmp",
             expected_pr=6,
             expected_head_sha="d4ce1981677d6d10a48ffe77cc30f60f6f9d7650",
         )
@@ -212,7 +212,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
         ok, _ = verify_pr_approval_event(
             ev,
             expected_group_pubkey=other_pub,
-            expected_repo="civil-ist/giza-kmp",
+            expected_repo="civil-ist/civilist-kmp",
             expected_pr=5,
             expected_head_sha="d4ce1981677d6d10a48ffe77cc30f60f6f9d7650",
         )
@@ -224,7 +224,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
         ok, _ = verify_pr_approval_event(
             tampered,
             expected_group_pubkey=pub,
-            expected_repo="civil-ist/giza-kmp",
+            expected_repo="civil-ist/civilist-kmp",
             expected_pr=5,
             expected_head_sha="d4ce1981677d6d10a48ffe77cc30f60f6f9d7650",
         )
@@ -234,7 +234,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
         ok, _ = verify_pr_approval_event(
             bad_sig,
             expected_group_pubkey=pub,
-            expected_repo="civil-ist/giza-kmp",
+            expected_repo="civil-ist/civilist-kmp",
             expected_pr=5,
             expected_head_sha="d4ce1981677d6d10a48ffe77cc30f60f6f9d7650",
         )
@@ -284,7 +284,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
                     "--group-pubkey",
                     pub,
                     "--repo",
-                    "civil-ist/giza-kmp",
+                    "civil-ist/civilist-kmp",
                     "--pr",
                     "5",
                     "--head-sha",
@@ -297,14 +297,14 @@ class PrQuorumVerifierTests(unittest.TestCase):
 
     def test_mismatched_d_tag_fails_closed(self) -> None:
         pub, ev = make_signed_approval(privkey_int=29)
-        bad_tags = [["d", "civil-ist/giza-kmp#999:deadbeef"]] + [t for t in ev["tags"] if t[0] != "d"]
+        bad_tags = [["d", "civil-ist/civilist-kmp#999:deadbeef"]] + [t for t in ev["tags"] if t[0] != "d"]
         ev_bad = dict(ev, tags=bad_tags)
         ev_bad["id"] = compute_nostr_event_id(ev_bad)
         _, ev_bad["sig"] = _sign_bip340_test_only(bytes.fromhex(ev_bad["id"]), 29)
         ok, reason = verify_pr_approval_event(
             ev_bad,
             expected_group_pubkey=pub,
-            expected_repo="civil-ist/giza-kmp",
+            expected_repo="civil-ist/civilist-kmp",
             expected_pr=5,
             expected_head_sha="d4ce1981677d6d10a48ffe77cc30f60f6f9d7650",
         )
@@ -317,7 +317,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
             ev,
             tags=ev["tags"]
             + [
-                ["a", f"30617:{pub}:giza-kmp"],
+                ["a", f"30617:{pub}:civilist-kmp"],
                 ["e", "a" * 64],
             ],
         )
@@ -326,7 +326,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
         ok, msg = verify_pr_approval_event(
             ev_nip34,
             expected_group_pubkey=pub,
-            expected_repo="civil-ist/giza-kmp",
+            expected_repo="civil-ist/civilist-kmp",
             expected_pr=5,
             expected_head_sha="d4ce1981677d6d10a48ffe77cc30f60f6f9d7650",
         )
@@ -346,7 +346,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
             fetch_relay_approval_events(
                 "ws://relay.twentyone.ist",
                 group_pubkey=pub,
-                d_tags=["civil-ist/giza-kmp#5:deadbeef"],
+                d_tags=["civil-ist/civilist-kmp#5:deadbeef"],
                 timeout_secs=1.0,
             )
 
@@ -524,7 +524,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
                 "--group-pubkey",
                 pub,
                 "--repo",
-                "civil-ist/giza-kmp",
+                "civil-ist/civilist-kmp",
                 "--pr",
                 "5",
                 "--head-sha",
@@ -541,7 +541,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
         self.assertEqual(reqs[0][0], "REQ")
         self.assertEqual(reqs[0][2]["kinds"], [PR_APPROVAL_KIND])
         self.assertEqual(reqs[0][2]["authors"], [pub])
-        self.assertEqual(reqs[0][2]["#d"], ["civil-ist/giza-kmp#5:d4ce1981677d6d10a48ffe77cc30f60f6f9d7650"])
+        self.assertEqual(reqs[0][2]["#d"], ["civil-ist/civilist-kmp#5:d4ce1981677d6d10a48ffe77cc30f60f6f9d7650"])
 
     def test_cli_rejects_tampered_relay_event(self) -> None:
         pub, ev = make_signed_approval(privkey_int=43)
@@ -552,7 +552,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
                 "--group-pubkey",
                 pub,
                 "--repo",
-                "civil-ist/giza-kmp",
+                "civil-ist/civilist-kmp",
                 "--pr",
                 "5",
                 "--head-sha",
@@ -585,7 +585,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
                     "--group-pubkey",
                     pub,
                     "--repo",
-                    "civil-ist/giza-kmp",
+                    "civil-ist/civilist-kmp",
                     "--pr",
                     "5",
                     "--head-sha",
@@ -618,7 +618,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
             ok, reason = verify_pr_approval_event(
                 ev,
                 expected_group_pubkey=pub,
-                expected_repo="civil-ist/giza-kmp",
+                expected_repo="civil-ist/civilist-kmp",
                 expected_pr=5,
                 expected_head_sha="0" * 40,
             )
@@ -630,7 +630,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
             ok, _ = verify_pr_approval_event(
                 ev,
                 expected_group_pubkey=pub,
-                expected_repo="civil-ist/giza-kmp",
+                expected_repo="civil-ist/civilist-kmp",
                 expected_pr=5,
                 expected_head_sha="d4ce1981677d6d10a48ffe77cc30f60f6f9d7650",
             )
@@ -678,7 +678,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
                         "--group-pubkey",
                         pub,
                         "--repo",
-                        "civil-ist/giza-kmp",
+                        "civil-ist/civilist-kmp",
                         "--pr",
                         "5",
                         "--head-sha",
@@ -703,7 +703,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
                     "--group-pubkey",
                     pub,
                     "--repo",
-                    "civil-ist/giza-kmp",
+                    "civil-ist/civilist-kmp",
                     "--pr",
                     "5",
                     "--head-sha",
@@ -748,7 +748,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
                         "--group-pubkey",
                         pub,
                         "--repo",
-                        "civil-ist/giza-kmp",
+                        "civil-ist/civilist-kmp",
                         "--pr",
                         "5",
                         "--head-sha",
@@ -767,7 +767,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
                     "--group-pubkey",
                     pub,
                     "--repo",
-                    "civil-ist/giza-kmp",
+                    "civil-ist/civilist-kmp",
                     "--pr",
                     "5",
                     "--head-sha",
@@ -832,7 +832,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
             approve_ev,
             expected_reviewers_by_pubkey=pinned,
             expected_panel_pubkey=panel_pub,
-            expected_repo="civil-ist/giza-kmp",
+            expected_repo="civil-ist/civilist-kmp",
             expected_pr=32,
             expected_head_sha=sha,
         )
@@ -845,7 +845,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
             req_changes_ev,
             expected_reviewers_by_pubkey=pinned,
             expected_panel_pubkey=panel_pub,
-            expected_repo="civil-ist/giza-kmp",
+            expected_repo="civil-ist/civilist-kmp",
             expected_pr=32,
             expected_head_sha=sha,
         )
@@ -858,7 +858,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
             unpinned_ev,
             expected_reviewers_by_pubkey=pinned,
             expected_panel_pubkey=panel_pub,
-            expected_repo="civil-ist/giza-kmp",
+            expected_repo="civil-ist/civilist-kmp",
             expected_pr=32,
             expected_head_sha=sha,
         )
@@ -876,7 +876,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
             bad_approve,
             expected_reviewers_by_pubkey=pinned,
             expected_panel_pubkey=panel_pub,
-            expected_repo="civil-ist/giza-kmp",
+            expected_repo="civil-ist/civilist-kmp",
             expected_pr=32,
             expected_head_sha=sha,
         )
@@ -893,7 +893,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
             bad_rc,
             expected_reviewers_by_pubkey=pinned,
             expected_panel_pubkey=panel_pub,
-            expected_repo="civil-ist/giza-kmp",
+            expected_repo="civil-ist/civilist-kmp",
             expected_pr=32,
             expected_head_sha=sha,
         )
@@ -904,7 +904,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
             approve_ev,
             expected_reviewers_by_pubkey=pinned,
             expected_panel_pubkey="11" * 32,
-            expected_repo="civil-ist/giza-kmp",
+            expected_repo="civil-ist/civilist-kmp",
             expected_pr=32,
             expected_head_sha=sha,
         )
@@ -950,7 +950,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
                     "--reviewers",
                     f"pr-glm={glm_pub},pr-kimi={kimi_pub},pr-gpt={gpt_pub}",
                     "--repo",
-                    "civil-ist/giza-kmp",
+                    "civil-ist/civilist-kmp",
                     "--pr",
                     "32",
                     "--head-sha",
@@ -991,14 +991,14 @@ class PrQuorumVerifierTests(unittest.TestCase):
             [("relay", [older_ev, newer_ev])],
             reviewers=[("pr-glm", glm_pub), ("pr-kimi", kimi_pub)],
             expected_panel_pubkey=panel_pub,
-            expected_repo="civil-ist/giza-kmp",
+            expected_repo="civil-ist/civilist-kmp",
             expected_pr=32,
             expected_head_sha=sha,
         )
         self.assertEqual(collected["pr-glm"]["verdict"], "approve")
         self.assertEqual(collected["pr-glm"]["event_id"], newer_ev["id"])
         rendered = render_pr_review_summary_markdown(
-            repo="civil-ist/giza-kmp",
+            repo="civil-ist/civilist-kmp",
             pr=32,
             head_sha=sha,
             panel_pubkey=panel_pub,
@@ -1051,7 +1051,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
                 cand_approve,
                 expected_reviewers_by_pubkey=pinned,
                 expected_panel_pubkey=panel_pub,
-                expected_repo="civil-ist/giza-kmp",
+                expected_repo="civil-ist/civilist-kmp",
                 expected_pr=32,
                 expected_head_sha=sha,
             )
@@ -1059,7 +1059,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
                 cand_rc,
                 expected_reviewers_by_pubkey=pinned,
                 expected_panel_pubkey=panel_pub,
-                expected_repo="civil-ist/giza-kmp",
+                expected_repo="civil-ist/civilist-kmp",
                 expected_pr=32,
                 expected_head_sha=sha,
             )
@@ -1081,7 +1081,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
                     [("relay", order)],
                     reviewers=[("pr-glm", glm_pub)],
                     expected_panel_pubkey=panel_pub,
-                    expected_repo="civil-ist/giza-kmp",
+                    expected_repo="civil-ist/civilist-kmp",
                     expected_pr=32,
                     expected_head_sha=sha,
                 )

@@ -61,7 +61,7 @@ test('selectPrCheckRunToRerun requires exact headBranch + headRepoFullName when 
       id: 2001,
       pull_requests: [],
       head_branch: 'other-pr-branch',
-      head_repository: { full_name: 'other-fork/giza-kmp' },
+      head_repository: { full_name: 'other-fork/civilist-kmp' },
       conclusion: 'cancelled',
     }),
   ];
@@ -70,7 +70,7 @@ test('selectPrCheckRunToRerun requires exact headBranch + headRepoFullName when 
       prNumber: 38,
       headSha: SHA,
       headBranch: 'fix/target-pr',
-      headRepoFullName: 'alice-fork/giza-kmp',
+      headRepoFullName: 'alice-fork/civilist-kmp',
     }),
     { action: 'skip', reason: 'no_matching_run' }
   );
@@ -80,7 +80,7 @@ test('selectPrCheckRunToRerun requires exact headBranch + headRepoFullName when 
       id: 2004,
       pull_requests: [],
       head_branch: 'fix/target-pr',
-      head_repository: { full_name: 'Alice-Fork/giza-kmp' },
+      head_repository: { full_name: 'Alice-Fork/civilist-kmp' },
       conclusion: 'cancelled',
     }),
   ];
@@ -89,7 +89,7 @@ test('selectPrCheckRunToRerun requires exact headBranch + headRepoFullName when 
       prNumber: 38,
       headSha: SHA,
       headBranch: 'fix/target-pr',
-      headRepoFullName: 'alice-fork/giza-kmp',
+      headRepoFullName: 'alice-fork/civilist-kmp',
     }),
     { action: 'rerun', reason: 'cancelled', runId: 2004 }
   );
@@ -100,7 +100,7 @@ test('selectPrCheckRunToRerun requires exact headBranch + headRepoFullName when 
       created_at: '2026-12-06T09:50:00Z',
       pull_requests: [],
       head_branch: 'fix/target-pr',
-      head_repository: { full_name: 'alice-fork/giza-kmp' },
+      head_repository: { full_name: 'alice-fork/civilist-kmp' },
       conclusion: 'failure',
     }),
     makeRun({ id: 2003, created_at: '2026-12-06T09:40:00Z', pull_requests: [{ number: 38 }], conclusion: 'failure' }),
@@ -110,7 +110,7 @@ test('selectPrCheckRunToRerun requires exact headBranch + headRepoFullName when 
       prNumber: 38,
       headSha: SHA,
       headBranch: 'fix/target-pr',
-      headRepoFullName: 'alice-fork/giza-kmp',
+      headRepoFullName: 'alice-fork/civilist-kmp',
     }),
     { action: 'rerun', reason: 'failure', runId: 2003 }
   );
@@ -165,7 +165,7 @@ test('syncPrCheckRun enforces live PR TOCTOU guard before listing or rerunning',
       pulls: {
         async get() {
           return {
-            data: { state: 'open', base: { ref: 'giza' }, head: { sha: OTHER_SHA } },
+            data: { state: 'open', base: { ref: 'civilist' }, head: { sha: OTHER_SHA } },
           };
         },
       },
@@ -185,8 +185,8 @@ test('syncPrCheckRun enforces live PR TOCTOU guard before listing or rerunning',
     github,
     core,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
-    defaultBranch: 'giza',
+    repo: 'civilist-kmp',
+    defaultBranch: 'civilist',
     prNumber: 38,
     headSha: SHA,
   });
@@ -204,7 +204,7 @@ test('syncPrCheckRun reruns failed pull_request_target run and degrades graceful
     rest: {
       pulls: {
         async get() {
-          return { data: { state: 'open', base: { ref: 'giza' }, head: { sha: SHA } } };
+          return { data: { state: 'open', base: { ref: 'civilist' }, head: { sha: SHA } } };
         },
       },
       actions: {
@@ -224,8 +224,8 @@ test('syncPrCheckRun reruns failed pull_request_target run and degrades graceful
     github: githubOk,
     core,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
-    defaultBranch: 'giza',
+    repo: 'civilist-kmp',
+    defaultBranch: 'civilist',
     prNumber: 38,
     headSha: SHA,
   });
@@ -250,8 +250,8 @@ test('syncPrCheckRun reruns failed pull_request_target run and degrades graceful
     github: githubConflict,
     core,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
-    defaultBranch: 'giza',
+    repo: 'civilist-kmp',
+    defaultBranch: 'civilist',
     prNumber: 38,
     headSha: SHA,
   });
@@ -284,8 +284,8 @@ test('syncPrCheckRun reruns failed pull_request_target run and degrades graceful
           github: githubFatal,
           core,
           owner: 'civil-ist',
-          repo: 'giza-kmp',
-          defaultBranch: 'giza',
+          repo: 'civilist-kmp',
+          defaultBranch: 'civilist',
           prNumber: 38,
           headSha: SHA,
         }),
@@ -303,7 +303,7 @@ test('syncPrCheckRun uses reRunWorkflow for cancelled runs', async () => {
     rest: {
       pulls: {
         async get() {
-          return { data: { state: 'open', base: { ref: 'giza' }, head: { sha: SHA } } };
+          return { data: { state: 'open', base: { ref: 'civilist' }, head: { sha: SHA } } };
         },
       },
       actions: {
@@ -325,8 +325,8 @@ test('syncPrCheckRun uses reRunWorkflow for cancelled runs', async () => {
     github,
     core,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
-    defaultBranch: 'giza',
+    repo: 'civilist-kmp',
+    defaultBranch: 'civilist',
     prNumber: 38,
     headSha: SHA,
   });
@@ -358,7 +358,7 @@ test('syncPrCheckRun paginates listWorkflowRuns across 100-run pages to find mat
     rest: {
       pulls: {
         async get() {
-          return { data: { state: 'open', base: { ref: 'giza' }, head: { sha: SHA } } };
+          return { data: { state: 'open', base: { ref: 'civilist' }, head: { sha: SHA } } };
         },
       },
       actions: {
@@ -381,8 +381,8 @@ test('syncPrCheckRun paginates listWorkflowRuns across 100-run pages to find mat
     github,
     core,
     owner: 'civil-ist',
-    repo: 'giza-kmp',
-    defaultBranch: 'giza',
+    repo: 'civilist-kmp',
+    defaultBranch: 'civilist',
     prNumber: 46,
     headSha: SHA,
   });
