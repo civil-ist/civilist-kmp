@@ -268,7 +268,7 @@
 				DEVELOPMENT_TEAM = "$(TEAM_ID)";
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				PRODUCT_BUNDLE_IDENTIFIER = mobi.giza.ios.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = ist.civil.ios.uitests;
 				PRODUCT_MODULE_NAME = iosAppUITests;
 				PRODUCT_NAME = iosAppUITests;
 				SDKROOT = iphoneos;
@@ -371,7 +371,7 @@
 				DEVELOPMENT_TEAM = "$(TEAM_ID)";
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				PRODUCT_BUNDLE_IDENTIFIER = mobi.giza.ios.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = ist.civil.ios.uitests;
 				PRODUCT_MODULE_NAME = iosAppUITests;
 				PRODUCT_NAME = iosAppUITests;
 				SDKROOT = iphoneos;

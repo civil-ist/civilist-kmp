@@ -48,16 +48,17 @@ internal fun defaultGizaDir(): File {
  * The one directory holding the Room database, the marmot group state, the phoenix wallet
  * and the [fr.acinq.phoenix.security.JvmKeyStore]. Its name is load-bearing twice over.
  *
- * It has to differ from Bennu's. Giza is a fork, and the two are installed side by side:
- * Bennu's desktop app lives in `curated`, a name it kept through the rebrands to Curare and
- * Bennu because renaming it would have stranded every existing install. A Giza build that
- * kept that name would open Bennu's install -- two schemas writing one database, and two
- * Lightning nodes with one node id on one set of channels. So the fork, which has no
- * install of its own yet, is where the name changes (docs/giza-rebrand.md, Phase 2).
+ * It has to differ from Giza's and Bennu's. civil.ist is a fork of Giza, which is a fork of
+ * Bennu, and all three install side by side: Bennu lives in `curated`, a name it kept
+ * through the rebrands because renaming it would have stranded every install, and Giza in
+ * `giza`. A civil.ist build that kept either name would open that app's install -- two
+ * schemas writing one database and one key store. So each fork, having no install of its
+ * own yet, is where the name changes (docs/civilist-fork.md, Phase 2; docs/giza-rebrand.md,
+ * Phase 2).
  *
- * And from here on it has to stay. Renaming it again strands Giza's installs the way
- * renaming `curated` would have stranded Bennu's: it silently starts a new install beside
- * the old one, and the old chat history and seed sit in a directory nothing reads. Doing
- * it is a migration -- copy or move on first run, then flip this -- not part of a rebrand.
+ * And from here on it has to stay. Renaming it again strands civil.ist's installs the way
+ * renaming `giza` would strand Giza's: it silently starts a new install beside the old one,
+ * and the old chat history and seed sit in a directory nothing reads. Doing it is a
+ * migration -- copy or move on first run, then flip this -- not part of a rebrand.
  */
-private const val APP_DIR_NAME = "giza"
+private const val APP_DIR_NAME = "civilist"

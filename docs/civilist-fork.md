@@ -49,8 +49,9 @@ giza` 14,139 lines.
 
 | phase | state |
 |---|---|
-| 0 | the baseline above, at `a95c3138`'s parent. The relay line was set aside in `git stash` (*relay.twentyone.ist line, set aside during the civil.ist fork*) and is put back at the end. **Not done:** the domain, repository, store reservations, signing key and the designer's vector, which are the owner's |
+| 0 | `228291c7`: the baseline above, taken at `f5f24703`. The relay line was set aside in `git stash` (*relay.twentyone.ist line, set aside during the civil.ist fork*) and is put back at the end. **Not done:** the domain, repository, store reservations, signing key and the designer's vector, which are the owner's |
 | 1 | `a95c3138`: CI on `civilist` in all three workflows, `Protect civilist`, the CI script fixtures on `civil-ist/civilist-kmp`, the README's fork line. **Not done:** creating that repository and its ruleset |
+| 2 | this commit: desktop data in `civilist` (`AppDirJvmTest`), a new Windows `upgradeUuid` (`51b9ad52-…`), Linux package `civilist`, macOS `bundleID = "ist.civil.desktop"`, `applicationId = "ist.civil.android"`, iOS `ist.civil.ios` and `ist.civil.ios.uitests`. **Not done:** the side-by-side installs by hand |
 
 The attached icon is committed as [brand/civilist-braces-1024.png](./brand/civilist-braces-1024.png):
 1024 px, opaque, two colours -- `#2563EB` (37, 99, 235) and `#FFFFFF`. It is a raster; the

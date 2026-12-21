@@ -245,11 +245,13 @@ android {
         buildConfig = true
     }
     defaultConfig {
-        // The store identity and the namespace are one value. They were split when the app
-        // was com.it.curated, and again for one commit of the Giza fork, when the store
-        // identity moved ahead of the sources (docs/giza-rebrand.md, Phase 2). `BuildConfig`
-        // and the manifest's relative `android:name=".GizaApplication"` resolve against it.
-        applicationId = "mobi.giza.android"
+        // The store identity and the namespace are one value, but for this commit: the
+        // civil.ist fork moves the store identity ahead of the sources (docs/civilist-fork.md,
+        // Phase 2), and `namespace` -- the package of `R` and `BuildConfig`, and what the
+        // manifest's relative `android:name=".GizaApplication"` resolves against -- follows
+        // with the sources in Phase 3. They were split the same way for one commit of the Giza
+        // fork, and when the app was com.it.curated.
+        applicationId = "ist.civil.android"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         // Giza's own numbering, from the start (docs/giza-rebrand.md, D7). A new
@@ -584,18 +586,24 @@ compose.desktop {
             // Generated from docs/brand/giza-sphinx.svg by docs/scripts/app-icons.py
             // (docs/giza-app-icon.md, Phase 4). Edit the master and rerun, not these.
             macOS {
+                // Explicit, so the civil.ist and Giza .app bundles never share an identity or
+                // their preferences (docs/civilist-fork.md, Phase 2).
+                bundleID = "ist.civil.desktop"
                 iconFile.set(project.file("desktop-icons/giza.icns"))
             }
+            // A package name of its own, so installing civil.ist's .deb never replaces Giza's
+            // (docs/civilist-fork.md, Phase 2).
             linux {
-                packageName = "giza"
+                packageName = "civilist"
                 iconFile.set(project.file("desktop-icons/giza.png"))
             }
             windows {
                 iconFile.set(project.file("desktop-icons/giza.ico"))
-                // Fixed, so one Giza MSI upgrades another, and its own, so it never upgrades
-                // a Bennu MSI (docs/giza-rebrand.md, Phase 4). Never change it: a new value
-                // makes the next release install beside the old one instead of over it.
-                upgradeUuid = "43e5b023-66d9-4c8c-ad31-efe28a96286b"
+                // Fixed, so one civil.ist MSI upgrades another, and its own, so it never
+                // upgrades a Giza MSI (Giza's is 43e5b023-…) or a Bennu one
+                // (docs/civilist-fork.md, Phase 2). Never change it: a new value makes the next
+                // release install beside the old one instead of over it.
+                upgradeUuid = "51b9ad52-2458-4029-a2bf-8bd1e839cb93"
             }
         }
     }
