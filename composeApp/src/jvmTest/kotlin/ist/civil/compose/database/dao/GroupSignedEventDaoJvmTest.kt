@@ -22,7 +22,11 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.builder.getRoomDatabase
 import ist.civil.compose.database.model.ChatMessage
@@ -302,5 +306,48 @@ class GroupSignedEventDaoJvmTest {
         // The id is the hash of the fields, so an edited row is an event the
         // group never signed. Nothing else has to be consulted to know that.
         assertFalse(stored.verifies(), "an event with edited content must not verify")
+    }
+
+    @Test
+    fun `re-recording an identical event is a no-op that preserves updatedAt and does not re-emit observers`() = runBlocking {
+        seedRoom()
+        val dao = db.groupSignedEventDao()
+        val initialUpdatedAt = Instant.fromEpochSeconds(1_700_000_123L)
+        val initial = dao.record(
+            rowFor(path = null, sessionId = null).copy(updatedAt = initialUpdatedAt)
+        )
+        assertEquals(initialUpdatedAt, initial.updatedAt)
+
+        val emissions = Channel<List<GroupSignedEvent>>(Channel.UNLIMITED)
+        val collector = launch {
+            dao.observeByKind(TextNoteEvent.KIND).collect { emissions.send(it) }
+        }
+
+        try {
+            val first = withTimeout(2_000) { emissions.receive() }
+            assertEquals(listOf(post.id), first.map { it.id })
+
+            // Exact duplicate (even with a newer caller updatedAt) must not write or notify observers.
+            val repeated = dao.record(
+                rowFor(path = null, sessionId = null).copy(
+                    updatedAt = Instant.fromEpochSeconds(1_700_000_999L),
+                )
+            )
+            assertEquals(initialUpdatedAt, repeated.updatedAt)
+            assertEquals(initialUpdatedAt, dao.getById(post.id)?.updatedAt)
+            assertNull(
+                withTimeoutOrNull(300) { emissions.receive() },
+                "re-recording an identical GroupSignedEvent must not re-fire observeByKind"
+            )
+
+            // Filling a previously missing metadata column still merges, updates, and notifies.
+            val enriched = dao.record(rowFor(path = derivationPath, sessionId = "session-1"))
+            assertEquals(derivationPath, enriched.derivationPath)
+            assertEquals("session-1", enriched.frostSigningSessionId)
+            val afterEnrich = withTimeout(2_000) { emissions.receive() }
+            assertEquals(derivationPath, afterEnrich.single().derivationPath)
+        } finally {
+            collector.cancel()
+        }
     }
 }

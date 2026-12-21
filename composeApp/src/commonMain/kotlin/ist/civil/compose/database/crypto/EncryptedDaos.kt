@@ -249,6 +249,34 @@ internal object RowSecretCodec {
             unorderedItems = local.unorderedItems.map { decryptFrostSigningItem(cipher, it) },
         )
 
+    fun encryptGroupDmMessage(cipher: DatabaseSecretCipher, row: GroupDmMessage): GroupDmMessage {
+        val rowKey = "${row.chatRoomId}:${row.rumorId}"
+        return row.copy(
+            rumorJson = cipher.encryptText(row.rumorJson, "GroupDmMessage", "rumorJson", rowKey),
+        )
+    }
+
+    fun decryptGroupDmMessage(cipher: DatabaseSecretCipher, row: GroupDmMessage): GroupDmMessage {
+        val rowKey = "${row.chatRoomId}:${row.rumorId}"
+        return row.copy(
+            rumorJson = cipher.decryptText(row.rumorJson, "GroupDmMessage", "rumorJson", rowKey),
+        )
+    }
+
+    fun encryptGroupEcdhPartial(cipher: DatabaseSecretCipher, row: GroupEcdhPartial): GroupEcdhPartial {
+        val rowKey = "${row.roundId}:${row.participantId}"
+        return row.copy(
+            partial = cipher.encryptText(row.partial, "GroupEcdhPartial", "partial", rowKey),
+        )
+    }
+
+    fun decryptGroupEcdhPartial(cipher: DatabaseSecretCipher, row: GroupEcdhPartial): GroupEcdhPartial {
+        val rowKey = "${row.roundId}:${row.participantId}"
+        return row.copy(
+            partial = cipher.decryptText(row.partial, "GroupEcdhPartial", "partial", rowKey),
+        )
+    }
+
     fun encryptGroupConversationKey(cipher: DatabaseSecretCipher, key: GroupConversationKey): GroupConversationKey {
         val rowKey = "${key.chatRoomId}:${key.peer}"
         return key.copy(
@@ -533,6 +561,24 @@ internal class EncryptedDkgSessionDao(
 ) : DkgSessionDao by delegate {
     override suspend fun getSessionById(sessionId: String): DkgSession? =
         delegate.getSessionById(sessionId)?.let { RowSecretCodec.decryptDkgSession(holder.requireCipher(), it) }
+
+    override suspend fun completeIfRunning(
+        sessionId: String,
+        thresholdPublicKey: HexKey?,
+        secretShare: HexKey?,
+        publicShares: String?,
+        recoveryData: HexKey?,
+        updatedAt: kotlin.time.Instant,
+    ): Int = delegate.completeIfRunning(
+        sessionId = sessionId,
+        thresholdPublicKey = thresholdPublicKey,
+        secretShare = secretShare?.let {
+            holder.ensureReady(database).encryptText(it, "DkgSession", "secretShare", sessionId)
+        },
+        publicShares = publicShares,
+        recoveryData = recoveryData,
+        updatedAt = updatedAt,
+    )
 
     override fun observeSessionById(sessionId: String): Flow<DkgSession?> =
         delegate.observeSessionById(sessionId).map { row ->
@@ -887,6 +933,12 @@ internal class EncryptedFrostSigningSessionDao(
             delegate.getSessionIdsForChatRoom(chatRoomId)
         }
 
+    override suspend fun getCompletedSessionIdsForUser(userPublicKey: HexKey): List<String> =
+        holder.withAuthenticatedFrostReadSnapshot(database) {
+            ensureNoDeletedOrUnledgeredSessions()
+            delegate.getCompletedSessionIdsForUser(userPublicKey)
+        }
+
     override fun observeSessionById(sessionId: String): Flow<ist.civil.compose.database.model.FrostSigningSession?> =
         delegate.observeSessionById(sessionId).map {
             // Re-read session, items, ledger, and DatabaseStateEpoch inside ONE pinned MVCC
@@ -1218,11 +1270,20 @@ internal class EncryptedGroupDmDao(
         delegate.countWrapRoundsSince(chatRoomId, since)
     override suspend fun insertRound(round: GroupEcdhRound): Long = delegate.insertRound(round)
     override suspend fun upsertRound(round: GroupEcdhRound) = delegate.upsertRound(round)
-    override suspend fun getPartials(roundId: HexKey): List<GroupEcdhPartial> = delegate.getPartials(roundId)
+    override suspend fun getPartials(roundId: HexKey): List<GroupEcdhPartial> =
+        delegate.getPartials(roundId).map { RowSecretCodec.decryptGroupEcdhPartial(holder.requireCipher(), it) }
     override fun observeOpenPartials(chatRoomId: HexKey): Flow<List<GroupEcdhPartial>> =
-        delegate.observeOpenPartials(chatRoomId)
-    override suspend fun insertPartial(partial: GroupEcdhPartial): Long = delegate.insertPartial(partial)
-    override suspend fun upsertPartial(partial: GroupEcdhPartial) = delegate.upsertPartial(partial)
+        delegate.observeOpenPartials(chatRoomId).map { rows ->
+            rows.map { RowSecretCodec.decryptGroupEcdhPartial(holder.requireCipher(), it) }
+        }
+    override suspend fun insertPartial(partial: GroupEcdhPartial): Long {
+        val cipher = holder.ensureReady(database)
+        return delegate.insertPartial(RowSecretCodec.encryptGroupEcdhPartial(cipher, partial))
+    }
+    override suspend fun upsertPartial(partial: GroupEcdhPartial) {
+        val cipher = holder.ensureReady(database)
+        delegate.upsertPartial(RowSecretCodec.encryptGroupEcdhPartial(cipher, partial))
+    }
 
     override suspend fun getConversationKey(chatRoomId: HexKey, peer: HexKey): GroupConversationKey? =
         delegate.getConversationKey(chatRoomId, peer)?.let {
@@ -1247,25 +1308,43 @@ internal class EncryptedGroupDmDao(
     override fun observeNewestWrapTimes(): Flow<Instant?> = delegate.observeNewestWrapTimes()
     override suspend fun newestWrapCreatedAt(chatRoomId: HexKey): Instant? = delegate.newestWrapCreatedAt(chatRoomId)
     override suspend fun insertWrap(wrap: GroupDmWrap): Long = delegate.insertWrap(wrap)
+    override suspend fun insertWrapIfQueueHasRoom(wrap: GroupDmWrap, maxQueued: Int): Long =
+        delegate.insertWrapIfQueueHasRoom(wrap, maxQueued)
     override suspend fun upsertWrap(wrap: GroupDmWrap) = delegate.upsertWrap(wrap)
-    override suspend fun getMessage(rumorId: HexKey): GroupDmMessage? = delegate.getMessage(rumorId)
+    override suspend fun getMessage(chatRoomId: HexKey, rumorId: HexKey): GroupDmMessage? =
+        delegate.getMessage(chatRoomId, rumorId)?.let { RowSecretCodec.decryptGroupDmMessage(holder.requireCipher(), it) }
     override suspend fun getMessageBySigningSession(signingSessionId: String): GroupDmMessage? =
-        delegate.getMessageBySigningSession(signingSessionId)
-    override fun observeMessages(chatRoomId: HexKey): Flow<List<GroupDmMessage>> = delegate.observeMessages(chatRoomId)
+        delegate.getMessageBySigningSession(signingSessionId)?.let {
+            RowSecretCodec.decryptGroupDmMessage(holder.requireCipher(), it)
+        }
+    override fun observeMessages(chatRoomId: HexKey): Flow<List<GroupDmMessage>> =
+        delegate.observeMessages(chatRoomId).map { rows ->
+            rows.map { RowSecretCodec.decryptGroupDmMessage(holder.requireCipher(), it) }
+        }
     override fun observeConversation(chatRoomId: HexKey, conversationId: HexKey): Flow<List<GroupDmMessage>> =
-        delegate.observeConversation(chatRoomId, conversationId)
-    override suspend fun getMessages(chatRoomId: HexKey): List<GroupDmMessage> = delegate.getMessages(chatRoomId)
+        delegate.observeConversation(chatRoomId, conversationId).map { rows ->
+            rows.map { RowSecretCodec.decryptGroupDmMessage(holder.requireCipher(), it) }
+        }
+    override suspend fun getMessages(chatRoomId: HexKey): List<GroupDmMessage> =
+        delegate.getMessages(chatRoomId).map { RowSecretCodec.decryptGroupDmMessage(holder.requireCipher(), it) }
     override fun observeUnreadCount(chatRoomId: HexKey): Flow<Int> = delegate.observeUnreadCount(chatRoomId)
     override suspend fun countUnread(chatRoomId: HexKey): Int = delegate.countUnread(chatRoomId)
     override suspend fun markRead(chatRoomId: HexKey, conversationId: HexKey, at: Instant) =
         delegate.markRead(chatRoomId, conversationId, at)
-    override suspend fun insertMessage(message: GroupDmMessage): Long = delegate.insertMessage(message)
+    override suspend fun insertMessage(message: GroupDmMessage): Long {
+        val cipher = holder.ensureReady(database)
+        return delegate.insertMessage(RowSecretCodec.encryptGroupDmMessage(cipher, message))
+    }
     override suspend fun getOwed(): List<GroupDmOutbound> = delegate.getOwed()
     override fun observeOwed(): Flow<List<GroupDmOutbound>> = delegate.observeOwed()
     override suspend fun markPublished(signingSessionId: String, sealId: HexKey, at: Instant) =
         delegate.markPublished(signingSessionId, sealId, at)
     override suspend fun markAttempt(signingSessionId: String, sealId: HexKey, next: Instant) =
         delegate.markAttempt(signingSessionId, sealId, next)
+    override suspend fun setOutboundWrapIfActive(signingSessionId: String, sealId: HexKey, wrapJson: String): Int =
+        delegate.setOutboundWrapIfActive(signingSessionId, sealId, wrapJson)
+    override suspend fun resetOutboundRetryIfActive(signingSessionId: String, sealId: HexKey): Int =
+        delegate.resetOutboundRetryIfActive(signingSessionId, sealId)
     override suspend fun getOutbound(signingSessionId: String): List<GroupDmOutbound> =
         delegate.getOutbound(signingSessionId)
     override fun observeOutbound(chatRoomId: HexKey): Flow<List<GroupDmOutbound>> =

@@ -12,12 +12,15 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.database.model.types.StoredSecretRecoveryState
 import ist.civil.compose.extensions.shortened
 import ist.civil.compose.managers.FrostSigningManager
 import ist.civil.compose.repository.ChatRepository
@@ -50,7 +53,12 @@ class GroupSecretViewModel(
         private set
 
     private var revealJob: Job? = null
+    private var actionJob: Job? = null
     private var revealGeneration: Long = 0L
+
+    // ON_STOP and disposal both cancel UI work. Erasure must outlive either callback.
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val touchedRecoveryIds = mutableSetOf<String>()
 
     val isActionPending: MutableState<Boolean> = mutableStateOf(false)
 
@@ -131,7 +139,7 @@ class GroupSecretViewModel(
         val loaded = uiState as? GroupSecretUIState.Loaded ?: return
         if (isActionPending.value) return
         isActionPending.value = true
-        viewModelScope.launch(Dispatchers.IO) {
+        actionJob = viewModelScope.launch(Dispatchers.IO) {
             val ok = block(loaded).isSuccess
             viewModelScope.launch(Dispatchers.Main) { onDone(ok) }
             isActionPending.value = false
@@ -152,7 +160,7 @@ class GroupSecretViewModel(
         val loaded = uiState as? GroupSecretUIState.Loaded ?: return
         if (isActionPending.value) return
         isActionPending.value = true
-        viewModelScope.launch(Dispatchers.IO) {
+        actionJob = viewModelScope.launch(Dispatchers.IO) {
             val session = storedSecretRepository.retire(loaded.localChatRoom, secretId).getOrNull()
             viewModelScope.launch(Dispatchers.Main) { onDone(session) }
             isActionPending.value = false
@@ -164,6 +172,7 @@ class GroupSecretViewModel(
      * view model holds the only copy, and a hide or a back is the end of it (D11).
      */
     fun reveal(requestId: String) {
+        touchedRecoveryIds += requestId
         revealJob?.cancel()
         val generation = ++revealGeneration
         revealJob = viewModelScope.launch(Dispatchers.IO) {
@@ -177,10 +186,31 @@ class GroupSecretViewModel(
     }
 
     fun hide() {
+        val explicitIds = buildSet {
+            revealed?.first?.let(::add)
+            addAll(touchedRecoveryIds)
+            (uiState as? GroupSecretUIState.Loaded)?.recoveries.orEmpty()
+                .filter {
+                    it.isMine && (it.recovery.state == StoredSecretRecoveryState.REQUESTED ||
+                        it.recovery.state == StoredSecretRecoveryState.OPENED)
+                }
+                .forEach { add(it.recovery.id) }
+        }
         revealGeneration++
-        revealJob?.cancel()
+        val pendingReveal = revealJob
+        val pendingAction = actionJob
+        pendingReveal?.cancel()
         revealJob = null
         revealed = null
+        cleanupScope.launch {
+            runCatching { storedSecretRepository.forgetForSecret(secretId) }
+            explicitIds.forEach { requestId ->
+                runCatching { storedSecretRepository.forget(requestId) }
+            }
+            runCatching { pendingReveal?.join() }
+            runCatching { pendingAction?.join() }
+            runCatching { storedSecretRepository.forgetForSecret(secretId) }
+        }
     }
 
     override fun onCleared() {

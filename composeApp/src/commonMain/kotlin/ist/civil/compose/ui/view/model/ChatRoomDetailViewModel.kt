@@ -193,7 +193,7 @@ class ChatRoomDetailViewModel(
     private fun soleAdminOf(localChatRoom: LocalChatRoom, hasKey: Boolean): HexKey? {
         if (hasKey) return null
 
-        val members = localChatRoom.localParticipants.count { it.participant.deletedAt == null }
+        val members = localChatRoom.accountParticipants.size
         if (members <= 2) return null
 
         val admins = runCatching { localChatRoom.chatRoom.toMlsGroup()?.currentAdminIdentities() }

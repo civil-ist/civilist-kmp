@@ -36,10 +36,15 @@ data class GroupInboxWrap(
     val wrapJson: String,
     /** The wrap's own `created_at`: back-dated by up to two days, as NIP-59 has it. */
     val wrapCreatedAt: Long,
-    /** The inbox key generation that opened it, or null while none has. */
+    /** Null while a key may still open it, nonnegative once opened, or [TERMINAL_INVALID] once safely rejected. */
     val openedGeneration: Int? = null,
     val receivedAt: Instant = Clock.System.now(),
-)
+) {
+    companion object {
+        /** Existing INTEGER storage; negative generations never occur in the protocol. */
+        const val TERMINAL_INVALID = -1
+    }
+}
 
 /**
  * A message in a group's inbox, incoming or outgoing (docs/group-inbox.md, D8 and D10): one row

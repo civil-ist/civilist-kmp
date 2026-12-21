@@ -63,7 +63,7 @@ object NotificationContent {
      */
     fun roomTitle(room: LocalChatRoom, strings: NotificationStrings): String {
         room.chatRoom.title?.takeIf { it.isNotBlank() }?.let { return it }
-        val others = room.localParticipants.filter { it.participant.participantPublicKey != room.chatRoom.userPublicKey }
+        val others = room.accountParticipants.filter { it.participant.participantPublicKey != room.chatRoom.userPublicKey }
         if (others.isEmpty()) return strings.noteToSelf
         return others.joinToString(", ") { participant ->
             participant.profile?.humanReadableNameOrPubkey() ?: shortKey(participant.participant.participantPublicKey)
@@ -71,7 +71,7 @@ object NotificationContent {
     }
 
     fun senderName(room: LocalChatRoom, senderPublicKey: String): String? =
-        room.localParticipants
+        room.accountParticipants
             .firstOrNull { it.participant.participantPublicKey == senderPublicKey }
             ?.profile?.humanReadableNameOrPubkey()
 

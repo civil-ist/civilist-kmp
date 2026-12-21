@@ -59,6 +59,28 @@ object ConfederationProfileManager {
             logger.w("Profile statement ${rumor.id.take(8)} of kind ${rumor.kind} is not well formed; dropping")
             return false
         }
+        val membership = membership(database, confederation)
+        if (rumor.kind == ConfederationKinds.CHANGE) {
+            val change = ConfederationChangeStatements.parseChange(rumor) ?: return false
+            if (membership != null &&
+                (change.groups.toSet() != membership.groups.toSet() || (membership.fromRecord && change.threshold != membership.threshold))
+            ) {
+                logger.w("Change ${rumor.id.take(8)} does not name exactly the confederation's groups; dropping")
+                return false
+            }
+        } else {
+            val answer = ConfederationChangeStatements.parseAnswer(rumor) ?: return false
+            if (membership?.includes(answer.group) == false) {
+                logger.w("Answer ${rumor.id.take(8)} is from a group outside the confederation; dropping")
+                return false
+            }
+            change(database, changeId)?.let { change ->
+                if (!answer.answers(change)) {
+                    logger.w("Answer ${rumor.id.take(8)} does not answer its change as a listed group; dropping")
+                    return false
+                }
+            }
+        }
         val filed = database.confederationDao().record(
             ConfederationEvent(
                 id = rumor.id,
@@ -92,6 +114,10 @@ object ConfederationProfileManager {
      */
     private suspend fun announce(database: CivilistDatabase, statement: Event, changeId: HexKey) {
         val change = change(database, changeId) ?: return
+        if (statement.kind != ConfederationKinds.CHANGE) {
+            val answer = ConfederationChangeStatements.parseAnswer(statement) ?: return
+            if (!answer.answers(change)) return
+        }
         val name = membership(database, change.confederation)?.name?.let(ConfederationName::display) ?: "the confederation"
         change.groups.mapNotNull { database.chatRoomDao().findChatRoomById(it) }.forEach { room ->
             val roomId = room.chatRoom.id

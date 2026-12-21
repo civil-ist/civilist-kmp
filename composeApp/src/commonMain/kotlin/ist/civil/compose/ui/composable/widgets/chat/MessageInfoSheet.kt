@@ -1,5 +1,6 @@
 package ist.civil.compose.ui.composable.widgets.chat
 
+import ist.civil.compose.nostr.DeliveryReceipt
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +28,7 @@ import ist.civil.compose.resources.message_sending
 import ist.civil.compose.resources.message_sent
 import ist.civil.compose.resources.recipient_cited_it
 import ist.civil.compose.resources.recipient_reacted
+import ist.civil.compose.resources.recipient_sent_receipt
 import ist.civil.compose.resources.recipient_replied
 import ist.civil.compose.resources.relay_accepted
 import ist.civil.compose.resources.relay_no_answer
@@ -149,6 +151,7 @@ private fun legText(leg: DeliveryStatus.Leg, confirmedByKind: Int?): String = wh
     DeliveryStatus.Leg.CONFIRMED -> when (confirmedByKind) {
         7 -> stringResource(Res.string.recipient_reacted)
         9, 14, 15 -> stringResource(Res.string.recipient_replied)
+        DeliveryReceipt.KIND -> stringResource(Res.string.recipient_sent_receipt)
         else -> stringResource(Res.string.recipient_cited_it)
     }
 }

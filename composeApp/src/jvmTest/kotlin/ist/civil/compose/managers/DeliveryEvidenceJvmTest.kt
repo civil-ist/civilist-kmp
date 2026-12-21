@@ -292,4 +292,22 @@ class DeliveryEvidenceJvmTest {
         assertEquals(DeliveryStatus.Delivered, after.deliveryStatus)
         assertEquals(1, db.chatMessageDao().getChatMessagesByChatRoomId(room.chatRoom.id).size, "the reaction became a line")
     }
+
+    @Test
+    fun `referencedIds and DeliveryEvidence record bound oversized tag lists without overflowing SQLite bind limits`(): Unit = runBlocking {
+        val (roomId, rootId) = marmotRootSent()
+        val extraTags = (1..600).map { n -> arrayOf("e", "%064x".format(n)) }
+        val allTags = (listOf(arrayOf("e", rootId)) + extraTags).toTypedArray()
+
+        val bounded = DeliveryEvidence.referencedIds(allTags)
+        assertEquals(DeliveryEvidence.MAX_REFERENCED_IDS, bounded.size)
+        assertTrue(rootId in bounded)
+
+        fromAmethyst(roomId, ist.civil.compose.nostr.DeliveryReceipt.KIND, "", allTags)
+
+        val root = root(roomId, rootId)
+        assertNotNull(root.recipients.single().confirmedAt)
+        assertEquals(ist.civil.compose.nostr.DeliveryReceipt.KIND, root.recipients.single().confirmedByKind)
+        assertEquals(DeliveryStatus.Delivered, root.deliveryStatus)
+    }
 }

@@ -56,8 +56,6 @@ jobs:
 
   live-relay:
     name: Live wok relay scenarios
-    # Soak on civilist/nightly/manual runs before enabling this on pull requests.
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -89,8 +87,9 @@ jobs:
 
       - name: Live relay scenarios
         run: |
-          ./gradlew :civilist-agent-bridge:test \
-            --tests 'ist.civil.bridge.e2e.LiveRelayScenariosTest' \
+          ./gradlew \
+            :civilist-agent-bridge:test --tests 'ist.civil.bridge.e2e.LiveRelayScenariosTest' \
+            :composeApp:jvmTest --tests 'ist.civil.compose.managers.MarmotDeviceGroupLiveJvmTest' \
             -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:native:buildSecp256k1LinuxArm64 \
             -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 
@@ -99,9 +98,17 @@ jobs:
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
 
-          suite = ET.parse('civilist-agent-bridge/build/test-results/test/TEST-ist.civil.bridge.e2e.LiveRelayScenariosTest.xml').getroot()
-          assert suite.attrib['tests'] == '9', suite.attrib
-          assert suite.attrib['skipped'] == '0', suite.attrib
+          bridge = ET.parse('civilist-agent-bridge/build/test-results/test/TEST-ist.civil.bridge.e2e.LiveRelayScenariosTest.xml').getroot()
+          assert bridge.attrib['tests'] == '9', bridge.attrib
+          assert bridge.attrib['skipped'] == '0', bridge.attrib
+          assert bridge.attrib['failures'] == '0', bridge.attrib
+          assert bridge.attrib['errors'] == '0', bridge.attrib
+
+          device_group = ET.parse('composeApp/build/test-results/jvmTest/TEST-ist.civil.compose.managers.MarmotDeviceGroupLiveJvmTest.xml').getroot()
+          assert device_group.attrib['tests'] == '1', device_group.attrib
+          assert device_group.attrib['skipped'] == '0', device_group.attrib
+          assert device_group.attrib['failures'] == '0', device_group.attrib
+          assert device_group.attrib['errors'] == '0', device_group.attrib
           PY
 
       - name: Retain live test results on failure
@@ -111,7 +118,9 @@ jobs:
           name: live-wok-test-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             civilist-agent-bridge/build/test-results/test/
+            composeApp/build/test-results/jvmTest/
             /tmp/civilist-e2e-wok-*/wok.log
+            /tmp/civilist-compose-wok-*/wok.log
           if-no-files-found: warn
           retention-days: 7
 

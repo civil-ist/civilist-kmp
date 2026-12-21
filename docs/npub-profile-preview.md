@@ -1,5 +1,12 @@
 # A profile before a chat
 
+## Current contract addendum (2026-12-18)
+
+`DirectMessagePeerSync.KINDS` now requests five kinds, not the original three: metadata (kind:0),
+the MLS key package, kind:10050 DM relays, the NIP-65 advertised relay list, and the NIP-4E
+kind:10044 inbox announcement. The current readiness enum is `NotYetOnCivilist`; the Curare name in the
+implementation-delta table below is historical.
+
 How the "Direct message via npub" option comes to show the person before it starts
 anything, why the preview is a screen reached by public key rather than a step inside
 the dialog, and what the "Start new chat" button on it is allowed to do.

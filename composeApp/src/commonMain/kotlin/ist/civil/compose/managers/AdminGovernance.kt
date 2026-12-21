@@ -122,12 +122,18 @@ object AdminGovernance {
      * two commits the library cannot settle for their authors (docs/marmot-v2.md,
      * Phase 8). Null when nobody else is an admin.
      */
-    fun stepDownProposer(group: MlsGroup, requester: HexKey): HexKey? {
+    data class AdminDevice(val account: HexKey, val leafIndex: Int)
+
+    fun stepDownProposer(group: MlsGroup, requester: HexKey): HexKey? = stepDownDevice(group, requester)?.account
+
+    /** The single account/device pair expected to propose, so sibling devices cannot both act. */
+    fun stepDownDevice(group: MlsGroup, requester: HexKey): AdminDevice? {
         val admins = group.currentAdminIdentities() - requester
         return group.members()
             .sortedBy { (leafIndex, _) -> leafIndex }
-            .firstNotNullOfOrNull { (_, leaf) ->
-                (leaf.credential as? Credential.Basic)?.identity?.toHexKey()?.takeIf { it in admins }
+            .firstNotNullOfOrNull { (leafIndex, leaf) ->
+                val account = (leaf.credential as? Credential.Basic)?.identity?.toHexKey() ?: return@firstNotNullOfOrNull null
+                if (account in admins) AdminDevice(account, leafIndex) else null
             }
     }
 

@@ -195,6 +195,27 @@ interface DkgSessionDao {
     @Upsert
     suspend fun upsert(dkgParticipantMessage: DkgParticipantMessage)
 
+    @Query(
+        "UPDATE DkgSession SET stage = 'COMPLETE', thresholdPublicKey = :thresholdPublicKey, " +
+            "secretShare = :secretShare, publicShares = :publicShares, recoveryData = :recoveryData, " +
+            "updatedAt = :updatedAt WHERE id = :sessionId AND origin = 'CEREMONY' AND " +
+            "stage NOT IN ('COMPLETE', 'FAILED')"
+    )
+    suspend fun completeIfRunning(
+        sessionId: String,
+        thresholdPublicKey: HexKey?,
+        secretShare: HexKey?,
+        publicShares: String?,
+        recoveryData: HexKey?,
+        updatedAt: kotlin.time.Instant,
+    ): Int
+
+    @Query(
+        "UPDATE DkgSession SET stage = 'FAILED', failureReason = :reason, updatedAt = :updatedAt " +
+            "WHERE id = :sessionId AND origin = 'CEREMONY' AND stage NOT IN ('COMPLETE', 'FAILED')"
+    )
+    suspend fun failIfRunning(sessionId: String, reason: String, updatedAt: kotlin.time.Instant): Int
+
     @Query("SELECT * FROM DkgParticipantMessage WHERE sessionId = :sessionId AND kind = :kind ORDER BY participantPublicKey ASC")
     suspend fun getMessagesByKind(sessionId: String, kind: Kind): List<DkgParticipantMessage>
 

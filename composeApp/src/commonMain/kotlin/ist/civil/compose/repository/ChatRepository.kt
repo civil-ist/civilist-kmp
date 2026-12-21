@@ -486,6 +486,15 @@ interface ChatRepository {
     suspend fun sealGiftWrapPayload(giftWrapPayload: GiftWrapPayload, signer: NostrSigner): Boolean =
         throw UnsupportedOperationException("sealGiftWrapPayload(NostrSigner) not implemented")
 
+    /**
+     * When the oldest delivery receipt [publicKey] still owes was written, or null when none is
+     * owed: what the batching window counts from (docs/delivery-receipts.md, R4).
+     */
+    fun observeOldestOwedDeliveryReceipt(publicKey: HexKey): Flow<kotlin.time.Instant?> = emptyFlow()
+
+    /** Queues everything [publicKey] owes as receipts for the sealer. Returns how many were queued. */
+    suspend fun flushDeliveryReceipts(publicKey: HexKey): Int = 0
+
     suspend fun leaveChatRoom(
         localChatRoom: LocalChatRoom,
         onCompletion: () -> Unit

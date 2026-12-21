@@ -36,8 +36,7 @@ What is *different* this time is the reason this plan is not a copy of it:
    brands (D9).
 
 **Built in this tree, but for what needs accounts, artwork, devices or a Mac** -- see
-[where the build stands](#where-the-build-stands). Written against `c38186f6` on `civilist`,
-which is Giza's tip after #104. The working tree at the time held one uncommitted line in `nostr/Relays.kt` adding
+[where the build stands](#where-the-build-stands). Originally written against `c38186f6` on `civilist` (Giza's tip after #104), and caught up to **`7db57317`** (Giza PR `#142`: Wave 1–2 security hardening, Room schema v68, `GZE3`, Marmot 3.6.0, PQ Welcome, and device-group Phases 0–2). The working tree at the time held one uncommitted line in `nostr/Relays.kt` adding
 `wss://relay.twentyone.ist`. It is not part of this plan: land it on Giza or drop it before
 Phase 0 records the baseline, so the baseline is a commit.
 

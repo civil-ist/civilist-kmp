@@ -1,5 +1,46 @@
 # Disappearing NIP-17 messages, one day by default
 
+## Current contract addendum (2026-12-18)
+
+The current classification, transport, and erasure contract is broader than the original plan:
+
+- Signing coverage also includes `ConfederationSigningEvents.ALL` and `GroupEcdhEvents.ALL`;
+  ceremony coverage also includes share-repair and stored-secret messages. Change rumors 9435, 9436,
+  and 9437 are explicitly classified with `ConfederationKinds.MAX_CHANGE_EXPIRY_SECONDS` (seven
+  days), rather than falling through to `UNCLASSIFIED_FLOOR` with `classified=false`.
+- Personal NIP-17 publishing uses verified recipient kind:10050 relays in union with default DM
+  relays. Group-signed rumors and seals have their own expiry checks, as detailed in
+  [group-inbox.md](./group-inbox.md) and [group-threshold-ecdh.md](./group-threshold-ecdh.md).
+- An expired 30398 or 30379 CARRIED confederation envelope is dropped and blanked **before**
+  dispatch. No confederation protocol manager receives or records it.
+- Ceremony room transport writes 30379 `MarmotInnerEvent` rows; inbox transport stamps 30379/30398
+  into `GroupInboxPublication`. Confederation heard/carry cleanup is handled by
+  `ConfederationCeremonyDao` and `DisappearingMessageSweeper`, not the old `ProtocolRetention`
+  confederation path. Terminal heard rows are eligible immediately; orphan rows use the signing or
+  ceremony floors.
+- Group DM expiry and admin removal run through the durable v66 `GroupDmScrubJob` ledger described
+  in [storage-security.md](./storage-security.md). Signed Group DM seals are redacted and deleted,
+  proposals are sanitized, and a nonterminal signing session is failed. Inbox signed seals are a
+  separate path and must not be inferred from the Group DM rule.
+- Non-expired CARRIED (30379/30398) and confederation statement/change (9430–9437) wraps are marked
+  opened and retained. Expired CARRIED wraps are dropped and blanked before dispatch; regular
+  expired inbox wraps are blanked at expiry; duplicate or otherwise unfiled opened inbox wraps are
+  blanked immediately; and an evicted `GroupInboxMessage`'s wrap is blanked before the message row
+  is deleted.
+- Reactions are stored in Room v64's `ChatReaction` with emoji and `expiresAt`. Expiry deletes a
+  reaction by its own event id, by its target, and independently when its own expiry falls due.
+- Durable `FrostSignerMessage` publication markers, and backfill from a still-queued payload, stop
+  swept coordinator payloads being republished on later room resumes.
+- An already-expired signed inbox rumor is neither wrapped nor filed.
+
+Logical row deletion is not universally verified physical erasure. Ready Group DM jobs alone carry
+the verified checkpoint→`VACUUM`→checkpoint completion barrier, with five attempts and 25/50/75/100
+ms retry delays; ordinary payload and inbox sweeps do not inherit that guarantee. See
+[storage-security.md](./storage-security.md) for the exact cipher, migration, ledger, and replay
+contracts. For thread, quote, mention, and reaction tags and their storage-id relationships, see
+[chat-wire.md](./chat-wire.md). Conflicting absolute claims below are retained only as the plan's
+history.
+
 A plan to give every NIP-17 event Giza sends a NIP-40 `expiration`, with no exceptions. That
 includes what a person writes, what a group sends, and every ceremony round, signing round,
 confederation statement and Welcome that travels the same way. What a person writes expires one
@@ -361,8 +402,9 @@ Magpie mirror, against the relay itself, and against Bennu's `bennu-kmp` at `2db
    `GiftWrapPayload` with `ON DELETE CASCADE`, so deleting a payload deletes its chat line. The
    debug log of the rumor JSON in `sealGiftWrapPayload` is real, and Phase 3 removes it.
 8. **Participants.** `createNip17ChatRoom` puts the local user in the room, and
-   `persistInboundChatMessage` already discards "our own message coming back". The self-copy is
-   sealed.
+   `persistInboundChatMessage` deduplicates own-account echoes matching the canonical
+   rumor hash while filing own-account messages from sibling devices as sent
+   (`isUserMessage = true`). The self-copy is sealed.
 9. **The Welcome.** marmot-kmp's own `WelcomeGiftWrap` sets no expiration, and its sources say
    nothing about a Welcome's lifetime. The seven-day floor stands.
 
@@ -536,10 +578,7 @@ expiry, and the unlinked-wrap rule deletes it then. While the row is there, a re
 event already stored and opens nothing. The tombstone lasts two days longer still, for a relay
 that serves the wrap after it should have dropped it.
 
-Not needed: the "This message has disappeared" placeholder for a quoted line. In NIP-17 rooms
-nothing sets or reads `ChatMessage.replyToMessageId` or `quotedMessageId` outside the model, so
-no NIP-17 line quotes another. A group's direct messages do have replies, and Phase 7 deals with
-those.
+Note: inline quoted replies carry `replyToEventId` / `replyToMessageId` across both Marmot and NIP-17 rooms; when the original target message has expired and is no longer stored locally, the quote block falls back to the `"Original message unavailable"` label. A group's direct messages do not quote public group lines, and Phase 7 deals with those.
 
 ### Phase 5: protocol payloads, released when their session is done
 

@@ -4,7 +4,10 @@ import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip44Encryption.Nip44v2
+import com.vitorpamplona.quartz.nip59Giftwrap.rumors.RumorAssembler
+import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
 import fr.acinq.bitcoin.Crypto
 import fr.acinq.bitcoin.PrivateKey
 import kotlin.test.AfterTest
@@ -12,19 +15,38 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
 import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.crypto.FrostSigningStateAuth
 import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.GroupDmMessage
+import ist.civil.compose.database.model.GroupDmOutbound
+import ist.civil.compose.database.model.GroupDmScrubJob.Companion.ADMIN_REMOVAL_ROOM
+import ist.civil.compose.database.model.GroupDmScrubJob.Companion.adminRemovalSession
+import ist.civil.compose.database.model.GroupEcdhPartial
+import ist.civil.compose.database.model.GroupEcdhRound
+import ist.civil.compose.database.model.GroupSignedEvent
 import ist.civil.compose.database.model.KeyShareGeneration
 import ist.civil.compose.database.model.KeyShareMember
+import ist.civil.compose.database.model.MarmotGroupEvent
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.types.FrostSigningStage
 import ist.civil.compose.database.model.types.ShareGenerationState
 import ist.civil.compose.database.model.types.ShareStanding
 import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.frost.FrostSigningEvents
 import ist.civil.compose.nostr.groupdm.AdminSeal
+import ist.civil.compose.nostr.groupdm.EcdhPurpose
+import ist.civil.compose.nostr.groupdm.GroupDmManifest
 import ist.civil.compose.nostr.groupdm.GroupEcdhEvents
 
 /**
@@ -50,6 +72,7 @@ class GroupDmAdminChangeJvmTest {
 
     @AfterTest
     fun tearDown() {
+        GroupDmScrubStorage.verifyScrub = { it.scrubFreedPagesAndVacuumVerified() }
         net.close()
         ExperimentalFeatures.groupDirectMessagesOverride = null
     }
@@ -58,6 +81,57 @@ class GroupDmAdminChangeJvmTest {
 
     private suspend fun texts(device: GroupDmNetwork.Device) =
         device.db.groupDmDao().getMessages(net.roomId).map { Event.fromJson(it.rumorJson).content }.sorted()
+
+    private fun signingSession(device: GroupDmNetwork.Device, id: String) = FrostSigningSession(
+        id = id,
+        chatRoomId = net.roomId,
+        coordinatorPublicKey = device.publicKey,
+        userPublicKey = device.publicKey,
+        dkgSessionId = "dkg-$id",
+        threshold = 1,
+        participantCount = 1,
+        signerId = 1,
+        stage = FrostSigningStage.COMPLETE,
+    )
+
+    private fun seal(device: GroupDmNetwork.Device, sessionId: String, ciphertext: String): FrostSigningItem {
+        val event = RumorAssembler.assembleRumor(net.roomId, EventTemplate(1_800_000_000L, SealEvent.KIND, emptyArray(), ciphertext))
+        return FrostSigningItem(sessionId = sessionId, itemIndex = 0, unsignedEventJson = event.toJson(), eventId = event.id,
+            nonceRandom = "", signature = "f".repeat(128))
+    }
+
+    private suspend fun transport(
+        device: GroupDmNetwork.Device,
+        innerId: String,
+        outerId: String,
+        kind: Int,
+        tags: Array<Array<String>>,
+        content: String,
+    ) {
+        device.db.nostrEventDao().upsert(NostrEvent(id = outerId, pubKey = device.publicKey, kind = MarmotGroupEvent.KIND,
+            tags = arrayOf(arrayOf("h", net.roomId)), content = "outer $innerId", sig = "0".repeat(128)))
+        device.db.marmotGroupEventDao().upsert(MarmotGroupEvent(id = outerId, userPublicKey = device.publicKey,
+            publicKey = device.publicKey, chatRoomId = net.roomId, signature = "0".repeat(128),
+            encryptedContent = "encrypted $innerId", expiresAt = null))
+        device.db.marmotInnerEventDao().upsert(MarmotInnerEvent(id = innerId, publicKey = device.publicKey,
+            chatRoomId = net.roomId, kind = kind, tags = tags, content = content, marmotGroupEventId = outerId))
+    }
+
+    private suspend fun proposal(device: GroupDmNetwork.Device, sessionId: String, innerId: String, outerId: String, groupDm: Boolean) {
+        val manifestTags = if (groupDm) {
+            arrayOf(arrayOf(GroupDmManifest.MANIFEST_TAG, "sealed manifest"), arrayOf(GroupDmManifest.SLOT_TAG, device.publicKey, "slot"))
+        } else {
+            arrayOf(arrayOf("inbox_manifest", "nip4e manifest"))
+        }
+        transport(device, innerId, outerId, FrostSigningEvents.PROPOSAL, FrostSigningEvents.assembleTags(sessionId) + manifestTags,
+            if (groupDm) "group dm proposal" else "unrelated proposal")
+    }
+
+    private fun signedSeal(device: GroupDmNetwork.Device, item: FrostSigningItem, sessionId: String) = GroupSignedEvent(
+        id = item.eventId, chatRoomId = net.roomId, publicKey = net.roomId, kind = SealEvent.KIND, tags = emptyArray(),
+        content = "signed seal", signature = "f".repeat(128), frostSigningSessionId = sessionId,
+        createdAt = Instant.fromEpochSeconds(1_800_000_000L),
+    )
 
     @Test
     fun `after C's removal a new message opens on A and B, and C gets no slot, opens nothing, and forgets`(): Unit = runBlocking {
@@ -86,6 +160,128 @@ class GroupDmAdminChangeJvmTest {
         assertTrue("forgot" in line.content)
         // Once: a second sweep has nothing to forget.
         assertFalse(GroupDmReceiver.forgetIfRemoved(c.db, net.roomId, c.publicKey))
+    }
+
+    @Test
+    fun `admin removal durably purges transport and signing copies without touching NIP4E state`(): Unit = runBlocking {
+        val targetId = "removed-admin-signing"
+        val heldId = "held-group-dm-proposal"
+        val otherId = "unrelated-nip4e-signing"
+        val targetItem = seal(c, targetId, "target ciphertext")
+        val heldItem = seal(c, heldId, "held proposal ciphertext")
+        val otherItem = seal(c, otherId, "nip4e ciphertext")
+        c.db.frostSigningSessionDao().upsertSessionAndItems(signingSession(c, targetId), listOf(targetItem))
+        c.db.frostSigningSessionDao().upsertSessionAndItems(signingSession(c, heldId), listOf(heldItem))
+        c.db.frostSigningSessionDao().upsertSessionAndItems(signingSession(c, otherId), listOf(otherItem))
+        val targetBefore = assertNotNull(c.db.frostSigningSessionDao().getSessionById(targetId))
+        val otherBefore = assertNotNull(c.db.frostSigningSessionDao().getSessionById(otherId))
+        val rumor = RumorAssembler.assembleRumor(net.roomId, EventTemplate(1_800_000_000L, 14, emptyArray(), "outgoing"))
+        c.db.groupDmDao().insertMessage(GroupDmMessage(rumorId = rumor.id, chatRoomId = net.roomId, conversationId = sender.pubKey.toHexKey(),
+            senderPublicKey = net.roomId, rumorJson = rumor.toJson(), createdAt = Instant.fromEpochSeconds(1_800_000_000L),
+            outgoing = true, signingSessionId = targetId))
+        c.db.groupDmDao().insertOutbound(GroupDmOutbound(signingSessionId = targetId, sealId = targetItem.eventId,
+            chatRoomId = net.roomId, recipient = sender.pubKey.toHexKey(), relays = "", wrapJson = "outbound ciphertext"))
+        c.db.groupSignedEventDao().upsert(signedSeal(c, targetItem, targetId))
+        c.db.groupSignedEventDao().upsert(signedSeal(c, heldItem, heldId))
+        c.db.groupSignedEventDao().upsert(signedSeal(c, otherItem, otherId))
+        proposal(c, targetId, "a".repeat(64), "b".repeat(64), groupDm = true)
+        proposal(c, heldId, "c".repeat(64), "d".repeat(64), groupDm = true)
+        proposal(c, otherId, "e".repeat(64), "f".repeat(64), groupDm = false)
+        transport(c, "1".repeat(64), "2".repeat(64), GroupEcdhEvents.PARTIALS,
+            arrayOf(arrayOf("dm_slot", c.publicKey, "sealed partial")), "partial ciphertext")
+        transport(c, "3".repeat(64), "4".repeat(64), GroupEcdhEvents.FAILURE,
+            arrayOf(arrayOf("dm_slot", c.publicKey, "sealed failure")), "failure ciphertext")
+        c.db.groupDmDao().insertRound(GroupEcdhRound(id = "admin-round", chatRoomId = net.roomId, generation = 0,
+            point = "a".repeat(64), purpose = EcdhPurpose.WRAP, ref = "wrap"))
+        c.db.groupDmDao().insertPartial(GroupEcdhPartial(roundId = "admin-round", participantId = 1,
+            senderPublicKey = c.publicKey, partial = "partial", proof = "proof", verified = true))
+
+        net.admins = setOf(net.members[0], net.members[1])
+        GroupDmScrubStorage.verifyScrub = { false }
+        assertFalse(GroupDmReceiver.forgetIfRemoved(c.db, net.roomId, c.publicKey))
+
+        assertEquals(emptyList(), texts(c))
+        assertEquals(emptyList(), c.db.groupDmDao().getConversationKeys(net.roomId))
+        assertNull(c.db.groupDmDao().newestWrapCreatedAt(net.roomId))
+        assertEquals(emptyList(), c.db.groupDmDao().getOutbound(targetId))
+        assertNull(c.db.groupDmDao().getRound("admin-round"))
+        assertEquals(emptyList(), c.db.groupDmDao().getPartials("admin-round"))
+        listOf(targetId, heldId).forEach { id ->
+            assertEquals("", Event.fromJson(c.db.frostSigningSessionDao().getItems(id).single().unsignedEventJson).content)
+        }
+        assertEquals(otherItem, c.db.frostSigningSessionDao().getItems(otherId).single())
+        assertNull(c.db.groupSignedEventDao().getById(targetItem.eventId))
+        assertNull(c.db.groupSignedEventDao().getById(heldItem.eventId))
+        assertNotNull(c.db.groupSignedEventDao().getById(otherItem.eventId))
+        assertEquals("", c.db.marmotInnerEventDao().getById("a".repeat(64))?.content)
+        assertEquals("", c.db.marmotInnerEventDao().getById("c".repeat(64))?.content)
+        assertEquals("unrelated proposal", c.db.marmotInnerEventDao().getById("e".repeat(64))?.content)
+        assertEquals("encrypted ${"e".repeat(64)}", c.db.marmotGroupEventDao().getMarmotGroupEventById("f".repeat(64))?.encryptedContent)
+        listOf("1".repeat(64), "3".repeat(64)).forEach { id ->
+            val inner = assertNotNull(c.db.marmotInnerEventDao().getById(id))
+            assertEquals("", inner.content)
+            assertTrue(inner.tags.isEmpty())
+        }
+        assertEquals("", c.db.marmotGroupEventDao().getMarmotGroupEventById("2".repeat(64))?.encryptedContent)
+        assertEquals("", c.db.nostrEventDao().getNostrEventById("4".repeat(64))?.content)
+        val targetAfter = assertNotNull(c.db.frostSigningSessionDao().getSessionById(targetId))
+        assertNotEquals(targetBefore.stateAuthMac, targetAfter.stateAuthMac)
+        assertEquals(targetAfter.stateAuthMac, c.db.frostSigningSessionLedgerDao().getMac(targetId))
+        assertEquals(otherBefore, c.db.frostSigningSessionDao().getSessionById(otherId))
+        val roomJob = assertNotNull(c.db.groupDmScrubJobDao().get(net.roomId, ADMIN_REMOVAL_ROOM))
+        assertNotNull(roomJob.artifactsDeletedAt)
+        assertNull(roomJob.storageScrubbedAt)
+        assertNotNull(c.db.groupDmScrubJobDao().get(net.roomId, adminRemovalSession(heldId)))
+
+        GroupDmScrubStorage.verifyScrub = { it.scrubFreedPagesAndVacuumVerified() }
+        assertTrue(GroupDmReceiver.forgetIfRemoved(c.db, net.roomId, c.publicKey), "the empty room short-circuited its durable retry")
+        assertNotNull(c.db.groupDmScrubJobDao().get(net.roomId, ADMIN_REMOVAL_ROOM)?.storageScrubbedAt)
+        assertNotNull(c.db.groupDmScrubJobDao().get(net.roomId, adminRemovalSession(heldId))?.storageScrubbedAt)
+        assertFalse(GroupDmReceiver.forgetIfRemoved(c.db, net.roomId, c.publicKey))
+        assertEquals(1, c.db.chatMessageDao().getChatMessagesByChatRoomId(net.roomId).count {
+            it.chatMessage.messageType == ChatMessage.TYPE_GROUP_DM_FORGOTTEN
+        })
+    }
+
+    @Test
+    fun `admin removal fails nonterminal signing sessions cleanly and still emits the forgotten notice`(): Unit = runBlocking {
+        val activeId = "nonterminal-removed-admin-signing"
+        val item = seal(c, activeId, "in-flight ciphertext").copy(nonceRandom = "cafe".repeat(16))
+        val session = signingSession(c, activeId).copy(stage = FrostSigningStage.COLLECTING_NONCES)
+        c.db.frostSigningSessionDao().upsertSessionAndItems(session, listOf(item))
+        val before = assertNotNull(c.db.frostSigningSessionDao().getSessionById(activeId))
+        val rumor = RumorAssembler.assembleRumor(net.roomId, EventTemplate(1_800_000_000L, 14, emptyArray(), "in-flight"))
+        c.db.groupDmDao().insertMessage(
+            GroupDmMessage(
+                rumorId = rumor.id, chatRoomId = net.roomId, conversationId = sender.pubKey.toHexKey(),
+                senderPublicKey = net.roomId, rumorJson = rumor.toJson(),
+                createdAt = Instant.fromEpochSeconds(1_800_000_000L), outgoing = true, signingSessionId = activeId,
+            )
+        )
+        c.db.groupDmDao().insertOutbound(
+            GroupDmOutbound(signingSessionId = activeId, sealId = item.eventId, chatRoomId = net.roomId, recipient = sender.pubKey.toHexKey(), relays = "", wrapJson = "in-flight outbound")
+        )
+        c.db.groupSignedEventDao().upsert(signedSeal(c, item, activeId))
+        proposal(c, activeId, "9".repeat(64), "8".repeat(64), groupDm = true)
+
+        net.admins = setOf(net.members[0], net.members[1])
+        assertTrue(GroupDmReceiver.forgetIfRemoved(c.db, net.roomId, c.publicKey))
+
+        val failed = assertNotNull(c.db.frostSigningSessionDao().getSessionById(activeId))
+        assertEquals(FrostSigningStage.FAILED, failed.stage)
+        assertEquals("Removed from group admins", failed.failureReason)
+        assertNotEquals(before.stateAuthMac, failed.stateAuthMac)
+        assertEquals(failed.stateAuthMac, c.db.frostSigningSessionLedgerDao().getMac(activeId))
+        val afterItem = c.db.frostSigningSessionDao().getItems(activeId).single()
+        assertEquals(FrostSigningStateAuth.WIPED_NONCE_SENTINEL, afterItem.nonceRandom)
+        assertNull(afterItem.signature)
+        assertEquals("", Event.fromJson(afterItem.unsignedEventJson).content)
+        assertEquals("", c.db.marmotInnerEventDao().getById("9".repeat(64))?.content)
+        assertEquals("", c.db.marmotGroupEventDao().getMarmotGroupEventById("8".repeat(64))?.encryptedContent)
+        assertNull(c.db.groupSignedEventDao().getById(item.eventId))
+        assertEquals(1, c.db.chatMessageDao().getChatMessagesByChatRoomId(net.roomId).count {
+            it.chatMessage.messageType == ChatMessage.TYPE_GROUP_DM_FORGOTTEN
+        })
     }
 
     @Test

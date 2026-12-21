@@ -1,11 +1,18 @@
 # Bringing the UI in line with Material Design 3
 
+## Current-count note (2026-12-18)
+
+The figures at the end are the Phase-8 snapshot, not live counters. At the current checkout the
+audit reports 23 string literals, 16 adaptive uses, and 18 motion uses. Standalone literals remain
+in `ImplementationPendingScreen` and `LoadingScreen`, so the old claim that every remaining literal
+is a concatenation term is no longer true. Use `docs/scripts/m3-audit.sh` for current values.
+
 What the M3 foundations actually require, where this app's 43 screens stand
 against them today, and a phased order of work that makes each phase mechanical
 by the time it starts.
 
 *Nine of those 43 -- the artifact, chapter, dialect and translation screens --
-have since been removed as unreachable ([ceremony-creation.md](./ceremony-creation.md)),
+have since been removed as unreachable ([ceremony-creation.md](./retired/ceremony-creation.md)),
 and one, `CreateSharedKeyScreen`, added. The counts below are as measured.*
 
 The app already builds on Material 3 — `compose-material3:1.10.0-alpha05`, a

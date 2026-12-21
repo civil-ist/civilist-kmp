@@ -1,7 +1,14 @@
 # A confederation with no coordinator
 
+## Current contract addendum (2026-12-18)
+
+Kind:10050 is requested and used when present, but it is **not** a participation prerequisite.
+Proposal readiness waits for a resolved kind:0 and a verified 10044 inbox announcement; when no
+10050 relay list exists, sending falls back to `Relays.DefaultDMRelayList`. The built account below
+already reflects that fallback, while the earlier three-kind prerequisite is historical.
+
 A plan to take the one person out of the middle of a confederation. Today a confederation
-([confederation.md](./confederation.md)) is proposed by a member of group A, and that member
+([confederation.md](./retired/confederation.md)) is proposed by a member of group A, and that member
 becomes the **coordinator**: every other group's admin list is encrypted to them alone, only
 their device can tell that the proposal is ready to form, only they can open the key ceremony,
 the ceremony waits on their broadcast, and only their device makes the confederation's room. If
@@ -19,7 +26,7 @@ group's admins, and a message the group signs is the group's own word. So:
 3. Everything a coordinator used to decide is either something a group signed or something every
    device derives from what the groups signed. Nobody coordinates.
 
-Read [confederation.md](./confederation.md) first: this plan changes its Part A and its Part B,
+Read [confederation.md](./retired/confederation.md) first: this plan changes its Part A and its Part B,
 and keeps its reasoning wherever it does not say otherwise. Then
 [group-inbox.md](./group-inbox.md), whose seals, wraps, manifest and refusals this plan reuses
 for a new kind of message. [group-threshold-ecdh.md](./group-threshold-ecdh.md) is the other way
@@ -71,7 +78,7 @@ write running against an in-memory database it has closed. Not investigated here
   plaintext leaf shares").
 - **Its steps are deterministic.** `ConfederationDkg.coordinatorStep1(roster, sessionSeed,
   dealings)` and `coordinatorFinalize(keyState, authorizations, acknowledgments)` take no
-  randomness and no secret. Phase 11 of [confederation.md](./confederation.md) already has every
+  randomness and no secret. Phase 11 of [confederation.md](./retired/confederation.md) already has every
   device run `coordinatorFinalize` itself, "so nobody can hand one over".
 - **It chooses exactly one thing:** the 32-byte `session_seed`, "fresh random" at session start
   (§7.1).
@@ -94,7 +101,7 @@ the job for the DKG.
 **Yes.** The admin lists are encrypted today only because one person, the coordinator, had to
 read them and nobody else could be written to: no group could be encrypted to, so each
 acceptance was NIP-44-sealed to the coordinator's key with an ephemeral key every signer could
-recompute ([confederation.md](./confederation.md) D5), and the coordinator later disclosed one
+recompute ([confederation.md](./retired/confederation.md) D5), and the coordinator later disclosed one
 conversation key per acceptance so every participant could open them (D7).
 
 In the supergroup, every message is already read by exactly the admins of every participating
@@ -120,7 +127,7 @@ them, at the moment the group accepts, instead of through one person.
 
 ## What changes, in one table
 
-| | today ([confederation.md](./confederation.md)) | this plan |
+| | today ([confederation.md](./retired/confederation.md)) | this plan |
 |---|---|---|
 | who proposes | a member of A, who becomes the coordinator | group A. The member who pressed the button is only the proposer of A's signing session |
 | how statements travel | public regular events, kinds 9430–9433, on relays | rumors of the same kinds, in the supergroup, each sealed by its group's quorum. Nothing about the proposal is public until the charter (9434) |
@@ -181,7 +188,7 @@ a kind 14 would help, and the kinds keep `ConfederationProposalEvent.parse` and 
 ### D2. The proposing group proposes. No person is named
 
 The proposal's `coordinator` tag is dropped, and with it D4 of
-[confederation.md](./confederation.md): the check that the coordinator is the session's proposer
+[confederation.md](./retired/confederation.md): the check that the coordinator is the session's proposer
 and a current admin. What a signer of A checks instead is that this device's member, if it is
 signing, is a current admin who holds A's inbox key (D6).
 
@@ -211,13 +218,13 @@ follow:
   person's first ceremony message, so the split is found before anyone deals, and named by group.
 
 The public events had one property this loses: anyone could see, on relays, which groups were
-invited and how each answered. [confederation.md](./confederation.md) listed that as a cost
+invited and how each answered. [confederation.md](./retired/confederation.md) listed that as a cost
 ("The proposal is public metadata"). This plan turns it into a choice the confederation makes
 later, by signing its charter.
 
 ### D4. The proposal carries the proposing group's own acceptance, and the lists travel in the clear
 
-**One rumor, not two.** [confederation.md](./confederation.md) D3 signed the proposal and the
+**One rumor, not two.** [confederation.md](./retired/confederation.md) D3 signed the proposal and the
 proposer's acceptance as a batch of two, so that a proposal never exists without its proposer's
 admin list. In the supergroup each statement costs one seal per group, and a batch holds at most
 `FrostSigningManager.MAX_BATCH_SIZE` = 64 events. Two statements would be `2N` seals, more than
@@ -255,7 +262,7 @@ second signing session per group; it is in the appendix, not planned.
 
 ### D5. A group's inbox is a precondition, checked at three points
 
-[confederation.md](./confederation.md) D2 required "a public nostr profile". This plan keeps
+[confederation.md](./retired/confederation.md) D2 required "a public nostr profile". This plan keeps
 that, for the name, and adds the inbox:
 
 | where | check | if it fails |
@@ -309,7 +316,7 @@ message, as today (`GroupSealRoutingJvmTest` gains a case). A signer:
 6. for a **9432**: the same invitation check, and this group has not answered;
 7. for a **9433**: this room wrote the proposal, and it is not yet `ACCEPTED` on this device.
 
-Warnings, shown and not refused, as [confederation.md](./confederation.md) D6 drew the line: a
+Warnings, shown and not refused, as [confederation.md](./retired/confederation.md) D6 drew the line: a
 listed group whose kind:0 cannot be found right now; a listed group this device has never seen;
 an expiry within a day; and, on an acceptance, the sentence of D4 naming who will see the list.
 
@@ -424,7 +431,7 @@ past the newest this device knows is held until the one before it ends.
 
 > **Since [confederation-room-removal.md](./confederation-room-removal.md):** a confederation has no room of its own. Its signing runs in each member group's own room, carried between the groups' inboxes by their admins, and what this section says of the room no longer holds.
 
-[confederation.md](./confederation.md) Phase 13 had the coordinator's device make the Marmot room.
+[confederation.md](./retired/confederation.md) Phase 13 had the coordinator's device make the Marmot room.
 MLS needs one creator, so the role is kept, but no single person holds it:
 
 - **The order** is the roster's people sorted bytewise. The first is the creator.
@@ -753,7 +760,7 @@ iOS build: no statement has crossed real inboxes, no ceremony has formed with no
 more than one real device, and no confederation's room has been made by the second in the order.
 
 - Mark this plan built, with a *what the plan said / what it turned out to be* table, and update the
-  README row. In [confederation.md](./confederation.md), a *since* note on D3, D4, D5, D7, Phase 11 and
+  README row. In [confederation.md](./retired/confederation.md), a *since* note on D3, D4, D5, D7, Phase 11 and
   Phase 13 pointing here, and its *What this does not do* line on the coordinator struck.
 - Device run, three groups of three on at least five devices or emulators, each group with an inbox,
   one person an admin of two groups:
@@ -782,7 +789,7 @@ more than one real device, and no confederation's room has been made by the seco
 - **A newly promoted admin cannot read the supergroup's history** ([group-inbox.md](./group-inbox.md)
   D15), and cannot check the statements. Their group's admins have changed, so the ceremony would
   refuse anyway: the proposal is made again.
-- **Every admin of every group must still join** ([confederation.md](./confederation.md) D11).
+- **Every admin of every group must still join** ([confederation.md](./retired/confederation.md) D11).
 - **Signing still has a proposer per attempt.** Part C's selection is fixed by whoever proposes the
   attempt, and any role holder may. That is not a coordinator in the sense this plan removes, and is
   left as it is.
@@ -809,7 +816,7 @@ more than one real device, and no confederation's room has been made by the seco
 - **Running upstream's investigation locally**, now that every device holds every dealer's vector.
 - **Commit-then-reveal admin lists** (appendix).
 - **Moving the ceremony's messages into the supergroup** (appendix).
-- **Governance of the confederation's room**, as in [confederation.md](./confederation.md).
+- **Governance of the confederation's room**, as in [confederation.md](./retired/confederation.md).
 
 ---
 

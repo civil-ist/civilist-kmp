@@ -1,5 +1,6 @@
 package ist.civil.compose.ui.view.model
 
+import androidx.lifecycle.ViewModelStore
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import kotlin.test.AfterTest
@@ -14,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
@@ -23,12 +25,14 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.StoredSecretRecoveryState
 import ist.civil.compose.database.repository.DatabaseFrostSigningRepository
 import ist.civil.compose.database.repository.DatabaseStoredSecretRepository
 import ist.civil.compose.extensions.toHex
 import ist.civil.compose.managers.FrostSigningManager
 import ist.civil.compose.managers.StoredSecretManager
 import ist.civil.compose.managers.StoredSecretNetwork
+import ist.civil.compose.managers.StoredSecretRecoveryManager
 import ist.civil.compose.nostr.storedsecret.StoredSecretType
 import ist.civil.compose.repository.ChatRepository
 import ist.civil.compose.repository.NostrRepository
@@ -53,17 +57,94 @@ class StoredSecretScreensJvmTest {
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         ExperimentalFeatures.storedSecretsOverride = true
+        StoredSecretRecoveryManager.beforeRevealCommitForTest = null
     }
 
     @AfterTest
     fun tearDown() {
         Dispatchers.resetMain()
+        StoredSecretRecoveryManager.beforeRevealCommitForTest = null
         network.close()
         ExperimentalFeatures.storedSecretsOverride = null
     }
 
     private fun chatRepository(room: LocalChatRoom) = object : ChatRepository by ChatRepository.NO_OP_CHAT_REPOSITORY {
         override suspend fun getChatRoomByIdentifier(id: HexKey): LocalChatRoom? = room.takeIf { id == room.chatRoom.id }
+    }
+
+    private fun nostrRepository() = object : NostrRepository by NostrRepository.NO_OP_NOSTR_REPOSITORY {
+        override suspend fun getProfileWithPublicKey(publicKey: HexKey): ist.civil.compose.database.model.Profile? = null
+    }
+
+    private fun recoveryRepository(
+        device: StoredSecretNetwork.Device,
+        reveal: suspend (String) -> String? = { requestId ->
+            StoredSecretRecoveryManager.reveal(device.db, requestId, device.publicKey, device.privateKey)
+        },
+    ): StoredSecretRepository {
+        val real = DatabaseStoredSecretRepository(device.db, MutableStateFlow(null))
+        return object : StoredSecretRepository by real {
+            override val activeUserPublicKey: HexKey = device.publicKey
+            override suspend fun reveal(requestId: String): String? = reveal(requestId)
+        }
+    }
+
+    private suspend fun openedRecovery(
+        device: StoredSecretNetwork.Device,
+        reveal: suspend (String) -> String? = { requestId ->
+            StoredSecretRecoveryManager.reveal(device.db, requestId, device.publicKey, device.privateKey)
+        },
+    ): Pair<String, GroupSecretViewModel> {
+        val secret = StoredSecretManager.deal(
+            network.devices.first().db,
+            network.devices.first().room,
+            network.devices.first().publicKey,
+            network.devices.first().privateKey,
+            StoredSecretType.OPAQUE,
+            "Lifecycle",
+            "lifecycle plaintext",
+        )
+        network.pump()
+        network.approveAllSigning()
+        val request = StoredSecretRecoveryManager.request(
+            device.db, device.room, device.publicKey, device.privateKey, secret.id, "",
+        )
+        network.pump()
+        val approver = network.devices.first { it.index != device.index }
+        StoredSecretRecoveryManager.approve(approver.db, approver.room, approver.publicKey, approver.privateKey, request.id)
+        network.pump()
+        val vm = GroupSecretViewModel(
+            network.roomId,
+            secret.id,
+            GroupSecretUIState.Loading,
+            chatRepository(device.room),
+            nostrRepository(),
+            DatabaseFrostSigningRepository(device.db, scope),
+            recoveryRepository(device, reveal),
+        ).also { it.initiate() }
+        eventually({ vm.uiState as? GroupSecretUIState.Loaded }) { loaded ->
+            loaded.recoveries.any { it.recovery.id == request.id && it.isMine && it.recovery.state == StoredSecretRecoveryState.OPENED }
+        }
+        return request.id to vm
+    }
+
+    private suspend fun awaitRecoveryState(device: StoredSecretNetwork.Device, requestId: String, state: StoredSecretRecoveryState) =
+        withTimeout(5_000) {
+            while (true) {
+                val row = device.db.storedSecretDao().getRecovery(requestId)
+                if (row?.state == state && !row.walScrubPending) return@withTimeout row
+                delay(20)
+            }
+            error("unreachable")
+        }
+
+    private suspend fun assertNoPartials(device: StoredSecretNetwork.Device, requestId: String) {
+        assertTrue(
+            device.db.marmotInnerEventDao()
+                .getByChatRoomAndKinds(network.roomId, listOf(ist.civil.compose.nostr.storedsecret.StoredSecretEvents.RECOVERY_PARTIAL))
+                .none { ist.civil.compose.nostr.storedsecret.StoredSecretEvents.parseRequestId(it.tags) == requestId }
+        )
+        assertNull(StoredSecretRecoveryManager.open(device.db, requestId, device.publicKey, device.privateKey))
     }
 
     private suspend fun <T> eventually(read: () -> T?, done: (T) -> Boolean): T {
@@ -133,6 +214,84 @@ class StoredSecretScreensJvmTest {
         val roomSigning = FrostSigningViewModel(network.roomId, roomSession.id, bob.publicKey, FrostSigningUIState.Loading, chat, frost).also { it.initiate() }
         val roomLoaded = eventually({ roomSigning.frostSigningUIState as? FrostSigningUIState.Loaded }) { it.session != null && it.items.isNotEmpty() }
         assertNull(roomLoaded.signsAs)
+    }
+
+    @Test
+    fun `ON_STOP before Reveal forgets an own OPENED recovery`() = runBlocking<Unit> {
+        val (_, bob) = network.all()
+        val (requestId, vm) = openedRecovery(bob)
+
+        vm.hide()
+
+        awaitRecoveryState(bob, requestId, StoredSecretRecoveryState.CLOSED)
+        assertNoPartials(bob, requestId)
+        assertNull(vm.revealed)
+    }
+
+    @Test
+    fun `dispose after Reveal leaves the request closed and no second opening behind`() = runBlocking<Unit> {
+        val (_, bob) = network.all()
+        val (requestId, vm) = openedRecovery(bob)
+        vm.reveal(requestId)
+        eventually({ vm.revealed }) { it.first == requestId }
+        assertEquals(StoredSecretRecoveryState.CLOSED, bob.db.storedSecretDao().getRecovery(requestId)!!.state)
+
+        val store = ViewModelStore()
+        store.put("secret", vm)
+        store.clear() // Real ViewModel clearing cancels viewModelScope and invokes onCleared.
+
+        awaitRecoveryState(bob, requestId, StoredSecretRecoveryState.CLOSED)
+        assertNoPartials(bob, requestId)
+        assertNull(vm.revealed)
+    }
+
+    @Test
+    fun `hide before the real reveal CAS wins and the late commit returns no plaintext`() = runBlocking<Unit> {
+        val (_, bob) = network.all()
+        val (requestId, vm) = openedRecovery(bob)
+        val revealOpened = CompletableDeferred<Unit>()
+        val releaseCommit = CompletableDeferred<Unit>()
+        StoredSecretRecoveryManager.beforeRevealCommitForTest = {
+            revealOpened.complete(Unit)
+            releaseCommit.await()
+        }
+        val reveal = scope.async {
+            StoredSecretRecoveryManager.reveal(bob.db, requestId, bob.publicKey, bob.privateKey)
+        }
+        withTimeout(2_000) { revealOpened.await() }
+
+        vm.hide()
+        awaitRecoveryState(bob, requestId, StoredSecretRecoveryState.CLOSED)
+        releaseCommit.complete(Unit)
+
+        assertNull(withTimeout(2_000) { reveal.await() })
+        assertNoPartials(bob, requestId)
+        assertNull(vm.revealed)
+    }
+
+    @Test
+    fun `real reveal CAS before hide commits once and production forget remains idempotent`() = runBlocking<Unit> {
+        val (_, bob) = network.all()
+        val (requestId, vm) = openedRecovery(bob)
+        val revealOpened = CompletableDeferred<Unit>()
+        val releaseCommit = CompletableDeferred<Unit>()
+        StoredSecretRecoveryManager.beforeRevealCommitForTest = {
+            revealOpened.complete(Unit)
+            releaseCommit.await()
+        }
+        val reveal = scope.async {
+            StoredSecretRecoveryManager.reveal(bob.db, requestId, bob.publicKey, bob.privateKey)
+        }
+        withTimeout(2_000) { revealOpened.await() }
+        releaseCommit.complete(Unit)
+
+        assertEquals("lifecycle plaintext", withTimeout(2_000) { reveal.await() })
+        awaitRecoveryState(bob, requestId, StoredSecretRecoveryState.CLOSED)
+        vm.hide()
+
+        awaitRecoveryState(bob, requestId, StoredSecretRecoveryState.CLOSED)
+        assertNoPartials(bob, requestId)
+        assertNull(vm.revealed)
     }
 
     @Test
@@ -206,5 +365,98 @@ class StoredSecretScreensJvmTest {
         }
         assertEquals(treasury1.npub, listLoaded.proposals.single { it.session.id == session1.id }.signsAsPubKey)
         assertEquals(treasury2.npub, listLoaded.proposals.single { it.session.id == session2.id }.signsAsPubKey)
+    }
+
+    @Test
+    fun `ON_STOP while still Loading forgets an existing own OPENED recovery`() = runBlocking<Unit> {
+        val (alice, bob) = network.all()
+        val secret = StoredSecretManager.deal(
+            alice.db, alice.room, alice.publicKey, alice.privateKey,
+            StoredSecretType.OPAQUE, "Loading hide", "loading plaintext",
+        )
+        network.pump()
+        network.approveAllSigning()
+        val request = StoredSecretRecoveryManager.request(
+            bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "",
+        )
+        network.pump()
+        StoredSecretRecoveryManager.approve(alice.db, alice.room, alice.publicKey, alice.privateKey, request.id)
+        network.pump()
+        assertEquals(StoredSecretRecoveryState.OPENED, bob.db.storedSecretDao().getRecovery(request.id)!!.state)
+
+        // Never call initiate(): uiState remains GroupSecretUIState.Loading when ON_STOP invokes hide().
+        val vm = GroupSecretViewModel(
+            network.roomId,
+            secret.id,
+            GroupSecretUIState.Loading,
+            chatRepository(bob.room),
+            nostrRepository(),
+            DatabaseFrostSigningRepository(bob.db, scope),
+            recoveryRepository(bob),
+        )
+        assertTrue(vm.uiState is GroupSecretUIState.Loading)
+
+        vm.hide()
+
+        awaitRecoveryState(bob, request.id, StoredSecretRecoveryState.CLOSED)
+        assertNoPartials(bob, request.id)
+        assertNull(vm.revealed)
+    }
+
+    @Test
+    fun `requestRecovery racing ON_STOP is fenced and forgotten after it commits`() = runBlocking<Unit> {
+        val (alice, bob) = network.all()
+        val secret = StoredSecretManager.deal(
+            alice.db, alice.room, alice.publicKey, alice.privateKey,
+            StoredSecretType.OPAQUE, "Ask race", "race plaintext",
+        )
+        network.pump()
+        network.approveAllSigning()
+
+        val requestEntered = CompletableDeferred<Unit>()
+        val releaseRequest = CompletableDeferred<Unit>()
+        val real = DatabaseStoredSecretRepository(bob.db, MutableStateFlow(null))
+        val repo = object : StoredSecretRepository by real {
+            override val activeUserPublicKey: HexKey = bob.publicKey
+            override suspend fun requestRecovery(
+                localChatRoom: LocalChatRoom,
+                secretId: String,
+                reason: String,
+            ) = runCatching {
+                requestEntered.complete(Unit)
+                releaseRequest.await()
+                StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secretId, reason)
+            }
+        }
+        val vm = GroupSecretViewModel(
+            network.roomId,
+            secret.id,
+            GroupSecretUIState.Loading,
+            chatRepository(bob.room),
+            nostrRepository(),
+            DatabaseFrostSigningRepository(bob.db, scope),
+            repo,
+        ).also { it.initiate() }
+        eventually({ vm.uiState as? GroupSecretUIState.Loaded }) { it.secret.id == secret.id }
+
+        val done = CompletableDeferred<Boolean>()
+        vm.requestRecovery("needed") { ok -> done.complete(ok) }
+        withTimeout(2_000) { requestEntered.await() }
+
+        vm.hide()
+        releaseRequest.complete(Unit)
+        assertTrue(withTimeout(2_000) { done.await() })
+
+        val req = withTimeout(5_000) {
+            while (true) {
+                val found = bob.db.storedSecretDao().getRecoveries(secret.id).singleOrNull()
+                if (found != null && found.state == StoredSecretRecoveryState.CLOSED && !found.walScrubPending) {
+                    return@withTimeout found
+                }
+                delay(20)
+            }
+            error("unreachable")
+        }
+        assertNoPartials(bob, req.id)
     }
 }

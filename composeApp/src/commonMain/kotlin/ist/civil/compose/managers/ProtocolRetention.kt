@@ -1,5 +1,6 @@
 package ist.civil.compose.managers
 
+import com.vitorpamplona.marmot.mip02Welcome.MarmotPqWelcomeV1
 import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.model.GiftWrapPayload
@@ -29,7 +30,7 @@ import ist.civil.compose.nostr.frost.FrostSigningEvents
 object ProtocolRetention : PayloadRetention {
     override suspend fun isReleased(database: CivilistDatabase, payload: GiftWrapPayload): Boolean = when {
         DisappearingMessages.classOf(payload.kind) == DisappearingMessages.ExpiryClass.Written -> true
-        payload.kind == WelcomeEvent.KIND -> true
+        payload.kind == WelcomeEvent.KIND || payload.kind == MarmotPqWelcomeV1.KIND -> true
         payload.kind in DkgRitualEvents.ALL -> {
             val session = DkgRitualEvents.parseSessionId(payload.tags)?.let { database.dkgSessionDao().getSessionById(it) }
             session == null || session.stage == DkgRitualStage.COMPLETE || session.stage == DkgRitualStage.FAILED

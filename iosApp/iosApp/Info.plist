@@ -22,5 +22,22 @@
 	</array>
 	<key>CIVILIST_DM_RELAYS</key>
 	<string>$(CIVILIST_DM_RELAYS)</string>
+	<key>NSCameraUsageDescription</key>
+	<string>civil.ist uses the camera to scan nostrconnect QR codes for group remote signing.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>civil.ist uses Face ID to confirm device linking and device removal on this device.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>ist.civil.nostrconnect</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>nostrconnect</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

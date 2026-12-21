@@ -21,7 +21,8 @@ import ist.civil.compose.database.model.ChatMessage
 class ConfederationCeremonyInboxMigration : AutoMigrationSpec {
     /**
      * Phase 7: the ceremony rooms already on a device. The column is gone by now, so a ceremony room
-     * is found by what it holds: a gift wrap of a ceremony kind. In each, the ceremony's payloads go
+     * is found by what it holds: a gift wrap of a ceremony kind, or one of its lines if retention
+     * already took the payloads. In each, the ceremony's payloads go
      * with whatever hangs off them, and its lines; the room itself goes only if nothing else is left
      * in it. A ceremony room's id is the set of its people, so a plain chat among exactly the
      * founders is the same room, and keeps its room, its messages and its members
@@ -29,7 +30,11 @@ class ConfederationCeremonyInboxMigration : AutoMigrationSpec {
      */
     override suspend fun onPostMigrate(connection: SQLiteConnection) {
         connection.execSQL("DROP TABLE IF EXISTS `ceremony_room`")
-        connection.execSQL("CREATE TEMP TABLE `ceremony_room` AS SELECT DISTINCT `chatRoomId` AS `id` FROM `GiftWrapPayload` WHERE `kind` IN $CEREMONY_KINDS AND `chatRoomId` IS NOT NULL")
+        connection.execSQL(
+            "CREATE TEMP TABLE `ceremony_room` AS " +
+                "SELECT `chatRoomId` AS `id` FROM `GiftWrapPayload` WHERE `kind` IN $CEREMONY_KINDS AND `chatRoomId` IS NOT NULL " +
+                "UNION SELECT `chatRoomId` AS `id` FROM `ChatMessage` WHERE `messageType` IN $CEREMONY_LINES AND `chatRoomId` IS NOT NULL"
+        )
         connection.execSQL("DELETE FROM `ChatMessage` WHERE `chatRoomId` IN (SELECT `id` FROM `ceremony_room`) AND `messageType` IN $CEREMONY_LINES")
         // A room made by the first ceremony message to arrive names it as its first payload, by a key:
         // following that key would take a founders' chat with it.

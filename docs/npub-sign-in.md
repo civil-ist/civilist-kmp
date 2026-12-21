@@ -1,5 +1,17 @@
 # Signing in with an npub
 
+## Current contract addendum (2026-12-18)
+
+The read-only npub path now sits beside implemented NIP-46 and Android NIP-55 remote-signer login.
+A remote identity has `Identity.signer` and can sign without holding `nostrPrivateKey`; an npub-only
+identity remains read-only. NIP-46 uses `bunker://` or `nostrconnect://`, while NIP-55 is the
+Android path. The separate encrypted device seed for ChillDKG, NIP-4E, and confederation host keys
+is documented in [group-nip46-bunker.md](./group-nip46-bunker.md). The out-of-scope analysis below
+predates that implementation.
+
+Forgetting a phrase-backed credential now returns `PhraseAttached`, rather than the older
+`NotACredential`/`WalletAttached` result names used in the delta table below.
+
 How a user looks at this app as a profile they hold no secret for, what such an
 identity can and cannot do here, and why the answer to "what is it for" decides
 every screen it touches.

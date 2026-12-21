@@ -65,6 +65,9 @@ abstract class GroupSignedEventDao {
     @Query("SELECT * FROM GroupSignedEvent WHERE frostSigningSessionId = :sessionId ORDER BY createdAt ASC, id ASC")
     abstract suspend fun getByFrostSigningSessionId(sessionId: String): List<GroupSignedEvent>
 
+    @Query("DELETE FROM GroupSignedEvent WHERE frostSigningSessionId = :sessionId AND kind = :sealKind")
+    abstract suspend fun deleteGroupDmSeals(sessionId: String, sealKind: Kind): Int
+
     /** Whether this device holds any of a room's signed work. */
     @Query("SELECT COUNT(*) FROM GroupSignedEvent WHERE chatRoomId = :chatRoomId")
     abstract suspend fun countByChatRoomId(chatRoomId: String): Int
@@ -103,6 +106,16 @@ abstract class GroupSignedEventDao {
             updatedAt = if (known == null) groupSignedEvent.updatedAt else Clock.System.now(),
             savedAt = known?.savedAt ?: groupSignedEvent.savedAt,
         )
+
+        // Nothing changed at all -- do not bump updatedAt or trigger Room table invalidations
+        // that would re-fire observeByKind collectors (e.g. GovernanceFollowThrough.observe).
+        if (
+            known != null &&
+            known.tags.contentDeepEquals(merged.tags) &&
+            merged.copy(tags = known.tags, updatedAt = known.updatedAt) == known
+        ) {
+            return known
+        }
 
         upsert(merged)
 

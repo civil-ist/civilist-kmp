@@ -1,5 +1,10 @@
 # Forking Bennu as Giza
 
+## Current-schema addendum (2026-12-18)
+
+Giza's schema diverged into its own history at version 36; it is now version 68. The wording below
+that makes 36 sound current belongs to the fork's early maintenance period, not today's database.
+
 > **Since [giza-wallet-removal.md](./giza-wallet-removal.md):** Constraint 2's danger -- one seed's node running in two apps -- no longer applies to Giza, which runs no node. The `bennu/` tags this note keeps were all the wallets', and went with them. D1's merging is recommended to become cherry-picking (W1 there), and Phase 8's mixed group wallet check is replaced by that note's Phase 9.
 
 Giza is a fork of Bennu under a new name and a new reverse-DNS root, `mobi.giza`. The Kotlin

@@ -29,6 +29,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import ist.civil.compose.extensions.toHex
 
+/** Metadata recorded for a client paired with a group bunker. */
+data class PairedBunkerClient(
+    val clientPubKey: HexKey,
+    val name: String? = null,
+    val url: String? = null,
+    val relays: Set<String> = emptySet(),
+)
+
 /**
  * NIP-46 request authorizer for a Giza FROST threshold group bunker.
  *
@@ -54,25 +62,88 @@ class GroupBunkerAuthorizer(
     private val maxSignRequestsPerWindow: Int = DEFAULT_MAX_SIGN_REQUESTS_PER_WINDOW,
     private val rateLimitWindowMs: Long = DEFAULT_RATE_LIMIT_WINDOW_MS,
     private val nowMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val onClientRevoked: suspend (clientPubKey: HexKey?) -> Unit = {},
 ) : Nip46RequestAuthorizer {
 
     private val mutex = Mutex()
     private var currentSecret: String = initialSecret
     private val _pairedClients = MutableStateFlow<Set<HexKey>>(emptySet())
     val pairedClients: StateFlow<Set<HexKey>> = _pairedClients.asStateFlow()
+    private val _pairedClientDetails = MutableStateFlow<List<PairedBunkerClient>>(emptyList())
+    val pairedClientDetails: StateFlow<List<PairedBunkerClient>> = _pairedClientDetails.asStateFlow()
 
     // Per-client sliding window of accepted `sign_event` timestamps (epoch ms).
     private val signTimestamps = mutableMapOf<HexKey, ArrayDeque<Long>>()
 
     private data class PendingSignRequester(
         val clientPubKey: HexKey,
+        val requestId: String,
+        val authorizationGeneration: Long,
         val job: Job?,
         val recordedAtMs: Long,
     )
 
+    private data class ConsumedSignRequest(
+        val requestId: String,
+        val clientPubKey: HexKey,
+        val authorizationGeneration: Long,
+    )
+
+    private data class OutstandingRequest(val requestId: String, val clientPubKey: HexKey)
+
     // Correlates `authorize(clientPubKey, BunkerRequestSign)` to the subsequent `NostrSigner.sign(...)`
     // call running in the same coroutine so post-quorum checks remain scoped to the requester.
     private val pendingSignRequesters = mutableMapOf<String, ArrayDeque<PendingSignRequester>>()
+    private val consumedSignRequests = mutableMapOf<Job, ConsumedSignRequest>()
+    private val outstandingRequests = mutableSetOf<OutstandingRequest>()
+    private val authorizationGenerations = MutableStateFlow<Map<HexKey, Long>>(emptyMap())
+    private var nextAuthorizationGeneration = 0L
+
+    internal fun authorizationGeneration(clientPubKey: HexKey): Long? =
+        authorizationGenerations.value[clientPubKey.lowercase()]
+
+    internal suspend fun responseCorrelation(): GroupBunkerResponseCorrelation? {
+        val callerJob = coroutineContext[Job] ?: return null
+        return mutex.withLock {
+            consumedSignRequests[callerJob]?.let {
+                GroupBunkerResponseCorrelation(it.requestId, it.clientPubKey, it.authorizationGeneration)
+            }
+        }
+    }
+
+    internal suspend fun discardResponseCorrelation(callerJob: Job?) {
+        if (callerJob == null) return
+        mutex.withLock {
+            val consumed = consumedSignRequests.remove(callerJob)
+            val pending = pendingSignRequesters.values.firstNotNullOfOrNull { queue ->
+                queue.firstOrNull { it.job === callerJob }
+            }
+            val requestId = consumed?.requestId ?: pending?.requestId
+            val client = consumed?.clientPubKey ?: pending?.clientPubKey
+            pendingSignRequesters.values.forEach { queue -> queue.removeAll { it.job === callerJob } }
+            if (requestId != null && client != null) {
+                outstandingRequests.remove(OutstandingRequest(requestId, client))
+            }
+        }
+    }
+
+    internal suspend fun completeResponse(correlation: GroupBunkerResponseCorrelation) {
+        mutex.withLock {
+            consumedSignRequests.entries.removeAll {
+                it.value.requestId == correlation.requestId &&
+                    it.value.clientPubKey == correlation.clientPubKey.lowercase()
+            }
+            pendingSignRequesters.values.forEach { queue ->
+                queue.removeAll {
+                    it.requestId == correlation.requestId &&
+                        it.clientPubKey == correlation.clientPubKey.lowercase()
+                }
+            }
+            outstandingRequests.remove(
+                OutstandingRequest(correlation.requestId, correlation.clientPubKey.lowercase()),
+            )
+        }
+    }
 
     override suspend fun isPaired(clientPubKey: HexKey): Boolean =
         clientPubKey.lowercase() in _pairedClients.value
@@ -102,6 +173,9 @@ class GroupBunkerAuthorizer(
                 return@withLock Nip46ConnectDecision.Reject("Maximum connected clients reached for this group bunker")
             }
             _pairedClients.update { it + normalized }
+            upsertClientDetailLocked(PairedBunkerClient(clientPubKey = normalized))
+            authorizationGenerations.update { it + (normalized to nextAuthorizationGeneration) }
+            nextAuthorizationGeneration++
             if (rotateSecretOnPair) {
                 val fresh = secretGenerator()
                 if (fresh.isNotBlank()) {
@@ -113,6 +187,39 @@ class GroupBunkerAuthorizer(
         }
         rotatedTo?.let { onSecretRotated?.invoke(it) }
         return decision
+    }
+
+    /**
+     * Pairs an external app via client-initiated `nostrconnect://` approval without rotating
+     * the bunker's own `bunker://` pairing secret.
+     */
+    suspend fun pairClientInitiated(client: PairedBunkerClient): Result<Long> = mutex.withLock {
+        val normalized = client.clientPubKey.lowercase()
+        val current = _pairedClients.value
+        val existingGeneration = authorizationGenerations.value[normalized]
+        if (normalized !in current && current.size >= maxPairedClients) {
+            return@withLock Result.failure(
+                IllegalStateException("Maximum connected clients reached for this group bunker"),
+            )
+        }
+        val generation = if (existingGeneration != null) {
+            existingGeneration
+        } else {
+            val next = nextAuthorizationGeneration
+            nextAuthorizationGeneration++
+            authorizationGenerations.update { it + (normalized to next) }
+            next
+        }
+        _pairedClients.update { it + normalized }
+        upsertClientDetailLocked(client.copy(clientPubKey = normalized))
+        Result.success(generation)
+    }
+
+    private fun upsertClientDetailLocked(detail: PairedBunkerClient) {
+        _pairedClientDetails.update { list ->
+            val filtered = list.filterNot { it.clientPubKey == detail.clientPubKey }
+            filtered + detail
+        }
     }
 
     override suspend fun authorize(
@@ -142,7 +249,7 @@ class GroupBunkerAuthorizer(
                     tags = request.event.tags,
                     content = request.event.content,
                 )
-                claimSignBudgetAndRecordRequester(normalized, fingerprint, callerJob)
+                claimSignBudgetAndRecordRequester(normalized, request.id, fingerprint, callerJob)
             }
 
             // Threshold group bunker intentionally refuses all ECDH operations.
@@ -157,11 +264,18 @@ class GroupBunkerAuthorizer(
 
     private suspend fun claimSignBudgetAndRecordRequester(
         normalizedClient: HexKey,
+        requestId: String,
         fingerprint: String,
         callerJob: Job?,
     ): Boolean = mutex.withLock {
         if (normalizedClient !in _pairedClients.value) return false
-        if (maxSignRequestsPerWindow <= 0) return false
+        val generation = authorizationGenerations.value[normalizedClient] ?: return false
+        val outstanding = OutstandingRequest(requestId, normalizedClient)
+        if (!outstandingRequests.add(outstanding)) return false
+        if (maxSignRequestsPerWindow <= 0) {
+            outstandingRequests.remove(outstanding)
+            return false
+        }
         val now = nowMillis()
         val cutoff = now - rateLimitWindowMs
         pruneExpiredPendingLocked(cutoff)
@@ -170,11 +284,20 @@ class GroupBunkerAuthorizer(
             window.removeFirst()
         }
         if (window.size >= maxSignRequestsPerWindow) {
+            outstandingRequests.remove(outstanding)
             return false
         }
         window.addLast(now)
         val queue = pendingSignRequesters.getOrPut(fingerprint) { ArrayDeque() }
-        queue.addLast(PendingSignRequester(clientPubKey = normalizedClient, job = callerJob, recordedAtMs = now))
+        queue.addLast(
+            PendingSignRequester(
+                clientPubKey = normalizedClient,
+                requestId = requestId,
+                authorizationGeneration = generation,
+                job = callerJob,
+                recordedAtMs = now,
+            ),
+        )
         true
     }
 
@@ -212,6 +335,13 @@ class GroupBunkerAuthorizer(
             if (queue.isEmpty()) {
                 pendingSignRequesters.remove(fingerprint)
             }
+            if (matched != null && callerJob != null) {
+                consumedSignRequests[callerJob] = ConsumedSignRequest(
+                    matched.requestId,
+                    matched.clientPubKey,
+                    matched.authorizationGeneration,
+                )
+            }
             matched?.clientPubKey
         }
     }
@@ -221,7 +351,8 @@ class GroupBunkerAuthorizer(
         while (mapIter.hasNext()) {
             val (_, queue) = mapIter.next()
             while (queue.isNotEmpty() && queue.first().recordedAtMs < cutoffMs) {
-                queue.removeFirst()
+                val expired = queue.removeFirst()
+                outstandingRequests.remove(OutstandingRequest(expired.requestId, expired.clientPubKey))
             }
             if (queue.isEmpty()) {
                 mapIter.remove()
@@ -244,22 +375,40 @@ class GroupBunkerAuthorizer(
         val normalized = clientPubKey.lowercase()
         mutex.withLock {
             _pairedClients.update { it - normalized }
+            _pairedClientDetails.update { list -> list.filterNot { it.clientPubKey == normalized } }
             signTimestamps.remove(normalized)
             val mapIter = pendingSignRequesters.entries.iterator()
             while (mapIter.hasNext()) {
                 val (_, queue) = mapIter.next()
+                queue.filter { it.clientPubKey == normalized }.forEach {
+                    outstandingRequests.remove(OutstandingRequest(it.requestId, it.clientPubKey))
+                }
                 queue.removeAll { it.clientPubKey == normalized }
                 if (queue.isEmpty()) mapIter.remove()
             }
+            consumedSignRequests.entries.removeAll { it.value.clientPubKey == normalized }
+            outstandingRequests.removeAll { it.clientPubKey == normalized }
+            authorizationGenerations.update { it - normalized }
         }
+        onClientRevoked(normalized)
     }
 
     suspend fun revokeAll() {
         mutex.withLock {
             _pairedClients.value = emptySet()
+            _pairedClientDetails.value = emptyList()
             signTimestamps.clear()
+            pendingSignRequesters.values.forEach { queue ->
+                queue.forEach {
+                    outstandingRequests.remove(OutstandingRequest(it.requestId, it.clientPubKey))
+                }
+            }
             pendingSignRequesters.clear()
+            consumedSignRequests.clear()
+            outstandingRequests.clear()
+            authorizationGenerations.value = emptyMap()
         }
+        onClientRevoked(null)
     }
 
     private fun constantTimeEquals(a: String, b: String): Boolean {

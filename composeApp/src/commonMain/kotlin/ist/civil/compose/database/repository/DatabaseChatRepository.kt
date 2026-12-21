@@ -20,6 +20,7 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
+import ist.civil.compose.nostr.DeliveryReceipt
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import ist.civil.compose.ui.view.model.matchesSigningRequest
@@ -513,45 +514,37 @@ class DatabaseChatRepository(
 
     override fun observeNip17RumorAliasesByChatRoomId(chatRoomId: String): Flow<Map<HexKey, HexKey>> =
         database.giftWrapPayloadDao()
-            .observeByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND)
-            .map { payloads ->
-                buildMap {
-                    for (payload in payloads) {
-                        val localId = payload.id.lowercase()
-                        val rumorId = payload.rumorEventId()
-                        if (rumorId != localId) {
-                            put(rumorId, localId)
-                        }
-                    }
-                }
-            }
+            .observeFiledByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND)
+            .map { it.toRumorAliasMap() }
 
     override fun observeChatReactionsByChatRoomId(chatRoomId: String): Flow<List<ChatReaction>> =
         combine(
             database.chatReactionDao().observeByChatRoomId(chatRoomId),
-            database.giftWrapPayloadDao().observeByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND),
+            database.giftWrapPayloadDao().observeFiledByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND),
         ) { reactions, nip17MessagePayloads ->
             // Inbound NIP-17 messages store `ChatMessage.giftWrapPayloadId = seal.id`, while
             // NIP-25 reactions reference the canonical NIP-59 rumor hash. Map rumor -> local row id
             // for UI attachment without mutating stored protocol IDs.
-            val payloadIdByRumorId = buildMap {
-                for (payload in nip17MessagePayloads) {
-                    val localId = payload.id.lowercase()
-                    val rumorId = payload.rumorEventId()
-                    if (rumorId != localId) {
-                        put(rumorId, localId)
-                    }
-                }
-            }
+            val payloadIdByRumorId = nip17MessagePayloads.toRumorAliasMap()
             if (payloadIdByRumorId.isEmpty()) {
                 reactions
             } else {
                 reactions.map { reaction ->
-                    val mappedTarget = payloadIdByRumorId[reaction.targetEventId]
+                    val mappedTarget = payloadIdByRumorId[reaction.targetEventId.lowercase()]
                     if (mappedTarget != null) reaction.copy(targetEventId = mappedTarget) else reaction
                 }
             }
         }
+
+    private fun List<GiftWrapPayload>.toRumorAliasMap(): Map<HexKey, HexKey> = buildMap {
+        for (payload in this@toRumorAliasMap) {
+            val localId = payload.id.lowercase()
+            val rumorId = payload.rumorEventId()
+            if (rumorId != localId) {
+                put(rumorId, localId)
+            }
+        }
+    }
 
     override suspend fun toggleReaction(
         localChatRoom: LocalChatRoom,
@@ -1099,6 +1092,13 @@ class DatabaseChatRepository(
     ) {
         logger.d("sendChatMessage: room=${localChatRoom.chatRoom.id.take(8)}… kind=$messageType dm=${directMessageRecipientPublicKey != null}")
         val mlsGroup = localChatRoom.chatRoom.toMlsGroup()
+        // In a Marmot group, a sender with receipts on asks for them on each message. That is also
+        // how the other members know this device understands one, and a receipt goes into a group
+        // only once every member asks (docs/delivery-receipts.md, R2). A NIP-17 chat does not ask,
+        // for now (R8). The tag is hashed into the id like any other.
+        val asksForReceipts = mlsGroup != null &&
+            DeliveryReceiptSettingsStore(database).isEnabled(localChatRoom.chatRoom.userPublicKey)
+        fun Array<Array<String>>.withReceiptRequest() = if (asksForReceipts) DeliveryReceipt.withRequest(this) else this
 
         if (mlsGroup != null) {
             // Resolved before anything is written. A recipient outside the room cannot be
@@ -1141,7 +1141,7 @@ class DatabaseChatRepository(
             }
             val effectiveReplyToMessageId = if (directMessageRecipient == null) replyToMessageId else null
 
-            val marmotInnerEventTags = directMessageRecipient?.let { recipient ->
+            val marmotInnerEventTags = (directMessageRecipient?.let { recipient ->
                 arrayOf(
                     PTag.assemble(
                         recipient.participantPublicKey,
@@ -1160,7 +1160,7 @@ class DatabaseChatRepository(
                                 ?.relayHint
                         }
                     )
-                )
+                )).withReceiptRequest()
 
             // For a direct message the queued row IS the rumor the wrap will carry, so
             // this id is the one the recipient arrives at after unwrapping -- and, on the
@@ -1220,9 +1220,18 @@ class DatabaseChatRepository(
                     localParticipant.participant.relayHint?.let { NormalizedRelayUrl(it) }
                 )
             }
-            val canonicalReplyToEventId = replyToEventId?.let { id ->
-                database.giftWrapPayloadDao().getById(id)?.rumorEventId()
-                    ?: ist.civil.compose.nostr.ChatReplies.normalizeEventIdOrNull(id)
+            val canonicalReplyToEventId = if (directMessageRecipientPublicKey == null) {
+                replyToEventId?.let { id ->
+                    database.giftWrapPayloadDao().getById(id)?.rumorEventId()
+                        ?: ist.civil.compose.nostr.ChatReplies.normalizeEventIdOrNull(id)
+                }
+            } else {
+                null
+            }
+            val effectiveReplyToMessageId = if (directMessageRecipientPublicKey == null) {
+                replyToMessageId
+            } else {
+                null
             }
             val baseTags = (
                 receiverTags + ist.civil.compose.nostr.ChatReplies.assembleReplyTags(canonicalReplyToEventId)
@@ -1255,22 +1264,24 @@ class DatabaseChatRepository(
                 chatRoomId = localChatRoom.chatRoom.id,
                 publicKey = localChatRoom.chatRoom.userPublicKey
             )
-            database.giftWrapPayloadDao().upsert(payload)
+            database.withWriteTransaction {
+                database.giftWrapPayloadDao().upsert(payload)
 
-            database.chatMessageDao().upsert(
-                ChatMessage(
-                    content = text,
-                    chatRoomId = localChatRoom.chatRoom.id,
-                    senderPublicKey = localChatRoom.chatRoom.userPublicKey,
-                    isUserMessage = true,
-                    giftWrapPayloadId = giftWrapPayloadId,
-                    marmotGroupEventId = null,
-                    marmotInnerEventId = null,
-                    replyToMessageId = replyToMessageId,
-                    replyToEventId = canonicalReplyToEventId,
-                    expiresAt = payload.expiresAt,
+                database.chatMessageDao().upsert(
+                    ChatMessage(
+                        content = text,
+                        chatRoomId = localChatRoom.chatRoom.id,
+                        senderPublicKey = localChatRoom.chatRoom.userPublicKey,
+                        isUserMessage = true,
+                        giftWrapPayloadId = giftWrapPayloadId,
+                        marmotGroupEventId = null,
+                        marmotInnerEventId = null,
+                        replyToMessageId = effectiveReplyToMessageId,
+                        replyToEventId = canonicalReplyToEventId,
+                        expiresAt = payload.expiresAt,
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -1324,6 +1335,13 @@ class DatabaseChatRepository(
         nostrSignerSync: NostrSignerSync
     ) {
         sealGiftWrapPayload(giftWrapPayload, NostrSignerInternal(nostrSignerSync.keyPair))
+    }
+
+    override fun observeOldestOwedDeliveryReceipt(publicKey: HexKey): Flow<kotlin.time.Instant?> =
+        database.deliveryReceiptDao().observeOldestUnsent(publicKey)
+
+    override suspend fun flushDeliveryReceipts(publicKey: HexKey): Int = database.withWriteTransaction {
+        ist.civil.compose.managers.DeliveryReceipts.flush(database, publicKey).size
     }
 
     override suspend fun sealGiftWrapPayload(

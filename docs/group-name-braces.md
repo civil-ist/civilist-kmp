@@ -4,7 +4,7 @@ A phased plan to change how a Marmot room's name looks: `&Ekklesia` becomes `{Ek
 A confederation, which has had no mark until now, is drawn with doubled braces:
 `{{Hellenic league}}`. The braces are **cosmetic**. The database stores the bare name,
 `Ekklesia`, and the braces go on only where the name is drawn. This changes the model that
-[group-name-prefix.md](./group-name-prefix.md) set up, where the mark was part of the name
+[group-name-prefix.md](./retired/group-name-prefix.md) set up, where the mark was part of the name
 and was written into `ChatRoom.subject`, the MLS group state and signed certificates.
 
 **Built**, phases 0-6, one commit each on `claude/group-name-prefix-suffix-a3a11a`. The
@@ -80,7 +80,7 @@ With a bare name in storage, the character is two constants, and changing it aga
 nothing on disk.
 
 **Why doubled for a confederation.** A confederation is a group of groups
-([confederation.md](./confederation.md)), and the doubled braces say that: one more level of
+([confederation.md](./retired/confederation.md)), and the doubled braces say that: one more level of
 nesting. Its names appear in the same places as group names: transcript lines, the
 confederation screens, and lists of what a group belongs to. Single braces would make the
 two look alike.
@@ -564,12 +564,12 @@ is stored.
 
 ### Phase 6. The docs
 
-- [group-name-prefix.md](./group-name-prefix.md): add a line under its status saying that
+- [group-name-prefix.md](./retired/group-name-prefix.md): add a line under its status saying that
   the mark is now drawn and not stored, pointing here. Leave its body alone, because it is
   the record of the `&` change.
 - [shared-key-ceremony.md](./shared-key-ceremony.md) (~202), [subgroups.md](./subgroups.md)
-  (~761), [confederation.md](./confederation.md) (Phase 13's row),
-  [nip17-multiple-ceremonies.md](./nip17-multiple-ceremonies.md) (32, 67, 526–537) and
+  (~761), [confederation.md](./retired/confederation.md) (Phase 13's row),
+  [nip17-multiple-ceremonies.md](./retired/nip17-multiple-ceremonies.md) (32, 67, 526–537) and
   [automatic-key-ceremony.md](./automatic-key-ceremony.md) (490–492): say the room *is
   called* `Ekklesia` and *shows as* `{Ekklesia}` where they describe today's behaviour.
   Leave quotations of earlier output alone.

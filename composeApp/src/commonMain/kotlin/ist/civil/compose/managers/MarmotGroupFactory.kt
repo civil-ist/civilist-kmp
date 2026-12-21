@@ -136,6 +136,7 @@ object MarmotGroupFactory {
                         description = describedRoom.truncatedToBytesKeepingTail(GroupProfileV1.DESCRIPTION_MAX_BYTES),
                     ),
                     additionalAdmins = admins.filterNot { it == creatorHex }.map { it.hexToByteArray() },
+                    supportedComponents = CIVILIST_ORDINARY_SUPPORTED_COMPONENTS,
                 )
                 Created(group = group, routingId = routingId.toHexKey(), profile = profile)
             }

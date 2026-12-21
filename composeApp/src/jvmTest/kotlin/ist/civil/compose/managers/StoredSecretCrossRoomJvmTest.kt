@@ -640,6 +640,96 @@ class StoredSecretCrossRoomJvmTest {
     }
 
     @Test
+    fun `custom-path governed room without key state deals records and retires while rejecting a rogue hosted ceremony`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val customPath = listOf(9420L, 7L, 0L)
+        val preCeremonyRoomId = "custom-full-pre".padEnd(64, 'e')
+        val governed = StoredSecretNetwork(
+            n = 3,
+            t = 2,
+            ceremonyRoomId = preCeremonyRoomId,
+            derivationPath = customPath,
+        )
+        try {
+            val (alice, bob) = governed.all()
+            governed.devices.forEach { device ->
+                // The room also hosts a complete, but non-deriving, ceremony. It must never win
+                // completedKey merely because its chatRoomId equals the governed room id.
+                device.db.dkgSessionDao().upsert(
+                    DkgSession(
+                        id = "custom-rogue-${device.index}".padEnd(64, '4'),
+                        chatRoomId = governed.roomId,
+                        coordinatorPublicKey = alice.publicKey,
+                        userPublicKey = device.publicKey,
+                        threshold = 2,
+                        participantCount = 3,
+                        stage = DkgRitualStage.COMPLETE,
+                        hostPublicKey = governed.hostKeys[device.index],
+                        round1Random = "1".repeat(64),
+                        round2AuxRandom = "2".repeat(64),
+                        thresholdPublicKey = otherMaterial.thresholdPublicKey.value.toHex(),
+                        secretShare = otherMaterial.secretShares[governed.idOf[device.index]].value.toHex(),
+                        publicShares = otherMaterial.publicShares.joinToString(",") { it.value.toHex() },
+                        participantPublicKeys = DkgSession.formatParticipants(governed.holders.toSet()),
+                    )
+                )
+                assertEquals(governed.ceremonyId, FrostSigningManager.completedKey(device.db, governed.roomId)?.id)
+            }
+
+            val dealt = StoredSecretManager.deal(
+                alice.db,
+                alice.room,
+                alice.publicKey,
+                alice.privateKey,
+                StoredSecretType.OPAQUE,
+                "Custom path secret",
+                "custom path plaintext",
+            )
+            governed.pump()
+            assertEquals(StoredSecretState.AWAITING_RECORD, alice.secret(dealt.id)!!.state)
+            governed.approveAllSigning()
+            governed.devices.forEach { assertEquals(StoredSecretState.HELD, it.secret(dealt.id)!!.state) }
+
+            StoredSecretManager.proposeRetire(bob.db, bob.room, bob.publicKey, dealt.id)
+            governed.pump()
+            governed.approveAllSigning()
+            governed.devices.forEach {
+                assertEquals(StoredSecretState.RETIRED, it.secret(dealt.id)!!.state)
+                assertNull(it.db.dkgSessionDao().getSessionById(dealt.id)!!.secretShare)
+            }
+        } finally {
+            governed.close()
+        }
+    }
+
+    @Test
+    fun `wrong-room wallet proposal for a dealt key writes no session transcript or outbound message`() = runBlocking<Unit> {
+        val secret = held(StoredSecretType.NSEC)
+        val (alice, bob) = network.devices
+        val (bobsOther, _) = otherRoom(bob)
+        val beforeTranscript = bob.db.chatMessageDao().getChatMessagesByChatRoomId(otherRoomId).size
+        val sessionId = "ab".repeat(32)
+        val proposal = event(
+            kind = FrostSigningEvents.TRANSACTION_PROPOSAL,
+            author = alice.publicKey,
+            content = "wallet proposal",
+            tags = arrayOf(FrostKeyTag.assemble(secret.id), FrostSessionIdTag.assemble(sessionId)),
+        )
+
+        FrostSigningManager.processSigningPayload(bob.db, bobsOther, proposal, bob.publicKey, bob.privateKey)
+
+        assertNull(bob.db.frostSigningSessionDao().getSessionById(sessionId))
+        assertTrue(bob.db.frostSigningSessionDao().getItems(sessionId).isEmpty())
+        assertTrue(bob.db.frostSigningSessionDao().getMessagesForSession(sessionId).isEmpty())
+        assertEquals(beforeTranscript, bob.db.chatMessageDao().getChatMessagesByChatRoomId(otherRoomId).size)
+        assertTrue(
+            bob.db.marmotInnerEventDao()
+                .getByChatRoomAndKinds(otherRoomId, FrostSigningEvents.ALL.toList())
+                .isEmpty()
+        )
+    }
+
+    @Test
     fun `formatStoredSecretNpub formats hex pubkey as npub and falls back on non-hex input`() {
         assertEquals(
             "npub1kvnt3gauh2psa8cqns3kkjc6ppsx58exqtqet5p9tnhf92fh8unqah26ky",

@@ -1,5 +1,28 @@
 # Subgroups
 
+## Current contract addendum (2026-12-18)
+
+A new subgroup needs **two admins in total, the coordinator included**, so the picker asks for one
+other person. `SubgroupManager.MINIMUM_ADMINS` aliases `Quorum.MINIMUM_GROUP_SIZE`, which is `2`;
+the smallest subgroup therefore has threshold range `2..2`. The picker initializes the threshold
+to `Quorum.MINIMUM`, not the majority-based `Quorum.default`. The three-admin rule below is the
+original plan, superseded by the two-person governed-group change.
+
+The optional parent-identity line proposed for `SharedKeyDerivation.describe` was not built. The
+description contains purpose and path only; parentage is resolved from local
+`GroupKeyState.parentChatRoomId`. A late joiner without that key state receives no parent identity
+or link, rather than the “Parent group: …” hint described below.
+
+The skipped-key objection is closed: mls-kmp carries skipped keys into saved state, and
+`MarmotEngine.processGroupEvent` persists that state after application messages. Prior-epoch
+application messages remain a separate boundary: `RetainedEpochAppGuard` rejects them rather than
+permitting unverified decryption.
+
+The visibility rule for **Add subgroup** is split rather than admin-only: `canAddSubgroup` checks
+Marmot signing capability and wallet policy, so a share-holding member can open the picker.
+`SubgroupManager.refuseSubgroup` performs the admin check there and refuses a non-admin. Hidden
+versus refused happens at different stages, not one predicate at the button.
+
 > **Since [giza-wallet-removal.md](./giza-wallet-removal.md):** Giza certifies plain subgroups only. The wallet policy and guardian keys a certificate can carry are Bennu's: Giza writes neither, does not offer a subgroup under a parent whose certificate says `wallet=guarded`, and does not join a guarded subgroup's ceremony.
 
 A group makes another group, and the child can prove where it came from. This is
@@ -760,7 +783,7 @@ certificate so the parent's admins approve something legible.
 
 `MarmotGroupName.bare` takes any mark off it, and the app draws it as `{name}`
 ([group-name-braces.md](./group-name-braces.md); a stored `&` before that, and a `#`
-before [group-name-prefix.md](./group-name-prefix.md)). The field frames what is typed
+before [group-name-prefix.md](./retired/group-name-prefix.md)). The field frames what is typed
 in braces rather than putting them in it, so the caret does not move under somebody
 mid-word, and the bare name is what goes down — since Phase 10 onto `DkgSession.subject`, which
 is where a ceremony held in somebody else's room has to keep it. The subgroup's
@@ -938,7 +961,7 @@ second is refused rather than silently returning the first's key.
 
 ## Phase 10 — the ceremony moves into the parent's room
 
-*Followed up by [ceremony-creation.md](./ceremony-creation.md): with the
+*Followed up by [ceremony-creation.md](./retired/ceremony-creation.md): with the
 ceremony in the parent's room, the shared-key screen's "Start key ceremony"
 offered a whole-room ceremony there, and a failed subgroup was retried as one.
 A Marmot room now refuses a ceremony of its own, and a failed subgroup is tried

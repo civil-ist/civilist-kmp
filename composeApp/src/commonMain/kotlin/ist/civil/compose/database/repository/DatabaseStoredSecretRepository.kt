@@ -87,4 +87,15 @@ class DatabaseStoredSecretRepository(
         val (me, seed) = signer()
         StoredSecretRecoveryManager.reveal(database, requestId, me, seed)
     }.getOrNull()
+
+    override suspend fun forget(requestId: String) {
+        val recovery = database.storedSecretDao().getRecovery(requestId) ?: return
+        val localOwner = database.storedSecretDao().getById(recovery.secretId)?.userPublicKey ?: return
+        StoredSecretRecoveryManager.forget(database, requestId, localOwner)
+    }
+
+    override suspend fun forgetForSecret(secretId: String) {
+        val localOwner = database.storedSecretDao().getById(secretId)?.userPublicKey ?: return
+        StoredSecretRecoveryManager.forgetForSecret(database, secretId, localOwner)
+    }
 }

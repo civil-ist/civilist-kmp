@@ -20,7 +20,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
+import ist.civil.compose.ui.composable.widgets.UiTestTags
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -189,7 +191,9 @@ class ChatRoomListViewModel(
                                     key = { it.chatRoom.id }
                                 ) { localChatRoom ->
                                     Card(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag(UiTestTags.chatRoomItem(localChatRoom.chatRoom.id)),
                                         onClick = {
                                             onNavigateToDirectMessageDetail.invoke(
                                                 ist.civil.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute(

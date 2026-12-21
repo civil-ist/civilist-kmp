@@ -7,10 +7,12 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import ist.civil.compose.database.model.GroupDmOutbound
 import ist.civil.compose.database.model.NostrEvent
@@ -35,21 +37,33 @@ class GroupDmPublisher(
     private val transport: EventPublishTransport,
     private val firstRetry: Duration = 1.minutes,
     private val lastRetry: Duration = 30.minutes,
+    private val now: () -> kotlin.time.Instant = { Clock.System.now() },
 ) {
     private val logger = Logger.withTag("GroupDmPublisher")
 
-    /** Runs until cancelled. */
+    /** Runs until cancelled. Each emission publishes due rows and interrupts backoff sleeps on new arrivals. */
     suspend fun run() {
         repository.observeOwed().collectLatest { owed ->
-            var wait = firstRetry
-            var remaining = owed
-            while (remaining.isNotEmpty()) {
-                remaining = remaining.filterNot { publish(it) }
-                if (remaining.isEmpty()) break
-                logger.w("${remaining.size} direct message event(s) not yet taken by any relay; trying again in $wait")
-                remaining.forEach { repository.markAttempt(it, Clock.System.now() + wait) }
-                delay(wait)
-                wait = minOf(wait * 2, lastRetry)
+            while (owed.isNotEmpty()) {
+                val current = now()
+                val due = owed
+                    .filter { it.nextAttemptAt == null || it.nextAttemptAt <= current }
+                    .sortedBy { it.nextAttemptAt ?: kotlin.time.Instant.DISTANT_PAST }
+                if (due.isEmpty()) {
+                    val next = owed.mapNotNull { it.nextAttemptAt }.minOrNull() ?: return@collectLatest
+                    delay((next - current).coerceAtLeast(Duration.ZERO))
+                    continue
+                }
+                val row = due.first()
+                if (!publish(row)) {
+                    var wait = firstRetry
+                    repeat(row.attempts.coerceAtLeast(0)) { wait = minOf(wait * 2, lastRetry) }
+                    val next = now() + wait
+                    logger.w("Direct message event was not taken by any relay; trying again in $wait")
+                    repository.markAttempt(row, next)
+                }
+                // Attempt/published updates re-emit owed rows; exit this emission pass so we don't spin on a stale snapshot.
+                return@collectLatest
             }
         }
     }
@@ -80,10 +94,13 @@ class GroupDmPublisher(
             throw e
         } catch (e: Throwable) {
             logger.e("Could not send ${event.id.take(8)} of kind ${event.kind}", e)
-        }
-        if (accepted) {
-            repository.markPublished(outbound, Clock.System.now())
-            logger.i("${event.id.take(8)} of kind ${event.kind} is on a relay")
+        } finally {
+            if (accepted) {
+                withContext(NonCancellable) {
+                    repository.markPublished(outbound, now())
+                }
+                logger.i("${event.id.take(8)} of kind ${event.kind} is on a relay")
+            }
         }
         return accepted
     }

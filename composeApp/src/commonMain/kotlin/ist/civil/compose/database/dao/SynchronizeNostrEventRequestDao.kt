@@ -41,9 +41,24 @@ interface SynchronizeNostrEventRequestDao {
     @Query("UPDATE SynchronizeNostrEventRequest SET status = :status, updatedAt = :updatedAt WHERE id = :id AND status = 'sent'")
     suspend fun markCompleteIfSent(id: String, status: String, updatedAt: kotlin.time.Instant): Int
 
+    @Query("UPDATE SynchronizeNostrEventRequest SET status = 'pending', updatedAt = :updatedAt WHERE id = :id AND status = 'sent'")
+    suspend fun resetSentToPending(id: String, updatedAt: kotlin.time.Instant): Int
+
+    @Query("UPDATE SynchronizeNostrEventRequest SET status = 'pending', updatedAt = :updatedAt WHERE status = 'sent'")
+    suspend fun requeueStaleSentSyncRequests(updatedAt: kotlin.time.Instant): Int
+
+    @Query("UPDATE SynchronizeNostrEventRequest SET status = 'processed', nostrEventId = COALESCE(:nostrEventId, nostrEventId), updatedAt = :updatedAt WHERE id = :id AND status IN ('pending', 'sent')")
+    suspend fun markProcessedIfUnsettled(id: String, updatedAt: kotlin.time.Instant, nostrEventId: String? = null): Int
+
+    @Query("SELECT COUNT(*) FROM SynchronizeNostrEventRequest WHERE status IN ('pending', 'sent') AND relayURL = :relayURL AND id LIKE :idPattern AND id != :excludeId")
+    suspend fun countActiveDeviceGroupRetries(idPattern: String, relayURL: String, excludeId: String): Int
+
     @Insert
     suspend fun insert(synchronizeNostrEventRequests: List<ist.civil.compose.database.model.SynchronizeNostrEventRequest>)
 
     @Query("SELECT * FROM SynchronizeNostrEventRequest")
     suspend fun getAll(): List<ist.civil.compose.database.model.SynchronizeNostrEventRequest>
+
+    @Query("SELECT * FROM SynchronizeNostrEventRequest WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): ist.civil.compose.database.model.SynchronizeNostrEventRequest?
 }

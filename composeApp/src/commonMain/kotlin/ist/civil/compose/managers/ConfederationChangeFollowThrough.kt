@@ -108,9 +108,15 @@ object ConfederationChangeFollowThrough {
                     EventHasher.hashId(event.pubKey, event.createdAt, event.kind, event.tags, event.content) == change.eventId &&
                     ConfederationSigningManager.acceptedChangeId(database, attempt) == change.id
             }
-        if (attempts.any { it.isRunning || it.stage == ConfederationSigningStage.COMPLETE }) return@withLock null
+        attempts.filter { it.isRunning }.forEach { attempt ->
+            ConfederationSigningManager.expireIfStalled(database, attempt, actor, now)
+        }
+        val currentAttempts = attempts.map { attempt ->
+            database.confederationCeremonyDao().getAttempt(attempt.confederationId, attempt.id) ?: attempt
+        }
+        if (currentAttempts.any { it.isRunning || it.stage == ConfederationSigningStage.COMPLETE }) return@withLock null
 
-        val failures = attempts.filter { it.stage == ConfederationSigningStage.FAILED }
+        val failures = currentAttempts.filter { it.stage == ConfederationSigningStage.FAILED }
         val since = if (failures.isEmpty()) {
             arrivalOfThreshold(database, change.confederation, vouchers.map { it.id }.toSet(), held.plan.proposal.threshold) ?: return@withLock null
         } else {

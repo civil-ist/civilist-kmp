@@ -1,5 +1,22 @@
 # Notifications, and the sync that has to run for them
 
+## Current behavior addendum (2026-12-18)
+
+Desktop is an explicit exception to the default room/sender/text rule. AWT tray posts cannot be
+withdrawn reliably, so `DesktopNotifier` emits only generic app/category text and
+`NotificationDispatcher` suppresses message text wherever reliable withdrawal is unavailable.
+
+Needs-you classification also includes stored-secret recovery and agent approval. The blanket
+“never carries proposal content” rule has an agent-approval exception: `AgentApprovals.previewText`
+can include the request's reason. Grouping is per **room and category**, and the dispatcher—not
+`NotificationPolicy`—owns the unarmed gate.
+
+`backgroundSync` is on in development and **off by default in release**, with packaged-JVM opt-in
+through `-Dgiza.experimental=true`. Notifications while the app runs are not behind that flag.
+Built/JVM-tested behavior should not be read as completed device validation on every platform. The
+exhaustive classifier test is named `NotificationClassifierJvmTest`, not
+`NotificationClassifierTest`.
+
 A plan for three things Giza cannot do today:
 
 1. **Say that something arrived.** A message, a group that added you, or a signing session

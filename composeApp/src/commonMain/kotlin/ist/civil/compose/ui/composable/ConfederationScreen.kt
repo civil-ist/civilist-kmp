@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import ist.civil.compose.bunker.BunkerSanitizer
 import ist.civil.compose.extensions.toFormattedTimeAndDateString
 import ist.civil.compose.extensions.toNpub
 import ist.civil.compose.nostr.confederation.ConfederationChangeState
@@ -426,12 +427,14 @@ internal fun proposalIcon(kind: Int): ImageVector = when (kind) {
 
 /** A proposal in a line: a profile by the name it would give, a post by its words, the charter as itself. */
 @Composable
-internal fun proposalHeadline(change: ConfederationChangeStatements.Change): String = when (change.kind) {
-    MetadataEvent.KIND -> ist.civil.compose.managers.ConfederationChangeRefusal.metadataOf(change.event)?.anyName()?.takeIf { it.isNotBlank() }
-        ?: stringResource(Res.string.no_name_on_this_profile)
-    ConfederationKinds.CHARTER -> stringResource(Res.string.proposal_charter_headline)
-    else -> change.event.content
-}
+internal fun proposalHeadline(change: ConfederationChangeStatements.Change): String = BunkerSanitizer.clean(
+    when (change.kind) {
+        MetadataEvent.KIND -> ist.civil.compose.managers.ConfederationChangeRefusal.metadataOf(change.event)?.anyName()?.takeIf { it.isNotBlank() }
+            ?: stringResource(Res.string.no_name_on_this_profile)
+        ConfederationKinds.CHARTER -> stringResource(Res.string.proposal_charter_headline)
+        else -> change.event.content
+    }
+)
 
 @Composable
 internal fun problemText(problem: ChangeProblem): String = when (problem) {

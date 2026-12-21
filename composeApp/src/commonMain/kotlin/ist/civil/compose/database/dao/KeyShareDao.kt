@@ -1,6 +1,8 @@
 package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
+import androidx.room3.Insert
+import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
 import androidx.room3.Upsert
 import kotlinx.coroutines.flow.Flow
@@ -35,4 +37,7 @@ interface KeyShareDao {
 
     @Upsert
     suspend fun upsert(members: List<KeyShareMember>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(members: List<KeyShareMember>)
 }

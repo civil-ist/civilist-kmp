@@ -25,6 +25,7 @@ object KeyedRoomPathParser {
         return path.removePrefix("m/")
             .split("/")
             .map { segment ->
+                if (segment.isEmpty() || segment.any { it !in '0'..'9' }) return null
                 val index = segment.toLongOrNull() ?: return null
                 if (index !in INDEX_RANGE) return null
                 index

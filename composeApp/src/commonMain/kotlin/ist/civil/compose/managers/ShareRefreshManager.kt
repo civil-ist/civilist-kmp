@@ -19,6 +19,7 @@ import fr.acinq.secp256k1.ChilldkgFault
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
+import ist.civil.compose.bunker.GroupBunkerKeyLifecycle
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.model.ChatMessage
 import ist.civil.compose.database.model.DkgSession
@@ -876,6 +877,34 @@ object ShareRefreshManager {
      * before becomes retiring -- its share is deleted in Phase 8, once the group has
      * signed with the new one.
      */
+    internal suspend fun affectedBunkerKeysForRefresh(
+        database: CivilistDatabase,
+        key: DkgSession,
+        session: ShareRefreshSession,
+    ): List<String> {
+        val signAsId = if (key.origin == ist.civil.compose.database.model.types.KeyOrigin.DEALT) key.id else null
+        val affectedRoomIds = linkedSetOf(session.chatRoomId, key.chatRoomId)
+        if (signAsId == null) {
+            key.thresholdPublicKey?.let { thresholdPubKey ->
+                runCatching { SharedKeyDerivation.marmotGroupId(thresholdPubKey) }
+                    .getOrNull()
+                    ?.let(affectedRoomIds::add)
+            }
+            val knownRoomIds = linkedSetOf<String>().apply {
+                addAll(database.chatRoomDao().getChatRoomListByUserPublicKey(session.userPublicKey).map { it.chatRoom.id })
+                addAll(database.chatRoomDao().getChatRoomIdsWithMlsState())
+            }
+            for (roomId in knownRoomIds) {
+                if (roomId !in affectedRoomIds && FrostSigningManager.isRoomCeremonyKey(database, roomId, key)) {
+                    affectedRoomIds += roomId
+                }
+            }
+        }
+        return affectedRoomIds.map { roomId ->
+            ist.civil.compose.bunker.GroupBunkerManager.bunkerKey(roomId, signAsId)
+        }
+    }
+
     private suspend fun activate(database: CivilistDatabase, key: DkgSession, base: ShareGenerations.Shares, session: ShareRefreshSession, recovery: ByteVector, isRecipient: Boolean) {
         val now = Clock.System.now()
         val next = session.baseGeneration + 1
@@ -887,19 +916,22 @@ object ShareRefreshManager {
         } else {
             val public = FrostRefresh.publicRecover(recovery)
             if (!public.fault.isOk) throw IllegalStateException("the certified recovery data does not recover")
-            dao.upsert(
-                KeyShareGeneration(
-                    dkgSessionId = key.id,
-                    generation = next,
-                    secretShare = null,
-                    publicShares = public.newPublicShares!!.joinToString(",") { it.value.toHex() },
-                    state = ShareGenerationState.ACTIVE,
-                    refreshSessionId = session.id,
-                    recoveryData = recovery.toHex(),
-                    activatedAt = now,
+            val bunkerKeys = affectedBunkerKeysForRefresh(database, key, session)
+            GroupBunkerKeyLifecycle.withKeysRevoked(bunkerKeys) {
+                dao.upsert(
+                    KeyShareGeneration(
+                        dkgSessionId = key.id,
+                        generation = next,
+                        secretShare = null,
+                        publicShares = public.newPublicShares!!.joinToString(",") { it.value.toHex() },
+                        state = ShareGenerationState.ACTIVE,
+                        refreshSessionId = session.id,
+                        recoveryData = recovery.toHex(),
+                        activatedAt = now,
+                    )
                 )
-            )
-            dao.upsert(newRoster(key, base, session))
+                dao.upsert(newRoster(key, base, session))
+            }
         }
 
         if (session.baseGeneration >= 1) {

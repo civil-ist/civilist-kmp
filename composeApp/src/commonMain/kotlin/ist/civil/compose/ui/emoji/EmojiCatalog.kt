@@ -509,6 +509,9 @@ object EmojiCatalog {
         val query: String,
     )
 
+    private fun isShortcodeChar(ch: Char): Boolean =
+        ch.isLetterOrDigit() || ch == '_' || ch == '+' || ch == '-'
+
     fun activeShortcodeQuery(
         text: CharSequence,
         cursor: Int,
@@ -523,14 +526,20 @@ object EmojiCatalog {
                 val beforeOk = i == 0 || text[i - 1].isWhitespace()
                 if (!beforeOk) return null
                 val query = text.subSequence(i + 1, cursor).toString()
+                var endIndex = cursor
+                while (endIndex < text.length && endIndex - i - 1 < 32 && isShortcodeChar(text[endIndex])) {
+                    endIndex++
+                }
+                if (endIndex < text.length && text[endIndex] == ':') {
+                    endIndex++
+                }
                 return ShortcodeQuery(
                     startIndex = i,
-                    endIndexExclusive = cursor,
+                    endIndexExclusive = endIndex,
                     query = query,
                 )
             }
-            val validChar = ch.isLetterOrDigit() || ch == '_' || ch == '+' || ch == '-'
-            if (!validChar) return null
+            if (!isShortcodeChar(ch)) return null
             i--
         }
         return null

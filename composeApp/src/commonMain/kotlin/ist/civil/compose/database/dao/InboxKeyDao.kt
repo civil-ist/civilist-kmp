@@ -4,6 +4,7 @@ import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
+import androidx.room3.Transaction
 import androidx.room3.Upsert
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
@@ -81,6 +82,38 @@ interface InboxKeyDao {
     @Upsert
     suspend fun upsertKey(key: InboxKey)
 
+    @Query(
+        "DELETE FROM MarmotInnerEvent WHERE chatRoomId = :chatRoomId " +
+            "AND kind IN (30410, 30411, 30412, 30413, 30414, 30415, 30416) " +
+            "AND EXISTS (SELECT 1 FROM InboxKeyCeremony " +
+            "WHERE InboxKeyCeremony.chatRoomId = :chatRoomId AND InboxKeyCeremony.userPublicKey = :userPublicKey " +
+            "AND instr(MarmotInnerEvent.tags, '[\"inbox_key_session\",\"' || InboxKeyCeremony.id || '\"]') > 0)"
+    )
+    suspend fun deleteCeremonyReplayCopies(chatRoomId: String, userPublicKey: HexKey)
+
+    @Query(
+        "DELETE FROM InboxKeyCeremonyMessage WHERE sessionId IN " +
+            "(SELECT id FROM InboxKeyCeremony WHERE chatRoomId = :chatRoomId AND userPublicKey = :userPublicKey)"
+    )
+    suspend fun deleteCeremonyMessages(chatRoomId: String, userPublicKey: HexKey)
+
+    @Query(
+        "UPDATE InboxKeyCeremony SET round1Random = NULL, round2AuxRandom = NULL, " +
+            "stage = CASE WHEN stage NOT IN ('COMPLETE', 'FAILED') THEN 'FAILED' ELSE stage END, " +
+            "failureReason = CASE WHEN stage NOT IN ('COMPLETE', 'FAILED') THEN 'The inbox key was wiped' ELSE failureReason END, " +
+            "updatedAt = :at WHERE chatRoomId = :chatRoomId AND userPublicKey = :userPublicKey"
+    )
+    suspend fun purgeCeremonyInputs(chatRoomId: String, userPublicKey: HexKey, at: Instant)
+
     @Query("UPDATE InboxKey SET secretKey = NULL, recoveryData = NULL, state = 'WIPED', wipedAt = :at WHERE chatRoomId = :chatRoomId AND userPublicKey = :userPublicKey")
-    suspend fun wipeKeys(chatRoomId: String, userPublicKey: HexKey, at: Instant)
+    suspend fun wipeKeyRows(chatRoomId: String, userPublicKey: HexKey, at: Instant)
+
+    /** Removes every recovery-bearing artifact as well as the key; safe to repeat after a crash. */
+    @Transaction
+    suspend fun wipeKeys(chatRoomId: String, userPublicKey: HexKey, at: Instant) {
+        purgeCeremonyInputs(chatRoomId, userPublicKey, at)
+        deleteCeremonyMessages(chatRoomId, userPublicKey)
+        deleteCeremonyReplayCopies(chatRoomId, userPublicKey)
+        wipeKeyRows(chatRoomId, userPublicKey, at)
+    }
 }

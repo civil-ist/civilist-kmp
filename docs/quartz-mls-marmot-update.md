@@ -1,5 +1,30 @@
 # quartz, mls-kmp and marmot-kmp: the update that is mostly a change of address
 
+## Current status addendum (2026-12-20, Marmot 3.6)
+
+The app has moved to the **marmot-kmp 3.6.0 cohort**: quartz **2.38.0**, MLS **1.7.0**, crypto-kmp
+**2.2.0** and Kotlin **2.5.0**, keeping the strict catalogue pins and frozen multi-target Magpie
+locks aligned across JVM, Android, and iOS. Ordinary rooms and the agent bridge explicitly exclude
+`0x8014` (`CIVILIST_ORDINARY_SUPPORTED_COMPONENTS`), while opt-in device-group linking mints `0x8014`
+wrap keys via `MarmotManager` (`DEVICE_GROUP_SUPPORTED_COMPONENTS`) and accepts both kind-444 and
+kind-442 (`MarmotPqWelcomeV1`) device-link Welcomes. `DeviceGroupStores.validateRotationSnapshot`
+accepts both prior v5 KeyPackage snapshots and marmot-kmp 3.6.0's optional trailing `0x8014`
+wrap-key map.
+
+## Previous status addendum (2026-12-18, Marmot 3.5)
+
+The app moved to the **marmot-kmp 3.5.0 cohort**: quartz **2.35.0**, MLS **1.6.0**, crypto-kmp
+**2.1.2** and Kotlin **2.5.0**. The strict catalogue pins and Magpie lock moved together; quartz
+2.35.0 also brought negentropy 1.3.0 and schnorr256k1 1.1.0 into the resolved graph. Earlier versions,
+availability findings and phase results below are historical, not current pins.
+
+## Previous status addendum (2026-12-18)
+
+The retained quartz pin was **2.20.0**, not 2.20.1: 2.20.1's iOS Blossom blobs returned 404, while
+2.20.0 has artifacts for root, JVM, Android, iosArm64, and iosSimulatorArm64. The lock now contains
+all of those targets and `magpie.frozenLock=true`, so the iOS lock lines and freeze described below
+as outstanding are complete.
+
 The app is on quartz `2.7.3`, marmot-kmp `2.2.1`, mls-kmp `1.3.0` and crypto-kmp `2.1.0`,
 pinned together by [marmot-kmp.md](./marmot-kmp.md)'s D2. Every one of the four has had a
 release since, and none of those releases is on Maven Central. From quartz `2.19.0`,
@@ -114,7 +139,7 @@ plugin at v0.2.3: `MagpieSettingsPlugin.kt`, `docs/ARCHITECTURE.md`, `LockFile.k
 - **Requirements.**
   - The Gradle daemon must run on Java 21+, or the build throws at configuration time
     (`MIN_DAEMON_JAVA = 21`).
-  - Gradle 8.8+. The app was on 9.7.1, and is on 9.9.2 since [dependency-update.md](./dependency-update.md), Phase 4.
+  - Gradle 8.8+. The app was on 9.7.1, and is on 9.9.2 since [dependency-update.md](./retired/dependency-update.md), Phase 4.
   - Configuration cache is supported, which is moot here: the app has it off for
     `lightning-kmp-app`'s sake.
   - The engine is about 21 MB in its own class loader per daemon.
@@ -713,7 +738,7 @@ None of these can be automated here, and all of them stand between this work and
 GroupInfo-aware `validateJoin` for the robust-room joiner check, and the authored-fork fix.
 All are library-enabled behaviour (D5). `marmot-quic` and the `com.vitorpamplona.quic`
 group. Kotlin 2.4.10 → 2.4.21, which would close the stdlib skew the app already lives with
-and is a toolchain change rather than a library one. [dependency-update.md](./dependency-update.md)
+and is a toolchain change rather than a library one. [dependency-update.md](./retired/dependency-update.md)
 did it, in its Phase 6.
 
 ## Where the numbers come from

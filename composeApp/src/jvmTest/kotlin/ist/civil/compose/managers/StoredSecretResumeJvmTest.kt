@@ -2,6 +2,7 @@ package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip44Encryption.Nip44
@@ -14,6 +15,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -61,6 +63,7 @@ class StoredSecretResumeJvmTest {
 
     @AfterTest
     fun close() {
+        StoredSecretManager.beforeDeclineBroadcastForTest = null
         StoredSecretWalScrub.verifyScrub = { it.scrubFreedPagesVerified() }
         network.close()
         ExperimentalFeatures.storedSecretsOverride = null
@@ -74,6 +77,14 @@ class StoredSecretResumeJvmTest {
         network.approveAllSigning()
         network.devices.forEach { assertEquals(StoredSecretState.HELD, it.secret(dealt.id)!!.state) }
         return dealt
+    }
+
+    private suspend fun assertDealSanitized(device: StoredSecretNetwork.Device, secret: StoredSecret) {
+        val row = device.db.marmotInnerEventDao().getById(secret.dealEventId)
+        if (row != null) {
+            assertEquals("", row.content)
+            assertTrue(StoredSecretEvents.parseShares(row.tags).isEmpty())
+        }
     }
 
     @Test
@@ -191,6 +202,7 @@ class StoredSecretResumeJvmTest {
             bob.db.keyShareDao().getGenerations(secret.id)
                 .all { it.secretShare == null && it.state == ShareGenerationState.WIPED }
         )
+        assertDealSanitized(bob, secret)
         assertEquals(0, StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey))
     }
 
@@ -219,6 +231,31 @@ class StoredSecretResumeJvmTest {
             bob.db.keyShareDao().getGenerations(dealt.id)
                 .all { it.secretShare == null && it.state == ShareGenerationState.WIPED }
         )
+        assertDealSanitized(bob, dealt)
+        assertEquals(0, StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey))
+    }
+
+    @Test
+    fun `terminal crash cleanup detects a surviving DEAL even when every primary share is already clear`() = runBlocking<Unit> {
+        val secret = held(StoredSecretType.OPAQUE)
+        val (_, bob) = network.devices
+        val key = bob.db.dkgSessionDao().getSessionById(secret.id)!!
+        bob.db.dkgSessionDao().upsert(key.copy(secretShare = null, round1Random = "", round2AuxRandom = ""))
+        bob.db.keyShareDao().getGenerations(secret.id).forEach { row ->
+            bob.db.keyShareDao().upsert(row.copy(secretShare = null, state = ShareGenerationState.WIPED))
+        }
+        bob.db.storedSecretDao().upsert(
+            bob.secret(secret.id)!!.copy(
+                state = StoredSecretState.RETIRED,
+                walScrubPending = false,
+                walScrubGeneration = 0L,
+            )
+        )
+        assertNotNull(bob.db.marmotInnerEventDao().getById(secret.dealEventId))
+
+        assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
+        assertDealSanitized(bob, secret)
+        assertFalse(bob.secret(secret.id)!!.walScrubPending)
         assertEquals(0, StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey))
     }
 
@@ -270,6 +307,171 @@ class StoredSecretResumeJvmTest {
         assertEquals(false, bob.db.storedSecretDao().getRecovery(req.id)!!.walScrubPending)
         assertNull(StoredSecretRecoveryManager.open(bob.db, req.id, bob.publicKey, bob.privateKey))
         assertEquals(0, StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey))
+    }
+
+    @Test
+    fun `an abandoned own OPENED recovery left by a crash before hide is closed and scrubbed on restart`() = runBlocking<Unit> {
+        val appDir = Files.createTempDirectory("stored-secret-opened-restart").toFile()
+        val passphrase = "test-passphrase-for-opened-restart"
+        var firstDb: ist.civil.compose.database.CivilistDatabase? = null
+        var reopenedDb: ist.civil.compose.database.CivilistDatabase? = null
+        var bobDevice: StoredSecretNetwork.Device? = null
+        val config = PlatformDatabaseBuilder.getPersistentDatabaseConfig(PlatformContext(appDir))
+        fun openDb() = getRoomDatabase(
+            builder = config.builder,
+            secretKeySource = DatabaseSecretKeySource.PlatformKeyStore(config.keyDirectory),
+        )
+        try {
+            JvmKeyStore.lock()
+            JvmKeyStore.unlock(passphrase.toCharArray(), appDir)
+            ExperimentalFeatures.storedSecretsOverride = true
+            val db = openDb()
+            firstDb = db
+            val alice = network.device(0)
+            val bob = network.device(1, db)
+            val carol = network.device(2)
+            bobDevice = bob
+            val holders = listOf(alice, bob, carol)
+
+            val secret = StoredSecretManager.deal(
+                alice.db, alice.room, alice.publicKey, alice.privateKey,
+                StoredSecretType.OPAQUE, "Restart test", "opened plaintext",
+            )
+            network.pump(between = holders)
+            network.approveAllSigning(holders)
+
+            val req = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "")
+            network.pump(between = holders)
+            StoredSecretRecoveryManager.approve(alice.db, alice.room, alice.publicKey, alice.privateKey, req.id)
+            network.pump(between = holders)
+
+            assertEquals(StoredSecretRecoveryState.OPENED, db.storedSecretDao().getRecovery(req.id)!!.state)
+            assertEquals("opened plaintext", StoredSecretRecoveryManager.open(db, req.id, bob.publicKey, bob.privateKey))
+
+            // Simulate process death before GroupSecretViewModel.hide() commits.
+            val bobPub = bob.publicKey
+            val bobPriv = bob.privateKey
+            db.close()
+            firstDb = null
+            network.devices.remove(bob)
+            bobDevice = null
+            JvmKeyStore.lock()
+            JvmKeyStore.unlock(passphrase.toCharArray(), appDir)
+
+            val reopened = openDb()
+            reopenedDb = reopened
+            assertEquals(StoredSecretRecoveryState.OPENED, reopened.storedSecretDao().getRecovery(req.id)!!.state)
+
+            assertTrue(StoredSecretManager.resume(reopened, bobPub, bobPriv) >= 1)
+            val cleaned = reopened.storedSecretDao().getRecovery(req.id)!!
+            assertEquals(StoredSecretRecoveryState.CLOSED, cleaned.state)
+            assertFalse(cleaned.walScrubPending)
+            assertTrue(
+                reopened.marmotInnerEventDao()
+                    .getByChatRoomAndKinds(network.roomId, listOf(StoredSecretEvents.RECOVERY_PARTIAL))
+                    .none { StoredSecretEvents.parseRequestId(it.tags) == req.id }
+            )
+            assertNull(StoredSecretRecoveryManager.open(reopened, req.id, bobPub, bobPriv))
+            assertNull(StoredSecretRecoveryManager.reveal(reopened, req.id, bobPub, bobPriv))
+            assertEquals(0, StoredSecretManager.resume(reopened, bobPub, bobPriv))
+        } finally {
+            bobDevice?.let(network.devices::remove)
+            firstDb?.close()
+            reopenedDb?.close()
+            JvmKeyStore.lock()
+            appDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `an abandoned own REQUESTED recovery left by a crash before hide is closed on restart and rejects late partials`() = runBlocking<Unit> {
+        val appDir = Files.createTempDirectory("stored-secret-requested-restart").toFile()
+        val passphrase = "test-passphrase-for-requested-restart"
+        var firstDb: ist.civil.compose.database.CivilistDatabase? = null
+        var reopenedDb: ist.civil.compose.database.CivilistDatabase? = null
+        var bobDevice: StoredSecretNetwork.Device? = null
+        val config = PlatformDatabaseBuilder.getPersistentDatabaseConfig(PlatformContext(appDir))
+        fun openDb() = getRoomDatabase(
+            builder = config.builder,
+            secretKeySource = DatabaseSecretKeySource.PlatformKeyStore(config.keyDirectory),
+        )
+        try {
+            JvmKeyStore.lock()
+            JvmKeyStore.unlock(passphrase.toCharArray(), appDir)
+            ExperimentalFeatures.storedSecretsOverride = true
+            val db = openDb()
+            firstDb = db
+            val alice = network.device(0)
+            val bob = network.device(1, db)
+            val carol = network.device(2)
+            bobDevice = bob
+            val holders = listOf(alice, bob, carol)
+
+            val secret = StoredSecretManager.deal(
+                alice.db, alice.room, alice.publicKey, alice.privateKey,
+                StoredSecretType.OPAQUE, "Requested restart", "requested plaintext",
+            )
+            network.pump(between = holders)
+            network.approveAllSigning(holders)
+
+            val req = StoredSecretRecoveryManager.request(bob.db, bob.room, bob.publicKey, bob.privateKey, secret.id, "")
+            network.pump(between = holders)
+            assertEquals(StoredSecretRecoveryState.REQUESTED, db.storedSecretDao().getRecovery(req.id)!!.state)
+
+            val bobRoom = bob.room
+            val bobPub = bob.publicKey
+            val bobPriv = bob.privateKey
+            db.close()
+            firstDb = null
+            network.devices.remove(bob)
+            bobDevice = null
+            JvmKeyStore.lock()
+            JvmKeyStore.unlock(passphrase.toCharArray(), appDir)
+
+            val reopened = openDb()
+            reopenedDb = reopened
+            assertEquals(StoredSecretRecoveryState.REQUESTED, reopened.storedSecretDao().getRecovery(req.id)!!.state)
+
+            assertTrue(StoredSecretManager.resume(reopened, bobPub, bobPriv) >= 1)
+            val closed = reopened.storedSecretDao().getRecovery(req.id)!!
+            assertEquals(StoredSecretRecoveryState.CLOSED, closed.state)
+            assertFalse(closed.walScrubPending)
+            assertEquals(0, StoredSecretManager.resume(reopened, bobPub, bobPriv))
+
+            // A late partial arriving in the new session must not transition CLOSED to OPENED.
+            StoredSecretRecoveryManager.approve(alice.db, alice.room, alice.publicKey, alice.privateKey, req.id)
+            val partialRow = alice.db.marmotInnerEventDao()
+                .getByChatRoomAndKinds(network.roomId, listOf(StoredSecretEvents.RECOVERY_PARTIAL))
+                .single { StoredSecretEvents.parseRequestId(it.tags) == req.id }
+            reopened.marmotInnerEventDao().upsert(partialRow)
+            val partialEvent = Event(
+                partialRow.id,
+                partialRow.publicKey,
+                partialRow.createdAt.epochSeconds,
+                partialRow.kind,
+                partialRow.tags,
+                partialRow.content,
+                "",
+            )
+            StoredSecretManager.process(reopened, bobRoom, partialEvent, bobPub, bobPriv)
+
+            val afterLate = reopened.storedSecretDao().getRecovery(req.id)!!
+            assertEquals(StoredSecretRecoveryState.CLOSED, afterLate.state)
+            assertFalse(afterLate.walScrubPending)
+            assertTrue(
+                reopened.marmotInnerEventDao()
+                    .getByChatRoomAndKinds(network.roomId, listOf(StoredSecretEvents.RECOVERY_PARTIAL))
+                    .none { StoredSecretEvents.parseRequestId(it.tags) == req.id }
+            )
+            assertNull(StoredSecretRecoveryManager.open(reopened, req.id, bobPub, bobPriv))
+            assertNull(StoredSecretRecoveryManager.reveal(reopened, req.id, bobPub, bobPriv))
+        } finally {
+            bobDevice?.let(network.devices::remove)
+            firstDb?.close()
+            reopenedDb?.close()
+            JvmKeyStore.lock()
+            appDir.deleteRecursively()
+        }
     }
 
     @Test
@@ -333,6 +535,101 @@ class StoredSecretResumeJvmTest {
         // Restart recovery scrub retries and clears walScrubPending once verified.
         assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
         assertFalse(bob.db.storedSecretDao().getRecovery(req.id)!!.walScrubPending)
+    }
+
+    @Test
+    fun `file backed terminal wipe leaves no sealed share canary in aux db sidecars for either secret type`() = runBlocking<Unit> {
+        val appDir = Files.createTempDirectory("stored-secret-deal-purge-").toFile()
+        val passphrase = "stored-secret-deal-purge-passphrase"
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock(passphrase.toCharArray(), appDir)
+        val config = PlatformDatabaseBuilder.getPersistentDatabaseConfig(PlatformContext(appDir))
+        val db = getRoomDatabase(
+            builder = config.builder,
+            secretKeySource = DatabaseSecretKeySource.PlatformKeyStore(config.keyDirectory),
+        )
+        try {
+            listOf(StoredSecretType.NSEC, StoredSecretType.OPAQUE).forEachIndexed { index, type ->
+                val dealer = KeyPair()
+                val holder = KeyPair()
+                val holderPublic = holder.pubKey.toHexKey()
+                val dealerPublic = dealer.pubKey.toHexKey()
+                val roomId = "${index + 1}".padEnd(64, 'a')
+                val secretId = "${index + 3}".padEnd(64, 'b')
+                val dealEventId = "${index + 5}".padEnd(64, 'c')
+                val profileEventId = "f$holderPublic".take(64)
+                db.nostrEventDao().upsert(
+                    NostrEvent(id = profileEventId, pubKey = holderPublic, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128))
+                )
+                db.profileDao().upsert(Profile(publicKey = holderPublic, nostrEventId = profileEventId))
+                db.chatRoomDao().upsert(
+                    ChatRoom(id = roomId, userPublicKey = holderPublic, subject = "Purge", description = null, mlsGroupState = null)
+                )
+
+                val dealerHost = ChillDkgRitualManager.deriveHostSecretKey(dealer.privKey!!)
+                val holderHost = ChillDkgRitualManager.deriveHostSecretKey(holder.privKey!!)
+                val share = PrivateKey(ByteVector32((index + 9).toString().padEnd(64, '1')))
+                val sharePlaintext = "${share.value.toHex()}:$secretId"
+                val canary = Nip44.encrypt(
+                    sharePlaintext,
+                    dealerHost.value.toByteArray(),
+                    holderHost.publicKey().value.toHex().hexToByteArray().copyOfRange(1, 33),
+                ).encodePayload()
+                val tags = arrayOf(
+                    arrayOf(StoredSecretEvents.SECRET_TAG, secretId),
+                    arrayOf(StoredSecretEvents.HOST_KEY_TAG, dealerHost.publicKey().value.toHex()),
+                ) + StoredSecretEvents.shareTags(mapOf(holderHost.publicKey().value.toHex() to canary))
+                db.marmotInnerEventDao().upsert(
+                    MarmotInnerEvent(
+                        id = dealEventId,
+                        publicKey = dealerPublic,
+                        chatRoomId = roomId,
+                        kind = StoredSecretEvents.DEAL,
+                        tags = tags,
+                        content = "sealed deal body $type",
+                        createdAt = Clock.System.now(),
+                    )
+                )
+                db.storedSecretDao().upsert(
+                    StoredSecret(
+                        id = secretId,
+                        chatRoomId = roomId,
+                        userPublicKey = holderPublic,
+                        type = type,
+                        label = "Purged $type",
+                        thresholdPublicKey = share.publicKey().value.toHex(),
+                        threshold = 2,
+                        dealerPublicKey = dealerPublic,
+                        dealEventId = dealEventId,
+                        dealHash = "ab".repeat(32),
+                        state = StoredSecretState.RETIRED,
+                    )
+                )
+                assertEquals(
+                    sharePlaintext,
+                    Nip44.decrypt(canary, holderHost.value.toByteArray(), dealerHost.publicKey().value.toHex().hexToByteArray().copyOfRange(1, 33)),
+                )
+
+                assertTrue(StoredSecretManager.resume(db, holderPublic, holder.privKey!!) >= 1)
+                val purged = db.marmotInnerEventDao().getById(dealEventId)!!
+                assertEquals("", purged.content)
+                assertTrue(StoredSecretEvents.parseShares(purged.tags).isEmpty())
+                assertEquals(0, StoredSecretManager.resume(db, holderPublic, holder.privKey!!))
+
+                val databaseFiles = appDir.walkTopDown().filter { it.isFile && it.name.startsWith("aux.db") }.toList()
+                assertTrue(databaseFiles.isNotEmpty())
+                databaseFiles.forEach { file ->
+                    assertFalse(
+                        file.readBytes().toString(Charsets.ISO_8859_1).contains(canary),
+                        "$type sealed share survived in ${file.name}",
+                    )
+                }
+            }
+        } finally {
+            db.close()
+            JvmKeyStore.lock()
+            appDir.deleteRecursively()
+        }
     }
 
     @Test
@@ -522,6 +819,112 @@ class StoredSecretResumeJvmTest {
         StoredSecretWalScrub.verifyScrub = { it.scrubFreedPagesVerified() }
         assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
         assertFalse(bob.db.storedSecretDao().getRecovery(req.id)!!.walScrubPending)
+    }
+
+    @Test
+    fun `refusal tombstone and holder markers survive a crash before DECLINE broadcast`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val (alice, bob) = network.all()
+        val dealt = StoredSecretManager.deal(
+            alice.db, alice.room, alice.publicKey, alice.privateKey,
+            StoredSecretType.NSEC, "Atomic refusal", KeyPair().privKey!!.toHex(),
+        )
+        StoredSecretManager.beforeDeclineBroadcastForTest = {
+            throw IllegalStateException("crash after refusal commit")
+        }
+
+        val crash = assertFailsWith<IllegalStateException> {
+            network.pump(tamper = { event, to ->
+                if (event.kind == StoredSecretEvents.DEAL && to.index == bob.index) {
+                    event.copy(tags = event.tags.filterNot { tag ->
+                        tag.size >= 2 && tag[0] == StoredSecretEvents.SHARE_TAG && tag[1] == network.hostKeys[bob.index]
+                    }.toTypedArray())
+                } else {
+                    event
+                }
+            })
+        }
+        assertEquals("crash after refusal commit", crash.message)
+        StoredSecretManager.beforeDeclineBroadcastForTest = null
+
+        val failed = requireNotNull(bob.secret(dealt.id))
+        assertEquals(StoredSecretState.FAILED, failed.state)
+        val holders = bob.db.storedSecretDao().getHolders(dealt.id)
+        assertEquals(network.devices.size, holders.size)
+        val mine = holders.single { it.memberPublicKey == bob.publicKey }
+        assertNotNull(mine.declinedAt)
+        assertEquals(failed.failureReason, mine.declineReason)
+        assertTrue(network.outbox(bob).none { it.kind == StoredSecretEvents.DECLINE })
+
+        assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
+        assertEquals(1, network.outbox(bob).count { it.kind == StoredSecretEvents.DECLINE && StoredSecretEvents.parseSecretId(it.tags) == dealt.id })
+    }
+
+    @Test
+    fun `bad deal is FAILED at first write and resume republishes a missing own DECLINE`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val (alice, bob) = network.all()
+        val dealt = StoredSecretManager.deal(
+            alice.db, alice.room, alice.publicKey, alice.privateKey,
+            StoredSecretType.NSEC, "Bad share", KeyPair().privKey!!.toHex(),
+        )
+        network.pump(tamper = { event, to ->
+            if (event.kind == StoredSecretEvents.DEAL && to.index == bob.index) {
+                event.copy(tags = event.tags.filterNot { tag ->
+                    tag.size >= 2 && tag[0] == StoredSecretEvents.SHARE_TAG && tag[1] == network.hostKeys[bob.index]
+                }.toTypedArray())
+            } else {
+                event
+            }
+        })
+        assertEquals(StoredSecretState.FAILED, bob.secret(dealt.id)!!.state)
+        assertEquals("The share sent to this device doesn't open", bob.secret(dealt.id)!!.failureReason)
+
+        // Crash after the terminal tombstone but before Bob's DECLINE reached the outbox.
+        bob.db.marmotInnerEventDao()
+            .getByChatRoomAndKinds(network.roomId, listOf(StoredSecretEvents.DECLINE))
+            .filter { it.publicKey == bob.publicKey && StoredSecretEvents.parseSecretId(it.tags) == dealt.id }
+            .forEach { bob.db.marmotInnerEventDao().deleteById(it.id) }
+
+        assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
+        assertEquals(1, network.outbox(bob).count { it.kind == StoredSecretEvents.DECLINE && StoredSecretEvents.parseSecretId(it.tags) == dealt.id })
+        StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey)
+        assertEquals(1, network.outbox(bob).count { it.kind == StoredSecretEvents.DECLINE && StoredSecretEvents.parseSecretId(it.tags) == dealt.id })
+        assertEquals(StoredSecretState.FAILED, bob.secret(dealt.id)!!.state)
+    }
+
+    @Test
+    fun `resume consumes this devices stored DECLINE left between broadcast and terminal transition`() = runBlocking<Unit> {
+        ExperimentalFeatures.storedSecretsOverride = true
+        val (alice, bob) = network.all()
+        val dealt = StoredSecretManager.deal(
+            alice.db, alice.room, alice.publicKey, alice.privateKey,
+            StoredSecretType.OPAQUE, "Crash after decline", "opaque plaintext",
+        )
+        network.pump(tamper = { event, to ->
+            if (event.kind == StoredSecretEvents.DEAL && to.index == bob.index) {
+                event.copy(tags = event.tags.filterNot { tag ->
+                    tag.size >= 2 && tag[0] == StoredSecretEvents.SHARE_TAG && tag[1] == network.hostKeys[bob.index]
+                }.toTypedArray())
+            } else {
+                event
+            }
+        })
+        assertEquals(StoredSecretState.FAILED, bob.secret(dealt.id)!!.state)
+
+        // Re-create the old crash window: own DECLINE durable, local row not yet terminal.
+        bob.db.storedSecretDao().upsert(
+            bob.secret(dealt.id)!!.copy(
+                state = StoredSecretState.DEALING,
+                failureReason = null,
+                walScrubPending = false,
+            )
+        )
+
+        assertTrue(StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey) >= 1)
+        assertEquals(StoredSecretState.FAILED, bob.secret(dealt.id)!!.state)
+        assertNull(bob.db.dkgSessionDao().getSessionById(dealt.id)?.secretShare)
+        assertEquals(0, StoredSecretManager.resume(bob.db, bob.publicKey, bob.privateKey))
     }
 
     @Test

@@ -156,6 +156,27 @@ class ConfederationSharedSeatsSigningJvmTest {
     private val now get() = Clock.System.now().epochSeconds
 
     @Test
+    fun `removing one shared seat revokes only that seat`() {
+        val proposer = devices.getValue(npub(11))
+        network.removed[0] = setOf(11)
+        runBlocking { network.withGroupRooms() }
+        val attempt = proposePost(proposer)
+        pump()
+
+        stages(attempt.id).forEach { (person, state) -> assertEquals(ConfederationSigningStage.COMPLETE, state?.stage, "${person.take(6)}: ${state?.failureReason}") }
+        runBlocking {
+            val availability = proposer.db.confederationCeremonyDao()
+                .getSigningMessage(attempt.id, proposer.person, ConfederationSigningEvents.AVAILABILITY)!!
+            val answers = ConfederationRitualEvents.decodeByGroup(availability.payload)!!
+            assertEquals(ConfederationSigningEvents.NO, answers[groups[0]])
+            assertTrue(answers.filterKeys { it != groups[0] }.values.all { it == ConfederationSigningEvents.YES })
+            val nonces = proposer.db.confederationCeremonyDao()
+                .getSigningMessage(attempt.id, proposer.person, ConfederationSigningEvents.NONCES)
+            assertTrue(nonces == null || groups[0] !in ConfederationRitualEvents.decodeByGroup(nonces.payload).orEmpty())
+        }
+    }
+
+    @Test
     fun `a profile two groups vouched for is signed, and the third group's admins answer for each of their groups`() {
         val rumor = ConfederationChangeStatements.change(groups[0], groups.drop(1), confederation.id, 2, null, emptyArray(), """{"name":"Atlas"}""", now - 5, now + 1000)
         val change = ConfederationChangeStatements.parseChange(rumor)!!

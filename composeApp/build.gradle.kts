@@ -12,7 +12,7 @@ plugins {
     alias(libs.plugins.ksp)
     // No sqldelight plugin here on purpose. The fr.acinq.phoenix.db.sqldelight databases this
     // module used to generate are the same three lightning-kmp-app's :library generates from an
-    // identical copy of the .sq sources, and nothing under ist.civil touches them. Generating
+    // identical copy of the .sq sources, and nothing under mobi.giza touches them. Generating
     // them on both sides put every generated class in the apk twice, which debug tolerates and
     // mergeDexRelease rejects as duplicate types. The library's copies are the ones that count.
 }
@@ -86,6 +86,7 @@ kotlin {
             implementation(libs.compose.uiToolingPreview)
 
             implementation(libs.sqldelight.android.driver)
+            implementation(libs.zxing.android.embedded)
         }
         commonMain.dependencies {
             implementation(libs.androidx.datastore)
@@ -228,9 +229,18 @@ kotlin {
  * with an empty one. The pass is an optimization only; disabling it costs the redundant
  * initializer calls it would have removed and nothing else.
  *
- * Seen on 2.4.10. The app is on 2.4.21 now, which has not yet been linked on a mac without
+ * Seen on 2.4.10. The app is on 2.5.0 now, which has not yet been linked on a mac without
  * this flag; remove it only once a release link passes there (docs/dependency-update.md, C5).
  */
+// Local Android unit tests use the JVM loader, not the Android loader's System.loadLibrary
+// fallback. This keeps the custom ChillDKG fork and its native test library intact.
+afterEvaluate {
+    configurations.matching { it.name.endsWith("UnitTestImplementation") }.forEach { config ->
+        config.exclude(group = "fr.acinq.secp256k1", module = "secp256k1-kmp-jni-android")
+        dependencies.add(config.name, "fr.acinq.secp256k1:secp256k1-kmp-jni-jvm:0.24.0")
+    }
+}
+
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinNativeLink>().configureEach {
     if (name.startsWith("linkRelease")) {
         toolOptions.freeCompilerArgs.add("-Xdisable-phases=RemoveRedundantCallsToStaticInitializersPhase")
@@ -245,10 +255,12 @@ android {
         buildConfig = true
     }
     defaultConfig {
-        // The store identity and the namespace are one value. They were split when the app
-        // was com.it.curated, and again for one commit of each fork, when the store identity
-        // moved ahead of the sources (docs/civilist-fork.md, Phase 2). `BuildConfig` and the
-        // manifest's relative `android:name=".CivilistApplication"` resolve against it.
+        // The store identity and the namespace are one value, but for this commit: the
+        // civil.ist fork moves the store identity ahead of the sources (docs/civilist-fork.md,
+        // Phase 2), and `namespace` -- the package of `R` and `BuildConfig`, and what the
+        // manifest's relative `android:name=".CivilistApplication"` resolves against -- follows
+        // with the sources in Phase 3. They were split the same way for one commit of the Giza
+        // fork, and when the app was com.it.curated.
         applicationId = "ist.civil.android"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
@@ -609,5 +621,74 @@ compose.desktop {
                 upgradeUuid = "51b9ad52-2458-4029-a2bf-8bd1e839cb93"
             }
         }
+    }
+}
+
+/**
+ * Splits a shell-like argument string into tokens, preserving spaces inside `'...'` or `"..."`
+ * and `\` escapes so paths such as `~/Library/Application Support/...` pass intact.
+ */
+private fun splitShellArgs(raw: String): List<String> {
+    val tokens = mutableListOf<String>()
+    val current = StringBuilder()
+    var inSingle = false
+    var inDouble = false
+    var escaping = false
+    var tokenStarted = false
+
+    for (ch in raw.trim()) {
+        when {
+            escaping -> {
+                current.append(ch)
+                escaping = false
+                tokenStarted = true
+            }
+            ch == '\\' && !inSingle -> {
+                escaping = true
+                tokenStarted = true
+            }
+            ch == '\'' && !inDouble -> {
+                inSingle = !inSingle
+                tokenStarted = true
+            }
+            ch == '"' && !inSingle -> {
+                inDouble = !inDouble
+                tokenStarted = true
+            }
+            ch.isWhitespace() && !inSingle && !inDouble -> {
+                if (tokenStarted) {
+                    tokens += current.toString()
+                    current.setLength(0)
+                    tokenStarted = false
+                }
+            }
+            else -> {
+                current.append(ch)
+                tokenStarted = true
+            }
+        }
+    }
+    require(!escaping && !inSingle && !inDouble) {
+        "Unterminated quote or escape in civilist.uiDriverArgs"
+    }
+    if (tokenStarted) {
+        tokens += current.toString()
+    }
+    return tokens
+}
+
+/**
+ * Test-only desktop runner exposing the local Unix-socket UI driver (`jvmTest` source set,
+ * never packaged in `jvmMain` or native distributions).
+ */
+tasks.register<JavaExec>("runUiDriver") {
+    group = "verification"
+    description = "Runs the test-only civil.ist desktop UI driver (windowed or --headless)."
+    val jvmTestCompilation = kotlin.jvm().compilations.getByName("test")
+    dependsOn(jvmTestCompilation.compileAllTaskName)
+    classpath = files(jvmTestCompilation.output.allOutputs, jvmTestCompilation.runtimeDependencyFiles)
+    mainClass.set("ist.civil.desktop.driver.DesktopUiDriverMainKt")
+    providers.gradleProperty("civilist.uiDriverArgs").orNull?.let { raw ->
+        args(splitShellArgs(raw))
     }
 }

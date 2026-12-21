@@ -2133,7 +2133,6 @@ class DatabaseSecretEncryptionJvmTest {
         val outC = File(coordDir, "out-c.properties")
         val secretHexC = "cc".repeat(48)
         val winningDekBytes = dekFile.readBytes()
-        val winningAnchorBytes = File(raceDir, JVM_MIGRATION_ANCHOR_FILE_NAME).readBytes()
 
         var procC: Process? = null
         try {
@@ -2159,8 +2158,8 @@ class DatabaseSecretEncryptionJvmTest {
                         "Child C must not write aux-db-dek.enc before acquiring OS directory lock",
                     )
                     // Simulate Process A winning fresh-DB DEK creation before releasing the OS lock.
+                    // Do not copy its GZE3 anchor onto this separate, still-unmigrated database.
                     File(adoptDir, DatabaseSecretKeyStore.FILE_NAME).writeBytes(winningDekBytes)
-                    File(adoptDir, JVM_MIGRATION_ANCHOR_FILE_NAME).writeBytes(winningAnchorBytes)
                 }
             }
 

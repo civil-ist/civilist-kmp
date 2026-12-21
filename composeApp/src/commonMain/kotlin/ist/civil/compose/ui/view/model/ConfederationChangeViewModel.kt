@@ -67,14 +67,18 @@ class ConfederationChangeViewModel(
                     return@collect
                 }
                 val acting = (state.value as? ConfederationChangeUIState.Loaded)?.isActing == true
+                val membership = confederationRepository.membership(status.change.confederation)
+                val membershipMatches = membership != null &&
+                    status.change.groups.toSet() == membership.groups.toSet() &&
+                    (!membership.fromRecord || status.change.threshold == membership.threshold)
                 state.value = ConfederationChangeUIState.Loaded(
                     localChatRoom = localChatRoom,
                     status = status,
-                    confederationName = confederationRepository.membership(status.change.confederation)?.name ?: "",
+                    confederationName = membership?.name ?: "",
                     // Only a profile is a difference from something; a post or a charter is shown as itself.
                     differences = if (status.change.isProfile) differences(base, ConfederationChangeRefusal.metadataOf(status.change.event)) else emptyList(),
                     names = status.change.groups.associateWith { confederationRepository.nameOf(it, chatRoomId) },
-                    canAnswer = canAnswer,
+                    canAnswer = canAnswer && membershipMatches,
                     pendingSessionId = pending?.id,
                     isActing = acting,
                 )

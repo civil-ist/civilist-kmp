@@ -1,5 +1,6 @@
 package ist.civil.android
 
+import androidx.compose.ui.semantics.SemanticsModifier
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.test.Test
@@ -43,5 +44,25 @@ class MainActivityManifestAndroidTest {
         assertTrue("adjustResize" in modes, "Expected adjustResize in windowSoftInputMode, was $modes")
         assertFalse("adjustPan" in modes, "adjustPan conflicts with enableEdgeToEdge() + Compose imePadding()")
         assertFalse("adjustNothing" in modes, "adjustNothing suppresses Compose IME insets")
+    }
+
+    @Test
+    fun `rootAccessibilityModifier enables testTagsAsResourceId only when debug flag is true`() {
+        fun exposesTestTagsAsResourceId(enable: Boolean): Boolean =
+            rootAccessibilityModifier(enable).foldIn(false) { acc, element ->
+                val enabledHere = (element as? SemanticsModifier)
+                    ?.semanticsConfiguration
+                    ?.any { (key, value) -> key.name == "TestTagsAsResourceId" && value == true } == true
+                acc || enabledHere
+            }
+
+        assertFalse(
+            exposesTestTagsAsResourceId(false),
+            "Release builds must not expose UiTestTags via testTagsAsResourceId",
+        )
+        assertTrue(
+            exposesTestTagsAsResourceId(true),
+            "Debug builds should retain testTagsAsResourceId for giza-ui automation",
+        )
     }
 }

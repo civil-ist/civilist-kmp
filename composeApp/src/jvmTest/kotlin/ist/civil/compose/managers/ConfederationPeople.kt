@@ -74,7 +74,10 @@ class ConfederationPeople(
      * The statements, and a device per person holding them. [statementsFor] chooses which a device
      * holds; every one, by default.
      */
-    suspend fun setUp(statementsFor: (Device) -> List<Pair<PrivateKey, Event>> = { everyStatement() }) {
+    suspend fun setUp(
+        statementsFor: (Device) -> List<Pair<PrivateKey, Event>> = { everyStatement() },
+        withoutInbox: Set<Int> = emptySet(),
+    ) {
         val now = Clock.System.now().epochSeconds
         proposal = ConfederationStatementFixture.proposal(
             groupKeys[0], groups, adminsByGroup[0].map(::npub), name = confederationName, createdAt = now - 10, expiresAt = now + 1000,
@@ -91,7 +94,7 @@ class ConfederationPeople(
             devices[device.person] = device
             statementsFor(device).forEach { (by, rumor) -> ConfederationStatementFixture.file(db, by, rumor) }
         }
-        withGroupRooms()
+        withGroupRooms(withoutInbox)
     }
 
     fun everyStatement(): List<Pair<PrivateKey, Event>> = listOf(groupKeys[0] to proposal) + groupKeys.drop(1).zip(acceptances)
@@ -142,8 +145,9 @@ class ConfederationPeople(
      * every group's signed 10044 on every device, as the profile sync would bring them. Call again after
      * changing [demoted] or [removed]: a removed member's device loses the room, a demoted one the key.
      */
-    suspend fun withGroupRooms() {
+    suspend fun withGroupRooms(withoutInbox: Set<Int> = emptySet()) {
         RoomAdmins.override = { id -> groups.indexOf(id).takeIf { it >= 0 }?.let { i -> RoomAdmins(admins(i).map(::npub).toSet(), governed = false) } }
+        RoomMembers.override = { id -> groups.indexOf(id).takeIf { it >= 0 }?.let { i -> members(i).map(::npub).toSet() } }
         val announcements = groups.indices.map { i ->
             val template = InboxAnnouncement.keyTemplate(inboxKey(i), 1_790_000_000)
             NostrSignerSync(KeyPair(groupKeys[i].value.toByteArray())).sign<Event>(template.createdAt, template.kind, template.tags, template.content)
@@ -151,7 +155,7 @@ class ConfederationPeople(
         devices.values.forEach { device ->
             groups.forEachIndexed { i, group ->
                 val announcement = announcements[i]
-                device.db.nostrEventDao().upsert(
+                if (i !in withoutInbox) device.db.nostrEventDao().upsert(
                     NostrEvent(
                         id = announcement.id, pubKey = announcement.pubKey, kind = announcement.kind, tags = announcement.tags,
                         content = announcement.content, sig = announcement.sig, createdAt = Instant.fromEpochSeconds(announcement.createdAt),
@@ -165,7 +169,7 @@ class ConfederationPeople(
                 if (device.db.chatRoomDao().findChatRoomById(group) == null) {
                     device.db.chatRoomDao().upsert(ChatRoom(id = group, userPublicKey = device.person, subject = names[i], description = null, mlsGroupState = "00"))
                 }
-                device.db.groupSignedEventDao().record(GroupSignedEvent.fromEvent(announcement, chatRoomId = group))
+                if (i !in withoutInbox) device.db.groupSignedEventDao().record(GroupSignedEvent.fromEvent(announcement, chatRoomId = group))
                 val admin = admins(i).any { npub(it) == device.person }
                 device.db.inboxKeyDao().upsertKey(
                     InboxKey(
@@ -238,6 +242,7 @@ class ConfederationPeople(
 
     fun close() {
         RoomAdmins.override = null
+        RoomMembers.override = null
         devices.values.forEach { it.db.close() }
     }
 }

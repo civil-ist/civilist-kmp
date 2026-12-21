@@ -80,9 +80,14 @@ object ConfederationSigningEvents {
         JsonArray(events.map { json.parseToJsonElement(it.toJson()) }).toString()
 
     /** The events an envelope carries, unverified; null when it is not an array of events or carries too many. */
-    fun decodeCarried(content: String): List<com.vitorpamplona.quartz.nip01Core.core.Event>? = runCatching {
+    internal fun decodeCarried(
+        content: String,
+        maxBytes: Int = ConfederationKinds.MAX_CARRIED_BYTES,
+        maxEvents: Int = MAX_CARRIED,
+    ): List<com.vitorpamplona.quartz.nip01Core.core.Event>? = runCatching {
+        if (content.encodeToByteArray().size > maxBytes) return null
         val array = json.parseToJsonElement(content) as JsonArray
-        if (array.size > MAX_CARRIED) return null
+        if (array.size > maxEvents) return null
         array.map { com.vitorpamplona.quartz.nip01Core.core.Event.fromJson(it.toString()) }
     }.getOrNull()
 

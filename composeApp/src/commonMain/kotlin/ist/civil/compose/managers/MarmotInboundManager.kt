@@ -137,6 +137,7 @@ object MarmotInboundManager {
         priorAdmins: Set<HexKey>? = null,
         priorIncarnations: Map<HexKey, String>? = null,
         commitMembershipDelta: Set<HexKey> = emptySet(),
+        accountInternalDeviceChange: Boolean = false,
     ) {
         logger.d("processGroupMembershipChanges")
         beforeMembershipChangesForTest?.invoke(localChatRoom.chatRoom.id)
@@ -155,12 +156,20 @@ object MarmotInboundManager {
             )
         }
         logger.d("excludedParticipants: $excludedParticipants")
-        val existingParticipantPublicKeys = localChatRoom.localParticipants.map { it.participant.participantPublicKey }
+        val existingParticipantPublicKeys = localChatRoom.localParticipants
+            .map { it.participant.participantPublicKey.lowercase() }
+            .toSet()
+        val duplicateParticipants = localChatRoom.localParticipants
+            .filter { it.participant.deletedAt == null }
+            .groupBy { it.participant.participantPublicKey.lowercase() }
+            .flatMap { (_, duplicates) ->
+                duplicates.sortedBy { it.participant.id }.drop(1).map { it.participant.copy(deletedAt = Clock.System.now()) }
+            }
         // Admin flags are not written here: `AdminFlags.reconcile` below reads the
         // rows this function leaves and flags them from the group's policy, the
         // same call the Welcome and the room's creation make.
         val newParticipants = commitedGroupMembers.filter { committedGroupMember ->
-            existingParticipantPublicKeys.contains(committedGroupMember.participantPublicKey).not()
+            committedGroupMember.participantPublicKey.lowercase() !in existingParticipantPublicKeys
         }
         logger.d("newParticipants: $newParticipants")
 
@@ -251,8 +260,11 @@ object MarmotInboundManager {
         // proposals in this commit (even if re-added at the same leaf with identical leaf bytes) must
         // get a fresh joinedEpoch and have all prior promotion OFFER/ACCEPT consent invalidated (M2).
         // Also backfill joinedEpoch on any legacy active participant row where joinedEpoch was null.
-        val rejoinedExistingMembers =
+        val rejoinedExistingMembers = if (accountInternalDeviceChange) {
+            emptySet()
+        } else {
             (replacedIncarnationMembers + (normalizedDelta intersect committedLower)) - newParticipantKeys
+        }
         val missingJoinedEpochMembers = localChatRoom.localParticipants
             .map { it.participant }
             .filter {
@@ -273,10 +285,11 @@ object MarmotInboundManager {
                 database.participantDao().upsert(updatedReplaced)
             }
         }
+        database.participantDao().delete(duplicateParticipants)
         val invalidatedPromotionMembers =
             excludedParticipants.map { it.participantPublicKey.lowercase() }.toSet() +
                 rejoinedExistingMembers +
-                normalizedDelta
+                if (accountInternalDeviceChange) emptySet() else normalizedDelta
         if (invalidatedPromotionMembers.isNotEmpty()) {
             PromotionManager.invalidateForMembers(
                 database = database,

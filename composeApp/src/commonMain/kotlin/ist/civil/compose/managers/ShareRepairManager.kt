@@ -1,5 +1,6 @@
 package ist.civil.compose.managers
 
+import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -60,11 +61,52 @@ import ist.civil.compose.nostr.frost.ShareRepairEvents
 object ShareRepairManager {
     private val logger = Logger.withTag("ShareRepairManager")
 
+    internal var beforeEnrollmentEffectForTest: (suspend (sessionId: String, kind: Kind) -> Unit)? = null
+
     /**
      * Asks to bring back [targetId] -- this device's own stale id when null -- at
      * the generation the group signs with, with the first t live ids as helpers.
      */
     suspend fun requestRepair(
+        database: CivilistDatabase,
+        localChatRoom: LocalChatRoom,
+        userPublicKey: HexKey,
+        nostrPrivateKey: ByteArray,
+        key: DkgSession,
+        targetId: Int? = null,
+        nParticipants: Int? = null,
+    ): ShareRepairSession {
+        if (nParticipants == null) {
+            return requestRepairLocked(
+                database = database,
+                localChatRoom = localChatRoom,
+                userPublicKey = userPublicKey,
+                nostrPrivateKey = nostrPrivateKey,
+                key = key,
+                targetId = targetId,
+                nParticipants = null,
+            )
+        }
+        PromotionManager.ensureAdminsReady(database)
+        return database.marmotEngine.withStateTransition {
+            check(isCurrentEnrollmentAdmin(database, localChatRoom.chatRoom.id, userPublicKey)) {
+                "Only a current admin may request enrollment"
+            }
+            database.withWriteTransaction {
+                requestRepairLocked(
+                    database = database,
+                    localChatRoom = localChatRoom,
+                    userPublicKey = userPublicKey,
+                    nostrPrivateKey = nostrPrivateKey,
+                    key = key,
+                    targetId = targetId,
+                    nParticipants = nParticipants,
+                )
+            }
+        }
+    }
+
+    internal suspend fun requestRepairLocked(
         database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
@@ -118,8 +160,38 @@ object ShareRepairManager {
         return session
     }
 
+    private suspend fun <T> withAuthorizedEnrollmentEffect(
+        database: CivilistDatabase,
+        chatRoomId: String,
+        session: ShareRepairSession,
+        effectKind: Kind,
+        denialMessage: String,
+        block: suspend () -> T,
+    ): T {
+        if (session.nParticipants == null) return block()
+        beforeEnrollmentEffectForTest?.invoke(session.id, effectKind)
+        PromotionManager.ensureAdminsReady(database)
+        return database.marmotEngine.withStateTransition {
+            if (!isCurrentEnrollmentAdmin(database, chatRoomId, session.targetPublicKey)) {
+                throw IllegalStateException(denialMessage)
+            }
+            database.withWriteTransaction {
+                block()
+            }
+        }
+    }
+
     private fun isBound(entry: ShareGenerations.RosterEntry, memberPublicKey: HexKey, hostPublicKey: HexKey): Boolean =
         entry.memberPublicKey == memberPublicKey && entry.hostPublicKey.equals(hostPublicKey, ignoreCase = true)
+
+    private suspend fun isCurrentEnrollmentAdmin(
+        database: CivilistDatabase,
+        chatRoomId: String,
+        targetPublicKey: HexKey,
+    ): Boolean {
+        val currentAdmins = PromotionManager.currentAdminsForHandover(database, chatRoomId) ?: return false
+        return targetPublicKey.lowercase() in currentAdmins
+    }
 
     /** Feeds one inbound repair message in and advances. Safe to call twice. */
     suspend fun processRepairPayload(
@@ -130,13 +202,14 @@ object ShareRepairManager {
         nostrPrivateKey: ByteArray,
     ) {
         val sessionId = ShareRepairEvents.parseSessionId(innerEvent.tags) ?: return
-        val session = if (innerEvent.kind == ShareRepairEvents.REQUEST) {
-            acceptRequest(database, localChatRoom, innerEvent, sessionId, userPublicKey)?.also {
-                replayStoredMessages(database, it)
-            }
+        val isRequest = innerEvent.kind == ShareRepairEvents.REQUEST
+        val session = if (isRequest) {
+            acceptRequest(database, localChatRoom, innerEvent, sessionId, userPublicKey)
         } else {
             database.shareRepairDao().getSessionById(sessionId)
         } ?: return
+        if (session.chatRoomId != localChatRoom.chatRoom.id) return
+        if (isRequest) replayStoredMessages(database, session)
         if (session.stage == ShareRepairStage.FAILED || session.stage == ShareRepairStage.COMPLETE) return
 
         record(database, session, innerEvent)
@@ -172,6 +245,9 @@ object ShareRepairManager {
                 )
                 processRepairPayload(database, room, event, userPublicKey, nostrPrivateKey)
             } else if (existing.stage == ShareRepairStage.COLLECTING) {
+                if (existing.chatRoomId != room.chatRoom.id) return@forEach
+                val key = database.dkgSessionDao().getSessionById(existing.dkgSessionId) ?: return@forEach
+                if (!FrostSigningManager.isRoomCeremonyKey(database, room.chatRoom.id, key)) return@forEach
                 replayStoredMessages(database, existing)
                 advance(database, room, existing.id, nostrPrivateKey)
             }
@@ -206,7 +282,8 @@ object ShareRepairManager {
         database.shareRepairDao().getSessionById(sessionId)?.let { return it }
         if (!ExperimentalFeatures.shareRefresh) return null
         val tag = { name: String -> ShareRepairEvents.value(event.tags, name) }
-        val key = tag(ShareRepairEvents.KEY_TAG)?.let { database.dkgSessionDao().getSessionById(it) }?.takeIf { it.stage == DkgRitualStage.COMPLETE } ?: return null
+        val key = tag(ShareRepairEvents.KEY_TAG)?.let { database.dkgSessionDao().getSessionById(it) }
+            ?.takeIf { FrostSigningManager.isRoomCeremonyKey(database, localChatRoom.chatRoom.id, it) } ?: return null
         val generation = tag(ShareRepairEvents.GENERATION_TAG)?.toIntOrNull() ?: return null
         val targetId = tag(ShareRepairEvents.TARGET_TAG)?.toIntOrNull() ?: return null
         val hostKey = tag(ShareRepairEvents.HOST_KEY_TAG)?.takeIf { it.length == 66 }?.lowercase() ?: return null
@@ -218,11 +295,28 @@ object ShareRepairManager {
         // was added to it (docs/member-admin-promotion.md, Phase 8).
         val nParticipants = tag(ShareRepairEvents.N_TAG)?.let { it.toIntOrNull() ?: return null }
         val tableSize = shares.publicShares?.size ?: return null
+        val previous = nParticipants?.let { ShareGenerations.at(database, key, generation - 1) }
+        val previousSize = previous?.publicShares?.size
+        // A member enrolled via handover at `generation` holds no DKG table or prior-generation
+        // record, so only devices that existed prior to `generation` can validate `previous`.
+        val joinedAtThisGeneration = key.publicShares == null && key.recoveryData == null &&
+            (generation == 1 || previous == null)
 
         val reason = when {
-            nParticipants != null && (nParticipants != targetId || tableSize != targetId + 1) ->
-                "it enrolls id $targetId with n = $nParticipants, and this device's table has $tableSize entries"
             shares.generation != generation -> "it repairs into generation $generation, and this device is at ${shares.generation}"
+            nParticipants != null && targetId < key.participantCount ->
+                "it names existing participant id $targetId as a new enrollment"
+            nParticipants != null && (
+                nParticipants != targetId || tableSize != targetId + 1 ||
+                    shares.roster.map { it.participantId }.toSet() != (0..targetId).toSet() ||
+                    (!joinedAtThisGeneration && (
+                        previous == null || previousSize == null || previousSize !in key.participantCount..nParticipants ||
+                            previous.roster.any { it.participantId == targetId }
+                        ))
+                ) ->
+                "it enrolls id $targetId with n = $nParticipants without extending the immediately preceding generation"
+            nParticipants != null && !isCurrentEnrollmentAdmin(database, localChatRoom.chatRoom.id, event.pubKey) ->
+                "the enrollment target is not a current admin"
             entry == null -> "id $targetId is not in the key"
             entry.standing != ShareStanding.STALE -> "id $targetId is ${entry.standing.name.lowercase()}"
             helpers != helpers.sorted() || helpers.toSet().size != helpers.size -> "the helpers are not a set"
@@ -249,19 +343,31 @@ object ShareRepairManager {
             sessionRandom = RandomInstance.bytes(32).toHex(),
             nParticipants = nParticipants,
         )
-        database.shareRepairDao().upsert(session)
-        announce(
-            database, session, ChatMessage.TYPE_SHARE_REPAIR_REQUESTED,
-            if (nParticipants != null) {
-                "asked to be given a share of the group's key, as the group agreed."
-            } else if (session.stage == ShareRepairStage.AWAITING_BINDING) {
-                "asked to be brought back into the group's signing under a new identity. The group has to bind them to the id first."
-            } else {
-                "asked to be brought back into the group's signing."
-            },
-            event.pubKey
-        )
-        return session
+        val line = if (nParticipants != null) {
+            "asked to be given a share of the group's key, as the group agreed."
+        } else if (session.stage == ShareRepairStage.AWAITING_BINDING) {
+            "asked to be brought back into the group's signing under a new identity. The group has to bind them to the id first."
+        } else {
+            "asked to be brought back into the group's signing."
+        }
+        if (nParticipants == null) {
+            database.shareRepairDao().upsert(session)
+            announce(database, session, ChatMessage.TYPE_SHARE_REPAIR_REQUESTED, line, event.pubKey)
+            return session
+        }
+        PromotionManager.ensureAdminsReady(database)
+        return database.marmotEngine.withStateTransition {
+            database.shareRepairDao().getSessionById(sessionId)?.let { return@withStateTransition it }
+            if (!isCurrentEnrollmentAdmin(database, localChatRoom.chatRoom.id, event.pubKey)) {
+                logger.w("Ignoring repair $sessionId: the enrollment target is not a current admin")
+                return@withStateTransition null
+            }
+            database.withWriteTransaction {
+                database.shareRepairDao().upsert(session)
+                announce(database, session, ChatMessage.TYPE_SHARE_REPAIR_REQUESTED, line, event.pubKey)
+            }
+            session
+        }
     }
 
     private suspend fun record(database: CivilistDatabase, session: ShareRepairSession, event: Event) {
@@ -303,11 +409,13 @@ object ShareRepairManager {
 
     private suspend fun advance(database: CivilistDatabase, localChatRoom: LocalChatRoom, sessionId: String, nostrPrivateKey: ByteArray) {
         var session = database.shareRepairDao().getSessionById(sessionId) ?: return
+        if (session.chatRoomId != localChatRoom.chatRoom.id) return
         session = bindingCheck(database, session)
         if (session.stage != ShareRepairStage.COLLECTING) return
 
         try {
             val key = database.dkgSessionDao().getSessionById(session.dkgSessionId) ?: return
+            if (!FrostSigningManager.isRoomCeremonyKey(database, localChatRoom.chatRoom.id, key)) return
             val shares = ShareGenerations.at(database, key, session.generation) ?: return
             val table = shares.publicShares ?: return
             val thresholdPublicKey = PublicKey(ByteVector(requireNotNull(key.thresholdPublicKey).hexToByteArray()))
@@ -324,18 +432,32 @@ object ShareRepairManager {
 
             // ---- every device: the target's proof makes the id live here ----
             database.shareRepairDao().getMessagesByKind(session.id, ShareRepairEvents.DONE).firstOrNull()?.let { done ->
+                if (session.nParticipants != null && !isCurrentEnrollmentAdmin(database, localChatRoom.chatRoom.id, session.targetPublicKey)) {
+                    throw IllegalStateException("the enrollment target is no longer a current admin")
+                }
                 val proof = runCatching { ByteVector64(done.payload) }.getOrNull()
                 val expected = table[session.targetId]
                 if (proof == null || !Crypto.verifySignatureSchnorr(sid, proof, expected.xOnly())) {
                     throw IllegalStateException("the repaired member's proof does not match the group's public share")
                 }
-                markLive(database, key, session)
-                complete(database, session, completedLine(session), session.targetPublicKey)
+                withAuthorizedEnrollmentEffect(
+                    database = database,
+                    chatRoomId = localChatRoom.chatRoom.id,
+                    session = session,
+                    effectKind = ShareRepairEvents.DONE,
+                    denialMessage = "the enrollment target is no longer a current admin",
+                ) {
+                    markLive(database, key, session)
+                    complete(database, session, completedLine(session), session.targetPublicKey)
+                }
                 return
             }
 
             // ---- a helper ----
             if (myId != null && myId in helpers && session.userPublicKey != session.targetPublicKey) {
+                if (session.nParticipants != null && !isCurrentEnrollmentAdmin(database, localChatRoom.chatRoom.id, session.targetPublicKey)) {
+                    throw IllegalStateException("the enrollment target is no longer a current admin")
+                }
                 // An enrollment needs no approval of its own: the group signed the
                 // binding that makes the new member the holder of this id, and that
                 // signature was every helper's chance to say no.
@@ -353,7 +475,17 @@ object ShareRepairManager {
                     val recipient = rosterById.getValue(j)
                     if (sent(database, session, ShareRepairEvents.SHARE, recipient.memberPublicKey)) continue
                     val payload = seal(rows.messageFor(j.toUInt()), hostSecretKey, recipient.hostPublicKey)
-                    publishOwn(database, localChatRoom, session, ShareRepairEvents.SHARE, recipient.memberPublicKey, payload)
+                    withAuthorizedEnrollmentEffect(
+                        database = database,
+                        chatRoomId = localChatRoom.chatRoom.id,
+                        session = session,
+                        effectKind = ShareRepairEvents.SHARE,
+                        denialMessage = "the enrollment target is no longer a current admin",
+                    ) {
+                        if (!sent(database, session, ShareRepairEvents.SHARE, recipient.memberPublicKey)) {
+                            publishOwn(database, localChatRoom, session, ShareRepairEvents.SHARE, recipient.memberPublicKey, payload)
+                        }
+                    }
                 }
                 if (!sent(database, session, ShareRepairEvents.SIGMA, session.targetPublicKey)) {
                     val inbox = database.shareRepairDao().getMessagesByKind(session.id, ShareRepairEvents.SHARE)
@@ -368,8 +500,21 @@ object ShareRepairManager {
                     val aggregated = FrostReducedEnrollment.aggregateShares(rows.kept, inbox, thresholdPublicKey, helperIds, myId.toUInt(), session.targetId.toUInt(), n, t, sid).right
                     when (aggregated) {
                         is ReducedShareAggregation.Aggregated -> {
+                            if (session.nParticipants != null && !isCurrentEnrollmentAdmin(database, localChatRoom.chatRoom.id, session.targetPublicKey)) {
+                                throw IllegalStateException("the enrollment target is no longer a current admin")
+                            }
                             val payload = seal(aggregated.message, hostSecretKey, session.targetHostPublicKey)
-                            publishOwn(database, localChatRoom, session, ShareRepairEvents.SIGMA, session.targetPublicKey, payload)
+                            withAuthorizedEnrollmentEffect(
+                                database = database,
+                                chatRoomId = localChatRoom.chatRoom.id,
+                                session = session,
+                                effectKind = ShareRepairEvents.SIGMA,
+                                denialMessage = "the enrollment target is no longer a current admin",
+                            ) {
+                                if (!sent(database, session, ShareRepairEvents.SIGMA, session.targetPublicKey)) {
+                                    publishOwn(database, localChatRoom, session, ShareRepairEvents.SIGMA, session.targetPublicKey, payload)
+                                }
+                            }
                         }
                         is ReducedShareAggregation.HelperAtFault -> throw IllegalStateException("helper ${aggregated.helperId} disagreed on the repair's parameters")
                         null -> throw IllegalStateException("round 1.2 refused this device's inputs")
@@ -380,6 +525,9 @@ object ShareRepairManager {
 
             // ---- the target ----
             if (session.userPublicKey == session.targetPublicKey) {
+                if (session.nParticipants != null && !isCurrentEnrollmentAdmin(database, localChatRoom.chatRoom.id, session.targetPublicKey)) {
+                    throw IllegalStateException("this device is no longer a current admin")
+                }
                 val sigmas = database.shareRepairDao().getMessagesByKind(session.id, ShareRepairEvents.SIGMA)
                     .filter { it.recipientPublicKey == session.userPublicKey }
                     .mapNotNull { message ->
@@ -394,11 +542,22 @@ object ShareRepairManager {
                 val expected = table[session.targetId]
                 val repaired = FrostReducedEnrollment.generateSecretShare(sigmas, thresholdPublicKey, helperIds, session.targetId.toUInt(), n, t, sid, expected)
                 val share = repaired.right ?: throw IllegalStateException("the repaired share does not match the group's public share: ${repaired.left?.message}")
-                storeShare(database, key, session, share)
+                if (session.nParticipants != null && !isCurrentEnrollmentAdmin(database, localChatRoom.chatRoom.id, session.targetPublicKey)) {
+                    throw IllegalStateException("this device is no longer a current admin")
+                }
                 val proof = Crypto.signSchnorr(sid, share, null)
-                broadcast(database, localChatRoom, session.userPublicKey, ShareRepairEvents.DONE, proof.toHex(), arrayOf(arrayOf(ShareRepairEvents.SESSION_TAG, session.id)))
-                markLive(database, key, session)
-                complete(database, session, completedLine(session), session.targetPublicKey)
+                withAuthorizedEnrollmentEffect(
+                    database = database,
+                    chatRoomId = localChatRoom.chatRoom.id,
+                    session = session,
+                    effectKind = ShareRepairEvents.DONE,
+                    denialMessage = "this device is no longer a current admin",
+                ) {
+                    storeShare(database, key, session, share)
+                    broadcast(database, localChatRoom, session.userPublicKey, ShareRepairEvents.DONE, proof.toHex(), arrayOf(arrayOf(ShareRepairEvents.SESSION_TAG, session.id)))
+                    markLive(database, key, session)
+                    complete(database, session, completedLine(session), session.targetPublicKey)
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -415,6 +574,7 @@ object ShareRepairManager {
     /** Approves helping with a repair, and moves on. */
     suspend fun approve(database: CivilistDatabase, localChatRoom: LocalChatRoom, sessionId: String, nostrPrivateKey: ByteArray) {
         val session = database.shareRepairDao().getSessionById(sessionId) ?: return
+        if (session.chatRoomId != localChatRoom.chatRoom.id) return
         if (session.helpApprovedAt != null) return
         update(database, session) { it.copy(helpApprovedAt = Clock.System.now()) }
         advance(database, localChatRoom, sessionId, nostrPrivateKey)
