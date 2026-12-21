@@ -75,6 +75,7 @@ import mobi.giza.compose.network.sockets.NostrSocketClientFactory
 import mobi.giza.compose.network.sockets.SocketConnectionClosedCallback
 import mobi.giza.compose.network.sockets.SocketConnectionOpenedCallback
 import mobi.giza.compose.network.sockets.SocketConnectionReopenedCallback
+import mobi.giza.compose.repository.NostrRepository
 import mobi.giza.compose.repository.RelayRepository
 import okio.Path.Companion.toPath
 import org.junit.Rule
@@ -991,16 +992,8 @@ class DeviceGroupSyncRetryJvmTest {
             val repo = DatabaseNostrRepository(scenario.dbC, syntheticLiveScope).apply {
                 deferredInMemoryRetryDelayForTest = { 100.milliseconds }
             }
-            val syntheticLiveRequest = SynchronizeNostrEventRequest(
-                id = "live-source-less-not-in-db",
-                purpose = "deviceGroupTest",
-                relayURL = scenario.relay.url,
-                level = 0,
-                synchronizationFilters = arrayOf(SynchronizationFilter(ids = arrayOf(scenario.nostrEventC.id))),
-                ownerPublicKey = scenario.owner,
-            )
 
-            // Trigger DEFER_RETRY + DB insert failure so the live event falls back to the in-memory flusher.
+            // Trigger DEFER_RETRY + DB insert failure via the truly source-less live saveNostrEvent overload.
             scenario.storesC.beforeTrustSaveHookForTest = {
                 error("transient trust failure on live ingress")
             }
@@ -1022,8 +1015,9 @@ class DeviceGroupSyncRetryJvmTest {
 
             repo.saveNostrEvent(
                 nostrEvent = scenario.nostrEventC,
-                synchronizeNostrEventRequest = syntheticLiveRequest,
+                relayURL = scenario.relay.url,
                 synchronizationRelayURLs = listOf(scenario.relay.url),
+                level = 0,
                 activeKeyPair = scenario.account,
             )
 
@@ -1044,6 +1038,298 @@ class DeviceGroupSyncRetryJvmTest {
             assertEquals(null, scenario.dbC.nostrEventDao().getNostrEventById(scenario.nostrEventC.id))
         } finally {
             syntheticLiveScope.cancel()
+        }
+    }
+
+    @Test
+    fun `claimToWorkerCancellationResetsClaimedRowToPending`() = runBlocking {
+        val scenario = setupPendingLinkScenario("wss://dg-claim-cancel.invalid")
+        val reqId = "claim-cancel-sync"
+        val firstVmJob = SupervisorJob()
+        val firstVmScope = CoroutineScope(firstVmJob + Dispatchers.IO)
+        val firstRepoJob = SupervisorJob()
+        val firstRepoScope = CoroutineScope(firstRepoJob + Dispatchers.IO)
+        val secondVmJob = SupervisorJob()
+        val secondVmScope = CoroutineScope(secondVmJob + Dispatchers.IO)
+        val secondRepoJob = SupervisorJob()
+        val secondRepoScope = CoroutineScope(secondRepoJob + Dispatchers.IO)
+        val cancelledRightAfterClaim = CompletableDeferred<Unit>()
+        try {
+            val identityC = signingIdentity(scenario.account, "device-c-claim-cancel")
+            val activeIdentity = MutableStateFlow<Identity?>(identityC)
+            val relayRepository = object : RelayRepository {
+                override suspend fun observePublicKeyRelays(publicKey: String): Flow<List<Relay>> = flow {
+                    emit(listOf(Relay(publicKey = scenario.owner, type = "user", url = scenario.relay.url, read = true, write = true)))
+                }
+            }
+            val socketFactory = object : NostrSocketClientFactory {
+                override fun create(
+                    wssUrl: String,
+                    incomingCompressionEnabled: Boolean,
+                    onSocketConnectionOpened: SocketConnectionOpenedCallback?,
+                    onSocketConnectionClosed: SocketConnectionClosedCallback?,
+                    onSocketConnectionReopened: SocketConnectionReopenedCallback?,
+                ): NostrSocketClient = ReplayingSocketClient(
+                    socketUrl = wssUrl,
+                    emitScope = firstVmScope,
+                    deliveredEvent = scenario.nostrEventC,
+                    targetSubIds = setOf(reqId),
+                    onOpened = onSocketConnectionOpened,
+                )
+            }
+            val delegateRepo = DatabaseNostrRepository(scenario.dbC, firstRepoScope, activeIdentity)
+            val wrappingRepo = object : NostrRepository by delegateRepo {
+                override suspend fun synchronizeNostrEventRequestProcessed(synchronizeNostrEventRequest: SynchronizeNostrEventRequest) {
+                    delegateRepo.synchronizeNostrEventRequestProcessed(synchronizeNostrEventRequest)
+                    if (synchronizeNostrEventRequest.id == reqId && !cancelledRightAfterClaim.isCompleted) {
+                        cancelledRightAfterClaim.complete(Unit)
+                        firstVmJob.cancel()
+                    }
+                }
+            }
+            SynchronizationViewModel(
+                activeIdentityStateFlow = activeIdentity,
+                nostrRepository = wrappingRepo,
+                chatRepository = DatabaseChatRepository(scenario.dbC, firstRepoScope, activeIdentity),
+                relayRepository = relayRepository,
+                scope = firstVmScope,
+                nostrSocketClientFactory = socketFactory,
+                deviceGroupRetryDelay = { 5.milliseconds },
+            )
+
+            scenario.dbC.synchronizeNostrEventRequestDao().insert(
+                listOf(
+                    SynchronizeNostrEventRequest(
+                        id = reqId,
+                        purpose = "deviceGroupTest",
+                        relayURL = scenario.relay.url,
+                        level = 0,
+                        synchronizationFilters = arrayOf(SynchronizationFilter(ids = arrayOf(scenario.nostrEventC.id))),
+                        ownerPublicKey = scenario.owner,
+                    ),
+                ),
+            )
+
+            withTimeout(10_000) {
+                cancelledRightAfterClaim.await()
+            }
+            firstVmJob.join()
+            // Even when cancelled right after claim returns, NonCancellable/ATOMIC cleanup resets sent -> pending.
+            withTimeout(5_000) {
+                while (scenario.dbC.synchronizeNostrEventRequestDao().getById(reqId)?.status != "pending") {
+                    delay(10)
+                }
+            }
+            assertEquals("pending", scenario.dbC.synchronizeNostrEventRequestDao().getById(reqId)?.status)
+            assertFalse(scenario.routerC.state.value.isLinked)
+
+            // Restart cleanly: the reset row is picked up and completes linking.
+            startSyncViewModel(
+                scenario = scenario,
+                name = "device-c-claim-resume",
+                initialReqId = reqId,
+                targetVmScope = secondVmScope,
+                targetRepoScope = secondRepoScope,
+            )
+            withTimeout(15_000) {
+                while (true) {
+                    val status = scenario.dbC.synchronizeNostrEventRequestDao().getById(reqId)?.status
+                    if (scenario.routerC.state.value.isLinked && status == "processed") break
+                    delay(15)
+                }
+            }
+        } finally {
+            firstVmScope.cancel()
+            firstRepoScope.cancel()
+            secondVmScope.cancel()
+            secondRepoScope.cancel()
+        }
+    }
+
+    @Test
+    fun `multiEventResponseWithOneFailedDeferralOrEventsExceptionDoesNotAcknowledgeSharedRequest`() = runBlocking {
+        // Part A: DEFER_RETRY failure alongside a NOT_HIDDEN event in the same EventsMessage must reset request to pending.
+        val scenarioA = setupPendingLinkScenario("wss://dg-multi-defer.invalid")
+        val harmlessNote = NostrEvent(
+            id = "e".repeat(64),
+            pubKey = scenarioA.owner,
+            kind = 1,
+            tags = emptyArray(),
+            content = "ordinary note in same batch",
+            sig = "0".repeat(128),
+            createdAt = Instant.fromEpochSeconds(TimeUtils.now()),
+        )
+        val reqIdA = "multi-event-defer-then-note"
+        val scopeAVmJob = SupervisorJob()
+        val scopeAVm = CoroutineScope(scopeAVmJob + Dispatchers.IO)
+        val scopeARepoJob = SupervisorJob()
+        val scopeARepo = CoroutineScope(scopeARepoJob + Dispatchers.IO)
+        try {
+            val deliveryAttempt = AtomicInteger(0)
+            val (repoA, _) = startSyncViewModel(
+                scenario = scenarioA,
+                name = "device-c-multi-a",
+                initialReqId = reqIdA,
+                inMemoryRetryDelay = { 60_000.milliseconds },
+                targetVmScope = scopeAVm,
+                targetRepoScope = scopeARepo,
+                onTargetReq = { subId, emit ->
+                    if (deliveryAttempt.incrementAndGet() == 1) {
+                        emit(NostrIncomingMessage.EventsMessage(subId, listOf(scenarioA.nostrEventC, harmlessNote)))
+                        emit(NostrIncomingMessage.EoseMessage(subId))
+                    } else {
+                        emit(NostrIncomingMessage.EoseMessage(subId))
+                    }
+                },
+            )
+            scenarioA.storesC.beforeTrustSaveHookForTest = { error("trust outage during batch") }
+            scenarioA.storesC.beforeInboundWelcomeSaveHookForTest = { error("retention outage during batch") }
+            repoA.beforeDeferredSyncInsertHookForTest = { error("insert outage during batch") }
+
+            scenarioA.dbC.synchronizeNostrEventRequestDao().insert(
+                listOf(
+                    SynchronizeNostrEventRequest(
+                        id = reqIdA,
+                        purpose = "deviceGroupTest",
+                        relayURL = scenarioA.relay.url,
+                        level = 0,
+                        synchronizationFilters = arrayOf(SynchronizationFilter(ids = arrayOf(scenarioA.nostrEventC.id))),
+                        ownerPublicKey = scenarioA.owner,
+                    ),
+                ),
+            )
+
+            withTimeout(10_000) {
+                while (deliveryAttempt.get() < 2) {
+                    delay(20)
+                }
+            }
+            // Wait until the unpersisted deferral settles into pending (NEVER "processed" or "complete").
+            delay(150)
+            val rowAfterOutage = scenarioA.dbC.synchronizeNostrEventRequestDao().getById(reqIdA)
+            assertTrue(rowAfterOutage?.status == "pending" || rowAfterOutage?.status == "sent")
+            assertFalse(scenarioA.routerC.state.value.isLinked)
+        } finally {
+            scopeAVm.cancel()
+            scopeARepo.cancel()
+        }
+
+        // Part B: Inline EventsMessage routing exception fails handler settlement, resets sent -> pending, and retries cleanly.
+        val scenarioB = setupPendingLinkScenario("wss://dg-events-exception.invalid")
+        val reqIdB = "events-message-exception-retry"
+        val scopeBVm = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scopeBRepo = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val batchAttempt = AtomicInteger(0)
+            val (repoB, clientsB) = startSyncViewModel(
+                scenario = scenarioB,
+                name = "device-c-multi-b",
+                initialReqId = reqIdB,
+                targetVmScope = scopeBVm,
+                targetRepoScope = scopeBRepo,
+                onTargetReq = { subId, emit ->
+                    batchAttempt.incrementAndGet()
+                    emit(NostrIncomingMessage.EventsMessage(subId, listOf(harmlessNote, scenarioB.nostrEventC)))
+                    emit(NostrIncomingMessage.EoseMessage(subId))
+                },
+            )
+            var failFirstWelcomeRoute = true
+            repoB.onBeforeRouteDeviceGroupEventForTest = { event ->
+                if (event.id == scenarioB.nostrEventC.id && failFirstWelcomeRoute) {
+                    failFirstWelcomeRoute = false
+                    error("transient exception inside EventsMessage batch")
+                }
+            }
+
+            scenarioB.dbC.synchronizeNostrEventRequestDao().insert(
+                listOf(
+                    SynchronizeNostrEventRequest(
+                        id = reqIdB,
+                        purpose = "deviceGroupTest",
+                        relayURL = scenarioB.relay.url,
+                        level = 0,
+                        synchronizationFilters = arrayOf(SynchronizationFilter(ids = arrayOf(scenarioB.nostrEventC.id))),
+                        ownerPublicKey = scenarioB.owner,
+                    ),
+                ),
+            )
+
+            withTimeout(15_000) {
+                while (true) {
+                    val status = scenarioB.dbC.synchronizeNostrEventRequestDao().getById(reqIdB)?.status
+                    if (scenarioB.routerC.state.value.isLinked && status == "processed") break
+                    delay(15)
+                }
+            }
+            assertTrue(batchAttempt.get() >= 2)
+            assertTrue(assertNotNull(clientsB[scenarioB.relay.url]).requestedSubIds.count { it == reqIdB } >= 2)
+        } finally {
+            scopeBVm.cancel()
+            scopeBRepo.cancel()
+        }
+    }
+
+    @Test
+    fun `emptyEoseDualDaoFailureRetainsInMemoryResetRetryUntilWritable`() = runBlocking {
+        val scenario = setupPendingLinkScenario("wss://dg-empty-eose-dual-fail.invalid")
+        val retry1Id = "dg-retry:1:${scenario.nostrEventC.id}:112233445566"
+        val firstEmptyHitResetHook = CompletableDeferred<Unit>()
+        val emptyEoseCount = AtomicInteger(0)
+        val (repo, _) = startSyncViewModel(
+            scenario = scenario,
+            name = "device-c-empty-dual-fail",
+            initialReqId = "unused-initial",
+            retryDelay = { 15.milliseconds },
+            inMemoryRetryDelay = { 80.milliseconds },
+            onTargetReq = { subId, emit ->
+                if (emptyEoseCount.incrementAndGet() == 1) {
+                    emit(NostrIncomingMessage.EoseMessage(subId))
+                } else {
+                    emit(NostrIncomingMessage.EventMessage(subId, scenario.nostrEventC))
+                    emit(NostrIncomingMessage.EoseMessage(subId))
+                }
+            },
+        )
+        repo.beforeDeferredSyncInsertHookForTest = {
+            error("sqlite full on dg-retry insert")
+        }
+        repo.beforeDeferredSyncResetHookForTest = {
+            firstEmptyHitResetHook.complete(Unit)
+            error("sqlite full on fallback resetSentToPending")
+        }
+
+        scenario.dbC.synchronizeNostrEventRequestDao().insert(
+            listOf(
+                SynchronizeNostrEventRequest(
+                    id = retry1Id,
+                    purpose = "deviceGroupTest",
+                    relayURL = scenario.relay.url,
+                    level = 0,
+                    synchronizationFilters = arrayOf(SynchronizationFilter(ids = arrayOf(scenario.nostrEventC.id))),
+                    ownerPublicKey = scenario.owner,
+                ),
+            ),
+        )
+
+        withTimeout(10_000) {
+            firstEmptyHitResetHook.await()
+        }
+        delay(120)
+        val stuckRows = scenario.dbC.synchronizeNostrEventRequestDao().getAll()
+        assertEquals("sent", stuckRows.single { it.id == retry1Id }.status)
+        assertEquals(1, stuckRows.count { it.id.startsWith("dg-retry:") })
+        assertFalse(scenario.routerC.state.value.isLinked)
+
+        // Without restarting the process/VM, clear storage errors; flusher resets sent -> pending and VM completes linking.
+        repo.beforeDeferredSyncInsertHookForTest = null
+        repo.beforeDeferredSyncResetHookForTest = null
+
+        withTimeout(15_000) {
+            while (true) {
+                val status = scenario.dbC.synchronizeNostrEventRequestDao().getById(retry1Id)?.status
+                if (scenario.routerC.state.value.isLinked && status == "processed") break
+                delay(20)
+            }
         }
     }
 }

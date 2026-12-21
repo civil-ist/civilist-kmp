@@ -36,6 +36,7 @@ import com.vitorpamplona.quartz.nip77Negentropy.NegOpenCmd
 import mobi.giza.compose.identity.Identity
 import mobi.giza.compose.identity.toKeyPair
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -454,13 +455,24 @@ class SynchronizationViewModel(
                         }
                     )
 
-                    nostrRepository.synchronizeNostrEventRequestProcessed(synchronizeNostrEventRequest)
+                    try {
+                        nostrRepository.synchronizeNostrEventRequestProcessed(synchronizeNostrEventRequest)
+                    } catch (e: CancellationException) {
+                        withContext(NonCancellable) {
+                            runCatching {
+                                nostrRepository.resetSentSynchronizeNostrEventRequestToPending(synchronizeNostrEventRequest)
+                            }.onFailure { logger.e("Failed to reset claimed sync request on cancellation", it) }
+                        }
+                        throw e
+                    }
 
-                    launch(Dispatchers.IO) {
+                    launch(Dispatchers.IO, start = CoroutineStart.ATOMIC) {
                         var subscriptionOpened = false
                         var interruptedByCancellation = false
                         val inFlightEventJobs = mutableListOf<Job>()
+                        val handlerFailureSignal = CompletableDeferred<Unit>()
                         try {
+                            nostrRepository.beginSynchronizeRequestTracking(synchronizeNostrEventRequest)
                             val retryAttempt = mobi.giza.compose.database.repository.DatabaseNostrRepository
                                 .parseDeviceGroupRetryAttempt(synchronizeNostrEventRequest.id)
                             if (retryAttempt > 0) {
@@ -481,31 +493,48 @@ class SynchronizationViewModel(
                                     is NostrIncomingMessage.EventMessage -> {
                                         inFlightEventJobs.removeAll { it.isCompleted }
                                         inFlightEventJobs += launch(Dispatchers.IO) {
-                                            logger.d("Import message: id=${nostrIncomingMessage.nostrEvent?.id?.take(8)}… kind=${nostrIncomingMessage.nostrEvent?.kind}")
-                                            nostrIncomingMessage.nostrEvent?.let {
-                                                nostrRepository.saveNostrEvent(
-                                                    nostrEvent = it,
-                                                    synchronizeNostrEventRequest,
-                                                    synchronizationRelayURLs = listOf(synchronizeNostrEventRequest.relayURL),
-                                                    activeKeyPair = keyPair
-                                                    // TODO: + Relays.eventPublishRelaySet.map { normalizedRelayUrl -> normalizedRelayUrl.url }
-                                                )
-                                                followSignInHop(it, synchronizeNostrEventRequest)
+                                            try {
+                                                logger.d("Import message: id=${nostrIncomingMessage.nostrEvent?.id?.take(8)}… kind=${nostrIncomingMessage.nostrEvent?.kind}")
+                                                nostrIncomingMessage.nostrEvent?.let {
+                                                    nostrRepository.saveNostrEvent(
+                                                        nostrEvent = it,
+                                                        synchronizeNostrEventRequest,
+                                                        synchronizationRelayURLs = listOf(synchronizeNostrEventRequest.relayURL),
+                                                        activeKeyPair = keyPair
+                                                        // TODO: + Relays.eventPublishRelaySet.map { normalizedRelayUrl -> normalizedRelayUrl.url }
+                                                    )
+                                                    followSignInHop(it, synchronizeNostrEventRequest)
+                                                }
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (t: Throwable) {
+                                                handlerFailureSignal.complete(Unit)
+                                                logger.e("Failed to handle sync EventMessage", t)
                                             }
                                         }
                                     }
                                     is NostrIncomingMessage.EventsMessage -> {
-                                        logger.d("Import messages: count=${nostrIncomingMessage.nostrEvents.size}")
+                                        inFlightEventJobs.removeAll { it.isCompleted }
+                                        inFlightEventJobs += launch(Dispatchers.IO) {
+                                            try {
+                                                logger.d("Import messages: count=${nostrIncomingMessage.nostrEvents.size}")
 
-                                        nostrIncomingMessage.nostrEvents.forEach { nostrEvent ->
-                                            nostrRepository.saveNostrEvent(
-                                                nostrEvent = nostrEvent,
-                                                synchronizeNostrEventRequest,
-                                                synchronizationRelayURLs = listOf(synchronizeNostrEventRequest.relayURL),
-                                                activeKeyPair = keyPair
-                                                // TODO: + Relays.eventPublishRelaySet.map { normalizedRelayUrl -> normalizedRelayUrl.url }
-                                            )
-                                            followSignInHop(nostrEvent, synchronizeNostrEventRequest)
+                                                nostrIncomingMessage.nostrEvents.forEach { nostrEvent ->
+                                                    nostrRepository.saveNostrEvent(
+                                                        nostrEvent = nostrEvent,
+                                                        synchronizeNostrEventRequest,
+                                                        synchronizationRelayURLs = listOf(synchronizeNostrEventRequest.relayURL),
+                                                        activeKeyPair = keyPair
+                                                        // TODO: + Relays.eventPublishRelaySet.map { normalizedRelayUrl -> normalizedRelayUrl.url }
+                                                    )
+                                                    followSignInHop(nostrEvent, synchronizeNostrEventRequest)
+                                                }
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (t: Throwable) {
+                                                handlerFailureSignal.complete(Unit)
+                                                logger.e("Failed to handle sync EventsMessage", t)
+                                            }
                                         }
                                     }
                                     is NostrIncomingMessage.EoseMessage -> {
@@ -550,7 +579,7 @@ class SynchronizationViewModel(
                                 }
                                 val allHandlersSettled = runCatching {
                                     inFlightEventJobs.joinAll()
-                                    inFlightEventJobs.none { it.isCancelled }
+                                    !handlerFailureSignal.isCompleted && inFlightEventJobs.none { it.isCancelled }
                                 }.getOrDefault(false)
                                 // And write down that the relay has finished, on every exit
                                 // too. Before this a request that got EOSE with nothing stayed

@@ -47,8 +47,8 @@ interface SynchronizeNostrEventRequestDao {
     @Query("UPDATE SynchronizeNostrEventRequest SET status = 'pending', updatedAt = :updatedAt WHERE status = 'sent'")
     suspend fun requeueStaleSentSyncRequests(updatedAt: kotlin.time.Instant): Int
 
-    @Query("UPDATE SynchronizeNostrEventRequest SET status = 'processed', updatedAt = :updatedAt WHERE id = :id AND status IN ('pending', 'sent')")
-    suspend fun markProcessedIfUnsettled(id: String, updatedAt: kotlin.time.Instant): Int
+    @Query("UPDATE SynchronizeNostrEventRequest SET status = 'processed', nostrEventId = COALESCE(:nostrEventId, nostrEventId), updatedAt = :updatedAt WHERE id = :id AND status IN ('pending', 'sent')")
+    suspend fun markProcessedIfUnsettled(id: String, updatedAt: kotlin.time.Instant, nostrEventId: String? = null): Int
 
     @Query("SELECT COUNT(*) FROM SynchronizeNostrEventRequest WHERE status IN ('pending', 'sent') AND relayURL = :relayURL AND id LIKE :idPattern AND id != :excludeId")
     suspend fun countActiveDeviceGroupRetries(idPattern: String, relayURL: String, excludeId: String): Int
