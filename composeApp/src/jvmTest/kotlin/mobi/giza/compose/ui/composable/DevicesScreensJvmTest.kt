@@ -362,4 +362,115 @@ class DevicesScreensJvmTest {
             onNodeWithText("Couldn't refresh device state").assertIsDisplayed()
             onNodeWithTag(UiTestTags.START_LINKING_BUTTON).assertDoesNotExist()
         }
+
+    @Test
+    fun linkedSuccessCopyDistinguishesRolesAndIncomingLabelStartsEmpty() =
+        runDesktopComposeUiTest(width = 600, height = 1000) {
+            val baseState = DevicesUIState(
+                profilePublicKey = owner,
+                dogfoodUiAvailable = true,
+                isEligibleForDeviceGroups = true,
+                isOptedIn = true,
+                snapshot = DeviceGroupSnapshot(
+                    ownerPublicKey = owner,
+                    newDevicePairing = NewDevicePairingPhase.Linked("s-new"),
+                    hasLoadedSuccessfully = true,
+                ),
+            )
+            setContent {
+                GizaTheme {
+                    LinkDeviceScreenContent(
+                        uiState = baseState,
+                        incomingSessionId = null,
+                        onStartLinking = { _, _ -> },
+                        onConfirmNewDevice = {},
+                        onRejectNewDevice = {},
+                        onCancelNewDevice = {},
+                        onFinishNewDevice = {},
+                        onApproveIncoming = { _, _, _, _ -> },
+                        onRejectIncoming = {},
+                        onDeclineIncoming = {},
+                        onFinishIncoming = {},
+                        onClearFeedback = {},
+                        onNavigateBack = {},
+                    )
+                }
+            }
+            onNodeWithText("First device-group commit succeeded. This device is now linked in the group.").assertIsDisplayed()
+
+            val existingLinked = baseState.copy(
+                snapshot = DeviceGroupSnapshot(
+                    ownerPublicKey = owner,
+                    incomingRequests = listOf(
+                        IncomingLinkRequestItem(
+                            sessionId = "s-in",
+                            slot = "slot-new",
+                            requestedAt = 1_700_000_000L,
+                            state = IncomingLinkRequestState.Linked,
+                        ),
+                    ),
+                    hasLoadedSuccessfully = true,
+                ),
+            )
+            setContent {
+                GizaTheme {
+                    LinkDeviceScreenContent(
+                        uiState = existingLinked,
+                        incomingSessionId = "s-in",
+                        onStartLinking = { _, _ -> },
+                        onConfirmNewDevice = {},
+                        onRejectNewDevice = {},
+                        onCancelNewDevice = {},
+                        onFinishNewDevice = {},
+                        onApproveIncoming = { _, _, _, _ -> },
+                        onRejectIncoming = {},
+                        onDeclineIncoming = {},
+                        onFinishIncoming = {},
+                        onClearFeedback = {},
+                        onNavigateBack = {},
+                    )
+                }
+            }
+            onNodeWithText("First device-group commit succeeded. The new device is now linked in the group.").assertIsDisplayed()
+
+            var approvedLabel: String? = null
+            val incomingComparing = baseState.copy(
+                snapshot = DeviceGroupSnapshot(
+                    ownerPublicKey = owner,
+                    incomingRequests = listOf(
+                        IncomingLinkRequestItem(
+                            sessionId = "s-in",
+                            slot = "slot-new",
+                            requestedAt = 1_700_000_000L,
+                            state = IncomingLinkRequestState.Comparing(sampleEmojis, canApprove = true),
+                        ),
+                    ),
+                    hasLoadedSuccessfully = true,
+                ),
+            )
+            setContent {
+                GizaTheme {
+                    LinkDeviceScreenContent(
+                        uiState = incomingComparing,
+                        incomingSessionId = "s-in",
+                        onStartLinking = { _, _ -> },
+                        onConfirmNewDevice = {},
+                        onRejectNewDevice = {},
+                        onCancelNewDevice = {},
+                        onFinishNewDevice = {},
+                        onApproveIncoming = { _, label, _, _ -> approvedLabel = label },
+                        onRejectIncoming = {},
+                        onDeclineIncoming = {},
+                        onFinishIncoming = {},
+                        onClearFeedback = {},
+                        onNavigateBack = {},
+                    )
+                }
+            }
+            onNodeWithText("Desktop").assertDoesNotExist()
+            onNodeWithText("Label for new device").assertIsDisplayed()
+            onNodeWithTag(UiTestTags.LINK_CONSENT_CHECKBOX).performClick()
+            onNodeWithTag(UiTestTags.LINK_CONFIRM_BUTTON).performClick()
+            assertTrue(approvedLabel == "")
+        }
 }

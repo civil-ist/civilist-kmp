@@ -44,7 +44,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.launch
-import mobi.giza.compose.getPlatform
 import mobi.giza.compose.managers.DeviceLinkEndReason
 import mobi.giza.compose.managers.IncomingLinkRequestState
 import mobi.giza.compose.managers.NewDevicePairingPhase
@@ -82,10 +81,12 @@ import mobi.giza.compose.resources.link_device_ended_superseded
 import mobi.giza.compose.resources.link_device_ended_timed_out
 import mobi.giza.compose.resources.link_device_mismatch
 import mobi.giza.compose.resources.link_device_new_device_label_hint
+import mobi.giza.compose.resources.link_device_new_device_label_placeholder
 import mobi.giza.compose.resources.link_device_phase_competing_requests
 import mobi.giza.compose.resources.link_device_phase_finishing_commit
 import mobi.giza.compose.resources.link_device_phase_linked
 import mobi.giza.compose.resources.link_device_phase_linked_detail
+import mobi.giza.compose.resources.link_device_phase_linked_existing_detail
 import mobi.giza.compose.resources.link_device_phase_preparing
 import mobi.giza.compose.resources.link_device_phase_rate_limited
 import mobi.giza.compose.resources.link_device_phase_waiting_first_commit
@@ -372,7 +373,10 @@ private fun NewDeviceLinkBody(
         }
 
         is NewDevicePairingPhase.Linked -> {
-            LinkedSuccessCard(onDone = onFinishNewDevice)
+            LinkedSuccessCard(
+                detail = stringResource(Res.string.link_device_phase_linked_detail),
+                onDone = onFinishNewDevice,
+            )
         }
 
         is NewDevicePairingPhase.Ended -> {
@@ -395,8 +399,7 @@ private fun IncomingLinkBody(
 ) {
     val item = uiState.snapshot?.incomingRequests?.firstOrNull { it.sessionId == sessionId }
     var consentChecked by remember(sessionId) { mutableStateOf(false) }
-    val fallbackLabel = remember { getPlatform().defaultDeviceLabel }
-    var deviceLabel by remember(sessionId) { mutableStateOf(fallbackLabel) }
+    var deviceLabel by remember(sessionId) { mutableStateOf("") }
     val authApproveTitle = stringResource(Res.string.device_auth_approve_title)
     val authApproveSubtitle = stringResource(Res.string.device_auth_approve_subtitle)
 
@@ -452,6 +455,7 @@ private fun IncomingLinkBody(
                 value = deviceLabel,
                 onValueChange = { deviceLabel = it },
                 label = { Text(stringResource(Res.string.link_device_new_device_label_hint)) },
+                placeholder = { Text(stringResource(Res.string.link_device_new_device_label_placeholder)) },
                 singleLine = true,
                 enabled = !uiState.actionInProgress,
                 modifier = Modifier.fillMaxWidth(),
@@ -500,7 +504,10 @@ private fun IncomingLinkBody(
         }
 
         IncomingLinkRequestState.Linked -> {
-            LinkedSuccessCard(onDone = { onFinishIncoming(sessionId) })
+            LinkedSuccessCard(
+                detail = stringResource(Res.string.link_device_phase_linked_existing_detail),
+                onDone = { onFinishIncoming(sessionId) },
+            )
         }
 
         is IncomingLinkRequestState.Ended -> {
@@ -642,10 +649,13 @@ private fun ProgressPhaseCard(message: String) {
 }
 
 @Composable
-private fun LinkedSuccessCard(onDone: () -> Unit) {
+private fun LinkedSuccessCard(
+    detail: String,
+    onDone: () -> Unit,
+) {
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -660,18 +670,18 @@ private fun LinkedSuccessCard(onDone: () -> Unit) {
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = Decorative,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    tint = MaterialTheme.colorScheme.secondary,
                 )
                 Text(
                     text = stringResource(Res.string.link_device_phase_linked),
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
             Text(
-                text = stringResource(Res.string.link_device_phase_linked_detail),
+                text = detail,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Button(
                 onClick = onDone,
