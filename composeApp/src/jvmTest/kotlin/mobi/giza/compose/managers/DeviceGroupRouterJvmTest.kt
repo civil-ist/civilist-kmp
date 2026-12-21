@@ -1059,24 +1059,40 @@ class DeviceGroupRouterJvmTest {
                 sig = pqWrapC.sig,
                 createdAt = Instant.fromEpochSeconds(pqWrapC.createdAt),
             )
+            // Production sync moves the row to `sent` before dispatching EventMessage/EOSE.
+            repo.synchronizeNostrEventRequestProcessed(syncReq)
+            val sentReq = dbC.synchronizeNostrEventRequestDao().getAll().single { it.id == syncReq.id }
+            assertEquals("sent", sentReq.status)
+
             repo.saveNostrEvent(
                 nostrEvent = nostrEventC,
-                synchronizeNostrEventRequest = syncReq,
+                synchronizeNostrEventRequest = sentReq,
                 synchronizationRelayURLs = listOf(relay.url),
                 activeKeyPair = account,
             )
-            assertEquals("pending", dbC.synchronizeNostrEventRequestDao().getAll().single { it.id == syncReq.id }.status)
+            // EOSE arrival marks the original sent request complete, while DEFER_RETRY durably
+            // preserves a targeted pending retry request that markCompleteIfSent cannot clobber.
+            repo.synchronizeNostrEventRequestCompleted(sentReq)
+
+            val afterFailure = dbC.synchronizeNostrEventRequestDao().getAll()
+            assertEquals("complete", afterFailure.single { it.id == syncReq.id }.status)
+            val retryReq = afterFailure.single { it.id.startsWith("dg-retry:1:") }
+            assertEquals("pending", retryReq.status)
+            assertEquals(listOf(pqWrapC.id), retryReq.synchronizationFilters.flatMap { it.ids?.toList().orEmpty() })
             assertEquals(null, dbC.nostrEventDao().getNostrEventById(pqWrapC.id))
             assertTrue(activeStoresC.loadPendingInboundLinkWelcomes().isEmpty())
 
-            // Re-syncing the same request succeeds once the transient storage failures clear.
+            // Re-syncing the queued targeted retry request joins cleanly once storage clears.
+            repo.synchronizeNostrEventRequestProcessed(retryReq)
+            val sentRetry = dbC.synchronizeNostrEventRequestDao().getAll().single { it.id == retryReq.id }
             repo.saveNostrEvent(
                 nostrEvent = nostrEventC,
-                synchronizeNostrEventRequest = syncReq,
+                synchronizeNostrEventRequest = sentRetry,
                 synchronizationRelayURLs = listOf(relay.url),
                 activeKeyPair = account,
             )
-            assertEquals("processed", dbC.synchronizeNostrEventRequestDao().getAll().single { it.id == syncReq.id }.status)
+            repo.synchronizeNostrEventRequestCompleted(sentRetry)
+            assertEquals("processed", dbC.synchronizeNostrEventRequestDao().getAll().single { it.id == retryReq.id }.status)
             assertTrue(routerC.state.value.isLinked)
             assertEquals(null, dbC.nostrEventDao().getNostrEventById(pqWrapC.id))
         } finally {

@@ -84,6 +84,7 @@ import mobi.giza.compose.managers.ShareRefreshManager
 import mobi.giza.compose.managers.StoredSecretManager
 import mobi.giza.compose.managers.InboxKeyRitualManager
 import mobi.giza.compose.managers.InboxRotation
+import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
@@ -125,6 +126,9 @@ class DatabaseNostrRepository(
 
         /** Serializes remote pre-open attempts; the stored/seal checks run again after waiting. */
         private val remotePreOpenMutex = Mutex()
+
+        private const val MAX_DEVICE_GROUP_SYNC_RETRIES = 6
+        private const val DEVICE_GROUP_RETRY_ID_PREFIX = "dg-retry:"
     }
 
     val logger = Logger.withTag(TAG)
@@ -1670,6 +1674,8 @@ class DatabaseNostrRepository(
                             DeviceGroupRouteOutcome.CONSUMED
                         } catch (e: CancellationException) {
                             throw e
+                        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                            throw e
                         } catch (t: Throwable) {
                             logger.w("Failed to defer inbound link Welcome while engine absent: ${t.message}", t)
                             DeviceGroupRouteOutcome.DEFER_RETRY
@@ -1691,6 +1697,55 @@ class DatabaseNostrRepository(
         }
     }
 
+    private suspend fun requeueDeferredDeviceGroupEvent(
+        nostrEvent: NostrEvent,
+        relayURL: String,
+        ownerPublicKey: HexKey,
+        purpose: String,
+        level: Int,
+        unsignedNostrEventId: Long? = null,
+        sourceRequestId: String? = null,
+    ) {
+        val currentAttempt = if (sourceRequestId?.startsWith(DEVICE_GROUP_RETRY_ID_PREFIX) == true) {
+            sourceRequestId.removePrefix(DEVICE_GROUP_RETRY_ID_PREFIX).substringBefore(':').toIntOrNull() ?: 1
+        } else {
+            0
+        }
+        if (currentAttempt >= MAX_DEVICE_GROUP_SYNC_RETRIES) {
+            logger.w(
+                "Dropping deferred device-group event ${nostrEvent.id.take(8)}… after $currentAttempt retry attempts",
+            )
+            return
+        }
+        val nextAttempt = currentAttempt + 1
+        val now = Clock.System.now()
+        val retryId = "$DEVICE_GROUP_RETRY_ID_PREFIX$nextAttempt:${nostrEvent.id.take(16)}:${RandomInstance.bytes(6).toHexKey()}"
+        try {
+            database.synchronizeNostrEventRequestDao().insert(
+                listOf(
+                    mobi.giza.compose.database.model.SynchronizeNostrEventRequest(
+                        id = retryId,
+                        purpose = purpose,
+                        status = "pending",
+                        relayURL = relayURL,
+                        level = level,
+                        synchronizationFilters = arrayOf(SynchronizationFilter(ids = arrayOf(nostrEvent.id))),
+                        unsignedNostrEventId = unsignedNostrEventId,
+                        ownerPublicKey = ownerPublicKey,
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                ),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Failed to requeue deferred device-group event ${nostrEvent.id.take(8)}…: ${t.message}", t)
+        }
+    }
+
     override suspend fun saveNostrEvent(
         nostrEvent: NostrEvent,
         synchronizeNostrEventRequest: mobi.giza.compose.database.model.SynchronizeNostrEventRequest,
@@ -1704,7 +1759,18 @@ class DatabaseNostrRepository(
                 )
                 return
             }
-            DeviceGroupRouteOutcome.DEFER_RETRY -> return
+            DeviceGroupRouteOutcome.DEFER_RETRY -> {
+                requeueDeferredDeviceGroupEvent(
+                    nostrEvent = nostrEvent,
+                    relayURL = synchronizeNostrEventRequest.relayURL,
+                    ownerPublicKey = synchronizeNostrEventRequest.ownerPublicKey ?: activeKeyPair.pubKey.toHexKey(),
+                    purpose = synchronizeNostrEventRequest.purpose,
+                    level = synchronizeNostrEventRequest.level,
+                    unsignedNostrEventId = synchronizeNostrEventRequest.unsignedNostrEventId,
+                    sourceRequestId = synchronizeNostrEventRequest.id,
+                )
+                return
+            }
             DeviceGroupRouteOutcome.NOT_HIDDEN -> Unit
         }
         val hostKeySeed = hostKeySeedOf(activeKeyPair)
@@ -1774,7 +1840,16 @@ class DatabaseNostrRepository(
                 database.negentropySynchronizeRequestDao().upsert(negentropySynchronizeRequest.copy(status = "processed"))
                 return
             }
-            DeviceGroupRouteOutcome.DEFER_RETRY -> return
+            DeviceGroupRouteOutcome.DEFER_RETRY -> {
+                requeueDeferredDeviceGroupEvent(
+                    nostrEvent = nostrEvent,
+                    relayURL = negentropySynchronizeRequest.relayURL,
+                    ownerPublicKey = negentropySynchronizeRequest.ownerPublicKey ?: activeKeyPair.pubKey.toHexKey(),
+                    purpose = negentropySynchronizeRequest.purpose,
+                    level = negentropySynchronizeRequest.level,
+                )
+                return
+            }
             DeviceGroupRouteOutcome.NOT_HIDDEN -> Unit
         }
         val hostKeySeed = hostKeySeedOf(activeKeyPair)
@@ -1842,7 +1917,20 @@ class DatabaseNostrRepository(
         level: Int,
         activeKeyPair: KeyPair
     ) {
-        if (routeDeviceGroupEvent(nostrEvent, activeKeyPair) != DeviceGroupRouteOutcome.NOT_HIDDEN) return
+        when (routeDeviceGroupEvent(nostrEvent, activeKeyPair)) {
+            DeviceGroupRouteOutcome.CONSUMED -> return
+            DeviceGroupRouteOutcome.DEFER_RETRY -> {
+                requeueDeferredDeviceGroupEvent(
+                    nostrEvent = nostrEvent,
+                    relayURL = relayURL,
+                    ownerPublicKey = activeKeyPair.pubKey.toHexKey(),
+                    purpose = "deviceGroupLinkWelcomeRetry",
+                    level = level,
+                )
+                return
+            }
+            DeviceGroupRouteOutcome.NOT_HIDDEN -> Unit
+        }
         val hostKeySeed = hostKeySeedOf(activeKeyPair)
         val signer = signerOf(activeKeyPair)
         var storeOutcome = StoreNostrEventOutcome()

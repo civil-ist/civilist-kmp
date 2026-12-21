@@ -885,7 +885,7 @@ class DeviceGroupRouter(
                 if (!reserved && !alreadyLinked) return DeviceGroupRouteOutcome.NOT_HIDDEN
                 if (alreadyLinked && !reserved) {
                     completePendingFirstCommitLocked()
-                    clearPendingInboundLinkWelcomesLocked()
+                    if (trust.pendingLink == null) clearPendingInboundLinkWelcomesLocked()
                     DeviceGroupRouteOutcome.CONSUMED
                 } else {
                     val pending = trust.pendingLink
@@ -954,6 +954,8 @@ class DeviceGroupRouter(
                             logger.w("Retained device-link Welcome ${wrap.id.take(8)}… after retryable failure: ${result.message}")
                             DeviceGroupRouteOutcome.CONSUMED
                         } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
                             throw e
                         } catch (t: Throwable) {
                             logger.w("Failed to retain device-link Welcome after retryable failure; deferring sync ack: ${t.message}", t)
