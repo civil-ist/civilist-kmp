@@ -1,0 +1,473 @@
+# Forking Giza as civil.ist
+
+civil.ist is a fork of Giza under a new name and a new reverse-DNS root, `ist.civil`. The Kotlin
+packages move from `mobi.giza.{compose,android,desktop,bridge,marmot.core}` to
+`ist.civil.{compose,android,desktop,bridge,marmot.core}`. The Android application id becomes
+`ist.civil.android`, the iOS bundle id `ist.civil.ios`. Everything a person reads says
+**civil.ist**, and the icon is a pair of white braces on blue — the same braces the app already
+draws around a group's name ([group-name-braces.md](./group-name-braces.md)).
+
+This is the fifth name the code has carried (Mantra, Curated, Curare, Bennu, Giza) and its second
+fork. [giza-rebrand.md](./giza-rebrand.md) is the precedent, and this plan follows its shape on
+purpose: most of what made that fork more than a find-and-replace applies again. Read it first.
+What is *different* this time is the reason this plan is not a copy of it:
+
+1. **No wallet.** Giza keeps none ([giza-wallet-removal.md](./giza-wallet-removal.md)), so the one
+   way the Bennu fork could lose a user money -- one seed's Lightning node in two apps -- is gone.
+   A profile moved between apps still costs what a new device costs, and the plan says so, but
+   nothing is at stake beyond that.
+2. **Giza has grown brand strings of its own on the wire.** `giza-approval*` and `giza-notice` are
+   tag names other clients and the agent bridge read, and `platform: "giza"` is a value
+   `agents.civil.ist` is sent and the profiles screen compares. They look like brand and are
+   protocol, the way `mantra/` and the `bennu/` tags turned out to be in the last fork. They were
+   found while writing this plan rather than while building it, which is the lesson the last fork
+   recorded.
+3. **Giza has at-rest crypto domains with its name in them** -- `giza-db-*`, `giza-aead-v1:`,
+   `giza-frost-signing-state-v1` -- and key-store aliases spelled `giza_db_*`. They live in each
+   app's own sandbox, so they can be renamed, and nothing requires it (D10).
+4. **Two more modules and three more source sets.** `giza-agent-bridge` and `giza-marmot-core`
+   did not exist at the last fork, and `giza-rename.sh` never listed `androidInstrumentedTest`,
+   `androidUnitTest` or `iosTest`. The new rename script has to.
+5. **The repository already lives with civil.ist.** `origin` is `github.com/civil-ist/giza-kmp`,
+   Giza's PRs merge there (#96–#104), and `civilist-pr-quorum.yml` already gates them on a
+   governed group's signature. The fork is a new repository beside it, not a move (D1).
+6. **A new palette.** Giza's primary is black (`primaryLight = 0xFF000000`) with the sphinx's sand
+   on the icon. civil.ist's icon is `#2563EB`, and a blue icon over a black app reads as two
+   brands (D9).
+
+**A plan, not built.** Written against `c38186f6` on `civilist`, which is Giza's tip after
+#104. The working tree at the time held one uncommitted line in `nostr/Relays.kt` adding
+`wss://relay.twentyone.ist`. It is not part of this plan: land it on Giza or drop it before
+Phase 0 records the baseline, so the baseline is a commit.
+
+The attached icon is committed as [brand/civilist-braces-1024.png](./brand/civilist-braces-1024.png):
+1024 px, opaque, two colours -- `#2563EB` (37, 99, 235) and `#FFFFFF`. It is a raster; the
+generator needs a vector master (D13).
+
+## What carries the name today
+
+Counted at `c38186f6`, outside `lightning-kmp-app/`:
+
+| where | what | count |
+|---|---|---|
+| Kotlin packages | `mobi.giza.*` under `kotlin/mobi/giza/` | 1,345 files in twelve directories: composeApp's commonMain 839, jvmTest 288, commonTest 89, androidMain 24, iosMain 22, jvmMain 22, iosTest 5, androidUnitTest 5, androidInstrumentedTest 4; `giza-agent-bridge` main 14, test 21; `giza-marmot-core` commonMain 12 |
+| References | `mobi.giza` or `mobi/giza` anywhere | 11,308 in 1,406 files |
+| Compose resources | `mobi.giza.compose.resources`, pinned by `packageOfResClass` (Giza's D6) | 1,581 references |
+| Room schemas | `composeApp/schemas/mobi.giza.compose.database.GizaDatabase/` | 65 JSON files; the directory is the database class's fully qualified name |
+| Identifiers | `GizaDatabase` (1,169 refs), `GizaTheme` (215), `GizaRuntime`, `gizaRuntime`, `GizaApplication`, `GizaNavHost`, `NotYetOnGiza`, `GizaGlobal`, `gizaGlobal`, `GizaApp`, `GizaConverters`, `defaultGizaDir`, `GizaNavigationSuite`, `GizaDatabaseConstructor`, `GizaShapes`, `gizaPlatformContext`; tests `GizaDatabaseJvmTest`, `GizaRuntimeJvmTest`, `GizaBridgeIntegrationTest`; the log tag `GizaSecVal` | 19 names |
+| Modules | `giza-agent-bridge` (`mainClass = "mobi.giza.bridge.MainKt"`), `giza-marmot-core` (`namespace = "mobi.giza.marmot.core"`), and the accessor `projects.gizaMarmotCore` | 2 modules |
+| Android | `namespace`/`applicationId` `mobi.giza.android` (`.debug` on debug), `.GizaApplication`, three fully qualified components in the manifest, `app_name` in `res/values/strings.xml` | — |
+| iOS | `PRODUCT_NAME=Giza`, `PRODUCT_BUNDLE_IDENTIFIER=mobi.giza.ios`, `mobi.giza.ios.uitests` twice and `Giza.app` three times in `project.pbxproj`, BGTask ids `mobi.giza.refresh`/`mobi.giza.sync` in `Info.plist` *and* `iOSApp.swift` | — |
+| Desktop | `mainClass`, `packageName = "Giza"`, `linux { packageName = "giza" }`, `giza.{icns,png,ico}`, Windows `upgradeUuid = "43e5b023-…"`, `APP_DIR_NAME = "giza"`, `PlatformNotifier.appName = "Giza"`, the `giza.experimental` system property | — |
+| Strings | 34 lines of `composeResources/values/strings.xml` name Giza; keys `giza` and `giza_will_delete_the_nsec_for_s_from_this` contain it | — |
+| On the wire, display only | `UserAgent.APP_NAME`/`CLIENT_NAME` = `"Giza"` (the `client` tag on relay lists and notary events), `DatabaseMarmotRepository.CLIENT_NAME` = `"giza"` (kind:30443 key packages), `RemoteSignerSession.CLIENT_NAME = "Giza"` and `CLIENT_URL = "https://giza.mobi"` (NIP-46 metadata a signer shows) | 5 constants |
+| Plain internal names | WorkManager `giza-background-sync`, preferences `giza_background`, the `giza-grace` background task, NIP-55 preference prefixes `giza-nip55-*`, notification intent actions and extras `mobi.giza.notification.*` | — |
+| Build and CI | `rootProject.name = "Giza"`, gradle properties `giza.dmRelays` and `giza.upload.*`, env vars `GIZA_DM_RELAYS`, `GIZA_UPLOAD_*`, `GIZA_E2E_WOK_BIN`, `branches: [giza]` in `ci.yml`, `.gitea/…/material-design-conformance.yml` and `civilist-pr-quorum.yml`, the `m3Audit` `uiSources` path, `UI=` in the `docs/scripts` tools, `MASTER` in `app-icons.py`, `civil-ist/giza-kmp` in four `.github/scripts` test fixtures | — |
+| Brand | `docs/brand/giza-sphinx.svg`, Android's three launcher drawables and five mipmap densities, iOS `AppIcon-{light,dark,tinted}.png`, `composeApp/desktop-icons/`, `compose-multiplatform.xml` (the in-app logo, drawn in every QR code) | — |
+| Prose | `README.md`, `CLAUDE.md`, `docs/README.md`, 69 documents under `docs/` | — |
+
+### What does not carry the name, and stays
+
+Every name the Bennu fork kept stays kept, for the reasons it gave. This fork adds the Giza ones
+that turned out to be protocol.
+
+| name | why it stays |
+|---|---|
+| the ten `mantra/…` tags (`chilldkg/host-key`, `shared-key/tweak`, `inbox-key/host-key`, `threshold-ecdh/dleq{,-nonce}`, `confederation/{attestation,ceremony,session-seed,host-key}`, `stored-secret/id`) and `MARMOT_ADMIN_GROUP_PATH` | Hash inputs. Renaming one derives different keys from the same seed and cuts civil.ist off from every Giza and Bennu peer. `ForkCompatibilityTest` already pins them. |
+| `giza-approval`, `giza-approval-{choices,reason,command,expires,reply}`, `giza-notice` (`AgentApprovals`, `AgentNotices`) | Tag names on events other clients and `giza-agent-bridge` write and read. A civil.ist member has to see a Giza member's agent approvals and answer a Giza-built bridge. Renaming them is a protocol change, which needs both apps and the bridge to read both spellings first. |
+| Hermes `platform = "giza"` (`HermesProfileModels`, `HermesProvisioningClient`, three comparisons in `HermesProfilesScreen`) | It is sent to `agents.civil.ist` and compared for logic, not shown. Changing it is a change to that service first (D11). |
+| at-rest domains: `giza-db-{dek,complete-anchor,state-epoch,secret,anchor}-…`, `giza-aead-v1:`, `giza-frost-signing-state-v1`; key-store aliases `giza_db_*` | Crypto domain separators over data in the app's own sandbox, pinned by tests. A fresh app could rename them, but a renamed domain is a cryptographic change and deserves its own review rather than a ride on a sed (D10). |
+| nostr kinds, `RetiredKinds`, `WalletRefusal`, `d`-tag schemes, NIP-17 expiration classes | The protocol. A civil.ist member and a Giza member read each other's events, and a civil.ist member declines a Bennu wallet proposal out loud exactly as Giza does. |
+| `wss://ephemeral.mantra.press` and the other relays in `Relays` | Running relays. A civil.ist relay goes beside them (Phase 6), never in their place. |
+| Room schema versions and their migrations | civil.ist's history starts as Giza's. Squashing it would cut the fork off from Giza's future migrations (Phase 9). |
+| every `bennu`/`Bennu` comment, `brand-audit.sh`'s Bennu rule, `giza-rename.sh` | A cherry-pick from Bennu now takes two hops, and the first still needs them. |
+| `docs/giza-*.md` and every other document's history | A decision taken in Giza was taken in Giza. Only source paths and present-tense product statements change. |
+| `lightning-kmp-app` | Still in `.gitmodules`. Another repository's names; untouched, as last time. |
+
+## The constraints the plan follows
+
+### 1. Two apps, one device
+
+civil.ist will be installed beside Giza. On Android and iOS the new application and bundle ids
+give it its own sandbox, its own key store and its own keychain access group. **The desktop shares
+three things by name**, and each one is a way for civil.ist to open, replace or upgrade Giza:
+
+- `APP_DIR_NAME = "giza"` names the directory holding the Room database, the Marmot state and the
+  `JvmKeyStore`. Kept, civil.ist opens Giza's profiles with a schema that may differ.
+- `windows { upgradeUuid }`. Kept, a civil.ist MSI *upgrades over* an installed Giza.
+- `linux { packageName = "giza" }`. Kept, installing civil.ist's `.deb` replaces Giza's package.
+
+The Bennu fork treated the installer names as wording (its Phase 4). Here they move in Phase 2,
+with the data directory, because each is a data hazard and not a label.
+
+### 2. A profile is an identity, and moving it is a new device
+
+Moving from Giza means restoring the recovery code or phrase in civil.ist. The `mantra/` tags are
+unchanged, so the restore gives the same npub, profile id and DKG host key -- `PhraseKeys` and
+`RecoveryCodeKeys` are pinned in `ForkCompatibilityTest` and `RecoveryCodeKeysTest`, and the fork
+touches neither. What a restore does not bring is what Giza stored rather than derived: Marmot
+leaves, threshold shares, stored secrets, chat history. Groups see a returning device and the usual
+re-joining and re-enrolment applies. Running one profile in both apps at once is two devices with
+one identity, which the app supports as well as it supports two phones. Nothing here loses money;
+the copy (Phase 4) and the release notes (Phase 7) still say it plainly.
+
+### 3. civil.ist and Giza share a network
+
+A group can hold members on both apps, and so can a confederation. Everything exchanged stays as
+it is. The `client` tags and NIP-46 metadata change; nothing reads them for logic. The Hermes
+`platform` value *is* read for logic and stays (D11). Strings that check something both apps do
+-- "%1$s hasn't set up encrypted messaging yet. … ask them to open Giza." -- are worded so they are
+true of a member on either app.
+
+### 4. The rename is a script
+
+civil.ist will want Giza's fixes (D1). Every Giza commit after the fork touches files that, in
+civil.ist, live under another path, import another `Res` and name other classes. The mechanical
+rename is a re-runnable script, `docs/scripts/civilist-rename.sh`, and a fix from Giza becomes
+*cherry-pick, re-run, resolve what is left*. The commit in Phase 3 is the script's output.
+
+### 5. No audit passes by accident
+
+`m3Audit`'s `uiSources`, `UI=` in the `docs/scripts` tools, and `MASTER` in `app-icons.py` read
+hard-coded paths. If a path moves and the reader does not, the M3 budgets count zero and pass,
+and the icon generator renders the old mark. Each phase that moves files records the audit report
+before and after; they must match line for line.
+
+### 6. What stays spelled Giza is marked where it stands
+
+Last time the kept names lived in an allowlist inside `brand-audit.sh`, and the list was wrong
+twice before it was right. This time each kept `giza` string carries its reason on the line above,
+the way a hardcoded colour does:
+
+```kotlin
+// brand-exempt: tag name Giza peers and giza-agent-bridge read (docs/civilist-fork.md)
+const val TAG_APPROVAL = "giza-approval"
+```
+
+The guard (Phase 6) fails on `giza` outside a comment unless the line above says why. A merge
+that brings a new Giza string in fails the build; a new protocol string is exempted on purpose,
+in review, at the site.
+
+## Decisions
+
+| | decision | the plan assumes | if not |
+|---|---|---|---|
+| D1 | Does Giza carry on beside civil.ist? | **Yes.** Giza stays at `civil-ist/giza-kmp` (and `code.sigidli.com/giza.mobi/giza-kmp`); civil.ist is a new repository, `civil-ist/civilist-kmp`, created from Giza's full history, with a `giza` remote. It follows Giza by cherry-pick (Phase 9) | If civil.ist replaces Giza, rename the repository in place, drop Phase 9, and Giza users reinstall and restore (constraint 2) — no store moves an app id |
+| D2 | One network? | **Yes**: the second table stays | A protocol fork is its own project with its own derivation tags |
+| D3 | Reverse-DNS | **`ist.civil`**: `ist.civil.compose`, `.android`, `.desktop`, `.bridge`, `.marmot.core`; `Res` pinned at `ist.civil.compose.resources`; Android `ist.civil.android`; iOS exactly `ist.civil.ios` (and `ist.civil.ios.uitests`); desktop macOS `bundleID = "ist.civil.desktop"` | — |
+| D4 | How the name is spelled where | **Three forms.** Read by a person: `civil.ist`, always lowercase, even at the start of a sentence — it is the brand's spelling, the way a proper noun keeps its capitals. In code: `Civilist` (`CivilistDatabase`, `CivilistTheme`). On a file system or a package manager: `Civilist` for product bundles (`Civilist.app`, `PRODUCT_NAME`, desktop `packageName`), `civilist` for slugs (data directory, Linux package, module directories, gradle properties). A display label is set separately where the platform allows: Android `app_name`, iOS `CFBundleDisplayName`, the desktop window title | Use `civil.ist` for bundle names too. macOS would then show `civil.ist.app`, and Finder with extensions hidden treats `.ist` as one: the dock reads `civil` |
+| D5 | Apple team | **The team whose legal name should appear as seller.** The App Store shows it under the app. If civil.ist is to be its own seller, a new team, App IDs, provisioning and a new `TEAM_ID` in `Config.xcconfig` | The same team, `ZK3TQ662GB`: fewer steps, and the seller name is Giza's |
+| D6 | Version numbers | **Restart**: `versionCode = 1`, `versionName = "0.1.0"`, `MARKETING_VERSION=0.1.0`, `CURRENT_PROJECT_VERSION=1`. Desktop `packageVersion` stays `1.0.0` (jpackage refuses major 0) | Continue Giza's numbers. Costs nothing, says nothing |
+| D7 | Copyright | **Unchanged**, GPL-3.0-or-later as a derivative. civil.ist adds its own line for new work | — |
+| D8 | Module directories | **Renamed**: `civilist-agent-bridge`, `civilist-marmot-core`, `projects.civilistMarmotCore`. They appear in every CI log and every build command | Keep the directories, rename only packages. Fewer paths to move in Phase 9, and a `giza-` directory in a civil.ist build forever |
+| D9 | Palette | **Re-seed from `#2563EB`.** All six schemes regenerated; `bluePill` revisited, because a blue primary and a blue pill collide; `ColorSchemeContrastTest` decides | Keep Giza's black. Phase 5 becomes an asset drop, and the icon is the only blue in the app |
+| D10 | At-rest domains and key-store aliases | **Keep**, each marked `brand-exempt` | Rename to `civilist-…` in their own commit, with the tests that pin them updated by hand and reviewed as crypto. Safe only because civil.ist has no install to read old data |
+| D11 | Hermes `platform` | **Keep `"giza"`** until `agents.civil.ist` accepts `"civilist"`; then send `"civilist"` and compare against both | Change it now, and coordinate a server release with the app's first build |
+| D12 | Plain internal names (worker, preferences, task names, NIP-55 prefixes, notification actions, the `.experimental` property) | **Rename.** They are names, not domains, there is no install to migrate, and each kept one would need an exemption. The notification actions move with the package anyway | Keep and exempt each |
+| D13 | Icon master | **A vector from the designer**, committed as `docs/brand/civilist-braces.svg` | Trace the committed PNG (`potrace` on the white channel) and commit the trace. Two flat colours trace well, but the curves will not be the designer's |
+
+## Phase 0 — accounts, names and a baseline
+
+No code changes. This phase gathers what later phases would otherwise stop for.
+
+1. **Domain.** `civil.ist` is in use already (`agents.civil.ist`). Confirm control of the apex for
+   the privacy policy, `RemoteSignerSession.CLIENT_URL`, a relay, and any later App Links or
+   associated domains.
+2. **Repository** (D1). `civil-ist/civilist-kmp`, default branch `civilist`. Its ruleset mirrors
+   `Protect giza` as `Protect civilist`, including `dismiss_stale_reviews_on_push`. Decide whether
+   `CIVILIST_REVIEW_GROUP_PUBKEY` stays the same governed group — nothing in the fork stops it.
+3. **Stores.** Reserve `ist.civil.android` in the Play Console. Register `ist.civil.ios` and
+   `ist.civil.ios.uitests` under the D5 team, with Background Modes for the two BGTask ids.
+   Create the App Store Connect record.
+4. **Signing.** A new Android upload key, never Giza's (a shared key is how two Android apps are
+   allowed to share data). Kept outside the repository.
+5. **Artwork.** The vector master (D13), the two colours, and for D9 a yes or no on the palette.
+   Measured from the committed PNG, for whoever composes the platforms:
+   - the braces' bounding box is x 279–745, y 299–725: 466 × 426, centred exactly on (512, 512);
+   - the farthest white pixel is 233 px from the centre — the horizontal points. Android's
+     adaptive safe circle is 313 px in a 1024 canvas, so **the designer's 1:1 composition fits
+     Android with 26% to spare**. Unlike the sphinx, one scale can serve every platform;
+   - the art is white on an opaque `#2563EB` square. There is no transparency in the file.
+6. **Baseline.** On the fork's first commit, record:
+   - `./gradlew :composeApp:m3Audit`, the whole report;
+   - `./gradlew :composeApp:jvmTest :giza-agent-bridge:test`, run/failed/skipped for each;
+   - `docs/scripts/brand-audit.sh` and `docs/scripts/wallet-audit.sh`, both clean;
+   - `git grep -ic giza`, the inventory Phase 6 reduces to exempt sites.
+
+## Phase 1 — the fork
+
+1. Create `civil-ist/civilist-kmp` from Giza's **full** history. The documents cite commits by
+   hash, and blame across Phase 3 needs the history behind it.
+2. Remotes: `origin` → civil.ist, `giza` → `civil-ist/giza-kmp` (Phase 9). `bennu` stays if a
+   clone has it.
+3. `civilist` at the fork commit, made default.
+4. CI: `branches: [civilist]` in `ci.yml`, `.gitea/workflows/material-design-conformance.yml`,
+   and `civilist-pr-quorum.yml` (its trigger, its `default_branch` checkouts and the comments
+   that name `giza`). The four `.github/scripts` test fixtures that name `civil-ist/giza-kmp`
+   name the new repository; `test_sync_pr_check.js`'s `base: { ref: 'giza' }` becomes `civilist`.
+5. One line under the README's title: *civil.ist is a fork of
+   [Giza](https://github.com/civil-ist/giza-kmp).* Phase 6 rewrites the rest.
+
+**Done when** a fresh clone with submodules runs `./gradlew :composeApp:compileDebugKotlinAndroid`,
+CI runs on `civilist`, and the quorum workflow passes a test PR.
+
+## Phase 2 — civil.ist stops being able to open, replace or upgrade Giza
+
+The smallest change that removes the largest hazard (constraint 1). Before any rename, so it is
+tested alone.
+
+1. **Desktop data.** `APP_DIR_NAME = "civilist"` in `PlatformContext.jvm.kt`, with its comment
+   rewritten: the name differs *because* two apps exist, and changing it again is a migration.
+   `AppDirJvmTest` asserts `civilist` on every OS branch.
+2. **Desktop installers.** A new `windows { upgradeUuid }`, generated once and committed with the
+   comment that it must never change; `linux { packageName = "civilist" }`; and an explicit
+   `macOS { bundleID = "ist.civil.desktop" }`, so the two `.app`s never share preferences.
+3. **Android.** `applicationId = "ist.civil.android"`. `namespace` waits for Phase 3, which moves
+   `R` and `BuildConfig` with the sources; the comment says the two differ for one commit.
+4. **iOS.** `PRODUCT_BUNDLE_IDENTIFIER=ist.civil.ios`, the UI-test target's to
+   `ist.civil.ios.uitests`, and `TEAM_ID` per D5.
+
+**Done when** `AppDirJvmTest` passes, and by hand: Giza and civil.ist installed side by side on one
+Android phone and one desktop (the MSI and `.deb` included), each with its own profile, neither
+showing or replacing the other.
+
+## Phase 3 — the move: packages, modules, classes and `Res`
+
+One script, `docs/scripts/civilist-rename.sh`, modelled on `giza-rename.sh`: idempotent, a no-op on
+a renamed tree, and it never rewrites the documents that name the old spellings on purpose
+(`docs/giza-*.md`, this one, `giza-rename.sh`, itself). Two commits.
+
+**3a — paths only.** `git mv`:
+- all twelve `kotlin/mobi/giza/` directories → `kotlin/ist/civil/` (list them from the inventory,
+  not from `giza-rename.sh`, which knew six). The subdirectories keep their names:
+  `ist.civil.compose`, `.android`, `.desktop`, `.bridge`, `.marmot.core`;
+- the module directories (D8);
+- the files named for an identifier (`GizaDatabase.kt` → `CivilistDatabase.kt`, …);
+- `composeApp/schemas/mobi.giza.compose.database.GizaDatabase/` →
+  `ist.civil.compose.database.CivilistDatabase/`, all 65, in the same commit as the class rename
+  so the schemas move once.
+
+It does not compile, and it is still worth its own commit: every file is a 100% rename, so blame
+and `--follow` go through it, and review is "it only moves".
+
+**3b — contents**, in this order:
+1. `mobi.giza.` → `ist.civil.` and `mobi/giza/` → `ist/civil/` outside `lightning-kmp-app/` and
+   the protected documents. This one pattern carries packages, imports, the `Res` package
+   (1,581 references) and `packageOfResClass`, both `namespace`s, the manifest's components,
+   `mainClass` in both apps, the notification actions and extras, `m3Audit`'s `uiSources`,
+   `UI=` in `docs/scripts`, source links in `docs/*.md`, and the BGTask ids — **in `Info.plist`
+   and `iOSApp.swift` together**, because iOS refuses to schedule a task id the plist does not
+   list, and nothing on Linux would notice the mismatch.
+2. The identifiers, whole words, longest first: `GizaDatabaseConstructor` and
+   `GizaDatabaseJvmTest` before `GizaDatabase`; `GizaRuntimeJvmTest` before `GizaRuntime`;
+   `gizaRuntime`, `gizaGlobal`, `gizaPlatformContext` separately from their capitalised forms;
+   `NotYetOnGiza` → `NotYetOnCivilist`; `defaultGizaDir` → `defaultCivilistDir`; the log tags
+   `"GizaConverters"`, `"GizaNavHost"`, `"GizaSecVal"` follow their classes.
+3. `settings.gradle.kts`: `rootProject.name = "Civilist"` and the module includes;
+   `projects.gizaMarmotCore` → `projects.civilistMarmotCore`; CI paths to the bridge module and
+   its test report.
+4. `namespace` and `applicationId` agree again, and the comment says so.
+
+Never touched: string values (Phase 4), the second table's names, `bennu` anywhere, `fr.acinq.*`,
+commit hashes quoted in documents.
+
+**Done when:**
+- `./gradlew :composeApp:compileDebugKotlinAndroid :composeApp:jvmTest :civilist-agent-bridge:test`
+  passes at the Phase 0 counts, with `CivilistDatabaseJvmTest` and the migration tests that load the
+  schema directory by class name among them;
+- `./gradlew :composeApp:m3Audit` matches the Phase 0 report line for line;
+- `git grep -n 'mobi\.giza\|mobi/giza'` finds only the protected documents;
+- `git diff -M --stat <fork commit>` shows renames, not deletes and adds;
+- on a Mac: `./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64` and an Xcode build.
+  Linux compiles none of `iosMain` or `iosTest`.
+
+Land it when no other branch is open against `civilist`. There are dozens of `claude/*` branches
+in a working clone today; any one meant for civil.ist has to come across with the Phase 9
+procedure.
+
+## Phase 4 — what a person reads, and what goes on the wire
+
+1. **Strings.** The 34 lines in `composeResources/values/strings.xml`: `app_name` and the brand
+   key's value become `civil.ist`; the key `giza` becomes `civilist`;
+   `giza_will_delete_the_nsec_for_s_from_this` becomes `civilist_will_…`. Read each sentence again
+   with a lowercase name at its start (D4) — "civil.ist broadcasts what you publish…" — and
+   reword where it reads as a typo. The two that tell a person to "open Giza" say what is true of
+   either app. The header comment ("Both now say "Giza"") and Android's `res/values/strings.xml`
+   follow. `StringCatalogueJvmTest` and the title-case audit are unaffected by lowercase; check
+   both anyway.
+2. **Moving-in copy.** Where a code or phrase is restored, one sentence for constraint 2: groups
+   see a returning device, and the profile should be stopped in Giza or kept knowingly as two.
+   New string, sentence case, in the catalogue.
+3. **Desktop.** `PlatformNotifier.appName` from the catalogue; `nativeDistributions.packageName =
+   "Civilist"` (D4); `giza.{icns,png,ico}` paths wait for Phase 5's files; `-Dgiza.experimental`
+   → `-Dcivilist.experimental`.
+4. **iOS.** `PRODUCT_NAME=Civilist`, `Giza.app` → `Civilist.app` in `project.pbxproj` (three
+   places), and `CFBundleDisplayName = civil.ist` added to `Info.plist`, which has none today.
+5. **The wire, display only.** `UserAgent.APP_NAME` and `CLIENT_NAME` → `"civil.ist"`;
+   `DatabaseMarmotRepository.CLIENT_NAME` → `"civilist"` (lowercase, as Giza's and Bennu's are);
+   `RemoteSignerSession.CLIENT_NAME` → `"civil.ist"` and `CLIENT_URL` → `"https://civil.ist"`.
+6. **Plain internal names** (D12): `giza-background-sync`, `giza_background`, `giza-grace`,
+   `giza-nip55-{login,sign}-` → their `civilist` forms.
+7. **Exemptions** (constraint 6): a `brand-exempt:` comment over every name in the second table
+   that keeps `giza` — `AgentApprovals`, `AgentNotices`, the Hermes `platform` sites, and per D10
+   the domain and alias constants. The emoji catalogue's `"giza"` keyword for 🏛️ is brand, not
+   architecture: replace it with `"civic"`.
+8. **History comments.** The rebrand-history comments (`HomeScreen.kt:170` and the ones that guard
+   `mantra/`) gain the fifth step, "…Bennu to Giza, and Giza to civil.ist, each as a fork". They
+   exist to stop the next person renaming a tag, and only do while accurate.
+9. **Tests that read text.** Found by running them, not by searching.
+
+**Done when** `:composeApp:jvmTest` passes, `m3Audit` is unchanged, and `git grep -iw giza --
+composeApp iosApp civilist-*` finds only comments and exempted lines.
+
+## Phase 5 — brand assets
+
+Can run beside Phases 3 and 4 once D13's master exists. Touches only icon files and, under D9,
+`ui/theme/`.
+
+1. **Master.** `docs/brand/civilist-braces.svg`, the braces alone, transparent elsewhere. Keep
+   `civilist-braces-1024.png` as the reference composition. `giza-sphinx.svg` stays, for Giza's
+   history.
+2. **Generator.** `docs/scripts/app-icons.py` gets the master, `FOREGROUND = '#FFFFFF'` and
+   `BACKGROUND = '#2563EB'` as its constants and writes `civilist.*`. Extend it to write Android's
+   three layers from the same path, so all platforms come from one file — the sphinx's Android
+   layers predate the generator and were hand-made. At 1:1 the braces sit inside the safe circle
+   (Phase 0), so Android uses the designer's scale.
+3. **Android.** `ic_launcher_foreground` (white braces), `ic_launcher_background` (`#2563EB`),
+   `ic_launcher_monochrome` (the braces, for themed icons on 13+), and the `mipmap-*` densities.
+4. **iOS.** Light: white braces on `#2563EB`, opaque, no alpha channel (iOS rejects one; see
+   [giza-app-icon.md](./giza-app-icon.md)). Dark: the braces in the dark scheme's primary on
+   transparent, so the icon stays recognisably blue. Tinted: grayscale braces on black.
+5. **Desktop.** `.icns` on the Big Sur plate (824 px, radius 185, as `giza-app-icon.md` I3),
+   `.ico`, `.png`, and the window icon.
+6. **In-app logo.** `compose-multiplatform.xml` becomes the braces on a blue plate. It is drawn in
+   the middle of every QR code (`QRCodeView`); a camera must still read the codes.
+7. **Palette** (D9). A new seed, `#2563EB`, through the Material Theme Builder into all six
+   schemes in `ui/theme/Color.kt`; `bluePill` and `redPill` re-chosen against the new primary in
+   all six. `ColorSchemeContrastTest` passes, not the eye. Every screenshot in the documents is
+   now stale; say so where it matters rather than retaking them all.
+
+**Done when** launcher, home screen, app switcher, dock and installer show the braces on every
+platform; `ColorSchemeContrastTest` passes; a phone camera reads a QR code from the app.
+
+## Phase 6 — tooling, documents and the guard
+
+1. **The guard.** `brand-audit.sh` gains a second rule beside Bennu's: `giza` in `composeApp`,
+   `iosApp`, both modules and the gradle scripts fails unless it is in a comment or under a
+   `brand-exempt:` line (constraint 6). Both rules run in `check` and in CI.
+2. **The rename script.** `civilist-rename.sh` documented beside `giza-rename.sh`; a Bennu fix now
+   runs both, in order.
+3. **Build names.** `giza.dmRelays`, `giza.upload.*` → `civilist.*`; `GIZA_DM_RELAYS`,
+   `GIZA_UPLOAD_*`, `GIZA_E2E_WOK_BIN` → `CIVILIST_*`, in `build.gradle.kts`, CI and anyone's
+   `local.properties`.
+4. **README.** What civil.ist is, the Phase 1 fork line, the licence with D7.
+5. **`CLAUDE.md`.** "The app is Giza; Bennu is only protocol" becomes "The app is civil.ist; Giza
+   and Bennu are only protocol", with the D4 spellings, the exempt marker and an example of a kept
+   `giza-approval` tag. The sections on wallets and disappearing messages stand as they are.
+6. **`docs/`.** `docs/README.md`'s title and introduction, and this document in its index.
+   Present-tense statements naming the product ("Giza broadcasts…") change; history does not.
+7. **A relay.** If `wss://relay.civil.ist` is stood up, it goes into `Relays` beside
+   `ephemeral.mantra.press`. A group spanning both apps needs a relay they share.
+
+## Phase 7 — release identity
+
+1. **Android.** The `upload` signing config reads `civilist.upload.*`; enrol in Play App Signing;
+   D6's versions.
+2. **iOS.** Provisioning for both ids under the D5 team, BGTask capability, archive, TestFlight.
+3. **Desktop.** `.dmg`, `.msi`, `.deb` on their own hosts; each installs beside Giza's.
+4. **Listings.** Name, description, screenshots after Phase 5, privacy policy at `civil.ist`. The
+   data-collection answers are Giza's.
+5. **Release notes.** *Moving from Giza? Restore your recovery code in civil.ist. Your groups will
+   see you return as a new device. Keep using Giza only if you mean to be in both.*
+
+## Phase 8 — the two apps together
+
+| check | how | passes when |
+|---|---|---|
+| side by side, mobile | Giza and civil.ist on one Android phone and one iPhone | each shows only its own profiles; Giza's notifications and background sync are unaffected by civil.ist's |
+| side by side, desktop | both on Linux, macOS and Windows | two data directories (`giza`, `civilist`), two key stores, two installed packages; neither installer touched the other |
+| a profile carried across | restore a Giza test recovery code in civil.ist | same npub and profile id; `ForkCompatibilityTest` and `RecoveryCodeKeysTest` already pin both through the derivation functions, and pass unchanged |
+| a mixed group | a Giza and a civil.ist member create a group, chat, react, and run a key ceremony with a third on either app | the ceremony completes; FROST signs with signers on both; disappearing messages expire on both |
+| a mixed confederation and stored secret | as above, one level up | proposals, attestations and secret shares cross apps both ways |
+| agents | a Giza-built `giza-agent-bridge` sends a `giza-approval` to a civil.ist client, and a civil.ist bridge to Giza | each app shows and answers the other's approvals |
+| Hermes | provision a profile from civil.ist against `agents.civil.ist` | provisioning and the bridge-connected badge behave as in Giza (D11) |
+| the `client` tags | inspect a kind:30443 and a relay list | `["client","civilist"]` and `["client","civil.ist"]` |
+| governance | a PR to `civilist` approved by the governed group, with members on either app | `civilist-pr-quorum` passes |
+
+## Phase 9 — following Giza
+
+Ongoing, while D1 holds. As Giza follows Bennu since the wallets went, by cherry-pick:
+
+```bash
+git fetch giza
+```
+
+```bash
+git cherry-pick -x <giza-commit>
+```
+
+```bash
+docs/scripts/civilist-rename.sh
+```
+
+Then `./gradlew check`: the M3 audit, the wallet guard and both brand rules. A Giza commit that adds
+a user-facing *Giza* string or a new `giza-` protocol tag fails it, and someone either words it for
+civil.ist or exempts it at the site.
+
+Schema versions are where following goes wrong. **civil.ist adds no Room schema version of its
+own while it follows Giza**, so Giza's migrations apply as they are and the newest file in the
+schema directory keeps Giza's number. If civil.ist ever needs its own, it diverges for good from
+that point, and every later Giza schema change is ported by hand under civil.ist's next number.
+Decide that consciously, not in a feature PR.
+
+Fixes for both apps are cheaper written in Giza and picked here than the other way round: a pick
+from civil.ist to Giza reverses the whole rename.
+
+## Order, and what can run in parallel
+
+| phase | needs | can run beside |
+|---|---|---|
+| 0 | — | — |
+| 1 | 0 | 5, 7's store work |
+| 2 | 1 | 5, 7's store work |
+| 3 | 2 | 5 (unless D9 re-seeds), 7's store work |
+| 4 | 3 | 5 |
+| 5 | 0's artwork | 1–4; after 3 if D9 re-seeds, since both touch `ui/theme/` |
+| 6 | 4 | 5 |
+| 7 | 0 for the stores; 5 and 6 for builds | — |
+| 8 | 7's builds | — |
+| 9 | 6 (the guard), then ongoing | everything after |
+
+Phases 2, 3 and 4 land in order, one change each. Phase 3 conflicts with every open branch; land it
+on a quiet day.
+
+## What this does not do
+
+- Move Giza users. No store can; they restore (constraint 2).
+- Change the protocol. `mantra/`, `giza-approval*`, `giza-notice` and the kinds stay. A
+  civil.ist-only network needs new tags and its own plan.
+- Rename the at-rest domains (D10) or the Hermes platform (D11) by default.
+- Touch `lightning-kmp-app`.
+- Stand up a relay. Phase 6 says where one goes.
+
+## Risks and open questions
+
+- **A lowercase, dotted name.** `civil.ist` at the start of a sentence, as a file name, and in a
+  screen reader ("civil dot ist"?). D4 keeps the dot out of file systems; the screen-reader
+  pronunciation is worth a `contentDescription` decision before Phase 4 — it is the first thing
+  TalkBack says on launch.
+- **Protocol tags spelled `giza-`.** Every new agent feature in Giza will add more. If civil.ist
+  becomes the main line, a neutral rename (`agent-approval`, read in both spellings for a release
+  before writing the new one) is a protocol migration worth planning on its own.
+- **Hermes coupling** (D11). The server's handling of `platform` is outside this repository; check
+  it before Phase 4, not during Phase 8.
+- **The palette** (D9) turns Phase 5 from an asset drop into a contrast exercise across six
+  schemes, and dates every screenshot in `docs/`.
+- **Open branches.** A clone of Giza holds dozens of `claude/*` branches. Any that should land in
+  civil.ist rather than Giza should land in Giza first and come across by Phase 9.
+- **iOS is unbuilt on Linux.** Every iOS statement here was read from `Config.xcconfig`,
+  `project.pbxproj`, `Info.plist` and `iOSApp.swift`. Phase 3's Mac build is where it is checked,
+  and the BGTask ids are the likeliest thing to be wrong.
+- **Two-hop Bennu fixes.** A Bennu fix now crosses `giza-rename.sh` and then
+  `civilist-rename.sh`. In practice it will be taken into Giza first; say so in Phase 6's
+  documentation rather than supporting a direct path.
