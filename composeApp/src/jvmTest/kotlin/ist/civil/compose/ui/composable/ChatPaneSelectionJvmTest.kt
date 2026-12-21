@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.ComposeUiTest
@@ -15,20 +15,20 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onCompletion
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalProfileWithFollowing
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.DkgRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.state.HomeScreenUIState
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatMessage
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalProfileWithFollowing
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.DkgRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.state.HomeScreenUIState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import java.util.concurrent.ConcurrentHashMap
@@ -120,7 +120,7 @@ class ChatPaneSelectionJvmTest {
 
     @Composable
     private fun Home() {
-        GizaTheme {
+        CivilistTheme {
             ProvideSnackbarHost {
                 HomeScreen(
                     activeUserPublicKey = publicKey,

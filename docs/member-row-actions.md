@@ -329,7 +329,7 @@ room (every row blocked by `NoAdminsInThisRoom`).
 **Two days.**
 
 1. `routes/MemberActionUnavailableRoute.kt` (D5), and its `composable<…>` in
-   `GizaNavHost.kt`, next to `ProfilePreviewRoute`. The host passes
+   `CivilistNavHost.kt`, next to `ProfilePreviewRoute`. The host passes
    `popBackStack()` as `onNavigateBack`, and passes `onNavigateToRoute` for **Open the
    admin room**.
 2. `MemberActionUnavailableViewModel`: loads the room, calls
@@ -366,7 +366,7 @@ room (every row blocked by `NoAdminsInThisRoom`).
    "Back to the group", "Open the admin room".
 
 **Tests**, `MemberActionUnavailableScreenJvmTest`, rendered the way
-`ChatRoomMemberRowJvmTest` renders (`runDesktopComposeUiTest`, `GizaTheme`):
+`ChatRoomMemberRowJvmTest` renders (`runDesktopComposeUiTest`, `CivilistTheme`):
 
 - each blocker renders its title and body, with names and the floor interpolated;
 - **Open the admin room** navigates to the admin room's route and appears only for

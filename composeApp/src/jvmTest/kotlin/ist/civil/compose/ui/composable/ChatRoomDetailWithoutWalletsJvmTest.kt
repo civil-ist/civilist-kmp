@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -8,13 +8,13 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runDesktopComposeUiTest
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.GroupSignedWorkFixtures.activeUserPublicKey
-import mobi.giza.compose.ui.composable.GroupSignedWorkFixtures.chatRoomId
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.state.ChatRoomDetailUIState
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.GroupSignedWorkFixtures.activeUserPublicKey
+import ist.civil.compose.ui.composable.GroupSignedWorkFixtures.chatRoomId
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.state.ChatRoomDetailUIState
 import kotlin.test.Test
 
 /**
@@ -78,7 +78,7 @@ class ChatRoomDetailWithoutWalletsJvmTest {
         assertions: ComposeUiTest.() -> Unit
     ) = runDesktopComposeUiTest(width = 400, height = 4000) {
         setContent {
-            GizaTheme {
+            CivilistTheme {
                 ProvideSnackbarHost {
                     Box(modifier = Modifier.fillMaxSize()) {
                         ChatRoomDetailScreen(

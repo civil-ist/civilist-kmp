@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,21 +15,21 @@ import androidx.compose.ui.test.runDesktopComposeUiTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.InboxKey
-import mobi.giza.compose.database.model.InboxKeyState
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.GroupInboxRepository
-import mobi.giza.compose.ui.composable.navigation.routes.GroupInboxConversationRoute
-import mobi.giza.compose.ui.composable.navigation.routes.GroupInboxSettingsRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.state.GroupInboxConversationUIState
-import mobi.giza.compose.ui.view.state.GroupInboxSettingsUIState
-import mobi.giza.compose.ui.view.state.GroupInboxUIState
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.InboxKey
+import ist.civil.compose.database.model.InboxKeyState
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.GroupInboxRepository
+import ist.civil.compose.ui.composable.navigation.routes.GroupInboxConversationRoute
+import ist.civil.compose.ui.composable.navigation.routes.GroupInboxSettingsRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.state.GroupInboxConversationUIState
+import ist.civil.compose.ui.view.state.GroupInboxSettingsUIState
+import ist.civil.compose.ui.view.state.GroupInboxUIState
 
 /**
  * The group's inbox on screen (docs/group-inbox.md, Phase 7): its conversations, what it cannot
@@ -57,7 +57,7 @@ class GroupInboxScreenJvmTest {
     private fun renderInbox(state: GroupInboxUIState, onRoute: (Route) -> Unit = {}, assertions: ComposeUiTest.() -> Unit) =
         runDesktopComposeUiTest(width = 400, height = 1600) {
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     ProvideSnackbarHost {
                         Box(modifier = Modifier.fillMaxSize()) {
                             GroupInboxScreen(
@@ -119,7 +119,7 @@ class GroupInboxScreenJvmTest {
     @Test
     fun `a conversation marks the group's replies as the group's`() = runDesktopComposeUiTest(width = 400, height = 1600) {
         setContent {
-            GizaTheme {
+            CivilistTheme {
                 ProvideSnackbarHost {
                     GroupInboxConversationScreen(
                         activeUserPublicKey = me, chatRoomId = chatRoomId, relayHint = null, conversationId = "c",
@@ -144,7 +144,7 @@ class GroupInboxScreenJvmTest {
     private fun renderSettings(state: GroupInboxSettingsUIState, canSign: Boolean = true, assertions: ComposeUiTest.() -> Unit) =
         runDesktopComposeUiTest(width = 400, height = 1600) {
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     ProvideSnackbarHost {
                         CompositionLocalProvider(LocalCanSign provides canSign) {
                             GroupInboxSettingsScreen(

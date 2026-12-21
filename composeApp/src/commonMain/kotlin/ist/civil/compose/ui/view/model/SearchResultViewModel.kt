@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -8,9 +8,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import mobi.giza.compose.database.model.types.SynchronizationFilter
-import mobi.giza.compose.extensions.bech32ToHexOrNull
-import mobi.giza.compose.ui.view.state.SearchResultListUIState
+import ist.civil.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.extensions.bech32ToHexOrNull
+import ist.civil.compose.ui.view.state.SearchResultListUIState
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
 import kotlinx.coroutines.Dispatchers
@@ -25,8 +25,8 @@ enum class SearchResultType {
 class SearchResultViewModel(
     initialSearchResultType: SearchResultType,
     val searchQuery: String,
-    val nostrRepository: mobi.giza.compose.repository.NostrRepository,
-    val searchRepository: mobi.giza.compose.repository.SearchRepository,
+    val nostrRepository: ist.civil.compose.repository.NostrRepository,
+    val searchRepository: ist.civil.compose.repository.SearchRepository,
 ): ViewModel() {
     val logger = Logger.withTag(TAG)
 
@@ -101,8 +101,8 @@ class SearchResultViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             // Sync Notifications... might want to also run this in the background
             searchRepository.submitSearch(
-                mobi.giza.compose.nostr.Relays.eventFinderRelaySet.map { normalizedRelay -> // TODO: Search all relays instead of the first
-                    mobi.giza.compose.database.model.SynchronizeNostrEventRequest(
+                ist.civil.compose.nostr.Relays.eventFinderRelaySet.map { normalizedRelay -> // TODO: Search all relays instead of the first
+                    ist.civil.compose.database.model.SynchronizeNostrEventRequest(
                         purpose = "search",
                         synchronizationFilters = arrayOf(
                             synchronizationFilter
@@ -133,8 +133,8 @@ class SearchResultViewModel(
         fun factory(
             initialSearchResultType: SearchResultType = SearchResultType.Profiles,
             searchQuery: String,
-            nostrRepository: mobi.giza.compose.repository.NostrRepository,
-            searchRepository: mobi.giza.compose.repository.SearchRepository,
+            nostrRepository: ist.civil.compose.repository.NostrRepository,
+            searchRepository: ist.civil.compose.repository.SearchRepository,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 SearchResultViewModel(

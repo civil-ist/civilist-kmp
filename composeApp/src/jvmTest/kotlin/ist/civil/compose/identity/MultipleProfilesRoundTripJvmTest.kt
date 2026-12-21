@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity
+package ist.civil.compose.identity
 
 import com.vitorpamplona.crypto.random.RandomInstance
 
@@ -33,24 +33,24 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.UnsignedNostrEvent
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
-import mobi.giza.compose.database.repository.DatabaseNostrRepository
-import mobi.giza.compose.extensions.getGlobalPrefs
-import mobi.giza.compose.ui.view.model.CreateProfileViewModel
-import mobi.giza.compose.ui.view.model.NavigationViewModel
-import mobi.giza.compose.ui.view.model.NotaryViewModel
-import mobi.giza.compose.ui.view.model.SignInToProfileViewModel
-import mobi.giza.compose.ui.view.model.SovereignWalletViewModel
-import mobi.giza.compose.ui.view.model.WritingSeedState
-import mobi.giza.compose.ui.view.model.bareKeyProfileWriter
-import mobi.giza.compose.ui.view.model.recoveryCodeProfileWriter
-import mobi.giza.compose.ui.view.state.CreateProfileUIState
-import mobi.giza.compose.ui.view.state.NavigationUIState
-import mobi.giza.compose.ui.view.state.StartupChoice
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.UnsignedNostrEvent
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.database.repository.DatabaseNostrRepository
+import ist.civil.compose.extensions.getGlobalPrefs
+import ist.civil.compose.ui.view.model.CreateProfileViewModel
+import ist.civil.compose.ui.view.model.NavigationViewModel
+import ist.civil.compose.ui.view.model.NotaryViewModel
+import ist.civil.compose.ui.view.model.SignInToProfileViewModel
+import ist.civil.compose.ui.view.model.SovereignWalletViewModel
+import ist.civil.compose.ui.view.model.WritingSeedState
+import ist.civil.compose.ui.view.model.bareKeyProfileWriter
+import ist.civil.compose.ui.view.model.recoveryCodeProfileWriter
+import ist.civil.compose.ui.view.state.CreateProfileUIState
+import ist.civil.compose.ui.view.state.NavigationUIState
+import ist.civil.compose.ui.view.state.StartupChoice
 
 /**
  * Several profiles, both ways, and a boot -- Phase 8 of docs/multiple-profiles.md, the
@@ -73,7 +73,7 @@ class MultipleProfilesRoundTripJvmTest {
     private lateinit var appDir: File
     private lateinit var phoenixGlobal: PhoenixGlobal
 
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
     private val scope = CoroutineScope(Job() + Dispatchers.IO)
     private val nostrRepository = DatabaseNostrRepository(db, scope)
     private val chatRepository = DatabaseChatRepository(db, scope)
@@ -193,7 +193,7 @@ class MultipleProfilesRoundTripJvmTest {
             writeNostrKey = { key -> sovereign.writeNostrKey(key) },
             writeNostrPublicKey = { pubkey -> sovereign.writeNostrPublicKey(pubkey) },
             writeRecoveryPhrase = { _, _, onError -> onError(WritingSeedState.Error.CannotLoadSeedMap) },
-            writeRecoveryCode = { mobi.giza.compose.identity.IdentityWriter.WriteRecoveryCodeResult.CannotLoadKeys },
+            writeRecoveryCode = { ist.civil.compose.identity.IdentityWriter.WriteRecoveryCodeResult.CannotLoadKeys },
         )
 
         // A, from a recovery code, the way Landing makes it: the key, the 24 words and the

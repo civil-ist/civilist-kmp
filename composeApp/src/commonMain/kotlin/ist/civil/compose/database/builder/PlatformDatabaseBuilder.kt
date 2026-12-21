@@ -1,47 +1,47 @@
-package mobi.giza.compose.database.builder
+package ist.civil.compose.database.builder
 
 import androidx.room3.RoomDatabase
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
-import mobi.giza.compose.database.crypto.DatabaseSecretCipherHolder
-import mobi.giza.compose.database.migrations.MIGRATION_3_4
-import mobi.giza.compose.database.migrations.MIGRATION_9_10
-import mobi.giza.compose.database.migrations.MIGRATION_13_14
-import mobi.giza.compose.database.migrations.MIGRATION_14_15
-import mobi.giza.compose.database.migrations.MIGRATION_26_27
-import mobi.giza.compose.database.migrations.MIGRATION_32_33
-import mobi.giza.compose.database.migrations.MIGRATION_35_36
-import mobi.giza.compose.security.DatabaseSecretKeySource
+import ist.civil.compose.database.crypto.DatabaseSecretCipherHolder
+import ist.civil.compose.database.migrations.MIGRATION_3_4
+import ist.civil.compose.database.migrations.MIGRATION_9_10
+import ist.civil.compose.database.migrations.MIGRATION_13_14
+import ist.civil.compose.database.migrations.MIGRATION_14_15
+import ist.civil.compose.database.migrations.MIGRATION_26_27
+import ist.civil.compose.database.migrations.MIGRATION_32_33
+import ist.civil.compose.database.migrations.MIGRATION_35_36
+import ist.civil.compose.security.DatabaseSecretKeySource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import okio.Path
 
 data class PersistentDatabaseConfig(
-    val builder: RoomDatabase.Builder<mobi.giza.compose.database.GizaDatabase>,
+    val builder: RoomDatabase.Builder<ist.civil.compose.database.CivilistDatabase>,
     val keyDirectory: Path,
 )
 
 expect object PlatformDatabaseBuilder {
-    fun getDatabaseBuilder(platformContext: mobi.giza.compose.PlatformContext): RoomDatabase.Builder<mobi.giza.compose.database.GizaDatabase>
+    fun getDatabaseBuilder(platformContext: ist.civil.compose.PlatformContext): RoomDatabase.Builder<ist.civil.compose.database.CivilistDatabase>
 
-    fun getInMemoryDatabaseBuilder(platform: mobi.giza.compose.PlatformContext): RoomDatabase.Builder<mobi.giza.compose.database.GizaDatabase>
+    fun getInMemoryDatabaseBuilder(platform: ist.civil.compose.PlatformContext): RoomDatabase.Builder<ist.civil.compose.database.CivilistDatabase>
 
     /** Returns the platform-hardened directory that holds `aux-db-dek.enc` for the persistent database. */
-    fun getDatabaseKeyDirectory(platformContext: mobi.giza.compose.PlatformContext): Path
+    fun getDatabaseKeyDirectory(platformContext: ist.civil.compose.PlatformContext): Path
 
     /**
      * Resolves both the persistent Room database builder and its matching `aux-db-dek.enc`
      * directory in a single atomic path-resolution pass so the database file and DEK directory
      * can never diverge across fallback or directory-migration paths.
      */
-    fun getPersistentDatabaseConfig(platformContext: mobi.giza.compose.PlatformContext): PersistentDatabaseConfig
+    fun getPersistentDatabaseConfig(platformContext: ist.civil.compose.PlatformContext): PersistentDatabaseConfig
 }
 
 fun getRoomDatabase(
-    builder: RoomDatabase.Builder<mobi.giza.compose.database.GizaDatabase>,
+    builder: RoomDatabase.Builder<ist.civil.compose.database.CivilistDatabase>,
     secretKeySource: DatabaseSecretKeySource,
-): mobi.giza.compose.database.GizaDatabase {
-    mobi.giza.compose.extensions.QuartzLogRedaction.install()
+): ist.civil.compose.database.CivilistDatabase {
+    ist.civil.compose.extensions.QuartzLogRedaction.install()
     val secretHolder = DatabaseSecretCipherHolder(secretKeySource)
     val database = builder
         // Everything else Room generates itself. These seven move data rather than
@@ -70,7 +70,7 @@ fun getRoomDatabase(
                 onOpenPolicyCheck = { isFileBacked ->
                     if (isFileBacked && secretKeySource is DatabaseSecretKeySource.EphemeralForInMemory) {
                         throw IllegalStateException(
-                            "File-backed GizaDatabase requires DatabaseSecretKeySource.PlatformKeyStore",
+                            "File-backed CivilistDatabase requires DatabaseSecretKeySource.PlatformKeyStore",
                         )
                     }
                 },
@@ -88,6 +88,6 @@ fun getRoomDatabase(
  * [DatabaseSecretKeySource].
  */
 internal fun getRoomDatabase(
-    builder: RoomDatabase.Builder<mobi.giza.compose.database.GizaDatabase>,
-): mobi.giza.compose.database.GizaDatabase =
+    builder: RoomDatabase.Builder<ist.civil.compose.database.CivilistDatabase>,
+): ist.civil.compose.database.CivilistDatabase =
     getRoomDatabase(builder, DatabaseSecretKeySource.EphemeralForTest)

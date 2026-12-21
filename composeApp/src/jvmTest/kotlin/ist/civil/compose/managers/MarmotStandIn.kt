@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.marmot.MarmotInboundProcessor
@@ -25,12 +25,12 @@ import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import kotlin.io.encoding.Base64
 import kotlin.test.assertNotNull
 import kotlin.time.Instant
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.nostr.Relays
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.Relays
 
 /**
  * Another Marmot client, played by quartz's own managers over a store that forgets
@@ -105,7 +105,7 @@ internal class MarmotStandIn(val keyPair: KeyPair = KeyPair()) {
      * throwaway key and p-tagged to the app, through the sync funnel. The app's
      * current-profile package is published first. Returns the app's room id.
      */
-    suspend fun inviteApp(db: GizaDatabase, marmotRepository: DatabaseMarmotRepository, user: KeyPair, routingId: String, roomId: String = routingId): String {
+    suspend fun inviteApp(db: CivilistDatabase, marmotRepository: DatabaseMarmotRepository, user: KeyPair, routingId: String, roomId: String = routingId): String {
         val userHex = user.pubKey.toHexKey()
         marmotRepository.publishMarmotKeyPackageBundle(user, setOf(MarmotProfile.CURRENT))
         val unsigned = db.unsignedNostrEventDao().getAllUnprocessedUnsignedNostrEvents()
@@ -136,14 +136,14 @@ internal class MarmotStandIn(val keyPair: KeyPair = KeyPair()) {
 
     companion object {
         /** Seeds the profile rows a member needs before the app can hold one as a participant. */
-        suspend fun seedProfile(db: GizaDatabase, publicKey: String, name: String = publicKey.take(8)) {
+        suspend fun seedProfile(db: CivilistDatabase, publicKey: String, name: String = publicKey.take(8)) {
             val eventId = publicKey.take(32).padEnd(64, 'e')
             db.nostrEventDao().upsert(NostrEvent(id = eventId, pubKey = publicKey, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)))
             db.profileDao().upsert(Profile(publicKey = publicKey, userName = name, nostrEventId = eventId))
         }
 
         /** [event] as the sync funnel hands it to the app. */
-        suspend fun storeInApp(db: GizaDatabase, user: KeyPair, event: Event, relay: String = "wss://relay.example") =
+        suspend fun storeInApp(db: CivilistDatabase, user: KeyPair, event: Event, relay: String = "wss://relay.example") =
             db.nostrDao().storeNostrEvent(
                 nostrEvent = NostrEvent(
                     id = event.id, pubKey = event.pubKey, kind = event.kind, tags = event.tags,

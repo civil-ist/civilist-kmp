@@ -1,6 +1,6 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
-import mobi.giza.compose.database.repository.DisappearingSettingsStore
+import ist.civil.compose.database.repository.DisappearingSettingsStore
 import androidx.room3.immediateTransaction
 import androidx.room3.useWriterConnection
 import co.touchlab.kermit.Logger
@@ -33,32 +33,32 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.crypto.FrostSigningStateAuth
-import mobi.giza.compose.security.DatabaseSecretDecryptionException
-import mobi.giza.compose.security.DatabaseSecretKeyException
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSignerMessage
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.model.GovernanceProposalStage
-import mobi.giza.compose.database.model.GroupKeyState
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.KeyOrigin
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.database.model.types.FrostSigningSubject
-import mobi.giza.compose.database.model.types.ShareGenerationState
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.inbox.InboxReplyManifest
-import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.crypto.FrostSigningStateAuth
+import ist.civil.compose.security.DatabaseSecretDecryptionException
+import ist.civil.compose.security.DatabaseSecretKeyException
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSignerMessage
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.GovernanceProposalStage
+import ist.civil.compose.database.model.GroupKeyState
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.KeyOrigin
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.database.model.types.FrostSigningSubject
+import ist.civil.compose.database.model.types.ShareGenerationState
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.inbox.InboxReplyManifest
+import ist.civil.compose.nostr.frost.GovernanceStatementEvent
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
 
 /**
  * Signs a nostr event with a group's FROST threshold key, in one of its rooms.
@@ -279,7 +279,7 @@ object FrostSigningManager {
      * got; anything else falls back as though none was given.
      */
     suspend fun proposeSigning(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         kind: Kind,
@@ -318,7 +318,7 @@ object FrostSigningManager {
      * session by construction.
      */
     suspend fun proposeSigningBatch(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         events: List<EventTemplate<*>>,
@@ -357,7 +357,7 @@ object FrostSigningManager {
      * chunk row whose chapter does not exist yet is a foreign key violation.
      */
     suspend fun proposeSigningBatch(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         lead: EventTemplate<*>,
@@ -458,7 +458,7 @@ object FrostSigningManager {
      * and every step recomputed from stored inputs.
      */
     suspend fun processSigningPayload(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         innerEvent: Event,
         userPublicKey: HexKey,
@@ -568,7 +568,7 @@ object FrostSigningManager {
      * not have signed anyway -- a key it does not hold -- which is dropped as before.
      */
     private suspend fun declineWalletProposal(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         innerEvent: Event,
         sessionId: String,
@@ -624,7 +624,7 @@ object FrostSigningManager {
         key.origin == KeyOrigin.DEALT && key.chatRoomId != sessionChatRoomId
 
     private suspend fun failCrossRoomDealtSession(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
     ) {
         if (session.stage == FrostSigningStage.COMPLETE || session.stage == FrostSigningStage.FAILED) return
@@ -646,7 +646,7 @@ object FrostSigningManager {
      * enough to make it happen.
      */
     private suspend fun acceptProposal(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         innerEvent: Event,
         sessionId: String,
@@ -954,7 +954,7 @@ object FrostSigningManager {
      * in the wrong one is a stall with nothing to blame it on.
      */
     private suspend fun replayStoredMessages(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         session: FrostSigningSession
     ) {
@@ -1009,7 +1009,7 @@ object FrostSigningManager {
      * so the caller stops rather than trying to advance a dead one.
      */
     private suspend fun record(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         innerEvent: Event
     ): Boolean {
@@ -1152,7 +1152,7 @@ object FrostSigningManager {
      * [fail]'s own guard.
      */
     private suspend fun recordDecline(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         member: HexKey,
         reason: String
@@ -1232,7 +1232,7 @@ object FrostSigningManager {
     }
 
     /** Whether [session] is waiting on this device and is a key state it can vouch for. */
-    private suspend fun signsAsItsOwnKeyState(database: GizaDatabase, session: FrostSigningSession): Boolean {
+    private suspend fun signsAsItsOwnKeyState(database: CivilistDatabase, session: FrostSigningSession): Boolean {
         val current = database.frostSigningSessionDao().getSessionById(session.id) ?: return false
         if (current.signApprovedAt != null || current.signDeclinedAt != null) return false
         if (current.stage == FrostSigningStage.COMPLETE || current.stage == FrostSigningStage.FAILED) return false
@@ -1249,7 +1249,7 @@ object FrostSigningManager {
      * key a rotation made, once the group has announced an inbox before and this device holds
      * the new key. docs/group-inbox.md, D5.
      */
-    private suspend fun announcesItsRotatedInbox(database: GizaDatabase, session: FrostSigningSession): Boolean {
+    private suspend fun announcesItsRotatedInbox(database: CivilistDatabase, session: FrostSigningSession): Boolean {
         val current = database.frostSigningSessionDao().getSessionById(session.id) ?: return false
         if (current.signApprovedAt != null || current.signDeclinedAt != null) return false
         if (current.stage == FrostSigningStage.COMPLETE || current.stage == FrostSigningStage.FAILED) return false
@@ -1259,7 +1259,7 @@ object FrostSigningManager {
 
     /** The inbox refusal that applies to [session] now. docs/group-inbox.md, D5. */
     private suspend fun inboxRefusalNow(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         session: FrostSigningSession,
         items: List<FrostSigningItem>
@@ -1272,7 +1272,7 @@ object FrostSigningManager {
     }
 
     /** Whether [session] is waiting on this device and is a wallet's to sign. */
-    private suspend fun declinesAsWallet(database: GizaDatabase, session: FrostSigningSession): Boolean =
+    private suspend fun declinesAsWallet(database: CivilistDatabase, session: FrostSigningSession): Boolean =
         session.signApprovedAt == null && session.signDeclinedAt == null &&
             isWalletSession(session, database.frostSigningSessionDao().getItems(session.id))
 
@@ -1298,7 +1298,7 @@ object FrostSigningManager {
      * carried when it arrived. docs/confederation.md, D6.
      */
     private suspend fun confederationRefusalNow(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         session: FrostSigningSession,
         items: List<FrostSigningItem>
@@ -1339,7 +1339,7 @@ object FrostSigningManager {
      * message is delivered twice — repeats no work and skips none.
      */
     private suspend fun advance(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         sessionId: String
     ) = withSessionLock(sessionId) {
@@ -1347,7 +1347,7 @@ object FrostSigningManager {
     }
 
     private suspend fun advanceLocked(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         sessionId: String
     ) {
@@ -1697,14 +1697,14 @@ object FrostSigningManager {
      * like every other line in the transcript.
      */
     private suspend fun hasOwnSigningGovernanceProposal(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         sessionId: String,
     ): Boolean = database.frostSigningSessionDao().getItems(sessionId).any { item ->
         database.governanceProposalDao().getById(item.eventId)?.stage == GovernanceProposalStage.SIGNING
     }
 
     private suspend fun hasOwnUnconfirmedGovernanceProposal(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         sessionId: String,
     ): Boolean = database.frostSigningSessionDao().getItems(sessionId).any { item ->
         val proposal = database.governanceProposalDao().getById(item.eventId) ?: return@any false
@@ -1719,7 +1719,7 @@ object FrostSigningManager {
     }
 
     private suspend fun hasQueuedCoordinatorMessage(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         session: FrostSigningSession,
         kind: Kind,
@@ -1748,7 +1748,7 @@ object FrostSigningManager {
      * are never re-published on later room resumes.
      */
     private suspend fun hasPublishedCoordinatorMessage(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         session: FrostSigningSession,
         kind: Kind,
@@ -1768,7 +1768,7 @@ object FrostSigningManager {
     }
 
     private suspend fun publishCoordinatorMessageIfMissing(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         session: FrostSigningSession,
         kind: Kind,
@@ -1800,7 +1800,7 @@ object FrostSigningManager {
     }
 
     private suspend fun coordinatorSignatureBroadcastIfMissing(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         session: FrostSigningSession,
     ): (suspend () -> Unit)? {
@@ -1829,7 +1829,7 @@ object FrostSigningManager {
      * signature aggregation and the outbound broadcast).
      */
     suspend fun broadcastCompletedSignatureIfMissing(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         sessionId: String,
     ) {
         val session = database.frostSigningSessionDao().getSessionById(sessionId) ?: return
@@ -1844,7 +1844,7 @@ object FrostSigningManager {
     }
 
     private suspend fun complete(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         deferredSignatureBroadcast: (suspend () -> Unit)? = null,
     ) {
@@ -1986,7 +1986,7 @@ object FrostSigningManager {
      * this returns a boolean rather than nothing.
      */
     private suspend fun recordSignedEvents(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         signedEvents: List<Event>,
         signerKeyId: String? = null,
@@ -2024,7 +2024,7 @@ object FrostSigningManager {
      * succeeded. It is logged and the session still completes.
      */
     private suspend fun applySignedEvent(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         signedEvent: Event,
         recorded: Boolean
@@ -2109,7 +2109,7 @@ object FrostSigningManager {
      * set on a batch that is entirely ready.
      */
     private suspend fun applyAggregate(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         signerIds: List<Int>,
         aggregatedNonces: List<HexKey>
@@ -2150,7 +2150,7 @@ object FrostSigningManager {
      * signature against the old ones.
      */
     private suspend fun applySignatures(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         signatures: List<HexKey>
     ): Boolean {
@@ -2177,7 +2177,7 @@ object FrostSigningManager {
      * describes. A session with no items is not signed — it is one whose proposal
      * has not landed yet.
      */
-    private suspend fun isSigned(database: GizaDatabase, session: FrostSigningSession): Boolean {
+    private suspend fun isSigned(database: CivilistDatabase, session: FrostSigningSession): Boolean {
         val total = database.frostSigningSessionDao().countItems(session.id)
 
         return total > 0 && database.frostSigningSessionDao().countSignedItems(session.id) == total
@@ -2187,7 +2187,7 @@ object FrostSigningManager {
      * Whether [member] holds a non-retired share participation in [session]'s key generation.
      */
     private suspend fun isParticipant(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         member: HexKey,
     ): Boolean {
@@ -2201,7 +2201,7 @@ object FrostSigningManager {
      * the session to FAILED before [advance] completes it.
      */
     private suspend fun hasVerifiedSignatures(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
     ): Boolean {
         if (session.subject != FrostSigningSubject.EVENTS) return false
@@ -2233,7 +2233,7 @@ object FrostSigningManager {
      * aggregate.
      */
     private suspend fun orderedNonces(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         items: Int
     ): List<Pair<Int, List<IndividualNonce>>>? {
@@ -2270,7 +2270,7 @@ object FrostSigningManager {
      * matched to the set the session was created with.
      */
     private suspend fun orderedPartialSignatures(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         signerIds: List<Int>,
         items: Int
@@ -2324,7 +2324,7 @@ object FrostSigningManager {
 
     /** [splitPayload] against the number of events this session signs. */
     private suspend fun splitForSession(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         payload: String
     ): List<HexKey>? {
@@ -2346,7 +2346,7 @@ object FrostSigningManager {
      * in the ceremony's participant order.
      */
     private suspend fun signerIds(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         key: DkgSession,
         session: FrostSigningSession
     ): Map<HexKey, Int> =
@@ -2354,14 +2354,14 @@ object FrostSigningManager {
 
     /** Every member with a participant id in [key] at [session]'s generation, whether or not they can sign at it. */
     private suspend fun participantIds(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         key: DkgSession,
         session: FrostSigningSession
     ): Map<HexKey, Int> =
         ShareGenerations.participantIdsAt(database, key, session.generationOrZero()).orEmpty()
 
     private suspend fun signerIdOf(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         key: DkgSession,
         member: HexKey
     ): Int? = ShareGenerations.participantIdOf(database, key, member)
@@ -2419,7 +2419,7 @@ object FrostSigningManager {
      * runs in is the NIP-17 room the ceremony was held in, which signs nothing
      * else and has no key state of its own.
      */
-    suspend fun completedKey(database: GizaDatabase, chatRoomId: String): DkgSession? {
+    suspend fun completedKey(database: CivilistDatabase, chatRoomId: String): DkgSession? {
         GroupKeyStateManager.keyStateFor(database, chatRoomId)?.let { state ->
             database.dkgSessionDao().getSessionById(state.dkgSessionId)?.takeIf { key ->
                 key.stage == DkgRitualStage.COMPLETE &&
@@ -2446,7 +2446,7 @@ object FrostSigningManager {
     }
 
     /** Whether this group can sign at all, read by the UI so it offers nothing that would fail. */
-    suspend fun canSign(database: GizaDatabase, chatRoomId: String): Boolean =
+    suspend fun canSign(database: CivilistDatabase, chatRoomId: String): Boolean =
         completedKey(database, chatRoomId) != null
 
     private fun derivesRoomId(thresholdPublicKey: HexKey?, chatRoomId: String, roomPath: List<Long>?): Boolean {
@@ -2467,7 +2467,7 @@ object FrostSigningManager {
      * whereas the ChillDKG ceremony itself ran in an earlier room (`key.chatRoomId`). Matching
      * `key.chatRoomId == chatRoomId` alone misses every real governed Marmot group.
      */
-    internal suspend fun isRoomCeremonyKey(database: GizaDatabase, chatRoomId: String, key: DkgSession): Boolean {
+    internal suspend fun isRoomCeremonyKey(database: CivilistDatabase, chatRoomId: String, key: DkgSession): Boolean {
         if (key.origin != KeyOrigin.CEREMONY || key.stage != DkgRitualStage.COMPLETE) return false
 
         GroupKeyStateManager.keyStateFor(database, chatRoomId)?.let { state ->
@@ -2543,7 +2543,7 @@ object FrostSigningManager {
      * signs as the group's threshold key, which is what it always did.
      */
     private suspend fun signingPath(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         key: DkgSession
     ): List<Long>? {
@@ -2634,7 +2634,7 @@ object FrostSigningManager {
 
     /** This device's own message of [kind], if it has published one. */
     private suspend fun ownMessage(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         kind: Kind
     ): FrostSignerMessage? = database.frostSigningSessionDao().getMessage(
@@ -2651,7 +2651,7 @@ object FrostSigningManager {
      * copying from a stale snapshot.
      */
     private suspend fun update(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         transform: (FrostSigningSession) -> FrostSigningSession
     ): FrostSigningSession {
@@ -2687,7 +2687,7 @@ object FrostSigningManager {
      * walk the UI back down the ladder.
      */
     private suspend fun moveTo(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         stage: FrostSigningStage
     ): FrostSigningSession = update(database, session) { current ->
@@ -2717,7 +2717,7 @@ object FrostSigningManager {
      * complete here; now it can, so it asks again rather than leaving the owner a
      * question the device can answer (docs/rotate-shares-single-approval.md, Phase 5).
      */
-    suspend fun resumeAt(database: GizaDatabase, localChatRoom: LocalChatRoom, dkgSessionId: String, generation: Int) {
+    suspend fun resumeAt(database: CivilistDatabase, localChatRoom: LocalChatRoom, dkgSessionId: String, generation: Int) {
         database.frostSigningSessionDao().getOpenSessionsForKey(dkgSessionId)
             .filter { (it.generation ?: 0) == generation && it.chatRoomId == localChatRoom.chatRoom.id }
             .forEach { session ->
@@ -2731,7 +2731,7 @@ object FrostSigningManager {
      * finished here (docs/group-inbox.md, D5): an announcement of the key it made, proposed
      * before this device had made it, can now be vouched for or asked about.
      */
-    suspend fun resumeInboxAnnouncements(database: GizaDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey) {
+    suspend fun resumeInboxAnnouncements(database: CivilistDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey) {
         database.frostSigningSessionDao().getOpenUnansweredSessionsFor(userPublicKey)
             .filter { it.chatRoomId == localChatRoom.chatRoom.id }
             .forEach { session ->
@@ -2746,7 +2746,7 @@ object FrostSigningManager {
      * by the sweep beside the rituals' (docs/rotate-shares-single-approval.md,
      * Phase 5). Returns how many it approved.
      */
-    suspend fun resumeVouched(database: GizaDatabase, userPublicKey: HexKey): Int {
+    suspend fun resumeVouched(database: CivilistDatabase, userPublicKey: HexKey): Int {
         var resumed = 0
         database.frostSigningSessionDao().getOpenUnansweredSessionsFor(userPublicKey).forEach { session ->
             val ready = isSigned(database, session) || approveIfVouched(database, session)
@@ -2759,7 +2759,7 @@ object FrostSigningManager {
     }
 
     /** Approves [session] on its owner's behalf when [signsAsItsOwnKeyState] says this device can. */
-    private suspend fun approveIfVouched(database: GizaDatabase, session: FrostSigningSession): Boolean {
+    private suspend fun approveIfVouched(database: CivilistDatabase, session: FrostSigningSession): Boolean {
         if (!signsAsItsOwnKeyState(database, session) && !announcesItsRotatedInbox(database, session)) return false
         logger.i("Session ${session.id} is a key state this device can vouch for; signing")
         update(database, session) { it.copy(signApprovedAt = Clock.System.now()) }
@@ -2772,7 +2772,7 @@ object FrostSigningManager {
      * Phase 8). Out loud: a session that would otherwise stall on a share that no
      * longer exists says why, and it is safe to ask again.
      */
-    suspend fun failRotated(database: GizaDatabase, dkgSessionId: String, generation: Int) {
+    suspend fun failRotated(database: CivilistDatabase, dkgSessionId: String, generation: Int) {
         database.frostSigningSessionDao().getOpenSessionsForKey(dkgSessionId)
             .filter { (it.generation ?: 0) < generation }
             .forEach { session ->
@@ -2786,7 +2786,7 @@ object FrostSigningManager {
     }
 
     private suspend fun fail(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         reason: String,
         culprit: HexKey = session.userPublicKey,
@@ -2826,7 +2826,7 @@ object FrostSigningManager {
 
     /** The stored session, for reading a column back before overwriting it. */
     private suspend fun current(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession
     ): FrostSigningSession =
         database.frostSigningSessionDao().getSessionById(session.id) ?: session
@@ -2866,7 +2866,7 @@ object FrostSigningManager {
      * stale screen left open across a redelivery should not publish anything.
      */
     suspend fun approve(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         sessionId: String
     ) {
@@ -2979,7 +2979,7 @@ object FrostSigningManager {
      * it on the next message rather than never.
      */
     suspend fun decline(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         sessionId: String
     ) {
@@ -3100,7 +3100,7 @@ object FrostSigningManager {
      * of three" rather than claiming all of them.
      */
     suspend fun resendAll(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         sessionIds: List<String>
     ): Int {
@@ -3120,7 +3120,7 @@ object FrostSigningManager {
     }
 
     suspend fun resend(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         sessionId: String
     ): Boolean {
@@ -3293,7 +3293,7 @@ object FrostSigningManager {
      * question they have already closed.
      */
     suspend fun membersOwing(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession
     ): Set<HexKey> {
         val key = database.dkgSessionDao().getSessionById(session.dkgSessionId) ?: return emptySet()
@@ -3354,7 +3354,7 @@ object FrostSigningManager {
      * than leaving the group waiting on a member who has already made up their
      * mind.
      */
-    suspend fun resumeAnswered(database: GizaDatabase, localChatRoom: LocalChatRoom) {
+    suspend fun resumeAnswered(database: CivilistDatabase, localChatRoom: LocalChatRoom) {
         val sessionIds = database.frostSigningSessionDao()
             .getSessionIdsForChatRoom(localChatRoom.chatRoom.id)
         if (sessionIds.isEmpty()) return
@@ -3412,7 +3412,7 @@ object FrostSigningManager {
      * is not a trigger to leave lying around.
      */
     private suspend fun republishOwn(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         session: FrostSigningSession
     ) {
@@ -3449,14 +3449,14 @@ object FrostSigningManager {
      * Not holding one is the only refusal that is not a person's: the device
      * cannot sign, so it says so rather than leaving the group to wait.
      */
-    private suspend fun holdsShareFor(database: GizaDatabase, session: FrostSigningSession): Boolean {
+    private suspend fun holdsShareFor(database: CivilistDatabase, session: FrostSigningSession): Boolean {
         val key = database.dkgSessionDao().getSessionById(session.dkgSessionId) ?: return false
         val shares = ShareGenerations.at(database, key, session.generationOrZero()) ?: return false
         return shares.secretShare != null && shares.signerIds[session.userPublicKey] != null
     }
 
     private suspend fun publishDecline(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         session: FrostSigningSession
     ) {
@@ -3503,7 +3503,7 @@ object FrostSigningManager {
      * nobody reads.
      */
     private suspend fun announceResent(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         owed: Int
     ) {
@@ -3529,7 +3529,7 @@ object FrostSigningManager {
         )
     }
 
-    private suspend fun announceStarted(database: GizaDatabase, session: FrostSigningSession) {
+    private suspend fun announceStarted(database: CivilistDatabase, session: FrostSigningSession) {
         val count = database.frostSigningSessionDao().countItems(session.id)
 
         announce(
@@ -3552,7 +3552,7 @@ object FrostSigningManager {
      * each one.
      */
     private suspend fun announceApprovalNeeded(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession
     ) {
         if (current(database, session).approvalRequestedAt != null) return
@@ -3582,7 +3582,7 @@ object FrostSigningManager {
      * than what it is called.
      */
     private suspend fun announceStep(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         kind: Kind,
         actor: HexKey
@@ -3643,7 +3643,7 @@ object FrostSigningManager {
      * see [ChatMessage.frostSigningSessionId].
      */
     private suspend fun announce(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         messageType: String,
         content: String,
@@ -3679,7 +3679,7 @@ object FrostSigningManager {
      * again.
      */
     private suspend fun publishOwn(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         session: FrostSigningSession,
         kind: Kind,
@@ -3729,7 +3729,7 @@ object FrostSigningManager {
      * failing to tag somebody only stops them hearing.
      */
     private suspend fun broadcast(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         session: FrostSigningSession,
         kind: Kind,
@@ -3847,7 +3847,7 @@ object FrostSigningManager {
 
     /** Whether this id is already an outbound row on the room's transport. */
     private suspend fun isQueued(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         isMarmotRoom: Boolean,
         id: HexKey
     ): Boolean = if (isMarmotRoom) {

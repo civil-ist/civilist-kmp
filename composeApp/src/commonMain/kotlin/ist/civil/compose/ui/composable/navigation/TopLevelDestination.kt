@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.navigation
+package ist.civil.compose.ui.composable.navigation
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Forum
@@ -7,15 +7,15 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.messages
-import mobi.giza.compose.resources.profile
-import mobi.giza.compose.resources.search
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.messages
+import ist.civil.compose.resources.profile
+import ist.civil.compose.resources.search
 import org.jetbrains.compose.resources.StringResource
-import mobi.giza.compose.ui.composable.navigation.routes.ActiveProfileRoute
-import mobi.giza.compose.ui.composable.navigation.routes.HomeRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.navigation.routes.SearchRoute
+import ist.civil.compose.ui.composable.navigation.routes.ActiveProfileRoute
+import ist.civil.compose.ui.composable.navigation.routes.HomeRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.navigation.routes.SearchRoute
 
 /**
  * The three destinations the navigation component switches between.

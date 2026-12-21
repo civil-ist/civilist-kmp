@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity.remote
+package ist.civil.compose.identity.remote
 
 import com.vitorpamplona.crypto.random.RandomInstance
 import fr.acinq.bitcoin.PrivateKey

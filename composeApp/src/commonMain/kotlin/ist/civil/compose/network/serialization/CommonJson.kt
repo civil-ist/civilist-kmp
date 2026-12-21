@@ -1,4 +1,4 @@
-package mobi.giza.compose.network.serialization
+package ist.civil.compose.network.serialization
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonBuilder

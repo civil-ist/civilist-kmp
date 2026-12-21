@@ -1,24 +1,24 @@
-package mobi.giza.compose.database.builder
+package ist.civil.compose.database.builder
 
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
-import mobi.giza.compose.PlatformContext
-import mobi.giza.compose.database.GizaDatabase
+import ist.civil.compose.PlatformContext
+import ist.civil.compose.database.CivilistDatabase
 import okio.Path
 import okio.Path.Companion.toPath
 
 actual object PlatformDatabaseBuilder {
-    actual fun getDatabaseBuilder(platformContext: PlatformContext): RoomDatabase.Builder<GizaDatabase> {
+    actual fun getDatabaseBuilder(platformContext: PlatformContext): RoomDatabase.Builder<CivilistDatabase> {
         val appContext = platformContext.applicationContext
 
         val dbFile = appContext.getDatabasePath("aux.db")
-        return Room.databaseBuilder<GizaDatabase>(
+        return Room.databaseBuilder<CivilistDatabase>(
             context = appContext,
             name = dbFile.absolutePath
         )
     }
 
-    actual fun getInMemoryDatabaseBuilder(platform: PlatformContext): RoomDatabase.Builder<GizaDatabase> {
+    actual fun getInMemoryDatabaseBuilder(platform: PlatformContext): RoomDatabase.Builder<CivilistDatabase> {
         return Room.inMemoryDatabaseBuilder(
             context = platform.applicationContext
         )
@@ -35,7 +35,7 @@ actual object PlatformDatabaseBuilder {
         val dbFile = appContext.getDatabasePath("aux.db")
         val dbDir = dbFile.parentFile ?: appContext.filesDir
         return PersistentDatabaseConfig(
-            builder = Room.databaseBuilder<GizaDatabase>(
+            builder = Room.databaseBuilder<CivilistDatabase>(
                 context = appContext,
                 name = dbFile.absolutePath,
             ),

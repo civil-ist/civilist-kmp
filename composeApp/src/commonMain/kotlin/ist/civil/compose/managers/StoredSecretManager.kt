@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
@@ -17,37 +17,37 @@ import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.PublicKey
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.cryptography.storedsecret.SecretCapsule
-import mobi.giza.compose.cryptography.storedsecret.SecretDealer
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.StoredSecret
-import mobi.giza.compose.database.model.StoredSecretHolder
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.KeyOrigin
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.database.model.types.ShareGenerationState
-import mobi.giza.compose.database.model.types.ShareStanding
-import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
-import mobi.giza.compose.database.model.types.StoredSecretState
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.identity.CredentialParser
-import mobi.giza.compose.identity.SignInCredential
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.groupdm.AdminSeal
-import mobi.giza.compose.nostr.storedsecret.StoredSecretDeal
-import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
-import mobi.giza.compose.nostr.storedsecret.StoredSecretStatement
-import mobi.giza.compose.nostr.storedsecret.StoredSecretType
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.cryptography.storedsecret.SecretCapsule
+import ist.civil.compose.cryptography.storedsecret.SecretDealer
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.StoredSecret
+import ist.civil.compose.database.model.StoredSecretHolder
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.KeyOrigin
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.database.model.types.ShareGenerationState
+import ist.civil.compose.database.model.types.ShareStanding
+import ist.civil.compose.database.model.types.StoredSecretRecoveryState
+import ist.civil.compose.database.model.types.StoredSecretState
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.identity.CredentialParser
+import ist.civil.compose.identity.SignInCredential
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.groupdm.AdminSeal
+import ist.civil.compose.nostr.storedsecret.StoredSecretDeal
+import ist.civil.compose.nostr.storedsecret.StoredSecretEvents
+import ist.civil.compose.nostr.storedsecret.StoredSecretStatement
+import ist.civil.compose.nostr.storedsecret.StoredSecretType
 
 /** Test hook for WAL verification inside stored-secret erasure and recovery paths. */
 internal object StoredSecretWalScrub {
-    internal var verifyScrub: suspend (GizaDatabase) -> Boolean = { it.scrubFreedPagesVerified() }
+    internal var verifyScrub: suspend (CivilistDatabase) -> Boolean = { it.scrubFreedPagesVerified() }
 }
 
 /**
@@ -87,7 +87,7 @@ object StoredSecretManager {
      *   group's own key, one already held, a label or secret out of bounds.
      */
     suspend fun deal(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         nostrPrivateKey: ByteArray,
@@ -178,17 +178,17 @@ object StoredSecretManager {
      * their host keys, as a ceremony orders its participants and as [ShareGenerations] reads them
      * back.
      */
-    suspend fun holdersOf(database: GizaDatabase, roomKey: DkgSession): List<StoredSecretDeal.Holder> =
+    suspend fun holdersOf(database: CivilistDatabase, roomKey: DkgSession): List<StoredSecretDeal.Holder> =
         ShareGenerations.active(database, roomKey).roster
             .filter { it.standing == ShareStanding.LIVE }
             .map { StoredSecretDeal.Holder(it.memberPublicKey, it.hostPublicKey.lowercase()) }
             .sortedBy { it.host }
 
     /** The npubs of every profile on this device: storing one of those is out of scope (D6, check 4). */
-    private suspend fun localProfileKeys(database: GizaDatabase): Set<HexKey> =
+    private suspend fun localProfileKeys(database: CivilistDatabase): Set<HexKey> =
         database.unsignedNostrEventDao().getLocalAccounts().mapNotNull { it.unsignedNostrEvent?.pubKey }.toSet()
 
-    private suspend fun heldNpubs(database: GizaDatabase, chatRoomId: String): Set<HexKey> =
+    private suspend fun heldNpubs(database: CivilistDatabase, chatRoomId: String): Set<HexKey> =
         database.storedSecretDao().getForChatRoom(chatRoomId)
             .filter { it.state != StoredSecretState.FAILED && it.state != StoredSecretState.RETIRED }
             .mapNotNull { it.npub }
@@ -198,7 +198,7 @@ object StoredSecretManager {
 
     /** One inbound stored-secret message. Safe to call twice. */
     suspend fun process(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         innerEvent: Event,
         userPublicKey: HexKey,
@@ -215,7 +215,7 @@ object StoredSecretManager {
     }
 
     private suspend fun acceptDeal(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         event: Event,
         userPublicKey: HexKey,
@@ -380,7 +380,7 @@ object StoredSecretManager {
     }
 
     /** This holder's `ACK`, with the share's proof of possession; sent once, and marked here. */
-    private suspend fun sendAck(database: GizaDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, share: PrivateKey, userPublicKey: HexKey) {
+    private suspend fun sendAck(database: CivilistDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, share: PrivateKey, userPublicKey: HexKey) {
         val sent = database.marmotInnerEventDao()
             .getByChatRoomAndKinds(localChatRoom.chatRoom.id, listOf(StoredSecretEvents.ACK))
             .any { it.publicKey == userPublicKey && StoredSecretEvents.parseSecretId(it.tags) == secretId }
@@ -394,7 +394,7 @@ object StoredSecretManager {
         markAcked(database, secretId, userPublicKey, Clock.System.now())
     }
 
-    private suspend fun recordAck(database: GizaDatabase, localChatRoom: LocalChatRoom, event: Event, userPublicKey: HexKey) {
+    private suspend fun recordAck(database: CivilistDatabase, localChatRoom: LocalChatRoom, event: Event, userPublicKey: HexKey) {
         val secretId = StoredSecretEvents.parseSecretId(event.tags) ?: return
         val secret = inRoom(database, secretId, localChatRoom) ?: return
         if (secret.state != StoredSecretState.DEALING) return
@@ -412,7 +412,7 @@ object StoredSecretManager {
         settleIfAllAcked(database, localChatRoom, secretId, userPublicKey)
     }
 
-    private suspend fun markAcked(database: GizaDatabase, secretId: HexKey, member: HexKey, at: Instant) {
+    private suspend fun markAcked(database: CivilistDatabase, secretId: HexKey, member: HexKey, at: Instant) {
         val holders = database.storedSecretDao().getHolders(secretId)
         holders.firstOrNull { it.memberPublicKey == member && it.ackedAt == null }?.let {
             database.storedSecretDao().upsertHolders(listOf(it.copy(ackedAt = at)))
@@ -420,7 +420,7 @@ object StoredSecretManager {
     }
 
     /** Every holder has its share: the deal is done, and the group is asked to hold it (Phase 5). */
-    private suspend fun settleIfAllAcked(database: GizaDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, userPublicKey: HexKey) {
+    private suspend fun settleIfAllAcked(database: CivilistDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, userPublicKey: HexKey) {
         val secret = database.storedSecretDao().getById(secretId) ?: return
         if (secret.state != StoredSecretState.DEALING) return
         val holders = database.storedSecretDao().getHolders(secretId)
@@ -435,14 +435,14 @@ object StoredSecretManager {
      * the room's key signs (D7). Nobody else has to remember to; a holder's device that sees
      * the deal settle does nothing but wait for the signature.
      */
-    private suspend fun onAllAcked(database: GizaDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, userPublicKey: HexKey) {
+    private suspend fun onAllAcked(database: CivilistDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, userPublicKey: HexKey) {
         val secret = database.storedSecretDao().getById(secretId) ?: return
         if (secret.dealerPublicKey != userPublicKey || secret.recordSessionId != null) return
         proposeRecord(database, localChatRoom, secret, userPublicKey)
     }
 
     /** The record, proposed for the room's key to sign. Idempotent on the secret's row. */
-    suspend fun proposeRecord(database: GizaDatabase, localChatRoom: LocalChatRoom, secret: StoredSecret, userPublicKey: HexKey): String? {
+    suspend fun proposeRecord(database: CivilistDatabase, localChatRoom: LocalChatRoom, secret: StoredSecret, userPublicKey: HexKey): String? {
         check(secret.chatRoomId == localChatRoom.chatRoom.id) { "Another group holds this secret" }
         val session = FrostSigningManager.proposeSigning(
             database = database,
@@ -460,7 +460,7 @@ object StoredSecretManager {
      * A signature the room's key made: a record moves the secret to held, on every holder's
      * device that ran the session. Called from `FrostSigningManager.complete`.
      */
-    suspend fun onSigned(database: GizaDatabase, session: mobi.giza.compose.database.model.FrostSigningSession, signedEvents: List<Event>) {
+    suspend fun onSigned(database: CivilistDatabase, session: ist.civil.compose.database.model.FrostSigningSession, signedEvents: List<Event>) {
         signedEvents.forEach { event ->
             when (event.kind) {
                 StoredSecretEvents.RECORD -> {
@@ -489,7 +489,7 @@ object StoredSecretManager {
      * Asks the group to stop holding [secretId]: a retirement the room's key signs, after which
      * every holder wipes its share (docs/group-stored-secrets.md, Phase 11).
      */
-    suspend fun proposeRetire(database: GizaDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey, secretId: HexKey): String {
+    suspend fun proposeRetire(database: CivilistDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey, secretId: HexKey): String {
         val secret = database.storedSecretDao().getById(secretId) ?: throw IllegalStateException("This device holds no such secret")
         check(secret.chatRoomId == localChatRoom.chatRoom.id) { "Another group holds this secret" }
         check(secret.state == StoredSecretState.HELD) { "The group doesn't hold this secret" }
@@ -504,7 +504,7 @@ object StoredSecretManager {
     }
 
     /** The group no longer holds it: this device's share goes atomically with the transition, and the row stays to say so. */
-    private suspend fun onRetired(database: GizaDatabase, event: Event, session: mobi.giza.compose.database.model.FrostSigningSession) {
+    private suspend fun onRetired(database: CivilistDatabase, event: Event, session: ist.civil.compose.database.model.FrostSigningSession) {
         val statement = StoredSecretStatement.decode(event.content) ?: return
         val secret = signedFor(database, statement.secret, session) ?: return
         val (transitioned, scrubGeneration) = database.withWriteTransaction<Pair<Boolean, Long?>> {
@@ -547,7 +547,7 @@ object StoredSecretManager {
         }
     }
 
-    private suspend fun recordDecline(database: GizaDatabase, localChatRoom: LocalChatRoom, event: Event) {
+    private suspend fun recordDecline(database: CivilistDatabase, localChatRoom: LocalChatRoom, event: Event) {
         val secretId = StoredSecretEvents.parseSecretId(event.tags) ?: return
         val secret = inRoom(database, secretId, localChatRoom) ?: return
         val holders = database.storedSecretDao().getHolders(secretId)
@@ -561,7 +561,7 @@ object StoredSecretManager {
     }
 
     /** Declines a deal out loud, and fails it here too if this device had kept anything of it. */
-    private suspend fun decline(database: GizaDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, userPublicKey: HexKey, reason: String) {
+    private suspend fun decline(database: CivilistDatabase, localChatRoom: LocalChatRoom, secretId: HexKey, userPublicKey: HexKey, reason: String) {
         val already = database.marmotInnerEventDao()
             .getByChatRoomAndKinds(localChatRoom.chatRoom.id, listOf(StoredSecretEvents.DECLINE))
             .any { it.publicKey == userPublicKey && StoredSecretEvents.parseSecretId(it.tags) == secretId }
@@ -576,7 +576,7 @@ object StoredSecretManager {
      * that holds it. Admins of two groups overlap, and a holder's ack, decline or request in one
      * room must not move a secret the other room holds.
      */
-    internal suspend fun inRoom(database: GizaDatabase, secretId: HexKey, localChatRoom: LocalChatRoom): StoredSecret? =
+    internal suspend fun inRoom(database: CivilistDatabase, secretId: HexKey, localChatRoom: LocalChatRoom): StoredSecret? =
         database.storedSecretDao().getById(secretId)?.takeIf { it.chatRoomId == localChatRoom.chatRoom.id }
 
     /**
@@ -585,7 +585,7 @@ object StoredSecretManager {
      * declines the rest before signing; this is the same rule on the way out, for a device
      * that signed before it held the secret, or a session it did not check.
      */
-    private suspend fun signedFor(database: GizaDatabase, secretId: HexKey, session: mobi.giza.compose.database.model.FrostSigningSession): StoredSecret? {
+    private suspend fun signedFor(database: CivilistDatabase, secretId: HexKey, session: ist.civil.compose.database.model.FrostSigningSession): StoredSecret? {
         val secret = database.storedSecretDao().getById(secretId) ?: return null
         val key = database.dkgSessionDao().getSessionById(session.dkgSessionId) ?: return null
         if (session.chatRoomId != secret.chatRoomId || !FrostSigningManager.isRoomCeremonyKey(database, secret.chatRoomId, key)) {
@@ -596,7 +596,7 @@ object StoredSecretManager {
     }
 
     /** The deal is over: nothing is held, and this device's share of it is wiped atomically with the transition. */
-    private suspend fun fail(database: GizaDatabase, secret: StoredSecret, reason: String, actor: HexKey) {
+    private suspend fun fail(database: CivilistDatabase, secret: StoredSecret, reason: String, actor: HexKey) {
         val (transitioned, scrubGeneration) = database.withWriteTransaction<Pair<Boolean, Long?>> {
             val current = database.storedSecretDao().getById(secret.id) ?: return@withWriteTransaction false to null
             when (current.state) {
@@ -635,7 +635,7 @@ object StoredSecretManager {
         }
     }
 
-    private suspend fun hasUnwipedShare(database: GizaDatabase, secretId: HexKey): Boolean {
+    private suspend fun hasUnwipedShare(database: CivilistDatabase, secretId: HexKey): Boolean {
         val key = database.dkgSessionDao().getSessionById(secretId)?.takeIf { it.origin == KeyOrigin.DEALT }
         if (key != null) {
             if (key.secretShare != null || key.round1Random.isNotEmpty() || key.round2AuxRandom.isNotEmpty()) return true
@@ -652,7 +652,7 @@ object StoredSecretManager {
             .any { StoredSecretEvents.parseRequestId(it.tags) in requestIds }
     }
 
-    private suspend fun clearShareRows(database: GizaDatabase, secretId: HexKey): Boolean {
+    private suspend fun clearShareRows(database: CivilistDatabase, secretId: HexKey): Boolean {
         var modified = false
         val now = Clock.System.now()
         val key = database.dkgSessionDao().getSessionById(secretId)?.takeIf { it.origin == KeyOrigin.DEALT }
@@ -692,7 +692,7 @@ object StoredSecretManager {
     }
 
     private suspend fun scrubSecretIfVerified(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         secretId: HexKey,
         expectedGeneration: Long,
     ): Boolean {
@@ -701,7 +701,7 @@ object StoredSecretManager {
     }
 
     /** This device's share of a dealt key, gone, with the write-ahead log truncated and verified behind it. */
-    internal suspend fun wipeShare(database: GizaDatabase, secretId: HexKey): Boolean {
+    internal suspend fun wipeShare(database: CivilistDatabase, secretId: HexKey): Boolean {
         val (cleared, scrubGeneration) = database.withWriteTransaction<Pair<Boolean, Long?>> {
             val didClear = clearShareRows(database, secretId)
             val current = database.storedSecretDao().getById(secretId)
@@ -737,7 +737,7 @@ object StoredSecretManager {
      *   or retired and wiped -- never landed. The session reads `COMPLETE` before the effect
      *   is applied, so nothing else would ever apply it.
      */
-    suspend fun resume(database: GizaDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray): Int {
+    suspend fun resume(database: CivilistDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray): Int {
         var moved = 0
         database.marmotInnerEventDao().getByKinds(listOf(StoredSecretEvents.DEAL)).forEach { stored ->
             val secretId = StoredSecretEvents.parseSecretId(stored.tags) ?: return@forEach
@@ -783,7 +783,7 @@ object StoredSecretManager {
     }
 
     /** One secret's unfinished deal, moved on as far as this device can; true if it moved. */
-    private suspend fun resumeSecret(database: GizaDatabase, room: LocalChatRoom, secret: StoredSecret, userPublicKey: HexKey): Boolean {
+    private suspend fun resumeSecret(database: CivilistDatabase, room: LocalChatRoom, secret: StoredSecret, userPublicKey: HexKey): Boolean {
         val before = database.storedSecretDao().getById(secret.id) ?: return false
         val recoveryCleaned = StoredSecretRecoveryManager.resumeCleanup(database, secret.id, userPublicKey)
         if (before.state == StoredSecretState.RETIRED || before.state == StoredSecretState.FAILED) {
@@ -824,7 +824,7 @@ object StoredSecretManager {
     /** Upper bound on a deal's ciphertext: an 8 KiB plaintext, NIP-44's padding and base64. */
     private const val MAX_CIPHERTEXT_LENGTH = 12_000
 
-    private suspend fun update(database: GizaDatabase, secret: StoredSecret, change: (StoredSecret) -> StoredSecret): StoredSecret {
+    private suspend fun update(database: CivilistDatabase, secret: StoredSecret, change: (StoredSecret) -> StoredSecret): StoredSecret {
         val current = database.storedSecretDao().getById(secret.id) ?: secret
         val now = Clock.System.now()
         val updated = change(current).copy(updatedAt = now, savedAt = now)
@@ -845,7 +845,7 @@ object StoredSecretManager {
         Event(id = id, pubKey = publicKey, createdAt = createdAt.epochSeconds, kind = kind, tags = tags, content = content, sig = "")
 
     internal suspend fun broadcast(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         author: HexKey,
         kind: Kind,
@@ -866,7 +866,7 @@ object StoredSecretManager {
         return Event(id = id, pubKey = author, createdAt = createdAt, kind = kind, tags = tags, content = content, sig = "")
     }
 
-    internal suspend fun announce(database: GizaDatabase, chatRoomId: String, messageType: String, content: String, actor: HexKey, userPublicKey: HexKey) {
+    internal suspend fun announce(database: CivilistDatabase, chatRoomId: String, messageType: String, content: String, actor: HexKey, userPublicKey: HexKey) {
         database.chatMessageDao().upsert(
             ChatMessage(
                 senderPublicKey = actor,
@@ -882,7 +882,7 @@ object StoredSecretManager {
     }
 
     /** [announce], once: a redelivered message writes no second line. */
-    internal suspend fun announceOnce(database: GizaDatabase, chatRoomId: String, messageType: String, content: String, actor: HexKey, userPublicKey: HexKey) {
+    internal suspend fun announceOnce(database: CivilistDatabase, chatRoomId: String, messageType: String, content: String, actor: HexKey, userPublicKey: HexKey) {
         if (database.chatMessageDao().countLines(chatRoomId, messageType, actor, content) > 0) return
         announce(database, chatRoomId, messageType, content, actor, userPublicKey)
     }

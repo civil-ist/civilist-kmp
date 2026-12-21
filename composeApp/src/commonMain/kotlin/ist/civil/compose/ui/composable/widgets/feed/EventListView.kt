@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.feed
+package ist.civil.compose.ui.composable.widgets.feed
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,21 +18,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.extensions.toFormattedTimeAndDateString
+import ist.civil.compose.extensions.toFormattedTimeAndDateString
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import com.vitorpamplona.quartz.nip18Reposts.RepostEvent
 import kotlin.time.Instant
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.loading_author_information_2
-import mobi.giza.compose.resources.malformed_note
-import mobi.giza.compose.resources.reposted
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.resources.loading_author_information_2
+import ist.civil.compose.resources.malformed_note
+import ist.civil.compose.resources.reposted
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @Composable
-fun mobi.giza.compose.database.model.intermdiate.LocalNostrEvent.ListView(
+fun ist.civil.compose.database.model.intermdiate.LocalNostrEvent.ListView(
     onNavigateToEvent: (HexKey) -> Unit
 ) {
     when (nostrEvent.kind) {
@@ -68,7 +68,7 @@ fun mobi.giza.compose.database.model.intermdiate.LocalNostrEvent.ListView(
                     Text(
                         text = profile?.humanReadableNameOrPubkey() ?: nostrEvent.pubKey,
                         style = MaterialTheme.typography.labelSmall,
-                        color = mobi.giza.compose.ui.composable.widgets.profile.ProfileColor.fromPublicKey(profile?.publicKey ?: nostrEvent.pubKey)
+                        color = ist.civil.compose.ui.composable.widgets.profile.ProfileColor.fromPublicKey(profile?.publicKey ?: nostrEvent.pubKey)
                     )
                     Text(
                         text = stringResource(Res.string.reposted),
@@ -129,12 +129,12 @@ fun mobi.giza.compose.database.model.intermdiate.LocalNostrEvent.ListView(
 @ConformancePreviews
 @Composable
 private fun EventListViewRepostedPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.padding(MaterialTheme.spacing.space250)
         ) {
-            mobi.giza.compose.database.model.intermdiate.LocalNostrEvent(
-                nostrEvent = mobi.giza.compose.database.model.NostrEvent(
+            ist.civil.compose.database.model.intermdiate.LocalNostrEvent(
+                nostrEvent = ist.civil.compose.database.model.NostrEvent(
                     id = "hex",
                     content = "Reposting",
                     pubKey = "hexpubkeypubkeypubkeypubkey",
@@ -142,13 +142,13 @@ private fun EventListViewRepostedPreview() {
                     sig = "hexsig",
                     tags = emptyArray()
                 ),
-                localRepostedNostrEvent = mobi.giza.compose.database.model.intermdiate.LocalRepostedNostrEvent(
-                    repostedRelation = mobi.giza.compose.database.model.RepostedRelation(
+                localRepostedNostrEvent = ist.civil.compose.database.model.intermdiate.LocalRepostedNostrEvent(
+                    repostedRelation = ist.civil.compose.database.model.RepostedRelation(
                         repostingNostrEventId = "hex",
                         repostedNostrEventId = "repostedhex",
                         repostedProfilePublicKey = "reposterHex"
                     ),
-                    nostrEvent = mobi.giza.compose.database.model.NostrEvent(
+                    nostrEvent = ist.civil.compose.database.model.NostrEvent(
                         id = "hex",
                         content = "Something something something",
                         pubKey = "hexpubkeypubkeypubkeypubkey",
@@ -156,7 +156,7 @@ private fun EventListViewRepostedPreview() {
                         sig = "hexsig",
                         tags = emptyArray()
                     ),
-                    profile = mobi.giza.compose.database.model.Profile(
+                    profile = ist.civil.compose.database.model.Profile(
                         publicKey = "hesd",
                         nostrEventId = "referenced",
                         displayName = "Frank Talk",
@@ -164,7 +164,7 @@ private fun EventListViewRepostedPreview() {
                     ),
                     mentionedProfiles = emptyList()
                 ),
-                profile = mobi.giza.compose.database.model.Profile(
+                profile = ist.civil.compose.database.model.Profile(
                     publicKey = "",
                     nostrEventId = "referenced",
                     displayName = "Steve Biko",
@@ -180,12 +180,12 @@ private fun EventListViewRepostedPreview() {
 @ConformancePreviews
 @Composable
 private fun EventListViewInReplyPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.padding(MaterialTheme.spacing.space250)
         ) {
-            mobi.giza.compose.database.model.intermdiate.LocalNostrEvent(
-                nostrEvent = mobi.giza.compose.database.model.NostrEvent(
+            ist.civil.compose.database.model.intermdiate.LocalNostrEvent(
+                nostrEvent = ist.civil.compose.database.model.NostrEvent(
                     id = "hex",
                     content = "Reposting",
                     pubKey = "hexpubkeypubkeypubkeypubkey",
@@ -193,15 +193,15 @@ private fun EventListViewInReplyPreview() {
                     sig = "hexsig",
                     tags = emptyArray()
                 ),
-                localInReplyToNostrEvent = mobi.giza.compose.database.model.intermdiate.LocalInReplyToNostrEvent(
-                    inReplyToRelation = mobi.giza.compose.database.model.InReplyToRelation(
+                localInReplyToNostrEvent = ist.civil.compose.database.model.intermdiate.LocalInReplyToNostrEvent(
+                    inReplyToRelation = ist.civil.compose.database.model.InReplyToRelation(
                         inReplyToNostrEventId = "nostrEvent",
                         inReplyToRootNostrEventId = "rootId",
                         inReplyToProfilePublicKey = "inReplyToProfileKey",
                         inReplyToRootProfilePublicKey = "rootPubKey",
                         replyingNostrEventId = "hex"
                     ),
-                    nostrEvent = mobi.giza.compose.database.model.NostrEvent(
+                    nostrEvent = ist.civil.compose.database.model.NostrEvent(
                         id = "hex",
                         content = "Something something something",
                         pubKey = "hexpubkeypubkeypubkeypubkey",
@@ -209,7 +209,7 @@ private fun EventListViewInReplyPreview() {
                         sig = "hexsig",
                         tags = emptyArray()
                     ),
-                    profile = mobi.giza.compose.database.model.Profile(
+                    profile = ist.civil.compose.database.model.Profile(
                         publicKey = "hesd",
                         nostrEventId = "referenced",
                         displayName = "Frank Talk",
@@ -217,7 +217,7 @@ private fun EventListViewInReplyPreview() {
                     ),
                     mentionedProfiles = emptyList()
                 ),
-                profile = mobi.giza.compose.database.model.Profile(
+                profile = ist.civil.compose.database.model.Profile(
                     publicKey = "",
                     nostrEventId = "referenced",
                     displayName = "Steve Biko",

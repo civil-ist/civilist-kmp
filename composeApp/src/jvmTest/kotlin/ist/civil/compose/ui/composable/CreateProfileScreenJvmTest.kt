@@ -1,16 +1,16 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runDesktopComposeUiTest
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.identity.NewProfileWriter
-import mobi.giza.compose.repository.MarmotRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.state.CreateProfileUIState
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.identity.NewProfileWriter
+import ist.civil.compose.repository.MarmotRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.state.CreateProfileUIState
 import kotlin.test.Test
 
 /**
@@ -27,7 +27,7 @@ class CreateProfileScreenJvmTest {
     @Test
     fun `the screen that adds a profile cannot wipe the others`() = runDesktopComposeUiTest(400, 900) {
         setContent {
-            GizaTheme {
+            CivilistTheme {
                 ProvideSnackbarHost {
                     CreateProfileScreen(
                         initialCreateProfileUIState = CreateProfileUIState.ProfileReady(

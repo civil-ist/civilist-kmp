@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -7,12 +7,12 @@ import fr.acinq.bitcoin.crypto.confederation.ConfederationKeyState
 import fr.acinq.bitcoin.crypto.confederation.ConfederationRoster
 import fr.acinq.bitcoin.crypto.confederation.ConfederationTransition
 import fr.acinq.bitcoin.utils.Either
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.Confederation
-import mobi.giza.compose.database.model.ConfederationCeremony
-import mobi.giza.compose.database.model.ConfederationMember
-import mobi.giza.compose.nostr.confederation.ConfederationRosterBuilder.Plan
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.Confederation
+import ist.civil.compose.database.model.ConfederationCeremony
+import ist.civil.compose.database.model.ConfederationMember
+import ist.civil.compose.nostr.confederation.ConfederationRosterBuilder.Plan
 
 /**
  * What a finished key ceremony leaves on a device: the confederation, kept as upstream's canonical
@@ -31,7 +31,7 @@ object ConfederationFormation {
      * Whether [id] is a confederation this device knows, by record or by a charter it signed: an id
      * nothing may make a room under, nor join one (docs/confederation-room-removal.md, D11).
      */
-    suspend fun isConfederation(database: GizaDatabase, id: HexKey): Boolean =
+    suspend fun isConfederation(database: CivilistDatabase, id: HexKey): Boolean =
         database.confederationCeremonyDao().getConfederation(id) != null ||
             database.confederationDao().getChartersOf(id).isNotEmpty()
 
@@ -41,7 +41,7 @@ object ConfederationFormation {
      * every role's host signature over it -- so a row here is a confederation every role
      * certified, not one this device was told about.
      */
-    suspend fun onComplete(database: GizaDatabase, ceremony: ConfederationCeremony, plan: Plan, roster: ConfederationRoster): Confederation? {
+    suspend fun onComplete(database: CivilistDatabase, ceremony: ConfederationCeremony, plan: Plan, roster: ConfederationRoster): Confederation? {
         val keyStateHex = ceremony.keyState ?: return null
         val genesisHex = ceremony.genesis ?: return null
         val packages = ceremony.recoveryPackages ?: return null

@@ -1,4 +1,4 @@
-package mobi.giza.bridge
+package ist.civil.bridge
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
@@ -20,7 +20,7 @@ import java.nio.file.Path
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import mobi.giza.compose.extensions.parseEventQuietlyOrNull
+import ist.civil.compose.extensions.parseEventQuietlyOrNull
 
 @Serializable
 data class StoredKeyPackageBundle(

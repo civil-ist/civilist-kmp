@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
@@ -20,21 +20,21 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.MarmotProfile
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.MarmotProfile
 
 /**
  * What the device that *creates* a room knows about it afterwards.
@@ -55,8 +55,8 @@ import mobi.giza.compose.nostr.MarmotProfile
  */
 class MarmotGroupCreationJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val db: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
 
     @AfterTest
@@ -211,7 +211,7 @@ class MarmotGroupCreationJvmTest {
     private val ceremonyRoomId = "ce1e".repeat(16)
 
     /** A finished ceremony over [user], alice and bob, as [owner]'s device holds it. */
-    private suspend fun ceremonyOn(database: GizaDatabase, owner: KeyPair): Pair<DkgSession, LocalChatRoom> {
+    private suspend fun ceremonyOn(database: CivilistDatabase, owner: KeyPair): Pair<DkgSession, LocalChatRoom> {
         val everyone = listOf(keyPair, alice, bob)
         everyone.forEach { seedProfile(it.pubKey.toHexKey(), database) }
 
@@ -254,7 +254,7 @@ class MarmotGroupCreationJvmTest {
     @Test
     fun `the room's admins are the ceremony's participants, whoever creates it`(): Unit = runBlocking {
         val founders = setOf(user, alice.pubKey.toHexKey(), bob.pubKey.toHexKey())
-        val alicesDb = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        val alicesDb = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
         try {
             // The coordinator's device, and a member's -- the two ways the room gets made.
@@ -301,7 +301,7 @@ class MarmotGroupCreationJvmTest {
         assertNull(db.chatRoomDao().findChatRoomById(groupId), "a room was made anyway")
     }
 
-    private suspend fun seedProfile(publicKey: String, database: GizaDatabase = db) {
+    private suspend fun seedProfile(publicKey: String, database: CivilistDatabase = db) {
         if (database.profileDao().getProfileByPublicKey(publicKey) != null) return
         val nostrEventId = publicKey.take(63) + "f"
         database.nostrEventDao().upsert(
@@ -481,10 +481,10 @@ class MarmotGroupCreationJvmTest {
         )
         db.dkgSessionDao().upsert(session)
         db.dkgSessionDao().upsert(
-            mobi.giza.compose.database.model.DkgParticipantMessage(
+            ist.civil.compose.database.model.DkgParticipantMessage(
                 sessionId = session.id,
                 participantPublicKey = peerHex,
-                kind = mobi.giza.compose.nostr.dkg.DkgRitualEvents.HOST_KEY,
+                kind = ist.civil.compose.nostr.dkg.DkgRitualEvents.HOST_KEY,
                 payload = peerHex,
                 keyPackageEventId = pinnedEventId,
             )
@@ -566,10 +566,10 @@ class MarmotGroupCreationJvmTest {
         )
         db.dkgSessionDao().upsert(session)
         db.dkgSessionDao().upsert(
-            mobi.giza.compose.database.model.DkgParticipantMessage(
+            ist.civil.compose.database.model.DkgParticipantMessage(
                 sessionId = session.id,
                 participantPublicKey = peerHex,
-                kind = mobi.giza.compose.nostr.dkg.DkgRitualEvents.HOST_KEY,
+                kind = ist.civil.compose.nostr.dkg.DkgRitualEvents.HOST_KEY,
                 payload = peerHex,
                 keyPackageEventId = missingPinnedId,
             )
@@ -590,7 +590,7 @@ class MarmotGroupCreationJvmTest {
         assertNull(db.chatRoomDao().findChatRoomById(groupId))
 
         val syncRequests = db.synchronizeNostrEventRequestDao().getAll()
-            .filter { it.purpose == mobi.giza.compose.nostr.KeyPackageByIdSync.PURPOSE }
+            .filter { it.purpose == ist.civil.compose.nostr.KeyPackageByIdSync.PURPOSE }
         assertTrue(syncRequests.isNotEmpty(), "expected targeted KeyPackage fetch request")
         assertTrue(
             syncRequests.all {
@@ -642,10 +642,10 @@ class MarmotGroupCreationJvmTest {
         )
         db.dkgSessionDao().upsert(session)
         db.dkgSessionDao().upsert(
-            mobi.giza.compose.database.model.DkgParticipantMessage(
+            ist.civil.compose.database.model.DkgParticipantMessage(
                 sessionId = session.id,
                 participantPublicKey = peerHex,
-                kind = mobi.giza.compose.nostr.dkg.DkgRitualEvents.HOST_KEY,
+                kind = ist.civil.compose.nostr.dkg.DkgRitualEvents.HOST_KEY,
                 payload = peerHex,
                 keyPackageEventId = bobKpId,
             )

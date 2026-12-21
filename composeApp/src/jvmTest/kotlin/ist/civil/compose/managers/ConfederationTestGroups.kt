@@ -1,15 +1,15 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.first
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
 import kotlin.test.assertEquals
 
 /**

@@ -1,4 +1,4 @@
-package mobi.giza.compose.security
+package ist.civil.compose.security
 
 import androidx.room3.Room
 import androidx.room3.useWriterConnection
@@ -31,28 +31,28 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSignerMessage
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalParticipant
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.managers.MarmotStandIn
-import mobi.giza.compose.managers.SharedKeyDerivation
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSignerMessage
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalParticipant
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.managers.MarmotStandIn
+import ist.civil.compose.managers.SharedKeyDerivation
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
 import okio.Path.Companion.toPath
 
 /**
@@ -62,7 +62,7 @@ import okio.Path.Companion.toPath
  *   anchored out-of-DB in platform monotonic epoch storage so restoring a pre-signing row snapshot
  *   or deleting a session row while leaving `DatabaseStateEpoch` untouched fails closed without
  *   reusing `nonceRandom` under a second aggregate.
- * - M13 partial: `GizaDatabase.wipeData()` deletes all user/protocol rows under a monotonic state
+ * - M13 partial: `CivilistDatabase.wipeData()` deletes all user/protocol rows under a monotonic state
  *   advance, clears live `MarmotEngine` / `MlsGroupCache`, compacts via `VACUUM`, and verifies
  *   `PRAGMA wal_checkpoint(TRUNCATE)` so plaintext/ciphertext canaries vanish from disk and
  *   pre-wipe snapshots cannot be replayed.
@@ -80,9 +80,9 @@ class SecurityValidationWave3JvmTest {
         tempDirs.clear()
     }
 
-    private fun openPersistent(appDir: File): GizaDatabase {
+    private fun openPersistent(appDir: File): CivilistDatabase {
         val dbFile = File(appDir, "aux.db")
-        val builder = Room.databaseBuilder<GizaDatabase>(name = dbFile.absolutePath)
+        val builder = Room.databaseBuilder<CivilistDatabase>(name = dbFile.absolutePath)
         return getRoomDatabase(
             builder = builder,
             secretKeySource = DatabaseSecretKeySource.PlatformKeyStore(appDir.absolutePath.toPath()),
@@ -105,7 +105,7 @@ class SecurityValidationWave3JvmTest {
     private val bob = members[1]
     private val carol = members[2]
 
-    private suspend fun seedFrostSignerDevice(db: GizaDatabase): LocalChatRoom {
+    private suspend fun seedFrostSignerDevice(db: CivilistDatabase): LocalChatRoom {
         val localParticipants = members.mapIndexed { idx, pk ->
             val evId = "e$idx".padEnd(64, '1')
             db.nostrEventDao().upsert(
@@ -314,7 +314,7 @@ class SecurityValidationWave3JvmTest {
             db.close()
         }
 
-        // (c) Cold reopen of GizaDatabase with the replayed pre-signing row still on disk MUST fail closed!
+        // (c) Cold reopen of CivilistDatabase with the replayed pre-signing row still on disk MUST fail closed!
         openPersistent(appDir).let { reopenedWithReplay ->
             try {
                 assertFailsWith<DatabaseStateRollbackException> {

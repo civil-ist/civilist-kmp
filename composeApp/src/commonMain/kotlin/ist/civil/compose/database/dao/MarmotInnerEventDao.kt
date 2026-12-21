@@ -1,9 +1,9 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Query
 import androidx.room3.Upsert
-import mobi.giza.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.MarmotInnerEvent
 import kotlinx.coroutines.flow.Flow
 
 @Dao

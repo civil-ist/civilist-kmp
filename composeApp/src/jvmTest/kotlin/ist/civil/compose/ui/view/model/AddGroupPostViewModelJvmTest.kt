@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.foundation.text.input.TextFieldState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -17,12 +17,12 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.ui.composable.GroupSignedWorkFixtures
-import mobi.giza.compose.ui.view.state.AddGroupPostUIState
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.ui.composable.GroupSignedWorkFixtures
+import ist.civil.compose.ui.view.state.AddGroupPostUIState
 
 /**
  * What the composer puts to the group's quorum, and what it will not.

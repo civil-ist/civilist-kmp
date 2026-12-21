@@ -1,14 +1,14 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
-import mobi.giza.compose.database.GENESIS_AT
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
-import mobi.giza.compose.database.model.UnsignedNostrEvent
-import mobi.giza.compose.database.model.intermdiate.LocalAccount
-import mobi.giza.compose.database.model.types.SynchronizationFilter
-import mobi.giza.compose.nostr.SignInSync
-import mobi.giza.compose.ui.view.state.UnsyncedProfileUIState
+import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.SynchronizeNostrEventRequest
+import ist.civil.compose.database.model.UnsignedNostrEvent
+import ist.civil.compose.database.model.intermdiate.LocalAccount
+import ist.civil.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.nostr.SignInSync
+import ist.civil.compose.ui.view.state.UnsyncedProfileUIState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant

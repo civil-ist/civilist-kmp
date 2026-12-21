@@ -27,7 +27,7 @@ can do together is move their group's messages. They cannot merge them. See *The
 Written against `24991e1c`, on 2026-11-23. **A report, since implemented** by [confederation-dkg-inboxes.md](./confederation-dkg-inboxes.md), Phases 0 to 8 but for the device run. Where the build chose differently it says so there; the budget is 26,000 bytes, not 32 KB. It proposes phases at
 the end in the repository's usual shape, for the owner to take up or not. The phased plan that implements it
 is [confederation-dkg-inboxes.md](./confederation-dkg-inboxes.md). Paths starting `K/` are
-under `composeApp/src/commonMain/kotlin/mobi/giza/compose/`.
+under `composeApp/src/commonMain/kotlin/ist/civil/compose/`.
 
 Read [confederation-without-coordinator.md](./confederation-without-coordinator.md) first, for the
 ceremony as it runs now (D8 to D10), then

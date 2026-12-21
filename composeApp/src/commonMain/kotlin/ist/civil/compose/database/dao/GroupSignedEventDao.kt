@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Query
@@ -8,7 +8,7 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import kotlin.time.Clock
 import kotlinx.coroutines.flow.Flow
-import mobi.giza.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.GroupSignedEvent
 
 @Dao
 abstract class GroupSignedEventDao {

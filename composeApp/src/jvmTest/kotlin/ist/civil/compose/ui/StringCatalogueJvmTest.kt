@@ -1,12 +1,12 @@
-package mobi.giza.compose.ui
+package ist.civil.compose.ui
 
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.currently_no_messages_have_been_shared
-import mobi.giza.compose.resources.don_t_sign
-import mobi.giza.compose.resources.something_went_wrong
-import mobi.giza.compose.resources.recovered_of_still_unreadable
-import mobi.giza.compose.resources.sent_a_private_message_to
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.currently_no_messages_have_been_shared
+import ist.civil.compose.resources.don_t_sign
+import ist.civil.compose.resources.something_went_wrong
+import ist.civil.compose.resources.recovered_of_still_unreadable
+import ist.civil.compose.resources.sent_a_private_message_to
 import org.jetbrains.compose.resources.getString
 import kotlin.test.Test
 import kotlin.test.assertEquals

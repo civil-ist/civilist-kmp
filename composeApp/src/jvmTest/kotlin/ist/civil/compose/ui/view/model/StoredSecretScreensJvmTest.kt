@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -21,23 +21,23 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.repository.DatabaseFrostSigningRepository
-import mobi.giza.compose.database.repository.DatabaseStoredSecretRepository
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.managers.StoredSecretManager
-import mobi.giza.compose.managers.StoredSecretNetwork
-import mobi.giza.compose.nostr.storedsecret.StoredSecretType
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.repository.StoredSecretRepository
-import mobi.giza.compose.text.ProposedEvent
-import mobi.giza.compose.ui.view.state.FrostSigningUIState
-import mobi.giza.compose.ui.view.state.GroupSecretUIState
-import mobi.giza.compose.ui.view.state.GroupSecretsUIState
-import mobi.giza.compose.ui.view.state.ProposalListUIState
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.repository.DatabaseFrostSigningRepository
+import ist.civil.compose.database.repository.DatabaseStoredSecretRepository
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.managers.StoredSecretManager
+import ist.civil.compose.managers.StoredSecretNetwork
+import ist.civil.compose.nostr.storedsecret.StoredSecretType
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.repository.StoredSecretRepository
+import ist.civil.compose.text.ProposedEvent
+import ist.civil.compose.ui.view.state.FrostSigningUIState
+import ist.civil.compose.ui.view.state.GroupSecretUIState
+import ist.civil.compose.ui.view.state.GroupSecretsUIState
+import ist.civil.compose.ui.view.state.ProposalListUIState
 
 /**
  * Phase 9 of docs/group-stored-secrets.md, on real devices' databases: a proposal made as a
@@ -94,7 +94,7 @@ class StoredSecretScreensJvmTest {
         val secrets = DatabaseStoredSecretRepository(bob.db, MutableStateFlow(null))
         val chat = chatRepository(bob.room)
         val nostr = object : NostrRepository by NostrRepository.NO_OP_NOSTR_REPOSITORY {
-            override suspend fun getProfileWithPublicKey(publicKey: HexKey): mobi.giza.compose.database.model.Profile? = null
+            override suspend fun getProfileWithPublicKey(publicKey: HexKey): ist.civil.compose.database.model.Profile? = null
         }
 
         val page = { id: String ->
@@ -149,7 +149,7 @@ class StoredSecretScreensJvmTest {
         }
         val chat = chatRepository(bob.room)
         val nostr = object : NostrRepository by NostrRepository.NO_OP_NOSTR_REPOSITORY {
-            override suspend fun getProfileWithPublicKey(publicKey: HexKey): mobi.giza.compose.database.model.Profile? = null
+            override suspend fun getProfileWithPublicKey(publicKey: HexKey): ist.civil.compose.database.model.Profile? = null
         }
         val frost = DatabaseFrostSigningRepository(bob.db, scope)
         val vm = GroupSecretViewModel(network.roomId, "secret-1", GroupSecretUIState.Loading, chat, nostr, frost, repo)

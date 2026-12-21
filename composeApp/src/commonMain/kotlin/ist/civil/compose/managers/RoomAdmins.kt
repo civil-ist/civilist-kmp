@@ -1,8 +1,8 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.GizaDatabase
+import ist.civil.compose.database.CivilistDatabase
 
 /**
  * Who a keyed room's live admin policy names, as far as the share work reads it
@@ -30,7 +30,7 @@ data class RoomAdmins(
         var override: (suspend (chatRoomId: String) -> RoomAdmins?)? = null
 
         /** [chatRoomId]'s admins off its live group, or null when this device holds no group for it. */
-        suspend fun of(database: GizaDatabase, chatRoomId: String): RoomAdmins? {
+        suspend fun of(database: CivilistDatabase, chatRoomId: String): RoomAdmins? {
             override?.let { return it(chatRoomId) }
             val room = database.chatRoomDao().findChatRoomById(chatRoomId) ?: return null
             val group = runCatching { database.marmotEngine.groupFor(room.routingId) }.getOrNull() ?: return null

@@ -1,11 +1,11 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.ui.emoji.EmojiCatalog
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.ui.emoji.EmojiCatalog
 
 class ChatReactionsTest {
 

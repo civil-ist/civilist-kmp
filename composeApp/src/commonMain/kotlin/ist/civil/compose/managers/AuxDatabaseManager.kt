@@ -1,14 +1,14 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
-import mobi.giza.compose.database.builder.PlatformDatabaseBuilder
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.security.DatabaseSecretKeySource
+import ist.civil.compose.database.builder.PlatformDatabaseBuilder
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.security.DatabaseSecretKeySource
 
 class AuxDatabaseManager(
-    gizaGlobal: mobi.giza.compose.GizaGlobal
+    civilistGlobal: ist.civil.compose.CivilistGlobal
 ) {
     val auxDatabase by lazy {
-        val config = PlatformDatabaseBuilder.getPersistentDatabaseConfig(gizaGlobal.platformContext)
+        val config = PlatformDatabaseBuilder.getPersistentDatabaseConfig(civilistGlobal.platformContext)
         getRoomDatabase(
             builder = config.builder,
             secretKeySource = DatabaseSecretKeySource.PlatformKeyStore(config.keyDirectory),
@@ -22,7 +22,7 @@ class AuxDatabaseManager(
      */
     val inMemoryAuxDatabase by lazy {
         getRoomDatabase(
-            builder = PlatformDatabaseBuilder.getInMemoryDatabaseBuilder(gizaGlobal.platformContext),
+            builder = PlatformDatabaseBuilder.getInMemoryDatabaseBuilder(civilistGlobal.platformContext),
             secretKeySource = DatabaseSecretKeySource.EphemeralForInMemory,
         )
     }

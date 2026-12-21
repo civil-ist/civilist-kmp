@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

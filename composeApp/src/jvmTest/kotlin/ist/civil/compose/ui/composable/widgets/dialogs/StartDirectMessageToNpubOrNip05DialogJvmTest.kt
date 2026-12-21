@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.dialogs
+package ist.civil.compose.ui.composable.widgets.dialogs
 
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.ComposeUiTest
@@ -9,11 +9,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
-import mobi.giza.compose.ui.composable.navigation.routes.ImplementationPendingRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ProfilePreviewRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
+import ist.civil.compose.ui.composable.navigation.routes.ImplementationPendingRoute
+import ist.civil.compose.ui.composable.navigation.routes.ProfilePreviewRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -95,7 +95,7 @@ class StartDirectMessageToNpubOrNip05DialogJvmTest {
         assertions: ComposeUiTest.() -> Unit,
     ) = runDesktopComposeUiTest(width = 400, height = 800) {
         setContent {
-            GizaTheme {
+            CivilistTheme {
                 ProvideSnackbarHost {
                     StartDirectMessageToNpubOrNip05Dialog(
                         activeUserPublicKey = activeUserPublicKey,

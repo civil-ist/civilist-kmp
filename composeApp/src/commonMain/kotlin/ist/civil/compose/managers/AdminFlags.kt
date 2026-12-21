@@ -1,10 +1,10 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
 import com.vitorpamplona.mls.group.MlsGroup
 import kotlin.time.Clock
-import mobi.giza.compose.database.GizaDatabase
+import ist.civil.compose.database.CivilistDatabase
 
 /**
  * `Participant.adminAt`, kept in line with the group's own admin policy.
@@ -36,7 +36,7 @@ object AdminFlags {
      *
      * @return how many rows changed.
      */
-    suspend fun reconcile(database: GizaDatabase, chatRoomId: String, mlsGroup: MlsGroup): Int {
+    suspend fun reconcile(database: CivilistDatabase, chatRoomId: String, mlsGroup: MlsGroup): Int {
         val admins = mlsGroup.currentAdminIdentities()
         val room = database.chatRoomDao().findChatRoomById(chatRoomId) ?: return 0
         val now = Clock.System.now()
@@ -72,7 +72,7 @@ object AdminFlags {
      *
      * @return how many rows changed, across every room.
      */
-    suspend fun reconcileAll(database: GizaDatabase): Int =
+    suspend fun reconcileAll(database: CivilistDatabase): Int =
         database.chatRoomDao().getChatRoomIdsWithMlsState().sumOf { chatRoomId ->
             runCatching {
                 val group = database.chatRoomDao().findChatRoomById(chatRoomId)?.chatRoom?.toMlsGroup()

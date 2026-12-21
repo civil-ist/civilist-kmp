@@ -1,4 +1,4 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
@@ -8,10 +8,10 @@ import androidx.navigation.NavHostController
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.ktor3.KtorNetworkFetcherFactory
-import mobi.giza.compose.network.SafeRemoteMediaHttpClient
-import mobi.giza.compose.ui.composable.navigation.GizaNavHost
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
+import ist.civil.compose.network.SafeRemoteMediaHttpClient
+import ist.civil.compose.ui.composable.navigation.CivilistNavHost
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
 
 /**
  * Coil's default ktor fetcher builds a bare `HttpClient()`, whose engine is whichever the
@@ -22,9 +22,9 @@ import mobi.giza.compose.ui.theme.GizaTheme
 private val imageHttpClient by lazy { SafeRemoteMediaHttpClient.create() }
 
 @Composable
-fun GizaApp(
+fun CivilistApp(
     navController: NavHostController,
-    runtime: GizaRuntime,
+    runtime: CivilistRuntime,
 ) {
     setSingletonImageLoaderFactory { context ->
         ImageLoader.Builder(context)
@@ -34,7 +34,7 @@ fun GizaApp(
             .build()
     }
 
-    GizaTheme {
+    CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {
@@ -44,7 +44,7 @@ fun GizaApp(
             // outcome does not have to be handed a state through the parameter list of
             // every composable between it and the Scaffold.
             ProvideSnackbarHost {
-                GizaNavHost(
+                CivilistNavHost(
                     runtime = runtime,
                     navController = navController
                 )

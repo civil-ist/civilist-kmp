@@ -1,4 +1,4 @@
-package mobi.giza.compose.network.sockets
+package ist.civil.compose.network.sockets
 
 import co.touchlab.kermit.Logger
 import io.ktor.client.HttpClient
@@ -31,7 +31,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
-import mobi.giza.compose.nostr.RelayUrlSecurity
+import ist.civil.compose.nostr.RelayUrlSecurity
 import okio.Buffer
 import okio.GzipSink
 import okio.Inflater
@@ -302,7 +302,7 @@ internal class NostrSocketClientImpl(
 
     override suspend fun ensureSocketConnectionOrThrow() {
         if (retiredByPool) {
-            throw mobi.giza.compose.exceptions.NetworkException("Relay $socketUrl was removed from pool")
+            throw ist.civil.compose.exceptions.NetworkException("Relay $socketUrl was removed from pool")
         }
         if (isSessionActive()) return
         connectInternal(isReconnect = false)
@@ -316,7 +316,7 @@ internal class NostrSocketClientImpl(
                     if (isReconnect) {
                         return@withLock ConnectOutcome.ABORTED_CLOSED
                     }
-                    throw mobi.giza.compose.exceptions.NetworkException("Relay $socketUrl was removed from pool")
+                    throw ist.civil.compose.exceptions.NetworkException("Relay $socketUrl was removed from pool")
                 }
                 if (isReconnect) {
                     if (!autoReconnect || closedByClient) {
@@ -353,7 +353,7 @@ internal class NostrSocketClientImpl(
                                 if (isReconnect) {
                                     return@coroutineScope ConnectOutcome.ABORTED_CLOSED
                                 }
-                                throw mobi.giza.compose.exceptions.NetworkException("Relay $socketUrl closed while connecting")
+                                throw ist.civil.compose.exceptions.NetworkException("Relay $socketUrl closed while connecting")
                             }
                             withContext(childConnectJob) {
                                 val openedSession = openSession(isReconnect = isReconnect)
@@ -400,7 +400,7 @@ internal class NostrSocketClientImpl(
                             if (isReconnect) {
                                 ConnectOutcome.ABORTED_CLOSED
                             } else {
-                                throw mobi.giza.compose.exceptions.NetworkException(
+                                throw ist.civil.compose.exceptions.NetworkException(
                                     message = "Relay $socketUrl closed while connecting",
                                     cause = e,
                                 )
@@ -421,7 +421,7 @@ internal class NostrSocketClientImpl(
         }
         if (retiredByPool) {
             if (!isReconnect) {
-                throw mobi.giza.compose.exceptions.NetworkException("Relay $socketUrl was removed from pool")
+                throw ist.civil.compose.exceptions.NetworkException("Relay $socketUrl was removed from pool")
             }
             return ConnectOutcome.ABORTED_CLOSED
         }
@@ -441,7 +441,7 @@ internal class NostrSocketClientImpl(
             val error = IllegalArgumentException("Insecure or invalid relay URL rejected: $socketUrl")
             logger.w("NostrSocketClient::openSession($socketUrl) rejected.", error)
             onSocketConnectionClosed?.invoke(socketUrl, error)
-            throw mobi.giza.compose.exceptions.NetworkException(cause = error)
+            throw ist.civil.compose.exceptions.NetworkException(cause = error)
         }
         return try {
             val sessionEpoch = ++connectionEpoch
@@ -462,7 +462,7 @@ internal class NostrSocketClientImpl(
             } catch (error: CancellationException) {
                 watchdogJob.cancel()
                 if (openState.load() == 2 && !retiredByPool && !closedByClient) {
-                    throw mobi.giza.compose.exceptions.NetworkException(
+                    throw ist.civil.compose.exceptions.NetworkException(
                         message = "Timed out connecting to $socketUrl after $connectTimeout",
                         cause = error,
                     )
@@ -476,7 +476,7 @@ internal class NostrSocketClientImpl(
                     closeSessionBounded(opened, "Connect timed out.")
                     opened.cancel(CancellationException("Timed out connecting to $socketUrl after $connectTimeout"))
                 }
-                throw mobi.giza.compose.exceptions.NetworkException(
+                throw ist.civil.compose.exceptions.NetworkException(
                     "Timed out connecting to $socketUrl after $connectTimeout"
                 )
             }
@@ -491,7 +491,7 @@ internal class NostrSocketClientImpl(
                 if (isReconnect) {
                     return null
                 }
-                throw mobi.giza.compose.exceptions.NetworkException("Relay $socketUrl was removed from pool")
+                throw ist.civil.compose.exceptions.NetworkException("Relay $socketUrl was removed from pool")
             }
             opened.apply { launchWebSocketReceiver(sessionEpoch) }
         } catch (error: CancellationException) {
@@ -500,7 +500,7 @@ internal class NostrSocketClientImpl(
             wsReceiverJob = null
             wsSession = null
             throw error
-        } catch (error: mobi.giza.compose.exceptions.NetworkException) {
+        } catch (error: ist.civil.compose.exceptions.NetworkException) {
             if (retiredByPool) {
                 connectionEpoch += 1L
                 wsReceiverJob?.cancel()
@@ -524,7 +524,7 @@ internal class NostrSocketClientImpl(
             wsSession = null
             onSocketConnectionClosed?.invoke(socketUrl, error)
             scheduleReconnectLocked()
-            throw mobi.giza.compose.exceptions.NetworkException(cause = error)
+            throw ist.civil.compose.exceptions.NetworkException(cause = error)
         }
     }
 
@@ -541,7 +541,7 @@ internal class NostrSocketClientImpl(
             for (frame in incoming) {
                 if (!handleIncomingFrame(frame, frameEpoch = sessionEpoch)) {
                     if (frame !is Frame.Close) {
-                        failure = mobi.giza.compose.exceptions.NetworkException(
+                        failure = ist.civil.compose.exceptions.NetworkException(
                             "Inbound byte budget timed out on $socketUrl; recycling session for subscription replay"
                         )
                     }
@@ -936,13 +936,13 @@ internal class NostrSocketClientImpl(
     override suspend fun sendMESSAGE(text: String, ensureSessionBeforeSend: Boolean) {
         val utf8Bytes = text.encodeToByteArray().size.toLong()
         if (utf8Bytes > MAX_FRAME_BYTES) {
-            throw mobi.giza.compose.exceptions.NetworkException(
+            throw ist.civil.compose.exceptions.NetworkException(
                 "Refusing to send oversized WebSocket frame ($utf8Bytes bytes > $MAX_FRAME_BYTES B) to $socketUrl",
             )
         }
         if (retiredByPool) {
             if (ensureSessionBeforeSend) {
-                throw mobi.giza.compose.exceptions.NetworkException("Relay $socketUrl was removed from pool")
+                throw ist.civil.compose.exceptions.NetworkException("Relay $socketUrl was removed from pool")
             }
             return
         }
@@ -953,14 +953,14 @@ internal class NostrSocketClientImpl(
         sendMutex.withLock {
             if (retiredByPool) {
                 if (ensureSessionBeforeSend) {
-                    throw mobi.giza.compose.exceptions.NetworkException("Relay $socketUrl was removed from pool")
+                    throw ist.civil.compose.exceptions.NetworkException("Relay $socketUrl was removed from pool")
                 }
                 return
             }
             val session = wsSession
             if (session == null || !session.isActive) {
                 if (retiredByPool && ensureSessionBeforeSend) {
-                    throw mobi.giza.compose.exceptions.NetworkException("Relay $socketUrl was removed from pool")
+                    throw ist.civil.compose.exceptions.NetworkException("Relay $socketUrl was removed from pool")
                 }
                 // Used to be a silent `?.` no-op, which is how a dropped socket could swallow
                 // a send and leave the caller waiting on an answer to a message never sent.
@@ -978,7 +978,7 @@ internal class NostrSocketClientImpl(
                 try {
                     // Dekker fence matching markRetired()/close() against activeSendJob publication.
                     if (pendingCloseCount.load() > 0 || retiredByPool || closedByClient) {
-                        throw mobi.giza.compose.exceptions.NetworkException("Relay $socketUrl was closed while sending")
+                        throw ist.civil.compose.exceptions.NetworkException("Relay $socketUrl was closed while sending")
                     }
                     withContext(childSendJob) {
                         session.send(Frame.Text(text = text))
@@ -988,7 +988,7 @@ internal class NostrSocketClientImpl(
                         throw t
                     }
                     if (retiredByPool || closedByClient) {
-                        throw mobi.giza.compose.exceptions.NetworkException(
+                        throw ist.civil.compose.exceptions.NetworkException(
                             message = "Relay $socketUrl was closed while sending",
                             cause = t,
                         )

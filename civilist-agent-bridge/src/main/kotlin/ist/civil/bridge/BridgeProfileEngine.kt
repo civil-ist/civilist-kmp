@@ -1,4 +1,4 @@
-package mobi.giza.bridge
+package ist.civil.bridge
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.GroupEventResult
@@ -56,20 +56,20 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import mobi.giza.compose.extensions.QuartzLogRedaction
-import mobi.giza.compose.extensions.exporterSecret
-import mobi.giza.compose.extensions.parseEventQuietlyOrNull
-import mobi.giza.compose.managers.GovernanceGate
-import mobi.giza.compose.managers.RetainedEpochAppGuard
-import mobi.giza.compose.managers.WelcomeBundleMatch
-import mobi.giza.compose.managers.retentionSeconds
-import mobi.giza.compose.managers.roomDescription
-import mobi.giza.compose.managers.roomId
-import mobi.giza.compose.managers.roomName
-import mobi.giza.compose.managers.roomRelays
-import mobi.giza.compose.managers.routingId
-import mobi.giza.compose.nostr.frost.GovernanceCarrierEvent
-import mobi.giza.compose.nostr.frost.OwnCommitEvent
+import ist.civil.compose.extensions.QuartzLogRedaction
+import ist.civil.compose.extensions.exporterSecret
+import ist.civil.compose.extensions.parseEventQuietlyOrNull
+import ist.civil.compose.managers.GovernanceGate
+import ist.civil.compose.managers.RetainedEpochAppGuard
+import ist.civil.compose.managers.WelcomeBundleMatch
+import ist.civil.compose.managers.retentionSeconds
+import ist.civil.compose.managers.roomDescription
+import ist.civil.compose.managers.roomId
+import ist.civil.compose.managers.roomName
+import ist.civil.compose.managers.roomRelays
+import ist.civil.compose.managers.routingId
+import ist.civil.compose.nostr.frost.GovernanceCarrierEvent
+import ist.civil.compose.nostr.frost.OwnCommitEvent
 
 @Serializable
 data class BridgeApprovalPrompt(
@@ -139,7 +139,7 @@ data class BridgeProfileStatus(
 /**
  * Headless Giza Marmot v2 engine for a single Hermes agent profile.
  *
- * Uses Giza's exact `marmot-kmp` engine + `GovernanceGate` from `:giza-marmot-core`, so
+ * Uses Giza's exact `marmot-kmp` engine + `GovernanceGate` from `:civilist-marmot-core`, so
  * bare commits in governed rooms are dropped, `30373`/`30370` group-signed commits and
  * `30371` exempt commits advance the agent's MLS epoch in lockstep with Giza clients,
  * and Welcomes are gated strictly on `allowedUsersHex` + `allowedGroupsHex`.

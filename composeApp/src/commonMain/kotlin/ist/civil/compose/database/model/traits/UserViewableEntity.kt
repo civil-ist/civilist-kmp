@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model.traits
+package ist.civil.compose.database.model.traits
 
 import kotlin.time.Instant
 

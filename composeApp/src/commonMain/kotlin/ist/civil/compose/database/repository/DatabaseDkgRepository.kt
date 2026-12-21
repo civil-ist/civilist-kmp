@@ -1,25 +1,25 @@
-package mobi.giza.compose.database.repository
+package ist.civil.compose.database.repository
 
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSignerMessage
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.GroupKeyState
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalFrostSigningSession
-import mobi.giza.compose.database.model.types.DkgApprovalStep
-import mobi.giza.compose.managers.ChillDkgRitualManager
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.managers.GroupKeyStateManager
-import mobi.giza.compose.managers.SubgroupManager
-import mobi.giza.compose.managers.SharedKeyDerivation
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
-import mobi.giza.compose.repository.DkgRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSignerMessage
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.GroupKeyState
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalFrostSigningSession
+import ist.civil.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.managers.ChillDkgRitualManager
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.managers.GroupKeyStateManager
+import ist.civil.compose.managers.SubgroupManager
+import ist.civil.compose.managers.SharedKeyDerivation
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.repository.DkgRepository
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.CancellationException
@@ -28,7 +28,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 class DatabaseDkgRepository(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val scope: CoroutineScope
 ): DkgRepository {
     private val logger = Logger.withTag(TAG)

@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity.recoverycode
+package ist.civil.compose.identity.recoverycode
 
 import fr.acinq.bitcoin.MnemonicCode
 import fr.acinq.phoenix.utils.MnemonicLanguage

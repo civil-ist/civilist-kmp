@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import kotlin.test.AfterTest
@@ -10,12 +10,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.database.repository.DatabaseGroupDmRepository
-import mobi.giza.compose.ui.view.state.GroupDmPending
-import mobi.giza.compose.ui.view.state.GroupDmRow
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.repository.DatabaseGroupDmRepository
+import ist.civil.compose.ui.view.state.GroupDmPending
+import ist.civil.compose.ui.view.state.GroupDmRow
 
 /**
  * Phase 8 of docs/group-threshold-ecdh.md, read through the repositories the screens read: who

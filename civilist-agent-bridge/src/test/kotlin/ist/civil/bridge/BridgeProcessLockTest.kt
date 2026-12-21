@@ -1,4 +1,4 @@
-package mobi.giza.bridge
+package ist.civil.bridge
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -194,7 +194,7 @@ class BridgeProcessLockTest {
             javaBin,
             "-cp",
             classpath,
-            "mobi.giza.bridge.BridgeProcessLockWorker",
+            "ist.civil.bridge.BridgeProcessLockWorker",
             "hold-ipc",
             profilesRoot.toAbsolutePath().toString(),
             socketPath.toAbsolutePath().toString(),
@@ -216,7 +216,7 @@ class BridgeProcessLockTest {
                 javaBin,
                 "-cp",
                 classpath,
-                "mobi.giza.bridge.BridgeProcessLockWorker",
+                "ist.civil.bridge.BridgeProcessLockWorker",
                 "try-ipc-start",
                 profilesRoot.toAbsolutePath().toString(),
                 socketPath.toAbsolutePath().toString(),
@@ -236,7 +236,7 @@ class BridgeProcessLockTest {
                 javaBin,
                 "-cp",
                 classpath,
-                "mobi.giza.bridge.BridgeProcessLockWorker",
+                "ist.civil.bridge.BridgeProcessLockWorker",
                 "try-profile-engine",
                 profilesRoot.toAbsolutePath().toString(),
                 root.resolve("bridge2.sock").toAbsolutePath().toString(),
@@ -256,7 +256,7 @@ class BridgeProcessLockTest {
                 javaBin,
                 "-cp",
                 classpath,
-                "mobi.giza.bridge.BridgeProcessLockWorker",
+                "ist.civil.bridge.BridgeProcessLockWorker",
                 "hold-ipc",
                 profilesRoot.toAbsolutePath().toString(),
                 socketPath.toAbsolutePath().toString(),

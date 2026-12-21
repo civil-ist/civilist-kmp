@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import fr.acinq.bitcoin.ByteVector32
@@ -19,12 +19,12 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.IdentityKind
-import mobi.giza.compose.identity.recoverycode.RecoveryCode
-import mobi.giza.compose.identity.recoverycode.RecoveryCodeKeys
-import mobi.giza.compose.ui.view.state.BackupCheckState
-import mobi.giza.compose.ui.view.state.RecoveryCodeUIState
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.IdentityKind
+import ist.civil.compose.identity.recoverycode.RecoveryCode
+import ist.civil.compose.identity.recoverycode.RecoveryCodeKeys
+import ist.civil.compose.ui.view.state.BackupCheckState
+import ist.civil.compose.ui.view.state.RecoveryCodeUIState
 import okio.Path.Companion.toPath
 import java.nio.file.Files
 import kotlin.random.Random

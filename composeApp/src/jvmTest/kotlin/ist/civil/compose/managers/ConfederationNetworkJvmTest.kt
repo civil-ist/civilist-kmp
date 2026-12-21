@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.test.AfterTest
@@ -10,9 +10,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationProposalState
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationProposalState
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.minutes
 
@@ -171,7 +171,7 @@ class ConfederationNetworkJvmTest {
 
         val ceremonies = network.everyDevice.associateWith { it.db.confederationCeremonyDao().getLatestForProposal(proposalId) }
         ceremonies.forEach { (device, ceremony) ->
-            assertEquals(mobi.giza.compose.database.model.ConfederationCeremonyStage.COMPLETE, ceremony?.stage, "${device.name}: ${ceremony?.failureReason}")
+            assertEquals(ist.civil.compose.database.model.ConfederationCeremonyStage.COMPLETE, ceremony?.stage, "${device.name}: ${ceremony?.failureReason}")
         }
         assertEquals(1, ceremonies.values.map { it!!.confederationPublicKey }.toSet().size, "one key on all nine devices")
         network.everyDevice.forEach { device ->
@@ -182,8 +182,8 @@ class ConfederationNetworkJvmTest {
         // No NIP-17 room, and nothing as a gift wrap: the rounds went through the groups.
         val people = network.everyDevice.map { it.publicKey }.toSet()
         network.everyDevice.forEach { device ->
-            kotlin.test.assertNull(device.db.chatRoomDao().findChatRoomById(mobi.giza.compose.database.model.ChatRoom.deriveChatRoomId(people)), "${device.name}")
-            assertEquals(emptyList(), device.db.giftWrapPayloadDao().getByKinds(mobi.giza.compose.nostr.confederation.ConfederationRitualEvents.ALL.toList()))
+            kotlin.test.assertNull(device.db.chatRoomDao().findChatRoomById(ist.civil.compose.database.model.ChatRoom.deriveChatRoomId(people)), "${device.name}")
+            assertEquals(emptyList(), device.db.giftWrapPayloadDao().getByKinds(ist.civil.compose.nostr.confederation.ConfederationRitualEvents.ALL.toList()))
         }
         assertEquals(owedBefore, idle.db.groupInboxDao().getPublicationsForRoom(polis.roomId).size, "Polis's first admin carried nothing; its next admins did")
     }

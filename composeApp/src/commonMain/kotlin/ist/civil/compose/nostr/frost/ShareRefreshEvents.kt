@@ -1,7 +1,7 @@
-package mobi.giza.compose.nostr.frost
+package ist.civil.compose.nostr.frost
 
 import com.vitorpamplona.quartz.nip01Core.core.Kind
-import mobi.giza.compose.database.model.types.ShareStanding
+import ist.civil.compose.database.model.types.ShareStanding
 
 /**
  * The kinds and tags of a share refresh (docs/frost-share-refresh.md, Phase 7).

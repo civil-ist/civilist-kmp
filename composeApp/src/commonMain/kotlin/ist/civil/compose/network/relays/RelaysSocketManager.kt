@@ -1,13 +1,13 @@
-package mobi.giza.compose.network.relays
+package ist.civil.compose.network.relays
 
-import mobi.giza.compose.network.dto.mapToRelayDTO
+import ist.civil.compose.network.dto.mapToRelayDTO
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toRelay.CloseCmd
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toRelay.ReqCmd
 import com.vitorpamplona.quartz.nip77Negentropy.NegCloseCmd
 import com.vitorpamplona.quartz.nip77Negentropy.NegMsgCmd
 import com.vitorpamplona.quartz.nip77Negentropy.NegOpenCmd
-import mobi.giza.compose.identity.Identity
+import ist.civil.compose.identity.Identity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import mobi.giza.compose.nostr.normalizedRelayComparisonKey
+import ist.civil.compose.nostr.normalizedRelayComparisonKey
 
 
 /**
@@ -28,9 +28,9 @@ import mobi.giza.compose.nostr.normalizedRelayComparisonKey
  */
 class RelaysSocketManager(
     private val activeIdentityStateFlow: StateFlow<Identity?>,
-    private val nostrSocketClientFactory: mobi.giza.compose.network.sockets.NostrSocketClientFactory,
-    private val cachingImportRepository: mobi.giza.compose.repository.CachingImportRepository,
-    private val relayRepository: mobi.giza.compose.repository.RelayRepository,
+    private val nostrSocketClientFactory: ist.civil.compose.network.sockets.NostrSocketClientFactory,
+    private val cachingImportRepository: ist.civil.compose.repository.CachingImportRepository,
+    private val relayRepository: ist.civil.compose.repository.RelayRepository,
     /** Injectable so that a test can drive the identity observer on a dispatcher it controls. */
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO),
 ) : LiveSubscriptionTransport, EventPublishTransport {
@@ -51,7 +51,7 @@ class RelaysSocketManager(
      * publish flows snapshot a consistent immutable set before collection.
      */
     @kotlin.concurrent.Volatile
-    private var userRelays: Set<mobi.giza.compose.network.dto.RelayDTO> = emptySet()
+    private var userRelays: Set<ist.civil.compose.network.dto.RelayDTO> = emptySet()
 
     val userRelayPoolStatus = relayPool.relayPoolStatus
 
@@ -93,7 +93,7 @@ class RelaysSocketManager(
     /** The urls the pool currently holds. For the switch test; nothing in the app reads it. */
     val relayUrls: Set<String> get() = relayPool.relays.map { it.url }.toSet()
 
-    private suspend fun updateRelayPools(regularRelays: List<mobi.giza.compose.network.dto.RelayDTO>?) {
+    private suspend fun updateRelayPools(regularRelays: List<ist.civil.compose.network.dto.RelayDTO>?) {
         relayPoolsMutex.withLock {
             if (regularRelays.isNullOrEmpty()) return
 
@@ -132,8 +132,8 @@ class RelaysSocketManager(
             relayPool.closePool()
         }
 
-    @Throws(mobi.giza.compose.exceptions.NostrPublishException::class, kotlin.coroutines.cancellation.CancellationException::class)
-    suspend fun publishEvent(nostrEvent: mobi.giza.compose.database.model.NostrEvent): Flow<NostrPublishResult> {
+    @Throws(ist.civil.compose.exceptions.NostrPublishException::class, kotlin.coroutines.cancellation.CancellationException::class)
+    suspend fun publishEvent(nostrEvent: ist.civil.compose.database.model.NostrEvent): Flow<NostrPublishResult> {
         val targetRelays = userRelays.ifEmpty { FALLBACK_RELAYS }
         return relayPool.publishEvent(
             nostrEvent = nostrEvent,
@@ -141,8 +141,8 @@ class RelaysSocketManager(
         )
     }
 
-    @Throws(mobi.giza.compose.exceptions.NostrPublishException::class, kotlin.coroutines.cancellation.CancellationException::class)
-    override suspend fun publishEvent(nostrEvent: mobi.giza.compose.database.model.NostrEvent, relays: Set<mobi.giza.compose.network.dto.RelayDTO>): Flow<NostrPublishResult> {
+    @Throws(ist.civil.compose.exceptions.NostrPublishException::class, kotlin.coroutines.cancellation.CancellationException::class)
+    override suspend fun publishEvent(nostrEvent: ist.civil.compose.database.model.NostrEvent, relays: Set<ist.civil.compose.network.dto.RelayDTO>): Flow<NostrPublishResult> {
         logger.d("publishEvent: id=${nostrEvent.id.take(8)}… kind=${nostrEvent.kind}")
         return relayPool.publishEvent(
             nostrEvent = nostrEvent,
@@ -162,7 +162,7 @@ class RelaysSocketManager(
 
 //    suspend fun tryConnectingToUserRelay(url: String) = relayPool.tryConnectingToRelay(url)
 
-    suspend fun query(reqCommand: ReqCmd, relayUrl: String): Flow<mobi.giza.compose.network.sockets.NostrIncomingMessage> {
+    suspend fun query(reqCommand: ReqCmd, relayUrl: String): Flow<ist.civil.compose.network.sockets.NostrIncomingMessage> {
         return relayPool.query(
             reqCommand = reqCommand,
             relayUrl = relayUrl
@@ -170,7 +170,7 @@ class RelaysSocketManager(
     }
 
 
-    override suspend fun openLiveSubscription(reqCommand: ReqCmd, relayUrl: String): Flow<mobi.giza.compose.network.sockets.NostrIncomingMessage> {
+    override suspend fun openLiveSubscription(reqCommand: ReqCmd, relayUrl: String): Flow<ist.civil.compose.network.sockets.NostrIncomingMessage> {
         return relayPool.openLiveSubscription(
             reqCommand = reqCommand,
             relayUrl = relayUrl
@@ -198,7 +198,7 @@ class RelaysSocketManager(
         )
     }
 
-    suspend fun negentropySync(negOpenCmd: NegOpenCmd, relayUrl: String): Flow<mobi.giza.compose.network.sockets.NostrIncomingMessage> {
+    suspend fun negentropySync(negOpenCmd: NegOpenCmd, relayUrl: String): Flow<ist.civil.compose.network.sockets.NostrIncomingMessage> {
         return relayPool.negentropySync(
             negOpenCmd = negOpenCmd,
             relayUrl = relayUrl

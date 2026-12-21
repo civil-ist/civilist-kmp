@@ -1,14 +1,14 @@
-package mobi.giza.compose.repository
+package ist.civil.compose.repository
 
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSignerMessage
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.GroupKeyState
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalFrostSigningSession
-import mobi.giza.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSignerMessage
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.GroupKeyState
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalFrostSigningSession
+import ist.civil.compose.database.model.types.DkgApprovalStep
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf

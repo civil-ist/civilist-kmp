@@ -1,10 +1,10 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
-import mobi.giza.compose.ui.composable.navigation.routes.HermesProfilesRoute
-import mobi.giza.compose.resources.disappearing_messages
-import mobi.giza.compose.resources.hermes_agents
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
+import ist.civil.compose.ui.composable.navigation.routes.HermesProfilesRoute
+import ist.civil.compose.resources.disappearing_messages
+import ist.civil.compose.resources.hermes_agents
 import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.foundation.layout.Arrangement
@@ -40,59 +40,59 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.intermdiate.LocalNostrEvent
-import mobi.giza.compose.extensions.hexToNpubHrp
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.navigation.routes.ImplementationPendingRoute
-import mobi.giza.compose.ui.composable.navigation.routes.KeyPackageManagementRoute
-import mobi.giza.compose.ui.composable.navigation.routes.KeyRecoveryRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.navigation.routes.ShareProfileRoute
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.view.model.ActiveProfileViewModel
-import mobi.giza.compose.ui.view.state.ActiveProfileUIState
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.intermdiate.LocalNostrEvent
+import ist.civil.compose.extensions.hexToNpubHrp
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.navigation.routes.ImplementationPendingRoute
+import ist.civil.compose.ui.composable.navigation.routes.KeyPackageManagementRoute
+import ist.civil.compose.ui.composable.navigation.routes.KeyRecoveryRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.navigation.routes.ShareProfileRoute
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.view.model.ActiveProfileViewModel
+import ist.civil.compose.ui.view.state.ActiveProfileUIState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.notifications
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.notifications
 import androidx.compose.material.icons.filled.Notifications
-import mobi.giza.compose.ui.composable.navigation.routes.NotificationSettingsRoute
+import ist.civil.compose.ui.composable.navigation.routes.NotificationSettingsRoute
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.edit_profile
-import mobi.giza.compose.resources.key_package_management
-import mobi.giza.compose.resources.network_relays
-import mobi.giza.compose.resources.profile
-import mobi.giza.compose.resources.key_recovery
-import mobi.giza.compose.resources.share_profile
-import mobi.giza.compose.resources.sign_out
-import mobi.giza.compose.resources.switch_profile
-import mobi.giza.compose.ui.composable.navigation.routes.ProfilesRoute
-import mobi.giza.compose.resources.sign_out_of_this_profile_question
-import mobi.giza.compose.resources.could_not_sign_out_please_try_again
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.IdentityKind
-import mobi.giza.compose.identity.IdentityWriter
-import mobi.giza.compose.ui.composable.widgets.dialogs.SignOutOfReadOnlyDialog
-import mobi.giza.compose.ui.composable.widgets.rememberNotifier
-import mobi.giza.compose.ui.view.model.SignOutViewModel
+import ist.civil.compose.resources.edit_profile
+import ist.civil.compose.resources.key_package_management
+import ist.civil.compose.resources.network_relays
+import ist.civil.compose.resources.profile
+import ist.civil.compose.resources.key_recovery
+import ist.civil.compose.resources.share_profile
+import ist.civil.compose.resources.sign_out
+import ist.civil.compose.resources.switch_profile
+import ist.civil.compose.ui.composable.navigation.routes.ProfilesRoute
+import ist.civil.compose.resources.sign_out_of_this_profile_question
+import ist.civil.compose.resources.could_not_sign_out_please_try_again
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.IdentityKind
+import ist.civil.compose.identity.IdentityWriter
+import ist.civil.compose.ui.composable.widgets.dialogs.SignOutOfReadOnlyDialog
+import ist.civil.compose.ui.composable.widgets.rememberNotifier
+import ist.civil.compose.ui.view.model.SignOutViewModel
 import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.rememberCoroutineScope
-import mobi.giza.compose.resources.we_couldn_t_find_the_local_profile_please
-import mobi.giza.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.resources.we_couldn_t_find_the_local_profile_please
+import ist.civil.compose.ui.composable.widgets.ErrorState
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ButtonDefaults
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -537,7 +537,7 @@ class SignOutDependencies(
 @ConformancePreviews
 @Composable
 private fun UnannouncedProfileScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {
@@ -556,7 +556,7 @@ It has survived not only five centuries, but also the leap into electronic types
                             sig = "",
                             kind = MetadataEvent.KIND
                         ),
-                        profile = mobi.giza.compose.database.model.Profile(
+                        profile = ist.civil.compose.database.model.Profile(
                             publicKey = "84dee6e676e5bb67b4ad4e042cf70cbd8681155db535942fcc6a0533858a7240",
                             displayName = "John Doe",
                             nostrEventId = "nostrEventId",

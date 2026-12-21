@@ -1,19 +1,19 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.GroupKeyState
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
-import mobi.giza.compose.nostr.subgroup.SubgroupParentage
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.GroupKeyState
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupParentage
 
 /**
  * A group making another group, and the four steps that take.
@@ -82,7 +82,7 @@ object SubgroupManager {
      * wrong.
      */
     suspend fun refuseSubgroup(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         parentRoom: LocalChatRoom,
         adminPublicKeys: Set<HexKey>,
         coordinatorPublicKey: HexKey
@@ -212,7 +212,7 @@ object SubgroupManager {
      * parent, with the reason and the remedy
      */
     suspend fun proposeBirthCertificate(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         parentRoom: LocalChatRoom,
         userPublicKey: HexKey,
         key: DkgSession,
@@ -290,7 +290,7 @@ object SubgroupManager {
      * than an accumulation, which is what it is for.
      */
     suspend fun certificateFor(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         subgroupChatRoomId: String,
         parentChatRoomId: String
     ): GroupSignedEvent? =
@@ -325,7 +325,7 @@ object SubgroupManager {
      * a statement nobody will keep.
      */
     suspend fun proposeSubgroupKeyState(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         ceremonyRoom: LocalChatRoom,
         userPublicKey: HexKey,
         key: DkgSession,
@@ -419,7 +419,7 @@ object SubgroupManager {
      * child replaces the first rather than standing beside it.
      */
     suspend fun subgroupsOf(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         parentChatRoomId: String
     ): List<Subgroup> =
         database.groupSignedEventDao()
@@ -469,7 +469,7 @@ object SubgroupManager {
      * unverified hint in the room's own description is the most they get, and it
      * must never be written here.
      */
-    suspend fun parentOf(database: GizaDatabase, chatRoomId: String): HexKey? =
+    suspend fun parentOf(database: CivilistDatabase, chatRoomId: String): HexKey? =
         database.groupKeyStateDao().getByChatRoomId(chatRoomId)?.parentChatRoomId
 
     /**
@@ -488,7 +488,7 @@ object SubgroupManager {
      * refusal.
      */
     suspend fun record(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRoomId: String,
         innerEvent: Event
     ): GroupSignedEvent? {

@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
@@ -17,9 +17,9 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.dao.marmotKeyPackageFor
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.nostr.Relays
+import ist.civil.compose.database.dao.marmotKeyPackageFor
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.Relays
 
 /**
  * The one place a Marmot group is minted, on either profile. docs/marmot-v2.md, Phase 4.

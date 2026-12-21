@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.state.form
+package ist.civil.compose.ui.view.state.form
 
 data class ChatRoomCreationFormState(
     val nameField: TextFieldForm = TextFieldForm(),

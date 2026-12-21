@@ -1,4 +1,4 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
@@ -7,8 +7,8 @@ import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.Crypto
 import fr.acinq.bitcoin.crypto.confederation.Confederation
 import fr.acinq.bitcoin.crypto.confederation.ConfederationTweak
-import mobi.giza.compose.managers.SharedKeyDerivation
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.managers.SharedKeyDerivation
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

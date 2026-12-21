@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,36 +33,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.database.model.MarmotKeyPackageBundle
-import mobi.giza.compose.extensions.toFormattedTimeAndDateString
-import mobi.giza.compose.repository.MarmotRepository
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.view.model.KeyPackageManagementViewModel
-import mobi.giza.compose.identity.Identity
+import ist.civil.compose.database.model.MarmotKeyPackageBundle
+import ist.civil.compose.extensions.toFormattedTimeAndDateString
+import ist.civil.compose.repository.MarmotRepository
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.view.model.KeyPackageManagementViewModel
+import ist.civil.compose.identity.Identity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import mobi.giza.compose.ui.view.state.KeyPackageManagementUIState
+import ist.civil.compose.ui.view.state.KeyPackageManagementUIState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.key_package_management
-import mobi.giza.compose.resources.publish_new_key_package
-import mobi.giza.compose.resources.something_went_wrong
-import mobi.giza.compose.resources.we_couldn_t_find_the_local_profile_please
-import mobi.giza.compose.resources.key_packages
-import mobi.giza.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.resources.key_package_management
+import ist.civil.compose.resources.publish_new_key_package
+import ist.civil.compose.resources.something_went_wrong
+import ist.civil.compose.resources.we_couldn_t_find_the_local_profile_please
+import ist.civil.compose.resources.key_packages
+import ist.civil.compose.ui.composable.widgets.ErrorState
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
 import androidx.compose.runtime.rememberCoroutineScope
-import mobi.giza.compose.ui.composable.widgets.rememberNotifier
-import mobi.giza.compose.resources.key_package_published
-import mobi.giza.compose.resources.key_package_rotated
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.composable.widgets.rememberNotifier
+import ist.civil.compose.resources.key_package_published
+import ist.civil.compose.resources.key_package_rotated
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -240,7 +240,7 @@ fun KeyPackageManagementScreen(
 @ConformancePreviews
 @Composable
 private fun UnannouncedProfileScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {

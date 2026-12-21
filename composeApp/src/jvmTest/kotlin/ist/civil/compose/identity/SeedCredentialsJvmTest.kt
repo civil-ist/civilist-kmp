@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity
+package ist.civil.compose.identity
 
 import com.vitorpamplona.crypto.random.RandomInstance
 

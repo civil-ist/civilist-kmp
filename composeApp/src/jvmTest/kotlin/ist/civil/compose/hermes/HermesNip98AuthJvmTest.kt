@@ -1,4 +1,4 @@
-package mobi.giza.compose.hermes
+package ist.civil.compose.hermes
 
 import com.vitorpamplona.crypto.sha2.sha256
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -12,7 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 
 class HermesNip98AuthJvmTest {
 

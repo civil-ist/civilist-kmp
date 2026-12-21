@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -13,9 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.ConfederationRepository
-import mobi.giza.compose.ui.view.state.ConfederationUIState
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.ConfederationRepository
+import ist.civil.compose.ui.view.state.ConfederationUIState
 
 /**
  * A formed confederation from one of its member groups (docs/confederation-profile.md, D1): its

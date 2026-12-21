@@ -1,4 +1,4 @@
-package mobi.giza.compose.network.relays.broadcast
+package ist.civil.compose.network.relays.broadcast
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable

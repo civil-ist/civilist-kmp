@@ -196,7 +196,7 @@ the parent.
 
 ```kotlin
 suspend fun resend(
-    database: GizaDatabase,
+    database: CivilistDatabase,
     localChatRoom: LocalChatRoom,
     sessionId: String
 ): Boolean

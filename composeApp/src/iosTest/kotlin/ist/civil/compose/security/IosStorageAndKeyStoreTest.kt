@@ -1,4 +1,4 @@
-package mobi.giza.compose.security
+package ist.civil.compose.security
 
 import com.vitorpamplona.crypto.random.RandomInstance
 import fr.acinq.phoenix.compose.AppVersion

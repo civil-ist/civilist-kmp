@@ -1,4 +1,4 @@
-package mobi.giza.compose.database
+package ist.civil.compose.database
 
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
@@ -11,15 +11,15 @@ import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import androidx.room3.useWriterConnection
-import mobi.giza.compose.database.builder.SecureDeleteDriver
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.crypto.DatabaseSecretCipherHolder
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.security.DatabaseSecretKeySource
+import ist.civil.compose.database.builder.SecureDeleteDriver
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.crypto.DatabaseSecretCipherHolder
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.security.DatabaseSecretKeySource
 import java.io.File
 import java.nio.file.Files
 import kotlin.random.Random
@@ -73,7 +73,7 @@ class SecureDeleteJvmTest {
         createdAt = Instant.fromEpochSeconds(1_000),
     )
 
-    private suspend fun seed(db: GizaDatabase) {
+    private suspend fun seed(db: CivilistDatabase) {
         val nostrEventId = "c".repeat(64)
         db.nostrEventDao().upsert(
             NostrEvent(id = nostrEventId, pubKey = user, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128))
@@ -82,8 +82,8 @@ class SecureDeleteJvmTest {
         db.chatRoomDao().upsert(ChatRoom(id = room, userPublicKey = user, subject = null, description = null, mlsGroupState = null))
     }
 
-    private fun builder(): RoomDatabase.Builder<GizaDatabase> =
-        Room.databaseBuilder<GizaDatabase>(name = File(directory, "aux.db").absolutePath)
+    private fun builder(): RoomDatabase.Builder<CivilistDatabase> =
+        Room.databaseBuilder<CivilistDatabase>(name = File(directory, "aux.db").absolutePath)
 
     /** Every byte SQLite keeps for this database: the file, its write-ahead log and its index. */
     private fun bytesOnDisk(): String =
@@ -101,7 +101,7 @@ class SecureDeleteJvmTest {
      * control. A deleted row's cell is freed and nothing is written over it, so without
      * secure_delete its bytes stay in the page for certain.
      */
-    private suspend fun storeThenDelete(db: GizaDatabase, deleteRow: Boolean = false): String {
+    private suspend fun storeThenDelete(db: CivilistDatabase, deleteRow: Boolean = false): String {
         seed(db)
         db.dkgSessionDao().upsert(session(secretShare = share))
         assertEquals(share, db.dkgSessionDao().getSessionById("ceremony")?.secretShare)

@@ -1,4 +1,4 @@
-package mobi.giza.android.background
+package ist.civil.android.background
 
 import android.content.Context
 import androidx.work.Constraints
@@ -10,8 +10,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.minutes
-import mobi.giza.android.GizaApplication
-import mobi.giza.compose.managers.BackgroundSyncPass
+import ist.civil.android.CivilistApplication
+import ist.civil.compose.managers.BackgroundSyncPass
 
 /**
  * Android's background sync: the full pass, every fifteen minutes at best, deferred by Doze to
@@ -23,7 +23,7 @@ import mobi.giza.compose.managers.BackgroundSyncPass
 class BackgroundSyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
 
     override suspend fun doWork(): Result {
-        val runtime = (applicationContext as GizaApplication).runtime
+        val runtime = (applicationContext as CivilistApplication).runtime
         // Inside WorkManager's ten minutes, so the pass ends itself rather than being stopped.
         runtime.backgroundSync.run(BackgroundSyncPass.Kind.Full, deadline = 9.minutes)
         return Result.success()

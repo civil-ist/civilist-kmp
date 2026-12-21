@@ -1,7 +1,7 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.managers.MarmotGroupName
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.managers.MarmotGroupName
 
 sealed interface SelectQuorumUIState {
     data class Loaded(

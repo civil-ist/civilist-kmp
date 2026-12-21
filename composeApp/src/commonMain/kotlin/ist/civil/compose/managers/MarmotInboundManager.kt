@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.GroupEventResult
@@ -28,20 +28,20 @@ import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import com.vitorpamplona.quartz.nip65RelayList.AdvertisedRelayListEvent
 import kotlin.time.Clock
-import mobi.giza.compose.database.GENESIS_AT
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.SynchronizationFilter
-import mobi.giza.compose.exceptions.MarmotMissingChatGroupException
-import mobi.giza.compose.exceptions.MarmotUnsupportedWireFormatException
-import mobi.giza.compose.extensions.exporterSecret
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.MarmotDirectMessage
-import mobi.giza.compose.nostr.Relays
+import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.exceptions.MarmotMissingChatGroupException
+import ist.civil.compose.exceptions.MarmotUnsupportedWireFormatException
+import ist.civil.compose.extensions.exporterSecret
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.MarmotDirectMessage
+import ist.civil.compose.nostr.Relays
 
 object MarmotInboundManager {
     private const val TAG = "MarmotInboundManager"
@@ -130,7 +130,7 @@ object MarmotInboundManager {
      * docs/member-admin-promotion.md, Phase 2.
      */
     suspend fun processGroupMembershipChanges(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         mlsGroup: MlsGroup,
         announceAdditions: Boolean = true,
@@ -226,7 +226,7 @@ object MarmotInboundManager {
                 }
             )
             database.synchronizeNostrEventRequestDao().insert(
-                mobi.giza.compose.nostr.MemberProfileSync.profileRequests(listOf(newParticipant.participantPublicKey))
+                ist.civil.compose.nostr.MemberProfileSync.profileRequests(listOf(newParticipant.participantPublicKey))
             )
         }
         // Handle membership changes...
@@ -341,13 +341,13 @@ object MarmotInboundManager {
         )
     }
 
-    private suspend fun memberName(database: GizaDatabase, publicKey: HexKey): String =
+    private suspend fun memberName(database: CivilistDatabase, publicKey: HexKey): String =
         database.profileDao().getProfileByPublicKey(publicKey)?.humanReadableNameOrPubkey()
             ?: publicKey.take(8)
 
     /** A membership caption, this device's own account of what the group's state said. */
     private suspend fun announceLine(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         messageType: String,
         content: String,
@@ -367,7 +367,7 @@ object MarmotInboundManager {
     }
 
     suspend fun processGroupEvent(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         activeKeyPair: KeyPair,
         localChatRoom: LocalChatRoom,
         mlsGroup: MlsGroup,
@@ -434,7 +434,7 @@ object MarmotInboundManager {
 
 
     suspend fun processPrivateMessage(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         mlsGroup: MlsGroup,
         mlsMessage: MlsMessage,
         groupEvent: GroupEvent
@@ -476,7 +476,7 @@ object MarmotInboundManager {
                 // neither still has no author and still fails the comparison.
                 val innerAuthor: Pair<Int, HexKey>? = MarmotAppEvent.decodeOrNull(innerJson)
                     ?.let { it.kind to it.pubKey }
-                    ?: mobi.giza.compose.extensions.parseEventQuietlyOrNull(innerJson)?.let { it.kind to it.pubKey }
+                    ?: ist.civil.compose.extensions.parseEventQuietlyOrNull(innerJson)?.let { it.kind to it.pubKey }
                 logger.d("innerAuthor: $innerAuthor")
 
                 if (innerAuthor != null) {
@@ -515,7 +515,7 @@ object MarmotInboundManager {
     }
 
     private suspend fun decryptMessageBytes(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         mlsGroup: MlsGroup,
         messageBytes: ByteArray,
     ): DecryptedMessage {
@@ -545,7 +545,7 @@ object MarmotInboundManager {
     }
 
     public suspend fun processPublicMessage(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         mlsGroup: MlsGroup,
         mlsMessage: MlsMessage,
         groupEvent: GroupEvent
@@ -589,7 +589,7 @@ object MarmotInboundManager {
     }
 
     private suspend fun handleCommitEvent(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         mlsGroup: MlsGroup,
         groupEvent: GroupEvent
     ): GroupEventResult {
@@ -640,7 +640,7 @@ object MarmotInboundManager {
     }
 
     private suspend fun applyCommit(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         mlsGroup: MlsGroup,
         commitEvent: GroupEvent,
     ): GroupEventResult =
@@ -781,7 +781,7 @@ object MarmotInboundManager {
      * @param confirmationTag optional confirmation tag for verification
      */
     suspend fun processCommit(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         mlsGroup: MlsGroup,
         commitBytes: ByteArray,
         senderLeafIndex: Int,
@@ -853,7 +853,7 @@ object MarmotInboundManager {
     }
 
     private suspend fun persistGroup(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         mlsGroup: MlsGroup
     ) {
         val nostrGroupId = mlsGroup.roomId()

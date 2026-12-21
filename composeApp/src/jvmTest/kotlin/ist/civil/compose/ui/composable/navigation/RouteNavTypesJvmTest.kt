@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.navigation
+package ist.civil.compose.ui.composable.navigation
 
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -15,10 +15,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import kotlinx.serialization.serializerOrNull
-import mobi.giza.compose.ui.composable.navigation.routes.HomeRoute
-import mobi.giza.compose.ui.composable.navigation.routes.LoadingRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ProposalListRoute
-import mobi.giza.compose.ui.view.state.ProposalFilter
+import ist.civil.compose.ui.composable.navigation.routes.HomeRoute
+import ist.civil.compose.ui.composable.navigation.routes.LoadingRoute
+import ist.civil.compose.ui.composable.navigation.routes.ProposalListRoute
+import ist.civil.compose.ui.view.state.ProposalFilter
 import java.io.File
 import java.lang.reflect.Modifier
 import java.net.JarURLConnection
@@ -36,7 +36,7 @@ import kotlin.test.fail
  * Navigation works out each argument's `NavType` from the route's serial descriptor
  * when the graph is built, and off Android it knows only the primitives, strings and
  * their lists. An enum argument compiled, ran on a phone, and threw on the desktop the
- * moment `GizaNavHost` composed -- which is right after unlocking, so the desktop app
+ * moment `CivilistNavHost` composed -- which is right after unlocking, so the desktop app
  * could not be used at all. Nothing ran the graph on the JVM before this, so nothing
  * said so.
  *
@@ -83,20 +83,20 @@ class RouteNavTypesJvmTest {
 
     /**
      * The map only helps where it is passed. Each route that cannot be built without it
-     * has to be registered with it, and the registration is in `GizaNavHost`'s source.
+     * has to be registered with it, and the registration is in `CivilistNavHost`'s source.
      *
      * This is also the control: [ProposalListRoute] is the route that crashed, and if it
      * ever builds without the map then the platform has learned enums and this can go.
      */
     @Test
-    fun `GizaNavHost passes the type map to every route that needs one`() {
+    fun `CivilistNavHost passes the type map to every route that needs one`() {
         val needingMap = serializableRoutes().filter { route ->
             runCatching { destination(route, emptyMap()) }.isFailure
         }
         assertTrue(ProposalListRoute::class in needingMap, "ProposalListRoute now builds without a type map")
 
         val navHost = sourceRoot()
-            .resolve("commonMain/kotlin/mobi/giza/compose/ui/composable/navigation/GizaNavHost.kt")
+            .resolve("commonMain/kotlin/ist/civil/compose/ui/composable/navigation/CivilistNavHost.kt")
             .readText()
 
         val unregistered = needingMap.filterNot { route ->
@@ -106,7 +106,7 @@ class RouteNavTypesJvmTest {
         assertEquals(
             emptyList(),
             unregistered.map { it.simpleName },
-            "these routes need `composable<…>(typeMap = routeTypeMap)` in GizaNavHost"
+            "these routes need `composable<…>(typeMap = routeTypeMap)` in CivilistNavHost"
         )
     }
 

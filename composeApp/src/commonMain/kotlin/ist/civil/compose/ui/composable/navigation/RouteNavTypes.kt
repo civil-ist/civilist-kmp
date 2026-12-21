@@ -1,8 +1,8 @@
-package mobi.giza.compose.ui.composable.navigation
+package ist.civil.compose.ui.composable.navigation
 
 import androidx.navigation.NavType
 import androidx.savedstate.SavedState
-import mobi.giza.compose.ui.view.state.ProposalFilter
+import ist.civil.compose.ui.view.state.ProposalFilter
 import kotlin.enums.EnumEntries
 import kotlin.reflect.KType
 import kotlin.reflect.typeOf
@@ -19,7 +19,7 @@ import kotlin.reflect.typeOf
  *
  * So each enum or custom-typed argument is named here, and the `composable<…>` for
  * any route carrying one passes this map. `RouteNavTypesJvmTest` builds a destination
- * for every route with it, and checks that `GizaNavHost` passes it wherever a route
+ * for every route with it, and checks that `CivilistNavHost` passes it wherever a route
  * cannot be built without it.
  */
 val routeTypeMap: Map<KType, NavType<*>> = mapOf(

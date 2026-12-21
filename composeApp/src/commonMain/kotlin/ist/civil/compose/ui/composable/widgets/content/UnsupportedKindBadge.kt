@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.content
+package ist.civil.compose.ui.composable.widgets.content
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,11 +11,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.unsupported_event_kind
-import mobi.giza.compose.resources.unsupported_event_kind_2
+import ist.civil.compose.resources.unsupported_event_kind
+import ist.civil.compose.resources.unsupported_event_kind_2
 
 @Composable
 internal fun UnsupportedKindBadge(kind: Int?, style: TextStyle) {

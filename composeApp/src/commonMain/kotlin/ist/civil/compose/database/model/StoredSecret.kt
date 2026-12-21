@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
@@ -7,8 +7,8 @@ import androidx.room3.PrimaryKey
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.types.StoredSecretState
-import mobi.giza.compose.nostr.storedsecret.StoredSecretType
+import ist.civil.compose.database.model.types.StoredSecretState
+import ist.civil.compose.nostr.storedsecret.StoredSecretType
 
 /**
  * A secret a member stored with the group, as this device knows it
@@ -74,7 +74,7 @@ data class StoredSecret(
 
     val failureReason: String? = null,
 
-    /** True after terminal share erasure until [GizaDatabase.scrubFreedPagesVerified] confirms WAL truncation. */
+    /** True after terminal share erasure until [CivilistDatabase.scrubFreedPagesVerified] confirms WAL truncation. */
     val walScrubPending: Boolean = false,
 
     /** Monotonic counter bumped on each erasure commit so concurrent scrubs cannot clear a newer marker. */
@@ -83,7 +83,7 @@ data class StoredSecret(
     override val createdAt: Instant = Clock.System.now(),
     override val updatedAt: Instant = createdAt,
     override val savedAt: Instant = createdAt,
-) : mobi.giza.compose.database.model.traits.TimestampedEntity, mobi.giza.compose.database.model.traits.LocalStoreEntity {
+) : ist.civil.compose.database.model.traits.TimestampedEntity, ist.civil.compose.database.model.traits.LocalStoreEntity {
     val isHeld: Boolean get() = state == StoredSecretState.HELD
 }
 
@@ -134,10 +134,10 @@ data class StoredSecretRecovery(
     val requesterHostKey: HexKey,
     /** In the requester's own words. */
     val reason: String,
-    val state: mobi.giza.compose.database.model.types.StoredSecretRecoveryState =
-        mobi.giza.compose.database.model.types.StoredSecretRecoveryState.REQUESTED,
+    val state: ist.civil.compose.database.model.types.StoredSecretRecoveryState =
+        ist.civil.compose.database.model.types.StoredSecretRecoveryState.REQUESTED,
     val openedAt: Instant? = null,
-    /** True after partial deletion until [GizaDatabase.scrubFreedPagesVerified] confirms WAL truncation. */
+    /** True after partial deletion until [CivilistDatabase.scrubFreedPagesVerified] confirms WAL truncation. */
     val walScrubPending: Boolean = false,
 
     /** Monotonic counter bumped on each partial deletion so concurrent scrubs cannot clear a newer marker. */

@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.migrations
+package ist.civil.compose.database.migrations
 
 import androidx.room3.Room
 import androidx.sqlite.SQLiteConnection
@@ -17,9 +17,9 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.nostr.DeliveryStatus
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.nostr.DeliveryStatus
 
 /**
  * 61 -> 62: the NIP-17 messages an upgraded install already sent get their recipients from their
@@ -39,7 +39,7 @@ class DeliveryRecipientsMigrationJvmTest {
 
     private val schemas: File =
         (File("schemas").takeIf { it.isDirectory } ?: File("composeApp/schemas"))
-            .resolve("mobi.giza.compose.database.GizaDatabase")
+            .resolve("ist.civil.compose.database.CivilistDatabase")
 
     private fun schema(version: Int): JsonObject =
         Json.parseToJsonElement(schemas.resolve("$version.json").readText()).jsonObject["database"]!!.jsonObject
@@ -159,7 +159,7 @@ class DeliveryRecipientsMigrationJvmTest {
     fun `a sent nip17 message gets its recipients from its wraps, and never the sender`(): Unit = runBlocking {
         writeV61()
 
-        val database = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
+        val database = getRoomDatabase(Room.databaseBuilder<CivilistDatabase>(name = file.absolutePath))
         try {
             val recipients = database.chatMessageRecipientDao().getByChatMessageId(1)
             assertEquals(
@@ -177,7 +177,7 @@ class DeliveryRecipientsMigrationJvmTest {
     fun `a received message and an unrecorded marmot message get no recipients`(): Unit = runBlocking {
         writeV61()
 
-        val database = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
+        val database = getRoomDatabase(Room.databaseBuilder<CivilistDatabase>(name = file.absolutePath))
         try {
             assertTrue(database.chatMessageRecipientDao().getByChatMessageId(2).isEmpty(), "a received message was given recipients")
             assertTrue(database.chatMessageRecipientDao().getByChatMessageId(3).isEmpty(), "a marmot message was given recipients")

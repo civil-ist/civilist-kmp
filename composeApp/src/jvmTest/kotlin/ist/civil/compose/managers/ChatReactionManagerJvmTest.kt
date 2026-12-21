@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.marmot.GroupEventResult
@@ -29,25 +29,25 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.MarmotGroupEvent
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.database.repository.DisappearingSettingsStore
-import mobi.giza.compose.nostr.ChatReactions
-import mobi.giza.compose.nostr.DeliveryStatus
-import mobi.giza.compose.nostr.DisappearingMessages
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.MarmotGroupEvent
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.repository.DisappearingSettingsStore
+import ist.civil.compose.nostr.ChatReactions
+import ist.civil.compose.nostr.DeliveryStatus
+import ist.civil.compose.nostr.DisappearingMessages
 
 class ChatReactionManagerJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
     @AfterTest
     fun closeDb() = db.close()
@@ -281,7 +281,7 @@ class ChatReactionManagerJvmTest {
             isUserMessage = true,
         )
         db.chatMessageRecipientDao().insertAll(
-            listOf(mobi.giza.compose.database.model.ChatMessageRecipient(chatMessageId = ownChatMsg.id, recipientPublicKey = alice))
+            listOf(ist.civil.compose.database.model.ChatMessageRecipient(chatMessageId = ownChatMsg.id, recipientPublicKey = alice))
         )
 
         val reactionId = EventHasher.hashId(

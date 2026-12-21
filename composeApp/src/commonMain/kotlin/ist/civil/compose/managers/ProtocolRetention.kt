@@ -1,13 +1,13 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.nostr.DisappearingMessages
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.nostr.DisappearingMessages
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
 
 /**
  * When an expired NIP-17 payload may leave this device. docs/disappearing-messages.md, D6 and
@@ -27,7 +27,7 @@ import mobi.giza.compose.nostr.frost.FrostSigningEvents
  * released at its expiry.
  */
 object ProtocolRetention : PayloadRetention {
-    override suspend fun isReleased(database: GizaDatabase, payload: GiftWrapPayload): Boolean = when {
+    override suspend fun isReleased(database: CivilistDatabase, payload: GiftWrapPayload): Boolean = when {
         DisappearingMessages.classOf(payload.kind) == DisappearingMessages.ExpiryClass.Written -> true
         payload.kind == WelcomeEvent.KIND -> true
         payload.kind in DkgRitualEvents.ALL -> {

@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.migrations
+package ist.civil.compose.database.migrations
 
 import androidx.room3.Room
 import androidx.sqlite.SQLiteConnection
@@ -20,8 +20,8 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
 
 /**
  * 51 -> 52: a confederation's storage stops hanging off its room (docs/confederation-room-removal.md,
@@ -43,7 +43,7 @@ class ConfederationRoomRemovalMigrationJvmTest {
 
     private val schemas: File =
         (File("schemas").takeIf { it.isDirectory } ?: File("composeApp/schemas"))
-            .resolve("mobi.giza.compose.database.GizaDatabase")
+            .resolve("ist.civil.compose.database.CivilistDatabase")
 
     private fun schema(version: Int): JsonObject =
         Json.parseToJsonElement(schemas.resolve("$version.json").readText()).jsonObject["database"]!!.jsonObject
@@ -145,7 +145,7 @@ class ConfederationRoomRemovalMigrationJvmTest {
     fun `a confederation's post moves beside its charter and profile, and nothing else moves`(): Unit = runBlocking {
         writeV51()
 
-        val database = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
+        val database = getRoomDatabase(Room.databaseBuilder<CivilistDatabase>(name = file.absolutePath))
         try {
             val moved = assertNotNull(database.confederationDao().getEvent(post), "the post was copied")
             assertEquals(1, moved.kind)
@@ -172,7 +172,7 @@ class ConfederationRoomRemovalMigrationJvmTest {
     fun `a confederation's room goes with everything of it, and a member group's room stays`(): Unit = runBlocking {
         writeV51()
 
-        val database = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
+        val database = getRoomDatabase(Room.databaseBuilder<CivilistDatabase>(name = file.absolutePath))
         try {
             assertNull(database.chatRoomDao().findChatRoomById(confederation), "the confederation's room is gone")
             assertNotNull(database.chatRoomDao().findChatRoomById(group), "the group's is not")

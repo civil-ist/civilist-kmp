@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import kotlin.test.AfterTest
@@ -9,12 +9,12 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.InboxKeyCeremonyStage
-import mobi.giza.compose.database.model.InboxKeyState
-import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
-import mobi.giza.compose.nostr.inbox.InboxWire
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.InboxKeyCeremonyStage
+import ist.civil.compose.database.model.InboxKeyState
+import ist.civil.compose.nostr.inbox.InboxKeyRitualEvents
+import ist.civil.compose.nostr.inbox.InboxWire
 
 /**
  * The group's inbox key ceremony across devices (docs/group-inbox.md, Phase 4): three admins

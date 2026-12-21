@@ -1,8 +1,8 @@
-package mobi.giza.compose.database.query
+package ist.civil.compose.database.query
 
 import androidx.room3.RoomRawQuery
 import androidx.sqlite.SQLiteStatement
-import mobi.giza.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.database.model.types.SynchronizationFilter
 import kotlinx.serialization.json.Json
 
 /**

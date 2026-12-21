@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,11 +15,11 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import mobi.giza.compose.managers.GroupDmRelays
-import mobi.giza.compose.nostr.RelayUrlInput
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.GroupDmRepository
-import mobi.giza.compose.ui.view.state.GroupDmSetupUIState
+import ist.civil.compose.managers.GroupDmRelays
+import ist.civil.compose.nostr.RelayUrlInput
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.GroupDmRepository
+import ist.civil.compose.ui.view.state.GroupDmSetupUIState
 
 /**
  * Asks the group to sign where it receives direct messages (D8 of

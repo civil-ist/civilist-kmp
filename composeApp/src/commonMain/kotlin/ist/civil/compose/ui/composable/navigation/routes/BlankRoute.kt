@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.navigation.routes
+package ist.civil.compose.ui.composable.navigation.routes
 
 import kotlinx.serialization.Serializable
 

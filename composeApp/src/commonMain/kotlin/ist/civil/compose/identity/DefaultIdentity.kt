@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity
+package ist.civil.compose.identity
 
 import co.touchlab.kermit.Logger
 import fr.acinq.phoenix.PhoenixGlobal
@@ -10,10 +10,10 @@ import fr.acinq.phoenix.managers.NostrCredentialManager
 import fr.acinq.phoenix.managers.RecoveryCodeManager
 import fr.acinq.phoenix.data.DecryptRecoveryCodesResult
 import kotlinx.coroutines.flow.first
-import mobi.giza.compose.extensions.getGlobalPrefs
-import mobi.giza.compose.identity.remote.HostKeySeedStore
+import ist.civil.compose.extensions.getGlobalPrefs
+import ist.civil.compose.identity.remote.HostKeySeedStore
 
-import mobi.giza.compose.ui.view.model.loadAndDecryptSeed
+import ist.civil.compose.ui.view.model.loadAndDecryptSeed
 
 /**
  * The profile that opens on launch, read with no screen and no view model: what a background

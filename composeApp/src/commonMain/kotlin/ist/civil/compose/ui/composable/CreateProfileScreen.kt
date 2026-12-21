@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,46 +32,46 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.repository.MarmotRepository
-import mobi.giza.compose.identity.NewProfileWriter
+import ist.civil.compose.repository.MarmotRepository
+import ist.civil.compose.identity.NewProfileWriter
 import fr.acinq.phoenix.data.WalletId
-import mobi.giza.compose.ui.theme.LocalExtendedColors
-import mobi.giza.compose.ui.view.model.CreateProfileViewModel
-import mobi.giza.compose.ui.view.state.CreateProfileUIState
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.LocalExtendedColors
+import ist.civil.compose.ui.view.model.CreateProfileViewModel
+import ist.civil.compose.ui.view.state.CreateProfileUIState
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.after_this_there_is_no_turning_back
-import mobi.giza.compose.resources.bio
-import mobi.giza.compose.resources.create_profile
-import mobi.giza.compose.resources.enter_the_name_you_want_to_use_for_your_2
-import mobi.giza.compose.resources.introduce_yourself
-import mobi.giza.compose.resources.it_is_cryptographical_secure_and
-import mobi.giza.compose.resources.name
-import mobi.giza.compose.resources.name_eg_alan_turing
-import mobi.giza.compose.resources.next
-import mobi.giza.compose.resources.profile_is_ready
-import mobi.giza.compose.resources.see_how_deep_the_rabbit_hole_goes
-import mobi.giza.compose.resources.something_went_wrong_and_we_were_unable_to_2
-import mobi.giza.compose.resources.start
-import mobi.giza.compose.resources.the_above_will_be_your_profile
-import mobi.giza.compose.resources.this_will_be_shown_when_people_open_your
-import mobi.giza.compose.resources.this_will_be_the_display_name_for_your
-import mobi.giza.compose.resources.what_should_people_know_about_you
-import mobi.giza.compose.resources.you_are_about_to_create_a_nostr_profile
-import mobi.giza.compose.resources.you_will_be_in_full_control_of_this_profile
+import ist.civil.compose.resources.after_this_there_is_no_turning_back
+import ist.civil.compose.resources.bio
+import ist.civil.compose.resources.create_profile
+import ist.civil.compose.resources.enter_the_name_you_want_to_use_for_your_2
+import ist.civil.compose.resources.introduce_yourself
+import ist.civil.compose.resources.it_is_cryptographical_secure_and
+import ist.civil.compose.resources.name
+import ist.civil.compose.resources.name_eg_alan_turing
+import ist.civil.compose.resources.next
+import ist.civil.compose.resources.profile_is_ready
+import ist.civil.compose.resources.see_how_deep_the_rabbit_hole_goes
+import ist.civil.compose.resources.something_went_wrong_and_we_were_unable_to_2
+import ist.civil.compose.resources.start
+import ist.civil.compose.resources.the_above_will_be_your_profile
+import ist.civil.compose.resources.this_will_be_shown_when_people_open_your
+import ist.civil.compose.resources.this_will_be_the_display_name_for_your
+import ist.civil.compose.resources.what_should_people_know_about_you
+import ist.civil.compose.resources.you_are_about_to_create_a_nostr_profile
+import ist.civil.compose.resources.you_will_be_in_full_control_of_this_profile
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun CreateProfileScreen(
     initialCreateProfileUIState: CreateProfileUIState = CreateProfileUIState.Declaration,
     onNavigateBack: () -> Unit,
-    nostrRepository: mobi.giza.compose.repository.NostrRepository,
+    nostrRepository: ist.civil.compose.repository.NostrRepository,
     marmotRepository: MarmotRepository,
     /** Which secret the profile is made of -- a seed from Landing, a bare key from the switcher. The screen does not know which. */
     newProfile: NewProfileWriter,
@@ -386,7 +386,7 @@ fun CreateProfileScreen(
 @ConformancePreviews
 @Composable
 fun CreateAccountScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {
@@ -419,8 +419,8 @@ fun CreateAccountScreenPreview() {
 //                        name = "Alan Turing",
 //                        bio = "Polyglot: Math... is my middle name, computer scientist. cryptographer, and gold hider."
 //                    ),
-//                    mobi.giza.compose.ui.view.state.CreateProfileUIState.ProfileReady(
-//                        profile = mobi.giza.compose.database.model.Profile(
+//                    ist.civil.compose.ui.view.state.CreateProfileUIState.ProfileReady(
+//                        profile = ist.civil.compose.database.model.Profile(
 //                            publicKey = "",
 //                            nostrEventId = "",
 //                            displayName = "Alan Turing",
@@ -430,7 +430,7 @@ fun CreateAccountScreenPreview() {
                 onNavigateBack = {},
                 newProfile = NewProfileWriter { Result.failure(IllegalStateException("a preview")) },
                 onProfileCreated = {},
-                nostrRepository = mobi.giza.compose.repository.NostrRepository.NO_OP_NOSTR_REPOSITORY,
+                nostrRepository = ist.civil.compose.repository.NostrRepository.NO_OP_NOSTR_REPOSITORY,
                 marmotRepository = MarmotRepository.NO_OP_MARMOT_KEY_PACKAGE_BUNDLE
             )
         }

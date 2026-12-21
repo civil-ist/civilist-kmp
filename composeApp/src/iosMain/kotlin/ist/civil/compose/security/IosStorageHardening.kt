@@ -1,10 +1,10 @@
-package mobi.giza.compose.security
+package ist.civil.compose.security
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
 import fr.acinq.phoenix.compose.AppVersion
 import fr.acinq.phoenix.security.KeyStoreNames
-import mobi.giza.compose.database.builder.DatabaseDirectoryMigration
+import ist.civil.compose.database.builder.DatabaseDirectoryMigration
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf

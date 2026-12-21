@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.mls.group.MlsGroup
@@ -14,15 +14,15 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.GovernanceProposal
-import mobi.giza.compose.database.model.GovernanceProposalStage
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.frost.PromotionEvents
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.GovernanceProposal
+import ist.civil.compose.database.model.GovernanceProposalStage
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.frost.PromotionEvents
 
 /**
  * Which promotion offers are waiting on whom. docs/member-admin-promotion.md,
@@ -31,7 +31,7 @@ import mobi.giza.compose.nostr.frost.PromotionEvents
  */
 class PromotionOffersJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
     @AfterTest
     fun closeDb() = db.close()

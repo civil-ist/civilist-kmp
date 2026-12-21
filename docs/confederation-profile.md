@@ -17,7 +17,7 @@ profile is and how its form works. This plan reuses that form.
 Written against `3b0b3c9a`, on 2026-11-22. **Built, Phases 0 to 8**, on `claude/confederation-profile`,
 behind `ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`, both off in release.
 The device run (Phase 9) has not been done. Each phase says under it what was built and where it
-differs from what it planned. Paths starting `K/` are under `composeApp/src/commonMain/kotlin/mobi/giza/compose/`.
+differs from what it planned. Paths starting `K/` are under `composeApp/src/commonMain/kotlin/ist/civil/compose/`.
 
 | phase | commit | result |
 |---|---|---|
@@ -556,7 +556,7 @@ and `…_PUBLISHED` are group activity; `…_ENDORSED` and `…_OBJECTED` are si
   there is one, and the signing state of D6 once endorsed.
 - `ChatRoomDetailScreen`: one row per formed confederation. `ConfederationsScreen`: a formed card
   opens `ConfederationScreen`.
-- Routes in `GizaNavHost`, each with `NavigateBackButton`. Strings in the catalogue, sentence
+- Routes in `CivilistNavHost`, each with `NavigateBackButton`. Strings in the catalogue, sentence
   case, with no "supergroup", "voucher", "rumor" or "NIP-4E" shown to a person. A voucher appears
   in the interface only as "endorsed".
 

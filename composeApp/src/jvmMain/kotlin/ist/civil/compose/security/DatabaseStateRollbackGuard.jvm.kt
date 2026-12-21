@@ -1,7 +1,7 @@
-package mobi.giza.compose.security
+package ist.civil.compose.security
 
 import com.vitorpamplona.crypto.random.RandomInstance
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 import okio.Path
 
 private const val JVM_STATE_EPOCH_FILE_NAME = "aux-db-state-epoch.anchor"

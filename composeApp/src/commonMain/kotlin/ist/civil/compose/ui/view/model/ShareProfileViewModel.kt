@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -8,10 +8,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.intermdiate.LocalNostrEvent
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.ui.view.state.ShareProfileUIState
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.intermdiate.LocalNostrEvent
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.ui.view.state.ShareProfileUIState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +23,7 @@ class ShareProfileViewModel(
     val activeUserPublicKey: HexKey,
     val nostrEventId: HexKey,
     initialActiveProfileUIState: ShareProfileUIState,
-    val nostrRepository: mobi.giza.compose.repository.NostrRepository
+    val nostrRepository: ist.civil.compose.repository.NostrRepository
 ): ViewModel() {
     var shareProfileUIState: ShareProfileUIState by mutableStateOf(initialActiveProfileUIState)
         private set
@@ -72,7 +72,7 @@ class ShareProfileViewModel(
             nostrEventId: HexKey,
             activeUserPublicKey: HexKey,
             initialActiveProfileUIState: ShareProfileUIState = ShareProfileUIState.Loading,
-            nostrRepository: mobi.giza.compose.repository.NostrRepository,
+            nostrRepository: ist.civil.compose.repository.NostrRepository,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ShareProfileViewModel(

@@ -1,6 +1,6 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
-import mobi.giza.compose.managers.WalletRefusal
+import ist.civil.compose.managers.WalletRefusal
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -48,50 +48,50 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.ask_again
-import mobi.giza.compose.resources.asked_again
-import mobi.giza.compose.resources.asked_again_recently
-import mobi.giza.compose.resources.asked_again_to_sign
-import mobi.giza.compose.resources.declined_to_sign
-import mobi.giza.compose.resources.don_t_sign
-import mobi.giza.compose.resources.events_signed_together
-import mobi.giza.compose.resources.everyone_has_answered_this_session
-import mobi.giza.compose.resources.everyone_has_signed_this_session
-import mobi.giza.compose.resources.has_not_taken_part_yet
-import mobi.giza.compose.resources.members
-import mobi.giza.compose.resources.members_have_not_answered
-import mobi.giza.compose.resources.one_member_has_not_answered
-import mobi.giza.compose.resources.one_signer_has_not_signed
-import mobi.giza.compose.resources.read_to_the_end_of_the_list_to_sign
-import mobi.giza.compose.resources.ready_to_sign
-import mobi.giza.compose.resources.sign
-import mobi.giza.compose.resources.sign_with_the_group_s_key
-import mobi.giza.compose.resources.signed_their_part
-import mobi.giza.compose.resources.signers_have_not_signed
-import mobi.giza.compose.resources.stored_secret_signing_footer_many
-import mobi.giza.compose.resources.stored_secret_signing_footer_one
-import mobi.giza.compose.resources.stored_secret_signs_as
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.database.model.types.FrostSigningSubject
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.text.ProposedEvent
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.composable.widgets.rememberNotifier
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.FrostSigningViewModel
-import mobi.giza.compose.ui.view.state.FrostSigningUIState
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.ask_again
+import ist.civil.compose.resources.asked_again
+import ist.civil.compose.resources.asked_again_recently
+import ist.civil.compose.resources.asked_again_to_sign
+import ist.civil.compose.resources.declined_to_sign
+import ist.civil.compose.resources.don_t_sign
+import ist.civil.compose.resources.events_signed_together
+import ist.civil.compose.resources.everyone_has_answered_this_session
+import ist.civil.compose.resources.everyone_has_signed_this_session
+import ist.civil.compose.resources.has_not_taken_part_yet
+import ist.civil.compose.resources.members
+import ist.civil.compose.resources.members_have_not_answered
+import ist.civil.compose.resources.one_member_has_not_answered
+import ist.civil.compose.resources.one_signer_has_not_signed
+import ist.civil.compose.resources.read_to_the_end_of_the_list_to_sign
+import ist.civil.compose.resources.ready_to_sign
+import ist.civil.compose.resources.sign
+import ist.civil.compose.resources.sign_with_the_group_s_key
+import ist.civil.compose.resources.signed_their_part
+import ist.civil.compose.resources.signers_have_not_signed
+import ist.civil.compose.resources.stored_secret_signing_footer_many
+import ist.civil.compose.resources.stored_secret_signing_footer_one
+import ist.civil.compose.resources.stored_secret_signs_as
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.database.model.types.FrostSigningSubject
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.text.ProposedEvent
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.composable.widgets.rememberNotifier
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.FrostSigningViewModel
+import ist.civil.compose.ui.view.state.FrostSigningUIState
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import org.jetbrains.compose.resources.stringResource
@@ -652,7 +652,7 @@ private fun statusOf(session: FrostSigningSession, declined: Int): String {
 @ConformancePreviews
 @Composable
 private fun FrostSigningScreenPreview() {
-    GizaTheme {
+    CivilistTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             FrostSigningScreen(
                 activeUserPublicKey = "",

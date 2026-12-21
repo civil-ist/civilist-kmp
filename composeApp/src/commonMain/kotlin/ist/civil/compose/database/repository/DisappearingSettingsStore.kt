@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.repository
+package ist.civil.compose.database.repository
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
@@ -6,16 +6,16 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.DisappearingSetting
-import mobi.giza.compose.nostr.DisappearingMessages
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.DisappearingSetting
+import ist.civil.compose.nostr.DisappearingMessages
 
 /**
  * How long what a person writes lasts: their default, and a conversation's override.
  * docs/disappearing-messages.md, D4. The screens read and write through this; the send path asks
  * [policyFor] once per message.
  */
-class DisappearingSettingsStore(private val database: GizaDatabase) {
+class DisappearingSettingsStore(private val database: CivilistDatabase) {
 
     /** The identity's default, a day until they choose otherwise. */
     suspend fun defaultFor(userPublicKey: HexKey): Long =

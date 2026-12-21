@@ -81,7 +81,7 @@ the member is asked nothing after row 2, and the coordinator nothing after row 1
 | G2. `advance` stops at round 2 until `round2ApprovedAt` is set, and asks for it | `ChillDkgRitualManager.kt:788` |
 | G3. `pendingApproval` mirrors G1 and G2, and must keep doing so | `ChillDkgRitualManager.kt:1123` |
 | G4. The coordinator is approved for the host key on proposal but still asked for both rounds | `ChillDkgRitualManager.kt:305-309` |
-| G5. The ritual screen's bottom bar offers a review button per step, and three routes and three screens back it | `DkgRitualScreen.kt:209-246`, `GizaNavHost.kt:621-659` |
+| G5. The ritual screen's bottom bar offers a review button per step, and three routes and three screens back it | `DkgRitualScreen.kt:209-246`, `CivilistNavHost.kt:621-659` |
 | G6. The room's chat notice names three steps | `ChatTranscript.kt:627-631`, `ChatMessageListViewModel.kt:275` |
 | G7. The join screen promises the member two more asks | `DkgJoinApprovalScreen.kt:82` |
 | G8. Key state, certificate and room are buttons wired to view-model actions, so they run only while somebody has the screen open | `DkgRitualViewModel.kt:308, 370, 499` |
@@ -259,7 +259,7 @@ the host-key step and should pass unchanged. Check that they do.
  * allow. What a tap on "Contribute" used to do, for ceremonies that already
  * have everything they need and will receive nothing more.
  */
-suspend fun resumeRunning(database: GizaDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray)
+suspend fun resumeRunning(database: CivilistDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray)
 ```
 
 It selects sessions for `userPublicKey` that are not COMPLETE or FAILED and have
@@ -307,7 +307,7 @@ this screen move there too, since the screen is being rewritten anyway.
 
 **Removed:** `DkgRound1ApprovalScreen.kt`, `DkgRound2ApprovalScreen.kt`,
 `DkgRound1ApprovalRoute`, `DkgRound2ApprovalRoute`, their two `composable<>`
-entries in `GizaNavHost`, and the strings only they used: `review_and_contribute`,
+entries in `CivilistNavHost`, and the strings only they used: `review_and_contribute`,
 `review_and_confirm`, `this_is_the_last_thing_the_ceremony_needs`. Run
 `m3-extract-strings.py --list` afterwards to catch any others.
 

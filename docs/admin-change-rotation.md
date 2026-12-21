@@ -375,7 +375,7 @@ rule both the device and its tests read:
  * admin policy no longer names, and is not a founding admin the policy is missing.
  * docs/admin-change-rotation.md, Phase 5.
  */
-suspend fun withholdsNothingNew(database: GizaDatabase, localChatRoom: LocalChatRoom, session: ShareRefreshSession): Boolean
+suspend fun withholdsNothingNew(database: CivilistDatabase, localChatRoom: LocalChatRoom, session: ShareRefreshSession): Boolean
 ```
 
 It reads `ShareGenerations.active(database, key)` at the session's base, the room's live
@@ -387,7 +387,7 @@ It is called in one place behind three triggers, as `approveIfVouched` is for ke
 
 ```kotlin
 /** Takes part on the owner's behalf when [withholdsNothingNew] says there is nothing to decide. */
-private suspend fun takePartIfNothingNew(database: GizaDatabase, localChatRoom: LocalChatRoom, session: ShareRefreshSession): Boolean
+private suspend fun takePartIfNothingNew(database: CivilistDatabase, localChatRoom: LocalChatRoom, session: ShareRefreshSession): Boolean
 ```
 
 1. **On arrival**, at the end of `acceptProposal`, before `replayStoredMessages`. A

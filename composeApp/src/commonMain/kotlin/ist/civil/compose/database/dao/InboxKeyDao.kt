@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Insert
@@ -8,9 +8,9 @@ import androidx.room3.Upsert
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import kotlinx.coroutines.flow.Flow
-import mobi.giza.compose.database.model.InboxKey
-import mobi.giza.compose.database.model.InboxKeyCeremony
-import mobi.giza.compose.database.model.InboxKeyCeremonyMessage
+import ist.civil.compose.database.model.InboxKey
+import ist.civil.compose.database.model.InboxKeyCeremony
+import ist.civil.compose.database.model.InboxKeyCeremonyMessage
 import kotlin.time.Instant
 
 /** The group inbox's key ceremonies and the keys they leave (docs/group-inbox.md, Phase 3). */

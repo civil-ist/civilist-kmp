@@ -1,44 +1,44 @@
-package mobi.giza.compose.ui.composable.navigation
+package ist.civil.compose.ui.composable.navigation
 
 import com.vitorpamplona.quartz.nip46RemoteSigner.signer.NostrSignerRemote
-import mobi.giza.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
-import mobi.giza.compose.ui.composable.DisappearingMessagesScreen
-import mobi.giza.compose.ui.composable.navigation.routes.HermesProfilesRoute
-import mobi.giza.compose.ui.composable.HermesProfilesScreen
-import mobi.giza.compose.ui.view.model.HermesProfilesViewModel
-import mobi.giza.compose.database.repository.DisappearingSettingsStore
-import mobi.giza.compose.ui.composable.navigation.routes.ProposeGroupEventRoute
-import mobi.giza.compose.ui.composable.ProposeGroupEventScreen
-import mobi.giza.compose.ui.composable.navigation.routes.BroadcastGroupSignedEventRoute
-import mobi.giza.compose.ui.composable.BroadcastGroupSignedEventScreen
-import mobi.giza.compose.ui.composable.navigation.routes.AddGroupPostRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ConfederationsRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ConfederationProposalRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ConfederationRoute
-import mobi.giza.compose.ui.composable.navigation.routes.EditConfederationProfileRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ConfederationChangeRoute
-import mobi.giza.compose.ui.composable.ConfederationScreen
-import mobi.giza.compose.ui.composable.EditConfederationProfileScreen
-import mobi.giza.compose.ui.composable.ConfederationChangeScreen
-import mobi.giza.compose.ui.composable.navigation.routes.ConfederationRitualRoute
-import mobi.giza.compose.ui.composable.ConfederationRitualScreen
-import mobi.giza.compose.ui.composable.ConfederationProposalScreen
-import mobi.giza.compose.ui.composable.navigation.routes.ProposeConfederationRoute
-import mobi.giza.compose.ui.composable.ConfederationsScreen
-import mobi.giza.compose.ui.composable.ProposeConfederationScreen
-import mobi.giza.compose.ui.composable.navigation.routes.GroupPostsRoute
-import mobi.giza.compose.ui.composable.navigation.routes.GroupInboxRoute
-import mobi.giza.compose.ui.composable.navigation.routes.GroupInboxConversationRoute
-import mobi.giza.compose.ui.composable.navigation.routes.GroupInboxSettingsRoute
-import mobi.giza.compose.ui.composable.GroupInboxScreen
-import mobi.giza.compose.ui.composable.GroupInboxConversationScreen
-import mobi.giza.compose.ui.composable.GroupInboxSettingsScreen
-import mobi.giza.compose.ui.composable.AddGroupPostScreen
-import mobi.giza.compose.ui.composable.GroupPostsScreen
-import mobi.giza.compose.ui.composable.navigation.routes.EditGroupNostrProfileRoute
-import mobi.giza.compose.ui.composable.navigation.routes.GroupNostrProfileRoute
-import mobi.giza.compose.ui.composable.EditGroupNostrProfileScreen
-import mobi.giza.compose.ui.composable.GroupNostrProfileScreen
+import ist.civil.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
+import ist.civil.compose.ui.composable.DisappearingMessagesScreen
+import ist.civil.compose.ui.composable.navigation.routes.HermesProfilesRoute
+import ist.civil.compose.ui.composable.HermesProfilesScreen
+import ist.civil.compose.ui.view.model.HermesProfilesViewModel
+import ist.civil.compose.database.repository.DisappearingSettingsStore
+import ist.civil.compose.ui.composable.navigation.routes.ProposeGroupEventRoute
+import ist.civil.compose.ui.composable.ProposeGroupEventScreen
+import ist.civil.compose.ui.composable.navigation.routes.BroadcastGroupSignedEventRoute
+import ist.civil.compose.ui.composable.BroadcastGroupSignedEventScreen
+import ist.civil.compose.ui.composable.navigation.routes.AddGroupPostRoute
+import ist.civil.compose.ui.composable.navigation.routes.ConfederationsRoute
+import ist.civil.compose.ui.composable.navigation.routes.ConfederationProposalRoute
+import ist.civil.compose.ui.composable.navigation.routes.ConfederationRoute
+import ist.civil.compose.ui.composable.navigation.routes.EditConfederationProfileRoute
+import ist.civil.compose.ui.composable.navigation.routes.ConfederationChangeRoute
+import ist.civil.compose.ui.composable.ConfederationScreen
+import ist.civil.compose.ui.composable.EditConfederationProfileScreen
+import ist.civil.compose.ui.composable.ConfederationChangeScreen
+import ist.civil.compose.ui.composable.navigation.routes.ConfederationRitualRoute
+import ist.civil.compose.ui.composable.ConfederationRitualScreen
+import ist.civil.compose.ui.composable.ConfederationProposalScreen
+import ist.civil.compose.ui.composable.navigation.routes.ProposeConfederationRoute
+import ist.civil.compose.ui.composable.ConfederationsScreen
+import ist.civil.compose.ui.composable.ProposeConfederationScreen
+import ist.civil.compose.ui.composable.navigation.routes.GroupPostsRoute
+import ist.civil.compose.ui.composable.navigation.routes.GroupInboxRoute
+import ist.civil.compose.ui.composable.navigation.routes.GroupInboxConversationRoute
+import ist.civil.compose.ui.composable.navigation.routes.GroupInboxSettingsRoute
+import ist.civil.compose.ui.composable.GroupInboxScreen
+import ist.civil.compose.ui.composable.GroupInboxConversationScreen
+import ist.civil.compose.ui.composable.GroupInboxSettingsScreen
+import ist.civil.compose.ui.composable.AddGroupPostScreen
+import ist.civil.compose.ui.composable.GroupPostsScreen
+import ist.civil.compose.ui.composable.navigation.routes.EditGroupNostrProfileRoute
+import ist.civil.compose.ui.composable.navigation.routes.GroupNostrProfileRoute
+import ist.civil.compose.ui.composable.EditGroupNostrProfileScreen
+import ist.civil.compose.ui.composable.GroupNostrProfileScreen
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.MaterialTheme
@@ -51,7 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import mobi.giza.compose.AppLifecycle
+import ist.civil.compose.AppLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -61,122 +61,122 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.toRoute
-import mobi.giza.compose.GizaGlobal
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.database.repository.DatabaseDkgRepository
-import mobi.giza.compose.database.repository.DatabaseConfederationRepository
-import mobi.giza.compose.database.repository.DatabaseGroupInboxRepository
-import mobi.giza.compose.database.repository.DatabaseFrostSigningRepository
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
-import mobi.giza.compose.database.repository.DatabaseNostrRepository
-import mobi.giza.compose.database.repository.DatabaseSearchRepository
-import mobi.giza.compose.GizaRuntime
-import mobi.giza.compose.notifications.NotificationTaps
-import mobi.giza.compose.notifications.NotificationSettingsStore
-import mobi.giza.compose.ui.composable.NotificationSettingsScreen
-import mobi.giza.compose.ui.composable.navigation.routes.NotificationSettingsRoute
-import mobi.giza.compose.ui.composable.ActiveProfileScreen
-import mobi.giza.compose.ui.composable.AddMemberToChatRoomConfirmationScreen
-import mobi.giza.compose.ui.composable.ChatRoomCreationScreen
-import mobi.giza.compose.ui.composable.ChatRoomDetailScreen
-import mobi.giza.compose.ui.composable.ChatRoomMessagingScreen
-import mobi.giza.compose.ui.composable.CreateProfileScreen
-import mobi.giza.compose.ui.composable.DkgJoinApprovalScreen
-import mobi.giza.compose.ui.composable.CreateSharedKeyScreen
-import mobi.giza.compose.ui.composable.DkgRitualScreen
-import mobi.giza.compose.ui.composable.HomeScreen
-import mobi.giza.compose.ui.composable.ImplementationPendingScreen
-import mobi.giza.compose.ui.composable.KeyPackageManagementScreen
-import mobi.giza.compose.ui.composable.KeyRecoveryScreen
-import mobi.giza.compose.ui.composable.LandingScreen
-import mobi.giza.compose.ui.composable.LoadingScreen
-import mobi.giza.compose.ui.composable.NostrEventDetailScreen
-import mobi.giza.compose.ui.composable.NostrSecretScreen
-import mobi.giza.compose.ui.composable.RecoveryPhraseScreen
-import mobi.giza.compose.ui.composable.SearchMemberToAddToChatRoomScreen
-import mobi.giza.compose.ui.composable.SearchResultScreen
-import mobi.giza.compose.ui.composable.SearchScreen
-import mobi.giza.compose.ui.composable.SelectChatRoomMembersScreen
-import mobi.giza.compose.ui.composable.SelectQuorumScreen
-import mobi.giza.compose.ui.composable.ShareProfileScreen
-import mobi.giza.compose.ui.composable.SignInToProfileScreen
-import mobi.giza.compose.ui.composable.SocialPreconditionScreen
-import mobi.giza.compose.ui.composable.SovereignWalletStartupScreen
-import mobi.giza.compose.ui.composable.UnannouncedProfileScreen
-import mobi.giza.compose.ui.composable.UnindexedProfileScreen
-import mobi.giza.compose.ui.composable.UnqueuedProfileScreen
-import mobi.giza.compose.ui.composable.UnqueuedProfileSynchronizationScreen
-import mobi.giza.compose.ui.composable.UnsignedProfileScreen
-import mobi.giza.compose.ui.composable.UnsyncedProfileScreen
-import mobi.giza.compose.ui.composable.WriteNewNoteScreen
-import mobi.giza.compose.ui.composable.navigation.routes.ActiveProfileRoute
-import mobi.giza.compose.ui.composable.navigation.routes.AddMemberToChatRoomConfirmationRoute
-import mobi.giza.compose.ui.composable.navigation.routes.BlankRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomCreationRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomDetailRoute
-import mobi.giza.compose.ui.composable.navigation.routes.GroupSharesRoute
-import mobi.giza.compose.ui.composable.navigation.routes.GroupSecretsRoute
-import mobi.giza.compose.ui.composable.navigation.routes.GroupSecretRoute
-import mobi.giza.compose.ui.composable.navigation.routes.StoreGroupSecretRoute
-import mobi.giza.compose.ui.composable.GroupSecretsScreen
-import mobi.giza.compose.ui.composable.GroupSecretScreen
-import mobi.giza.compose.ui.composable.StoreGroupSecretScreen
-import mobi.giza.compose.ui.composable.GroupSharesScreen
-import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
-import mobi.giza.compose.ui.composable.navigation.routes.CreateProfileRoute
-import mobi.giza.compose.ui.composable.navigation.routes.DkgJoinApprovalRoute
-import mobi.giza.compose.ui.composable.navigation.routes.CreateSharedKeyRoute
-import mobi.giza.compose.ui.composable.navigation.routes.DkgRitualRoute
-import mobi.giza.compose.ui.composable.navigation.routes.HomeRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ImplementationPendingRoute
-import mobi.giza.compose.ui.composable.navigation.routes.MemberActionUnavailableRoute
-import mobi.giza.compose.ui.composable.MemberActionUnavailableScreen
-import mobi.giza.compose.ui.composable.navigation.routes.KeyPackageManagementRoute
-import mobi.giza.compose.ui.composable.navigation.routes.KeyRecoveryRoute
-import mobi.giza.compose.ui.composable.navigation.routes.LandingRoute
-import mobi.giza.compose.ui.composable.navigation.routes.LoadingRoute
-import mobi.giza.compose.ui.composable.navigation.routes.NostrEventDetailRoute
-import mobi.giza.compose.ui.composable.navigation.routes.NostrSecretRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ProfilePreviewRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ProfilesRoute
-import mobi.giza.compose.ui.composable.navigation.routes.RecoveryCodeRoute
-import mobi.giza.compose.ui.composable.navigation.routes.RecoveryPhraseRoute
-import mobi.giza.compose.ui.composable.RecoveryCodeScreen
-import mobi.giza.compose.ui.composable.ProfilePreviewScreen
-import mobi.giza.compose.ui.composable.ProfilesScreen
-import mobi.giza.compose.ui.view.model.ProfilesViewModel
-import mobi.giza.compose.ui.view.model.getAvailableWalletsMeta
-import mobi.giza.compose.ui.view.model.bareKeyProfileWriter
-import mobi.giza.compose.ui.view.model.recoveryCodeProfileWriter
-import mobi.giza.compose.ui.composable.navigation.routes.SearchMemberToAddToChatRoomRoute
-import mobi.giza.compose.ui.composable.navigation.routes.SearchResultRoute
-import mobi.giza.compose.ui.composable.navigation.routes.SearchRoute
-import mobi.giza.compose.ui.composable.navigation.routes.SelectChatRoomMembersRoute
-import mobi.giza.compose.ui.composable.navigation.routes.SelectSubgroupAdminsRoute
-import mobi.giza.compose.ui.composable.SelectSubgroupAdminsScreen
-import mobi.giza.compose.ui.composable.navigation.routes.SelectQuorumRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ShareProfileRoute
-import mobi.giza.compose.ui.composable.navigation.routes.SignInRoute
-import mobi.giza.compose.ui.composable.navigation.routes.SocialPreconditionRoute
-import mobi.giza.compose.ui.composable.navigation.routes.SovereignWalletStartupRoute
-import mobi.giza.compose.ui.composable.navigation.routes.UnannouncedProfileRoute
-import mobi.giza.compose.ui.composable.navigation.routes.UnindexedProfileRoute
-import mobi.giza.compose.ui.composable.navigation.routes.UnqueuedProfileRoute
-import mobi.giza.compose.ui.composable.navigation.routes.UnqueuedProfileSynchronizationRoute
-import mobi.giza.compose.ui.composable.navigation.routes.UnsignedProfileRoute
-import mobi.giza.compose.ui.composable.navigation.routes.UnsyncedProfileRoute
-import mobi.giza.compose.ui.composable.navigation.routes.WriteNewNoteRoute
-import mobi.giza.compose.ui.view.model.NavigationViewModel
-import mobi.giza.compose.ui.view.model.NotaryViewModel
-import mobi.giza.compose.ui.view.model.SovereignWalletViewModel
-import mobi.giza.compose.ui.view.model.SynchronizationViewModel
-import mobi.giza.compose.ui.view.state.NavigationUIState
-import mobi.giza.compose.ui.view.state.NostrEventDetailUIState
-import mobi.giza.compose.ui.view.state.SearchUIState
-import mobi.giza.compose.ui.theme.NavigationMotion
-import mobi.giza.compose.ui.composable.SignOutDependencies
-import mobi.giza.compose.ui.composable.widgets.ProvideSigningCapability
-import mobi.giza.compose.ui.theme.breakpoint
+import ist.civil.compose.CivilistGlobal
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.repository.DatabaseDkgRepository
+import ist.civil.compose.database.repository.DatabaseConfederationRepository
+import ist.civil.compose.database.repository.DatabaseGroupInboxRepository
+import ist.civil.compose.database.repository.DatabaseFrostSigningRepository
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.database.repository.DatabaseNostrRepository
+import ist.civil.compose.database.repository.DatabaseSearchRepository
+import ist.civil.compose.CivilistRuntime
+import ist.civil.compose.notifications.NotificationTaps
+import ist.civil.compose.notifications.NotificationSettingsStore
+import ist.civil.compose.ui.composable.NotificationSettingsScreen
+import ist.civil.compose.ui.composable.navigation.routes.NotificationSettingsRoute
+import ist.civil.compose.ui.composable.ActiveProfileScreen
+import ist.civil.compose.ui.composable.AddMemberToChatRoomConfirmationScreen
+import ist.civil.compose.ui.composable.ChatRoomCreationScreen
+import ist.civil.compose.ui.composable.ChatRoomDetailScreen
+import ist.civil.compose.ui.composable.ChatRoomMessagingScreen
+import ist.civil.compose.ui.composable.CreateProfileScreen
+import ist.civil.compose.ui.composable.DkgJoinApprovalScreen
+import ist.civil.compose.ui.composable.CreateSharedKeyScreen
+import ist.civil.compose.ui.composable.DkgRitualScreen
+import ist.civil.compose.ui.composable.HomeScreen
+import ist.civil.compose.ui.composable.ImplementationPendingScreen
+import ist.civil.compose.ui.composable.KeyPackageManagementScreen
+import ist.civil.compose.ui.composable.KeyRecoveryScreen
+import ist.civil.compose.ui.composable.LandingScreen
+import ist.civil.compose.ui.composable.LoadingScreen
+import ist.civil.compose.ui.composable.NostrEventDetailScreen
+import ist.civil.compose.ui.composable.NostrSecretScreen
+import ist.civil.compose.ui.composable.RecoveryPhraseScreen
+import ist.civil.compose.ui.composable.SearchMemberToAddToChatRoomScreen
+import ist.civil.compose.ui.composable.SearchResultScreen
+import ist.civil.compose.ui.composable.SearchScreen
+import ist.civil.compose.ui.composable.SelectChatRoomMembersScreen
+import ist.civil.compose.ui.composable.SelectQuorumScreen
+import ist.civil.compose.ui.composable.ShareProfileScreen
+import ist.civil.compose.ui.composable.SignInToProfileScreen
+import ist.civil.compose.ui.composable.SocialPreconditionScreen
+import ist.civil.compose.ui.composable.SovereignWalletStartupScreen
+import ist.civil.compose.ui.composable.UnannouncedProfileScreen
+import ist.civil.compose.ui.composable.UnindexedProfileScreen
+import ist.civil.compose.ui.composable.UnqueuedProfileScreen
+import ist.civil.compose.ui.composable.UnqueuedProfileSynchronizationScreen
+import ist.civil.compose.ui.composable.UnsignedProfileScreen
+import ist.civil.compose.ui.composable.UnsyncedProfileScreen
+import ist.civil.compose.ui.composable.WriteNewNoteScreen
+import ist.civil.compose.ui.composable.navigation.routes.ActiveProfileRoute
+import ist.civil.compose.ui.composable.navigation.routes.AddMemberToChatRoomConfirmationRoute
+import ist.civil.compose.ui.composable.navigation.routes.BlankRoute
+import ist.civil.compose.ui.composable.navigation.routes.ChatRoomCreationRoute
+import ist.civil.compose.ui.composable.navigation.routes.ChatRoomDetailRoute
+import ist.civil.compose.ui.composable.navigation.routes.GroupSharesRoute
+import ist.civil.compose.ui.composable.navigation.routes.GroupSecretsRoute
+import ist.civil.compose.ui.composable.navigation.routes.GroupSecretRoute
+import ist.civil.compose.ui.composable.navigation.routes.StoreGroupSecretRoute
+import ist.civil.compose.ui.composable.GroupSecretsScreen
+import ist.civil.compose.ui.composable.GroupSecretScreen
+import ist.civil.compose.ui.composable.StoreGroupSecretScreen
+import ist.civil.compose.ui.composable.GroupSharesScreen
+import ist.civil.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
+import ist.civil.compose.ui.composable.navigation.routes.CreateProfileRoute
+import ist.civil.compose.ui.composable.navigation.routes.DkgJoinApprovalRoute
+import ist.civil.compose.ui.composable.navigation.routes.CreateSharedKeyRoute
+import ist.civil.compose.ui.composable.navigation.routes.DkgRitualRoute
+import ist.civil.compose.ui.composable.navigation.routes.HomeRoute
+import ist.civil.compose.ui.composable.navigation.routes.ImplementationPendingRoute
+import ist.civil.compose.ui.composable.navigation.routes.MemberActionUnavailableRoute
+import ist.civil.compose.ui.composable.MemberActionUnavailableScreen
+import ist.civil.compose.ui.composable.navigation.routes.KeyPackageManagementRoute
+import ist.civil.compose.ui.composable.navigation.routes.KeyRecoveryRoute
+import ist.civil.compose.ui.composable.navigation.routes.LandingRoute
+import ist.civil.compose.ui.composable.navigation.routes.LoadingRoute
+import ist.civil.compose.ui.composable.navigation.routes.NostrEventDetailRoute
+import ist.civil.compose.ui.composable.navigation.routes.NostrSecretRoute
+import ist.civil.compose.ui.composable.navigation.routes.ProfilePreviewRoute
+import ist.civil.compose.ui.composable.navigation.routes.ProfilesRoute
+import ist.civil.compose.ui.composable.navigation.routes.RecoveryCodeRoute
+import ist.civil.compose.ui.composable.navigation.routes.RecoveryPhraseRoute
+import ist.civil.compose.ui.composable.RecoveryCodeScreen
+import ist.civil.compose.ui.composable.ProfilePreviewScreen
+import ist.civil.compose.ui.composable.ProfilesScreen
+import ist.civil.compose.ui.view.model.ProfilesViewModel
+import ist.civil.compose.ui.view.model.getAvailableWalletsMeta
+import ist.civil.compose.ui.view.model.bareKeyProfileWriter
+import ist.civil.compose.ui.view.model.recoveryCodeProfileWriter
+import ist.civil.compose.ui.composable.navigation.routes.SearchMemberToAddToChatRoomRoute
+import ist.civil.compose.ui.composable.navigation.routes.SearchResultRoute
+import ist.civil.compose.ui.composable.navigation.routes.SearchRoute
+import ist.civil.compose.ui.composable.navigation.routes.SelectChatRoomMembersRoute
+import ist.civil.compose.ui.composable.navigation.routes.SelectSubgroupAdminsRoute
+import ist.civil.compose.ui.composable.SelectSubgroupAdminsScreen
+import ist.civil.compose.ui.composable.navigation.routes.SelectQuorumRoute
+import ist.civil.compose.ui.composable.navigation.routes.ShareProfileRoute
+import ist.civil.compose.ui.composable.navigation.routes.SignInRoute
+import ist.civil.compose.ui.composable.navigation.routes.SocialPreconditionRoute
+import ist.civil.compose.ui.composable.navigation.routes.SovereignWalletStartupRoute
+import ist.civil.compose.ui.composable.navigation.routes.UnannouncedProfileRoute
+import ist.civil.compose.ui.composable.navigation.routes.UnindexedProfileRoute
+import ist.civil.compose.ui.composable.navigation.routes.UnqueuedProfileRoute
+import ist.civil.compose.ui.composable.navigation.routes.UnqueuedProfileSynchronizationRoute
+import ist.civil.compose.ui.composable.navigation.routes.UnsignedProfileRoute
+import ist.civil.compose.ui.composable.navigation.routes.UnsyncedProfileRoute
+import ist.civil.compose.ui.composable.navigation.routes.WriteNewNoteRoute
+import ist.civil.compose.ui.view.model.NavigationViewModel
+import ist.civil.compose.ui.view.model.NotaryViewModel
+import ist.civil.compose.ui.view.model.SovereignWalletViewModel
+import ist.civil.compose.ui.view.model.SynchronizationViewModel
+import ist.civil.compose.ui.view.state.NavigationUIState
+import ist.civil.compose.ui.view.state.NostrEventDetailUIState
+import ist.civil.compose.ui.view.state.SearchUIState
+import ist.civil.compose.ui.theme.NavigationMotion
+import ist.civil.compose.ui.composable.SignOutDependencies
+import ist.civil.compose.ui.composable.widgets.ProvideSigningCapability
+import ist.civil.compose.ui.theme.breakpoint
 import co.touchlab.kermit.Logger
 import fr.acinq.phoenix.PhoenixGlobal
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -188,17 +188,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import mobi.giza.compose.ui.composable.navigation.routes.FrostSigningRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ProposalListRoute
-import mobi.giza.compose.ui.composable.FrostSigningScreen
-import mobi.giza.compose.ui.composable.ProposalListScreen
+import ist.civil.compose.ui.composable.navigation.routes.FrostSigningRoute
+import ist.civil.compose.ui.composable.navigation.routes.ProposalListRoute
+import ist.civil.compose.ui.composable.FrostSigningScreen
+import ist.civil.compose.ui.composable.ProposalListScreen
 
 @Composable
-fun GizaNavHost(
-    runtime: GizaRuntime,
+fun CivilistNavHost(
+    runtime: CivilistRuntime,
     navController: NavHostController
 ) {
-    val logger = Logger.withTag("GizaNavHost")
+    val logger = Logger.withTag("CivilistNavHost")
 
     val phoenixGlobal = runtime.phoenixGlobal
 
@@ -443,7 +443,7 @@ fun GizaNavHost(
     }
 
     ProvideSigningCapability(sovereignWalletViewModel.activeIdentity) {
-    GizaNavigationSuite(
+    CivilistNavigationSuite(
         navController = navController,
         breakpoint = MaterialTheme.breakpoint,
         activeUserPublicKey = activeUserPublicKey,
@@ -736,8 +736,8 @@ fun GizaNavHost(
                     writeRemoteSigner = { config -> sovereignWalletViewModel.writeRemoteSigner(config) },
                     connectBunkerUri = { uri -> runtime.remoteSignerPool.connectBunkerUri(uri) },
                     startNostrConnectPairing = { relays -> runtime.remoteSignerPool.startNostrConnectPairing(relays) },
-                    connectNip55Signer = if (mobi.giza.compose.identity.remote.isNip55SignerAvailable()) {
-                        { mobi.giza.compose.identity.remote.connectNip55Signer() }
+                    connectNip55Signer = if (ist.civil.compose.identity.remote.isNip55SignerAvailable()) {
+                        { ist.civil.compose.identity.remote.connectNip55Signer() }
                     } else {
                         null
                     },
@@ -1407,10 +1407,10 @@ fun GizaNavHost(
                 )
             }
             // Where a group receives direct messages: docs/group-threshold-ecdh.md, D8.
-            composable<mobi.giza.compose.ui.composable.navigation.routes.GroupDmSetupRoute> { backStackEntry ->
-                val route = backStackEntry.toRoute<mobi.giza.compose.ui.composable.navigation.routes.GroupDmSetupRoute>()
+            composable<ist.civil.compose.ui.composable.navigation.routes.GroupDmSetupRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<ist.civil.compose.ui.composable.navigation.routes.GroupDmSetupRoute>()
 
-                mobi.giza.compose.ui.composable.GroupDmSetupScreen(
+                ist.civil.compose.ui.composable.GroupDmSetupScreen(
                     activeUserPublicKey = route.activeUserPublicKey,
                     chatRoomId = route.chatRoomId,
                     chatRepository = databaseChatRepository,
@@ -1424,10 +1424,10 @@ fun GizaNavHost(
                 )
             }
             // A group's direct messages: docs/group-threshold-ecdh.md, Phase 8.
-            composable<mobi.giza.compose.ui.composable.navigation.routes.GroupDmListRoute> { backStackEntry ->
-                val route = backStackEntry.toRoute<mobi.giza.compose.ui.composable.navigation.routes.GroupDmListRoute>()
+            composable<ist.civil.compose.ui.composable.navigation.routes.GroupDmListRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<ist.civil.compose.ui.composable.navigation.routes.GroupDmListRoute>()
 
-                mobi.giza.compose.ui.composable.GroupDmListScreen(
+                ist.civil.compose.ui.composable.GroupDmListScreen(
                     activeUserPublicKey = route.activeUserPublicKey,
                     chatRoomId = route.chatRoomId,
                     chatRepository = databaseChatRepository,
@@ -1436,10 +1436,10 @@ fun GizaNavHost(
                     onNavigateBack = { navController.popBackStack() }
                 )
             }
-            composable<mobi.giza.compose.ui.composable.navigation.routes.GroupDmConversationRoute> { backStackEntry ->
-                val route = backStackEntry.toRoute<mobi.giza.compose.ui.composable.navigation.routes.GroupDmConversationRoute>()
+            composable<ist.civil.compose.ui.composable.navigation.routes.GroupDmConversationRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<ist.civil.compose.ui.composable.navigation.routes.GroupDmConversationRoute>()
 
-                mobi.giza.compose.ui.composable.GroupDmConversationScreen(
+                ist.civil.compose.ui.composable.GroupDmConversationScreen(
                     activeUserPublicKey = route.activeUserPublicKey,
                     chatRoomId = route.chatRoomId,
                     conversationId = route.conversationId,

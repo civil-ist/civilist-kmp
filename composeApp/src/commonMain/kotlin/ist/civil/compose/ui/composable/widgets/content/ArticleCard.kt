@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.content
+package ist.civil.compose.ui.composable.widgets.content
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -21,16 +21,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.article
-import mobi.giza.compose.resources.loading_article
-import mobi.giza.compose.resources.untitled_article
+import ist.civil.compose.resources.article
+import ist.civil.compose.resources.loading_article
+import ist.civil.compose.resources.untitled_article
 
 @Composable
 private fun ArticleCard(
-    localNostrEvent: mobi.giza.compose.database.model.intermdiate.LocalNostrEvent,
+    localNostrEvent: ist.civil.compose.database.model.intermdiate.LocalNostrEvent,
     dTag: String,
     author: String,
     relayHints: List<String>,
@@ -133,7 +133,7 @@ private fun ArticleCard(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(top = MaterialTheme.spacing.space75)
                     ) {
-                        mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar(
+                        ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar(
                             profile = profile,
                             publicKey = localNostrEvent.nostrEvent.pubKey,
                             size = 20.dp

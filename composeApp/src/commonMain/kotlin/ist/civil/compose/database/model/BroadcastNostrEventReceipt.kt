@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
@@ -35,5 +35,5 @@ data class BroadcastNostrEventReceipt(
     val isSync: Boolean = false,
     val relayURL: String,
     val messages: String? = null
-): mobi.giza.compose.database.model.traits.NostrEventEntity,
-    mobi.giza.compose.database.model.traits.UnsignedNostrEventEntity
+): ist.civil.compose.database.model.traits.NostrEventEntity,
+    ist.civil.compose.database.model.traits.UnsignedNostrEventEntity

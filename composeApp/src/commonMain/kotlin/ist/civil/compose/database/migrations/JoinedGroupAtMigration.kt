@@ -1,9 +1,9 @@
-package mobi.giza.compose.database.migrations
+package ist.civil.compose.database.migrations
 
 import androidx.room3.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
-import mobi.giza.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatMessage
 
 /**
  * Records when this device joined each room, and clears the lines it wrote for

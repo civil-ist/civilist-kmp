@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -6,13 +6,13 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import kotlin.time.Clock
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ConfederationSigning
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationProposalState
-import mobi.giza.compose.nostr.confederation.ConfederationStatements
-import mobi.giza.compose.nostr.confederation.ConfederationStatements.Proposal
-import mobi.giza.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ConfederationSigning
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationProposalState
+import ist.civil.compose.nostr.confederation.ConfederationStatements
+import ist.civil.compose.nostr.confederation.ConfederationStatements.Proposal
+import ist.civil.compose.nostr.inbox.InboxSeal
 
 /**
  * What a member's device refuses to sign for its group about a confederation, out loud
@@ -102,7 +102,7 @@ object ConfederationRefusal {
      * null if it may be put to its member. [manifest] is the inbox manifest the proposal carried.
      */
     suspend fun of(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRoomId: String,
         userPublicKey: HexKey,
         events: List<Event>,
@@ -160,7 +160,7 @@ object ConfederationRefusal {
     }
 
     /** The rules for a proposal this group makes (D6, step 4). */
-    private suspend fun proposalRefusal(database: GizaDatabase, chatRoomId: String, proposal: Proposal, now: Long): String? {
+    private suspend fun proposalRefusal(database: CivilistDatabase, chatRoomId: String, proposal: Proposal, now: Long): String? {
         if (proposal.proposingGroup != chatRoomId) return NOT_LISTED
         if (proposal.groups.size > ConfederationKinds.MAX_SUPERGROUP_GROUPS) return TOO_MANY
         if (proposal.expiresAt <= now) return EXPIRY
@@ -172,7 +172,7 @@ object ConfederationRefusal {
     }
 
     /** The rules for any answer this group gives to someone's proposal. */
-    private suspend fun answerRefusal(database: GizaDatabase, chatRoomId: String, proposal: Proposal, now: Long): String? {
+    private suspend fun answerRefusal(database: CivilistDatabase, chatRoomId: String, proposal: Proposal, now: Long): String? {
         if (!proposal.lists(chatRoomId)) return NOT_LISTED
         if (proposal.proposingGroup == chatRoomId) return ANSWERED
         if (proposal.isExpiredAt(now)) return EXPIRY
@@ -189,7 +189,7 @@ object ConfederationRefusal {
      * proposal carried with this device's own inbox key and verified as its author's -- then filed,
      * as the inbox would have filed it.
      */
-    private suspend fun proposalFor(database: GizaDatabase, roomId: HexKey, userPublicKey: HexKey, proposalId: HexKey, carried: Carried): Proposal? {
+    private suspend fun proposalFor(database: CivilistDatabase, roomId: HexKey, userPublicKey: HexKey, proposalId: HexKey, carried: Carried): Proposal? {
         ConfederationManager.proposal(database, proposalId)?.let { return it }
         val seal = carried.invitationJson?.let { Event.fromJsonOrNull(it) }?.takeIf { it.kind == InboxSeal.KIND && it.verify() } ?: return null
         val keys = database.inboxKeyDao().getKeys(roomId, userPublicKey).mapNotNull { it.secretKey }
@@ -204,7 +204,7 @@ object ConfederationRefusal {
      * who it names, what an acceptance shows and to whom, and -- as warnings rather than refusals
      * -- each listed group whose public profile this device cannot find.
      */
-    suspend fun notes(database: GizaDatabase, chatRoomId: String, sessionId: String, events: List<Event>): List<String> {
+    suspend fun notes(database: CivilistDatabase, chatRoomId: String, sessionId: String, events: List<Event>): List<String> {
         val carried = Carried.from(database.confederationDao().getSigning(sessionId))
         if (!involves(events, carried)) return emptyList()
         val rumor = carried.rumor ?: return emptyList()
@@ -234,7 +234,7 @@ object ConfederationRefusal {
     }
 
     /** Keeps what a session over a statement must remember past its proposal. */
-    suspend fun remember(database: GizaDatabase, sessionId: String, carried: Carried, refusal: String?) {
+    suspend fun remember(database: CivilistDatabase, sessionId: String, carried: Carried, refusal: String?) {
         database.confederationDao().upsertSigning(
             ConfederationSigning(
                 sessionId = sessionId,
@@ -246,14 +246,14 @@ object ConfederationRefusal {
     }
 
     /** The reason this device declined [sessionId], if it was a confederation refusal. */
-    suspend fun reasonFor(database: GizaDatabase, sessionId: String): String? =
+    suspend fun reasonFor(database: CivilistDatabase, sessionId: String): String? =
         database.confederationDao().getSigning(sessionId)?.refusal
 
     /** Whether [sessionId] is a session over a confederation statement. */
-    suspend fun isStatementSession(database: GizaDatabase, sessionId: String): Boolean =
+    suspend fun isStatementSession(database: CivilistDatabase, sessionId: String): Boolean =
         database.confederationDao().getSigning(sessionId)?.rumorJson != null
 
     /** The tags a resent proposal has to carry again, so a member who missed it can check it. */
-    suspend fun carriedTagsFor(database: GizaDatabase, sessionId: String): Array<Array<String>> =
+    suspend fun carriedTagsFor(database: CivilistDatabase, sessionId: String): Array<Array<String>> =
         database.confederationDao().getSigning(sessionId)?.let { Carried.from(it).toTags() } ?: emptyArray()
 }

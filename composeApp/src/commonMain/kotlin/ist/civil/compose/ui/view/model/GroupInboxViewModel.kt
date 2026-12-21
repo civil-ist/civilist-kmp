@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,11 +14,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.GroupInboxRepository
-import mobi.giza.compose.ui.view.state.GroupInboxConversationUIState
-import mobi.giza.compose.ui.view.state.GroupInboxSettingsUIState
-import mobi.giza.compose.ui.view.state.GroupInboxUIState
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.GroupInboxRepository
+import ist.civil.compose.ui.view.state.GroupInboxConversationUIState
+import ist.civil.compose.ui.view.state.GroupInboxSettingsUIState
+import ist.civil.compose.ui.view.state.GroupInboxUIState
 
 /**
  * The group's inbox, watched rather than read once: mail arrives while the screen is open, and

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
@@ -10,18 +10,18 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalParticipant
-import mobi.giza.compose.extensions.toNpub
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.inviteContactSubtitle
-import mobi.giza.compose.ui.view.state.SearchMemberToAddToChatRoomUIState
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalParticipant
+import ist.civil.compose.extensions.toNpub
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.inviteContactSubtitle
+import ist.civil.compose.ui.view.state.SearchMemberToAddToChatRoomUIState
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test

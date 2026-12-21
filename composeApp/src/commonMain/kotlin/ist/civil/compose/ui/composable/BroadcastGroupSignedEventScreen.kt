@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -56,48 +56,48 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.displayUrl
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.accepted_by_n_of_m_relays
-import mobi.giza.compose.resources.add_a_relay_to_broadcast_to
-import mobi.giza.compose.resources.add_relay
-import mobi.giza.compose.resources.broadcast
-import mobi.giza.compose.resources.copied_the_raw_json
-import mobi.giza.compose.resources.copy_raw_json
-import mobi.giza.compose.resources.eg_wss_relay_example_com
-import mobi.giza.compose.resources.no_relays_to_broadcast_to
-import mobi.giza.compose.resources.relay_url
-import mobi.giza.compose.resources.relays
-import mobi.giza.compose.resources.sends_the_event_exactly_as_the_group_signed_it
-import mobi.giza.compose.resources.signed_by_the_group_on
-import mobi.giza.compose.resources.that_is_not_a_relay_address
-import mobi.giza.compose.resources.that_relay_is_already_in_this_list
-import mobi.giza.compose.resources.the_signed_event
-import mobi.giza.compose.resources.the_app_s_publishing_relays_are_filled_in
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.accepted_by_n_of_m_relays
+import ist.civil.compose.resources.add_a_relay_to_broadcast_to
+import ist.civil.compose.resources.add_relay
+import ist.civil.compose.resources.broadcast
+import ist.civil.compose.resources.copied_the_raw_json
+import ist.civil.compose.resources.copy_raw_json
+import ist.civil.compose.resources.eg_wss_relay_example_com
+import ist.civil.compose.resources.no_relays_to_broadcast_to
+import ist.civil.compose.resources.relay_url
+import ist.civil.compose.resources.relays
+import ist.civil.compose.resources.sends_the_event_exactly_as_the_group_signed_it
+import ist.civil.compose.resources.signed_by_the_group_on
+import ist.civil.compose.resources.that_is_not_a_relay_address
+import ist.civil.compose.resources.that_relay_is_already_in_this_list
+import ist.civil.compose.resources.the_signed_event
+import ist.civil.compose.resources.the_app_s_publishing_relays_are_filled_in
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.network.relays.EventPublishTransport
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.text.ProposedEvent
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.EmptyState
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.label
-import mobi.giza.compose.ui.composable.widgets.rememberNotifier
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.BroadcastGroupSignedEventViewModel
-import mobi.giza.compose.ui.view.model.BroadcastGroupSignedEventViewModel.RelayOutcome
-import mobi.giza.compose.ui.view.state.BroadcastGroupSignedEventUIState
-import mobi.giza.compose.extensions.toFormattedTimeAndDateString
-import mobi.giza.compose.ui.composable.widgets.buttons.ExtendedFab
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.network.relays.EventPublishTransport
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.text.ProposedEvent
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.EmptyState
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.label
+import ist.civil.compose.ui.composable.widgets.rememberNotifier
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.BroadcastGroupSignedEventViewModel
+import ist.civil.compose.ui.view.model.BroadcastGroupSignedEventViewModel.RelayOutcome
+import ist.civil.compose.ui.view.state.BroadcastGroupSignedEventUIState
+import ist.civil.compose.extensions.toFormattedTimeAndDateString
+import ist.civil.compose.ui.composable.widgets.buttons.ExtendedFab
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlin.time.Instant
@@ -531,7 +531,7 @@ private fun BroadcastRelayRow(
 private fun BroadcastGroupSignedEventScreenPreview() {
     val chatRoomId = "d4c3b2a1".repeat(8)
 
-    GizaTheme {
+    CivilistTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             BroadcastGroupSignedEventScreen(
                 activeUserPublicKey = "",
@@ -563,9 +563,9 @@ private fun BroadcastGroupSignedEventScreenPreview() {
                 chatRepository = ChatRepository.NO_OP_CHAT_REPOSITORY,
                 publishTransport = object : EventPublishTransport {
                     override suspend fun publishEvent(
-                        nostrEvent: mobi.giza.compose.database.model.NostrEvent,
-                        relays: Set<mobi.giza.compose.network.dto.RelayDTO>
-                    ): Flow<mobi.giza.compose.network.relays.NostrPublishResult> = emptyFlow()
+                        nostrEvent: ist.civil.compose.database.model.NostrEvent,
+                        relays: Set<ist.civil.compose.network.dto.RelayDTO>
+                    ): Flow<ist.civil.compose.network.relays.NostrPublishResult> = emptyFlow()
                 },
                 onNavigateBack = {}
             )

@@ -1,4 +1,4 @@
-package mobi.giza.compose.network
+package ist.civil.compose.network
 
 import android.content.Context
 import android.net.ConnectivityManager
@@ -20,7 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import mobi.giza.compose.PlatformContext
+import ist.civil.compose.PlatformContext
 
 private const val IPV4_ONLY_ARPA_HOST = "ipv4only.arpa"
 private const val NAT64_REFRESH_TTL_MS = 60_000L

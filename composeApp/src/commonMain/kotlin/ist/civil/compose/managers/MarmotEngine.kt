@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.useWriterConnection
 import co.touchlab.kermit.Logger
@@ -35,13 +35,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.GovernanceProposalStage
-import mobi.giza.compose.database.model.MarmotCommitResult
-import mobi.giza.compose.exceptions.MarmotCommitPendingException
-import mobi.giza.compose.exceptions.MarmotConvergencePendingException
-import mobi.giza.compose.exceptions.MarmotMissingChatGroupException
-import mobi.giza.compose.extensions.exporterSecret
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.GovernanceProposalStage
+import ist.civil.compose.database.model.MarmotCommitResult
+import ist.civil.compose.exceptions.MarmotCommitPendingException
+import ist.civil.compose.exceptions.MarmotConvergencePendingException
+import ist.civil.compose.exceptions.MarmotMissingChatGroupException
+import ist.civil.compose.extensions.exporterSecret
 
 /**
  * quartz's Marmot engine, over this database, for the rooms on the current profile.
@@ -62,7 +62,7 @@ import mobi.giza.compose.extensions.exporterSecret
  * processor also has no carve-out for the bare gift wrap a legacy room carries a
  * direct message in, which is the other reason legacy rooms stay where they are.
  *
- * One engine per database, owned by it ([GizaDatabase.marmotEngine]): the manager
+ * One engine per database, owned by it ([CivilistDatabase.marmotEngine]): the manager
  * keys groups by routing address, which is unique across identities, and a room row
  * belongs to one identity anyway.
  *
@@ -92,7 +92,7 @@ import mobi.giza.compose.extensions.exporterSecret
  * group, and says there what goes wrong if it does not.
  */
 class MarmotEngine(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     private val logger = Logger.withTag("MarmotEngine")
@@ -378,7 +378,7 @@ class MarmotEngine(
      * See docs/mls-skipped-keys.md and docs/marmot-kmp.md, Phase 8.
      */
     suspend fun processGroupEvent(groupEvent: GroupEvent): GroupEventResult {
-        mobi.giza.compose.extensions.QuartzLogRedaction.install()
+        ist.civil.compose.extensions.QuartzLogRedaction.install()
         ensureRestored()
         return withStateTransitionLock {
             val result = RetainedEpochAppGuard.processGroupEventVerified(groupManager, inbound, groupEvent)

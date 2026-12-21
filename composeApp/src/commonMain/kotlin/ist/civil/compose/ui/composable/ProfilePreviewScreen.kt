@@ -1,7 +1,7 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.material3.Icon
-import mobi.giza.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.Decorative
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,41 +38,41 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.checking_whether_s_can_receive_messages_here
-import mobi.giza.compose.resources.looking_for_this_profile_on_the_relays
-import mobi.giza.compose.resources.open_chat
-import mobi.giza.compose.resources.profile
-import mobi.giza.compose.resources.s_hasn_t_set_up_encrypted_messaging_yet
-import mobi.giza.compose.resources.start_new_chat
-import mobi.giza.compose.resources.try_again
-import mobi.giza.compose.resources.we_could_not_find_a_profile_for_this_key
-import mobi.giza.compose.resources.you_already_have_a_chat_with_s
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.checking_whether_s_can_receive_messages_here
+import ist.civil.compose.resources.looking_for_this_profile_on_the_relays
+import ist.civil.compose.resources.open_chat
+import ist.civil.compose.resources.profile
+import ist.civil.compose.resources.s_hasn_t_set_up_encrypted_messaging_yet
+import ist.civil.compose.resources.start_new_chat
+import ist.civil.compose.resources.try_again
+import ist.civil.compose.resources.we_could_not_find_a_profile_for_this_key
+import ist.civil.compose.resources.you_already_have_a_chat_with_s
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.extensions.hexToNpubHrp
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.EmptyState
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.buttons.ExtendedFab
-import mobi.giza.compose.ui.composable.widgets.profile.NpubKeyCard
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.ProfilePreviewViewModel
-import mobi.giza.compose.ui.view.state.ProfilePreviewUIState
-import mobi.giza.compose.ui.view.state.ProfilePreviewUIState.Readiness
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.extensions.hexToNpubHrp
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.EmptyState
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.buttons.ExtendedFab
+import ist.civil.compose.ui.composable.widgets.profile.NpubKeyCard
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.ProfilePreviewViewModel
+import ist.civil.compose.ui.view.state.ProfilePreviewUIState
+import ist.civil.compose.ui.view.state.ProfilePreviewUIState.Readiness
 
 /**
  * The person behind a pasted npub, and the one thing to do about them.
@@ -402,7 +402,7 @@ private fun ReadinessLine(
             icon = Icons.Default.Schedule,
             text = stringResource(Res.string.checking_whether_s_can_receive_messages_here, name),
         )
-        Readiness.NotYetOnGiza -> ReadinessCard(
+        Readiness.NotYetOnCivilist -> ReadinessCard(
             icon = Icons.Default.Info,
             text = stringResource(Res.string.s_hasn_t_set_up_encrypted_messaging_yet, name),
             action = {
@@ -457,7 +457,7 @@ private fun ReadinessCard(
 @ConformancePreviews
 @Composable
 private fun ProfilePreviewScreenPreview() {
-    GizaTheme {
+    CivilistTheme {
         ProvideSnackbarHost {
             Surface(modifier = Modifier.fillMaxSize()) {
                 ProfilePreviewScreen(

@@ -1,6 +1,6 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
-import mobi.giza.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatMessage
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals

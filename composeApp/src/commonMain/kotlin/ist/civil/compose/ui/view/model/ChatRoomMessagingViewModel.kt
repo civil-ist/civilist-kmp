@@ -1,6 +1,6 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
-import mobi.giza.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.MarmotProfile
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,12 +10,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import mobi.giza.compose.nostr.DirectMessagePeerSync
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.view.state.ChatRoomMessagingUIState
+import ist.civil.compose.nostr.DirectMessagePeerSync
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.view.state.ChatRoomMessagingUIState
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.Dispatchers
@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
 import kotlin.time.Duration.Companion.seconds
 
 class ChatRoomMessagingViewModel(

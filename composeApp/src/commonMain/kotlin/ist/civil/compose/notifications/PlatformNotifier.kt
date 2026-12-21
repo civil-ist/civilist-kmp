@@ -1,11 +1,11 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import mobi.giza.compose.PlatformContext
+import ist.civil.compose.PlatformContext
 
 /** The names a platform shows for each category, where it shows them (Android's channels). */
 data class NotificationChannelNames(
@@ -86,6 +86,6 @@ object NotificationTaps {
     }
 
     /** The extras a platform carries a tap in. */
-    const val EXTRA_USER_PUBLIC_KEY = "mobi.giza.notification.userPublicKey"
-    const val EXTRA_CHAT_ROOM_ID = "mobi.giza.notification.chatRoomId"
+    const val EXTRA_USER_PUBLIC_KEY = "ist.civil.notification.userPublicKey"
+    const val EXTRA_CHAT_ROOM_ID = "ist.civil.notification.chatRoomId"
 }

@@ -165,7 +165,7 @@ Phases that touch UI also end with:
 
 ### Phase 0: pin the target in failing tests
 
-**Add** `composeApp/src/jvmTest/kotlin/mobi/giza/compose/ui/view/model/GroupCreationJvmTest.kt`,
+**Add** `composeApp/src/jvmTest/kotlin/ist/civil/compose/ui/view/model/GroupCreationJvmTest.kt`,
 on the fake-repository pattern `SelectSubgroupAdminsViewModelJvmTest` uses. Use a
 recording `ChatRepository` and `DkgRepository`, and three members plus the creator:
 
@@ -179,7 +179,7 @@ recording `ChatRepository` and `DkgRepository`, and three members plus the creat
 - `a group below the floor is never created`: build the view model with one member
   and assert no repository call and an `Error` state. Mark it `@Ignore("Phase 2")`.
 
-**Add** `composeApp/src/jvmTest/kotlin/mobi/giza/compose/managers/MarmotRoomEntryPointsJvmTest.kt`,
+**Add** `composeApp/src/jvmTest/kotlin/ist/civil/compose/managers/MarmotRoomEntryPointsJvmTest.kt`,
 modelled on `CeremonyEntryPointsJvmTest`. It counts the files in `commonMain` that call
 `MarmotGroupFactory.create(` and asserts exactly
 `{MarmotGroupCreation, MarmotOutboundDao}`. Mark it `@Ignore("Phase 2")`, because
@@ -340,7 +340,7 @@ will accept.
 - Rename the screen to what it now does. `SelectChatRoomType{Screen,ViewModel,UIState,Route}`
   becomes `SelectQuorum{Screen,ViewModel,UIState,Route}`, and
   `SelectChatRoomMembersViewModel.selectChatRoomType` becomes `selectQuorum`. Update
-  `GizaNavHost` and the route's `@Serializable` name. Nothing persists a route across
+  `CivilistNavHost` and the route's `@Serializable` name. Nothing persists a route across
   an upgrade, so the rename is safe. Check this against `NavigationIdentityRoutingJvmTest`
   before relying on it.
 - `CeremonyEntryPointsJvmTest`'s expected set names `SelectQuorumViewModel`.

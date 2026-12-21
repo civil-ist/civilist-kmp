@@ -1,10 +1,10 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.mls.group.MlsGroup
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 
 /**
  * Keeps a room's [MlsGroup] alive between messages instead of rebuilding it
@@ -151,7 +151,7 @@ internal class LiveInstanceCache<T : Any>(
         result
     }
 
-    /** Evicts all cached live instances under their per-key locks (used by `GizaDatabase.wipeData`). */
+    /** Evicts all cached live instances under their per-key locks (used by `CivilistDatabase.wipeData`). */
     suspend fun clear() {
         val snapshotLocks = locksGuard.withLock { locks.values.toList() }
         suspend fun clearUnderRemaining(idx: Int) {

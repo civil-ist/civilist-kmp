@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -45,50 +45,50 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.backup_confirmation
-import mobi.giza.compose.resources.cancel
-import mobi.giza.compose.resources.copied_the_nsec
-import mobi.giza.compose.resources.copy_nsec
-import mobi.giza.compose.resources.could_not_forget_the_key_please_try_again
-import mobi.giza.compose.resources.could_not_unlock_your_key_please_try
-import mobi.giza.compose.resources.giza_will_delete_the_nsec_for_s_from_this
-import mobi.giza.compose.resources.display_nostr_secret_key
-import mobi.giza.compose.resources.forget
-import mobi.giza.compose.resources.forget_this_key
-import mobi.giza.compose.resources.forget_this_key_question
-import mobi.giza.compose.resources.hide
-import mobi.giza.compose.resources.i_have_saved_my_nostr_secret_key_somewhere
-import mobi.giza.compose.resources.i_understand_that_if_i_lose_this_phone_and_my_key
-import mobi.giza.compose.resources.keep_this_key_safe_do_not_share_it
-import mobi.giza.compose.resources.key_forgotten
-import mobi.giza.compose.resources.loading_preferences
-import mobi.giza.compose.resources.lose_this_phone_before_you_do_and_the
-import mobi.giza.compose.resources.no_identity_is_open_on_this_device_so_there
-import mobi.giza.compose.resources.nostr_secret_key
-import mobi.giza.compose.resources.remove_the_key_from_this_device_the_profile
-import mobi.giza.compose.resources.the_nsec_is_the_key_that_signs_as_you_this
-import mobi.giza.compose.resources.this_device_holds_no_key_for_the_profile
-import mobi.giza.compose.resources.unlocking_your_key
-import mobi.giza.compose.resources.you_have_not_backed_up_your_nostr_secret_key
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.backup_confirmation
+import ist.civil.compose.resources.cancel
+import ist.civil.compose.resources.copied_the_nsec
+import ist.civil.compose.resources.copy_nsec
+import ist.civil.compose.resources.could_not_forget_the_key_please_try_again
+import ist.civil.compose.resources.could_not_unlock_your_key_please_try
+import ist.civil.compose.resources.giza_will_delete_the_nsec_for_s_from_this
+import ist.civil.compose.resources.display_nostr_secret_key
+import ist.civil.compose.resources.forget
+import ist.civil.compose.resources.forget_this_key
+import ist.civil.compose.resources.forget_this_key_question
+import ist.civil.compose.resources.hide
+import ist.civil.compose.resources.i_have_saved_my_nostr_secret_key_somewhere
+import ist.civil.compose.resources.i_understand_that_if_i_lose_this_phone_and_my_key
+import ist.civil.compose.resources.keep_this_key_safe_do_not_share_it
+import ist.civil.compose.resources.key_forgotten
+import ist.civil.compose.resources.loading_preferences
+import ist.civil.compose.resources.lose_this_phone_before_you_do_and_the
+import ist.civil.compose.resources.no_identity_is_open_on_this_device_so_there
+import ist.civil.compose.resources.nostr_secret_key
+import ist.civil.compose.resources.remove_the_key_from_this_device_the_profile
+import ist.civil.compose.resources.the_nsec_is_the_key_that_signs_as_you_this
+import ist.civil.compose.resources.this_device_holds_no_key_for_the_profile
+import ist.civil.compose.resources.unlocking_your_key
+import ist.civil.compose.resources.you_have_not_backed_up_your_nostr_secret_key
 import fr.acinq.phoenix.PhoenixGlobal
 import kotlinx.coroutines.flow.StateFlow
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.extensions.hexToNpubHrp
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.IdentityWriter
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.rememberNotifier
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.NostrSecretViewModel
-import mobi.giza.compose.ui.view.state.NostrSecretUIState
+import ist.civil.compose.extensions.hexToNpubHrp
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.IdentityWriter
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.rememberNotifier
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.NostrSecretViewModel
+import ist.civil.compose.ui.view.state.NostrSecretUIState
 
 /**
  * The nostr secret key behind a bare-key identity, shown once and on request.
@@ -457,7 +457,7 @@ private fun BackupCheckbox(
 @ConformancePreviews
 @Composable
 private fun NostrSecretScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             NostrSecretContent(
                 uiState = NostrSecretUIState.Revealed("nsec1" + "q".repeat(58)),

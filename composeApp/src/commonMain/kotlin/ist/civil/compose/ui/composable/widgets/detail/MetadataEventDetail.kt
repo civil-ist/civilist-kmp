@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.detail
+package ist.civil.compose.ui.composable.widgets.detail
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -40,36 +40,36 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalNostrEvent
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ImplementationPendingRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.model.MetadataEventDetailType
-import mobi.giza.compose.ui.view.model.MetadataEventDetailViewModel
-import mobi.giza.compose.ui.view.state.MetadataEventDetailUIState
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalNostrEvent
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
+import ist.civil.compose.ui.composable.navigation.routes.ImplementationPendingRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.model.MetadataEventDetailType
+import ist.civil.compose.ui.view.model.MetadataEventDetailViewModel
+import ist.civil.compose.ui.view.state.MetadataEventDetailUIState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.add_to_group
-import mobi.giza.compose.resources.block_user
-import mobi.giza.compose.resources.edit_profile
-import mobi.giza.compose.resources.follow
-import mobi.giza.compose.resources.follow_back
-import mobi.giza.compose.resources.send_message
-import mobi.giza.compose.resources.unfollow
+import ist.civil.compose.resources.add_to_group
+import ist.civil.compose.resources.block_user
+import ist.civil.compose.resources.edit_profile
+import ist.civil.compose.resources.follow
+import ist.civil.compose.resources.follow_back
+import ist.civil.compose.resources.send_message
+import ist.civil.compose.resources.unfollow
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -328,7 +328,7 @@ fun MetadataEventDetail(
 @Composable
 private fun MetadataEventEventDetailPreview() {
 
-    GizaTheme {
+    CivilistTheme {
         Surface(
             modifier = Modifier.padding(MaterialTheme.spacing.space250)
         ) {

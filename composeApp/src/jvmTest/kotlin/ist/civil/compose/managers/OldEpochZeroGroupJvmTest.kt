@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
@@ -16,7 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.extensions.exporterSecret
+import ist.civil.compose.extensions.exporterSecret
 
 /**
  * A room the old engine created and nobody has committed in yet still moves forward.

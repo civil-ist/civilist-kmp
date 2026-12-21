@@ -1,7 +1,7 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
-import mobi.giza.compose.database.repository.DisappearingSettingsStore
-import mobi.giza.compose.nostr.DisappearingMessages
+import ist.civil.compose.database.repository.DisappearingSettingsStore
+import ist.civil.compose.nostr.DisappearingMessages
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -12,21 +12,21 @@ import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip59Giftwrap.rumors.RumorAssembler
 import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlin.time.Clock
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.GroupInboxMessage
-import mobi.giza.compose.database.model.GroupInboxPublication
-import mobi.giza.compose.database.model.InboxKeyState
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationStatements
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
-import mobi.giza.compose.nostr.inbox.InboxConversation
-import mobi.giza.compose.nostr.inbox.InboxReplyManifest
-import mobi.giza.compose.nostr.inbox.InboxSeal
-import mobi.giza.compose.nostr.inbox.InboxWire
-import mobi.giza.compose.nostr.inbox.InboxWrap
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.GroupInboxMessage
+import ist.civil.compose.database.model.GroupInboxPublication
+import ist.civil.compose.database.model.InboxKeyState
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationStatements
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.nostr.inbox.InboxConversation
+import ist.civil.compose.nostr.inbox.InboxReplyManifest
+import ist.civil.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.nostr.inbox.InboxWire
+import ist.civil.compose.nostr.inbox.InboxWrap
 
 /**
  * The group answering from its inbox (docs/group-inbox.md, D10 to D13).
@@ -100,7 +100,7 @@ object InboxReplies {
      * verified 10044 across relays (`NostrEvent`) and any group announcement this device itself
      * participated in signing (`GroupSignedEvent`), falling back to their identity.
      */
-    suspend fun recipientOf(database: GizaDatabase, publicKey: HexKey): Recipient {
+    suspend fun recipientOf(database: CivilistDatabase, publicKey: HexKey): Recipient {
         val announcement = newestVerifiedEvent(database, publicKey, InboxAnnouncement.KEY_KIND) {
             InboxAnnouncement.announcedKeyOf(it) != null
         }
@@ -109,7 +109,7 @@ object InboxReplies {
     }
 
     private suspend fun newestVerifiedEvent(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         publicKey: HexKey,
         kind: Int,
         valid: (Event) -> Boolean,
@@ -128,7 +128,7 @@ object InboxReplies {
     }
 
     /** Whether [publicKey] has said, with a 10044, which key reads their mail (D13's warning when not). */
-    suspend fun hasAnnouncedKey(database: GizaDatabase, publicKey: HexKey): Boolean =
+    suspend fun hasAnnouncedKey(database: CivilistDatabase, publicKey: HexKey): Boolean =
         recipientOf(database, publicKey).announcement != null
 
     /**
@@ -137,7 +137,7 @@ object InboxReplies {
      * there is nothing to answer, or no announced key this device holds.
      */
     suspend fun propose(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         conversationId: String,
@@ -176,7 +176,7 @@ object InboxReplies {
      * proposed it, a wrap per seal owed to its recipient's relays and the group's copy filed as
      * an outgoing message at once. Every other admin's device files the copy when it arrives.
      */
-    suspend fun onSigned(database: GizaDatabase, session: FrostSigningSession, signedEvents: List<Event>) {
+    suspend fun onSigned(database: CivilistDatabase, session: FrostSigningSession, signedEvents: List<Event>) {
         // A reply's seals name the inbox key in an `n` tag; a seal without one is the group
         // writing by threshold ECDH, which `GroupDmSender` wraps (docs/group-threshold-ecdh.md).
         val seals = signedEvents.filter {
@@ -191,7 +191,7 @@ object InboxReplies {
      * the device that proposed a reply never got it out. New wraps of the same seals; the group's
      * side files them as the one message they are.
      */
-    suspend fun sendAgain(database: GizaDatabase, sessionId: String): Boolean {
+    suspend fun sendAgain(database: CivilistDatabase, sessionId: String): Boolean {
         val session = database.frostSigningSessionDao().getSessionById(sessionId) ?: return false
         val seals = database.groupSignedEventDao().getByChatRoomIdAndKind(session.chatRoomId, InboxSeal.KIND)
             .filter { it.frostSigningSessionId == sessionId }
@@ -201,7 +201,7 @@ object InboxReplies {
         return true
     }
 
-    private suspend fun wrapAndOwe(database: GizaDatabase, session: FrostSigningSession, seals: List<Event>) {
+    private suspend fun wrapAndOwe(database: CivilistDatabase, session: FrostSigningSession, seals: List<Event>) {
         val roomId = session.chatRoomId
         val signing = database.groupInboxDao().getSigning(session.id) ?: run {
             logger.w("Signed reply ${session.id.take(8)} has no manifest here; not sending it")
@@ -280,11 +280,11 @@ object InboxReplies {
 
     /** Where [publicKey] reads private mail: their 10050, as this device last heard it. */
     /** The inbox relays [publicKey] has announced, as this device has heard them; nothing if none. */
-    internal suspend fun announcedRelaysOf(database: GizaDatabase, publicKey: HexKey): List<NormalizedRelayUrl> =
+    internal suspend fun announcedRelaysOf(database: CivilistDatabase, publicKey: HexKey): List<NormalizedRelayUrl> =
         newestVerifiedEvent(database, publicKey, InboxAnnouncement.RELAYS_KIND) {
             InboxAnnouncement.groupRelaysOf(it.kind, it.tags, it.content) != null
         }?.let { InboxAnnouncement.groupRelaysOf(it.kind, it.tags, it.content) }.orEmpty()
 
-    private suspend fun relaysOf(database: GizaDatabase, publicKey: HexKey): List<NormalizedRelayUrl> =
+    private suspend fun relaysOf(database: CivilistDatabase, publicKey: HexKey): List<NormalizedRelayUrl> =
         announcedRelaysOf(database, publicKey).ifEmpty { null } ?: Relays.DefaultDMRelayList
 }

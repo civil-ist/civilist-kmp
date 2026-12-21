@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.groupdm
+package ist.civil.compose.nostr.groupdm
 
 /**
  * Why a device is asked to multiply by a point, which fixes what it must hold first (D5 of

@@ -1,18 +1,18 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.phoenix.data.WalletId
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.identity.CredentialProblem
-import mobi.giza.compose.identity.IdentityWriter
-import mobi.giza.compose.identity.SignInCredential
-import mobi.giza.compose.identity.StoredIdentity
-import mobi.giza.compose.identity.remote.RemoteSignerConfig
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.identity.recoverycode.RecoveryCode
-import mobi.giza.compose.ui.view.state.SignInToProfileUIState
+import ist.civil.compose.identity.CredentialProblem
+import ist.civil.compose.identity.IdentityWriter
+import ist.civil.compose.identity.SignInCredential
+import ist.civil.compose.identity.StoredIdentity
+import ist.civil.compose.identity.remote.RemoteSignerConfig
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.identity.recoverycode.RecoveryCode
+import ist.civil.compose.ui.view.state.SignInToProfileUIState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import kotlin.test.assertIs
 import kotlin.test.Test

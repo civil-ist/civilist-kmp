@@ -44,7 +44,7 @@ does not show a second mark for it.
 ## Where Giza is today
 
 Most of the "sent to a relay" plumbing already exists. Nothing records delivery to a recipient.
-All paths below are under `composeApp/src/commonMain/kotlin/mobi/giza/compose/`.
+All paths below are under `composeApp/src/commonMain/kotlin/ist/civil/compose/`.
 
 - **The outbound queue already records relay acceptance.** Each relay gets its own
   `BroadcastNostrEventRequest` row with one of these states: `pending`, `processing`,

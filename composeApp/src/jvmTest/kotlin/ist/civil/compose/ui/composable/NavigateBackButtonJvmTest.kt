@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -6,15 +6,15 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.DkgRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.state.ChatRoomMessagingUIState
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.DkgRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.state.ChatRoomMessagingUIState
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -70,7 +70,7 @@ class NavigateBackButtonJvmTest {
 
     @Composable
     private fun Chat(onNavigateBack: (() -> Unit)?) {
-        GizaTheme {
+        CivilistTheme {
             ProvideSnackbarHost {
                 ChatRoomMessagingScreen(
                     activeUserPublicKey = "a".repeat(64),
@@ -102,7 +102,7 @@ class NavigateBackButtonJvmTest {
 
     @Composable
     private fun Placeholder(onNavigateBack: (() -> Unit)?) {
-        GizaTheme {
+        CivilistTheme {
             ProvideSnackbarHost {
                 ImplementationPendingScreen(text = "Learn more", onNavigateBack = onNavigateBack)
             }

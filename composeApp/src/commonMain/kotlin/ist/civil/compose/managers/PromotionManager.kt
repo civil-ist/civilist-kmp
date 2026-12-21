@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
@@ -25,24 +25,24 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.GovernanceProposal
-import mobi.giza.compose.database.model.GovernanceProposalStage
-import mobi.giza.compose.database.model.GroupKeyState
-import mobi.giza.compose.database.model.KeyShareGeneration
-import mobi.giza.compose.database.model.KeyShareMember
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.ShareGenerationState
-import mobi.giza.compose.database.model.types.ShareStanding
-import mobi.giza.compose.exceptions.MarmotMissingChatGroupException
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.frost.PromotionEvents
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.GovernanceProposal
+import ist.civil.compose.database.model.GovernanceProposalStage
+import ist.civil.compose.database.model.GroupKeyState
+import ist.civil.compose.database.model.KeyShareGeneration
+import ist.civil.compose.database.model.KeyShareMember
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.ShareGenerationState
+import ist.civil.compose.database.model.types.ShareStanding
+import ist.civil.compose.exceptions.MarmotMissingChatGroupException
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.frost.PromotionEvents
 
 /**
  * Making a member an admin of a keyed room, which makes them a holder of its key
@@ -85,7 +85,7 @@ object PromotionManager {
      * applied; anything else -- an id already there, a table that would hash
      * differently -- is left alone.
      */
-    suspend fun enrollNewId(database: GizaDatabase, state: GroupKeyState, binding: GroupKeyStateEvent.MemberBinding) {
+    suspend fun enrollNewId(database: CivilistDatabase, state: GroupKeyState, binding: GroupKeyStateEvent.MemberBinding) {
         val generation = state.generation ?: return
         val key = database.dkgSessionDao().getSessionById(state.dkgSessionId) ?: return
         val row = database.keyShareDao().getGeneration(key.id, generation) ?: return
@@ -121,7 +121,7 @@ object PromotionManager {
      * Offers [target] the role of admin in [localChatRoom], as [me]. Refused, in words
      * a person can act on, where the room or its key cannot take a new admin.
      */
-    suspend fun offer(database: GizaDatabase, localChatRoom: LocalChatRoom, me: HexKey, target: HexKey, nostrPrivateKey: ByteArray? = null): HexKey {
+    suspend fun offer(database: CivilistDatabase, localChatRoom: LocalChatRoom, me: HexKey, target: HexKey, nostrPrivateKey: ByteArray? = null): HexKey {
         val group = database.marmotEngine.groupFor(localChatRoom.routingId)
             ?: throw MarmotMissingChatGroupException("No live group for ${localChatRoom.chatRoom.id}")
         check(AdminGovernance.keyedChangesAllowed(group)) { "This group's admins can't be changed from this device" }
@@ -216,7 +216,7 @@ object PromotionManager {
      * for members removed from the MLS group, so a later re-add cannot silently reuse
      * prior consent.
      */
-    suspend fun invalidateForMembers(database: GizaDatabase, chatRoomId: String, removedMembers: Set<HexKey>) {
+    suspend fun invalidateForMembers(database: CivilistDatabase, chatRoomId: String, removedMembers: Set<HexKey>) {
         if (removedMembers.isEmpty()) return
         val normalizedRemoved = removedMembers.map { it.lowercase() }.toSet()
         val events = database.marmotInnerEventDao().getByChatRoomAndKinds(
@@ -242,7 +242,7 @@ object PromotionManager {
         }
     }
 
-    private suspend fun deleteOfferAndAcceptances(database: GizaDatabase, chatRoomId: String, offerId: HexKey) {
+    private suspend fun deleteOfferAndAcceptances(database: CivilistDatabase, chatRoomId: String, offerId: HexKey) {
         database.marmotInnerEventDao().deleteById(offerId)
         database.marmotInnerEventDao()
             .getByChatRoomAndKinds(chatRoomId, listOf(PromotionEvents.ACCEPT))
@@ -251,7 +251,7 @@ object PromotionManager {
     }
 
     private suspend fun resolveRoomAndGroupOrNull(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRoomId: String,
     ): Pair<LocalChatRoom, MlsGroup>? {
         val room = database.chatRoomDao().findChatRoomById(chatRoomId) ?: return null
@@ -298,7 +298,7 @@ object PromotionManager {
     /** An offer to [me] in [chatRoomId] that has not been answered, if there is one. */
     data class Offer(val id: HexKey, val from: HexKey)
 
-    suspend fun pendingOffer(database: GizaDatabase, chatRoomId: String, me: HexKey): Offer? {
+    suspend fun pendingOffer(database: CivilistDatabase, chatRoomId: String, me: HexKey): Offer? {
         val (room, group) = resolveRoomAndGroupOrNull(database, chatRoomId) ?: return null
         val events = database.marmotInnerEventDao().getByChatRoomAndKinds(chatRoomId, listOf(PromotionEvents.OFFER, PromotionEvents.ACCEPT))
         val answered = events.filter { it.kind == PromotionEvents.ACCEPT && it.publicKey == me }
@@ -317,7 +317,7 @@ object PromotionManager {
      * Who in [chatRoomId] has been offered admin, by anyone, and has not answered:
      * a second offer would only ask them twice. docs/member-row-actions.md, Phase 5.
      */
-    suspend fun unansweredOfferTargets(database: GizaDatabase, chatRoomId: String): Set<HexKey> {
+    suspend fun unansweredOfferTargets(database: CivilistDatabase, chatRoomId: String): Set<HexKey> {
         val (room, group) = resolveRoomAndGroupOrNull(database, chatRoomId) ?: return emptySet()
         val events = database.marmotInnerEventDao().getByChatRoomAndKinds(chatRoomId, listOf(PromotionEvents.OFFER, PromotionEvents.ACCEPT))
         val answered = events.filter { it.kind == PromotionEvents.ACCEPT }
@@ -338,7 +338,7 @@ object PromotionManager {
      * Accepts [offerId], as [me], naming the ChillDKG host key that shares sent to
      * this device will be sealed to: derived from the account key, as a ceremony's is.
      */
-    suspend fun accept(database: GizaDatabase, localChatRoom: LocalChatRoom, me: HexKey, nostrPrivateKey: ByteArray, offerId: HexKey) {
+    suspend fun accept(database: CivilistDatabase, localChatRoom: LocalChatRoom, me: HexKey, nostrPrivateKey: ByteArray, offerId: HexKey) {
         check(ExperimentalFeatures.shareRefresh) { "This build does not take part in enrollment" }
         val room = database.chatRoomDao().findChatRoomById(localChatRoom.chatRoom.id) ?: localChatRoom
         val group = (if (room.routings.isNotEmpty()) database.marmotEngine.groupFor(room.routingId) else null)
@@ -393,7 +393,7 @@ object PromotionManager {
      * [AdminGovernance.stepDownProposer]'s device proposes it, as that admin pressing
      * **Remove as admin** would. Nothing is committed here.
      */
-    suspend fun requestStepDown(database: GizaDatabase, localChatRoom: LocalChatRoom, me: HexKey): HexKey {
+    suspend fun requestStepDown(database: CivilistDatabase, localChatRoom: LocalChatRoom, me: HexKey): HexKey {
         val group = database.marmotEngine.groupFor(localChatRoom.routingId)
             ?: throw MarmotMissingChatGroupException("No live group for ${localChatRoom.chatRoom.id}")
         check(me in group.currentAdminIdentities()) { "You're not an admin of this group" }
@@ -418,7 +418,7 @@ object PromotionManager {
      *
      * @return how many demotions were proposed.
      */
-    suspend fun followStepDowns(database: GizaDatabase, me: HexKey): Int {
+    suspend fun followStepDowns(database: CivilistDatabase, me: HexKey): Int {
         var proposed = 0
         database.marmotInnerEventDao().getByKinds(listOf(PromotionEvents.STEP_DOWN)).forEach { request ->
             val requester = request.publicKey
@@ -460,7 +460,7 @@ object PromotionManager {
      * the offer started was abandoned or failed: the offer ends, said once, and is
      * dropped on this device, as a step-down request is once used.
      */
-    suspend fun readyToPropose(database: GizaDatabase, localChatRoom: LocalChatRoom, me: HexKey, offer: MarmotInnerEvent): Boolean {
+    suspend fun readyToPropose(database: CivilistDatabase, localChatRoom: LocalChatRoom, me: HexKey, offer: MarmotInnerEvent): Boolean {
         val target = PromotionEvents.value(offer.tags, PromotionEvents.TARGET_TAG)
         val group = (if (localChatRoom.routings.isNotEmpty()) database.marmotEngine.groupFor(localChatRoom.routingId) else null)
             ?: localChatRoom.chatRoom.toMlsGroup()
@@ -490,7 +490,7 @@ object PromotionManager {
     }
 
     /** This device's offers that have been accepted and not yet proposed, with their acceptance. */
-    suspend fun acceptedOffers(database: GizaDatabase, me: HexKey): List<Pair<MarmotInnerEvent, MarmotInnerEvent>> {
+    suspend fun acceptedOffers(database: CivilistDatabase, me: HexKey): List<Pair<MarmotInnerEvent, MarmotInnerEvent>> {
         val events = database.marmotInnerEventDao().getByKinds(listOf(PromotionEvents.OFFER, PromotionEvents.ACCEPT))
         val proposed = database.governanceProposalDao().getAll()
             .filter { it.stage != GovernanceProposalStage.STALE }
@@ -528,7 +528,7 @@ object PromotionManager {
      * the next participant id to them, with that id's public share in the table.
      */
     suspend fun propose(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         me: HexKey,
         offer: MarmotInnerEvent,
@@ -599,7 +599,7 @@ object PromotionManager {
     // ---- 4. the handover, once the change lands --------------------------------------------------------------------
 
     /** This device's promotions that have landed and not yet been handed over. */
-    suspend fun handoversOwed(database: GizaDatabase): List<GovernanceProposal> =
+    suspend fun handoversOwed(database: CivilistDatabase): List<GovernanceProposal> =
         database.governanceProposalDao().getAll().filter { proposal ->
             proposal.promotionOfferId != null && (
                 proposal.stage == GovernanceProposalStage.APPLIED ||
@@ -612,7 +612,7 @@ object PromotionManager {
      * generation the group signs with, and the key state that binds their id, as the
      * group signed it. Marks [proposal] done.
      */
-    suspend fun handover(database: GizaDatabase, proposal: GovernanceProposal, me: HexKey) {
+    suspend fun handover(database: CivilistDatabase, proposal: GovernanceProposal, me: HexKey) {
         val offer = database.marmotInnerEventDao().getById(proposal.promotionOfferId ?: return) ?: return
         val target = PromotionEvents.value(offer.tags, PromotionEvents.TARGET_TAG) ?: return
         val content = handoverContent(database, proposal.chatRoomId) ?: return
@@ -625,7 +625,7 @@ object PromotionManager {
      * roster of the generation the group signs with, and the key state as the group
      * signed it. Null when this device holds no key for the room or no signed state.
      */
-    suspend fun handoverContent(database: GizaDatabase, chatRoomId: String): String? {
+    suspend fun handoverContent(database: CivilistDatabase, chatRoomId: String): String? {
         val key = FrostSigningManager.completedKey(database, chatRoomId) ?: return null
         val shares = ShareGenerations.active(database, key)
         val table = shares.publicShares ?: return null
@@ -651,7 +651,7 @@ object PromotionManager {
     // ---- 5. the new admin's device ----------------------------------------------------------------------------------
 
     /** Handovers to [me] this device has not acted on: no enrollment of its own for that (key, generation, id) yet. */
-    suspend fun handoversToMe(database: GizaDatabase, me: HexKey): List<MarmotInnerEvent> =
+    suspend fun handoversToMe(database: CivilistDatabase, me: HexKey): List<MarmotInnerEvent> =
         database.marmotInnerEventDao().getByKinds(listOf(PromotionEvents.HANDOVER)).filter { handover ->
             PromotionEvents.value(handover.tags, PromotionEvents.TARGET_TAG) == me && handover.publicKey != me &&
                 runCatching {
@@ -676,7 +676,7 @@ object PromotionManager {
      * that derives the room, the table has to hash to what it names, and it has to
      * bind the next id to this account under this device's host key.
      */
-    suspend fun takeHandover(database: GizaDatabase, localChatRoom: LocalChatRoom, me: HexKey, nostrPrivateKey: ByteArray, handover: MarmotInnerEvent) {
+    suspend fun takeHandover(database: CivilistDatabase, localChatRoom: LocalChatRoom, me: HexKey, nostrPrivateKey: ByteArray, handover: MarmotInnerEvent) {
         val json = Json.parseToJsonElement(handover.content).jsonObject
         val keyId = json["key"]!!.jsonPrimitive.content
         val generation = json["generation"]!!.jsonPrimitive.int
@@ -765,7 +765,7 @@ object PromotionManager {
      * handover so this device's public-share table and roster include the newly enrolled id
      * and can answer their repair request.
      */
-    suspend fun applyPeerHandoverKeyStates(database: GizaDatabase, me: HexKey) {
+    suspend fun applyPeerHandoverKeyStates(database: CivilistDatabase, me: HexKey) {
         database.marmotInnerEventDao().getByKinds(listOf(PromotionEvents.HANDOVER)).forEach { handover ->
             if (handover.publicKey == me) return@forEach
             if (PromotionEvents.value(handover.tags, PromotionEvents.TARGET_TAG) == me) return@forEach
@@ -789,7 +789,7 @@ object PromotionManager {
     // ---- plumbing ----------------------------------------------------------------------------------------------------
 
     /** Puts an inner event on the outbound queue, as every manager's messages go. Returns its id. */
-    private suspend fun send(database: GizaDatabase, chatRoomId: String, me: HexKey, kind: Int, content: String, tags: Array<Array<String>>): HexKey {
+    private suspend fun send(database: CivilistDatabase, chatRoomId: String, me: HexKey, kind: Int, content: String, tags: Array<Array<String>>): HexKey {
         val createdAt = Clock.System.now().epochSeconds
         val id = EventHasher.hashId(pubKey = me, createdAt = createdAt, kind = kind, tags = tags, content = content)
         database.marmotInnerEventDao().upsert(
@@ -801,7 +801,7 @@ object PromotionManager {
         return id
     }
 
-    private suspend fun announce(database: GizaDatabase, chatRoomId: String, me: HexKey, type: String, content: String) {
+    private suspend fun announce(database: CivilistDatabase, chatRoomId: String, me: HexKey, type: String, content: String) {
         database.chatMessageDao().upsert(
             ChatMessage(
                 content = content, messageType = type, chatRoomId = chatRoomId, senderPublicKey = me,
@@ -810,6 +810,6 @@ object PromotionManager {
         )
     }
 
-    private suspend fun nameOf(database: GizaDatabase, publicKey: HexKey): String =
+    private suspend fun nameOf(database: CivilistDatabase, publicKey: HexKey): String =
         database.profileDao().getProfileByPublicKey(publicKey)?.humanReadableNameOrPubkey() ?: publicKey.take(8)
 }

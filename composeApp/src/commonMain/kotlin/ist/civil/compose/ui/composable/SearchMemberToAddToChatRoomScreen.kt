@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,47 +43,47 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.title
-import mobi.giza.compose.extensions.shortened
-import mobi.giza.compose.extensions.toNpub
-import mobi.giza.compose.getPlatform
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.clear_search
-import mobi.giza.compose.resources.currently_no_contacts_please_search_and_chat
-import mobi.giza.compose.resources.invite_contact_ready
-import mobi.giza.compose.resources.invite_contacts_count
-import mobi.giza.compose.resources.invite_contacts_count_ready
-import mobi.giza.compose.resources.invite_contacts_n_matches
-import mobi.giza.compose.resources.invite_contacts_one_match
-import mobi.giza.compose.resources.invite_contacts_showing_of
-import mobi.giza.compose.resources.invite_new_member_to
-import mobi.giza.compose.resources.invite_new_member_to_chat
-import mobi.giza.compose.resources.no_matching_contacts
-import mobi.giza.compose.resources.ready_to_invite
-import mobi.giza.compose.resources.search_member_functionality
-import mobi.giza.compose.resources.search_message_functionality_will_be_here
-import mobi.giza.compose.resources.search_name_nip05_or_npub
-import mobi.giza.compose.resources.show_all_contacts
-import mobi.giza.compose.ui.composable.navigation.routes.AddMemberToChatRoomConfirmationRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.VerticalLazyListScrollbar
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.SearchMemberToAddToChatRoomViewModel
-import mobi.giza.compose.ui.view.state.SearchMemberToAddToChatRoomUIState
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.title
+import ist.civil.compose.extensions.shortened
+import ist.civil.compose.extensions.toNpub
+import ist.civil.compose.getPlatform
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.clear_search
+import ist.civil.compose.resources.currently_no_contacts_please_search_and_chat
+import ist.civil.compose.resources.invite_contact_ready
+import ist.civil.compose.resources.invite_contacts_count
+import ist.civil.compose.resources.invite_contacts_count_ready
+import ist.civil.compose.resources.invite_contacts_n_matches
+import ist.civil.compose.resources.invite_contacts_one_match
+import ist.civil.compose.resources.invite_contacts_showing_of
+import ist.civil.compose.resources.invite_new_member_to
+import ist.civil.compose.resources.invite_new_member_to_chat
+import ist.civil.compose.resources.no_matching_contacts
+import ist.civil.compose.resources.ready_to_invite
+import ist.civil.compose.resources.search_member_functionality
+import ist.civil.compose.resources.search_message_functionality_will_be_here
+import ist.civil.compose.resources.search_name_nip05_or_npub
+import ist.civil.compose.resources.show_all_contacts
+import ist.civil.compose.ui.composable.navigation.routes.AddMemberToChatRoomConfirmationRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.VerticalLazyListScrollbar
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.SearchMemberToAddToChatRoomViewModel
+import ist.civil.compose.ui.view.state.SearchMemberToAddToChatRoomUIState
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -403,7 +403,7 @@ fun SearchMemberToAddToChatRoomScreen(
 @ConformancePreviews
 @Composable
 private fun ChatRoomDetailScreenPreview() {
-    GizaTheme {
+    CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {

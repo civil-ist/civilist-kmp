@@ -1,4 +1,4 @@
-package mobi.giza.compose.extensions
+package ist.civil.compose.extensions
 
 import fr.acinq.phoenix.PhoenixGlobal
 import fr.acinq.phoenix.utils.preferences.GlobalPrefs

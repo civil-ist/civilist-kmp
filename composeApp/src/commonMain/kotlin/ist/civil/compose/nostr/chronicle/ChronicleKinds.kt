@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.chronicle
+package ist.civil.compose.nostr.chronicle
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.Kind

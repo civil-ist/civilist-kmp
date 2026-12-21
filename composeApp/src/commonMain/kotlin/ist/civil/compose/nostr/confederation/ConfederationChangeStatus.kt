@@ -1,9 +1,9 @@
-package mobi.giza.compose.nostr.confederation
+package ist.civil.compose.nostr.confederation
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements.Answer
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements.Change
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements.Voucher
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatements.Answer
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatements.Change
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatements.Voucher
 
 /**
  * Where a proposal for a confederation to sign something stands (docs/confederation-profile.md, D4;

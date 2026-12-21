@@ -1,4 +1,4 @@
-package mobi.giza.compose.network.sockets
+package ist.civil.compose.network.sockets
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

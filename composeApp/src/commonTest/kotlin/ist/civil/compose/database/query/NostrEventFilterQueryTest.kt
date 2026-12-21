@@ -1,7 +1,7 @@
-package mobi.giza.compose.database.query
+package ist.civil.compose.database.query
 
 import androidx.sqlite.SQLiteStatement
-import mobi.giza.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.database.model.types.SynchronizationFilter
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant

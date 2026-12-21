@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,19 +35,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import com.vitorpamplona.quartz.nip46RemoteSigner.signer.NostrSignerRemote
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.IdentityWriter
-import mobi.giza.compose.identity.SeedCredentials
-import mobi.giza.compose.identity.StoredIdentity
-import mobi.giza.compose.identity.recoverycode.RecoveryCode
-import mobi.giza.compose.identity.remote.DecryptRemoteSignersResult
-import mobi.giza.compose.identity.remote.HostKeySeedStore
-import mobi.giza.compose.identity.remote.RemoteSignerConfig
-import mobi.giza.compose.identity.remote.RemoteSignerKind
-import mobi.giza.compose.identity.remote.RemoteSignerPool
-import mobi.giza.compose.identity.remote.RemoteSignerStore
-import mobi.giza.compose.identity.remote.createNip55Signer
-import mobi.giza.compose.identity.remote.detachNip55Signer
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.IdentityWriter
+import ist.civil.compose.identity.SeedCredentials
+import ist.civil.compose.identity.StoredIdentity
+import ist.civil.compose.identity.recoverycode.RecoveryCode
+import ist.civil.compose.identity.remote.DecryptRemoteSignersResult
+import ist.civil.compose.identity.remote.HostKeySeedStore
+import ist.civil.compose.identity.remote.RemoteSignerConfig
+import ist.civil.compose.identity.remote.RemoteSignerKind
+import ist.civil.compose.identity.remote.RemoteSignerPool
+import ist.civil.compose.identity.remote.RemoteSignerStore
+import ist.civil.compose.identity.remote.createNip55Signer
+import ist.civil.compose.identity.remote.detachNip55Signer
 
 sealed class WritingSeedState {
     data object Init : WritingSeedState()
@@ -78,7 +78,7 @@ expect suspend fun saveAvailableWalletMeta(
 class SovereignWalletViewModel(
     val phoenixGlobal: PhoenixGlobal,
     /**
-     * Where [activeIdentity] is kept. The process's `GizaRuntime` passes its own, so the engines
+     * Where [activeIdentity] is kept. The process's `CivilistRuntime` passes its own, so the engines
      * that outlive this view model follow the identity it sets; a test passes nothing.
      */
     activeIdentityState: MutableStateFlow<Identity?> = MutableStateFlow(null),
@@ -125,17 +125,17 @@ class SovereignWalletViewModel(
     private val _activeIdentity = activeIdentityState
     val activeIdentity = _activeIdentity.asStateFlow()
 
-    var walletUIState: mobi.giza.compose.ui.view.state.SovereignWalletUIState by mutableStateOf(
-        mobi.giza.compose.ui.view.state.SovereignWalletUIState.Loading)
+    var walletUIState: ist.civil.compose.ui.view.state.SovereignWalletUIState by mutableStateOf(
+        ist.civil.compose.ui.view.state.SovereignWalletUIState.Loading)
         private set
 
     fun retryLoad() {
-        walletUIState = mobi.giza.compose.ui.view.state.SovereignWalletUIState.Loading
+        walletUIState = ist.civil.compose.ui.view.state.SovereignWalletUIState.Loading
     }
 
 
     fun loadSovereignData(walletId: WalletId) {
-        walletUIState = mobi.giza.compose.ui.view.state.SovereignWalletUIState.Success(
+        walletUIState = ist.civil.compose.ui.view.state.SovereignWalletUIState.Success(
             publicKey = walletId.nodeIdHash,
             balanceInSatoshis = 0 // TODO: Get balance...
         )
@@ -406,7 +406,7 @@ class SovereignWalletViewModel(
                         phoenixGlobal = phoenixGlobal,
                         walletId = walletId,
                         name = null,
-                        avatar = mobi.giza.compose.ui.composable.widgets.wallet.WalletAvatars.list.random(),
+                        avatar = ist.civil.compose.ui.composable.widgets.wallet.WalletAvatars.list.random(),
                         isHidden = false
                     )
                 }
@@ -475,7 +475,7 @@ class SovereignWalletViewModel(
     }
 
     fun getGlobalPrefs(): GlobalPrefs {
-        return mobi.giza.compose.extensions.getGlobalPrefs(
+        return ist.civil.compose.extensions.getGlobalPrefs(
             phoenixGlobal
         )
     }

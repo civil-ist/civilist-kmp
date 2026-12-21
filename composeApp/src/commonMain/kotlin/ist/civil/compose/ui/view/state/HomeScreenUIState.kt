@@ -1,9 +1,9 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 
 sealed interface HomeScreenUIState {
     data class Loaded(
-        val profileWithFollowing: mobi.giza.compose.database.model.intermdiate.LocalProfileWithFollowing
+        val profileWithFollowing: ist.civil.compose.database.model.intermdiate.LocalProfileWithFollowing
     ): HomeScreenUIState
 
     data object Error: HomeScreenUIState

@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
@@ -63,10 +63,10 @@ data class GiftWrapSeal(
     override val savedAt: Instant = Clock.System.now(),
     override val viewedAt: Instant? = null,
     override val deletedAt: Instant? = null, // Who this message should be seen by (used to derive conversationId)
-): mobi.giza.compose.database.model.traits.TimestampedEntity,
-    mobi.giza.compose.database.model.traits.LocalStoreEntity,
-    mobi.giza.compose.database.model.traits.UserViewableEntity,
-    mobi.giza.compose.database.model.traits.SoftDeletableEntity {
+): ist.civil.compose.database.model.traits.TimestampedEntity,
+    ist.civil.compose.database.model.traits.LocalStoreEntity,
+    ist.civil.compose.database.model.traits.UserViewableEntity,
+    ist.civil.compose.database.model.traits.SoftDeletableEntity {
 
     @Ignore
     private val logger = Logger.withTag("GiftWrapMessage")

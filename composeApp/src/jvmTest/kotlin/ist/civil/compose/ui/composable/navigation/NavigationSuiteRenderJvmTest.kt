@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.navigation
+package ist.civil.compose.ui.composable.navigation
 
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -14,12 +14,12 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import mobi.giza.compose.ui.composable.navigation.routes.ActiveProfileRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
-import mobi.giza.compose.ui.composable.navigation.routes.HomeRoute
-import mobi.giza.compose.ui.composable.navigation.routes.SearchRoute
-import mobi.giza.compose.ui.theme.Breakpoint
-import mobi.giza.compose.ui.theme.GizaTheme
+import ist.civil.compose.ui.composable.navigation.routes.ActiveProfileRoute
+import ist.civil.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
+import ist.civil.compose.ui.composable.navigation.routes.HomeRoute
+import ist.civil.compose.ui.composable.navigation.routes.SearchRoute
+import ist.civil.compose.ui.theme.Breakpoint
+import ist.civil.compose.ui.theme.CivilistTheme
 import kotlin.test.Test
 
 /**
@@ -122,7 +122,7 @@ class NavigationSuiteRenderJvmTest {
     /**
      * The three top-level routes and one pushed route, each rendering only its own name.
      *
-     * A stand-in for the app's graph rather than the graph itself: `GizaNavHost` builds
+     * A stand-in for the app's graph rather than the graph itself: `CivilistNavHost` builds
      * a database, six repositories and four view models on the way to its first screen,
      * and none of that decides whether the navigation component appears.
      */
@@ -131,8 +131,8 @@ class NavigationSuiteRenderJvmTest {
         profileNostrEventId: String?,
         navController: NavHostController = rememberNavController(),
     ) {
-        GizaTheme {
-            GizaNavigationSuite(
+        CivilistTheme {
+            CivilistNavigationSuite(
                 navController = navController,
                 breakpoint = Breakpoint.Large,
                 activeUserPublicKey = publicKey,

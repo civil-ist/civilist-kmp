@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room3.useWriterConnection
@@ -39,28 +39,28 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.model.Confederation
-import mobi.giza.compose.database.model.ConfederationCarry
-import mobi.giza.compose.database.model.ConfederationCeremonyStage
-import mobi.giza.compose.database.model.ConfederationSigningAttempt
-import mobi.giza.compose.database.model.ConfederationSigningStage
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.database.repository.DatabaseGroupInboxRepository
-import mobi.giza.compose.database.repository.DatabaseNostrRepository
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.IdentityKind
-import mobi.giza.compose.identity.toKeyPair
-import mobi.giza.compose.identity.toWalletId
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements
-import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
-import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
-import mobi.giza.compose.nostr.inbox.InboxSeal
-import mobi.giza.compose.nostr.inbox.InboxWire
-import mobi.giza.compose.nostr.inbox.InboxWrap
+import ist.civil.compose.database.model.Confederation
+import ist.civil.compose.database.model.ConfederationCarry
+import ist.civil.compose.database.model.ConfederationCeremonyStage
+import ist.civil.compose.database.model.ConfederationSigningAttempt
+import ist.civil.compose.database.model.ConfederationSigningStage
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.repository.DatabaseGroupInboxRepository
+import ist.civil.compose.database.repository.DatabaseNostrRepository
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.IdentityKind
+import ist.civil.compose.identity.toKeyPair
+import ist.civil.compose.identity.toWalletId
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatements
+import ist.civil.compose.nostr.confederation.ConfederationRitualEvents
+import ist.civil.compose.nostr.confederation.ConfederationSigningEvents
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.nostr.inbox.InboxWire
+import ist.civil.compose.nostr.inbox.InboxWrap
 import okio.Path.Companion.toPath
 
 /**

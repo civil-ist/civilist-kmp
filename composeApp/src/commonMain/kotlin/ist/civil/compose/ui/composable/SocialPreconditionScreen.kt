@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,21 +20,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.invite_a_friend
-import mobi.giza.compose.resources.skip_for_now
-import mobi.giza.compose.resources.tell_friends_to_join_you_so_your_feed_stays
-import mobi.giza.compose.resources.view_and_accept_invites_you_may_have
-import mobi.giza.compose.resources.view_invites
-import mobi.giza.compose.resources.who_will_you_be_passing_the_aux_to
+import ist.civil.compose.resources.invite_a_friend
+import ist.civil.compose.resources.skip_for_now
+import ist.civil.compose.resources.tell_friends_to_join_you_so_your_feed_stays
+import ist.civil.compose.resources.view_and_accept_invites_you_may_have
+import ist.civil.compose.resources.view_invites
+import ist.civil.compose.resources.who_will_you_be_passing_the_aux_to
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.buttons.ExtendedFab
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.buttons.ExtendedFab
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @Composable
 fun SocialPreconditionScreen(
@@ -124,7 +124,7 @@ fun SocialPreconditionScreen(
 @ConformancePreviews
 @Composable
 private fun SocialPreconditionScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.padding(MaterialTheme.spacing.space250)
         ) {

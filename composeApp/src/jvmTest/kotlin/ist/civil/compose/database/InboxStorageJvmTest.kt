@@ -1,4 +1,4 @@
-package mobi.giza.compose.database
+package ist.civil.compose.database
 
 import androidx.room3.Room
 import kotlin.test.AfterTest
@@ -10,19 +10,19 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.GroupInboxMessage
-import mobi.giza.compose.database.model.GroupInboxWrap
-import mobi.giza.compose.database.model.InboxKey
-import mobi.giza.compose.database.model.InboxKeyCeremony
-import mobi.giza.compose.database.model.InboxKeyCeremonyMessage
-import mobi.giza.compose.database.model.InboxKeyCeremonyStage
-import mobi.giza.compose.database.model.InboxKeyState
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.GroupInboxMessage
+import ist.civil.compose.database.model.GroupInboxWrap
+import ist.civil.compose.database.model.InboxKey
+import ist.civil.compose.database.model.InboxKeyCeremony
+import ist.civil.compose.database.model.InboxKeyCeremonyMessage
+import ist.civil.compose.database.model.InboxKeyCeremonyStage
+import ist.civil.compose.database.model.InboxKeyState
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.nostr.inbox.InboxKeyRitualEvents
 
 /**
  * Where a group's inbox is kept (docs/group-inbox.md, Phase 3): redelivery changes nothing,
@@ -30,7 +30,7 @@ import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
  * threshold-1 key.
  */
 class InboxStorageJvmTest {
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
     private val room = "f".repeat(64)
     private val admin = "a".repeat(64)
 

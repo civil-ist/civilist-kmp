@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.confederation.tags
+package ist.civil.compose.nostr.confederation.tags
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.has

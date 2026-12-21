@@ -1,21 +1,21 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSignerMessage
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSignerMessage
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.types.FrostSigningStage
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -37,8 +37,8 @@ import kotlin.time.Instant
  */
 class FrostSigningSessionDaoJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val db: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
 
     @AfterTest

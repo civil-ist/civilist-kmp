@@ -1,13 +1,13 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import mobi.giza.compose.nostr.DisappearingMessages
-import mobi.giza.compose.ui.composable.DisappearingLength.Unit.DAYS
-import mobi.giza.compose.ui.composable.DisappearingLength.Unit.HOURS
-import mobi.giza.compose.ui.composable.DisappearingLength.Unit.MINUTES
-import mobi.giza.compose.ui.composable.DisappearingLength.Unit.WEEKS
+import ist.civil.compose.nostr.DisappearingMessages
+import ist.civil.compose.ui.composable.DisappearingLength.Unit.DAYS
+import ist.civil.compose.ui.composable.DisappearingLength.Unit.HOURS
+import ist.civil.compose.ui.composable.DisappearingLength.Unit.MINUTES
+import ist.civil.compose.ui.composable.DisappearingLength.Unit.WEEKS
 
 /** docs/disappearing-messages.md, Phase 6: how a length reads, and what the custom dialog accepts (D3). */
 class DisappearingLengthJvmTest {

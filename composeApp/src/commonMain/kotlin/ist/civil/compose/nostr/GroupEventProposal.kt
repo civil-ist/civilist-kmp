@@ -1,7 +1,7 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
-import mobi.giza.compose.managers.GroupStatementRefusal
-import mobi.giza.compose.network.serialization.CommonJson
+import ist.civil.compose.managers.GroupStatementRefusal
+import ist.civil.compose.network.serialization.CommonJson
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent

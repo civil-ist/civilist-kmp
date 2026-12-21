@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip44Encryption.Nip44
@@ -12,13 +12,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.model.StoredSecret
-import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
-import mobi.giza.compose.database.model.types.StoredSecretState
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
-import mobi.giza.compose.nostr.storedsecret.StoredSecretType
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.model.StoredSecret
+import ist.civil.compose.database.model.types.StoredSecretRecoveryState
+import ist.civil.compose.database.model.types.StoredSecretState
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.storedsecret.StoredSecretEvents
+import ist.civil.compose.nostr.storedsecret.StoredSecretType
 
 /**
  * Phase 10 of docs/group-stored-secrets.md: opening a stored secret for one holder once `t`

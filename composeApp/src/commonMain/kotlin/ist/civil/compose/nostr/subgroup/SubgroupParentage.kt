@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.subgroup
+package ist.civil.compose.nostr.subgroup
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey

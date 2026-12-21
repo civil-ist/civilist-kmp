@@ -1,11 +1,11 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
-import mobi.giza.compose.hermes.HermesModelInfo
-import mobi.giza.compose.hermes.HermesProfile
-import mobi.giza.compose.hermes.HermesProviderInfo
-import mobi.giza.compose.hermes.HermesStartResult
-import mobi.giza.compose.hermes.HermesStatusResult
-import mobi.giza.compose.hermes.HermesValidation
+import ist.civil.compose.hermes.HermesModelInfo
+import ist.civil.compose.hermes.HermesProfile
+import ist.civil.compose.hermes.HermesProviderInfo
+import ist.civil.compose.hermes.HermesStartResult
+import ist.civil.compose.hermes.HermesStatusResult
+import ist.civil.compose.hermes.HermesValidation
 
 sealed interface HermesInventoryState {
     data object Loading : HermesInventoryState

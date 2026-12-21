@@ -1,6 +1,6 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
-import mobi.giza.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.MarmotProfile
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
@@ -18,23 +18,23 @@ import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.text.AnnotatedString
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.extensions.hexToNpubHrp
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.composable.widgets.profile.formatNpubForDisplay
-import mobi.giza.compose.ui.composable.widgets.profile.formatNpubGroups
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.state.ProfilePreviewUIState
-import mobi.giza.compose.ui.view.state.ProfilePreviewUIState.Readiness
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.SynchronizeNostrEventRequest
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.extensions.hexToNpubHrp
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.composable.widgets.profile.formatNpubForDisplay
+import ist.civil.compose.ui.composable.widgets.profile.formatNpubGroups
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.state.ProfilePreviewUIState
+import ist.civil.compose.ui.view.state.ProfilePreviewUIState.Readiness
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -187,7 +187,7 @@ class ProfilePreviewScreenJvmTest {
 
     @Test
     fun `a person not yet on Giza cannot be written to, and the reason is under the button`() = render(
-        ProfilePreviewUIState.Loaded(profile = alice, readiness = Readiness.NotYetOnGiza)
+        ProfilePreviewUIState.Loaded(profile = alice, readiness = Readiness.NotYetOnCivilist)
     ) {
         onNodeWithText("Start new chat").assertIsNotEnabled()
         onNodeWithText("Alice hasn't set up encrypted messaging yet. Try again later, or ask them to open Giza.").assertIsDisplayed()
@@ -260,7 +260,7 @@ class ProfilePreviewScreenJvmTest {
         assertions: ComposeUiTest.() -> Unit,
     ) = runDesktopComposeUiTest(width = 400, height = 1200) {
         setContent {
-            GizaTheme {
+            CivilistTheme {
                 ProvideSnackbarHost {
                     CompositionLocalProvider(
                         LocalCanSign provides canSign,

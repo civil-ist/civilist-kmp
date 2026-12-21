@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
@@ -9,17 +9,17 @@ import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.frost.PromotionEvents
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.nostr.frost.GovernanceStatementEvent
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.frost.PromotionEvents
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.GovernanceProposal
-import mobi.giza.compose.database.model.GovernanceProposalStage
-import mobi.giza.compose.database.model.types.ShareStanding
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.GovernanceProposal
+import ist.civil.compose.database.model.GovernanceProposalStage
+import ist.civil.compose.database.model.types.ShareStanding
 
 /**
  * What a governed room's signed changes need after they land, taken by the device
@@ -36,7 +36,7 @@ object GovernanceFollowThrough {
     private val mutex = Mutex()
 
     /** Follows this device's proposals until cancelled. */
-    suspend fun observe(database: GizaDatabase, keyPair: KeyPair, hostKeySeed: ByteArray? = keyPair.privKey) {
+    suspend fun observe(database: CivilistDatabase, keyPair: KeyPair, hostKeySeed: ByteArray? = keyPair.privKey) {
         combine(
             database.governanceProposalDao().observeAll(),
             database.marmotInnerEventDao().observeCountByKinds(listOf(PromotionEvents.OFFER, PromotionEvents.ACCEPT, PromotionEvents.HANDOVER, PromotionEvents.STEP_DOWN)),
@@ -58,7 +58,7 @@ object GovernanceFollowThrough {
     }
 
     /** One pass over everything owed. */
-    suspend fun pass(database: GizaDatabase, keyPair: KeyPair, hostKeySeed: ByteArray? = keyPair.privKey) = mutex.withLock {
+    suspend fun pass(database: CivilistDatabase, keyPair: KeyPair, hostKeySeed: ByteArray? = keyPair.privKey) = mutex.withLock {
         // Retry any signed governance proposal whose initial publish failed after FROST completion.
         GovernanceManager.retryPendingSigned(database)
         // Crash recovery: if a governance commit confirmed (or was terminally rejected) but the
@@ -153,7 +153,7 @@ object GovernanceFollowThrough {
      * was not watching, that the group is past its epoch and no longer names the
      * member an admin, or no longer holds them at all.
      */
-    suspend fun rotationsOwed(database: GizaDatabase): List<GovernanceProposal> =
+    suspend fun rotationsOwed(database: CivilistDatabase): List<GovernanceProposal> =
         database.governanceProposalDao().getAll().filter { proposal ->
             val member = proposal.thenRotateWithout ?: return@filter false
             when (proposal.stage) {
@@ -173,7 +173,7 @@ object GovernanceFollowThrough {
      * cannot reach -- is said in the room, and the Shares section offers it from
      * there, as it does after any removal.
      */
-    private suspend fun rotateAway(database: GizaDatabase, keyPair: KeyPair, proposal: GovernanceProposal, hostKeySeed: ByteArray? = keyPair.privKey) {
+    private suspend fun rotateAway(database: CivilistDatabase, keyPair: KeyPair, proposal: GovernanceProposal, hostKeySeed: ByteArray? = keyPair.privKey) {
         val member = proposal.thenRotateWithout ?: return
         val room = database.chatRoomDao().findChatRoomById(proposal.chatRoomId) ?: return
         val me = keyPair.pubKey.toHexKey()
@@ -198,7 +198,7 @@ object GovernanceFollowThrough {
         }
     }
 
-    private suspend fun announce(database: GizaDatabase, chatRoomId: String, me: HexKey, content: String) {
+    private suspend fun announce(database: CivilistDatabase, chatRoomId: String, me: HexKey, content: String) {
         database.chatMessageDao().upsert(
             ChatMessage(
                 content = content,

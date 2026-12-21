@@ -1,10 +1,10 @@
-package mobi.giza.compose.cryptography.threshold
+package ist.civil.compose.cryptography.threshold
 
 import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.PublicKey
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.SharedKeyDerivation
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.SharedKeyDerivation
 
 /**
  * How a group's npub's secret relates to its threshold key's, as public values:

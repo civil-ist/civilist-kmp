@@ -1,12 +1,12 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
-import mobi.giza.compose.nostr.GroupNostrProfile
-import mobi.giza.compose.nostr.RetiredKinds
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
-import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
+import ist.civil.compose.nostr.GroupNostrProfile
+import ist.civil.compose.nostr.RetiredKinds
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationSigningEvents
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.nostr.inbox.InboxKeyRitualEvents
 
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
@@ -32,28 +32,28 @@ import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.sync.Mutex
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.traits.LocalStoreEntity
-import mobi.giza.compose.database.model.traits.SoftDeletableEntity
-import mobi.giza.compose.database.model.traits.TimestampedEntity
-import mobi.giza.compose.database.model.traits.UserViewableEntity
-import mobi.giza.compose.exceptions.MarmotUnprocessableInnerEventException
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.ChronicleManager
-import mobi.giza.compose.managers.GroupKeyStateManager
-import mobi.giza.compose.managers.SubgroupManager
-import mobi.giza.compose.managers.MarmotGroupName
-import mobi.giza.compose.nostr.MarmotDirectMessage
-import mobi.giza.compose.nostr.chronicle.ChronicleEvent
-import mobi.giza.compose.nostr.chronicle.ChronicleRequestEvent
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.GovernanceEvents
-import mobi.giza.compose.nostr.frost.ShareRefreshEvents
-import mobi.giza.compose.nostr.frost.ShareRepairEvents
-import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.traits.LocalStoreEntity
+import ist.civil.compose.database.model.traits.SoftDeletableEntity
+import ist.civil.compose.database.model.traits.TimestampedEntity
+import ist.civil.compose.database.model.traits.UserViewableEntity
+import ist.civil.compose.exceptions.MarmotUnprocessableInnerEventException
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.ChronicleManager
+import ist.civil.compose.managers.GroupKeyStateManager
+import ist.civil.compose.managers.SubgroupManager
+import ist.civil.compose.managers.MarmotGroupName
+import ist.civil.compose.nostr.MarmotDirectMessage
+import ist.civil.compose.nostr.chronicle.ChronicleEvent
+import ist.civil.compose.nostr.chronicle.ChronicleRequestEvent
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.GovernanceEvents
+import ist.civil.compose.nostr.frost.ShareRefreshEvents
+import ist.civil.compose.nostr.frost.ShareRepairEvents
+import ist.civil.compose.nostr.groupdm.GroupEcdhEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
 
 /** An addressed MLS direct message whose NIP-46 opening must happen after Room commits. */
 data class PendingMarmotDirectMessage(
@@ -1038,7 +1038,7 @@ data class ChatMessage(
         )
 
         private suspend fun directMessage(
-            database: GizaDatabase,
+            database: CivilistDatabase,
             activeKeyPair: KeyPair,
             groupEventId: HexKey,
             chatRoomId: String,
@@ -1170,7 +1170,7 @@ data class ChatMessage(
 
         /** Persists a direct message whose remote classification already ran outside Room. */
         suspend fun fromDirectMessageDelivery(
-            database: GizaDatabase,
+            database: CivilistDatabase,
             activeKeyPair: KeyPair,
             pending: PendingMarmotDirectMessage,
             delivery: MarmotDirectMessage.Delivery,
@@ -1203,7 +1203,7 @@ data class ChatMessage(
          * which yields false, exactly as before.
          */
         suspend fun fromGroupEventResult(
-            database: GizaDatabase,
+            database: CivilistDatabase,
             activeKeyPair: KeyPair,
             groupEvent: GroupEvent,
             groupEventResult: GroupEventResult,
@@ -1213,7 +1213,7 @@ data class ChatMessage(
         ): ChatMessage? {
             return when(groupEventResult) {
                 is GroupEventResult.ApplicationMessage -> {
-                    val event = mobi.giza.compose.extensions.parseEventQuietlyOrNull(groupEventResult.innerEventJson)
+                    val event = ist.civil.compose.extensions.parseEventQuietlyOrNull(groupEventResult.innerEventJson)
                         ?: throw MarmotUnprocessableInnerEventException(
                             "Unprocessable Marmot inner event " +
                                 "(groupEventId=${groupEvent.id.take(8)}…, " +
@@ -1248,7 +1248,7 @@ data class ChatMessage(
                             event.kind in FrostSigningEvents.ALL ||
                             event.kind in ShareRefreshEvents.ALL ||
                             event.kind in ShareRepairEvents.ALL ||
-                            event.kind in mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES ||
+                            event.kind in ist.civil.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES ||
                             event.kind in GroupEcdhEvents.ALL ||
                             event.kind in GovernanceEvents.ALL ||
                             event.kind in ConfederationSigningEvents.ALL
@@ -1475,11 +1475,11 @@ data class ChatMessage(
          * writes carries it.
          */
         /** A member as a transcript line names them: their profile's name, or the start of their key. */
-        internal suspend fun memberName(database: GizaDatabase, publicKey: HexKey): String =
+        internal suspend fun memberName(database: CivilistDatabase, publicKey: HexKey): String =
             database.profileDao().getProfileByPublicKey(publicKey)?.humanReadableNameOrPubkey() ?: publicKey.take(8)
 
         internal suspend fun applyInnerEvent(
-            database: GizaDatabase,
+            database: CivilistDatabase,
             groupId: String,
             event: Event,
             marmotGroupEventId: HexKey?,
@@ -1538,7 +1538,7 @@ data class ChatMessage(
 
                 // A stored secret's deal and recoveries. `StoredSecretManager` writes
                 // the lines, and only holders read the deal (docs/group-stored-secrets.md).
-                in mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES -> null
+                in ist.civil.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES -> null
 
                 // The admins' partials for the group's mail: one message per pass, and
                 // a line each would bury the room (docs/group-threshold-ecdh.md, D11).
@@ -1556,27 +1556,27 @@ data class ChatMessage(
                 com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent.KIND -> null
 
                 ChatEvent.KIND -> {
-                    val threadRoot = mobi.giza.compose.nostr.ChatThreads
+                    val threadRoot = ist.civil.compose.nostr.ChatThreads
                         .extractThreadRootEventId(event.tags)
                         ?.takeUnless { it.equals(marmotInnerEventId, ignoreCase = true) }
-                    val replyToEvent = mobi.giza.compose.nostr.ChatReplies
+                    val replyToEvent = ist.civil.compose.nostr.ChatReplies
                         .extractReplyTargetEventId(event.tags, allowUnmarked = false)
                         ?.takeUnless { it.equals(marmotInnerEventId, ignoreCase = true) }
-                    val approvalRequest = mobi.giza.compose.nostr.AgentApprovals
+                    val approvalRequest = ist.civil.compose.nostr.AgentApprovals
                         .extractApprovalRequest(event.tags, event.content)
                     val approvalReply = if (approvalRequest == null) {
-                        mobi.giza.compose.nostr.AgentApprovals
+                        ist.civil.compose.nostr.AgentApprovals
                             .extractApprovalReply(event.tags, event.content)
                     } else {
                         null
                     }
                     val (messageType, storedContent) = when {
                         approvalRequest != null -> TYPE_AGENT_APPROVAL to
-                            mobi.giza.compose.nostr.AgentApprovals.encodeRequest(approvalRequest)
+                            ist.civil.compose.nostr.AgentApprovals.encodeRequest(approvalRequest)
                         approvalReply != null -> TYPE_AGENT_APPROVAL_REPLY to
-                            mobi.giza.compose.nostr.AgentApprovals.encodeReply(approvalReply)
+                            ist.civil.compose.nostr.AgentApprovals.encodeReply(approvalReply)
                         else -> (
-                            mobi.giza.compose.nostr.AgentNotices
+                            ist.civil.compose.nostr.AgentNotices
                                 .extractNoticeMessageType(event.tags)
                                 ?: TYPE_MESSAGE
                             ) to event.content
@@ -1784,7 +1784,7 @@ data class ChatMessage(
                 // A member's reaction to a message, and NIP-09 reaction retractions.
                 // DeliveryEvidence has already recorded the reaction citation before this runs.
                 com.vitorpamplona.quartz.nip25Reactions.ReactionEvent.KIND -> {
-                    mobi.giza.compose.managers.ChatReactionManager.recordInboundReaction(
+                    ist.civil.compose.managers.ChatReactionManager.recordInboundReaction(
                         database = database,
                         chatRoomId = groupId,
                         eventId = event.id,
@@ -1798,7 +1798,7 @@ data class ChatMessage(
                 }
 
                 com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent.KIND -> {
-                    mobi.giza.compose.managers.ChatReactionManager.applyInboundDeletion(
+                    ist.civil.compose.managers.ChatReactionManager.applyInboundDeletion(
                         database = database,
                         chatRoomId = groupId,
                         senderPublicKey = authenticatedSender,

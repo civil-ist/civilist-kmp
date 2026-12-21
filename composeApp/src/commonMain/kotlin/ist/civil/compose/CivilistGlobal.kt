@@ -1,5 +1,5 @@
-package mobi.giza.compose
+package ist.civil.compose
 
-class GizaGlobal(
+class CivilistGlobal(
     val platformContext: PlatformContext
 )

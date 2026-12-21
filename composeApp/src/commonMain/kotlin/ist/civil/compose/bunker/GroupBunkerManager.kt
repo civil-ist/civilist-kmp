@@ -1,4 +1,4 @@
-package mobi.giza.compose.bunker
+package ist.civil.compose.bunker
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
@@ -25,12 +25,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.identity.remote.KtorWebsocketBuilder
-import mobi.giza.compose.network.RemoteMediaPolicy
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.FrostSigningRepository
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.identity.remote.KtorWebsocketBuilder
+import ist.civil.compose.network.RemoteMediaPolicy
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.FrostSigningRepository
 
 /** Live state of a running NIP-46 bunker for one keyed Giza group room. */
 data class ActiveGroupBunker(

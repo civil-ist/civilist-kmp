@@ -1,37 +1,37 @@
-package mobi.giza.compose.database.repository
+package ist.civil.compose.database.repository
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.GroupDmOutbound
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.managers.GroupDmRelays
-import mobi.giza.compose.managers.RoomAdmins
-import mobi.giza.compose.managers.ShareGenerations
-import mobi.giza.compose.repository.GroupDmRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.GroupDmOutbound
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.managers.GroupDmRelays
+import ist.civil.compose.managers.RoomAdmins
+import ist.civil.compose.managers.ShareGenerations
+import ist.civil.compose.repository.GroupDmRepository
 
 class DatabaseGroupDmRepository(
-    private val database: GizaDatabase,
-    private val activeIdentity: kotlinx.coroutines.flow.StateFlow<mobi.giza.compose.identity.Identity?> = kotlinx.coroutines.flow.MutableStateFlow(null),
+    private val database: CivilistDatabase,
+    private val activeIdentity: kotlinx.coroutines.flow.StateFlow<ist.civil.compose.identity.Identity?> = kotlinx.coroutines.flow.MutableStateFlow(null),
 ) : GroupDmRepository {
     override suspend fun send(
         localChatRoom: LocalChatRoom,
         recipients: List<HexKey>,
         text: String,
         replyTo: HexKey?,
-    ): mobi.giza.compose.managers.GroupDmSender.Outcome {
+    ): ist.civil.compose.managers.GroupDmSender.Outcome {
         val identity = activeIdentity.value ?: throw IllegalStateException("No identity is open")
         val secret = identity.nostrPrivateKey ?: throw IllegalStateException("This identity cannot sign")
-        return mobi.giza.compose.managers.GroupDmSender.send(database, localChatRoom, identity.nostrPublicKey, secret.value.toByteArray(), recipients, text, replyTo)
+        return ist.civil.compose.managers.GroupDmSender.send(database, localChatRoom, identity.nostrPublicKey, secret.value.toByteArray(), recipients, text, replyTo)
     }
 
     override suspend fun sendAgain(signingSessionId: String): Boolean =
-        mobi.giza.compose.managers.GroupDmSender.sendAgain(database, signingSessionId)
+        ist.civil.compose.managers.GroupDmSender.sendAgain(database, signingSessionId)
 
     override fun observeOwed(): Flow<List<GroupDmOutbound>> = database.groupDmDao().observeOwed()
 
@@ -50,7 +50,7 @@ class DatabaseGroupDmRepository(
             }
             .distinctUntilChanged()
 
-    override fun observeReadableRooms(userPublicKey: HexKey): Flow<List<mobi.giza.compose.managers.GroupDmInbox>> =
+    override fun observeReadableRooms(userPublicKey: HexKey): Flow<List<ist.civil.compose.managers.GroupDmInbox>> =
         kotlinx.coroutines.flow.combine(
             database.chatRoomDao().observeChatRoomListByUserPublicKey(userPublicKey),
             database.groupSignedEventDao().observeByKind(GroupDmRelays.KIND),
@@ -60,8 +60,8 @@ class DatabaseGroupDmRepository(
                 rooms.filter { it.chatRoom.mlsGroupState != null && it.chatRoom.leftGroupAt == null && it.chatRoom.deletedAt == null }
                     .mapNotNull { room ->
                         val id = room.chatRoom.id
-                        if (!mobi.giza.compose.managers.GroupDmReceiver.readsFor(database, id, userPublicKey)) return@mapNotNull null
-                        mobi.giza.compose.managers.GroupDmInbox(
+                        if (!ist.civil.compose.managers.GroupDmReceiver.readsFor(database, id, userPublicKey)) return@mapNotNull null
+                        ist.civil.compose.managers.GroupDmInbox(
                             roomId = id,
                             relays = GroupDmRelays.relaysOf(database, id).orEmpty(),
                             newestWrapAt = database.groupDmDao().newestWrapCreatedAt(id)?.epochSeconds,
@@ -72,14 +72,14 @@ class DatabaseGroupDmRepository(
             .distinctUntilChanged()
 
     override suspend fun receiveWrap(wrap: com.vitorpamplona.quartz.nip01Core.core.Event, userPublicKey: HexKey, nostrPrivateKey: ByteArray): Boolean =
-        mobi.giza.compose.managers.GroupDmReceiver.receive(database, wrap, userPublicKey, nostrPrivateKey)
+        ist.civil.compose.managers.GroupDmReceiver.receive(database, wrap, userPublicKey, nostrPrivateKey)
 
-    override fun observeConversations(chatRoomId: HexKey): Flow<List<mobi.giza.compose.ui.view.state.GroupDmConversationSummary>> =
+    override fun observeConversations(chatRoomId: HexKey): Flow<List<ist.civil.compose.ui.view.state.GroupDmConversationSummary>> =
         database.groupDmDao().observeMessages(chatRoomId).map { messages ->
             messages.groupBy { it.conversationId }.map { (conversationId, inIt) ->
                 val newest = inIt.maxBy { it.createdAt }
                 val participants = participantsIn(chatRoomId, inIt)
-                mobi.giza.compose.ui.view.state.GroupDmConversationSummary(
+                ist.civil.compose.ui.view.state.GroupDmConversationSummary(
                     conversationId = conversationId,
                     participants = participants,
                     names = participants.map { nameOf(it) },
@@ -90,31 +90,31 @@ class DatabaseGroupDmRepository(
             }.sortedByDescending { it.lastAt }
         }
 
-    override fun observePending(chatRoomId: HexKey): Flow<mobi.giza.compose.ui.view.state.GroupDmPending> =
+    override fun observePending(chatRoomId: HexKey): Flow<ist.civil.compose.ui.view.state.GroupDmPending> =
         kotlinx.coroutines.flow.combine(
             database.groupDmDao().observePendingWraps(chatRoomId),
             database.groupDmDao().observeOpenPartials(chatRoomId),
         ) { wraps, _ -> wraps }.map { wraps ->
-            val waiting = wraps.filter { it.state == mobi.giza.compose.database.model.GroupDmWrapState.WAITING }
+            val waiting = wraps.filter { it.state == ist.civil.compose.database.model.GroupDmWrapState.WAITING }
             val newest = waiting.maxByOrNull { it.createdAt }
-            val (needed, notYet) = newest?.let { mobi.giza.compose.managers.GroupDmReceiver.waitingOn(database, chatRoomId, it) }
+            val (needed, notYet) = newest?.let { ist.civil.compose.managers.GroupDmReceiver.waitingOn(database, chatRoomId, it) }
                 ?: (0 to emptyList())
-            mobi.giza.compose.ui.view.state.GroupDmPending(
+            ist.civil.compose.ui.view.state.GroupDmPending(
                 waiting = waiting.size,
-                queued = wraps.count { it.state == mobi.giza.compose.database.model.GroupDmWrapState.QUEUED },
+                queued = wraps.count { it.state == ist.civil.compose.database.model.GroupDmWrapState.QUEUED },
                 moreAdminsNeeded = needed,
                 notYetAnsweredBy = notYet.map { nameOf(it) },
             )
         }.distinctUntilChanged()
 
-    override fun observeConversation(chatRoomId: HexKey, conversationId: HexKey): Flow<List<mobi.giza.compose.ui.view.state.GroupDmLine>> =
+    override fun observeConversation(chatRoomId: HexKey, conversationId: HexKey): Flow<List<ist.civil.compose.ui.view.state.GroupDmLine>> =
         kotlinx.coroutines.flow.combine(
             database.groupDmDao().observeConversation(chatRoomId, conversationId),
             database.groupDmDao().observeOutbound(chatRoomId),
         ) { messages, outbound -> messages to outbound }.map { (messages, outbound) ->
             messages.map { message ->
                 val owed = message.signingSessionId?.let { id -> outbound.filter { it.signingSessionId == id } }.orEmpty()
-                mobi.giza.compose.ui.view.state.GroupDmLine(
+                ist.civil.compose.ui.view.state.GroupDmLine(
                     id = message.rumorId,
                     text = lineOf(message.rumorJson),
                     outgoing = message.outgoing,
@@ -133,28 +133,28 @@ class DatabaseGroupDmRepository(
      */
     private suspend fun outgoingStateOf(
         signingSessionId: String?,
-        owed: List<mobi.giza.compose.database.model.GroupDmOutbound>,
-    ): mobi.giza.compose.ui.view.state.GroupDmOutgoingState? {
+        owed: List<ist.civil.compose.database.model.GroupDmOutbound>,
+    ): ist.civil.compose.ui.view.state.GroupDmOutgoingState? {
         val session = signingSessionId?.let { database.frostSigningSessionDao().getSessionById(it) } ?: return null
         return when {
-            session.stage == mobi.giza.compose.database.model.types.FrostSigningStage.FAILED ->
-                mobi.giza.compose.ui.view.state.GroupDmOutgoingState.DECLINED
-            session.stage != mobi.giza.compose.database.model.types.FrostSigningStage.COMPLETE ->
-                mobi.giza.compose.ui.view.state.GroupDmOutgoingState.BEING_SIGNED
-            owed.isNotEmpty() && owed.all { it.publishedAt != null } -> mobi.giza.compose.ui.view.state.GroupDmOutgoingState.SENT
-            owed.isNotEmpty() && owed.any { it.attempts > 0 } -> mobi.giza.compose.ui.view.state.GroupDmOutgoingState.NOT_SENT
-            owed.isNotEmpty() -> mobi.giza.compose.ui.view.state.GroupDmOutgoingState.SIGNED
-            else -> mobi.giza.compose.ui.view.state.GroupDmOutgoingState.NOT_SENT
+            session.stage == ist.civil.compose.database.model.types.FrostSigningStage.FAILED ->
+                ist.civil.compose.ui.view.state.GroupDmOutgoingState.DECLINED
+            session.stage != ist.civil.compose.database.model.types.FrostSigningStage.COMPLETE ->
+                ist.civil.compose.ui.view.state.GroupDmOutgoingState.BEING_SIGNED
+            owed.isNotEmpty() && owed.all { it.publishedAt != null } -> ist.civil.compose.ui.view.state.GroupDmOutgoingState.SENT
+            owed.isNotEmpty() && owed.any { it.attempts > 0 } -> ist.civil.compose.ui.view.state.GroupDmOutgoingState.NOT_SENT
+            owed.isNotEmpty() -> ist.civil.compose.ui.view.state.GroupDmOutgoingState.SIGNED
+            else -> ist.civil.compose.ui.view.state.GroupDmOutgoingState.NOT_SENT
         }
     }
 
     override suspend fun participantsOf(chatRoomId: HexKey, conversationId: HexKey): List<HexKey> =
         participantsIn(chatRoomId, database.groupDmDao().getMessages(chatRoomId).filter { it.conversationId == conversationId })
 
-    private fun participantsIn(chatRoomId: HexKey, messages: List<mobi.giza.compose.database.model.GroupDmMessage>): List<HexKey> =
+    private fun participantsIn(chatRoomId: HexKey, messages: List<ist.civil.compose.database.model.GroupDmMessage>): List<HexKey> =
         messages.flatMap { message ->
             runCatching { com.vitorpamplona.quartz.nip01Core.core.Event.fromJson(message.rumorJson) }.getOrNull()
-                ?.let { mobi.giza.compose.nostr.groupdm.GroupDmConversation.participantsOf(it, chatRoomId) }
+                ?.let { ist.civil.compose.nostr.groupdm.GroupDmConversation.participantsOf(it, chatRoomId) }
                 .orEmpty()
         }.distinct().sorted()
 

@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model.typealiases
+package ist.civil.compose.database.model.typealiases
 
 typealias HexArray = Array<String>
 

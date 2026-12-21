@@ -1,6 +1,6 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
-import mobi.giza.compose.nostr.RetiredKinds
+import ist.civil.compose.nostr.RetiredKinds
 
 import androidx.room3.Room
 import com.vitorpamplona.marmot.GroupEventResult
@@ -21,11 +21,11 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.nostr.MarmotDirectMessage
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.nostr.MarmotDirectMessage
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
 
 /**
  * A key ceremony's or a signing session's message, arriving in a Marmot room,
@@ -38,7 +38,7 @@ import mobi.giza.compose.nostr.frost.FrostSigningEvents
  */
 class ProtocolKindDispatchJvmTest {
 
-    private val database: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val database: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
     @AfterTest
     fun closeDb() = database.close()

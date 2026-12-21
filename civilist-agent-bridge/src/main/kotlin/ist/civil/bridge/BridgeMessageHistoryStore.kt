@@ -1,4 +1,4 @@
-package mobi.giza.bridge
+package ist.civil.bridge
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.HexKey

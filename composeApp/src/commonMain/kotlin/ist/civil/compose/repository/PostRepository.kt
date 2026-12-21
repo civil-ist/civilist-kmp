@@ -1,3 +1,3 @@
-package mobi.giza.compose.repository
+package ist.civil.compose.repository
 
 interface PostRepository

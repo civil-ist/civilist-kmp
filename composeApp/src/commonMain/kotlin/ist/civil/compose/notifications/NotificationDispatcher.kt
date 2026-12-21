@@ -1,4 +1,4 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import mobi.giza.compose.database.GizaDatabase
+import ist.civil.compose.database.CivilistDatabase
 
 /**
  * Turns new chat lines into notifications, from the table and never from the wire.
@@ -33,7 +33,7 @@ import mobi.giza.compose.database.GizaDatabase
  *   false for [settleFor], so a first sync's history is never news (D3).
  */
 class NotificationDispatcher(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val notifier: PlatformNotifier,
     private val strings: suspend () -> NotificationStrings,
     private val appVisible: StateFlow<Boolean>,

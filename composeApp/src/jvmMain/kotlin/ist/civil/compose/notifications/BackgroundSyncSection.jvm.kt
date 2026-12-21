@@ -1,10 +1,10 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.background_desktop_explanation
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.background_desktop_explanation
 import org.jetbrains.compose.resources.stringResource
 
 @Composable

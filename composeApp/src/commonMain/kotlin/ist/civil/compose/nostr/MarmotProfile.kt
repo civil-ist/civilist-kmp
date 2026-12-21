@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 /**
  * Which Marmot profile a group, a KeyPackage or a bundle is on.

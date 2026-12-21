@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.repository
+package ist.civil.compose.database.repository
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -8,23 +8,23 @@ import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import mobi.giza.compose.bunker.GroupBunkerPolicy
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.FrostSignerMessage
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.intermdiate.FrostSignerTally
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalFrostSigningSession
-import mobi.giza.compose.database.model.types.ShareStanding
-import mobi.giza.compose.managers.ConfederationRefusal
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.repository.FrostSigningRepository
+import ist.civil.compose.bunker.GroupBunkerPolicy
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.FrostSignerMessage
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.intermdiate.FrostSignerTally
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalFrostSigningSession
+import ist.civil.compose.database.model.types.ShareStanding
+import ist.civil.compose.managers.ConfederationRefusal
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.repository.FrostSigningRepository
 
 class DatabaseFrostSigningRepository(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val scope: CoroutineScope
 ): FrostSigningRepository {
     private val logger = Logger.withTag(TAG)
@@ -33,7 +33,7 @@ class DatabaseFrostSigningRepository(
         runCatching { ConfederationRefusal.notes(database, chatRoomId, sessionId, events) }.getOrDefault(emptyList()) +
             runCatching {
                 val user = database.frostSigningSessionDao().getSessionById(sessionId)?.userPublicKey ?: return@runCatching emptyList()
-                mobi.giza.compose.managers.InboxRefusal.notes(database, chatRoomId, user, sessionId, events)
+                ist.civil.compose.managers.InboxRefusal.notes(database, chatRoomId, user, sessionId, events)
             }.getOrDefault(emptyList()) +
             runCatching { groupDmNotes(sessionId, events) }.getOrDefault(emptyList())
 
@@ -112,20 +112,20 @@ class DatabaseFrostSigningRepository(
     override suspend fun storedKeyLabels(chatRoomId: String): Map<String, String> =
         database.storedSecretDao().getForChatRoom(chatRoomId).associate { it.id to it.label }
 
-    override suspend fun storedKeyIdentities(chatRoomId: String): Map<String, mobi.giza.compose.repository.StoredSigningIdentity> =
+    override suspend fun storedKeyIdentities(chatRoomId: String): Map<String, ist.civil.compose.repository.StoredSigningIdentity> =
         database.storedSecretDao().getForChatRoom(chatRoomId)
             .mapNotNull { secret ->
                 secret.npub?.let { npub ->
-                    secret.id to mobi.giza.compose.repository.StoredSigningIdentity(label = secret.label, npub = npub)
+                    secret.id to ist.civil.compose.repository.StoredSigningIdentity(label = secret.label, npub = npub)
                 }
             }
             .toMap()
 
     override suspend fun canSignAs(chatRoomId: String, keyId: String): Boolean {
         val secret = database.storedSecretDao().getById(keyId) ?: return false
-        if (secret.chatRoomId != chatRoomId || !secret.isHeld || secret.type != mobi.giza.compose.nostr.storedsecret.StoredSecretType.NSEC) return false
+        if (secret.chatRoomId != chatRoomId || !secret.isHeld || secret.type != ist.civil.compose.nostr.storedsecret.StoredSecretType.NSEC) return false
         val key = database.dkgSessionDao().getSessionById(keyId) ?: return false
-        return mobi.giza.compose.managers.ShareGenerations.canSign(database, key)
+        return ist.civil.compose.managers.ShareGenerations.canSign(database, key)
     }
 
     override suspend fun proposeSigning(
@@ -138,7 +138,7 @@ class DatabaseFrostSigningRepository(
     ): FrostSigningSession? = proposing(localChatRoom) {
         val key = signAs?.let { id ->
             database.dkgSessionDao().getSessionById(id)
-                ?.takeIf { it.origin == mobi.giza.compose.database.model.types.KeyOrigin.DEALT && it.chatRoomId == localChatRoom.chatRoom.id }
+                ?.takeIf { it.origin == ist.civil.compose.database.model.types.KeyOrigin.DEALT && it.chatRoomId == localChatRoom.chatRoom.id }
                 ?: throw IllegalStateException("This group holds no stored key $id")
         }
         FrostSigningManager.proposeSigning(

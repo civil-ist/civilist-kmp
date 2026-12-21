@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Insert
@@ -7,9 +7,9 @@ import androidx.room3.Query
 import androidx.room3.Upsert
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.Flow
-import mobi.giza.compose.database.model.GroupInboxMessage
-import mobi.giza.compose.database.model.GroupInboxPublication
-import mobi.giza.compose.database.model.GroupInboxWrap
+import ist.civil.compose.database.model.GroupInboxMessage
+import ist.civil.compose.database.model.GroupInboxPublication
+import ist.civil.compose.database.model.GroupInboxWrap
 import kotlin.time.Instant
 
 /** What a group's inbox has received, filed and owes relays (docs/group-inbox.md, Phase 3). */
@@ -100,10 +100,10 @@ interface GroupInboxDao {
     suspend fun markAttempted(eventId: HexKey, next: Instant)
 
     @Upsert
-    suspend fun upsertSigning(signing: mobi.giza.compose.database.model.InboxSigning)
+    suspend fun upsertSigning(signing: ist.civil.compose.database.model.InboxSigning)
 
     @Query("SELECT * FROM InboxSigning WHERE sessionId = :sessionId")
-    suspend fun getSigning(sessionId: String): mobi.giza.compose.database.model.InboxSigning?
+    suspend fun getSigning(sessionId: String): ist.civil.compose.database.model.InboxSigning?
 
     @Query("SELECT * FROM GroupInboxPublication WHERE signingSessionId = :signingSessionId")
     fun observePublicationsFor(signingSessionId: String): Flow<List<GroupInboxPublication>>

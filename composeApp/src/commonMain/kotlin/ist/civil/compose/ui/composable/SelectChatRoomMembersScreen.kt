@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,36 +35,36 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.model.SelectChatRoomMembersViewModel
-import mobi.giza.compose.ui.view.state.SelectChatRoomMembersUIState
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.model.SelectChatRoomMembersViewModel
+import ist.civil.compose.ui.view.state.SelectChatRoomMembersUIState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.next
-import mobi.giza.compose.resources.no_one_to_add_yet
-import mobi.giza.compose.resources.not_enough_people_for_a_group_yet
-import mobi.giza.compose.resources.search_for_people_and_chat_with_them_first
-import mobi.giza.compose.resources.a_group_needs_at_least_one_other_person
-import mobi.giza.compose.resources.pick_at_least_more
-import mobi.giza.compose.resources.pick_at_least_one_person
-import mobi.giza.compose.resources.pick_more
-import mobi.giza.compose.resources.add_people_to
-import mobi.giza.compose.resources.next_with
-import mobi.giza.compose.resources.selected
+import ist.civil.compose.resources.next
+import ist.civil.compose.resources.no_one_to_add_yet
+import ist.civil.compose.resources.not_enough_people_for_a_group_yet
+import ist.civil.compose.resources.search_for_people_and_chat_with_them_first
+import ist.civil.compose.resources.a_group_needs_at_least_one_other_person
+import ist.civil.compose.resources.pick_at_least_more
+import ist.civil.compose.resources.pick_at_least_one_person
+import ist.civil.compose.resources.pick_more
+import ist.civil.compose.resources.add_people_to
+import ist.civil.compose.resources.next_with
+import ist.civil.compose.resources.selected
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.buttons.ExtendedFab
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.buttons.ExtendedFab
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 /**
  * Second step of group creation: pick who is in the group.
@@ -328,7 +328,7 @@ fun SelectChatRoomMembersScreen(
 @ConformancePreviews
 @Composable
 private fun SelectChatRoomMembersScreenPreview() {
-    GizaTheme {
+    CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {

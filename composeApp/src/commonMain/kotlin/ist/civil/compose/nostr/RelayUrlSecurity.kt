@@ -1,9 +1,9 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import kotlin.concurrent.Volatile
-import mobi.giza.compose.getPlatform
+import ist.civil.compose.getPlatform
 
 /**
  * Enforces encrypted WebSocket (`wss://`) relay URLs by default, disallowing cleartext `ws://`

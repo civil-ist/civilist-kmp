@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -18,7 +18,7 @@ import com.vitorpamplona.quartz.nip44Encryption.Nip44
 import com.vitorpamplona.quartz.nip59Giftwrap.rumors.RumorAssembler
 import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
-import mobi.giza.compose.ui.view.model.matchesSigningRequest
+import ist.civil.compose.ui.view.model.matchesSigningRequest
 
 /**
  * A one-to-one message carried inside a Marmot group, as the application payload of a
@@ -317,7 +317,7 @@ object MarmotDirectMessage {
     fun wrapInside(envelope: Event): Event? {
         if (envelope.kind != ENVELOPE_KIND) return null
         return try {
-            mobi.giza.compose.extensions.parseEventQuietlyOrNull(envelope.content)?.takeIf { it.kind == GiftWrapEvent.KIND }
+            ist.civil.compose.extensions.parseEventQuietlyOrNull(envelope.content)?.takeIf { it.kind == GiftWrapEvent.KIND }
         } catch (_: Exception) {
             null
         }
@@ -385,11 +385,11 @@ object MarmotDirectMessage {
         // Do not turn a timeout, rejection, offline signer, or coroutine cancellation into
         // "unreadable": the caller leaves the event unresolved so a later replay can retry.
         val sealJson = signer.nip44Decrypt(wrap.content, wrap.pubKey)
-        val seal = mobi.giza.compose.extensions.parseEventQuietlyOrNull(sealJson) ?: return null
+        val seal = ist.civil.compose.extensions.parseEventQuietlyOrNull(sealJson) ?: return null
         if (seal.kind != SealEvent.KIND) return null
 
         val rumorJson = signer.nip44Decrypt(seal.content, seal.pubKey)
-        val rumor = mobi.giza.compose.extensions.parseEventQuietlyOrNull(rumorJson) ?: return null
+        val rumor = ist.civil.compose.extensions.parseEventQuietlyOrNull(rumorJson) ?: return null
         return Opened(seal = seal, rumor = rumor)
     }
 
@@ -399,7 +399,7 @@ object MarmotDirectMessage {
         fromPublicKey: HexKey,
     ): Event? =
         try {
-            mobi.giza.compose.extensions.parseEventQuietlyOrNull(
+            ist.civil.compose.extensions.parseEventQuietlyOrNull(
                 Nip44.decrypt(
                     payload = ciphertext,
                     privateKey = privateKey,

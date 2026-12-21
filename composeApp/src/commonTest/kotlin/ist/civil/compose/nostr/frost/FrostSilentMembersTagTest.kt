@@ -1,10 +1,10 @@
-package mobi.giza.compose.nostr.frost
+package ist.civil.compose.nostr.frost
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import mobi.giza.compose.nostr.frost.tags.FrostSilentMembersTag
+import ist.civil.compose.nostr.frost.tags.FrostSilentMembersTag
 
 /**
  * The tag a resent proposal carries, and what a reader makes of a bad one.

@@ -1,4 +1,4 @@
-package mobi.giza.compose.network.serialization
+package ist.civil.compose.network.serialization
 
 import co.touchlab.kermit.Logger
 import kotlinx.serialization.json.JsonObject
@@ -7,7 +7,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 internal val SocketsJson = CommonJson
 
 
-fun JsonObject?.asNostrEventOrNull(): mobi.giza.compose.database.model.NostrEvent? {
+fun JsonObject?.asNostrEventOrNull(): ist.civil.compose.database.model.NostrEvent? {
     return try {
         if (this != null) SocketsJson.decodeFromJsonElement(this) else null
     } catch (error: IllegalArgumentException) {

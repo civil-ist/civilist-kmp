@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import fr.acinq.bitcoin.ByteVector32
@@ -13,13 +13,13 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.KeyOrigin
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.KeyOrigin
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
 
 /**
  * D1 of docs/group-stored-secrets.md, Phase 3: a dealt key sits beside the room's ceremony key
@@ -35,7 +35,7 @@ class StoredSecretKeyGuardJvmTest {
 
     private val dealtId: HexKey = "dea1".padEnd(64, '0')
 
-    private suspend fun withDealtKey(): GizaDatabase = harness.openDevice(harness.members[0]) { db ->
+    private suspend fun withDealtKey(): CivilistDatabase = harness.openDevice(harness.members[0]) { db ->
         val dealt = Frost.trustedDealerKeygen(PrivateKey(ByteVector32("5ec1e7".padEnd(64, '1'))), 3, 2)
         val later = Clock.System.now() + 1.hours
         db.dkgSessionDao().upsert(

@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -12,9 +12,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.NostrEvent
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.NostrEvent
 
 /**
  * A gift wrap addressed to a read-only identity is kept and not opened -- and, since
@@ -32,8 +32,8 @@ import mobi.giza.compose.database.model.NostrEvent
  */
 class ReadOnlyGiftWrapDaoJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val db: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
 
     @AfterTest

@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -18,29 +18,29 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.GroupKeyState
-import mobi.giza.compose.database.model.StoredSecret
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.database.model.types.StoredSecretState
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.extensions.toNpub
-import mobi.giza.compose.ui.composable.formatStoredSecretNpub
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.frost.tags.FrostKeyTag
-import mobi.giza.compose.nostr.frost.tags.FrostSessionIdTag
-import mobi.giza.compose.nostr.frost.tags.FrostSilentMembersTag
-import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
-import mobi.giza.compose.nostr.storedsecret.StoredSecretStatement
-import mobi.giza.compose.nostr.storedsecret.StoredSecretType
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.GroupKeyState
+import ist.civil.compose.database.model.StoredSecret
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.database.model.types.StoredSecretState
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.extensions.toNpub
+import ist.civil.compose.ui.composable.formatStoredSecretNpub
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.frost.tags.FrostKeyTag
+import ist.civil.compose.nostr.frost.tags.FrostSessionIdTag
+import ist.civil.compose.nostr.frost.tags.FrostSilentMembersTag
+import ist.civil.compose.nostr.storedsecret.StoredSecretEvents
+import ist.civil.compose.nostr.storedsecret.StoredSecretStatement
+import ist.civil.compose.nostr.storedsecret.StoredSecretType
 
 /**
  * A secret belongs to the room that holds it. The same admins sit in more than one group, so

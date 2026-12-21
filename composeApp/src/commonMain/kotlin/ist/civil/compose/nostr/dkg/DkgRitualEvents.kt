@@ -1,12 +1,12 @@
-package mobi.giza.compose.nostr.dkg
+package ist.civil.compose.nostr.dkg
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.nostr.dkg.tags.DkgKeyPackageTag
-import mobi.giza.compose.nostr.dkg.tags.DkgSessionIdTag
-import mobi.giza.compose.nostr.dkg.tags.DkgThresholdTag
+import ist.civil.compose.nostr.dkg.tags.DkgKeyPackageTag
+import ist.civil.compose.nostr.dkg.tags.DkgSessionIdTag
+import ist.civil.compose.nostr.dkg.tags.DkgThresholdTag
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip14Subject.SubjectTag
-import mobi.giza.compose.nostr.subgroup.tags.SubgroupParentTag
+import ist.civil.compose.nostr.subgroup.tags.SubgroupParentTag
 
 /**
  * The nostr kinds a ChillDKG ritual is carried on.

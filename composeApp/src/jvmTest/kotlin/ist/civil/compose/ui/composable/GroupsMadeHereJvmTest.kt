@@ -1,12 +1,12 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
-import mobi.giza.compose.repository.GroupMadeHere
-import mobi.giza.compose.ui.theme.GizaTheme
+import ist.civil.compose.repository.GroupMadeHere
+import ist.civil.compose.ui.theme.CivilistTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -27,7 +27,7 @@ class GroupsMadeHereJvmTest {
         onOpen: (GroupMadeHere) -> Unit = {},
         assertions: ComposeUiTest.() -> Unit,
     ) = runDesktopComposeUiTest(width = 400, height = 800) {
-        setContent { GizaTheme { GroupsMadeHere(groups = groups, onOpen = onOpen) } }
+        setContent { CivilistTheme { GroupsMadeHere(groups = groups, onOpen = onOpen) } }
         assertions()
     }
 

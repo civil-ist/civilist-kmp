@@ -1,20 +1,20 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
-import mobi.giza.compose.nostr.DisappearingMessages
+import ist.civil.compose.nostr.DisappearingMessages
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
 import kotlin.time.Clock
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.groupdm.AdminSeal
-import mobi.giza.compose.nostr.groupdm.EcdhPurpose
-import mobi.giza.compose.nostr.groupdm.Evidence
-import mobi.giza.compose.nostr.groupdm.GroupDmManifest
-import mobi.giza.compose.nostr.groupdm.GroupDmSeal
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.groupdm.AdminSeal
+import ist.civil.compose.nostr.groupdm.EcdhPurpose
+import ist.civil.compose.nostr.groupdm.Evidence
+import ist.civil.compose.nostr.groupdm.GroupDmManifest
+import ist.civil.compose.nostr.groupdm.GroupDmSeal
 
 /**
  * Every signer reads a message before the group sends it (D13 of docs/group-threshold-ecdh.md).
@@ -62,7 +62,7 @@ object GroupDmRefusal {
      * declines it.
      */
     fun isOurs(event: Event): Boolean =
-        event.kind == SealEvent.KIND && mobi.giza.compose.nostr.inbox.InboxSeal.encryptionKeyOf(event.tags) == null
+        event.kind == SealEvent.KIND && ist.civil.compose.nostr.inbox.InboxSeal.encryptionKeyOf(event.tags) == null
 
     fun involves(events: List<Event>): Boolean = events.any(::isOurs)
 
@@ -70,7 +70,7 @@ object GroupDmRefusal {
         items.any { Event.fromJsonOrNull(it.unsignedEventJson)?.let(::isOurs) == true }
 
     suspend fun check(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         proposer: HexKey,
         events: List<Event>,
@@ -151,7 +151,7 @@ object GroupDmRefusal {
     }
 
     /** The reason a decline of [items] says, on a device without its key to hand. */
-    suspend fun reasonFor(database: GizaDatabase, chatRoomId: HexKey, userPublicKey: HexKey): String {
+    suspend fun reasonFor(database: CivilistDatabase, chatRoomId: HexKey, userPublicKey: HexKey): String {
         if (!ExperimentalFeatures.groupDirectMessages) return FEATURE_OFF
         val admins = RoomAdmins.of(database, chatRoomId)?.admins.orEmpty()
         return if (userPublicKey in admins) REASON else CANNOT_READ

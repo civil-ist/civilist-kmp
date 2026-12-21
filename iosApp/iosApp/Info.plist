@@ -13,8 +13,8 @@
 	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
-		<string>mobi.giza.refresh</string>
-		<string>mobi.giza.sync</string>
+		<string>ist.civil.refresh</string>
+		<string>ist.civil.sync</string>
 	</array>
 	<key>GIZA_DM_RELAYS</key>
 	<string>$(GIZA_DM_RELAYS)</string>

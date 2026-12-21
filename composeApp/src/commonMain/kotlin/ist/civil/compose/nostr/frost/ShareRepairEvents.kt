@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.frost
+package ist.civil.compose.nostr.frost
 
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 

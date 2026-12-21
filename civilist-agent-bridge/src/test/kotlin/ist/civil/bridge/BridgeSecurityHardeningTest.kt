@@ -1,4 +1,4 @@
-package mobi.giza.bridge
+package ist.civil.bridge
 
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
@@ -60,9 +60,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import mobi.giza.compose.extensions.exporterSecret
-import mobi.giza.compose.managers.roomId
-import mobi.giza.compose.managers.routingId
+import ist.civil.compose.extensions.exporterSecret
+import ist.civil.compose.managers.roomId
+import ist.civil.compose.managers.routingId
 
 /**
  * Security hardening tests for PR 3:

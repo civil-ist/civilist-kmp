@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.confederation
+package ist.civil.compose.nostr.confederation
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -7,7 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 
 /**
  * A proposal's state from the statements a device holds (docs/confederation.md, D8, as

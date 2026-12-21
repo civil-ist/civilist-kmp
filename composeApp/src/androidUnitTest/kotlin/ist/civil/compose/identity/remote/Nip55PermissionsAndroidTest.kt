@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity.remote
+package ist.civil.compose.identity.remote
 
 import com.vitorpamplona.quartz.nip55AndroidSigner.api.CommandType
 import kotlin.test.Test

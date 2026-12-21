@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.subgroup
+package ist.civil.compose.nostr.subgroup
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
@@ -16,8 +16,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.SharedKeyDerivation
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.SharedKeyDerivation
 
 /**
  * What a birth certificate is allowed to convince a member of.

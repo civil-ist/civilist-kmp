@@ -1,7 +1,7 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.GizaDatabase
+import ist.civil.compose.database.CivilistDatabase
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -39,7 +39,7 @@ object DeliveryEvidence {
      * @return how many recipient rows were confirmed.
      */
     suspend fun record(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRoomId: String,
         senderPublicKey: HexKey,
         tags: Array<Array<String>>,

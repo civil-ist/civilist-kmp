@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,8 +11,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.ui.view.state.GroupPostsUIState
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.ui.view.state.GroupPostsUIState
 
 /**
  * The group's posts, read once for the screen that shows them, with the

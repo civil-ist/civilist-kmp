@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,9 +13,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.ConfederationRepository
-import mobi.giza.compose.ui.view.state.ConfederationsUIState
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.ConfederationRepository
+import ist.civil.compose.ui.view.state.ConfederationsUIState
 
 /**
  * Every confederation proposal naming a group, watched rather than read once: an answer

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.content
+package ist.civil.compose.ui.composable.widgets.content
 
 import com.vitorpamplona.quartz.nip68Picture.PictureEvent
 import com.vitorpamplona.quartz.nip71Video.VideoNormalEvent
@@ -155,7 +155,7 @@ internal object Helpers {
 //        }
     }
 
-    fun isGalleryEvent(event: mobi.giza.compose.database.model.NostrEvent): Boolean = event.kind in arrayOf(
+    fun isGalleryEvent(event: ist.civil.compose.database.model.NostrEvent): Boolean = event.kind in arrayOf(
         PictureEvent.KIND,
         VideoNormalEvent.KIND,
         VideoShortEvent.KIND

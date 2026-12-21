@@ -1,10 +1,10 @@
-package mobi.giza.compose.ui.composable.navigation
+package ist.civil.compose.ui.composable.navigation
 
 import androidx.navigation.NavDestinationBuilder
 import androidx.navigation.compose.ComposeNavigator
-import mobi.giza.compose.ui.composable.navigation.routes.GroupDmConversationRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ProposalListRoute
-import mobi.giza.compose.ui.composable.navigation.routes.SelectQuorumRoute
+import ist.civil.compose.ui.composable.navigation.routes.GroupDmConversationRoute
+import ist.civil.compose.ui.composable.navigation.routes.ProposalListRoute
+import ist.civil.compose.ui.composable.navigation.routes.SelectQuorumRoute
 import kotlin.test.Test
 
 class RouteNavTypesIosTest {

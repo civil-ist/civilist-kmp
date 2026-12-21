@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity.remote
+package ist.civil.compose.identity.remote
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
@@ -25,13 +25,13 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.extensions.toNpub
-import mobi.giza.compose.identity.CredentialProblem
-import mobi.giza.compose.identity.IdentityWriter
-import mobi.giza.compose.identity.SignInCredential
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.view.model.SignInToProfileViewModel
-import mobi.giza.compose.ui.view.state.SignInToProfileUIState
+import ist.civil.compose.extensions.toNpub
+import ist.civil.compose.identity.CredentialProblem
+import ist.civil.compose.identity.IdentityWriter
+import ist.civil.compose.identity.SignInCredential
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.view.model.SignInToProfileViewModel
+import ist.civil.compose.ui.view.state.SignInToProfileUIState
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class Nip55SignerJvmTest {

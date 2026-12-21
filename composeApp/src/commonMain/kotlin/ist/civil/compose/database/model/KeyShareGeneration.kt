@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
@@ -9,9 +9,9 @@ import fr.acinq.bitcoin.ByteVector
 import fr.acinq.bitcoin.PublicKey
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.traits.LocalStoreEntity
-import mobi.giza.compose.database.model.traits.TimestampedEntity
-import mobi.giza.compose.database.model.types.ShareGenerationState
+import ist.civil.compose.database.model.traits.LocalStoreEntity
+import ist.civil.compose.database.model.traits.TimestampedEntity
+import ist.civil.compose.database.model.types.ShareGenerationState
 
 /**
  * One generation of a key's shares, as this device holds it: every generation a

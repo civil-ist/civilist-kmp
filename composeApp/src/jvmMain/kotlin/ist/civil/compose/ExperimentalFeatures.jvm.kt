@@ -1,4 +1,4 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 /**
  * A packaged distribution carries a jar manifest with its version (see

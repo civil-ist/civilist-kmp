@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.repository
+package ist.civil.compose.database.repository
 
 import androidx.room3.Room
 import kotlin.test.AfterTest
@@ -9,27 +9,27 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSignerMessage
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.KeyShareGeneration
-import mobi.giza.compose.database.model.KeyShareMember
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.database.model.types.FrostSigningSubject
-import mobi.giza.compose.database.model.types.ShareGenerationState
-import mobi.giza.compose.database.model.types.ShareStanding
-import mobi.giza.compose.managers.MarmotStandIn
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSignerMessage
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.KeyShareGeneration
+import ist.civil.compose.database.model.KeyShareMember
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.database.model.types.FrostSigningSubject
+import ist.civil.compose.database.model.types.ShareGenerationState
+import ist.civil.compose.database.model.types.ShareStanding
+import ist.civil.compose.managers.MarmotStandIn
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
 
 class FrostSigningShareHoldersJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
     @AfterTest
     fun closeDb() = db.close()

@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 /**
  * The braces drawn around a name, and the marks older names were stored with, taken off.

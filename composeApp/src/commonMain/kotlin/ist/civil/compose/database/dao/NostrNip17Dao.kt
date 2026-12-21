@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Transaction
@@ -9,24 +9,24 @@ import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
-import mobi.giza.compose.database.model.ChatMessageNostrEventRelation
-import mobi.giza.compose.database.model.ChatMessageRecipient
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.GiftWrapMessage
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.model.GiftWrapSeal
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.DmRelayRouting
-import mobi.giza.compose.nostr.Relays
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
+import ist.civil.compose.database.model.ChatMessageNostrEventRelation
+import ist.civil.compose.database.model.ChatMessageRecipient
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.GiftWrapMessage
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.GiftWrapSeal
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.DmRelayRouting
+import ist.civil.compose.nostr.Relays
 
 
 @Dao
 abstract class NostrNip17Dao(
-    private val database: mobi.giza.compose.database.GizaDatabase
+    private val database: ist.civil.compose.database.CivilistDatabase
 ) {
     val logger = Logger.withTag(TAG)
 
@@ -97,7 +97,7 @@ abstract class NostrNip17Dao(
                 )
             }
         )
-        mobi.giza.compose.managers.ChatReactionManager.replayStoredNip17Reactions(
+        ist.civil.compose.managers.ChatReactionManager.replayStoredNip17Reactions(
             database = database,
             chatRoomId = chatRoomId,
         )
@@ -151,7 +151,7 @@ abstract class NostrNip17Dao(
                     }
                 )
                 if (mlsGroupState == null) {
-                    mobi.giza.compose.managers.ChatReactionManager.replayStoredNip17Reactions(
+                    ist.civil.compose.managers.ChatReactionManager.replayStoredNip17Reactions(
                         database = database,
                         chatRoomId = chatRoomId,
                     )

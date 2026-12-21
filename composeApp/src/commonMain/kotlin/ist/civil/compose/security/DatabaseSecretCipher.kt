@@ -1,4 +1,4 @@
-package mobi.giza.compose.security
+package ist.civil.compose.security
 
 import com.vitorpamplona.crypto.chacha.XChaCha20Poly1305
 import com.vitorpamplona.crypto.random.RandomInstance
@@ -6,7 +6,7 @@ import fr.acinq.bitcoin.crypto.Digest
 import fr.acinq.bitcoin.crypto.hmac
 import kotlin.concurrent.Volatile
 import kotlin.io.encoding.Base64
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 import okio.Buffer
 
 /** Raised when the platform-backed database key cannot be loaded, authenticated, or created. */

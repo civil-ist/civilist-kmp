@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip17Dm.messages.ChatMessageEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
@@ -8,7 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import mobi.giza.compose.nostr.MarmotDirectMessage
+import ist.civil.compose.nostr.MarmotDirectMessage
 
 /**
  * The one hole deliberately left in the author check, and its edges.

@@ -24,7 +24,7 @@ Written against `9db986c1`, on 2026-11-23. **Built, Phases 0 to 8, but for the d
 Phase 0's check 6**, one commit a phase (Phase 5 folded into Phase 2), behind
 `ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`, both off in release.
 Nothing here has run on a phone, a desktop client or a real relay. Paths starting `K/` are under
-`composeApp/src/commonMain/kotlin/mobi/giza/compose/`.
+`composeApp/src/commonMain/kotlin/ist/civil/compose/`.
 
 **Development devices.** Schema 52 changed while it was built (Phases 4 and 7 were folded into it,
 as earlier confederation plans folded theirs), so a device that ran a build from between the phases

@@ -1,4 +1,4 @@
-package mobi.giza.compose.e2e
+package ist.civil.compose.e2e
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlin.test.assertEquals

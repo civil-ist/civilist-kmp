@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -12,8 +12,8 @@ import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.XonlyPublicKey
 import fr.acinq.bitcoin.crypto.frost.Frost
 import fr.acinq.bitcoin.crypto.frost.KeyMaterial
-import mobi.giza.compose.nostr.subgroup.SubgroupParentage
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupParentage
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
 import fr.acinq.bitcoin.crypto.frost.Session
 import fr.acinq.bitcoin.crypto.frost.SecretNonce
 import fr.acinq.bitcoin.crypto.frost.IndividualNonce
@@ -30,26 +30,26 @@ import kotlin.time.Instant
 import kotlinx.coroutines.flow.first
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.repository.DatabaseDkgRepository
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.repository.DatabaseDkgRepository
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
 
 /**
  * Two devices, two databases, one real signing session, and the wire between
@@ -135,7 +135,7 @@ class SignedGroupKeyStateTest {
      */
     private inner class Device(
         val publicKey: HexKey,
-        val db: GizaDatabase,
+        val db: CivilistDatabase,
         val room: LocalChatRoom
     ) {
         /**
@@ -215,7 +215,7 @@ class SignedGroupKeyStateTest {
          */
         mlsGroupState: String? = "00"
     ): Device {
-        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
         // Profile hangs off a nostr event, and a room off a profile. Neither is
         // anything this test is about; they are the foreign keys in the way.

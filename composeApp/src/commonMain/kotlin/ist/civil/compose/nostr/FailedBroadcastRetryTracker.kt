@@ -1,8 +1,8 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.BroadcastStatus
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.BroadcastStatus
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant

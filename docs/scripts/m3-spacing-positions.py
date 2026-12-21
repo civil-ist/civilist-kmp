@@ -18,7 +18,7 @@ Usage: m3-spacing-positions.py [--list]
 """
 import os, re, sys
 
-UI = 'composeApp/src/commonMain/kotlin/mobi/giza/compose/ui'
+UI = 'composeApp/src/commonMain/kotlin/ist/civil/compose/ui'
 THEME = os.path.join(UI, 'theme')
 
 

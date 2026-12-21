@@ -1,4 +1,4 @@
-package mobi.giza.bridge.e2e
+package ist.civil.bridge.e2e
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
@@ -11,9 +11,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
-import mobi.giza.bridge.BridgeDkgStage
-import mobi.giza.bridge.BridgeFrostStage
-import mobi.giza.bridge.BridgeFrostTransportKind
+import ist.civil.bridge.BridgeDkgStage
+import ist.civil.bridge.BridgeFrostStage
+import ist.civil.bridge.BridgeFrostTransportKind
 
 /**
  * Runs a full ChillDKG + 2-of-3 FROST ceremony across three fresh clients, then asserts the

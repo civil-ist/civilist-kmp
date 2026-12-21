@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 /**
  * What the recovery phrase screen is showing.

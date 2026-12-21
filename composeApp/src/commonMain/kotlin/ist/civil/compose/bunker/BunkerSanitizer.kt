@@ -1,4 +1,4 @@
-package mobi.giza.compose.bunker
+package ist.civil.compose.bunker
 
 /**
  * Strips control characters and Unicode bidirectional formatting overrides from

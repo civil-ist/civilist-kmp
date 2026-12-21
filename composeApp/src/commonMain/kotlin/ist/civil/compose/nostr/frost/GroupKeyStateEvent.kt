@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.frost
+package ist.civil.compose.nostr.frost
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -7,13 +7,13 @@ import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.Nip01Crypto
 import com.vitorpamplona.quartz.nip01Core.tags.dTag.DTag
-import mobi.giza.compose.managers.SharedKeyDerivation
-import mobi.giza.compose.nostr.frost.tags.FrostDerivationPathTag
-import mobi.giza.compose.nostr.frost.tags.FrostKeyTag
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
-import mobi.giza.compose.nostr.subgroup.SubgroupParentage
-import mobi.giza.compose.nostr.subgroup.tags.SubgroupBirthCertificateTag
-import mobi.giza.compose.nostr.subgroup.tags.SubgroupParentTag
+import ist.civil.compose.managers.SharedKeyDerivation
+import ist.civil.compose.nostr.frost.tags.FrostDerivationPathTag
+import ist.civil.compose.nostr.frost.tags.FrostKeyTag
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupParentage
+import ist.civil.compose.nostr.subgroup.tags.SubgroupBirthCertificateTag
+import ist.civil.compose.nostr.subgroup.tags.SubgroupParentTag
 
 /**
  * What key a Marmot room signs with, signed by the group whose key it is.

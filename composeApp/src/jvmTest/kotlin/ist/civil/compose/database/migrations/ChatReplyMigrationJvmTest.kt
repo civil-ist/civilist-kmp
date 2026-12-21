@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.migrations
+package ist.civil.compose.database.migrations
 
 import androidx.room3.Room
 import androidx.sqlite.SQLiteConnection
@@ -17,8 +17,8 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
 
 /**
  * Verifies AutoMigration(64 -> 65) adds `ChatMessage.replyToEventId` cleanly on a v64 DB
@@ -36,7 +36,7 @@ class ChatReplyMigrationJvmTest {
 
     private val schemas: File =
         (File("schemas").takeIf { it.isDirectory } ?: File("composeApp/schemas"))
-            .resolve("mobi.giza.compose.database.GizaDatabase")
+            .resolve("ist.civil.compose.database.CivilistDatabase")
 
     private fun schema(version: Int): JsonObject =
         Json.parseToJsonElement(schemas.resolve("$version.json").readText()).jsonObject["database"]!!.jsonObject
@@ -113,7 +113,7 @@ class ChatReplyMigrationJvmTest {
     fun `migrates v64 to v65 and preserves existing messages with null replyToEventId`() = runBlocking {
         writeV64WithMessage()
 
-        val db = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
+        val db = getRoomDatabase(Room.databaseBuilder<CivilistDatabase>(name = file.absolutePath))
         try {
             val loaded = db.chatMessageDao().getChatMessagesByChatRoomId(roomId)
             assertEquals(1, loaded.size)

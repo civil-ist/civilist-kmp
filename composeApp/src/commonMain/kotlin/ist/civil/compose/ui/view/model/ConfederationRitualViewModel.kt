@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -19,14 +19,14 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
-import mobi.giza.compose.nostr.confederation.ConfederationRosterBuilder
-import mobi.giza.compose.database.model.ConfederationCeremony
-import mobi.giza.compose.database.model.ConfederationCeremonyMessage
-import mobi.giza.compose.repository.ConfederationRepository
-import mobi.giza.compose.ui.view.state.ConfederationRitualUIState
-import mobi.giza.compose.ui.view.state.ConfederationRitualUIState.Step
-import mobi.giza.compose.ui.view.state.ConfederationRitualUIState.StepKind
+import ist.civil.compose.nostr.confederation.ConfederationRitualEvents
+import ist.civil.compose.nostr.confederation.ConfederationRosterBuilder
+import ist.civil.compose.database.model.ConfederationCeremony
+import ist.civil.compose.database.model.ConfederationCeremonyMessage
+import ist.civil.compose.repository.ConfederationRepository
+import ist.civil.compose.ui.view.state.ConfederationRitualUIState
+import ist.civil.compose.ui.view.state.ConfederationRitualUIState.Step
+import ist.civil.compose.ui.view.state.ConfederationRitualUIState.StepKind
 
 /**
  * A confederation's key ceremony, watched as its messages arrive (docs/confederation.md,

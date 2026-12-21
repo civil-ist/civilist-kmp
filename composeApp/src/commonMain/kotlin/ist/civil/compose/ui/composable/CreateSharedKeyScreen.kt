@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,50 +32,50 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.new_group_with_these_members
-import mobi.giza.compose.resources.an_unnamed_group
-import mobi.giza.compose.resources.you_already_have_a_group_with_these_people
-import mobi.giza.compose.resources.you_already_have_groups_with_these_people
-import mobi.giza.compose.resources.name
-import mobi.giza.compose.resources.the_new_group_and_its_room_are_called_this
-import mobi.giza.compose.resources.a_shared_key_needs_at_least_members
-import mobi.giza.compose.resources.couldn_t_load_this_group
-import mobi.giza.compose.resources.couldn_t_read_your_keys
-import mobi.giza.compose.resources.couldn_t_start_the_key_ceremony
-import mobi.giza.compose.resources.everyone_has_to_be_online_at_the_same_time
-import mobi.giza.compose.resources.how_many_members_will_it_take_to_sign
-import mobi.giza.compose.resources.of
-import mobi.giza.compose.resources.shared_key
-import mobi.giza.compose.resources.shared_key_for
-import mobi.giza.compose.resources.start_key_ceremony
-import mobi.giza.compose.resources.the_group_can_hold_one_key_together_split_so
-import mobi.giza.compose.resources.this_is_fixed_once_the_ceremony_runs
-import mobi.giza.compose.resources.this_room_was_made_from_a_key_the_group_already_holds
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.new_group_with_these_members
+import ist.civil.compose.resources.an_unnamed_group
+import ist.civil.compose.resources.you_already_have_a_group_with_these_people
+import ist.civil.compose.resources.you_already_have_groups_with_these_people
+import ist.civil.compose.resources.name
+import ist.civil.compose.resources.the_new_group_and_its_room_are_called_this
+import ist.civil.compose.resources.a_shared_key_needs_at_least_members
+import ist.civil.compose.resources.couldn_t_load_this_group
+import ist.civil.compose.resources.couldn_t_read_your_keys
+import ist.civil.compose.resources.couldn_t_start_the_key_ceremony
+import ist.civil.compose.resources.everyone_has_to_be_online_at_the_same_time
+import ist.civil.compose.resources.how_many_members_will_it_take_to_sign
+import ist.civil.compose.resources.of
+import ist.civil.compose.resources.shared_key
+import ist.civil.compose.resources.shared_key_for
+import ist.civil.compose.resources.start_key_ceremony
+import ist.civil.compose.resources.the_group_can_hold_one_key_together_split_so
+import ist.civil.compose.resources.this_is_fixed_once_the_ceremony_runs
+import ist.civil.compose.resources.this_room_was_made_from_a_key_the_group_already_holds
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.managers.ChillDkgRitualManager
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.DkgRepository
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.EmptyState
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.CreateSharedKeyViewModel
-import mobi.giza.compose.ui.view.state.CreateSharedKeyUIState
-import mobi.giza.compose.managers.MarmotGroupName
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.managers.ChillDkgRitualManager
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.DkgRepository
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.EmptyState
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.CreateSharedKeyViewModel
+import ist.civil.compose.ui.view.state.CreateSharedKeyUIState
+import ist.civil.compose.managers.MarmotGroupName
 
 /**
  * Starts a group's key ceremony in a NIP-17 room: its name, the quorum, and one
@@ -324,7 +324,7 @@ private fun SharedKeyQuorumStepper(
 @ConformancePreviews
 @Composable
 private fun CreateSharedKeyScreenPreview() {
-    GizaTheme {
+    CivilistTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             CreateSharedKeyScreen(
                 activeUserPublicKey = "",

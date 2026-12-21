@@ -1,6 +1,6 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
-import mobi.giza.compose.nostr.DisappearingMessages
+import ist.civil.compose.nostr.DisappearingMessages
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
 import androidx.room3.Index
@@ -58,7 +58,7 @@ data class GroupInboxMessage(
     val rumorId: HexKey,
     /** The first wrap it arrived in; null for an outgoing message filed before its copy came back. */
     val wrapId: HexKey?,
-    /** [mobi.giza.compose.nostr.inbox.InboxConversation.idOf] over [participants]. */
+    /** [ist.civil.compose.nostr.inbox.InboxConversation.idOf] over [participants]. */
     val conversationId: String,
     /** Everyone in the conversation but the group, sorted, comma-separated. */
     val participants: String,

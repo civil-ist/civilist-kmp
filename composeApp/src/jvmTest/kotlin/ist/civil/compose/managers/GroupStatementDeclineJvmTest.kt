@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -19,21 +19,21 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.FrostSigningSubject
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.FrostSigningSubject
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
 
 /**
  * Giza declines a profile or a post that nothing would show once signed, out loud
@@ -65,7 +65,7 @@ class GroupStatementDeclineJvmTest {
     private val alice = members[0]
     private val bob = members[1]
 
-    private lateinit var db: GizaDatabase
+    private lateinit var db: CivilistDatabase
     private lateinit var room: LocalChatRoom
 
     @AfterTest
@@ -75,7 +75,7 @@ class GroupStatementDeclineJvmTest {
 
     private suspend fun openDevice(owner: HexKey) {
         if (::db.isInitialized) db.close()
-        db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        db = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
         val index = members.indexOf(owner)
         val nostrEventId = "e$owner".take(64)

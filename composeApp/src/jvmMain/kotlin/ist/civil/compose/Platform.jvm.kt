@@ -1,4 +1,4 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 class JvmPlatform : Platform {
     override val name: String = "Java ${System.getProperty("java.version")}"

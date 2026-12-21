@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room3.Room
@@ -15,15 +15,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okio.Path.Companion.toPath
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
-import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
-import mobi.giza.compose.database.model.types.SynchronizationFilter
-import mobi.giza.compose.database.repository.DatabaseNostrRepository
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.IdentityKind
-import mobi.giza.compose.identity.toWalletId
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.SynchronizeNostrEventRequest
+import ist.civil.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.database.repository.DatabaseNostrRepository
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.IdentityKind
+import ist.civil.compose.identity.toWalletId
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -42,7 +42,7 @@ import kotlin.time.Instant
  */
 class OwnedRequestQueueJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
     private val scope = CoroutineScope(Job() + Dispatchers.IO)
 
     private val keyA = PrivateKey(ByteVector32("0a".repeat(32)))

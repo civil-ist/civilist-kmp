@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,23 +17,23 @@ import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.Nip01Crypto
 import kotlin.test.Test
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.ConfederationStatementFixture
-import mobi.giza.compose.nostr.GroupNostrProfile
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatus
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.ConfederationRepository
-import mobi.giza.compose.repository.ChangeProblem
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.model.ConfederationChangeViewModel
-import mobi.giza.compose.ui.view.state.ConfederationChangeUIState
-import mobi.giza.compose.ui.view.state.ConfederationUIState
-import mobi.giza.compose.ui.view.state.EditConfederationProfileUIState
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.ConfederationStatementFixture
+import ist.civil.compose.nostr.GroupNostrProfile
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatus
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatements
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.ConfederationRepository
+import ist.civil.compose.repository.ChangeProblem
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.model.ConfederationChangeViewModel
+import ist.civil.compose.ui.view.state.ConfederationChangeUIState
+import ist.civil.compose.ui.view.state.ConfederationUIState
+import ist.civil.compose.ui.view.state.EditConfederationProfileUIState
 
 /**
  * A confederation's screen, its profile form and a proposal for it to sign something, as a member
@@ -72,7 +72,7 @@ class ConfederationProfileScreensJvmTest {
         readsChanges: Boolean = true,
         problem: ChangeProblem? = null,
         changes: List<ConfederationChangeStatus> = emptyList(),
-        posts: List<mobi.giza.compose.nostr.GroupPost> = emptyList(),
+        posts: List<ist.civil.compose.nostr.GroupPost> = emptyList(),
         charterSigned: Boolean = false,
     ) = ConfederationUIState.Loaded(
         localChatRoom = localChatRoom,
@@ -128,8 +128,8 @@ class ConfederationProfileScreensJvmTest {
 
     // ---- docs/confederation-proposals.md: posts and the charter are proposals too ------------------
 
-    private val post = mobi.giza.compose.nostr.GroupPost(
-        mobi.giza.compose.database.model.GroupSignedEvent(
+    private val post = ist.civil.compose.nostr.GroupPost(
+        ist.civil.compose.database.model.GroupSignedEvent(
             id = "p".repeat(64), chatRoomId = atlas, publicKey = atlas, kind = 1, tags = emptyArray(),
             content = "The first words of a group of groups", signature = "0".repeat(128),
             createdAt = kotlin.time.Instant.fromEpochSeconds(1_790_000_000),
@@ -162,9 +162,9 @@ class ConfederationProfileScreensJvmTest {
     private fun charterChange() = ConfederationChangeStatements.parseChange(
         ConfederationChangeStatements.change(
             agora, listOf(polis), atlas, 2, null,
-            mobi.giza.compose.nostr.confederation.ConfederationCharterEvent.assembleTags("Atlas", listOf(agora, polis), 2),
-            mobi.giza.compose.nostr.confederation.ConfederationCharterEvent.content("Atlas", 2), now, now + 1000,
-            mobi.giza.compose.nostr.confederation.ConfederationKinds.CHARTER,
+            ist.civil.compose.nostr.confederation.ConfederationCharterEvent.assembleTags("Atlas", listOf(agora, polis), 2),
+            ist.civil.compose.nostr.confederation.ConfederationCharterEvent.content("Atlas", 2), now, now + 1000,
+            ist.civil.compose.nostr.confederation.ConfederationKinds.CHARTER,
         )
     )!!
 
@@ -191,7 +191,7 @@ class ConfederationProfileScreensJvmTest {
         confederationName = "Atlas",
         differences = if (!change.isProfile) emptyList() else ConfederationChangeViewModel.differences(
             signedProfile.metadata,
-            mobi.giza.compose.managers.ConfederationChangeRefusal.metadataOf(change.event),
+            ist.civil.compose.managers.ConfederationChangeRefusal.metadataOf(change.event),
         ),
         names = mapOf(agora to "This group", polis to "Polis"),
         canAnswer = true,
@@ -283,7 +283,7 @@ class ConfederationProfileScreensJvmTest {
     private fun render(assertions: ComposeUiTest.() -> Unit, content: @androidx.compose.runtime.Composable () -> Unit) =
         runDesktopComposeUiTest(width = 400, height = 3000) {
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     ProvideSnackbarHost {
                         Box(modifier = Modifier.fillMaxSize()) { content() }
                     }

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.content
+package ist.civil.compose.ui.composable.widgets.content
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -12,11 +12,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.ui.theme.spacing
 
 @Composable
 private fun LiveStreamCard(
-    localNostrEvent: mobi.giza.compose.database.model.intermdiate.LocalNostrEvent,
+    localNostrEvent: ist.civil.compose.database.model.intermdiate.LocalNostrEvent,
     dTag: String,
     author: String,
     relayHints: List<String>,

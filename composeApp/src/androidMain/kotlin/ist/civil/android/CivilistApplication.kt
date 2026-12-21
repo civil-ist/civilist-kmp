@@ -1,4 +1,4 @@
-package mobi.giza.android
+package ist.civil.android
 
 import android.app.Application
 import android.content.Context
@@ -8,18 +8,18 @@ import androidx.datastore.preferences.preferencesDataStore
 import fr.acinq.phoenix.PhoenixGlobal
 import fr.acinq.phoenix.utils.PlatformContext
 import fr.acinq.phoenix.utils.preferences.GlobalPrefs
-import mobi.giza.android.background.BackgroundSyncWorker
-import mobi.giza.compose.AppLifecycle
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.GizaGlobal
-import mobi.giza.compose.GizaRuntime
-import mobi.giza.compose.identity.remote.Nip55AndroidBridge
-import mobi.giza.compose.network.startPlatformNat64PrefixMonitoring
+import ist.civil.android.background.BackgroundSyncWorker
+import ist.civil.compose.AppLifecycle
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.CivilistGlobal
+import ist.civil.compose.CivilistRuntime
+import ist.civil.compose.identity.remote.Nip55AndroidBridge
+import ist.civil.compose.network.startPlatformNat64PrefixMonitoring
 
 /** This datastore persists preferences across node ids. */
 val Context.globalPrefs: DataStore<Preferences> by preferencesDataStore(name = "globalprefs")
 
-class GizaApplication: Application() {
+class CivilistApplication: Application() {
     private lateinit var globalPrefs: GlobalPrefs
     private lateinit var phoenixGlobal: PhoenixGlobal
 
@@ -29,7 +29,7 @@ class GizaApplication: Application() {
      * find the same database and relay pool the screens use. Nothing in it starts until it is read.
      * docs/notifications-and-background-sync.md, D4.
      */
-    lateinit var runtime: GizaRuntime
+    lateinit var runtime: CivilistRuntime
         private set
 
     override fun onCreate() {
@@ -39,16 +39,16 @@ class GizaApplication: Application() {
         // has no activity at all, and the pass declines to run while the app is "visible".
         AppLifecycle.enteredBackground()
         Nip55AndroidBridge.init(applicationContext)
-        val gizaPlatformContext = mobi.giza.compose.PlatformContext(applicationContext = applicationContext)
-        startPlatformNat64PrefixMonitoring(gizaPlatformContext)
+        val civilistPlatformContext = ist.civil.compose.PlatformContext(applicationContext = applicationContext)
+        startPlatformNat64PrefixMonitoring(civilistPlatformContext)
 
         phoenixGlobal = PhoenixGlobal(PlatformContext(applicationContext))
         globalPrefs = GlobalPrefs(applicationContext.globalPrefs)
 
-        runtime = GizaRuntime.getOrCreate {
-            GizaRuntime(
-                gizaGlobal = GizaGlobal(
-                    platformContext = gizaPlatformContext
+        runtime = CivilistRuntime.getOrCreate {
+            CivilistRuntime(
+                civilistGlobal = CivilistGlobal(
+                    platformContext = civilistPlatformContext
                 ),
                 phoenixGlobal = phoenixGlobal,
             )

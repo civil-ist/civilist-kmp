@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.Entity
 import androidx.room3.Ignore
@@ -75,11 +75,11 @@ data class NostrEvent(
     override val savedAt: Instant = Clock.System.now(),
     override val deletedAt: Instant? = null,
     override val broadcastedAt: Instant? = null,
-): mobi.giza.compose.database.model.traits.UnsignedNostrEventEntity,
-    mobi.giza.compose.database.model.traits.TimestampedEntity,
-    mobi.giza.compose.database.model.traits.LocalStoreEntity,
-    mobi.giza.compose.database.model.traits.BroadcastableEntity,
-    mobi.giza.compose.database.model.traits.SoftDeletableEntity {
+): ist.civil.compose.database.model.traits.UnsignedNostrEventEntity,
+    ist.civil.compose.database.model.traits.TimestampedEntity,
+    ist.civil.compose.database.model.traits.LocalStoreEntity,
+    ist.civil.compose.database.model.traits.BroadcastableEntity,
+    ist.civil.compose.database.model.traits.SoftDeletableEntity {
     @Ignore
     private val logger = Logger.withTag("NostrEvent")
 
@@ -211,7 +211,7 @@ data class NostrEvent(
                     nostrEventId = id,
                     // The wrap's own expiry until it is opened; filing what it carries replaces
                     // this with the rumor's (docs/disappearing-messages.md, D6).
-                    expiresAt = mobi.giza.compose.nostr.DisappearingMessages.expirationOf(tags, createdAt.epochSeconds)
+                    expiresAt = ist.civil.compose.nostr.DisappearingMessages.expirationOf(tags, createdAt.epochSeconds)
                         ?.let { Instant.fromEpochSeconds(it) },
                 )
             }
@@ -388,8 +388,8 @@ data class NostrEvent(
             }
         }
 
-        val quotedNotes = mobi.giza.compose.ui.composable.widgets.content.ContentParser.parse(content.trimEnd('\n', '\r'), emptyMap(), emptyMap(), trimBlankLines = true)
-            .filterIsInstance<mobi.giza.compose.ui.composable.widgets.content.ContentSegment.NostrNoteSegment>()
+        val quotedNotes = ist.civil.compose.ui.composable.widgets.content.ContentParser.parse(content.trimEnd('\n', '\r'), emptyMap(), emptyMap(), trimBlankLines = true)
+            .filterIsInstance<ist.civil.compose.ui.composable.widgets.content.ContentSegment.NostrNoteSegment>()
             .firstOrNull()
 
         return quotedNotes?.let { quotedNote ->

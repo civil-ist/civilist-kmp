@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.marmot.GroupEventResult
@@ -20,15 +20,15 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
 
 /**
  * The app's orchestration against the library's own: a current-profile group made,
  * invited and sent to by `MarmotManager` -- what Amethyst drives -- and read by
- * `MarmotEngine` over a `GizaDatabase`, and back.
+ * `MarmotEngine` over a `CivilistDatabase`, and back.
  *
  * [CurrentProfileInteropJvmTest] is the same shape against the bare processors, and the
  * two are not redundant. There, this test's own code decides how the Welcome is sealed
@@ -41,8 +41,8 @@ import mobi.giza.compose.database.repository.DatabaseMarmotRepository
  */
 class MarmotClientInteropJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val db: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
     private val marmotRepository = DatabaseMarmotRepository(db, CoroutineScope(Dispatchers.Default))
 

@@ -1,12 +1,12 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.Query
 import androidx.room3.Transaction
 import androidx.room3.Upsert
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.intermdiate.LocalBroadcastNostrEventRequest
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.intermdiate.LocalBroadcastNostrEventRequest
 import kotlinx.coroutines.flow.Flow
 import kotlin.time.Instant
 

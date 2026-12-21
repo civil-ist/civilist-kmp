@@ -1,4 +1,4 @@
-package mobi.giza.bridge
+package ist.civil.bridge
 
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
 import com.vitorpamplona.marmot.appComponents.GroupProfileV1
@@ -49,8 +49,8 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import mobi.giza.compose.managers.GovernanceMarker
-import mobi.giza.compose.managers.MarmotRoomIdentity
+import ist.civil.compose.managers.GovernanceMarker
+import ist.civil.compose.managers.MarmotRoomIdentity
 
 class BridgeFrostIntegrationTest {
 

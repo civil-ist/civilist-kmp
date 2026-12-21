@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.crypto.curve25519.Ed25519
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
@@ -20,20 +20,20 @@ import fr.acinq.bitcoin.crypto.frost.SecretNonce
 import fr.acinq.bitcoin.crypto.frost.Session
 import fr.acinq.bitcoin.crypto.frost.TweakCache
 import kotlin.time.Instant
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.GroupKeyState
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.GroupKeyState
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
 
 /**
  * Groups with real keys, for the tests that need a group's signature on
@@ -66,7 +66,7 @@ internal object GroupFixtures {
     }
 
     /** [material]'s verified key state on this device, carrying [certificate] when it is somebody's subgroup. */
-    suspend fun fileKeyState(db: GizaDatabase, material: KeyMaterial, certificate: Event? = null) {
+    suspend fun fileKeyState(db: CivilistDatabase, material: KeyMaterial, certificate: Event? = null) {
         seedRoom(db, roomOf(material))
         db.groupKeyStateDao().upsert(
             GroupKeyState(
@@ -85,7 +85,7 @@ internal object GroupFixtures {
     /** The device's own profile, which every room row names. */
     val owner: HexKey = "0e".repeat(32)
 
-    suspend fun seedProfile(db: GizaDatabase, publicKey: HexKey, name: String = "member") {
+    suspend fun seedProfile(db: CivilistDatabase, publicKey: HexKey, name: String = "member") {
         if (db.profileDao().getProfileByPublicKey(publicKey) != null) return
         val nostrEventId = publicKey.take(63) + "f"
         db.nostrEventDao().upsert(
@@ -95,7 +95,7 @@ internal object GroupFixtures {
     }
 
     /** A room row for [chatRoomId], if there is none: what a key state, a signed event or a session hangs off. */
-    suspend fun seedRoom(db: GizaDatabase, chatRoomId: String, subject: String? = null) {
+    suspend fun seedRoom(db: CivilistDatabase, chatRoomId: String, subject: String? = null) {
         seedProfile(db, owner)
         if (db.chatRoomDao().findChatRoomById(chatRoomId) != null) return
         db.chatRoomDao().upsert(ChatRoom(id = chatRoomId, userPublicKey = owner, subject = subject, description = null, mlsGroupState = null))
@@ -108,7 +108,7 @@ internal object GroupFixtures {
      * group's own key -- for the reason `SubgroupManagerJvmTest.parentWith` gives.
      */
     suspend fun signingRoom(
-        db: GizaDatabase,
+        db: CivilistDatabase,
         material: KeyMaterial,
         members: List<HexKey>,
         subject: String = "Ekklesia",

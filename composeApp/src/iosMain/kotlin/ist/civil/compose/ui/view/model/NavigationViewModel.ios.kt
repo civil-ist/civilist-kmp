@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import fr.acinq.bitcoin.Chain
 import fr.acinq.phoenix.PhoenixGlobal

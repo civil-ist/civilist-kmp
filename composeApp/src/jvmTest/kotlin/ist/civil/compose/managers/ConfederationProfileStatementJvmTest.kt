@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -17,13 +17,13 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.confederation.ConfederationCharterEvent
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationChangeState
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.confederation.ConfederationCharterEvent
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationChangeState
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatements
+import ist.civil.compose.nostr.frost.FrostSigningEvents
 
 /**
  * A formed confederation's groups deciding its profile, group to group (docs/confederation-profile.md,

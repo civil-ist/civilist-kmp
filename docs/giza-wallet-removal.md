@@ -32,7 +32,7 @@ what this tree cannot run -- an iOS build, devices, and a Bennu build beside a G
 | 7b | **not built.** Vendoring the storage classes into `composeApp` and re-pointing the build at the bitcoin-kmp fork. It is a rewrite rather than a move -- `UserPrefs` is built on lightning-kmp types, `PhoenixGlobal` builds a node's managers and an app database, the keystore has an actual per platform -- and a wrong preference key or keychain detail silently loses people's profiles. Its own checks are an iOS build and an Android install over a Phase 6 build with the same profiles opening, neither of which this tree can run. Left for its own branch, as the plan already said of this phase |
 | 8 | built. The 23 wallet notes are in `docs/retired/`, each with a banner, every link between notes rewritten and checked; the index lists them as one *Retired* paragraph; seven kept notes carry a *Since* line. README and `CLAUDE.md` describe a Giza with no wallet. `brand-audit.sh` loses its `"bennu/` exception, and `wallet-audit.sh --check` runs in `check` and in CI. `jvmTest` 1,149 run, 0 failed |
 | 9 | the procedure is in [giza-rebrand.md](./giza-rebrand.md), Phase 9: cherry-pick from Bennu, never merge, under W1. **Not done:** the six checks on devices with a Bennu build -- a Bennu phrase restored with no Electrum or LSP connection, a mixed 2-of-3 group's spend and guarded wallet declined by Giza and completed by Bennu, no raw-JSON bubble beside a Bennu operator, and subgroups either side of a guarded parent. They need two builds and a network, which this tree cannot run | Paths below are under
-`composeApp/src/commonMain/kotlin/mobi/giza/compose/` unless they say otherwise. Line numbers
+`composeApp/src/commonMain/kotlin/ist/civil/compose/` unless they say otherwise. Line numbers
 were right at that commit; confirm them with a grep before using them.
 
 Read these first:
@@ -212,8 +212,8 @@ it was threaded through.
 | `ActiveProfileScreen`, `ProfilePreviewScreen` | "wallets your groups guard" | the profile |
 | `ChatMessageListViewModel`, `ChatRoomMessagingScreen`, `HomeScreen` | `lightningRepository` threaded through; Lightning asks and Iceberg ceremonies | the list |
 | `database/dao/NostrDao.kt` | the Lightning dispatch arms (:1607-1652) | the rest |
-| `ui/composable/navigation/GizaNavHost.kt` (1,615) | ~450 lines:<br>- Electrum, chain clients, on-chain wallets, Lightning nodes and the transaction watcher (:269-357)<br>- the Lightning and Iceberg destinations (:723-799) and the wallet destinations (:1322-1444)<br>- `lightningRepository` threaded into five places | navigation |
-| `identity/*`, `SovereignWallet*`, `extensions/Phoenix*.kt`, the three `NavigationViewModel` actuals, `GizaApplication`, `MainActivity` | the node's start, stop and scheduling; `Identity.business`; `WalletAttached` | the identity and its stores |
+| `ui/composable/navigation/CivilistNavHost.kt` (1,615) | ~450 lines:<br>- Electrum, chain clients, on-chain wallets, Lightning nodes and the transaction watcher (:269-357)<br>- the Lightning and Iceberg destinations (:723-799) and the wallet destinations (:1322-1444)<br>- `lightningRepository` threaded into five places | navigation |
+| `identity/*`, `SovereignWallet*`, `extensions/Phoenix*.kt`, the three `NavigationViewModel` actuals, `CivilistApplication`, `MainActivity` | the node's start, stop and scheduling; `Identity.business`; `WalletAttached` | the identity and its stores |
 
 Unaffected (confirmed):
 
@@ -268,7 +268,7 @@ No behaviour changes in this phase.
 
    Ask everyone who has run a Giza development build with a wallet to empty it now. Phase 5
    drops `MemberWallet` and `GroupLightningSeed`, which hold "the only copy of keys that coins
-   may sit behind" (`GizaDatabase.kt:537-541`). A group node's channel databases on disk are
+   may sit behind" (`CivilistDatabase.kt:537-541`). A group node's channel databases on disk are
    left alone, never deleted (Phase 2).
 2. **Baseline.** Record:
    - the `jvmTest` totals;
@@ -344,7 +344,7 @@ becomes raw-JSON bubbles (`unsupported()`, :1645).
 - subgroup creation in a guarded room (W5): the action is shown disabled, with a reason, in
   sentence case and from the catalogue.
 
-In `GizaNavHost`, the nav host stops building `GroupOnchainWallets`, `GroupLightningNodes` and
+In `CivilistNavHost`, the nav host stops building `GroupOnchainWallets`, `GroupLightningNodes` and
 `GroupTransactionWatcher`. The wallet routes stay registered for now, and nothing navigates to
 them.
 
@@ -530,7 +530,7 @@ Once the rows are gone, the "names only" type constants from Phase 2 can go too.
 group signed is not this migration's call.
 
 Tests: a migration test from a 35 fixture with rows in every dropped table and every deleted
-chat type. The schema JSON for 36 is committed. Afterwards, check that `GizaDatabase`'s version
+chat type. The schema JSON for 36 is committed. Afterwards, check that `CivilistDatabase`'s version
 and the newest file in `schemas/` agree, which is the check the rebrand asks for.
 
 ## Phase 6: the node behind a recovery phrase
@@ -556,7 +556,7 @@ node.
   `switchToIdentity`'s "stop the node" branch goes too, so a switch is just the restart
   multiple-profiles describes.
 - **Android:**
-  - `GizaApplication` no longer implements `LightningApplication` and no longer calls
+  - `CivilistApplication` no longer implements `LightningApplication` and no longer calls
     `BusinessManager.initialize`.
   - `MainActivity` drops `NFCActivity` and `stopHceService`; the service was never declared.
   - The manifest drops `POST_NOTIFICATIONS`, since only the node posted notifications. Merged
@@ -750,7 +750,7 @@ About two and a half weeks.
 - **Phase 1 is one change and lands first.** It is the only one a person can see, and the
   phases after it are only correct if it has already landed.
 - **Phases 2, 3 and 4 are mostly separate files.** They meet in `ChatMessage.kt`,
-  `ChatTranscript.kt`, `ChatRepository.kt`, `GizaNavHost.kt` and `FrostSigningManager.kt`.
+  `ChatTranscript.kt`, `ChatRepository.kt`, `CivilistNavHost.kt` and `FrostSigningManager.kt`.
   Land them one after another. Running them at the same time would cost more in conflicts than
   it saves.
 - **Phase 6 can run beside 2–4.** It touches identity, startup and the platform shells, which

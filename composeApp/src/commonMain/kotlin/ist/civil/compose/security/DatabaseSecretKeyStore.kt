@@ -1,4 +1,4 @@
-package mobi.giza.compose.security
+package ist.civil.compose.security
 
 import com.vitorpamplona.crypto.random.RandomInstance
 import fr.acinq.bitcoin.crypto.Digest
@@ -6,7 +6,7 @@ import fr.acinq.bitcoin.crypto.hmac
 import fr.acinq.phoenix.security.KeyStoreNames
 import fr.acinq.phoenix.security.keyStoreDecryption
 import fr.acinq.phoenix.security.keyStoreEncryption
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 import okio.Buffer
 import okio.FileSystem
 import okio.Path

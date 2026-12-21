@@ -1,8 +1,8 @@
-package mobi.giza.compose.network.relays
+package ist.civil.compose.network.relays
 
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toRelay.ReqCmd
 import kotlinx.coroutines.flow.Flow
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.network.sockets.NostrIncomingMessage
 
 /**
  * The slice of the relay layer a subscription that stays open needs.

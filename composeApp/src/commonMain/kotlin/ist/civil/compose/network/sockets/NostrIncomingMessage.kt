@@ -1,10 +1,10 @@
-package mobi.giza.compose.network.sockets
+package ist.civil.compose.network.sockets
 
 sealed class NostrIncomingMessage {
 
     data class EventMessage(
         val subscriptionId: String,
-        val nostrEvent: mobi.giza.compose.database.model.NostrEvent? = null,
+        val nostrEvent: ist.civil.compose.database.model.NostrEvent? = null,
     ) : NostrIncomingMessage()
 
     data class EoseMessage(
@@ -42,7 +42,7 @@ sealed class NostrIncomingMessage {
 
     data class EventsMessage(
         val subscriptionId: String,
-        val nostrEvents: List<mobi.giza.compose.database.model.NostrEvent> = emptyList(),
+        val nostrEvents: List<ist.civil.compose.database.model.NostrEvent> = emptyList(),
     ) : NostrIncomingMessage()
 
     data class NegentropyMessage(
@@ -58,11 +58,11 @@ sealed class NostrIncomingMessage {
 
 fun NostrIncomingMessage?.verifyOrThrow(subscriptionId: String) {
     if (this == null) {
-        throw mobi.giza.compose.exceptions.NetworkException("No messages received.")
+        throw ist.civil.compose.exceptions.NetworkException("No messages received.")
     }
 
     if (this is NostrIncomingMessage.NoticeMessage) {
-        throw mobi.giza.compose.exceptions.NostrNoticeException(
+        throw ist.civil.compose.exceptions.NostrNoticeException(
             reason = this.message,
             subscriptionId = subscriptionId,
         )

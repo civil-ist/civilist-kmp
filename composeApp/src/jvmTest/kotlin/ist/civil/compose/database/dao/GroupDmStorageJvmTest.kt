@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -7,13 +7,13 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.GroupConversationKey
-import mobi.giza.compose.database.model.GroupDmMessage
-import mobi.giza.compose.database.model.GroupDmWrap
-import mobi.giza.compose.database.model.GroupEcdhPartial
-import mobi.giza.compose.database.model.GroupEcdhRound
-import mobi.giza.compose.managers.SigningProposalHarness
-import mobi.giza.compose.nostr.groupdm.EcdhPurpose
+import ist.civil.compose.database.model.GroupConversationKey
+import ist.civil.compose.database.model.GroupDmMessage
+import ist.civil.compose.database.model.GroupDmWrap
+import ist.civil.compose.database.model.GroupEcdhPartial
+import ist.civil.compose.database.model.GroupEcdhRound
+import ist.civil.compose.managers.SigningProposalHarness
+import ist.civil.compose.nostr.groupdm.EcdhPurpose
 
 /**
  * Phase 4 of docs/group-threshold-ecdh.md: redelivery of a partial, a wrap or a rumor changes

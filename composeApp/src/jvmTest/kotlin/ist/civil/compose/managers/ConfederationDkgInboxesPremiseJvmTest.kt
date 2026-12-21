@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -16,28 +16,28 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GENESIS_AT
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.RetiredKinds
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
-import mobi.giza.compose.nostr.confederation.ConfederationRosterBuilder
-import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
-import mobi.giza.compose.nostr.inbox.InboxSeal
-import mobi.giza.compose.nostr.inbox.InboxWire
-import mobi.giza.compose.nostr.inbox.InboxWrap
+import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.RetiredKinds
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationRitualEvents
+import ist.civil.compose.nostr.confederation.ConfederationRosterBuilder
+import ist.civil.compose.nostr.confederation.ConfederationSigningEvents
+import ist.civil.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.nostr.inbox.InboxWire
+import ist.civil.compose.nostr.inbox.InboxWrap
 
 /**
  * What docs/confederation-dkg-inboxes.md rests on, checked before anything is built on it (Phase 0,
  * checks 1 to 5). Check 6 is arithmetic, recorded in the plan.
  */
 class ConfederationDkgInboxesPremiseJvmTest {
-    private val databases = mutableListOf<GizaDatabase>()
+    private val databases = mutableListOf<CivilistDatabase>()
     private var groups: ConfederationTestGroups? = null
 
     @AfterTest
@@ -191,7 +191,7 @@ class ConfederationDkgInboxesPremiseJvmTest {
     @Test
     fun `the ceremony's room is any NIP-17 conversation among exactly the same people`() = runBlocking {
         val people = (1..4).map { PrivateKey(ByteArray(32).also { b -> b[0] = 0x74; b[31] = it.toByte() }).publicKey().xOnly().value.toHex() }
-        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>()).also { databases += it }
+        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>()).also { databases += it }
         people.forEach { key ->
             val eventId = "f$key".take(64)
             db.nostrEventDao().insert(NostrEvent(id = eventId, pubKey = key, kind = 0, tags = emptyArray(), content = "{}", sig = "", createdAt = GENESIS_AT))

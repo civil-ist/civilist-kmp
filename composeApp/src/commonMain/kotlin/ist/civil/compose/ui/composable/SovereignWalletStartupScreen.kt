@@ -1,6 +1,6 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
-import mobi.giza.compose.identity.PROFILE_CHAIN
+import ist.civil.compose.identity.PROFILE_CHAIN
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
@@ -17,7 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
 import fr.acinq.phoenix.data.ListWalletState
 import fr.acinq.phoenix.data.WalletId
 import fr.acinq.phoenix.managers.DataStoreManager
@@ -25,29 +25,29 @@ import fr.acinq.phoenix.utils.preferences.UserPrefs
 import fr.acinq.phoenix.utils.preferences.UserWalletMetadata
 import fr.acinq.phoenix.utils.preferences.getByWalletIdOrDefault
 import kotlinx.coroutines.flow.first
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.IdentityKind
-import mobi.giza.compose.identity.StoredIdentity
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.widgets.wallet.AddProfileRows
-import mobi.giza.compose.ui.composable.widgets.wallet.rememberProfilesOf
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.IdentityKind
+import ist.civil.compose.identity.StoredIdentity
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.widgets.wallet.AddProfileRows
+import ist.civil.compose.ui.composable.widgets.wallet.rememberProfilesOf
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.choose_a_profile
-import mobi.giza.compose.resources.could_not_load_the_profiles_on_this_device
-import mobi.giza.compose.resources.decrypting
-import mobi.giza.compose.resources.loading_preferences
-import mobi.giza.compose.resources.lock_prompt_coming_soon
-import mobi.giza.compose.resources.opening_profile
-import mobi.giza.compose.resources.preparing_profiles
-import mobi.giza.compose.resources.remote_signer_repair_required
-import mobi.giza.compose.resources.unlock_to_continue
-import mobi.giza.compose.ui.view.state.StartupChoice
+import ist.civil.compose.resources.choose_a_profile
+import ist.civil.compose.resources.could_not_load_the_profiles_on_this_device
+import ist.civil.compose.resources.decrypting
+import ist.civil.compose.resources.loading_preferences
+import ist.civil.compose.resources.lock_prompt_coming_soon
+import ist.civil.compose.resources.opening_profile
+import ist.civil.compose.resources.preparing_profiles
+import ist.civil.compose.resources.remote_signer_repair_required
+import ist.civil.compose.resources.unlock_to_continue
+import ist.civil.compose.ui.view.state.StartupChoice
 
 @Composable
 fun SovereignWalletStartupScreen(
-    sovereignWalletViewModel: mobi.giza.compose.ui.view.model.SovereignWalletViewModel,
+    sovereignWalletViewModel: ist.civil.compose.ui.view.model.SovereignWalletViewModel,
     /** For the selector's rows: the nostr profile of each listed key, where the device has one. */
     nostrRepository: NostrRepository,
     onNavigateToWalletLandingPage: () -> Unit,
@@ -57,8 +57,8 @@ fun SovereignWalletStartupScreen(
     onNavigateToCreateProfile: () -> Unit,
     forceWalletId: WalletId?,
 ) {
-    val sovereignWalletStartupViewModel = viewModel<mobi.giza.compose.ui.view.model.SovereignWalletStartupViewModel>(
-        factory = mobi.giza.compose.ui.view.model.SovereignWalletStartupViewModel.factory(
+    val sovereignWalletStartupViewModel = viewModel<ist.civil.compose.ui.view.model.SovereignWalletStartupViewModel>(
+        factory = ist.civil.compose.ui.view.model.SovereignWalletStartupViewModel.factory(
             phoenixGlobal = sovereignWalletViewModel.phoenixGlobal,
         )
     )
@@ -149,7 +149,7 @@ fun SovereignWalletStartupScreen(
                                         publicKeys = availableIdentities.values.map { it.nostrPublicKey },
                                         nostrRepository = nostrRepository,
                                     )
-                                    mobi.giza.compose.ui.composable.widgets.wallet.WalletsSelector(
+                                    ist.civil.compose.ui.composable.widgets.wallet.WalletsSelector(
                                         wallets = availableIdentities,
                                         walletsMetadata = availableWalletMetadata,
                                         activeWalletId = null,

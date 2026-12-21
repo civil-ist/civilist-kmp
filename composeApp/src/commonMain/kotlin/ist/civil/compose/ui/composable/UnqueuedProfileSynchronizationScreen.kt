@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,25 +18,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.we_are_looking_for_your_profile_on_as_many
-import mobi.giza.compose.resources.we_are_searching_the_internet_to_find_your
+import ist.civil.compose.resources.we_are_looking_for_your_profile_on_as_many
+import ist.civil.compose.resources.we_are_searching_the_internet_to_find_your
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun UnqueuedProfileSynchronizationScreen(
     unsignedNostrEventId: Long,
     profilePublicKey: String,
-    nostrRepository: mobi.giza.compose.repository.NostrRepository
+    nostrRepository: ist.civil.compose.repository.NostrRepository
 ) {
-    val unqueuedProfileSynchronizationViewModel: mobi.giza.compose.ui.view.model.UnqueuedProfileSynchronizationViewModel = viewModel(
-        factory = mobi.giza.compose.ui.view.model.UnqueuedProfileSynchronizationViewModel.factory(
+    val unqueuedProfileSynchronizationViewModel: ist.civil.compose.ui.view.model.UnqueuedProfileSynchronizationViewModel = viewModel(
+        factory = ist.civil.compose.ui.view.model.UnqueuedProfileSynchronizationViewModel.factory(
             unsignedNostrEventId = unsignedNostrEventId,
             profilePublicKey = profilePublicKey,
             nostrRepository = nostrRepository
@@ -72,7 +72,7 @@ fun UnqueuedProfileSynchronizationScreen(
                     textAlign = TextAlign.Center
                 )
 
-                mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator(
+                ist.civil.compose.ui.composable.widgets.LoadingDataIndicator(
                     fillScreen = false
                 )
 
@@ -91,14 +91,14 @@ fun UnqueuedProfileSynchronizationScreen(
 @ConformancePreviews
 @Composable
 private fun UnqueuedProfileSynchronizationScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {
             UnqueuedProfileSynchronizationScreen(
                 unsignedNostrEventId = 2,
                 profilePublicKey = "npub is for living.",
-                nostrRepository = mobi.giza.compose.repository.NostrRepository.NO_OP_NOSTR_REPOSITORY
+                nostrRepository = ist.civil.compose.repository.NostrRepository.NO_OP_NOSTR_REPOSITORY
             )
         }
     }

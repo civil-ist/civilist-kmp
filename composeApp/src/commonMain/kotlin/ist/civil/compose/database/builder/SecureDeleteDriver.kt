@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.builder
+package ist.civil.compose.database.builder
 
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteDriver
@@ -21,7 +21,7 @@ import androidx.sqlite.execSQL
  *
  * It is not encryption at rest, which the database still lacks. It only makes sure that what this
  * app deletes is gone from the database file; it says nothing about what was copied out of it
- * before. See [mobi.giza.compose.database.GizaDatabase.scrubFreedPages] for the write-ahead log,
+ * before. See [ist.civil.compose.database.CivilistDatabase.scrubFreedPages] for the write-ahead log,
  * which keeps old page images of its own.
  */
 class SecureDeleteDriver(

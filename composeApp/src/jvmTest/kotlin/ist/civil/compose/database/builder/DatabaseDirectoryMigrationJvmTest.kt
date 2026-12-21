@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.builder
+package ist.civil.compose.database.builder
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import androidx.sqlite.execSQL

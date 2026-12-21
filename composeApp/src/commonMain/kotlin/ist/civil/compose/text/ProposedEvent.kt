@@ -1,21 +1,21 @@
-package mobi.giza.compose.text
+package ist.civil.compose.text
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
-import mobi.giza.compose.nostr.confederation.ConfederationCharterEvent
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationStatements
-import mobi.giza.compose.bunker.BunkerSanitizer
-import mobi.giza.compose.managers.SharedKeyDerivation
-import mobi.giza.compose.managers.WalletRefusal
-import mobi.giza.compose.nostr.RetiredKinds
-import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
-import mobi.giza.compose.nostr.inbox.InboxSeal
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.nostr.confederation.ConfederationCharterEvent
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationStatements
+import ist.civil.compose.bunker.BunkerSanitizer
+import ist.civil.compose.managers.SharedKeyDerivation
+import ist.civil.compose.managers.WalletRefusal
+import ist.civil.compose.nostr.RetiredKinds
+import ist.civil.compose.nostr.frost.GovernanceStatementEvent
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
 
 /**
  * An event a group is being asked to sign, said in words.
@@ -231,12 +231,12 @@ object ProposedEvent {
 
         // A Bennu wallet's: declined on arrival, and said as what it is rather than
         // as a number. docs/giza-wallet-removal.md.
-        mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.RECORD -> Summary(
+        ist.civil.compose.nostr.storedsecret.StoredSecretEvents.RECORD -> Summary(
             label = "Hold a stored secret",
             detail = "Every admin has its share. Approving records that the group holds it",
         )
 
-        mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.RETIRE -> Summary(
+        ist.civil.compose.nostr.storedsecret.StoredSecretEvents.RETIRE -> Summary(
             label = "Stop holding a stored secret",
             detail = "Every admin's share of it will be deleted, and nobody can open it again",
         )

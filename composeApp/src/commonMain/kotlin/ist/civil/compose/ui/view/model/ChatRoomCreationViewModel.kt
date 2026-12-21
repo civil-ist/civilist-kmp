@@ -1,12 +1,12 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.navigation.routes.SelectChatRoomMembersRoute
-import mobi.giza.compose.ui.view.state.form.ChatRoomCreationFormState
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.navigation.routes.SelectChatRoomMembersRoute
+import ist.civil.compose.ui.view.state.form.ChatRoomCreationFormState
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 

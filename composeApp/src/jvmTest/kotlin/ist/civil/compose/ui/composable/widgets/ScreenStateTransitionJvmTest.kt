@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets
+package ist.civil.compose.ui.composable.widgets
 
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
@@ -8,7 +8,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runDesktopComposeUiTest
-import mobi.giza.compose.ui.theme.GizaTheme
+import ist.civil.compose.ui.theme.CivilistTheme
 import kotlin.test.Test
 
 /** Stand-ins for a screen's UI state: two classes, and data that changes within one. */
@@ -39,7 +39,7 @@ class ScreenStateTransitionJvmTest {
         runDesktopComposeUiTest(400, 600) {
             var state by mutableStateOf<Fixture>(Fixture.Loading)
             mainClock.autoAdvance = false
-            setContent { GizaTheme { ScreenStateTransition(state) { Render(it) } } }
+            setContent { CivilistTheme { ScreenStateTransition(state) { Render(it) } } }
 
             mainClock.advanceTimeBy(16)
             onNodeWithText("loading").assertIsDisplayed()
@@ -61,7 +61,7 @@ class ScreenStateTransitionJvmTest {
     fun `data changing inside one state does not animate`() = runDesktopComposeUiTest(400, 600) {
         var state by mutableStateOf<Fixture>(Fixture.Loaded("first"))
         mainClock.autoAdvance = false
-        setContent { GizaTheme { ScreenStateTransition(state) { Render(it) } } }
+        setContent { CivilistTheme { ScreenStateTransition(state) { Render(it) } } }
 
         mainClock.advanceTimeBy(16)
         onNodeWithText("first").assertIsDisplayed()

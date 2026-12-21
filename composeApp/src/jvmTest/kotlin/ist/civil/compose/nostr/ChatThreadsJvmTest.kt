@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import androidx.compose.foundation.text.input.TextFieldState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -19,16 +19,16 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.DkgRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.view.model.ChatMessageListViewModel
-import mobi.giza.compose.ui.view.state.ChatMessageListUIState
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalChatMessage
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.DkgRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.view.model.ChatMessageListViewModel
+import ist.civil.compose.ui.view.state.ChatMessageListUIState
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatThreadsJvmTest {

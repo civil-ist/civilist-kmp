@@ -521,10 +521,10 @@ transaction in `DisappearingDao`, does the deleting in this order:
    before the link existed. The cascade takes each wrap's seal with it.
 3. It deletes the payload, which takes its chat lines with it.
 
-Wraps that have no payload here go at their own expiry. `GizaRuntime.disappearing` runs the
+Wraps that have no payload here go at their own expiry. `CivilistRuntime.disappearing` runs the
 sweeper. It watches the soonest `GiftWrapPayload.expiresAt`, wakes when that time comes and every
 hour besides, and withdraws any notification that showed a deleted line
-(`NotificationDispatcher.withdraw`). It starts beside `notifications`: in `GizaNavHost`, in
+(`NotificationDispatcher.withdraw`). It starts beside `notifications`: in `CivilistNavHost`, in
 `StayConnectedService` and in the background pass's engines. `NotificationPolicy` drops an expired
 line as `Reason.Expired`.
 
@@ -564,7 +564,7 @@ those.
   `ConfederationCeremonyJvmTest` and `ConfederationStatusTest`.
 
 **Built.** It is one `ProtocolRetention` object, not a hook on each manager. All three answers are
-a lookup of the session that a round's session tag names. `GizaRuntime.disappearing` now runs the
+a lookup of the session that a round's session tag names. `CivilistRuntime.disappearing` now runs the
 sweeper with it in place of Phase 4's `WrittenOnlyRetention`.
 
 - A DKG round is released when its `DkgSession` is `COMPLETE` or `FAILED`. A signing round is
@@ -618,7 +618,7 @@ string-catalogue entry for every format string this adds.
   room's setting, and `DisappearingNotice`, D9's one-time card. The transcript shows
   `DisappearsIcon` beside an expiring line's time, with the time it goes as its description.
 - `ChatRoomMessagingScreen` gets the store through a defaulted parameter that reads the running
-  `GizaRuntime`, so neither caller changed. A preview has no runtime and shows none of it.
+  `CivilistRuntime`, so neither caller changed. A preview has no runtime and shows none of it.
 - Lengths read in the largest whole unit ("1 week", "90 minutes"). `DisappearingLengthJvmTest`
   covers that and the custom dialog's bounds. The m3, brand and wallet audits pass at their
   budgets.

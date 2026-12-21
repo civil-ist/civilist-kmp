@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -15,11 +15,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.nostr.confederation.ConfederationProposalState
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.ConfederationRepository
-import mobi.giza.compose.ui.view.state.ConfederationProposalUIState
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.nostr.confederation.ConfederationProposalState
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.ConfederationRepository
+import ist.civil.compose.ui.view.state.ConfederationProposalUIState
 
 /**
  * One confederation proposal from one of the groups it names, and the group's answer to it

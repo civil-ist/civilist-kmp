@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity
+package ist.civil.compose.identity
 
 import com.vitorpamplona.crypto.random.RandomInstance
 
@@ -38,18 +38,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.GENESIS_AT
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
-import mobi.giza.compose.database.repository.DatabaseNostrRepository
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.ui.view.model.NavigationViewModel
-import mobi.giza.compose.ui.view.model.NotaryViewModel
-import mobi.giza.compose.ui.view.model.SignInToProfileViewModel
-import mobi.giza.compose.ui.view.state.NavigationUIState
+import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.database.repository.DatabaseNostrRepository
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.ui.view.model.NavigationViewModel
+import ist.civil.compose.ui.view.model.NotaryViewModel
+import ist.civil.compose.ui.view.model.SignInToProfileViewModel
+import ist.civil.compose.ui.view.state.NavigationUIState
 
 /**
  * The preview, end to end, and then the upgrade -- Phase 7 of docs/npub-sign-in.md.
@@ -76,8 +76,8 @@ class NpubPreviewRoundTripJvmTest {
     private lateinit var phoenixGlobal: PhoenixGlobal
     private lateinit var globalPrefs: GlobalPrefs
 
-    private val db: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val db: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
     private val scope = CoroutineScope(Job() + Dispatchers.IO)
     private val nostrRepository = DatabaseNostrRepository(db, scope)
@@ -116,8 +116,8 @@ class NpubPreviewRoundTripJvmTest {
         nostrRepository = nostrRepository,
         writeNostrKey = { key -> IdentityWriter.writeNostrKey(log, phoenixGlobal, globalPrefs, key, isTorEnabled = false, customElectrumServer = null) },
         writeNostrPublicKey = { pubkey -> IdentityWriter.writeNostrPublicKey(log, phoenixGlobal, globalPrefs, pubkey, isTorEnabled = false, customElectrumServer = null) },
-        writeRecoveryPhrase = { _, _, onError -> onError(mobi.giza.compose.ui.view.model.WritingSeedState.Error.CannotLoadSeedMap) },
-        writeRecoveryCode = { mobi.giza.compose.identity.IdentityWriter.WriteRecoveryCodeResult.CannotLoadKeys },
+        writeRecoveryPhrase = { _, _, onError -> onError(ist.civil.compose.ui.view.model.WritingSeedState.Error.CannotLoadSeedMap) },
+        writeRecoveryCode = { ist.civil.compose.identity.IdentityWriter.WriteRecoveryCodeResult.CannotLoadKeys },
     )
 
     private fun listed() = StoredIdentity.merge(

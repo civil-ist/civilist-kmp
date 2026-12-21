@@ -1,9 +1,9 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
-import mobi.giza.compose.database.model.traits.LocalStoreEntity
-import mobi.giza.compose.database.model.traits.TimestampedEntity
+import ist.civil.compose.database.model.traits.LocalStoreEntity
+import ist.civil.compose.database.model.traits.TimestampedEntity
 import kotlin.time.Clock
 import kotlin.time.Instant
 

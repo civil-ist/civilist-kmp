@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model.types
+package ist.civil.compose.database.model.types
 
 /** A request to open a stored secret (docs/group-stored-secrets.md, D9). */
 enum class StoredSecretRecoveryState {

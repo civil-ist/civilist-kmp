@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 /**
  * The line in a keyed room's profile description that says its changes need the

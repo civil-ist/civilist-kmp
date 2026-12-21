@@ -1,7 +1,7 @@
-package mobi.giza.compose
+package ist.civil.compose
 
-import mobi.giza.compose.managers.DisappearingMessageSweeper
-import mobi.giza.compose.managers.ProtocolRetention
+import ist.civil.compose.managers.DisappearingMessageSweeper
+import ist.civil.compose.managers.ProtocolRetention
 import co.touchlab.kermit.Logger
 import fr.acinq.phoenix.PhoenixGlobal
 import kotlin.concurrent.atomics.AtomicLong
@@ -21,52 +21,52 @@ import kotlin.time.Duration
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import mobi.giza.compose.bunker.GroupBunkerManager
-import mobi.giza.compose.identity.DefaultIdentity
-import mobi.giza.compose.identity.remote.RemoteSignerPool
-import mobi.giza.compose.hermes.HermesEndpointStore
-import mobi.giza.compose.hermes.HermesProvisioningClient
-import mobi.giza.compose.managers.BackgroundSyncPass
+import ist.civil.compose.bunker.GroupBunkerManager
+import ist.civil.compose.identity.DefaultIdentity
+import ist.civil.compose.identity.remote.RemoteSignerPool
+import ist.civil.compose.hermes.HermesEndpointStore
+import ist.civil.compose.hermes.HermesProvisioningClient
+import ist.civil.compose.managers.BackgroundSyncPass
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import mobi.giza.compose.notifications.NotificationDispatcher
-import mobi.giza.compose.notifications.NotificationResources
-import mobi.giza.compose.notifications.PlatformNotifier
-import mobi.giza.compose.notifications.VisibleConversation
-import mobi.giza.compose.notifications.platformNotifier
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.database.repository.DatabaseConfederationRepository
-import mobi.giza.compose.database.repository.DatabaseDkgRepository
-import mobi.giza.compose.database.repository.DatabaseFrostSigningRepository
-import mobi.giza.compose.database.repository.DatabaseGroupInboxRepository
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
-import mobi.giza.compose.database.repository.DatabaseNostrRepository
-import mobi.giza.compose.database.repository.DatabaseSearchRepository
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.managers.AuxDatabaseManager
-import mobi.giza.compose.ui.view.model.NotaryViewModel
-import mobi.giza.compose.ui.view.model.SynchronizationViewModel
+import ist.civil.compose.notifications.NotificationDispatcher
+import ist.civil.compose.notifications.NotificationResources
+import ist.civil.compose.notifications.PlatformNotifier
+import ist.civil.compose.notifications.VisibleConversation
+import ist.civil.compose.notifications.platformNotifier
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.repository.DatabaseConfederationRepository
+import ist.civil.compose.database.repository.DatabaseDkgRepository
+import ist.civil.compose.database.repository.DatabaseFrostSigningRepository
+import ist.civil.compose.database.repository.DatabaseGroupInboxRepository
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.database.repository.DatabaseNostrRepository
+import ist.civil.compose.database.repository.DatabaseSearchRepository
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.managers.AuxDatabaseManager
+import ist.civil.compose.ui.view.model.NotaryViewModel
+import ist.civil.compose.ui.view.model.SynchronizationViewModel
 
 /**
  * Everything the app runs on that is not a screen: the database, the repositories over it, the
  * relay pool and the engines that sync and send. One per process.
  *
- * It used to be built in `remember { }` blocks inside `GizaNavHost`, which meant nothing could run
+ * It used to be built in `remember { }` blocks inside `CivilistNavHost`, which meant nothing could run
  * without a UI -- a background job had no database or relay pool to use unless it built a second
  * one, and a second one is two Room instances on `aux.db` that cannot see each other's writes, two
  * sockets per relay, and two writers ratcheting one room's MLS state. It also meant an Android
  * activity recreated over a living process built fresh repositories beside the view models that
  * held on to the old ones. See docs/notifications-and-background-sync.md, D4.
  *
- * Created by whatever owns the process: `GizaApplication` on Android, `MainViewController` on iOS,
+ * Created by whatever owns the process: `CivilistApplication` on Android, `MainViewController` on iOS,
  * `main()` on desktop once the passphrase is in. Everything else asks [current] or [getOrCreate].
  *
  * The two engines are still `ViewModel`s by name. Neither ever used `viewModelScope` -- both run on
  * the [ioScope] they are given -- so constructing them here rather than through a `ViewModelStore`
  * changes nothing about how they run, only that there is one of each.
  */
-class GizaRuntime(
-    val gizaGlobal: GizaGlobal,
+class CivilistRuntime(
+    val civilistGlobal: CivilistGlobal,
     val phoenixGlobal: PhoenixGlobal,
 ) {
     private val logger = Logger.withTag(TAG)
@@ -122,7 +122,7 @@ class GizaRuntime(
         manager
     }
 
-    val auxDatabaseManager: AuxDatabaseManager = AuxDatabaseManager(gizaGlobal)
+    val auxDatabaseManager: AuxDatabaseManager = AuxDatabaseManager(civilistGlobal)
 
     val nostrRepository: DatabaseNostrRepository by lazy {
         DatabaseNostrRepository(database = auxDatabaseManager.auxDatabase, ioScope, activeIdentity = activeIdentity)
@@ -144,15 +144,15 @@ class GizaRuntime(
         DatabaseConfederationRepository(database = auxDatabaseManager.auxDatabase, ioScope, activeIdentity = activeIdentity)
     }
 
-    val groupDmRepository: mobi.giza.compose.database.repository.DatabaseGroupDmRepository by lazy {
-        mobi.giza.compose.database.repository.DatabaseGroupDmRepository(
+    val groupDmRepository: ist.civil.compose.database.repository.DatabaseGroupDmRepository by lazy {
+        ist.civil.compose.database.repository.DatabaseGroupDmRepository(
             database = auxDatabaseManager.auxDatabase,
             activeIdentity = activeIdentity,
         )
     }
 
-    val storedSecretRepository: mobi.giza.compose.database.repository.DatabaseStoredSecretRepository by lazy {
-        mobi.giza.compose.database.repository.DatabaseStoredSecretRepository(
+    val storedSecretRepository: ist.civil.compose.database.repository.DatabaseStoredSecretRepository by lazy {
+        ist.civil.compose.database.repository.DatabaseStoredSecretRepository(
             database = auxDatabaseManager.auxDatabase,
             activeIdentity = activeIdentity,
         )
@@ -196,7 +196,7 @@ class GizaRuntime(
     }
 
     /** Where notifications are shown, on this platform. */
-    val notifier: PlatformNotifier by lazy { platformNotifier(gizaGlobal.platformContext) }
+    val notifier: PlatformNotifier by lazy { platformNotifier(civilistGlobal.platformContext) }
 
     /** New lines into notifications, for the identity running. docs/notifications-and-background-sync.md. */
     val notificationDispatcher: NotificationDispatcher by lazy {
@@ -285,16 +285,16 @@ class GizaRuntime(
     }
 
     companion object {
-        private const val TAG = "GizaRuntime"
+        private const val TAG = "CivilistRuntime"
 
         @OptIn(ExperimentalAtomicApi::class)
-        private val instance = ProcessSingleton<GizaRuntime>()
+        private val instance = ProcessSingleton<CivilistRuntime>()
 
         /** The runtime, if whatever owns the process has made it. */
-        fun current(): GizaRuntime? = instance.current()
+        fun current(): CivilistRuntime? = instance.current()
 
         /** The runtime, made by [create] if nothing has made it yet. [create] runs at most once. */
-        fun getOrCreate(create: () -> GizaRuntime): GizaRuntime = instance.getOrCreate(create)
+        fun getOrCreate(create: () -> CivilistRuntime): CivilistRuntime = instance.getOrCreate(create)
     }
 }
 
@@ -360,7 +360,7 @@ internal class BackgroundGraceCoordinator(
 /**
  * One value per process, made on first ask. A race between two first asks builds two and keeps
  * whichever was published first; the loser is dropped before anything has been started on it, which
- * is only true because [GizaRuntime] starts nothing in its constructor -- every engine is lazy.
+ * is only true because [CivilistRuntime] starts nothing in its constructor -- every engine is lazy.
  */
 @OptIn(ExperimentalAtomicApi::class)
 internal class ProcessSingleton<T : Any> {

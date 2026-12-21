@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.marmot.GroupEventResult
@@ -22,10 +22,10 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.MarmotSenderRatchet
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.MarmotSenderRatchet
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
 
 /**
  * Where this device's own sender ratchet is kept, and what it is for.
@@ -52,8 +52,8 @@ import mobi.giza.compose.database.repository.DatabaseMarmotRepository
  */
 class SenderRatchetPersistenceJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val db: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
     private val marmotRepository = DatabaseMarmotRepository(db, CoroutineScope(Dispatchers.Default))
 
@@ -204,7 +204,7 @@ class SenderRatchetPersistenceJvmTest {
      * save, so it captures wherever the sender ratchet had got to, and the sends after
      * it move the record past that.
      *
-     * Two engines over one database, which the app never does -- `GizaDatabase` owns
+     * Two engines over one database, which the app never does -- `CivilistDatabase` owns
      * one. It is how the sequence is reached in a test: the second engine restores
      * while there is no room, and the first is finished writing before it reads.
      */

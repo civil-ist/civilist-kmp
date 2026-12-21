@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,27 +52,27 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.repository.SearchRepository
-import mobi.giza.compose.ui.composable.navigation.routes.NostrEventDetailRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.navigation.routes.SearchResultRoute
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileColor
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.model.SearchViewModel
-import mobi.giza.compose.ui.view.state.SearchUIState
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.repository.SearchRepository
+import ist.civil.compose.ui.composable.navigation.routes.NostrEventDetailRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.navigation.routes.SearchResultRoute
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.composable.widgets.profile.ProfileColor
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.model.SearchViewModel
+import ist.civil.compose.ui.view.state.SearchUIState
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.profiles
-import mobi.giza.compose.resources.recents
-import mobi.giza.compose.resources.search
-import mobi.giza.compose.resources.search_hashtags
-import mobi.giza.compose.resources.trending_notes_functionality_coming_soon_in
+import ist.civil.compose.resources.profiles
+import ist.civil.compose.resources.recents
+import ist.civil.compose.resources.search
+import ist.civil.compose.resources.search_hashtags
+import ist.civil.compose.resources.trending_notes_functionality_coming_soon_in
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -432,7 +432,7 @@ fun SearchScreen(
 @ConformancePreviews
 @Composable
 private fun SearchScreenPreview() {
-    GizaTheme {
+    CivilistTheme {
         Surface(
             modifier = Modifier.padding(MaterialTheme.spacing.space250)
         ) {

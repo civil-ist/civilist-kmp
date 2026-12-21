@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model.intermdiate
+package ist.civil.compose.database.model.intermdiate
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,26 +15,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.room3.Embedded
 import androidx.room3.Relation
-import mobi.giza.compose.extensions.toFormattedTimeAndDateString
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.extensions.toFormattedTimeAndDateString
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
 
 data class LocalInReplyToNostrEvent(
-    @Embedded val inReplyToRelation: mobi.giza.compose.database.model.InReplyToRelation,
+    @Embedded val inReplyToRelation: ist.civil.compose.database.model.InReplyToRelation,
 
     @Relation(
         parentColumns = ["inReplyToNostrEventId"],
         entityColumns = ["id"]
     )
-    val nostrEvent: mobi.giza.compose.database.model.NostrEvent,
+    val nostrEvent: ist.civil.compose.database.model.NostrEvent,
 
     @Relation(
         parentColumns = ["inReplyToProfilePublicKey"],
         entityColumns = ["publicKey"]
     )
-    val profile: mobi.giza.compose.database.model.Profile?,
+    val profile: ist.civil.compose.database.model.Profile?,
 
     @Relation(
-        entity = mobi.giza.compose.database.model.Mention::class,
+        entity = ist.civil.compose.database.model.Mention::class,
         parentColumns = ["inReplyToNostrEventId"],
         entityColumns = ["mentioningNostrEventId"],
     )

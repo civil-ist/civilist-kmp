@@ -1,13 +1,13 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runDesktopComposeUiTest
-import mobi.giza.compose.database.model.types.DkgApprovalStep
-import mobi.giza.compose.ui.composable.widgets.chat.CeremoniesAwaitingYouNotice
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.model.ChatMessageListViewModel.AwaitingCeremony
-import mobi.giza.compose.ui.view.model.ChatMessageListViewModel.Ask
+import ist.civil.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.ui.composable.widgets.chat.CeremoniesAwaitingYouNotice
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.model.ChatMessageListViewModel.AwaitingCeremony
+import ist.civil.compose.ui.view.model.ChatMessageListViewModel.Ask
 import kotlin.test.Test
 
 /**
@@ -27,7 +27,7 @@ class CeremoniesAwaitingYouNoticeJvmTest {
 
     private fun render(ceremonies: List<AwaitingCeremony>, assertions: androidx.compose.ui.test.ComposeUiTest.() -> Unit) =
         runDesktopComposeUiTest(width = 400, height = 400) {
-            setContent { GizaTheme { CeremoniesAwaitingYouNotice(ceremonies = ceremonies, onClick = {}) } }
+            setContent { CivilistTheme { CeremoniesAwaitingYouNotice(ceremonies = ceremonies, onClick = {}) } }
             assertions()
         }
 

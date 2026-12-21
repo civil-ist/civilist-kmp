@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.ColumnInfo
 import androidx.room3.Entity
@@ -64,8 +64,8 @@ data class NotificationLedger(
     val showMessageText: Boolean = true,
 ) {
     /** The switches, as the policy reads them. */
-    val settings: mobi.giza.compose.notifications.NotificationSettings
-        get() = mobi.giza.compose.notifications.NotificationSettings(
+    val settings: ist.civil.compose.notifications.NotificationSettings
+        get() = ist.civil.compose.notifications.NotificationSettings(
             enabled = enabled,
             messages = messages,
             needsYou = needsYou,

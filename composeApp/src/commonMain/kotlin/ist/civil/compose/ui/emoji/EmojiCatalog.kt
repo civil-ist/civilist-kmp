@@ -1,6 +1,6 @@
-package mobi.giza.compose.ui.emoji
+package ist.civil.compose.ui.emoji
 
-import mobi.giza.compose.nostr.ChatReactions
+import ist.civil.compose.nostr.ChatReactions
 
 /**
  * Clean, multiplatform Unicode emoji catalog for Giza's emoji picker and reaction sheets.

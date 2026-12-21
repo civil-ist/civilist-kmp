@@ -1,4 +1,4 @@
-package mobi.giza.compose.repository
+package ist.civil.compose.repository
 
 /**
  * A room a group's ceremony made, as a NIP-17 room's members find it: where they are

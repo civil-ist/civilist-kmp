@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import fr.acinq.bitcoin.ByteVector
@@ -8,15 +8,15 @@ import fr.acinq.bitcoin.crypto.frost.FrostRefresh
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import fr.acinq.bitcoin.Crypto
 import kotlin.time.Clock
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.PublicKey
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.KeyShareGeneration
-import mobi.giza.compose.database.model.types.ShareGenerationState
-import mobi.giza.compose.database.model.types.ShareStanding
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.KeyShareGeneration
+import ist.civil.compose.database.model.types.ShareGenerationState
+import ist.civil.compose.database.model.types.ShareStanding
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
 
 /**
  * The one door signing reads a share through (docs/frost-share-refresh.md,
@@ -71,7 +71,7 @@ object ShareGenerations {
      * no secret share, which is right: the group has moved on, and the share it
      * still holds signs nothing the group will aggregate.
      */
-    suspend fun active(database: GizaDatabase, key: DkgSession): Shares =
+    suspend fun active(database: CivilistDatabase, key: DkgSession): Shares =
         database.keyShareDao().getActive(key.id)?.let { row -> fromRow(database, row) }
             ?: ceremony(database, key)
 
@@ -80,7 +80,7 @@ object ShareGenerations {
      * it -- a refresh it never heard about -- or knows it only as pending, which
      * nothing signs with.
      */
-    suspend fun at(database: GizaDatabase, key: DkgSession, generation: Int): Shares? {
+    suspend fun at(database: CivilistDatabase, key: DkgSession, generation: Int): Shares? {
         if (generation == 0) return ceremony(database, key)
         if (generation < 0) return null
 
@@ -99,7 +99,7 @@ object ShareGenerations {
      * pending generation do not fall back to an older active generation whose retired members
      * are no longer authorized participants.
      */
-    suspend fun participantIdsAt(database: GizaDatabase, key: DkgSession, generation: Int): Map<HexKey, Int>? {
+    suspend fun participantIdsAt(database: CivilistDatabase, key: DkgSession, generation: Int): Map<HexKey, Int>? {
         if (generation == 0) return ceremony(database, key).participantIds
         if (generation < 0) return null
 
@@ -121,12 +121,12 @@ object ShareGenerations {
      * tables stay; the secrets go, and so does the ceremony randomness that
      * rebuilds generation 0's share on its own -- a wipe that left it would wipe
      * nothing. Then the write-ahead log is scrubbed, since it keeps page images
-     * of everything written (`GizaDatabase.scrubFreedPages`).
+     * of everything written (`CivilistDatabase.scrubFreedPages`).
      *
      * Nothing here proves deletion to anybody else. Each member's wipe is on
      * their own device, on trust.
      */
-    suspend fun wipeBefore(database: GizaDatabase, key: DkgSession, generation: Int) {
+    suspend fun wipeBefore(database: CivilistDatabase, key: DkgSession, generation: Int) {
         val now = Clock.System.now()
         database.keyShareDao().getGenerations(key.id)
             .filter { it.generation < generation && (it.secretShare != null || it.state != ShareGenerationState.WIPED) }
@@ -153,14 +153,14 @@ object ShareGenerations {
      * nothing -- and at the first generation whose recovery data is not on file.
      * Returns the shares it could rebuild, by generation.
      */
-    suspend fun recover(database: GizaDatabase, key: DkgSession, hostSecretKey: PrivateKey): Map<Int, PrivateKey> {
+    suspend fun recover(database: CivilistDatabase, key: DkgSession, hostSecretKey: PrivateKey): Map<Int, PrivateKey> {
         val recovery = key.recoveryData ?: return emptyMap()
         val generation0 = ChillDKG.participantRecover(hostSecretKey, ByteVector(recovery.hexToByteArray())).secretShare ?: return emptyMap()
         return recoverFrom(database, key, hostSecretKey, generation0)
     }
 
     /** [recover], from a generation-0 share already in hand. */
-    suspend fun recoverFrom(database: GizaDatabase, key: DkgSession, hostSecretKey: PrivateKey, generation0: PrivateKey): Map<Int, PrivateKey> {
+    suspend fun recoverFrom(database: CivilistDatabase, key: DkgSession, hostSecretKey: PrivateKey, generation0: PrivateKey): Map<Int, PrivateKey> {
         val shares = linkedMapOf(0 to generation0)
         var share = generation0
         for (row in database.keyShareDao().getGenerations(key.id).sortedBy { it.generation }) {
@@ -174,11 +174,11 @@ object ShareGenerations {
     }
 
     /** Whether this device can sign with [key] today: it holds a share of the generation the group signs with. */
-    suspend fun canSign(database: GizaDatabase, key: DkgSession): Boolean =
+    suspend fun canSign(database: CivilistDatabase, key: DkgSession): Boolean =
         active(database, key).secretShare != null
 
     /** [member]'s participant id in [key], whatever their standing. */
-    suspend fun participantIdOf(database: GizaDatabase, key: DkgSession, member: HexKey): Int? =
+    suspend fun participantIdOf(database: CivilistDatabase, key: DkgSession, member: HexKey): Int? =
         active(database, key).participantIds[member] ?: ceremonyIds(ceremonyHostKeys(database, key))[member]
 
     /**
@@ -190,7 +190,7 @@ object ShareGenerations {
      * Deriving them rather than storing them means signing cannot disagree with
      * the ceremony that made the key.
      */
-    private suspend fun ceremony(database: GizaDatabase, key: DkgSession): Shares {
+    private suspend fun ceremony(database: CivilistDatabase, key: DkgSession): Shares {
         val hostKeys = ceremonyHostKeys(database, key)
         val ids = ceremonyIds(hostKeys)
         return Shares(
@@ -205,7 +205,7 @@ object ShareGenerations {
         )
     }
 
-    private suspend fun ceremonyHostKeys(database: GizaDatabase, key: DkgSession): Map<HexKey, HexKey> {
+    private suspend fun ceremonyHostKeys(database: CivilistDatabase, key: DkgSession): Map<HexKey, HexKey> {
         val allowed = key.participantPublicKeySet()
         return database.dkgSessionDao()
             .getMessagesByKind(key.id, DkgRitualEvents.HOST_KEY)
@@ -221,7 +221,7 @@ object ShareGenerations {
     }
 
 
-    private suspend fun fromRow(database: GizaDatabase, row: KeyShareGeneration): Shares {
+    private suspend fun fromRow(database: CivilistDatabase, row: KeyShareGeneration): Shares {
         val members = database.keyShareDao().getMembers(row.dkgSessionId, row.generation)
         return Shares(
             generation = row.generation,

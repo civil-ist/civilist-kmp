@@ -28,7 +28,7 @@ a group can be written to, and is mentioned where it would fit.
 Written against `064ca2c4`, on 2026-11-22. **Built, Phases 0 to 8**, behind
 `ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`, both off in release; the
 device run (Phase 9) has not been done. Each phase says under it what was built and where it differs
-from what it planned. Paths starting `K/` are under `composeApp/src/commonMain/kotlin/mobi/giza/compose/`.
+from what it planned. Paths starting `K/` are under `composeApp/src/commonMain/kotlin/ist/civil/compose/`.
 
 | phase | commit | result |
 |---|---|---|

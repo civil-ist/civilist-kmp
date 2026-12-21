@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,14 +18,14 @@ import kotlinx.coroutines.launch
 class ActiveProfileViewModel(
     val activeUserPublicKey: HexKey,
     val nostrEventId: HexKey,
-    initialActiveProfileUIState: mobi.giza.compose.ui.view.state.ActiveProfileUIState,
-    val nostrRepository: mobi.giza.compose.repository.NostrRepository
+    initialActiveProfileUIState: ist.civil.compose.ui.view.state.ActiveProfileUIState,
+    val nostrRepository: ist.civil.compose.repository.NostrRepository
 ): ViewModel() {
-    var activeProfileUIState: mobi.giza.compose.ui.view.state.ActiveProfileUIState by mutableStateOf(initialActiveProfileUIState)
+    var activeProfileUIState: ist.civil.compose.ui.view.state.ActiveProfileUIState by mutableStateOf(initialActiveProfileUIState)
         private set
 
     fun retryLoad() {
-        activeProfileUIState = mobi.giza.compose.ui.view.state.ActiveProfileUIState.Loading
+        activeProfileUIState = ist.civil.compose.ui.view.state.ActiveProfileUIState.Loading
         loadNostrFeed()
     }
 
@@ -37,11 +37,11 @@ class ActiveProfileViewModel(
                 nostrEventId
             ).firstOrNull().let { localNostrEvent ->
                 activeProfileUIState = if (localNostrEvent != null && localNostrEvent.nostrEvent.kind == MetadataEvent.KIND) {
-                    mobi.giza.compose.ui.view.state.ActiveProfileUIState.Loaded(
+                    ist.civil.compose.ui.view.state.ActiveProfileUIState.Loaded(
                         localNostrEvent = localNostrEvent
                     )
                 } else {
-                    mobi.giza.compose.ui.view.state.ActiveProfileUIState.Error
+                    ist.civil.compose.ui.view.state.ActiveProfileUIState.Error
                 }
             }
         }
@@ -53,8 +53,8 @@ class ActiveProfileViewModel(
         fun factory(
             nostrEventId: HexKey,
             activeUserPublicKey: HexKey,
-            initialActiveProfileUIState: mobi.giza.compose.ui.view.state.ActiveProfileUIState = mobi.giza.compose.ui.view.state.ActiveProfileUIState.Loading,
-            nostrRepository: mobi.giza.compose.repository.NostrRepository,
+            initialActiveProfileUIState: ist.civil.compose.ui.view.state.ActiveProfileUIState = ist.civil.compose.ui.view.state.ActiveProfileUIState.Loading,
+            nostrRepository: ist.civil.compose.repository.NostrRepository,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ActiveProfileViewModel(

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.chat
+package ist.civil.compose.ui.composable.widgets.chat
 
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -24,8 +24,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.spacing
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -45,7 +45,7 @@ class FloatingMessageHoverActionsJvmTest {
             var hovered by mutableStateOf(false)
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     Box(modifier = Modifier.fillMaxWidth().testTag(HostTag)) {
                         Card(modifier = Modifier.fillMaxWidth().testTag(CardTag)) {
                             Column(modifier = Modifier.padding(MaterialTheme.spacing.space125)) {
@@ -86,7 +86,7 @@ class FloatingMessageHoverActionsJvmTest {
             var cardClicks = 0
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     Box(modifier = Modifier.testTag(HostTag)) {
                         Card(
                             modifier = Modifier
@@ -132,7 +132,7 @@ class FloatingMessageHoverActionsJvmTest {
     fun `no empty hover pill is rendered when both action callbacks are null`() =
         runDesktopComposeUiTest(width = 420, height = 300) {
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     Box(modifier = Modifier.fillMaxWidth().testTag(HostTag)) {
                         Card(modifier = Modifier.fillMaxWidth().testTag(CardTag)) {
                             Text("Read-only notice", modifier = Modifier.padding(MaterialTheme.spacing.space125))
@@ -160,7 +160,7 @@ class FloatingMessageHoverActionsJvmTest {
             var cardClicks = 0
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     val interactionSource = remember { MutableInteractionSource() }
                     MessageBubbleWithHoverActions(
                         isUserMessage = false,
@@ -213,7 +213,7 @@ class FloatingMessageHoverActionsJvmTest {
     fun `outgoing bubble places hover bar to the left with zero overlap`() =
         runDesktopComposeUiTest(width = 720, height = 300) {
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     val interactionSource = remember { MutableInteractionSource() }
                     MessageBubbleWithHoverActions(
                         isUserMessage = true,

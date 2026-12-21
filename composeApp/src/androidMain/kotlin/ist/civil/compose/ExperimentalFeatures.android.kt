@@ -1,5 +1,5 @@
-package mobi.giza.compose
+package ist.civil.compose
 
-import mobi.giza.android.BuildConfig
+import ist.civil.android.BuildConfig
 
 actual fun isDevelopmentBuild(): Boolean = BuildConfig.DEBUG

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -38,19 +38,19 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.MarmotKeyPackageBundle
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.UnsignedNostrEvent
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.remote.RemoteSignerConfig
-import mobi.giza.compose.identity.toWalletId
-import mobi.giza.compose.nostr.MarmotDirectMessage
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.MarmotRepository
-import mobi.giza.compose.repository.NostrRepository
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.MarmotKeyPackageBundle
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.UnsignedNostrEvent
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.remote.RemoteSignerConfig
+import ist.civil.compose.identity.toWalletId
+import ist.civil.compose.nostr.MarmotDirectMessage
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.MarmotRepository
+import ist.civil.compose.repository.NostrRepository
 import okio.Path.Companion.toPath
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -162,7 +162,7 @@ class NotaryRetryJvmTest {
             runCurrent()
 
             assertEquals(
-                mobi.giza.compose.nostr.Relays.eventFinderRelaySet.map { it.url }.toSet(),
+                ist.civil.compose.nostr.Relays.eventFinderRelaySet.map { it.url }.toSet(),
                 publishedRelays?.toSet(),
             )
         } finally {
@@ -489,7 +489,7 @@ class NotaryRetryJvmTest {
             assertEquals(1, backfillCalls.size)
             assertEquals(pubKey, backfillCalls.single().first)
             assertEquals(
-                mobi.giza.compose.nostr.Relays.DefaultDMRelayList.map { it.url },
+                ist.civil.compose.nostr.Relays.DefaultDMRelayList.map { it.url },
                 backfillCalls.single().second,
             )
         } finally {

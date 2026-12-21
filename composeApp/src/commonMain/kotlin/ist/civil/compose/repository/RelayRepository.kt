@@ -1,7 +1,7 @@
-package mobi.giza.compose.repository
+package ist.civil.compose.repository
 
 import kotlinx.coroutines.flow.Flow
 
 interface RelayRepository {
-    suspend fun observePublicKeyRelays(publicKey: String): Flow<List<mobi.giza.compose.database.model.Relay>>
+    suspend fun observePublicKeyRelays(publicKey: String): Flow<List<ist.civil.compose.database.model.Relay>>
 }

@@ -1,4 +1,4 @@
-package mobi.giza.compose.security
+package ist.civil.compose.security
 
 import android.content.pm.ApplicationInfo
 import android.os.Build
@@ -28,21 +28,21 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.PlatformContext
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.managers.RoomMlsGroupStateStore
-import mobi.giza.compose.network.RemoteMediaPolicy
-import mobi.giza.compose.network.platformClientPinsValidatedDns
-import mobi.giza.compose.network.refreshPlatformNat64PrefixesIfStale
-import mobi.giza.compose.network.resolvePublicRemoteMediaIps
-import mobi.giza.compose.network.startPlatformNat64PrefixMonitoring
+import ist.civil.compose.PlatformContext
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.managers.RoomMlsGroupStateStore
+import ist.civil.compose.network.RemoteMediaPolicy
+import ist.civil.compose.network.platformClientPinsValidatedDns
+import ist.civil.compose.network.refreshPlatformNat64PrefixesIfStale
+import ist.civil.compose.network.resolvePublicRemoteMediaIps
+import ist.civil.compose.network.startPlatformNat64PrefixMonitoring
 import okio.Path.Companion.toPath
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,7 +50,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AndroidDeviceSecurityValidationTest {
     companion object {
-        private const val TAG = "GizaSecVal"
+        private const val TAG = "CivilistSecVal"
     }
 
     private val appContext
@@ -101,9 +101,9 @@ class AndroidDeviceSecurityValidationTest {
         }
     }
 
-    private fun openIsolatedPersistentDb(dir: File, keyName: String): GizaDatabase {
+    private fun openIsolatedPersistentDb(dir: File, keyName: String): CivilistDatabase {
         val dbFile = File(dir, "aux.db")
-        val builder = Room.databaseBuilder<GizaDatabase>(
+        val builder = Room.databaseBuilder<CivilistDatabase>(
             context = appContext,
             name = dbFile.absolutePath,
         )

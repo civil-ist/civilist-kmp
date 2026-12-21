@@ -39,7 +39,7 @@ they fit together if both are built.
 **Built, Phases 0 to 10**, behind `ExperimentalFeatures.groupDirectMessages`; the device run
 (Phase 11) has not been done. *What the plan said, and what it turned out to be* is below the
 phases. Written against `5ac4c053`, on 2026-11-22. Paths starting `K/` are
-under `composeApp/src/commonMain/kotlin/mobi/giza/compose/`, and `B/` is bitcoin-kmp's
+under `composeApp/src/commonMain/kotlin/ist/civil/compose/`, and `B/` is bitcoin-kmp's
 `src/commonMain/kotlin/fr/acinq/bitcoin/`, under
 `lightning-kmp-app/experimental/lightning-kmp/experimental/bitcoin-kmp/`.
 

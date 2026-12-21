@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

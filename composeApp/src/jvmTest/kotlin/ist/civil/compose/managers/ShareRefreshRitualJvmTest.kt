@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -24,30 +24,30 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.KeyShareGeneration
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.ShareRefreshConfirmation
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.database.model.types.ShareGenerationState
-import mobi.giza.compose.database.model.types.ShareRefreshApprovalStep
-import mobi.giza.compose.database.model.types.ShareRefreshStage
-import mobi.giza.compose.database.model.types.ShareStanding
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.frost.ShareRefreshEvents
-import mobi.giza.compose.ui.view.state.SharesSummary
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.KeyShareGeneration
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.ShareRefreshConfirmation
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.database.model.types.ShareGenerationState
+import ist.civil.compose.database.model.types.ShareRefreshApprovalStep
+import ist.civil.compose.database.model.types.ShareRefreshStage
+import ist.civil.compose.database.model.types.ShareStanding
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.frost.ShareRefreshEvents
+import ist.civil.compose.ui.view.state.SharesSummary
 
 /**
  * A share refresh between devices (docs/frost-share-refresh.md, Phase 7).
@@ -66,7 +66,7 @@ class ShareRefreshRitualJvmTest {
     @AfterTest
     fun closeDatabases() {
         devices.forEach { it.db.close() }
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = null
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
         RoomAdmins.override = null
     }
 
@@ -87,7 +87,7 @@ class ShareRefreshRitualJvmTest {
         fun memberWithId(id: Int): HexKey = members[idOf.indexOf(id)]
     }
 
-    private inner class Device(val group: Group, val index: Int, val db: GizaDatabase, val room: LocalChatRoom, val keyPair: KeyPair = group.keyPairs[index]) {
+    private inner class Device(val group: Group, val index: Int, val db: CivilistDatabase, val room: LocalChatRoom, val keyPair: KeyPair = group.keyPairs[index]) {
         val publicKey: HexKey get() = keyPair.pubKey.toHexKey()
         val privateKey: ByteArray get() = keyPair.privKey!!
         val received = mutableSetOf<String>()
@@ -97,7 +97,7 @@ class ShareRefreshRitualJvmTest {
     }
 
     private suspend fun device(group: Group, index: Int): Device {
-        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
         group.members.forEach { member ->
             val nostrEventId = "e$member".take(64)
             db.nostrEventDao().upsert(NostrEvent(id = nostrEventId, pubKey = member, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)))
@@ -134,7 +134,7 @@ class ShareRefreshRitualJvmTest {
 
     // ---- the wire ----------------------------------------------------------------------------------------------
 
-    private val ferried = (ShareRefreshEvents.ALL + FrostSigningEvents.ALL + mobi.giza.compose.nostr.frost.ShareRepairEvents.ALL).toList()
+    private val ferried = (ShareRefreshEvents.ALL + FrostSigningEvents.ALL + ist.civil.compose.nostr.frost.ShareRepairEvents.ALL).toList()
 
     private suspend fun outbox(device: Device): List<MarmotInnerEvent> =
         device.db.marmotInnerEventDao()
@@ -161,7 +161,7 @@ class ShareRefreshRitualJvmTest {
                     val event = Event(queued.id, queued.publicKey, queued.createdAt.epochSeconds, queued.kind, queued.tags, delivered.content, "")
                     if (ShareRefreshEvents.isShareRefreshKind(event.kind)) {
                         ShareRefreshManager.processRefreshPayload(to.db, to.room, event, to.publicKey, to.privateKey)
-                    } else if (mobi.giza.compose.nostr.frost.ShareRepairEvents.isShareRepairKind(event.kind)) {
+                    } else if (ist.civil.compose.nostr.frost.ShareRepairEvents.isShareRepairKind(event.kind)) {
                         ShareRepairManager.processRepairPayload(to.db, to.room, event, to.publicKey, to.privateKey)
                     } else {
                         FrostSigningManager.processSigningPayload(to.db, to.room, event, to.publicKey)
@@ -192,7 +192,7 @@ class ShareRefreshRitualJvmTest {
 
     /** One thing a device's owner was asked during a rotation. */
     private sealed interface Ask {
-        data class Rotation(val step: mobi.giza.compose.database.model.types.ShareRefreshApprovalStep) : Ask
+        data class Rotation(val step: ist.civil.compose.database.model.types.ShareRefreshApprovalStep) : Ask
         data object KeyState : Ask
         data class Signature(val kind: Int) : Ask
     }
@@ -221,7 +221,7 @@ class ShareRefreshRitualJvmTest {
                     .filter { FrostSigningManager.isAwaitingApproval(it, signing.getItems(it.id)) }
                     .forEach { session ->
                         val kind = Event.fromJsonOrNull(signing.getItems(session.id).single().unsignedEventJson)!!.kind
-                        asks.getValue(device.index) += if (kind == mobi.giza.compose.nostr.frost.GroupKeyStateEvent.KIND) Ask.KeyState else Ask.Signature(kind)
+                        asks.getValue(device.index) += if (kind == ist.civil.compose.nostr.frost.GroupKeyStateEvent.KIND) Ask.KeyState else Ask.Signature(kind)
                         FrostSigningManager.approve(device.db, device.room, session.id)
                         asked = true
                     }
@@ -436,7 +436,7 @@ class ShareRefreshRitualJvmTest {
                 device.refresh(refresh.id)!!.copy(
                     coordinatorRound1 = sum.content,
                     stage = ShareRefreshStage.COLLECTING_ROUND_2,
-                    approvalRequestedThrough = mobi.giza.compose.database.model.types.ShareRefreshApprovalStep.CONFIRM,
+                    approvalRequestedThrough = ist.civil.compose.database.model.types.ShareRefreshApprovalStep.CONFIRM,
                 )
             )
             assertTrue(outbox(device).none { it.kind == ShareRefreshEvents.ROUND_2 }, "device ${device.index}")
@@ -465,7 +465,7 @@ class ShareRefreshRitualJvmTest {
         val member = all[1]
         assertEquals(1, ShareRefreshManager.resumeRunning(member.db, member.publicKey, member.privateKey))
         assertTrue(outbox(member).isEmpty())
-        assertEquals(mobi.giza.compose.database.model.types.ShareRefreshApprovalStep.DEAL, ShareRefreshManager.pendingApproval(member.db, member.refresh(refresh.id)!!))
+        assertEquals(ist.civil.compose.database.model.types.ShareRefreshApprovalStep.DEAL, ShareRefreshManager.pendingApproval(member.db, member.refresh(refresh.id)!!))
         val asked = member.db.chatMessageDao().getChatMessagesByChatRoomId(group.roomId).count { it.chatMessage.messageType == ChatMessage.TYPE_SHARE_REFRESH_APPROVAL_NEEDED }
         assertEquals(1, asked, "asked once, however often the sweep looks")
     }
@@ -476,7 +476,7 @@ class ShareRefreshRitualJvmTest {
         val all = devicesFor(group)
         propose(all[0])
         pump(all)
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = false
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = false
         assertEquals(0, ShareRefreshManager.resumeRunning(all[1].db, all[1].publicKey, all[1].privateKey))
     }
 
@@ -494,7 +494,7 @@ class ShareRefreshRitualJvmTest {
         pump(all)
         val asks = answerEverything(all, refresh.id)
 
-        val rotation = listOf(Ask.Rotation(mobi.giza.compose.database.model.types.ShareRefreshApprovalStep.DEAL))
+        val rotation = listOf(Ask.Rotation(ist.civil.compose.database.model.types.ShareRefreshApprovalStep.DEAL))
         assertEquals(emptyList(), asks[0], "the proposer, whose proposal was its answer")
         all.drop(1).forEach { device -> assertEquals(rotation, asks[device.index], "device ${device.index}") }
         all.forEach { device ->
@@ -575,14 +575,14 @@ class ShareRefreshRitualJvmTest {
         val event = Event.fromJson(item.unsignedEventJson)
         fun with(tags: Array<Array<String>>) = listOf(item.copy(unsignedEventJson = Event(event.id, event.pubKey, event.createdAt, event.kind, tags, event.content, event.sig).toJson()))
         fun replacing(name: String, value: String) = with(event.tags.map { if (it.firstOrNull() == name) arrayOf(name, value) else it }.toTypedArray())
-        suspend fun vouches(on: Device = member, s: mobi.giza.compose.database.model.FrostSigningSession = session, items: List<mobi.giza.compose.database.model.FrostSigningItem> = listOf(item)) =
+        suspend fun vouches(on: Device = member, s: ist.civil.compose.database.model.FrostSigningSession = session, items: List<ist.civil.compose.database.model.FrostSigningItem> = listOf(item)) =
             GroupKeyStateManager.vouchesFor(on.db, s.copy(userPublicKey = on.publicKey), items)
 
         assertTrue(vouches(), "the one true statement")
         assertTrue(!vouches(items = replacing("frost_pubshares", "ab".repeat(32))), "another table")
         assertTrue(!vouches(items = replacing("frost_refresh", "cd".repeat(32))), "another rotation")
         assertTrue(!vouches(items = with(event.tags + arrayOf("frost_retired", group.idOf[2].toString()))), "retiring someone this rotation did not")
-        val binding = mobi.giza.compose.nostr.frost.GroupKeyStateEvent.MemberBinding(group.idOf[2], KeyPair().pubKey.toHexKey(), group.hostKeys[0])
+        val binding = ist.civil.compose.nostr.frost.GroupKeyStateEvent.MemberBinding(group.idOf[2], KeyPair().pubKey.toHexKey(), group.hostKeys[0])
         assertTrue(!vouches(items = with(event.tags + arrayOf("frost_member", binding.encode()))), "binding an id to a new identity")
         assertTrue(!vouches(s = session.copy(generation = 0)), "a session at another generation")
         assertTrue(!vouches(items = replacing("frost_generation", "2")), "a generation this device does not sign with")
@@ -647,10 +647,10 @@ class ShareRefreshRitualJvmTest {
 
     // ---- Phase 6 of rotate-shares-single-approval: the Shares section ------------------------------------------------
 
-    private suspend fun summaryOn(device: Device): mobi.giza.compose.ui.view.state.SharesSummary {
+    private suspend fun summaryOn(device: Device): ist.civil.compose.ui.view.state.SharesSummary {
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined + kotlinx.coroutines.Job())
         return try {
-            assertNotNull(mobi.giza.compose.database.repository.DatabaseChatRepository(device.db, scope).sharesSummary(device.room), "device ${device.index}")
+            assertNotNull(ist.civil.compose.database.repository.DatabaseChatRepository(device.db, scope).sharesSummary(device.room), "device ${device.index}")
         } finally {
             scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         }
@@ -661,8 +661,8 @@ class ShareRefreshRitualJvmTest {
     @Test
     fun `a rotation asks one thing, to take part`() {
         assertEquals(
-            listOf(mobi.giza.compose.ui.view.state.SharesSummary.PendingApproval.Kind.REFRESH_DEAL, mobi.giza.compose.ui.view.state.SharesSummary.PendingApproval.Kind.REPAIR_HELP),
-            mobi.giza.compose.ui.view.state.SharesSummary.PendingApproval.Kind.entries.toList(),
+            listOf(ist.civil.compose.ui.view.state.SharesSummary.PendingApproval.Kind.REFRESH_DEAL, ist.civil.compose.ui.view.state.SharesSummary.PendingApproval.Kind.REPAIR_HELP),
+            ist.civil.compose.ui.view.state.SharesSummary.PendingApproval.Kind.entries.toList(),
         )
     }
 
@@ -676,8 +676,8 @@ class ShareRefreshRitualJvmTest {
 
         val asked = summaryOn(all[1])
         val row = asked.pending.single()
-        assertEquals(mobi.giza.compose.ui.view.state.SharesSummary.PendingApproval.Kind.REFRESH_DEAL, row.kind)
-        assertEquals(listOf(mobi.giza.compose.ui.view.state.SharesSummary.Withheld(nameOf(all[2]), ShareStanding.STALE)), row.withheld)
+        assertEquals(ist.civil.compose.ui.view.state.SharesSummary.PendingApproval.Kind.REFRESH_DEAL, row.kind)
+        assertEquals(listOf(ist.civil.compose.ui.view.state.SharesSummary.Withheld(nameOf(all[2]), ShareStanding.STALE)), row.withheld)
         assertNull(asked.running, "the row covers a member not yet asked")
 
         val withheld = summaryOn(all[2])
@@ -702,17 +702,17 @@ class ShareRefreshRitualJvmTest {
         pump(all)
 
         val dealing = assertNotNull(summaryOn(bob).running)
-        assertEquals(mobi.giza.compose.ui.view.state.SharesSummary.Running.Step.DEALING, dealing.step)
+        assertEquals(ist.civil.compose.ui.view.state.SharesSummary.Running.Step.DEALING, dealing.step)
         assertEquals(listOf(nameOf(carol)), dealing.waitingOn)
         assertTrue(dealing.canAbandon, "a member who took part can still end it")
         assertTrue(summaryOn(bob).pending.isEmpty())
-        assertTrue(summaryOn(bob).rotation is mobi.giza.compose.ui.view.state.SharesSummary.Rotation.Held)
+        assertTrue(summaryOn(bob).rotation is ist.civil.compose.ui.view.state.SharesSummary.Rotation.Held)
 
         // Carol takes part; her confirmation is slow to arrive.
         ShareRefreshManager.approve(carol.db, carol.room, refresh.id, carol.privateKey)
         pump(all, hold = { it.kind == ShareRefreshEvents.ROUND_2 && it.publicKey == carol.publicKey })
         val storing = assertNotNull(summaryOn(bob).running)
-        assertEquals(mobi.giza.compose.ui.view.state.SharesSummary.Running.Step.STORING, storing.step)
+        assertEquals(ist.civil.compose.ui.view.state.SharesSummary.Running.Step.STORING, storing.step)
         assertEquals(listOf(nameOf(carol)), storing.waitingOn)
 
         // A relay repeating itself is not progress. Dated a day back first, so a
@@ -737,7 +737,7 @@ class ShareRefreshRitualJvmTest {
         pump(all, hold = { FrostSigningEvents.isProposal(it.kind) })
 
         val signing = assertNotNull(summaryOn(all[0]).running, "the coordinator's own key state is open")
-        assertEquals(mobi.giza.compose.ui.view.state.SharesSummary.Running.Step.SIGNING, signing.step)
+        assertEquals(ist.civil.compose.ui.view.state.SharesSummary.Running.Step.SIGNING, signing.step)
         assertTrue(!signing.canAbandon)
 
         pump(all)
@@ -758,7 +758,7 @@ class ShareRefreshRitualJvmTest {
             val summary = summaryOn(device)
             assertNull(summary.running)
             assertTrue(summary.lastFailure!!.contains("Abandoned"), summary.lastFailure)
-            assertEquals(mobi.giza.compose.ui.view.state.SharesSummary.Rotation.Available, summary.rotation)
+            assertEquals(ist.civil.compose.ui.view.state.SharesSummary.Rotation.Available, summary.rotation)
         }
     }
 
@@ -954,7 +954,7 @@ class ShareRefreshRitualJvmTest {
         val group = Group(3, 2)
         val device = devicesFor(group).first()
         val dao = device.db.groupKeyStateDao()
-        val base = mobi.giza.compose.database.model.GroupKeyState(
+        val base = ist.civil.compose.database.model.GroupKeyState(
             chatRoomId = group.roomId, dkgSessionId = ceremonyId, thresholdPublicKey = group.thresholdPublicKey,
             derivationPath = SharedKeyDerivation.formatPath(), announcedBy = device.publicKey,
             announcedAt = kotlin.time.Instant.fromEpochSeconds(2_000), generation = 1, publicSharesHash = "aa".repeat(32),
@@ -1167,7 +1167,7 @@ class ShareRefreshRitualJvmTest {
 
     @Test
     fun `the Shares section holds the button while a rotation is unfinished, and says why`() = runBlocking<Unit> {
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val group = Group(3, 2)
         val all = devicesFor(group)
         val (alice, bob) = all
@@ -1204,7 +1204,7 @@ class ShareRefreshRitualJvmTest {
 
     @Test
     fun `a member left out of a rotation is offered no rotate button`() = runBlocking<Unit> {
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val (_, all) = rotatedWithout(2)
         assertEquals(SharesSummary.Rotation.Unavailable, rotation(all[2]))
         assertEquals(SharesSummary.Rotation.Available, rotation(all[0]))
@@ -1250,10 +1250,10 @@ class ShareRefreshRitualJvmTest {
         assertNull(carol.active().secretShare)
 
         val repair = ShareRepairManager.requestRepair(carol.db, carol.room, carol.publicKey, carol.privateKey, carol.key())
-        assertEquals(mobi.giza.compose.database.model.types.ShareRepairStage.COLLECTING, repair.stage)
+        assertEquals(ist.civil.compose.database.model.types.ShareRepairStage.COLLECTING, repair.stage)
         pump(all)
         // Nothing of a helper's goes out before its owner approves.
-        assertTrue(outbox(alice).none { it.kind in mobi.giza.compose.nostr.frost.ShareRepairEvents.ALL })
+        assertTrue(outbox(alice).none { it.kind in ist.civil.compose.nostr.frost.ShareRepairEvents.ALL })
         approveRepairs(all)
 
         val repaired = assertNotNull(carol.active().secretShare, "carol must hold a share of generation 1")
@@ -1288,7 +1288,7 @@ class ShareRefreshRitualJvmTest {
         pump(all)
         approveRepairs(all)
 
-        assertEquals(mobi.giza.compose.database.model.types.ShareRepairStage.FAILED, carol.db.shareRepairDao().getSessionById(repair.id)?.stage)
+        assertEquals(ist.civil.compose.database.model.types.ShareRepairStage.FAILED, carol.db.shareRepairDao().getSessionById(repair.id)?.stage)
         assertNull(carol.active().secretShare)
         assertEquals(ShareStanding.STALE, all[0].active().roster.single { it.participantId == carolId }.standing, "nobody marks her live without a proof")
     }
@@ -1310,10 +1310,10 @@ class ShareRefreshRitualJvmTest {
 
         // Dave asks before the group has bound him: everyone waits, and no helper sends anything.
         val repair = ShareRepairManager.requestRepair(dave.db, dave.room, dave.publicKey, dave.privateKey, dave.key(), targetId = carolId)
-        assertEquals(mobi.giza.compose.database.model.types.ShareRepairStage.AWAITING_BINDING, repair.stage)
+        assertEquals(ist.civil.compose.database.model.types.ShareRepairStage.AWAITING_BINDING, repair.stage)
         pump(everyone)
         listOf(alice, bob).forEach {
-            assertEquals(mobi.giza.compose.database.model.types.ShareRepairStage.AWAITING_BINDING, it.db.shareRepairDao().getSessionById(repair.id)?.stage)
+            assertEquals(ist.civil.compose.database.model.types.ShareRepairStage.AWAITING_BINDING, it.db.shareRepairDao().getSessionById(repair.id)?.stage)
             assertTrue(!ShareRepairManager.isAwaitingApproval(it.db, it.db.shareRepairDao().getSessionById(repair.id)!!))
         }
 
@@ -1342,7 +1342,7 @@ class ShareRefreshRitualJvmTest {
      * the current generation's table and roster -- and nothing secret.
      */
     private suspend fun newcomer(group: Group, keyPair: KeyPair, from: Device): Device {
-        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
         val publicKey = keyPair.pubKey.toHexKey()
         (group.members + publicKey).forEach { member ->
             val nostrEventId = "e$member".take(64)
@@ -1376,7 +1376,7 @@ class ShareRefreshRitualJvmTest {
 
     /** A device for [keyPair] holding nothing of the key at all: the room, the members' profiles, no ceremony. */
     private suspend fun stranger(group: Group, keyPair: KeyPair): Device {
-        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
         val publicKey = keyPair.pubKey.toHexKey()
         (group.members + publicKey).forEach { member ->
             val nostrEventId = "e$member".take(64)
@@ -1392,7 +1392,7 @@ class ShareRefreshRitualJvmTest {
     private suspend fun bindNextId(all: List<Device>, member: HexKey, host: HexKey) {
         val alice = all[0]
         val table = alice.active().publicShares!!
-        val binding = mobi.giza.compose.nostr.frost.GroupKeyStateEvent.MemberBinding(table.size, member, host)
+        val binding = ist.civil.compose.nostr.frost.GroupKeyStateEvent.MemberBinding(table.size, member, host)
         val template = GroupKeyStateManager.generationTemplate(
             alice.db, alice.room, alice.key(), refreshId = null, newBinding = binding,
             publicShares = PromotionManager.extended(table, alice.key().threshold),
@@ -1406,8 +1406,8 @@ class ShareRefreshRitualJvmTest {
     /** The handover the proposer's device would send, as Erin's device receives it. */
     private suspend fun handoverFrom(from: Device, to: HexKey): MarmotInnerEvent =
         MarmotInnerEvent(
-            id = "f".repeat(64), publicKey = from.publicKey, kind = mobi.giza.compose.nostr.frost.PromotionEvents.HANDOVER,
-            tags = mobi.giza.compose.nostr.frost.PromotionEvents.handoverTags(from.group.roomId, to),
+            id = "f".repeat(64), publicKey = from.publicKey, kind = ist.civil.compose.nostr.frost.PromotionEvents.HANDOVER,
+            tags = ist.civil.compose.nostr.frost.PromotionEvents.handoverTags(from.group.roomId, to),
             content = assertNotNull(PromotionManager.handoverContent(from.db, from.group.roomId)),
             chatRoomId = from.group.roomId,
         )
@@ -1420,7 +1420,7 @@ class ShareRefreshRitualJvmTest {
      */
     @Test
     fun `a new member is enrolled at the next id, and signs with the group`() = runBlocking<Unit> {
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val (_, all) = rotatedOnce()
         val (alice, bob, carol) = all
         val erinKeys = KeyPair()
@@ -1459,7 +1459,7 @@ class ShareRefreshRitualJvmTest {
     /** A handover that does not match what the group signed is refused, and nothing is asked for. */
     @Test
     fun `a handover whose table the group did not sign is refused`() = runBlocking<Unit> {
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val (_, all) = rotatedOnce()
         val erinKeys = KeyPair()
         val erin = stranger(all[0].group, erinKeys)
@@ -1480,14 +1480,14 @@ class ShareRefreshRitualJvmTest {
     /** A binding of the next id whose table this device cannot extend to is not applied. */
     @Test
     fun `an id enrolled with a table that does not extend this one is not added`() = runBlocking<Unit> {
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val (_, all) = rotatedOnce()
         val alice = all[0]
         val table = alice.active().publicShares!!
         val state = assertNotNull(GroupKeyStateManager.keyStateFor(alice.db, alice.group.roomId))
         // The next id, but a hash over some other fourth share.
         val wrong = state.copy(publicSharesHash = ShareGenerations.publicSharesHash(table + table[0]))
-        PromotionManager.enrollNewId(alice.db, wrong, mobi.giza.compose.nostr.frost.GroupKeyStateEvent.MemberBinding(3, "a".repeat(64), "02" + "b".repeat(64)))
+        PromotionManager.enrollNewId(alice.db, wrong, ist.civil.compose.nostr.frost.GroupKeyStateEvent.MemberBinding(3, "a".repeat(64), "02" + "b".repeat(64)))
 
         assertEquals(3, alice.active().publicShares!!.size)
         assertTrue(alice.active().roster.none { it.participantId == 3 })
@@ -1550,7 +1550,7 @@ class ShareRefreshRitualJvmTest {
     /** Anything new on the withheld list is a decision, and is asked as it always was. */
     @Test
     fun `a rotation that withholds anyone the group has not decided about is still asked`() = runBlocking<Unit> {
-        suspend fun asksBob(arrange: (Group) -> Unit, open: suspend (List<Device>) -> mobi.giza.compose.database.model.ShareRefreshSession) {
+        suspend fun asksBob(arrange: (Group) -> Unit, open: suspend (List<Device>) -> ist.civil.compose.database.model.ShareRefreshSession) {
             val group = Group(4, 2)
             val all = devicesFor(group)
             arrange(group)
@@ -1621,7 +1621,7 @@ class ShareRefreshRitualJvmTest {
      */
     @Test
     fun `a removal's rotation is not taken for one already running that deals to them`() = runBlocking<Unit> {
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val group = Group(4, 2)
         val all = devicesFor(group)
         val (alice, _, _, dave) = all
@@ -1631,15 +1631,15 @@ class ShareRefreshRitualJvmTest {
         val owed = ShareRefreshManager.proposeWithout(alice.db, alice.room, alice.publicKey, alice.privateKey, dave.publicKey)
         assertEquals(running.id, owed.id, "the owed rotation was handed the running one")
 
-        val proposal = mobi.giza.compose.database.model.GovernanceProposal(
+        val proposal = ist.civil.compose.database.model.GovernanceProposal(
             id = "d".repeat(64), chatRoomId = group.roomId, routingId = group.roomId, epoch = 1, frostSigningSessionId = "s",
             commitEventId = "e".repeat(64), commitEventJson = "{}", priorStateHex = "", pendingStateHex = "",
-            stage = mobi.giza.compose.database.model.GovernanceProposalStage.APPLIED, thenRotateWithout = dave.publicKey,
+            stage = ist.civil.compose.database.model.GovernanceProposalStage.APPLIED, thenRotateWithout = dave.publicKey,
         )
         alice.db.governanceProposalDao().upsert(proposal)
         GovernanceFollowThrough.pass(alice.db, alice.keyPair)
 
-        assertEquals(mobi.giza.compose.database.model.GovernanceProposalStage.DONE, alice.db.governanceProposalDao().getById(proposal.id)!!.stage)
+        assertEquals(ist.civil.compose.database.model.GovernanceProposalStage.DONE, alice.db.governanceProposalDao().getById(proposal.id)!!.stage)
         val said = alice.db.chatMessageDao().getChatMessagesByChatRoomId(group.roomId).map { it.chatMessage }
             .filter { it.messageType == ChatMessage.TYPE_CHANGE_NOT_APPLIED }
         assertTrue(said.any { "still deals to them" in it.content }, said.map { it.content }.toString())
@@ -1652,7 +1652,7 @@ class ShareRefreshRitualJvmTest {
      */
     @Test
     fun `pinned -- a new admin bound during a rotation fails the rotation`() = runBlocking<Unit> {
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val (_, all) = rotatedOnce()
         val alice = all[0]
         val running = propose(alice)
@@ -1681,7 +1681,7 @@ class ShareRefreshRitualJvmTest {
         val alice = all[0]
         val statement = FrostSigningManager.proposeSigning(
             alice.db, alice.room, alice.publicKey,
-            kind = mobi.giza.compose.nostr.frost.GovernanceStatementEvent.KIND, tags = arrayOf(), content = "{}",
+            kind = ist.civil.compose.nostr.frost.GovernanceStatementEvent.KIND, tags = arrayOf(), content = "{}",
         )
         val holdStatement = { event: MarmotInnerEvent -> event.tags.any { tag -> statement.id in tag } }
         val refresh = propose(alice)
@@ -1708,9 +1708,9 @@ class ShareRefreshRitualJvmTest {
     /** A governance statement for [by]'s room that changes its admins to [admins], opened for the group's signature. */
     private suspend fun statementOpened(by: Device, admins: Set<HexKey>) = FrostSigningManager.proposeSigning(
         by.db, by.room, by.publicKey,
-        kind = mobi.giza.compose.nostr.frost.GovernanceStatementEvent.KIND,
-        tags = mobi.giza.compose.nostr.frost.GovernanceStatementEvent.assembleTags(
-            by.group.roomId, epoch = 1, change = mobi.giza.compose.nostr.frost.GovernanceChange(admins = admins), proposer = by.publicKey,
+        kind = ist.civil.compose.nostr.frost.GovernanceStatementEvent.KIND,
+        tags = ist.civil.compose.nostr.frost.GovernanceStatementEvent.assembleTags(
+            by.group.roomId, epoch = 1, change = ist.civil.compose.nostr.frost.GovernanceChange(admins = admins), proposer = by.publicKey,
         ),
         content = "{}",
     )
@@ -1740,23 +1740,23 @@ class ShareRefreshRitualJvmTest {
         val statement = statementOpened(alice, admins = setOf(alice.publicKey))
         // Signed and sent: the session is over, the proposal is not.
         alice.db.frostSigningSessionDao().upsert(alice.db.frostSigningSessionDao().getSessionById(statement.id)!!.copy(stage = FrostSigningStage.COMPLETE))
-        val proposal = mobi.giza.compose.database.model.GovernanceProposal(
+        val proposal = ist.civil.compose.database.model.GovernanceProposal(
             id = "d".repeat(64), chatRoomId = group.roomId, routingId = group.roomId, epoch = 1, frostSigningSessionId = statement.id,
             commitEventId = "e".repeat(64), commitEventJson = "{}", priorStateHex = "", pendingStateHex = "",
-            stage = mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED, thenRotateWithout = all[2].publicKey,
+            stage = ist.civil.compose.database.model.GovernanceProposalStage.PUBLISHED, thenRotateWithout = all[2].publicKey,
         )
         alice.db.governanceProposalDao().upsert(proposal)
         assertEquals(RotationHold.AdminChangeInFlight(statement.id), ShareRefreshManager.rotationHold(alice.db, alice.room, alice.key()))
 
         // Landed, owing its rotation: that rotation is the change's next step.
-        alice.db.governanceProposalDao().upsert(proposal.copy(stage = mobi.giza.compose.database.model.GovernanceProposalStage.APPLIED))
+        alice.db.governanceProposalDao().upsert(proposal.copy(stage = ist.civil.compose.database.model.GovernanceProposalStage.APPLIED))
         assertNull(ShareRefreshManager.rotationHold(alice.db, alice.room, alice.key()))
         ShareRefreshManager.proposeWithout(alice.db, alice.room, alice.publicKey, alice.privateKey, all[2].publicKey)
     }
 
     @Test
     fun `a rotation waits for a new admin's enrollment, and not past its failure`() = runBlocking<Unit> {
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val (_, all) = rotatedOnce()
         val alice = all[0]
         val erinKeys = KeyPair()
@@ -1771,10 +1771,10 @@ class ShareRefreshRitualJvmTest {
         // A failed enrollment releases it.
         val bob = all[1]
         bob.db.shareRepairDao().upsert(
-            mobi.giza.compose.database.model.ShareRepairSession(
+            ist.civil.compose.database.model.ShareRepairSession(
                 id = "f".repeat(64), chatRoomId = bob.group.roomId, dkgSessionId = ceremonyId, generation = 1, targetId = 3,
                 targetPublicKey = erin.publicKey, targetHostPublicKey = "02" + "c".repeat(64), helperIds = "0,1",
-                userPublicKey = bob.publicKey, stage = mobi.giza.compose.database.model.types.ShareRepairStage.FAILED,
+                userPublicKey = bob.publicKey, stage = ist.civil.compose.database.model.types.ShareRepairStage.FAILED,
                 sessionRandom = "5".repeat(64),
             )
         )
@@ -1805,7 +1805,7 @@ class ShareRefreshRitualJvmTest {
     /** H3: the rotation waits out a new admin's enrollment, and then deals to them. */
     @Test
     fun `a rotation after an enrollment deals to the new admin`() = runBlocking<Unit> {
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val (_, all) = rotatedOnce()
         val alice = all[0]
         val erinKeys = KeyPair()
@@ -1857,7 +1857,7 @@ class ShareRefreshRitualJvmTest {
     /** The running card names whose share the rotation takes away, once taking part asks nothing more. */
     @Test
     fun `a rotation after a removal says whose share it takes away`() = runBlocking<Unit> {
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val group = Group(4, 2)
         val all = devicesFor(group)
         val (alice, _, _, dave) = all
@@ -1913,7 +1913,7 @@ class ShareRefreshRitualJvmTest {
         val group = Group(3, 2)
         val all = devicesFor(group)
         val refresh = propose(all[0])
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = false
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = false
         pump(all)
 
         assertEquals(ShareRefreshStage.FAILED, all[0].refresh(refresh.id)?.stage)

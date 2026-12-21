@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -12,14 +12,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.model.GroupInboxPublication
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.network.dto.RelayDTO
-import mobi.giza.compose.network.relays.EventPublishTransport
-import mobi.giza.compose.network.relays.RelayPool
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.repository.GroupInboxRepository
+import ist.civil.compose.database.model.GroupInboxPublication
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.network.dto.RelayDTO
+import ist.civil.compose.network.relays.EventPublishTransport
+import ist.civil.compose.network.relays.RelayPool
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.repository.GroupInboxRepository
 
 /**
  * Sends what this device owes relays for its groups' inboxes (docs/group-inbox.md, D7 and D10):
@@ -62,7 +62,7 @@ class GroupInboxPublisher(
             owed.recipientPublicKey == null -> own + Relays.eventPublishRelaySet.map { it.url }
             own.isEmpty() -> Relays.eventPublishRelaySet.map { it.url }
             else -> own
-        }.mapNotNull { mobi.giza.compose.nostr.RelayUrlSecurity.normalizeAllowedRelayUrlOrNull(it)?.url }.distinct()
+        }.mapNotNull { ist.civil.compose.nostr.RelayUrlSecurity.normalizeAllowedRelayUrlOrNull(it)?.url }.distinct()
         if (targets.isEmpty()) {
             logger.w("Refusing to send inbox event ${owed.eventId.take(8)}: no allowed relay URLs")
             return false

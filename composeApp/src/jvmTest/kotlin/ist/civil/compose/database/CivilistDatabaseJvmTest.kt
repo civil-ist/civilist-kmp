@@ -1,16 +1,16 @@
-package mobi.giza.compose.database
+package ist.civil.compose.database
 
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.PlatformContext
-import mobi.giza.compose.database.builder.PlatformDatabaseBuilder
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
+import ist.civil.compose.PlatformContext
+import ist.civil.compose.database.builder.PlatformDatabaseBuilder
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -30,13 +30,13 @@ import kotlin.test.assertTrue
  *
  * Room's own guidance recommends exactly this shape -- an in-memory database on the host
  * rather than an instrumented test on a device -- and the no-`Context` builder overload it
- * uses is available here because `GizaDatabaseConstructor` gives Room a way to instantiate
+ * uses is available here because `CivilistDatabaseConstructor` gives Room a way to instantiate
  * without reflection.
  */
-class GizaDatabaseJvmTest {
+class CivilistDatabaseJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val db: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
 
     @AfterTest

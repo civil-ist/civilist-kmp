@@ -1,4 +1,4 @@
-package mobi.giza.compose.security
+package ist.civil.compose.security
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties

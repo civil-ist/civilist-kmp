@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
@@ -11,22 +11,22 @@ import fr.acinq.bitcoin.ByteVector
 import fr.acinq.bitcoin.PublicKey
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.cryptography.storedsecret.SecretCapsule
-import mobi.giza.compose.cryptography.threshold.Dleq
-import mobi.giza.compose.cryptography.threshold.EcdhPartial
-import mobi.giza.compose.cryptography.threshold.NpubTweak
-import mobi.giza.compose.cryptography.threshold.ThresholdEcdh
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.StoredSecret
-import mobi.giza.compose.database.model.StoredSecretRecovery
-import mobi.giza.compose.database.model.StoredSecretRecoveryAnswer
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
-import mobi.giza.compose.database.model.types.StoredSecretState
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
-import mobi.giza.compose.nostr.storedsecret.StoredSecretType
+import ist.civil.compose.cryptography.storedsecret.SecretCapsule
+import ist.civil.compose.cryptography.threshold.Dleq
+import ist.civil.compose.cryptography.threshold.EcdhPartial
+import ist.civil.compose.cryptography.threshold.NpubTweak
+import ist.civil.compose.cryptography.threshold.ThresholdEcdh
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.StoredSecret
+import ist.civil.compose.database.model.StoredSecretRecovery
+import ist.civil.compose.database.model.StoredSecretRecoveryAnswer
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.StoredSecretRecoveryState
+import ist.civil.compose.database.model.types.StoredSecretState
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.storedsecret.StoredSecretEvents
+import ist.civil.compose.nostr.storedsecret.StoredSecretType
 
 /**
  * Opening a stored secret that is not an nsec, for one holder, once `t` holders agree
@@ -50,7 +50,7 @@ object StoredSecretRecoveryManager {
     // ---- asking --------------------------------------------------------------------------------------------------
 
     suspend fun request(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         nostrPrivateKey: ByteArray,
@@ -91,7 +91,7 @@ object StoredSecretRecoveryManager {
     // ---- answering -----------------------------------------------------------------------------------------------
 
     /** Sends this holder's partial for [requestId], sealed to the requester. */
-    suspend fun approve(database: GizaDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey, nostrPrivateKey: ByteArray, requestId: HexKey) {
+    suspend fun approve(database: CivilistDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey, nostrPrivateKey: ByteArray, requestId: HexKey) {
         val recovery = database.storedSecretDao().getRecovery(requestId) ?: return
         if (recovery.state != StoredSecretRecoveryState.REQUESTED || recovery.requesterPublicKey == userPublicKey) return
         if (answered(database, requestId, userPublicKey)) return
@@ -121,7 +121,7 @@ object StoredSecretRecoveryManager {
         database.storedSecretDao().upsert(StoredSecretRecoveryAnswer(requestId, userPublicKey, approved = true))
     }
 
-    suspend fun decline(database: GizaDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey, requestId: HexKey, reason: String = "") {
+    suspend fun decline(database: CivilistDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey, requestId: HexKey, reason: String = "") {
         val recovery = database.storedSecretDao().getRecovery(requestId) ?: return
         if (recovery.state != StoredSecretRecoveryState.REQUESTED || answered(database, requestId, userPublicKey)) return
         StoredSecretManager.inRoom(database, recovery.secretId, localChatRoom) ?: return
@@ -135,14 +135,14 @@ object StoredSecretRecoveryManager {
     }
 
     /** Whether this device's owner still owes [requestId] an answer. */
-    suspend fun isAwaitingAnswer(database: GizaDatabase, recovery: StoredSecretRecovery, userPublicKey: HexKey): Boolean =
+    suspend fun isAwaitingAnswer(database: CivilistDatabase, recovery: StoredSecretRecovery, userPublicKey: HexKey): Boolean =
         recovery.state == StoredSecretRecoveryState.REQUESTED &&
             recovery.requesterPublicKey != userPublicKey &&
             !answered(database, recovery.id, userPublicKey)
 
     // ---- inbound -------------------------------------------------------------------------------------------------
 
-    suspend fun process(database: GizaDatabase, localChatRoom: LocalChatRoom, event: Event, userPublicKey: HexKey, nostrPrivateKey: ByteArray) {
+    suspend fun process(database: CivilistDatabase, localChatRoom: LocalChatRoom, event: Event, userPublicKey: HexKey, nostrPrivateKey: ByteArray) {
         when (event.kind) {
             StoredSecretEvents.RECOVERY_REQUEST -> acceptRequest(database, localChatRoom, event, userPublicKey)
             StoredSecretEvents.RECOVERY_PARTIAL -> if (requestInRoom(database, event, localChatRoom)) recordPartial(database, event, userPublicKey, nostrPrivateKey)
@@ -151,13 +151,13 @@ object StoredSecretRecoveryManager {
     }
 
     /** Whether the request [event] answers is about a secret [localChatRoom] holds. */
-    private suspend fun requestInRoom(database: GizaDatabase, event: Event, localChatRoom: LocalChatRoom): Boolean {
+    private suspend fun requestInRoom(database: CivilistDatabase, event: Event, localChatRoom: LocalChatRoom): Boolean {
         val requestId = StoredSecretEvents.parseRequestId(event.tags) ?: return false
         val recovery = database.storedSecretDao().getRecovery(requestId) ?: return false
         return StoredSecretManager.inRoom(database, recovery.secretId, localChatRoom) != null
     }
 
-    private suspend fun acceptRequest(database: GizaDatabase, localChatRoom: LocalChatRoom, event: Event, userPublicKey: HexKey) {
+    private suspend fun acceptRequest(database: CivilistDatabase, localChatRoom: LocalChatRoom, event: Event, userPublicKey: HexKey) {
         val secretId = StoredSecretEvents.parseSecretId(event.tags) ?: return
         val requestId = StoredSecretEvents.parseRequestId(event.tags) ?: return
         if (database.storedSecretDao().getRecovery(requestId) != null) return
@@ -198,7 +198,7 @@ object StoredSecretRecoveryManager {
             }
     }
 
-    private suspend fun recordPartial(database: GizaDatabase, event: Event, userPublicKey: HexKey, nostrPrivateKey: ByteArray) {
+    private suspend fun recordPartial(database: CivilistDatabase, event: Event, userPublicKey: HexKey, nostrPrivateKey: ByteArray) {
         val requestId = StoredSecretEvents.parseRequestId(event.tags) ?: return
         val recovery = database.storedSecretDao().getRecovery(requestId) ?: return
         val holders = database.storedSecretDao().getHolders(recovery.secretId)
@@ -225,7 +225,7 @@ object StoredSecretRecoveryManager {
         }
     }
 
-    private suspend fun recordDecline(database: GizaDatabase, event: Event) {
+    private suspend fun recordDecline(database: CivilistDatabase, event: Event) {
         val requestId = StoredSecretEvents.parseRequestId(event.tags) ?: return
         val recovery = database.storedSecretDao().getRecovery(requestId) ?: return
         if (database.storedSecretDao().getHolders(recovery.secretId).none { it.memberPublicKey == event.pubKey }) return
@@ -236,7 +236,7 @@ object StoredSecretRecoveryManager {
     }
 
     /** Once more holders have said no than could still make `t`, the request can never open. */
-    private suspend fun settleDeclines(database: GizaDatabase, recovery: StoredSecretRecovery) {
+    private suspend fun settleDeclines(database: CivilistDatabase, recovery: StoredSecretRecovery) {
         val current = database.storedSecretDao().getRecovery(recovery.id) ?: return
         if (current.state != StoredSecretRecoveryState.REQUESTED) return
         val secret = database.storedSecretDao().getById(current.secretId) ?: return
@@ -257,7 +257,7 @@ object StoredSecretRecoveryManager {
      * share, or null while fewer than `t` check out. Only the requester's device can: the
      * partials are sealed to its host key. Nothing it computes is stored.
      */
-    suspend fun open(database: GizaDatabase, requestId: HexKey, userPublicKey: HexKey, nostrPrivateKey: ByteArray): String? {
+    suspend fun open(database: CivilistDatabase, requestId: HexKey, userPublicKey: HexKey, nostrPrivateKey: ByteArray): String? {
         val recovery = database.storedSecretDao().getRecovery(requestId) ?: return null
         if (recovery.requesterPublicKey != userPublicKey) return null
         if (recovery.state != StoredSecretRecoveryState.REQUESTED && recovery.state != StoredSecretRecoveryState.OPENED) return null
@@ -308,7 +308,7 @@ object StoredSecretRecoveryManager {
      * then the only copy, and goes with it -- a hide, a back, or the process being killed. Seeing
      * it again takes a new request, which the holders answer again.
      */
-    suspend fun reveal(database: GizaDatabase, requestId: HexKey, userPublicKey: HexKey, nostrPrivateKey: ByteArray): String? {
+    suspend fun reveal(database: CivilistDatabase, requestId: HexKey, userPublicKey: HexKey, nostrPrivateKey: ByteArray): String? {
         val plaintext = open(database, requestId, userPublicKey, nostrPrivateKey) ?: return null
         val scrubGeneration = database.withWriteTransaction<Long?> {
             val recovery = database.storedSecretDao().getRecovery(requestId) ?: return@withWriteTransaction null
@@ -339,7 +339,7 @@ object StoredSecretRecoveryManager {
      * Deletes the partials sealed to this device for [requestId], and scrubs the log behind
      * them: after this the secret cannot be opened again from this request (D11).
      */
-    suspend fun forget(database: GizaDatabase, requestId: HexKey, userPublicKey: HexKey) {
+    suspend fun forget(database: CivilistDatabase, requestId: HexKey, userPublicKey: HexKey) {
         val scrubGeneration = database.withWriteTransaction<Long?> {
             val recovery = database.storedSecretDao().getRecovery(requestId) ?: return@withWriteTransaction null
             if (recovery.requesterPublicKey != userPublicKey) return@withWriteTransaction null
@@ -365,7 +365,7 @@ object StoredSecretRecoveryManager {
     }
 
     /** Finishes any partial deletion or WAL scrub left incomplete by a crash before restart. */
-    internal suspend fun resumeCleanup(database: GizaDatabase, secretId: HexKey, userPublicKey: HexKey): Boolean {
+    internal suspend fun resumeCleanup(database: CivilistDatabase, secretId: HexKey, userPublicKey: HexKey): Boolean {
         val secret = database.storedSecretDao().getById(secretId) ?: return false
         val isTerminalSecret = secret.state == StoredSecretState.RETIRED || secret.state == StoredSecretState.FAILED
         var moved = false
@@ -402,7 +402,7 @@ object StoredSecretRecoveryManager {
     }
 
     internal suspend fun deletePartialsForRequest(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRoomId: String,
         requestId: HexKey,
         toPublicKey: HexKey?,
@@ -422,7 +422,7 @@ object StoredSecretRecoveryManager {
     }
 
     private suspend fun scrubRecoveryIfVerified(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         requestId: HexKey,
         expectedGeneration: Long,
     ): Boolean {
@@ -435,10 +435,10 @@ object StoredSecretRecoveryManager {
     /** What a proof is bound to: this request, the generation and the holder's id. */
     private fun context(requestId: HexKey, generation: Int, id: Int): ByteArray = Dleq.context("stored-secret:$requestId", generation, id)
 
-    private suspend fun heldOpaque(database: GizaDatabase, secretId: HexKey): StoredSecret? =
+    private suspend fun heldOpaque(database: CivilistDatabase, secretId: HexKey): StoredSecret? =
         database.storedSecretDao().getById(secretId)?.takeIf { it.type == StoredSecretType.OPAQUE && it.state == StoredSecretState.HELD }
 
-    private suspend fun answered(database: GizaDatabase, requestId: HexKey, member: HexKey): Boolean =
+    private suspend fun answered(database: CivilistDatabase, requestId: HexKey, member: HexKey): Boolean =
         database.storedSecretDao().getAnswers(requestId).any { it.holderPublicKey == member }
 
     private fun pointOf(hex: String?): PublicKey? =

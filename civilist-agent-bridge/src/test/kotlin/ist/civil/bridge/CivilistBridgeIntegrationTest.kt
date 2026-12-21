@@ -1,4 +1,4 @@
-package mobi.giza.bridge
+package ist.civil.bridge
 
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
@@ -57,20 +57,20 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import mobi.giza.compose.extensions.exporterSecret
-import mobi.giza.compose.managers.GovernanceGate
-import mobi.giza.compose.managers.GovernanceMarker
-import mobi.giza.compose.managers.KeyedRoomPathParser
-import mobi.giza.compose.managers.MarmotRoomIdentity
-import mobi.giza.compose.managers.roomId
-import mobi.giza.compose.managers.routingId
-import mobi.giza.compose.nostr.frost.GovernanceCarrierEvent
-import mobi.giza.compose.nostr.frost.GovernanceChange
-import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
-import mobi.giza.compose.nostr.frost.OwnCommitEvent
+import ist.civil.compose.extensions.exporterSecret
+import ist.civil.compose.managers.GovernanceGate
+import ist.civil.compose.managers.GovernanceMarker
+import ist.civil.compose.managers.KeyedRoomPathParser
+import ist.civil.compose.managers.MarmotRoomIdentity
+import ist.civil.compose.managers.roomId
+import ist.civil.compose.managers.routingId
+import ist.civil.compose.nostr.frost.GovernanceCarrierEvent
+import ist.civil.compose.nostr.frost.GovernanceChange
+import ist.civil.compose.nostr.frost.GovernanceStatementEvent
+import ist.civil.compose.nostr.frost.OwnCommitEvent
 
 @OptIn(ExperimentalEncodingApi::class)
-class GizaBridgeIntegrationTest {
+class CivilistBridgeIntegrationTest {
 
     private class InMemoryNostrTransport : BridgeNostrTransport {
         val published = CopyOnWriteArrayList<Event>()

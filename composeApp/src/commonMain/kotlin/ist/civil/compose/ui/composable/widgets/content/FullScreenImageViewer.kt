@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.content
+package ist.civil.compose.ui.composable.widgets.content
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -39,8 +39,8 @@ import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.minimumInteractiveComponentSize
-import mobi.giza.compose.network.RemoteMediaPolicy
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.network.RemoteMediaPolicy
+import ist.civil.compose.ui.theme.spacing
 
 @Composable
 fun FullScreenImageViewer(

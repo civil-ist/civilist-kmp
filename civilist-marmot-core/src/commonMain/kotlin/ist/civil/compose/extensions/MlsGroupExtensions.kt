@@ -1,4 +1,4 @@
-package mobi.giza.compose.extensions
+package ist.civil.compose.extensions
 
 import com.vitorpamplona.mls.group.MlsGroup
 

@@ -1,11 +1,11 @@
-package mobi.giza.compose.nostr.confederation
+package ist.civil.compose.nostr.confederation
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip59Giftwrap.rumors.RumorAssembler
-import mobi.giza.compose.nostr.confederation.tags.ConfederationThresholdTag
+import ist.civil.compose.nostr.confederation.tags.ConfederationThresholdTag
 
 /**
  * What groups say to each other about a confederation, as rumors in their NIP-17 conversation

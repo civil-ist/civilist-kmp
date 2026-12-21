@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,22 +10,22 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
-import mobi.giza.compose.nostr.GroupNostrProfile
-import mobi.giza.compose.nostr.GroupPost
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.GroupSignedWorkFixtures.activeUserPublicKey
-import mobi.giza.compose.ui.composable.GroupSignedWorkFixtures.chatRoomId
-import mobi.giza.compose.ui.composable.GroupSignedWorkFixtures.post
-import mobi.giza.compose.ui.composable.GroupSignedWorkFixtures.profile
-import mobi.giza.compose.ui.composable.navigation.routes.GroupNostrProfileRoute
-import mobi.giza.compose.ui.composable.navigation.routes.GroupPostsRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ProposeGroupEventRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.state.ChatRoomDetailUIState
+import ist.civil.compose.nostr.GroupNostrProfile
+import ist.civil.compose.nostr.GroupPost
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.GroupSignedWorkFixtures.activeUserPublicKey
+import ist.civil.compose.ui.composable.GroupSignedWorkFixtures.chatRoomId
+import ist.civil.compose.ui.composable.GroupSignedWorkFixtures.post
+import ist.civil.compose.ui.composable.GroupSignedWorkFixtures.profile
+import ist.civil.compose.ui.composable.navigation.routes.GroupNostrProfileRoute
+import ist.civil.compose.ui.composable.navigation.routes.GroupPostsRoute
+import ist.civil.compose.ui.composable.navigation.routes.ProposeGroupEventRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.state.ChatRoomDetailUIState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -159,7 +159,7 @@ class GroupSignedWorkRowsJvmTest {
         assertions: ComposeUiTest.() -> Unit
     ) = runDesktopComposeUiTest(width = 400, height = 4000) {
         setContent {
-            GizaTheme {
+            CivilistTheme {
                 ProvideSnackbarHost {
                     CompositionLocalProvider(LocalCanSign provides identityCanSign) {
                     Box(modifier = Modifier.fillMaxSize()) {

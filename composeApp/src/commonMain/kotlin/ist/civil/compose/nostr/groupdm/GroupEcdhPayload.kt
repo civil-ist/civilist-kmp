@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.groupdm
+package ist.civil.compose.nostr.groupdm
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -14,8 +14,8 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.put
-import mobi.giza.compose.cryptography.threshold.Dleq
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.cryptography.threshold.Dleq
+import ist.civil.compose.extensions.toHex
 
 /**
  * What a partials message carries, once its [AdminSeal] is opened (D11 of

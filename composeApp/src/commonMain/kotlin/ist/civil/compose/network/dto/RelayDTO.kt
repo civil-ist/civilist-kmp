@@ -1,4 +1,4 @@
-package mobi.giza.compose.network.dto
+package ist.civil.compose.network.dto
 
 import kotlinx.serialization.Serializable
 
@@ -29,7 +29,7 @@ data class RelayDTO(
     }
 }
 
-fun mobi.giza.compose.database.model.Relay.mapToRelayDTO() =
+fun ist.civil.compose.database.model.Relay.mapToRelayDTO() =
     RelayDTO(
         url = this.url,
         read = this.read,

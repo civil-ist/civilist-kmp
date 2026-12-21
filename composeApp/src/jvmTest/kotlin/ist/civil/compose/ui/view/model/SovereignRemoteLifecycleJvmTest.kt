@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.lifecycle.ViewModelStore
@@ -16,12 +16,12 @@ import fr.acinq.phoenix.utils.PlatformContext
 import fr.acinq.phoenix.utils.preferences.InternalPrefs
 import fr.acinq.phoenix.utils.preferences.UserPrefs
 import kotlinx.coroutines.flow.MutableStateFlow
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.StoredIdentity
-import mobi.giza.compose.identity.remote.RemoteSignerConfig
-import mobi.giza.compose.identity.remote.RemoteSignerPool
-import mobi.giza.compose.identity.toWalletId
-import mobi.giza.compose.nostr.RelayUrlSecurity
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.StoredIdentity
+import ist.civil.compose.identity.remote.RemoteSignerConfig
+import ist.civil.compose.identity.remote.RemoteSignerPool
+import ist.civil.compose.identity.toWalletId
+import ist.civil.compose.nostr.RelayUrlSecurity
 import okio.Path.Companion.toPath
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder

@@ -1,15 +1,15 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalParticipant
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.managers.FrostSigningManager
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalParticipant
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.managers.FrostSigningManager
 
 sealed interface FrostSigningUIState {
     data class Loaded(

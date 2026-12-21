@@ -126,7 +126,7 @@ in the gate at every phase boundary anyway.
 
 **D1 — take `:marmot`, keep `MarmotEngine`.** marmot-kmp ships `MarmotManager`, a headless
 client that owns the stores, the publisher, the receiver and the dedup store. The app has
-`MarmotEngine` over the same three processors, wired into `GizaDatabase`, the outbound
+`MarmotEngine` over the same three processors, wired into `CivilistDatabase`, the outbound
 queue, the broadcast status machine and `NostrDao.indexMarmotGroupEvent`. Swapping engines
 *and* libraries in one move would make a failure impossible to attribute. The constructors
 line up exactly as the app already calls them — `MlsGroupManager(store)`,

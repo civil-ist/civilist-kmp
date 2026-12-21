@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -37,38 +37,38 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.ui.composable.navigation.routes.FrostSigningRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.buttons.ExtendedFab
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.composable.widgets.rememberNotifier
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.AddGroupPostViewModel
-import mobi.giza.compose.ui.view.state.AddGroupPostUIState
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.ui.composable.navigation.routes.FrostSigningRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.buttons.ExtendedFab
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.composable.widgets.rememberNotifier
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.AddGroupPostViewModel
+import ist.civil.compose.ui.view.state.AddGroupPostUIState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.a_post_needs_something_to_say
-import mobi.giza.compose.resources.add_post
-import mobi.giza.compose.resources.could_not_ask_the_group_to_sign_this_post
-import mobi.giza.compose.resources.propose_post
-import mobi.giza.compose.resources.the_group_signs_a_post_so_it_takes_a_quorum
-import mobi.giza.compose.resources.this_group_has_no_shared_key_to_sign_a_post
-import mobi.giza.compose.resources.what_should_the_group_say
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.a_post_needs_something_to_say
+import ist.civil.compose.resources.add_post
+import ist.civil.compose.resources.could_not_ask_the_group_to_sign_this_post
+import ist.civil.compose.resources.propose_post
+import ist.civil.compose.resources.the_group_signs_a_post_so_it_takes_a_quorum
+import ist.civil.compose.resources.this_group_has_no_shared_key_to_sign_a_post
+import ist.civil.compose.resources.what_should_the_group_say
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.database.model.title
+import ist.civil.compose.database.model.title
 
 /**
  * The draft of something the group would say, in its own name.
@@ -291,7 +291,7 @@ fun AddGroupPostScreen(
 @ConformancePreviews
 @Composable
 private fun AddGroupPostScreenPreview() {
-    GizaTheme {
+    CivilistTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             AddGroupPostScreen(
                 activeUserPublicKey = "",

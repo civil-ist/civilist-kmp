@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,34 +49,34 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.ui.composable.widgets.feed.ListView
-import mobi.giza.compose.ui.view.model.SearchResultType
-import mobi.giza.compose.ui.view.model.SearchResultViewModel
-import mobi.giza.compose.ui.view.state.SearchResultListUIState
+import ist.civil.compose.ui.composable.widgets.feed.ListView
+import ist.civil.compose.ui.view.model.SearchResultType
+import ist.civil.compose.ui.view.model.SearchResultViewModel
+import ist.civil.compose.ui.view.state.SearchResultListUIState
 import kotlinx.coroutines.launch
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.profiles
-import mobi.giza.compose.resources.search
-import mobi.giza.compose.resources.something_went_wrong
-import mobi.giza.compose.resources.searching_for_on
-import mobi.giza.compose.resources.nothing_matched_that_search
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.EmptyState
+import ist.civil.compose.resources.profiles
+import ist.civil.compose.resources.search
+import ist.civil.compose.resources.something_went_wrong
+import ist.civil.compose.resources.searching_for_on
+import ist.civil.compose.resources.nothing_matched_that_search
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.EmptyState
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SearchResultScreen(
     activeUserPublicKey: String,
     searchQuery: String,
-    nostrRepository: mobi.giza.compose.repository.NostrRepository,
-    searchRepository: mobi.giza.compose.repository.SearchRepository,
+    nostrRepository: ist.civil.compose.repository.NostrRepository,
+    searchRepository: ist.civil.compose.repository.SearchRepository,
     onNavigateBack: () -> Unit,
-    onNavigateToEvent: (mobi.giza.compose.ui.composable.navigation.routes.Route) -> Unit
+    onNavigateToEvent: (ist.civil.compose.ui.composable.navigation.routes.Route) -> Unit
 ) {
     val scope = rememberCoroutineScope()
 
@@ -243,7 +243,7 @@ fun SearchResultScreen(
                                                 localNostrEvent.ListView(
                                                     onNavigateToEvent = { nostrEventId ->
                                                         onNavigateToEvent.invoke(
-                                                            mobi.giza.compose.ui.composable.navigation.routes.NostrEventDetailRoute(
+                                                            ist.civil.compose.ui.composable.navigation.routes.NostrEventDetailRoute(
                                                                 activeUserPublicKey = activeUserPublicKey,
                                                                 nostrEventId = nostrEventId
                                                             )
@@ -290,15 +290,15 @@ fun SearchResultScreen(
 @ConformancePreviews
 @Composable
 private fun SearchResultScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.padding(MaterialTheme.spacing.space250)
         ) {
             SearchResultScreen(
                 activeUserPublicKey = "",
                 searchQuery = "What happened...",
-                nostrRepository = mobi.giza.compose.repository.NostrRepository.NO_OP_NOSTR_REPOSITORY,
-                searchRepository = mobi.giza.compose.repository.SearchRepository.NO_OP_SEARCH_REPOSITORY,
+                nostrRepository = ist.civil.compose.repository.NostrRepository.NO_OP_NOSTR_REPOSITORY,
+                searchRepository = ist.civil.compose.repository.SearchRepository.NO_OP_SEARCH_REPOSITORY,
                 onNavigateBack = {},
                 onNavigateToEvent = {}
             )

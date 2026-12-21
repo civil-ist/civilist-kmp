@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -20,15 +20,15 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.types.SynchronizationFilter
-import mobi.giza.compose.extensions.toNpub
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.view.state.SearchMemberToAddToChatRoomUIState
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.extensions.toNpub
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.view.state.SearchMemberToAddToChatRoomUIState
 
 class SearchMemberToAddToChatRoomViewModel(
     val chatRoomId: String,

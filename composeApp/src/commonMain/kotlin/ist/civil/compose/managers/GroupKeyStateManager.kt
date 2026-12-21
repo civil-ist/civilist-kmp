@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -7,19 +7,19 @@ import kotlin.time.Clock
 import fr.acinq.bitcoin.PublicKey
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import kotlin.time.Instant
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.GroupKeyState
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.ShareRefreshStage
-import mobi.giza.compose.database.model.types.ShareStanding
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
-import mobi.giza.compose.nostr.subgroup.SubgroupParentage
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.GroupKeyState
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.ShareRefreshStage
+import ist.civil.compose.database.model.types.ShareStanding
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupParentage
 
 /**
  * Puts what key a room signs with to the group, and files what the group says.
@@ -74,7 +74,7 @@ object GroupKeyStateManager {
     private val logger = Logger.withTag(TAG)
 
     /** The key state a room signs under, or null while it has none. */
-    suspend fun keyStateFor(database: GizaDatabase, chatRoomId: String): GroupKeyState? =
+    suspend fun keyStateFor(database: CivilistDatabase, chatRoomId: String): GroupKeyState? =
         database.groupKeyStateDao().getByChatRoomId(chatRoomId)
 
     /**
@@ -113,7 +113,7 @@ object GroupKeyStateManager {
      * that dialect's aggregation succeeding.
      */
     suspend fun propose(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         key: DkgSession,
@@ -204,7 +204,7 @@ object GroupKeyStateManager {
      * signed event waits on file in the meantime.
      */
     suspend fun record(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRoomId: String,
         innerEvent: Event
     ): GroupKeyState? {
@@ -237,7 +237,7 @@ object GroupKeyStateManager {
      * a device behind the group, or one that disagrees with it about who holds
      * what, keeps what it has and says so.
      */
-    private suspend fun retireOlderShares(database: GizaDatabase, state: GroupKeyState) {
+    private suspend fun retireOlderShares(database: CivilistDatabase, state: GroupKeyState) {
         val generation = state.generation ?: return
         val key = database.dkgSessionDao().getSessionById(state.dkgSessionId) ?: return
         val shares = ShareGenerations.at(database, key, generation)
@@ -261,7 +261,7 @@ object GroupKeyStateManager {
      * working share, and binding it elsewhere would leave two holders of one point.
      * Then any repair that was waiting on the binding goes on.
      */
-    private suspend fun applyBindings(database: GizaDatabase, state: GroupKeyState) {
+    private suspend fun applyBindings(database: CivilistDatabase, state: GroupKeyState) {
         val generation = state.generation ?: return
         val bindings = GroupKeyStateEvent.MemberBinding.decodeAll(state.memberBindings)
         if (bindings.isEmpty()) return
@@ -291,7 +291,7 @@ object GroupKeyStateManager {
      * one would hand it the point the old device still has.
      */
     suspend fun proposeRebind(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         key: DkgSession,
@@ -316,7 +316,7 @@ object GroupKeyStateManager {
      * they work -- and what every device waits on before deleting the old ones.
      */
     suspend fun proposeGeneration(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         key: DkgSession,
@@ -344,7 +344,7 @@ object GroupKeyStateManager {
      * new member's public share appended.
      */
     suspend fun generationTemplate(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         key: DkgSession,
         refreshId: String?,
@@ -410,7 +410,7 @@ object GroupKeyStateManager {
      * Idempotent: `replace` keeps the newest state per room, so adopting twice
      * settles on the same row.
      */
-    suspend fun adopt(database: GizaDatabase, chatRoomId: String): GroupKeyState? {
+    suspend fun adopt(database: CivilistDatabase, chatRoomId: String): GroupKeyState? {
         val state = signedStateFor(database, chatRoomId) ?: return null
 
         logger.i("Room $chatRoomId adopts the key state its group signed at ${state.announcedAt}")
@@ -428,7 +428,7 @@ object GroupKeyStateManager {
      * the ritual screen gates the "create the room" button on, and what [adopt]
      * files once there is a room to file it against.
      */
-    suspend fun signedStateFor(database: GizaDatabase, chatRoomId: String): GroupKeyState? =
+    suspend fun signedStateFor(database: CivilistDatabase, chatRoomId: String): GroupKeyState? =
         stateAmong(database.groupSignedEventDao().getByKind(GroupKeyStateEvent.KIND), chatRoomId)
 
     /**
@@ -443,7 +443,7 @@ object GroupKeyStateManager {
      * room its ceremony ran in.
      */
     suspend fun signedEventFor(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRoomId: String
     ): GroupSignedEvent? =
         signedAmong(database.groupSignedEventDao().getByKind(GroupKeyStateEvent.KIND), chatRoomId)
@@ -654,7 +654,7 @@ object GroupKeyStateManager {
      *    an id is governance, not arithmetic, and its owner decides it.
      */
     suspend fun vouchesFor(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         items: List<FrostSigningItem>,
     ): Boolean {
@@ -719,7 +719,7 @@ object GroupKeyStateManager {
      *   when there is one -- [proposeGeneration] copies them from it.
      */
     private suspend fun vouchesForGeneration(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         session: FrostSigningSession,
         key: DkgSession,
         unsigned: Event,

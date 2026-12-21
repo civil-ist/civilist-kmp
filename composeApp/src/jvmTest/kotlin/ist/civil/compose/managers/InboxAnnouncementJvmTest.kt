@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
@@ -11,19 +11,19 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.database.model.InboxKeyState
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.repository.DatabaseGroupInboxRepository
-import mobi.giza.compose.network.dto.RelayDTO
-import mobi.giza.compose.network.relays.EventPublishTransport
-import mobi.giza.compose.network.relays.NostrPublishResult
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
-import mobi.giza.compose.text.ProposedEvent
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.database.model.InboxKeyState
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.repository.DatabaseGroupInboxRepository
+import ist.civil.compose.network.dto.RelayDTO
+import ist.civil.compose.network.relays.EventPublishTransport
+import ist.civil.compose.network.relays.NostrPublishResult
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.text.ProposedEvent
 
 /**
  * The group announcing its inbox (docs/group-inbox.md, Phase 5): the first announcement is asked,

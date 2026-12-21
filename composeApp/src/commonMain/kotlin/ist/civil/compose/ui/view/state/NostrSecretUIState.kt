@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 /**
  * What the nostr secret key screen is showing. The key is never held here longer than

@@ -1,12 +1,12 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.Flow
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.NotificationLedger
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.NotificationLedger
 
 /** The settings screen's view of an identity's ledger. Phase 7. */
-class NotificationSettingsStore(private val database: GizaDatabase) {
+class NotificationSettingsStore(private val database: CivilistDatabase) {
 
     /** The ledger, or null until the identity is armed (D3). */
     fun observe(userPublicKey: HexKey): Flow<NotificationLedger?> =

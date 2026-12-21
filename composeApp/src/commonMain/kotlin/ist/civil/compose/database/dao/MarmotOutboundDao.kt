@@ -1,6 +1,6 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
-import mobi.giza.compose.database.repository.DisappearingSettingsStore
+import ist.civil.compose.database.repository.DisappearingSettingsStore
 import androidx.room3.Dao
 import androidx.room3.Transaction
 import co.touchlab.kermit.Logger
@@ -45,52 +45,52 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
-import mobi.giza.compose.database.model.ChatMessageNostrEventRelation
-import mobi.giza.compose.database.model.ChatMessageRecipient
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.model.MarmotCommitResult
-import mobi.giza.compose.database.model.MarmotGroupEvent
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.MarmotInnerEvent.Companion.disappearingExpiration
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.MarmotRetainedEpochSecret
-import mobi.giza.compose.database.model.MarmotRouting
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.exceptions.MarmotCommitPendingException
-import mobi.giza.compose.exceptions.MarmotKeyPackageProfileException
-import mobi.giza.compose.exceptions.MarmotMissingChatGroupException
-import mobi.giza.compose.extensions.exporterSecret
-import mobi.giza.compose.extensions.shortened
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.AdminFlags
-import mobi.giza.compose.managers.AdminGovernance
-import mobi.giza.compose.managers.ShareRefreshManager
-import mobi.giza.compose.managers.PromotionManager
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.managers.GovernanceGate
-import mobi.giza.compose.managers.GovernanceManager
-import mobi.giza.compose.managers.GovernanceMarker
-import mobi.giza.compose.managers.ChronicleManager
-import mobi.giza.compose.managers.MarmotGroupFactory
-import mobi.giza.compose.managers.MarmotInboundManager
-import mobi.giza.compose.managers.MarmotInboundManager.EPOCH_RETENTION_WINDOW
-import mobi.giza.compose.managers.roomRelays
-import mobi.giza.compose.nostr.DmRelayRouting
-import mobi.giza.compose.nostr.MarmotDelivery
-import mobi.giza.compose.nostr.MarmotDirectMessage
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.nostr.Relays
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
+import ist.civil.compose.database.model.ChatMessageNostrEventRelation
+import ist.civil.compose.database.model.ChatMessageRecipient
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.MarmotCommitResult
+import ist.civil.compose.database.model.MarmotGroupEvent
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.MarmotInnerEvent.Companion.disappearingExpiration
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.MarmotRetainedEpochSecret
+import ist.civil.compose.database.model.MarmotRouting
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.exceptions.MarmotCommitPendingException
+import ist.civil.compose.exceptions.MarmotKeyPackageProfileException
+import ist.civil.compose.exceptions.MarmotMissingChatGroupException
+import ist.civil.compose.extensions.exporterSecret
+import ist.civil.compose.extensions.shortened
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.AdminFlags
+import ist.civil.compose.managers.AdminGovernance
+import ist.civil.compose.managers.ShareRefreshManager
+import ist.civil.compose.managers.PromotionManager
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.managers.GovernanceGate
+import ist.civil.compose.managers.GovernanceManager
+import ist.civil.compose.managers.GovernanceMarker
+import ist.civil.compose.managers.ChronicleManager
+import ist.civil.compose.managers.MarmotGroupFactory
+import ist.civil.compose.managers.MarmotInboundManager
+import ist.civil.compose.managers.MarmotInboundManager.EPOCH_RETENTION_WINDOW
+import ist.civil.compose.managers.roomRelays
+import ist.civil.compose.nostr.DmRelayRouting
+import ist.civil.compose.nostr.MarmotDelivery
+import ist.civil.compose.nostr.MarmotDirectMessage
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.Relays
 
 @Dao
 abstract class MarmotOutboundDao(
-    private val database: GizaDatabase
+    private val database: CivilistDatabase
 ) {
     val logger = Logger.withTag(TAG)
 

@@ -1,4 +1,4 @@
-package mobi.giza.bridge.e2e
+package ist.civil.bridge.e2e
 
 import java.nio.file.Files
 import kotlin.test.Test
@@ -11,7 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import mobi.giza.bridge.BridgeRelayUrlPolicy
+import ist.civil.bridge.BridgeRelayUrlPolicy
 import org.junit.Assume.assumeTrue
 
 /**

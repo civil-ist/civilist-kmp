@@ -1,4 +1,4 @@
-package mobi.giza.compose.network
+package ist.civil.compose.network
 
 import io.ktor.client.engine.HttpClientEngineBase
 import io.ktor.client.engine.HttpClientEngineCapability
@@ -35,8 +35,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.ui.composable.widgets.content.ContentParser
-import mobi.giza.compose.ui.composable.widgets.content.ContentSegment
+import ist.civil.compose.ui.composable.widgets.content.ContentParser
+import ist.civil.compose.ui.composable.widgets.content.ContentSegment
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals

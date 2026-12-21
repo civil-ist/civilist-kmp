@@ -1,6 +1,6 @@
-package mobi.giza.compose.extensions
+package ist.civil.compose.extensions
 
-import mobi.giza.compose.database.model.intermdiate.LocalParticipant
+import ist.civil.compose.database.model.intermdiate.LocalParticipant
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 
 /** Enough of a public key to tell two members apart when neither has a profile yet. */

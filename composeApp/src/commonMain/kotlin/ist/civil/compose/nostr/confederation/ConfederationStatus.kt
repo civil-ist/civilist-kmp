@@ -1,9 +1,9 @@
-package mobi.giza.compose.nostr.confederation
+package ist.civil.compose.nostr.confederation
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.nostr.confederation.ConfederationStatements.Answer
-import mobi.giza.compose.nostr.confederation.ConfederationStatements.Proposal
+import ist.civil.compose.nostr.confederation.ConfederationStatements.Answer
+import ist.civil.compose.nostr.confederation.ConfederationStatements.Proposal
 
 /** Where a proposal stands (docs/confederation.md, D8). Part B adds the ceremony's states. */
 enum class ConfederationProposalState { OPEN, ACCEPTED, REJECTED, EXPIRED, WITHDRAWN }

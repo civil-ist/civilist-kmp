@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip44Encryption.Nip44v2
 import fr.acinq.bitcoin.ByteVector32

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.chat
+package ist.civil.compose.ui.composable.widgets.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -43,14 +43,14 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.launch
-import mobi.giza.compose.nostr.ChatMarkdown
-import mobi.giza.compose.nostr.ChatMentions
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.code_copied
-import mobi.giza.compose.resources.copy_code
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileColor
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.nostr.ChatMarkdown
+import ist.civil.compose.nostr.ChatMentions
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.code_copied
+import ist.civil.compose.resources.copy_code
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.profile.ProfileColor
+import ist.civil.compose.ui.theme.spacing
 import org.jetbrains.compose.resources.stringResource
 
 /**

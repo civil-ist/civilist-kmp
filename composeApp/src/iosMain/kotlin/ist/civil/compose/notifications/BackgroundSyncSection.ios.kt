@@ -1,12 +1,12 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.background_ios_explanation
-import mobi.giza.compose.resources.background_ios_refresh_off
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.background_ios_explanation
+import ist.civil.compose.resources.background_ios_refresh_off
 import org.jetbrains.compose.resources.stringResource
 import platform.UIKit.UIApplication
 import platform.UIKit.UIBackgroundRefreshStatus

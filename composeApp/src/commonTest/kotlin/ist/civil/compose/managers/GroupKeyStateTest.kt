@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
@@ -23,12 +23,12 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.GroupKeyState
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
-import mobi.giza.compose.nostr.subgroup.SubgroupParentage
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.GroupKeyState
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupParentage
 
 /**
  * What a room's key state is allowed to convince a member of.

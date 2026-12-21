@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -13,14 +13,14 @@ import co.touchlab.kermit.Logger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
-import mobi.giza.compose.extensions.shortened
-import mobi.giza.compose.identity.CredentialParser
-import mobi.giza.compose.identity.SignInCredential
-import mobi.giza.compose.nostr.storedsecret.StoredSecretType
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.repository.StoredSecretRepository
-import mobi.giza.compose.ui.view.state.StoreGroupSecretUIState
+import ist.civil.compose.extensions.shortened
+import ist.civil.compose.identity.CredentialParser
+import ist.civil.compose.identity.SignInCredential
+import ist.civil.compose.nostr.storedsecret.StoredSecretType
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.repository.StoredSecretRepository
+import ist.civil.compose.ui.view.state.StoreGroupSecretUIState
 
 /**
  * The composer that stores a secret with the group (docs/group-stored-secrets.md, Phase 8).

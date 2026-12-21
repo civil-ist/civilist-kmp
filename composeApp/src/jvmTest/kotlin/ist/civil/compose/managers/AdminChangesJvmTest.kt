@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.marmot.GroupEventResult
@@ -23,22 +23,22 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.database.repository.DatabaseNostrRepository
-import mobi.giza.compose.exceptions.MarmotCommitPendingException
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.ui.view.state.AdminLeave
-import mobi.giza.compose.ui.view.state.MemberAction
-import mobi.giza.compose.ui.view.state.MemberActionBlocker
-import mobi.giza.compose.ui.view.state.MemberActionOption
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.repository.DatabaseNostrRepository
+import ist.civil.compose.exceptions.MarmotCommitPendingException
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.ui.view.state.AdminLeave
+import ist.civil.compose.ui.view.state.MemberAction
+import ist.civil.compose.ui.view.state.MemberActionBlocker
+import ist.civil.compose.ui.view.state.MemberActionOption
 
 /**
  * Promoting and demoting in a convenient room, which has no key to sign with and
@@ -50,7 +50,7 @@ import mobi.giza.compose.ui.view.state.MemberActionOption
  */
 class AdminChangesJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
     private val scope = CoroutineScope(Dispatchers.Default)
     private val chatRepository = DatabaseChatRepository(db, scope)
     private val nostrRepository = DatabaseNostrRepository(db, scope)
@@ -384,7 +384,7 @@ class AdminChangesJvmTest {
         // it under its floor, so it is refused before anything is asked or committed.
         val refusal = assertFailsWith<IllegalStateException> { chatRepository.demoteMember(keyedRoom, user) }
         assertTrue("at least 2 admins" in refusal.message.orEmpty(), refusal.message)
-        assertTrue(db.marmotInnerEventDao().getByKinds(listOf(mobi.giza.compose.nostr.frost.PromotionEvents.STEP_DOWN)).isEmpty())
+        assertTrue(db.marmotInnerEventDao().getByKinds(listOf(ist.civil.compose.nostr.frost.PromotionEvents.STEP_DOWN)).isEmpty())
         assertTrue(db.marmotPublishObligationDao().getAll().isEmpty())
         val keyedGroup = db.marmotEngine.groupFor(keyedRoom.routingId)!!
         assertEquals(AdminLeave.CANNOT, AdminGovernance.adminLeave(keyedGroup, user))

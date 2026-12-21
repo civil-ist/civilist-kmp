@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.chat
+package ist.civil.compose.ui.composable.widgets.chat
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,25 +54,25 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.clear_search
-import mobi.giza.compose.resources.emoji_category_activities
-import mobi.giza.compose.resources.emoji_category_animals
-import mobi.giza.compose.resources.emoji_category_flags
-import mobi.giza.compose.resources.emoji_category_food
-import mobi.giza.compose.resources.emoji_category_objects
-import mobi.giza.compose.resources.emoji_category_recent
-import mobi.giza.compose.resources.emoji_category_smileys
-import mobi.giza.compose.resources.emoji_category_symbols
-import mobi.giza.compose.resources.emoji_category_travel
-import mobi.giza.compose.resources.no_emojis_found
-import mobi.giza.compose.resources.search_emojis
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.dialogs.ModalBottomSheet
-import mobi.giza.compose.ui.emoji.EmojiCatalog
-import mobi.giza.compose.ui.emoji.EmojiCatalog.EmojiCategory
-import mobi.giza.compose.ui.emoji.EmojiFontFamily
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.clear_search
+import ist.civil.compose.resources.emoji_category_activities
+import ist.civil.compose.resources.emoji_category_animals
+import ist.civil.compose.resources.emoji_category_flags
+import ist.civil.compose.resources.emoji_category_food
+import ist.civil.compose.resources.emoji_category_objects
+import ist.civil.compose.resources.emoji_category_recent
+import ist.civil.compose.resources.emoji_category_smileys
+import ist.civil.compose.resources.emoji_category_symbols
+import ist.civil.compose.resources.emoji_category_travel
+import ist.civil.compose.resources.no_emojis_found
+import ist.civil.compose.resources.search_emojis
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.dialogs.ModalBottomSheet
+import ist.civil.compose.ui.emoji.EmojiCatalog
+import ist.civil.compose.ui.emoji.EmojiCatalog.EmojiCategory
+import ist.civil.compose.ui.emoji.EmojiFontFamily
+import ist.civil.compose.ui.theme.spacing
 import org.jetbrains.compose.resources.stringResource
 
 /**

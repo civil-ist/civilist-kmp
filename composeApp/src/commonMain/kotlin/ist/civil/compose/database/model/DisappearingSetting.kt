@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.Entity
 import androidx.room3.PrimaryKey
@@ -7,7 +7,7 @@ import kotlin.time.Instant
 
 /**
  * An identity's default for how long what it writes in NIP-17 conversations lasts, in seconds;
- * `0` is Off. No row reads as [mobi.giza.compose.nostr.DisappearingMessages.DEFAULT_SECONDS], which
+ * `0` is Off. No row reads as [ist.civil.compose.nostr.DisappearingMessages.DEFAULT_SECONDS], which
  * is how a new identity and an upgraded one both start at a day without a data migration.
  * docs/disappearing-messages.md, D4 and D9.
  */

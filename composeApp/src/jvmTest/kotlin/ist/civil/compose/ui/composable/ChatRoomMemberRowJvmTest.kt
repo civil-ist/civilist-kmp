@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,22 +15,22 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalParticipant
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.GroupSignedWorkFixtures.activeUserPublicKey
-import mobi.giza.compose.ui.composable.GroupSignedWorkFixtures.chatRoomId
-import mobi.giza.compose.ui.composable.navigation.routes.MemberActionUnavailableRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ProfilePreviewRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.state.ChatRoomDetailUIState
-import mobi.giza.compose.ui.view.state.MemberAction
-import mobi.giza.compose.ui.view.state.MemberActionBlocker
-import mobi.giza.compose.ui.view.state.MemberActionOption
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalParticipant
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.GroupSignedWorkFixtures.activeUserPublicKey
+import ist.civil.compose.ui.composable.GroupSignedWorkFixtures.chatRoomId
+import ist.civil.compose.ui.composable.navigation.routes.MemberActionUnavailableRoute
+import ist.civil.compose.ui.composable.navigation.routes.ProfilePreviewRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.state.ChatRoomDetailUIState
+import ist.civil.compose.ui.view.state.MemberAction
+import ist.civil.compose.ui.view.state.MemberActionBlocker
+import ist.civil.compose.ui.view.state.MemberActionOption
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -226,7 +226,7 @@ class ChatRoomMemberRowJvmTest {
         assertions: ComposeUiTest.() -> Unit,
     ) = runDesktopComposeUiTest(width = 400, height = 4000) {
         setContent {
-            GizaTheme {
+            CivilistTheme {
                 ProvideSnackbarHost {
                     Box(modifier = Modifier.fillMaxSize()) {
                         ChatRoomDetailScreen(

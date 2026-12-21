@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -33,40 +33,40 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.enter_a_name_for_the_profile
-import mobi.giza.compose.resources.enter_the_name_you_want_to_use_for_your_2
-import mobi.giza.compose.resources.introduce_yourself
-import mobi.giza.compose.resources.it_may_be_new_or_it_may_live_on_relays_we
-import mobi.giza.compose.resources.name_eg_alan_turing
-import mobi.giza.compose.resources.set_up_a_profile
-import mobi.giza.compose.resources.try_again
-import mobi.giza.compose.resources.use_a_different_key
-import mobi.giza.compose.resources.use_a_different_key_question
-import mobi.giza.compose.resources.switch_profile
-import mobi.giza.compose.resources.could_not_sign_out_please_try_again
-import mobi.giza.compose.ui.composable.widgets.dialogs.SignOutOfReadOnlyDialog
-import mobi.giza.compose.ui.composable.widgets.rememberNotifier
-import mobi.giza.compose.ui.view.model.SignOutViewModel
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.enter_a_name_for_the_profile
+import ist.civil.compose.resources.enter_the_name_you_want_to_use_for_your_2
+import ist.civil.compose.resources.introduce_yourself
+import ist.civil.compose.resources.it_may_be_new_or_it_may_live_on_relays_we
+import ist.civil.compose.resources.name_eg_alan_turing
+import ist.civil.compose.resources.set_up_a_profile
+import ist.civil.compose.resources.try_again
+import ist.civil.compose.resources.use_a_different_key
+import ist.civil.compose.resources.use_a_different_key_question
+import ist.civil.compose.resources.switch_profile
+import ist.civil.compose.resources.could_not_sign_out_please_try_again
+import ist.civil.compose.ui.composable.widgets.dialogs.SignOutOfReadOnlyDialog
+import ist.civil.compose.ui.composable.widgets.rememberNotifier
+import ist.civil.compose.ui.view.model.SignOutViewModel
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
-import mobi.giza.compose.resources.we_are_looking_for_your_profile_on_as_many
-import mobi.giza.compose.resources.we_are_searching_the_internet_to_find_your
-import mobi.giza.compose.resources.we_could_not_find_a_profile_for_this_key
-import mobi.giza.compose.resources.what_should_people_know_about_you
+import ist.civil.compose.resources.we_are_looking_for_your_profile_on_as_many
+import ist.civil.compose.resources.we_are_searching_the_internet_to_find_your
+import ist.civil.compose.resources.we_could_not_find_a_profile_for_this_key
+import ist.civil.compose.resources.what_should_people_know_about_you
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.EmptyState
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.UnsyncedProfileViewModel
-import mobi.giza.compose.ui.view.state.UnsyncedProfileUIState
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.EmptyState
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.UnsyncedProfileViewModel
+import ist.civil.compose.ui.view.state.UnsyncedProfileUIState
 
 /**
  * Waiting for a sign-in sync -- and, since Phase 5 of docs/nsec-sign-in.md, able to say
@@ -306,7 +306,7 @@ private fun NotFound(
 @ConformancePreviews
 @Composable
 private fun UnsyncedProfileScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {

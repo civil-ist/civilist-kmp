@@ -1,4 +1,4 @@
-package mobi.giza.android
+package ist.civil.android
 
 import android.content.Intent
 import android.os.Bundle
@@ -6,11 +6,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.navigation.compose.rememberNavController
-import mobi.giza.android.background.StayConnectedService
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.GizaApp
-import mobi.giza.compose.identity.remote.Nip55AndroidBridge
-import mobi.giza.compose.notifications.NotificationTaps
+import ist.civil.android.background.StayConnectedService
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.CivilistApp
+import ist.civil.compose.identity.remote.Nip55AndroidBridge
+import ist.civil.compose.notifications.NotificationTaps
 
 class MainActivity : ComponentActivity() {
 
@@ -21,7 +21,7 @@ class MainActivity : ComponentActivity() {
 
         // The application's runtime, not one of our own: an activity recreated over a living
         // process used to build a second set of repositories and a second PhoenixGlobal here.
-        val runtime = (application as GizaApplication).runtime
+        val runtime = (application as CivilistApplication).runtime
 
         tapped(intent)
 
@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val navController = rememberNavController()
 
-            GizaApp(
+            CivilistApp(
                 navController = navController,
                 runtime = runtime,
             )

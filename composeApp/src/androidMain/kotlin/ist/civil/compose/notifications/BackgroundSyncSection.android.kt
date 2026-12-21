@@ -1,4 +1,4 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -8,12 +8,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import mobi.giza.android.background.StayConnectedService
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.background_android_explanation
-import mobi.giza.compose.resources.stay_connected
-import mobi.giza.compose.resources.stay_connected_supporting
-import mobi.giza.compose.ui.composable.SwitchRow
+import ist.civil.android.background.StayConnectedService
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.background_android_explanation
+import ist.civil.compose.resources.stay_connected
+import ist.civil.compose.resources.stay_connected_supporting
+import ist.civil.compose.ui.composable.SwitchRow
 import org.jetbrains.compose.resources.stringResource
 
 @Composable

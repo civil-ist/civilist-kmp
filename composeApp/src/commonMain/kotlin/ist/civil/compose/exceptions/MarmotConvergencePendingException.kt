@@ -1,4 +1,4 @@
-package mobi.giza.compose.exceptions
+package ist.civil.compose.exceptions
 
 /**
  * The room is mid-way through settling a fork -- two members committed against

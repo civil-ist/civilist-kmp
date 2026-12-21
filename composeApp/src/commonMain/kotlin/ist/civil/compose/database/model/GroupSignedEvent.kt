@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 
@@ -11,10 +11,10 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.traits.LocalStoreEntity
-import mobi.giza.compose.database.model.traits.TimestampedEntity
-import mobi.giza.compose.managers.SharedKeyDerivation
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.database.model.traits.LocalStoreEntity
+import ist.civil.compose.database.model.traits.TimestampedEntity
+import ist.civil.compose.managers.SharedKeyDerivation
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
 
 /**
  * An event the group's own key put a signature to, kept as the group made it.

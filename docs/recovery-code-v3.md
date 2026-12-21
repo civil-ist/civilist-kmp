@@ -143,7 +143,7 @@ code's npub is in a test, changing B to anything else is changing who a person i
 ## Phase 1 — the codec
 
 A pure-Kotlin port of the spec into `commonMain`, under
-`mobi/giza/compose/identity/recoverycode/`. gomobile's libwallet is not an option: it has no
+`ist/civil/compose/identity/recoverycode/`. gomobile's libwallet is not an option: it has no
 JVM desktop or iOS-simulator build Giza could link on every target, and the format is
 small enough that a port tested against the spec's own vectors is the safer dependency.
 
@@ -313,7 +313,7 @@ enum class IdentityKind { Mnemonic, RecoveryCode, NostrSecret, NostrPublic }
 
 data class RecoveryCode(                       // in StoredIdentity
     val userWallet: UserWallet,                // the 24 words, from seed.dat
-    val code: mobi.giza.compose.identity.recoverycode.RecoveryCode,
+    val code: ist.civil.compose.identity.recoverycode.RecoveryCode,
     val privateKey: PrivateKey,                // the credential's
 ) : StoredIdentity
 ```

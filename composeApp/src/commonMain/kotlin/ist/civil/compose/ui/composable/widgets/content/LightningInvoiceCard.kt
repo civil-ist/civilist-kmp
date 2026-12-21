@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.content
+package ist.civil.compose.ui.composable.widgets.content
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,11 +18,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.lightning_invoice
-import mobi.giza.compose.resources.open_in_a_wallet_app
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.lightning_invoice
+import ist.civil.compose.resources.open_in_a_wallet_app
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.theme.spacing
 import org.jetbrains.compose.resources.stringResource
 
 /**

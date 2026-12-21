@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -8,9 +8,9 @@ import kotlin.test.assertNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.ui.view.state.InboxRowSummary
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.ui.view.state.InboxRowSummary
 
 /**
  * Who sees the group's inbox row (docs/group-inbox.md, D9): an admin who could set one up, an

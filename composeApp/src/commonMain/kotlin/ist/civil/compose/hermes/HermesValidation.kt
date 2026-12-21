@@ -1,6 +1,6 @@
-package mobi.giza.compose.hermes
+package ist.civil.compose.hermes
 
-import mobi.giza.compose.nostr.Relays
+import ist.civil.compose.nostr.Relays
 
 object HermesValidation {
     const val DEFAULT_ENDPOINT_URL = "https://agents.civil.ist"
@@ -84,7 +84,7 @@ object HermesValidation {
 
     /**
      * Validates a WSS relay origin (no credentials, path, query, or fragment).
-     * Must match the WebSocket schemes accepted by `giza-agent-bridge`.
+     * Must match the WebSocket schemes accepted by `civilist-agent-bridge`.
      */
     fun normalizeRelayOrigin(value: String): String? =
         normalizeOrigin(value, allowedSchemes = setOf("wss"), allowLoopbackHttp = false)

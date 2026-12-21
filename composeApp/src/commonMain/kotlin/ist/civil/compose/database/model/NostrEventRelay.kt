@@ -1,10 +1,10 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
 import androidx.room3.Index
-import mobi.giza.compose.database.model.traits.NostrEventEntity
-import mobi.giza.compose.database.model.traits.TimestampedEntity
+import ist.civil.compose.database.model.traits.NostrEventEntity
+import ist.civil.compose.database.model.traits.TimestampedEntity
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Clock
 import kotlin.time.Instant

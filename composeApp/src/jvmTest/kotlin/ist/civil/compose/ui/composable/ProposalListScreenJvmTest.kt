@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,19 +16,19 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runDesktopComposeUiTest
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.text.ProposedEvent
-import mobi.giza.compose.ui.composable.GroupSignedWorkFixtures.activeUserPublicKey
-import mobi.giza.compose.ui.composable.GroupSignedWorkFixtures.chatRoomId
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.state.ProposalFilter
-import mobi.giza.compose.ui.view.state.ProposalListUIState
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.text.ProposedEvent
+import ist.civil.compose.ui.composable.GroupSignedWorkFixtures.activeUserPublicKey
+import ist.civil.compose.ui.composable.GroupSignedWorkFixtures.chatRoomId
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.state.ProposalFilter
+import ist.civil.compose.ui.view.state.ProposalListUIState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -655,7 +655,7 @@ class ProposalListScreenJvmTest {
         assertions: ComposeUiTest.() -> Unit
     ) = runDesktopComposeUiTest(width = 500, height = 1600) {
         setContent {
-            GizaTheme {
+            CivilistTheme {
                 ProvideSnackbarHost {
                     Box(modifier = Modifier.fillMaxSize()) {
                         ProposalListScreen(

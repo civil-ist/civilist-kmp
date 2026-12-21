@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
@@ -20,19 +20,19 @@ import fr.acinq.bitcoin.crypto.frost.ReducedShareAggregation
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.ShareRepairMessage
-import mobi.giza.compose.database.model.ShareRepairSession
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.ShareRepairStage
-import mobi.giza.compose.database.model.types.ShareStanding
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.frost.ShareRepairEvents
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.ShareRepairMessage
+import ist.civil.compose.database.model.ShareRepairSession
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.ShareRepairStage
+import ist.civil.compose.database.model.types.ShareStanding
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.frost.ShareRepairEvents
 
 /**
  * Re-enrollment: brings a participant id a refresh left stale back to the
@@ -65,7 +65,7 @@ object ShareRepairManager {
      * the generation the group signs with, with the first t live ids as helpers.
      */
     suspend fun requestRepair(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         nostrPrivateKey: ByteArray,
@@ -123,7 +123,7 @@ object ShareRepairManager {
 
     /** Feeds one inbound repair message in and advances. Safe to call twice. */
     suspend fun processRepairPayload(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         innerEvent: Event,
         userPublicKey: HexKey,
@@ -149,7 +149,7 @@ object ShareRepairManager {
      * `REQUEST`) have since arrived.
      */
     suspend fun replayPending(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         userPublicKey: HexKey,
         nostrPrivateKey: ByteArray,
     ) {
@@ -178,7 +178,7 @@ object ShareRepairManager {
         }
     }
 
-    private suspend fun replayStoredMessages(database: GizaDatabase, session: ShareRepairSession) {
+    private suspend fun replayStoredMessages(database: CivilistDatabase, session: ShareRepairSession) {
         database.marmotInnerEventDao()
             .getByChatRoomAndKinds(
                 session.chatRoomId,
@@ -202,7 +202,7 @@ object ShareRepairManager {
             }
     }
 
-    private suspend fun acceptRequest(database: GizaDatabase, localChatRoom: LocalChatRoom, event: Event, sessionId: String, userPublicKey: HexKey): ShareRepairSession? {
+    private suspend fun acceptRequest(database: CivilistDatabase, localChatRoom: LocalChatRoom, event: Event, sessionId: String, userPublicKey: HexKey): ShareRepairSession? {
         database.shareRepairDao().getSessionById(sessionId)?.let { return it }
         if (!ExperimentalFeatures.shareRefresh) return null
         val tag = { name: String -> ShareRepairEvents.value(event.tags, name) }
@@ -264,7 +264,7 @@ object ShareRepairManager {
         return session
     }
 
-    private suspend fun record(database: GizaDatabase, session: ShareRepairSession, event: Event) {
+    private suspend fun record(database: CivilistDatabase, session: ShareRepairSession, event: Event) {
         when (event.kind) {
             ShareRepairEvents.SHARE, ShareRepairEvents.SIGMA -> {
                 val to = ShareRepairEvents.value(event.tags, ShareRepairEvents.TO_TAG) ?: return
@@ -280,7 +280,7 @@ object ShareRepairManager {
     }
 
     /** Repairs waiting on a binding the group has now signed. Called when a key state's bindings are applied. */
-    suspend fun resumeAwaitingBinding(database: GizaDatabase, dkgSessionId: String) {
+    suspend fun resumeAwaitingBinding(database: CivilistDatabase, dkgSessionId: String) {
         database.shareRepairDao().getSessionsForKey(dkgSessionId)
             .filter { it.stage == ShareRepairStage.AWAITING_BINDING }
             .forEach { session ->
@@ -293,7 +293,7 @@ object ShareRepairManager {
     }
 
     /** Moves an awaiting session on once its target is bound. Returns the session as it now stands. */
-    private suspend fun bindingCheck(database: GizaDatabase, session: ShareRepairSession): ShareRepairSession {
+    private suspend fun bindingCheck(database: CivilistDatabase, session: ShareRepairSession): ShareRepairSession {
         if (session.stage != ShareRepairStage.AWAITING_BINDING) return session
         val key = database.dkgSessionDao().getSessionById(session.dkgSessionId) ?: return session
         val entry = ShareGenerations.at(database, key, session.generation)?.roster?.firstOrNull { it.participantId == session.targetId } ?: return session
@@ -301,7 +301,7 @@ object ShareRepairManager {
         return update(database, session) { it.copy(stage = ShareRepairStage.COLLECTING) }
     }
 
-    private suspend fun advance(database: GizaDatabase, localChatRoom: LocalChatRoom, sessionId: String, nostrPrivateKey: ByteArray) {
+    private suspend fun advance(database: CivilistDatabase, localChatRoom: LocalChatRoom, sessionId: String, nostrPrivateKey: ByteArray) {
         var session = database.shareRepairDao().getSessionById(sessionId) ?: return
         session = bindingCheck(database, session)
         if (session.stage != ShareRepairStage.COLLECTING) return
@@ -413,7 +413,7 @@ object ShareRepairManager {
         if (session.nParticipants != null) "now holds a share of the group's key." else "was brought back into the group's signing."
 
     /** Approves helping with a repair, and moves on. */
-    suspend fun approve(database: GizaDatabase, localChatRoom: LocalChatRoom, sessionId: String, nostrPrivateKey: ByteArray) {
+    suspend fun approve(database: CivilistDatabase, localChatRoom: LocalChatRoom, sessionId: String, nostrPrivateKey: ByteArray) {
         val session = database.shareRepairDao().getSessionById(sessionId) ?: return
         if (session.helpApprovedAt != null) return
         update(database, session) { it.copy(helpApprovedAt = Clock.System.now()) }
@@ -421,7 +421,7 @@ object ShareRepairManager {
     }
 
     /** Whether this device's owner is being asked to help with [session]. */
-    suspend fun isAwaitingApproval(database: GizaDatabase, session: ShareRepairSession): Boolean {
+    suspend fun isAwaitingApproval(database: CivilistDatabase, session: ShareRepairSession): Boolean {
         if (session.stage != ShareRepairStage.COLLECTING || session.helpApprovedAt != null || session.nParticipants != null) return false
         val key = database.dkgSessionDao().getSessionById(session.dkgSessionId) ?: return false
         val shares = ShareGenerations.at(database, key, session.generation) ?: return false
@@ -431,27 +431,27 @@ object ShareRepairManager {
 
     // ---- storage ---------------------------------------------------------------------------------------------------
 
-    private suspend fun storeShare(database: GizaDatabase, key: DkgSession, session: ShareRepairSession, share: PrivateKey) {
+    private suspend fun storeShare(database: CivilistDatabase, key: DkgSession, session: ShareRepairSession, share: PrivateKey) {
         val row = database.keyShareDao().getGeneration(key.id, session.generation)
             ?: throw IllegalStateException("generation ${session.generation} is not on this device")
         val now = Clock.System.now()
         database.keyShareDao().upsert(row.copy(secretShare = share.value.toHex(), updatedAt = now))
     }
 
-    private suspend fun markLive(database: GizaDatabase, key: DkgSession, session: ShareRepairSession) {
+    private suspend fun markLive(database: CivilistDatabase, key: DkgSession, session: ShareRepairSession) {
         val member = database.keyShareDao().getMembers(key.id, session.generation).firstOrNull { it.participantId == session.targetId } ?: return
         if (member.standing == ShareStanding.LIVE) return
         database.keyShareDao().upsert(listOf(member.copy(standing = ShareStanding.LIVE, updatedAt = Clock.System.now())))
     }
 
-    private suspend fun complete(database: GizaDatabase, session: ShareRepairSession, line: String, actor: HexKey) {
+    private suspend fun complete(database: CivilistDatabase, session: ShareRepairSession, line: String, actor: HexKey) {
         val now = database.shareRepairDao().getSessionById(session.id) ?: session
         if (now.stage == ShareRepairStage.COMPLETE) return
         update(database, now) { it.copy(stage = ShareRepairStage.COMPLETE) }
         announce(database, now, ChatMessage.TYPE_SHARE_REPAIRED, line, actor)
     }
 
-    private suspend fun update(database: GizaDatabase, session: ShareRepairSession, change: (ShareRepairSession) -> ShareRepairSession): ShareRepairSession {
+    private suspend fun update(database: CivilistDatabase, session: ShareRepairSession, change: (ShareRepairSession) -> ShareRepairSession): ShareRepairSession {
         val current = database.shareRepairDao().getSessionById(session.id) ?: session
         val now = Clock.System.now()
         val updated = change(current).copy(updatedAt = now, savedAt = now)
@@ -459,10 +459,10 @@ object ShareRepairManager {
         return updated
     }
 
-    private suspend fun sent(database: GizaDatabase, session: ShareRepairSession, kind: Kind, to: HexKey): Boolean =
+    private suspend fun sent(database: CivilistDatabase, session: ShareRepairSession, kind: Kind, to: HexKey): Boolean =
         database.shareRepairDao().getMessagesByKind(session.id, kind).any { it.senderPublicKey == session.userPublicKey && it.recipientPublicKey == to }
 
-    private suspend fun publishOwn(database: GizaDatabase, localChatRoom: LocalChatRoom, session: ShareRepairSession, kind: Kind, to: HexKey, payload: String) {
+    private suspend fun publishOwn(database: CivilistDatabase, localChatRoom: LocalChatRoom, session: ShareRepairSession, kind: Kind, to: HexKey, payload: String) {
         broadcast(
             database, localChatRoom, session.userPublicKey, kind, payload,
             arrayOf(arrayOf(ShareRepairEvents.SESSION_TAG, session.id), arrayOf(ShareRepairEvents.TO_TAG, to))
@@ -487,7 +487,7 @@ object ShareRepairManager {
 
     // ---- transport and transcript --------------------------------------------------------------------------------
 
-    private suspend fun broadcast(database: GizaDatabase, localChatRoom: LocalChatRoom, author: HexKey, kind: Kind, content: String, tags: Array<Array<String>>) {
+    private suspend fun broadcast(database: CivilistDatabase, localChatRoom: LocalChatRoom, author: HexKey, kind: Kind, content: String, tags: Array<Array<String>>) {
         var createdAt = Clock.System.now().epochSeconds
         var id = EventHasher.hashId(pubKey = author, createdAt = createdAt, kind = kind, tags = tags, content = content)
         var attempts = 0
@@ -501,7 +501,7 @@ object ShareRepairManager {
         )
     }
 
-    private suspend fun announce(database: GizaDatabase, session: ShareRepairSession, messageType: String, content: String, actor: HexKey) {
+    private suspend fun announce(database: CivilistDatabase, session: ShareRepairSession, messageType: String, content: String, actor: HexKey) {
         database.chatMessageDao().upsert(
             ChatMessage(
                 senderPublicKey = actor,

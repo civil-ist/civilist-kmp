@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
@@ -9,15 +9,15 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalParticipant
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.state.KeyStateSigningProgress
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalParticipant
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.state.KeyStateSigningProgress
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -47,7 +47,7 @@ class RitualProgressNameJvmTest {
     private fun render(session: DkgSession, text: String) =
         runDesktopComposeUiTest(width = 400, height = 1600) {
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         RitualProgress(
                             session = session,
@@ -121,7 +121,7 @@ class RitualProgressNameJvmTest {
             var opened: FrostSigningSession? = null
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         RitualProgress(
                             session = coordinatorSession(),
@@ -172,7 +172,7 @@ class RitualProgressNameJvmTest {
             val carol = "c".repeat(64)
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         RitualProgress(
                             session = coordinatorSession(),
@@ -219,7 +219,7 @@ class RitualProgressNameJvmTest {
             var retried = false
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         RitualProgress(
                             session = coordinatorSession(),
@@ -259,7 +259,7 @@ class RitualProgressNameJvmTest {
             val bob = "b".repeat(64)
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
                         RitualProgress(
                             session = finished("FrostTest2"),

@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.repository
+package ist.civil.compose.database.repository
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -17,15 +17,15 @@ import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
 import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlin.time.Instant
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.BroadcastStatus
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.managers.MarmotStandIn
-import mobi.giza.compose.nostr.DeliveryStatus
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.BroadcastStatus
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatMessage
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.managers.MarmotStandIn
+import ist.civil.compose.nostr.DeliveryStatus
 
 /**
  * docs/delivery-receipts.md, Phase 2: who a sent message was for is recorded as it leaves, and
@@ -36,7 +36,7 @@ import mobi.giza.compose.nostr.DeliveryStatus
  */
 class DeliveryRecipientsJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
     @AfterTest
     fun closeDb() = db.close()
@@ -274,7 +274,7 @@ class DeliveryRecipientsJvmTest {
         answer(room.chatRoom.id, sent.selfWrap(), BroadcastStatus.PUBLISHED)
         answer(room.chatRoom.id, sent.wrapFor(alice), BroadcastStatus.REJECTED)
 
-        val rows = mobi.giza.compose.ui.composable.widgets.chat.relayRows(line(room.chatRoom.id).recipientAttempts)
+        val rows = ist.civil.compose.ui.composable.widgets.chat.relayRows(line(room.chatRoom.id).recipientAttempts)
         assertTrue(rows.isNotEmpty())
         assertTrue(rows.all { it.second == BroadcastStatus.REJECTED }, "the self-copy's acceptance showed as a relay taking the message: $rows")
     }

@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.ColumnInfo
 import androidx.room3.Entity
@@ -80,7 +80,7 @@ data class ConfederationSigningMessage(
  * (docs/confederation-room-removal.md, Phase 1): what an attempt is rebuilt from when its proposal
  * arrives after some of its rounds, as messages come through several rooms and inboxes rather than
  * one. Kept until its attempt ends, or for the signing floor when this device holds no attempt for
- * it, by [mobi.giza.compose.managers.DisappearingMessageSweeper].
+ * it, by [ist.civil.compose.managers.DisappearingMessageSweeper].
  *
  * No foreign key: a round can arrive before the attempt it belongs to.
  */
@@ -140,7 +140,7 @@ data class ConfederationCarry(
  * came (docs/confederation-dkg-inboxes.md, Phase 2): what a ceremony is replayed from when its owner
  * joins after some of its rounds, as messages come through several rooms and inboxes rather than one.
  * The ceremony's twin of [ConfederationSigningHeard]. Kept until its ceremony ends here, or for the
- * ceremony floor when this device holds none, by [mobi.giza.compose.managers.DisappearingMessageSweeper].
+ * ceremony floor when this device holds none, by [ist.civil.compose.managers.DisappearingMessageSweeper].
  *
  * No foreign key: a round can arrive before its owner joins, and so before the ceremony row exists.
  */

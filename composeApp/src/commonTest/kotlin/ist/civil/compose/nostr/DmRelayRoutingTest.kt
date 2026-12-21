@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -11,7 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.test.runTest
-import mobi.giza.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.NostrEvent
 
 class DmRelayRoutingTest {
 

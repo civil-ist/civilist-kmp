@@ -1,4 +1,4 @@
-package mobi.giza.compose.repository
+package ist.civil.compose.repository
 
 /**
  * As seen in Primal
@@ -7,29 +7,29 @@ package mobi.giza.compose.repository
  *
  */
 interface CachingImportRepository {
-    suspend fun cacheNostrEvents(vararg events: mobi.giza.compose.database.model.NostrEvent)
-    suspend fun cacheNostrEvents(events: List<mobi.giza.compose.database.model.NostrEvent>)
+    suspend fun cacheNostrEvents(vararg events: ist.civil.compose.database.model.NostrEvent)
+    suspend fun cacheNostrEvents(events: List<ist.civil.compose.database.model.NostrEvent>)
 
-    suspend fun importEvents(events: List<mobi.giza.compose.database.model.NostrEvent>): Boolean
-    suspend fun broadcastEvents(events: List<mobi.giza.compose.database.model.NostrEvent>, relays: List<String>): Result<List<mobi.giza.compose.network.relays.broadcast.BroadcastEventResponse>>
+    suspend fun importEvents(events: List<ist.civil.compose.database.model.NostrEvent>): Boolean
+    suspend fun broadcastEvents(events: List<ist.civil.compose.database.model.NostrEvent>, relays: List<String>): Result<List<ist.civil.compose.network.relays.broadcast.BroadcastEventResponse>>
 
     companion object {
         val NO_OP_CACHING_IMPORT_REPOSITORY = object : CachingImportRepository {
-            override suspend fun cacheNostrEvents(vararg events: mobi.giza.compose.database.model.NostrEvent) {
+            override suspend fun cacheNostrEvents(vararg events: ist.civil.compose.database.model.NostrEvent) {
             }
 
-            override suspend fun cacheNostrEvents(events: List<mobi.giza.compose.database.model.NostrEvent>) {
+            override suspend fun cacheNostrEvents(events: List<ist.civil.compose.database.model.NostrEvent>) {
 
             }
 
-            override suspend fun importEvents(events: List<mobi.giza.compose.database.model.NostrEvent>): Boolean {
+            override suspend fun importEvents(events: List<ist.civil.compose.database.model.NostrEvent>): Boolean {
                 return true
             }
 
             override suspend fun broadcastEvents(
-                events: List<mobi.giza.compose.database.model.NostrEvent>,
+                events: List<ist.civil.compose.database.model.NostrEvent>,
                 relays: List<String>
-            ): Result<List<mobi.giza.compose.network.relays.broadcast.BroadcastEventResponse>> {
+            ): Result<List<ist.civil.compose.network.relays.broadcast.BroadcastEventResponse>> {
                 return Result.success(
                     emptyList()
                 )

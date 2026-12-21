@@ -158,7 +158,7 @@ sealed interface RotationHold {
     data class Behind(val groupGeneration: Int, val localGeneration: Int) : RotationHold
 }
 
-suspend fun rotationHold(database: GizaDatabase, localChatRoom: LocalChatRoom, key: DkgSession): RotationHold?
+suspend fun rotationHold(database: CivilistDatabase, localChatRoom: LocalChatRoom, key: DkgSession): RotationHold?
 ```
 
 - `Running`: the current `running(database, key)`.

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,35 +25,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.model.AddMemberToChatRoomConfirmationViewModel
-import mobi.giza.compose.ui.view.state.AddMemberToChatRoomConfirmationUIState
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.model.AddMemberToChatRoomConfirmationViewModel
+import ist.civil.compose.ui.view.state.AddMemberToChatRoomConfirmationUIState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.direct_message_detail
-import mobi.giza.compose.resources.direct_message_functionality_will_be_here
-import mobi.giza.compose.resources.invite
-import mobi.giza.compose.resources.invite_2
-import mobi.giza.compose.resources.invite_new_member
-import mobi.giza.compose.resources.once_invited_will_be_able_to_receive_and
-import mobi.giza.compose.resources.to_join_the_chat_room
+import ist.civil.compose.resources.direct_message_detail
+import ist.civil.compose.resources.direct_message_functionality_will_be_here
+import ist.civil.compose.resources.invite
+import ist.civil.compose.resources.invite_2
+import ist.civil.compose.resources.invite_new_member
+import ist.civil.compose.resources.once_invited_will_be_able_to_receive_and
+import ist.civil.compose.resources.to_join_the_chat_room
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.buttons.ExtendedFab
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.database.model.title
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.buttons.ExtendedFab
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.database.model.title
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -212,7 +212,7 @@ fun AddMemberToChatRoomConfirmationScreen(
 @ConformancePreviews
 @Composable
 private fun ChatRoomDetailScreenPreview() {
-    GizaTheme {
+    CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {

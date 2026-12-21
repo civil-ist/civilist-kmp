@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.profile
+package ist.civil.compose.ui.composable.widgets.profile
 
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,15 +22,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import mobi.giza.compose.network.RemoteMediaPolicy
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.network.RemoteMediaPolicy
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @Composable
 fun ProfileAvatar(
     size: Dp = 55.dp,
     shape: Shape = CircleShape,
-    profile: mobi.giza.compose.database.model.Profile
+    profile: ist.civil.compose.database.model.Profile
 ) {
     ProfileAvatar(
         size = size,
@@ -45,7 +45,7 @@ fun ProfileAvatar(
     size: Dp = 55.dp,
     shape: Shape = CircleShape,
     publicKey: String,
-    profile: mobi.giza.compose.database.model.Profile?
+    profile: ist.civil.compose.database.model.Profile?
 ) {
     ProfileAvatar(
         size = size,
@@ -96,18 +96,18 @@ fun ProfileAvatar(
     } else {
         // Load image...
         val placeHolderGraphic =
-            mobi.giza.compose.ui.composable.widgets.coil.forwardingPainter(
+            ist.civil.compose.ui.composable.widgets.coil.forwardingPainter(
                 painter = rememberVectorPainter(Icons.Default.Face5),
                 colorFilter = ColorFilter.tint(tintColor)
             )
 
         val fallbackGraphic =
-            mobi.giza.compose.ui.composable.widgets.coil.forwardingPainter(
+            ist.civil.compose.ui.composable.widgets.coil.forwardingPainter(
                 painter = rememberVectorPainter(Icons.Default.Face5),
                 colorFilter = ColorFilter.tint(tintColor)
             )
         val errorGraphic =
-            mobi.giza.compose.ui.composable.widgets.coil.forwardingPainter(
+            ist.civil.compose.ui.composable.widgets.coil.forwardingPainter(
                 painter = rememberVectorPainter(Icons.Default.FaceRetouchingOff),
                 colorFilter = ColorFilter.tint(tintColor)
             )
@@ -129,13 +129,13 @@ fun ProfileAvatar(
 @ConformancePreviews
 @Composable
 fun ProfileAvatarPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.padding(MaterialTheme.spacing.space250)
         ) {
             ProfileAvatar(
                 publicKey = "hwgwefwase",
-                profile = mobi.giza.compose.database.model.Profile(
+                profile = ist.civil.compose.database.model.Profile(
                     publicKey = "",
                     nostrEventId = "referenced",
                     displayName = "Frank Talk",

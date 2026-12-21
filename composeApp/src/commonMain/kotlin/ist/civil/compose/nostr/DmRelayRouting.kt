@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
@@ -7,7 +7,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.isDialableFromOthers
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.isLocalHost
 import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
 import com.vitorpamplona.quartz.nip17Dm.settings.tags.RelayTag
-import mobi.giza.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.NostrEvent
 
 /**
  * Validated, bounded DM (`kind:10050`) and Marmot room relay routing helpers.

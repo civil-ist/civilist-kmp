@@ -1,4 +1,4 @@
-package mobi.giza.compose.extensions
+package ist.civil.compose.extensions
 
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalDateTime

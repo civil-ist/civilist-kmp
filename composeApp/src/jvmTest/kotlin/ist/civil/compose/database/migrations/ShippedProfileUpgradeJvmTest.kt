@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.migrations
+package ist.civil.compose.database.migrations
 
 import androidx.room3.Room
 import androidx.sqlite.SQLiteConnection
@@ -21,12 +21,12 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.MarmotSenderRatchet
-import mobi.giza.compose.extensions.exporterSecret
-import mobi.giza.compose.managers.OldEngineBlob
-import mobi.giza.compose.security.DatabaseSecretCipher
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.MarmotSenderRatchet
+import ist.civil.compose.extensions.exporterSecret
+import ist.civil.compose.managers.OldEngineBlob
+import ist.civil.compose.security.DatabaseSecretCipher
 
 /**
  * A profile written by the app as it ships, opened by the app as this branch builds it.
@@ -34,7 +34,7 @@ import mobi.giza.compose.security.DatabaseSecretCipher
  * `MlsGroupStateCompatibilityTest` is the blob on its own: bytes quartz 1.15.2 wrote,
  * handed straight to mls-kmp. This is the same bytes where a user's are -- in a
  * database at schema 36, which is what every install on the `giza` branch is at -- and
- * the thing being opened is the app's own `GizaDatabase`, through the builder the app
+ * the thing being opened is the app's own `CivilistDatabase`, through the builder the app
  * uses, rather than a decoder in a test. Phase 8 added a table, so this branch is the
  * first in a while whose upgrade can fail for a reason that has nothing to do with MLS.
  *
@@ -93,7 +93,7 @@ class ShippedProfileUpgradeJvmTest {
 
     private val schemas: File =
         (File("schemas").takeIf { it.isDirectory } ?: File("composeApp/schemas"))
-            .resolve("mobi.giza.compose.database.GizaDatabase")
+            .resolve("ist.civil.compose.database.CivilistDatabase")
 
     private fun schema(version: Int): JsonObject =
         Json.parseToJsonElement(schemas.resolve("$version.json").readText())
@@ -205,8 +205,8 @@ class ShippedProfileUpgradeJvmTest {
      * a test that only built and closed one would pass against a file nothing had
      * migrated.
      */
-    private suspend fun <T> opened(use: suspend (GizaDatabase) -> T): T {
-        val database = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
+    private suspend fun <T> opened(use: suspend (CivilistDatabase) -> T): T {
+        val database = getRoomDatabase(Room.databaseBuilder<CivilistDatabase>(name = file.absolutePath))
         return try {
             use(database)
         } finally {

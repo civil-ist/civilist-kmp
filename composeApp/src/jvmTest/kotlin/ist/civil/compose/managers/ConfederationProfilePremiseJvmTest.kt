@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -12,16 +12,16 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
-import mobi.giza.compose.nostr.inbox.InboxReplyManifest
-import mobi.giza.compose.nostr.inbox.InboxSeal
-import mobi.giza.compose.nostr.inbox.InboxWire
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.nostr.inbox.InboxReplyManifest
+import ist.civil.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.nostr.inbox.InboxWire
 
 /**
  * What docs/confederation-profile.md rests on, checked before anything is built on it (Phase 0,
@@ -29,7 +29,7 @@ import mobi.giza.compose.nostr.inbox.InboxWire
  * `ConfederationSigningJvmTest`'s first case, which Phase 5 flips; both are recorded in the plan.
  */
 class ConfederationProfilePremiseJvmTest {
-    private val databases = mutableListOf<GizaDatabase>()
+    private val databases = mutableListOf<CivilistDatabase>()
     private var network: ConfederationTestGroups? = null
 
     @AfterTest
@@ -50,7 +50,7 @@ class ConfederationProfilePremiseJvmTest {
 
     @Test
     fun `today a statement's batch holding anything but seals is declined as a shape this device does not sign`() = runBlocking {
-        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>()).also { databases += it }
+        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>()).also { databases += it }
         val group = InboxWire.publicKeyOf(key(1, 0x41))
         val seal = Event("aa".repeat(32), group, 1_790_000_000, InboxSeal.KIND, arrayOf(arrayOf("n", "ab".repeat(32))), "sealed", "")
         val voucher = Event("bb".repeat(32), group, 1_790_000_000, 9438, arrayOf(arrayOf("profile", "cc".repeat(32))), "", "")
@@ -120,7 +120,7 @@ class ConfederationProfilePremiseJvmTest {
         val atlasKey = ByteArray(32).also { it[0] = 0x4b; it[31] = 1 }
         val atlas = InboxWire.publicKeyOf(atlasKey)
         val charter = signed(atlasKey, EventTemplate(now - 60, ConfederationKinds.CHARTER,
-            mobi.giza.compose.nostr.confederation.ConfederationCharterEvent.assembleTags("Atlas", groups.groups.map { it.roomId }, threshold = 2), ""))
+            ist.civil.compose.nostr.confederation.ConfederationCharterEvent.assembleTags("Atlas", groups.groups.map { it.roomId }, threshold = 2), ""))
         groups.everyDevice.forEach { ConfederationManager.record(it.db, charter) }
         val sessionId = groups.signed(agora) { device ->
             ConfederationProfileManager.proposeChange(device.db, device.room(), device.publicKey, atlas, emptyArray(), """{"name":"Atlas"}""").id

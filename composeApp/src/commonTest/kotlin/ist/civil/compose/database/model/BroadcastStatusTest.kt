@@ -1,8 +1,8 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import mobi.giza.compose.exceptions.NostrPublishException
+import ist.civil.compose.exceptions.NostrPublishException
 
 class BroadcastStatusTest {
 

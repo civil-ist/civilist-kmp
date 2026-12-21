@@ -1,8 +1,8 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
 
 sealed interface AddMemberToChatRoomConfirmationUIState {
     data class Loaded(

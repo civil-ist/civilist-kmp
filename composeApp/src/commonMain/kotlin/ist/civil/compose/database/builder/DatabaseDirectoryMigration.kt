@@ -1,6 +1,6 @@
-package mobi.giza.compose.database.builder
+package ist.civil.compose.database.builder
 
-import mobi.giza.compose.security.DatabaseSecretKeyStore
+import ist.civil.compose.security.DatabaseSecretKeyStore
 
 /**
  * Crash-safe migration of a SQLite database (`aux.db`), its sidecars (`-wal`, `-shm`,

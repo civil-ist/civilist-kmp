@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
@@ -10,26 +10,26 @@ import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.PublicKey
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.cryptography.threshold.Dleq
-import mobi.giza.compose.cryptography.threshold.EcdhPartial
-import mobi.giza.compose.cryptography.threshold.NpubTweak
-import mobi.giza.compose.cryptography.threshold.ThresholdEcdh
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.GroupConversationKey
-import mobi.giza.compose.database.model.GroupDmWrapState
-import mobi.giza.compose.database.model.GroupEcdhPartial
-import mobi.giza.compose.database.model.GroupEcdhRound
-import mobi.giza.compose.database.model.GroupEcdhRoundState
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.groupdm.AdminSeal
-import mobi.giza.compose.nostr.groupdm.EcdhPurpose
-import mobi.giza.compose.nostr.groupdm.Evidence
-import mobi.giza.compose.nostr.groupdm.GroupDmWrap
-import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
-import mobi.giza.compose.nostr.groupdm.GroupEcdhPayload
+import ist.civil.compose.cryptography.threshold.Dleq
+import ist.civil.compose.cryptography.threshold.EcdhPartial
+import ist.civil.compose.cryptography.threshold.NpubTweak
+import ist.civil.compose.cryptography.threshold.ThresholdEcdh
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.GroupConversationKey
+import ist.civil.compose.database.model.GroupDmWrapState
+import ist.civil.compose.database.model.GroupEcdhPartial
+import ist.civil.compose.database.model.GroupEcdhRound
+import ist.civil.compose.database.model.GroupEcdhRoundState
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.groupdm.AdminSeal
+import ist.civil.compose.nostr.groupdm.EcdhPurpose
+import ist.civil.compose.nostr.groupdm.Evidence
+import ist.civil.compose.nostr.groupdm.GroupDmWrap
+import ist.civil.compose.nostr.groupdm.GroupEcdhEvents
+import ist.civil.compose.nostr.groupdm.GroupEcdhPayload
 
 /**
  * The admins' devices multiplying their shares by a point, together, until any `t` of them
@@ -93,7 +93,7 @@ object GroupEcdhManager {
         override fun toString(): String = "RoomContext(room=$roomId, generation=$generation, id=$myId, admins=${admins.size})"
     }
 
-    suspend fun contextFor(database: GizaDatabase, room: LocalChatRoom, userPublicKey: HexKey, nostrPrivateKey: ByteArray): RoomContext? {
+    suspend fun contextFor(database: CivilistDatabase, room: LocalChatRoom, userPublicKey: HexKey, nostrPrivateKey: ByteArray): RoomContext? {
         val roomId = room.chatRoom.id
         val key = FrostSigningManager.completedKey(database, roomId) ?: return null
         val thresholdPublicKey = key.thresholdPublicKey ?: return null
@@ -123,7 +123,7 @@ object GroupEcdhManager {
     }
 
     /** The tweak for whichever recorded path reaches the room's own id: the room id *is* the npub. */
-    private suspend fun tweakFor(database: GizaDatabase, room: LocalChatRoom, thresholdPublicKey: HexKey): NpubTweak? {
+    private suspend fun tweakFor(database: CivilistDatabase, room: LocalChatRoom, thresholdPublicKey: HexKey): NpubTweak? {
         val roomId = room.chatRoom.id
         val candidates = listOfNotNull(
             GroupKeyStateManager.keyStateFor(database, roomId)?.pathIndices(),
@@ -144,7 +144,7 @@ object GroupEcdhManager {
      * a wrap or a seal is named by [ref], the wrap's id, which the ledger must already hold.
      */
     suspend fun open(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         context: RoomContext,
         point: HexKey,
         purpose: EcdhPurpose,
@@ -158,7 +158,7 @@ object GroupEcdhManager {
 
     /** [open] without the advance: the round's row, made or found. For a caller already inside a pass. */
     suspend fun ensureRound(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         context: RoomContext,
         point: HexKey,
         purpose: EcdhPurpose,
@@ -187,7 +187,7 @@ object GroupEcdhManager {
      * what proved, names once what did not, and then owes and combines as it can.
      */
     suspend fun process(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         innerEvent: Event,
         userPublicKey: HexKey,
@@ -228,7 +228,7 @@ object GroupEcdhManager {
      * does not hold that answer ([GroupEcdhPayload.Item.have]): the partial goes out again.
      */
     private suspend fun receive(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         context: RoomContext,
         sender: HexKey,
         senderId: Int,
@@ -260,7 +260,7 @@ object GroupEcdhManager {
     }
 
     /** A partial that did not prove: dropped, its sender named once per round (D3). */
-    private suspend fun blame(database: GizaDatabase, context: RoomContext, roundId: HexKey, participantId: Int) {
+    private suspend fun blame(database: CivilistDatabase, context: RoomContext, roundId: HexKey, participantId: Int) {
         logger.w { "Participant $participantId's partial for round $roundId did not prove" }
         broadcast(database, context, GroupEcdhEvents.FAILURE, GroupEcdhEvents.failureTags(roundId, participantId), "A partial did not prove")
         database.groupDmDao().getPartials(roundId).firstOrNull { it.participantId == participantId }?.let {
@@ -274,7 +274,7 @@ object GroupEcdhManager {
      * Everything a device can do for a room right now, in order: restart rounds a share
      * refresh overtook, send what it owes, combine what it can. Idempotent.
      */
-    suspend fun advance(database: GizaDatabase, context: RoomContext) {
+    suspend fun advance(database: CivilistDatabase, context: RoomContext) {
         restartOverTaken(database, context)
         // What a combined round makes possible -- a wrap's seal, a seal's message -- can open
         // another round, which this device can answer at once. A few turns settle it; each
@@ -290,7 +290,7 @@ object GroupEcdhManager {
     }
 
     /** [advance], for every keyed room this profile is an admin of. */
-    suspend fun sweep(database: GizaDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray) {
+    suspend fun sweep(database: CivilistDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray) {
         database.chatRoomDao().getChatRoomListByUserPublicKey(userPublicKey).forEach { room ->
             runCatching {
                 val context = contextFor(database, room, userPublicKey, nostrPrivateKey)
@@ -300,7 +300,7 @@ object GroupEcdhManager {
         }
     }
 
-    private suspend fun restartOverTaken(database: GizaDatabase, context: RoomContext) {
+    private suspend fun restartOverTaken(database: CivilistDatabase, context: RoomContext) {
         val dao = database.groupDmDao()
         dao.getOpenRounds(context.roomId).filter { it.generation != context.generation }.forEach { stale ->
             dao.upsertRound(stale.copy(state = GroupEcdhRoundState.FAILED))
@@ -317,7 +317,7 @@ object GroupEcdhManager {
     }
 
     /** The event that lets this device multiply by [round]'s point, if it holds one that checks (D5). */
-    private suspend fun evidenceFor(database: GizaDatabase, context: RoomContext, round: GroupEcdhRound): Event? {
+    private suspend fun evidenceFor(database: CivilistDatabase, context: RoomContext, round: GroupEcdhRound): Event? {
         val event = when (round.purpose) {
             EcdhPurpose.WRAP -> round.ref?.let { database.groupDmDao().getWrap(it) }?.wrapJson
             EcdhPurpose.SEAL -> round.ref?.let { database.groupDmDao().getWrap(it) }?.sealJson
@@ -330,7 +330,7 @@ object GroupEcdhManager {
      * Sends this device's partial for every open round it can answer and has not, batched
      * into as few partials messages as fit [MAX_PAYLOAD_BYTES]. Returns how many it sent.
      */
-    suspend fun flush(database: GizaDatabase, context: RoomContext): Int {
+    suspend fun flush(database: CivilistDatabase, context: RoomContext): Int {
         val dao = database.groupDmDao()
         val owed = dao.getOpenRounds(context.roomId)
             .filter { it.generation == context.generation && it.partialSentAt == null }
@@ -346,7 +346,7 @@ object GroupEcdhManager {
      * [MAX_PAYLOAD_BYTES], sealed to the other current admins, and recorded. Each item says
      * which partials this device already holds for its round. Returns how many it sent.
      */
-    private suspend fun send(database: GizaDatabase, context: RoomContext, rounds: List<Pair<GroupEcdhRound, Event>>): Int {
+    private suspend fun send(database: CivilistDatabase, context: RoomContext, rounds: List<Pair<GroupEcdhRound, Event>>): Int {
         if (rounds.isEmpty()) return 0
         val dao = database.groupDmDao()
         val items = rounds.mapNotNull { (round, evidence) ->
@@ -393,7 +393,7 @@ object GroupEcdhManager {
      * Every open round of the active generation holding `t` proven partials, combined. A
      * seal's or a recipient's conversation key is kept; a wrap's opens its wrap, and is not.
      */
-    suspend fun combine(database: GizaDatabase, context: RoomContext): List<GroupEcdhRound> {
+    suspend fun combine(database: CivilistDatabase, context: RoomContext): List<GroupEcdhRound> {
         val dao = database.groupDmDao()
         val combined = mutableListOf<GroupEcdhRound>()
         dao.getOpenRounds(context.roomId).filter { it.generation == context.generation }.forEach { round ->
@@ -420,7 +420,7 @@ object GroupEcdhManager {
     }
 
     /** `d·W` opens one wrap and is not kept (D6); the seal goes onto the ledger for the receiver. */
-    private suspend fun openWrap(database: GizaDatabase, round: GroupEcdhRound, conversationKey: ByteArray) {
+    private suspend fun openWrap(database: CivilistDatabase, round: GroupEcdhRound, conversationKey: ByteArray) {
         val dao = database.groupDmDao()
         val ledger = round.ref?.let { dao.getWrap(it) } ?: return
         val wrap = runCatching { Event.fromJson(ledger.wrapJson) }.getOrNull()
@@ -433,7 +433,7 @@ object GroupEcdhManager {
 
     // ---- transport -------------------------------------------------------------------------------------------------
 
-    private suspend fun broadcast(database: GizaDatabase, context: RoomContext, kind: Int, tags: Array<Array<String>>, content: String) {
+    private suspend fun broadcast(database: CivilistDatabase, context: RoomContext, kind: Int, tags: Array<Array<String>>, content: String) {
         val author = context.userPublicKey
         var createdAt = Clock.System.now().epochSeconds
         var id = EventHasher.hashId(pubKey = author, createdAt = createdAt, kind = kind, tags = tags, content = content)

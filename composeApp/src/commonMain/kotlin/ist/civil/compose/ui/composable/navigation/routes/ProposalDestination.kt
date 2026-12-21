@@ -1,7 +1,7 @@
-package mobi.giza.compose.ui.composable.navigation.routes
+package ist.civil.compose.ui.composable.navigation.routes
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.ui.view.state.ProposalFilter
+import ist.civil.compose.ui.view.state.ProposalFilter
 
 /**
  * Where tapping a proposal in the transcript goes.

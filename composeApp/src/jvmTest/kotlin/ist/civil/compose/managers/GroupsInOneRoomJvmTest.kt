@@ -1,15 +1,15 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.types.DkgApprovalStep
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.repository.AdminRoom
-import mobi.giza.compose.repository.GroupMadeHere
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.repository.AdminRoom
+import ist.civil.compose.repository.GroupMadeHere
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull

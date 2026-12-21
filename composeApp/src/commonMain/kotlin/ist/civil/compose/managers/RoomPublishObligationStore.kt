@@ -1,17 +1,17 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.marmot.protocolCore.MarmotPublishObligationStore
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.MarmotOutboundGate
-import mobi.giza.compose.database.model.MarmotPublishObligation
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.MarmotOutboundGate
+import ist.civil.compose.database.model.MarmotPublishObligation
 
 /**
  * The publish gate's durable half, over the app's tables. See
- * [mobi.giza.compose.database.model.MarmotPublishObligation].
+ * [ist.civil.compose.database.model.MarmotPublishObligation].
  */
 class RoomPublishObligationStore(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
 ) : MarmotPublishObligationStore {
     override suspend fun save(obligationId: HexKey, bytes: ByteArray) {
         database.withMonotonicStateAdvance {

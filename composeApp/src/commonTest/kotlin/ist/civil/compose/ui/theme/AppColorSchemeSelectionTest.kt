@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.theme
+package ist.civil.compose.ui.theme
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

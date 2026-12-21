@@ -16,7 +16,7 @@ desktop (JVM).
 Giza is a fork of [Bennu](https://code.sigidli.com/machankura/bennu-kmp), and the two still
 speak the same protocol. A group can have members on both apps, and a Bennu recovery phrase
 restored in Giza opens the same profile. The two install side by side as separate apps
-(`mobi.giza.android` and `mobi.giza.ios`), each with its own data.
+(`ist.civil.android` and `ist.civil.ios`), each with its own data.
 
 Bennu keeps wallets and Giza does not. A Bennu phrase restored in Giza brings back the profile
 and nothing else, and a Bennu member who puts a wallet to a group Giza is in sees Giza's members

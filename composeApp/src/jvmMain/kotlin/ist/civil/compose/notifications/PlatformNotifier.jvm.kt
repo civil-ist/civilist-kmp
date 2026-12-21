@@ -1,9 +1,9 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import kotlin.concurrent.Volatile
-import mobi.giza.compose.PlatformContext
+import ist.civil.compose.PlatformContext
 
 actual fun platformNotifier(platformContext: PlatformContext): PlatformNotifier = DesktopNotifier
 

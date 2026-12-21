@@ -1,4 +1,4 @@
-package mobi.giza.compose.e2e
+package ist.civil.compose.e2e
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity
+package ist.civil.compose.identity
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip19Bech32.bech32.Bech32
@@ -9,10 +9,10 @@ import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.XonlyPublicKey
 import fr.acinq.phoenix.managers.nostrPublicKeyHex
 import fr.acinq.phoenix.utils.MnemonicLanguage
-import mobi.giza.compose.identity.recoverycode.RecoveryCode as Code
-import mobi.giza.compose.identity.recoverycode.RecoveryCodeKeys
-import mobi.giza.compose.identity.recoverycode.RecoveryCodeProblem
-import mobi.giza.compose.identity.remote.RemoteSignerConfig
+import ist.civil.compose.identity.recoverycode.RecoveryCode as Code
+import ist.civil.compose.identity.recoverycode.RecoveryCodeKeys
+import ist.civil.compose.identity.recoverycode.RecoveryCodeProblem
+import ist.civil.compose.identity.remote.RemoteSignerConfig
 
 /**
  * What a user pasted into the sign-in field, once it has been recognised.

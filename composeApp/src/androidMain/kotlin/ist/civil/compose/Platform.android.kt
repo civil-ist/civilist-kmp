@@ -1,7 +1,7 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 import android.os.Build
-import mobi.giza.android.BuildConfig
+import ist.civil.android.BuildConfig
 
 class AndroidPlatform(
     private val configuredDmRelays: String = BuildConfig.GIZA_DM_RELAYS,

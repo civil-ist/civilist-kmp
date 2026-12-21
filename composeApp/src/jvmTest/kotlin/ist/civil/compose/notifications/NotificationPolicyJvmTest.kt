@@ -1,14 +1,14 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.notifications.NotificationDecision.Drop
-import mobi.giza.compose.notifications.NotificationDecision.Post
-import mobi.giza.compose.notifications.NotificationDecision.Reason
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.notifications.NotificationDecision.Drop
+import ist.civil.compose.notifications.NotificationDecision.Post
+import ist.civil.compose.notifications.NotificationDecision.Reason
 
 /** One test per reason a line is not posted, and the line that is. Phase 5. */
 class NotificationPolicyJvmTest {

@@ -1,4 +1,4 @@
-package mobi.giza.compose.exceptions
+package ist.civil.compose.exceptions
 
 /**
  * The room has a commit of its own still waiting for a relay to accept it, so no

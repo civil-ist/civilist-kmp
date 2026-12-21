@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity.remote
+package ist.civil.compose.identity.remote
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
@@ -21,7 +21,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import mobi.giza.compose.network.platformHttpClientEngineFactory
+import ist.civil.compose.network.platformHttpClientEngineFactory
 import kotlin.concurrent.Volatile
 
 /**

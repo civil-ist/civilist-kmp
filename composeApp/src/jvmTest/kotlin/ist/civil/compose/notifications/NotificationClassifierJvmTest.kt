@@ -1,4 +1,4 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import java.lang.reflect.Modifier
 import kotlin.test.Test
@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatMessage
 
 /** docs/notifications-and-background-sync.md, D7 and Phase 5. */
 class NotificationClassifierJvmTest {

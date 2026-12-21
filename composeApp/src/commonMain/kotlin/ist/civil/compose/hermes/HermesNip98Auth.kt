@@ -1,4 +1,4 @@
-package mobi.giza.compose.hermes
+package ist.civil.compose.hermes
 
 import com.vitorpamplona.crypto.sha2.sha256
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -7,7 +7,7 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.time.Clock
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 
 /**
  * Builds NIP-98 HTTP authorization headers (`kind:27235`) signed through Giza's unified

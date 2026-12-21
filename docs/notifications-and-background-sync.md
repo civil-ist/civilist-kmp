@@ -31,7 +31,7 @@ reasoning. Where the build chose differently:
 
 | what the plan said | what it turned out to be |
 |---|---|
-| Phase 2: `SyncEngine` and `OutboundEngine` moved out of their view models | **the view models stay, built once by `GizaRuntime`.** Neither ever used `viewModelScope` -- both run on the scope they are given -- so constructing them outside a `ViewModelStore` changed nothing about how they run, and a 950-line move bought nothing. `GizaRuntime.synchronization` and `.notary` are them |
+| Phase 2: `SyncEngine` and `OutboundEngine` moved out of their view models | **the view models stay, built once by `CivilistRuntime`.** Neither ever used `viewModelScope` -- both run on the scope they are given -- so constructing them outside a `ViewModelStore` changed nothing about how they run, and a 950-line move bought nothing. `CivilistRuntime.synchronization` and `.notary` are them |
 | (not in the plan) | **`SovereignWalletViewModel` resets the identity to null when it is created.** The flow it writes is the runtime's now and outlives an activity, so an activity recreated over a living process would otherwise start with the last one's identity set and skip the startup that chooses it |
 | Phase 2: `IdentityStore`, extracted from `listIdentities` | `DefaultIdentity.load` (Phase 9), the reading half only: no key-file migration and no credential repair, which belong to a launch somebody is watching. A seed missing its credential is still found by derivation |
 | Phase 3: a manual `Migration(46, 47)` | an `AutoMigration` with `ReadMarkMigrationSpec`, whose `onPostMigrate` runs the `UPDATE`. Room generates the shape. **47 → 48** since the merge: the group's direct messages (docs/group-threshold-ecdh.md) took 47 on `giza` first, as the phase said might happen |
@@ -72,7 +72,7 @@ reasoning. Where the build chose differently:
 - **Part C**, which is the owner's decision.
 
 Written against `2563572e`, on 2026-11-22. Paths starting `K/` are under
-`composeApp/src/commonMain/kotlin/mobi/giza/compose/`.
+`composeApp/src/commonMain/kotlin/ist/civil/compose/`.
 
 ---
 
@@ -80,9 +80,9 @@ Written against `2563572e`, on 2026-11-22. Paths starting `K/` are under
 
 | what | where | what it means here |
 |---|---|---|
-| The object graph — database, repositories, `RelaysSocketManager`, the sync and notary view models — is built in `remember { }` blocks inside a composable | `K/ui/composable/navigation/GizaNavHost.kt:170-290` | **Nothing can run without a UI.** A background job has no database or relay pool to use unless it builds a second copy, and a second copy would mean two Room instances on one file and two sockets per relay (D4) |
-| `GizaGlobal` is a bag holding a `PlatformContext`, built inside `setContent` / `ComposeUIViewController` / `application { }` | `K/GizaGlobal.kt`, `MainActivity.kt`, `MainViewController.kt`, `desktop/Main.kt` | Same problem, one level up. On Android, `GizaApplication` builds its own `PhoenixGlobal` and `MainActivity` builds a second one |
-| `AppLifecycle.isForeground` is fed by `ON_START`/`ON_STOP` in `GizaNavHost`, and `LiveSubscriptionManager.observe` closes every subscription when it goes false | `K/AppLifecycle.kt`, `K/managers/LiveSubscriptionManager.kt:265` | Correct for a phone. On desktop it probably also fires when the window is minimised (Phase 0, check 1), so a minimised desktop app may stop receiving too |
+| The object graph — database, repositories, `RelaysSocketManager`, the sync and notary view models — is built in `remember { }` blocks inside a composable | `K/ui/composable/navigation/CivilistNavHost.kt:170-290` | **Nothing can run without a UI.** A background job has no database or relay pool to use unless it builds a second copy, and a second copy would mean two Room instances on one file and two sockets per relay (D4) |
+| `CivilistGlobal` is a bag holding a `PlatformContext`, built inside `setContent` / `ComposeUIViewController` / `application { }` | `K/CivilistGlobal.kt`, `MainActivity.kt`, `MainViewController.kt`, `desktop/Main.kt` | Same problem, one level up. On Android, `CivilistApplication` builds its own `PhoenixGlobal` and `MainActivity` builds a second one |
+| `AppLifecycle.isForeground` is fed by `ON_START`/`ON_STOP` in `CivilistNavHost`, and `LiveSubscriptionManager.observe` closes every subscription when it goes false | `K/AppLifecycle.kt`, `K/managers/LiveSubscriptionManager.kt:265` | Correct for a phone. On desktop it probably also fires when the window is minimised (Phase 0, check 1), so a minimised desktop app may stop receiving too |
 | Returning to the foreground runs `reconnectAll` and queues a negentropy catch-up over `1059 #p=me` and `445 #h=groups` on every DM relay | `LiveSubscriptionManager.runWhileForeground`, `queueCatchUpSynchronization` | **This is the background pass, minus the background.** Phase 9 runs the same work on a timer, with a deadline |
 | Inbound events are opened and filed inside `nostrRepository.saveNostrEvent` → `NostrDao.storeNostrEvent`: a NIP-17 line by `persistInboundChatMessage`, a Marmot line by `persistMarmotChatMessage`, a Welcome by making the room | `K/database/dao/NostrDao.kt:1837`, `:2004` | Good news: **ingest needs no view model.** A headless pass that calls `saveNostrEvent` gets chat lines, rooms and ceremony steps exactly as the foreground does |
 | Outbound — sealing gift wraps, encrypting Marmot inner events, publishing — runs in `NotaryViewModel`'s observers and `SynchronizationViewModel`'s broadcast pump | `K/ui/view/model/NotaryViewModel.kt:66-90` | A ceremony step that ingest queues as a reply sits unsent until a UI exists (D11) |
@@ -145,8 +145,8 @@ device knows what you already had.
 
 ### D4. One graph per process, owned by the process
 
-The database, the repositories, the relay pool and the managers move out of `GizaNavHost`
-into a process-wide `GizaRuntime` (Phase 2). The UI takes it. A worker, a background task
+The database, the repositories, the relay pool and the managers move out of `CivilistNavHost`
+into a process-wide `CivilistRuntime` (Phase 2). The UI takes it. A worker, a background task
 and a notification action take the same instance.
 
 A second graph would mean:
@@ -159,9 +159,9 @@ A second graph would mean:
 - and, worst, two writers ratcheting one room's MLS state, the failure the notary's
   "serially, in the order the query gives them" comment exists to prevent.
 
-`GizaRuntime` is created lazily from a `PlatformContext`: by `GizaApplication` on Android
+`CivilistRuntime` is created lazily from a `PlatformContext`: by `CivilistApplication` on Android
 (where a worker's process starts too), by a Kotlin `object` reached from Swift on iOS, and by
-`main()` on desktop after the passphrase gate. `GizaGlobal` becomes its constructor argument.
+`main()` on desktop after the passphrase gate. `CivilistGlobal` becomes its constructor argument.
 
 ### D5. The background pass is the foreground catch-up, bounded
 
@@ -281,7 +281,7 @@ In the foreground the notary sends it within a second. In the background, nothin
 and the whole group would wait on this phone being opened.
 
 So the pass runs the notary's three outbound observers and the broadcast pump for the rest of
-its deadline, through the same `GizaRuntime`, serially per room as they already are. It does
+its deadline, through the same `CivilistRuntime`, serially per room as they already are. It does
 not start a ceremony, rotate a key package or propose anything. Only what the arrival already
 decided is sent.
 
@@ -327,7 +327,7 @@ This document and its row in [README.md](./README.md). Then, before any code:
 5. **Ingest without a UI.** A jvmTest that builds the repositories with no view model, feeds
    `saveNostrEvent` a Welcome, a group message and a NIP-17 wrap, and finds the room and both
    lines. This is the premise of Part B: if any of them needs a view model's observer, that
-   observer moves into `GizaRuntime` in Phase 2.
+   observer moves into `CivilistRuntime` in Phase 2.
 6. **Android's long-running option.** Which foreground-service type fits a service whose
    whole job is to hold relay subscriptions for incoming messages, on `targetSdk = 37`:
    `dataSync` (time-limited on Android 15 and later), `specialUse`, or `remoteMessaging`.
@@ -338,7 +338,7 @@ This document and its row in [README.md](./README.md). Then, before any code:
 
 | check | result |
 |---|---|
-| 1. desktop lifecycle | **it does.** Compose Desktop 1.12.2's `ComposeContainer.updateLifecycleState` sets `CREATED` when the window is iconified (`isDetached \|\| isMinimized -> State.CREATED`), which dispatches `ON_STOP` to `GizaNavHost`'s observer. A minimised desktop app closes every live subscription today. Phase 8 fixes it |
+| 1. desktop lifecycle | **it does.** Compose Desktop 1.12.2's `ComposeContainer.updateLifecycleState` sets `CREATED` when the window is iconified (`isDetached \|\| isMinimized -> State.CREATED`), which dispatches `ON_STOP` to `CivilistNavHost`'s observer. A minimised desktop app closes every live subscription today. Phase 8 fixes it |
 | 2. iOS key access | `KeyChainHelper.accessibility` is `Accessible.AfterFirstUnlock`, and every `SecItemAdd` passes it, so the seed and the credentials file's key both read after first unlock. Not yet confirmed on a device, where an item written by an older build could carry another class |
 | 3. iOS file protection | **not done**: needs a device. `aux.db` is created with no explicit class, so it inherits the container's default |
 | 4. the row id | holds. `reconcileMarmotLine` returns `fresh.copy(id = existing.id, …)`, and `ChatMessageDao.upsert` is a Room `@Upsert`, so a re-filed line keeps its id. One consequence, kept: a group message that is first filed as a placeholder (its epoch had not arrived) and decrypted later keeps the placeholder's id, which the cursor may already have passed, so it raises the room's unread count but posts no notification. Rare (it takes a message ahead of its commit), and kept as a known gap rather than given a second watermark |
@@ -354,16 +354,16 @@ Tests written to pass now and flipped on purpose later:
   - `AppLifecycle.enteredBackground()` closes every live subscription, through a fake
     `LiveSubscriptionTransport` like `LiveSubscriptionReconcileTest`'s (Phase 8 makes it
     platform policy);
-  - `GizaNavHost` is the only place a `DatabaseNostrRepository` is constructed outside a test
-    (a source grep in a test, like the audits; Phase 2 flips it to `GizaRuntime`).
+  - `CivilistNavHost` is the only place a `DatabaseNostrRepository` is constructed outside a test
+    (a source grep in a test, like the audits; Phase 2 flips it to `CivilistRuntime`).
 
 ### Phase 2: one graph per process (D4)
 
 No behaviour change. The largest phase, and the one everything after it stands on.
 
-- `K/GizaRuntime.kt`: holds `AuxDatabaseManager`, every `Database…Repository`, the IO scope and
+- `K/CivilistRuntime.kt`: holds `AuxDatabaseManager`, every `Database…Repository`, the IO scope and
   its exception handler, `RelaysSocketManager`, `LiveSubscriptionManager`, the publishers, and
-  an `activeIdentity: StateFlow<Identity?>`. Built once per process from a `GizaGlobal`.
+  an `activeIdentity: StateFlow<Identity?>`. Built once per process from a `CivilistGlobal`.
 - `SyncEngine` (`K/managers/SyncEngine.kt`): the body of `SynchronizationViewModel`'s
   active-identity `collectLatest` (the pumps, `reopenInbox`, `resumeRunningCeremonies`,
   `reconcileAdminFlags`, the live subscriptions, the publishers), moved out of the view model.
@@ -372,11 +372,11 @@ No behaviour change. The largest phase, and the one everything after it stands o
 - `IdentityStore`: the reading half of `SovereignWalletViewModel.listIdentities`, plus
   "load the default identity", callable without a view model. The view model keeps the UI
   state and calls it.
-- `GizaNavHost` takes a `GizaRuntime` instead of building one. `GizaApplication` owns it on
+- `CivilistNavHost` takes a `CivilistRuntime` instead of building one. `CivilistApplication` owns it on
   Android (and stops building its own `PhoenixGlobal` beside `MainActivity`'s); a
   `GizaRuntimeHolder` object owns it on iOS; `main()` on desktop builds it after the passphrase.
 
-Tests: the existing suite unchanged; `GizaRuntimeJvmTest` that two `get()`s return one database
+Tests: the existing suite unchanged; `CivilistRuntimeJvmTest` that two `get()`s return one database
 and one pool, and that a wallet switch tears `SyncEngine` down and rebuilds it as the view model
 used to.
 
@@ -431,7 +431,7 @@ few.
 
 ### Phase 6: posting, while the process lives (D1)
 
-- `K/notifications/NotificationDispatcher.kt`: started by `GizaRuntime` for the active identity.
+- `K/notifications/NotificationDispatcher.kt`: started by `CivilistRuntime` for the active identity.
   Observes `observeNotifiableAfter(cursor)`, runs the policy, hands the survivors to a
   `PlatformNotifier`, and only then advances the cursor. If it is killed between posting and
   advancing, the next run re-posts the same room's notification in place, which replaces it, so
@@ -446,7 +446,7 @@ few.
     the app is in front (D7 decides whether), and a tap handler; `threadIdentifier` = room id.
   - **Desktop**: Compose Desktop's `TrayState.sendNotification`. A tray icon has to exist for that,
     which Phase 12 builds; until then, the desktop actual is a no-op.
-- A `NotificationRoute(userPublicKey, chatRoomId)` that `GizaNavHost` resolves to
+- A `NotificationRoute(userPublicKey, chatRoomId)` that `CivilistNavHost` resolves to
   `ChatRoomMessagingRoute`, or to the profile picker first when the notification is for a profile
   that is not the open one.
 - `markRead` cancels the room's notification through the notifier.
@@ -507,9 +507,9 @@ under Needs you, and the reply that round queued is sent.
 ### Phase 10: Android
 
 - `androidx.work:work-runtime` in the catalogue and in `androidMain`.
-- `BackgroundSyncWorker : CoroutineWorker`: gets `GizaRuntime` from the application, runs the full
+- `BackgroundSyncWorker : CoroutineWorker`: gets `CivilistRuntime` from the application, runs the full
   pass with a nine-minute deadline (inside WorkManager's ten).
-- Scheduled from `GizaApplication.onCreate` as unique periodic work (`KEEP`), 15 minutes, network
+- Scheduled from `CivilistApplication.onCreate` as unique periodic work (`KEEP`), 15 minutes, network
   required, battery-not-low; cancelled when notifications are off or no signing identity exists.
   WorkManager reschedules itself after a reboot; nothing else is needed for that.
 - A second commit: the **Stay connected** foreground service, off by default, with the type
@@ -523,7 +523,7 @@ Device checks: the worker under `adb shell cmd jobscheduler run`; Doze with
 ### Phase 11: iOS
 
 - `Info.plist`: `UIBackgroundModes` = `fetch`, `processing`;
-  `BGTaskSchedulerPermittedIdentifiers` = `mobi.giza.refresh`, `mobi.giza.sync`.
+  `BGTaskSchedulerPermittedIdentifiers` = `ist.civil.refresh`, `ist.civil.sync`.
 - `iOSApp.swift` registers both identifiers at launch, before the first scene, and calls into
   Kotlin: `BackgroundSyncIos.runRefresh(task)` (quick, deadline 25 seconds) and
   `runProcessing(task)` (full, requires network). Each sets the task's `expirationHandler` to
@@ -552,7 +552,7 @@ and the settings screen should not pretend otherwise).
 
 ### Phase 13: acting from the notification
 
-Two actions, each through `GizaRuntime` without opening the UI:
+Two actions, each through `CivilistRuntime` without opening the UI:
 
 - **Mark as read** on every message notification.
 - **Reply**, on Android (`RemoteInput`) and iOS (`UNTextInputNotificationAction`): writes the line
@@ -616,7 +616,7 @@ means nothing else changes.
 
 | risk | what to do |
 |---|---|
-| Phase 2 moves the whole object graph, and a missed `remember` leaves two of something | `GizaRuntimeJvmTest`, and Phase 1's grep test flipped to assert one construction site |
+| Phase 2 moves the whole object graph, and a missed `remember` leaves two of something | `CivilistRuntimeJvmTest`, and Phase 1's grep test flipped to assert one construction site |
 | The OS kills a pass mid-commit and leaves a room's MLS state half-written | Already the app's assumption: it can be killed at any time in the foreground too, and each event is filed in its own transaction. The pass adds no new kind of write. Phase 9's deadline test kills mid-fetch on purpose |
 | A notification for every message in history, after reinstall or a new profile | D3, and Phase 14's reinstall check |
 | A notification twice for one line | D2's cursor, advanced only after posting, and notifications replaced in place by room; Phase 0, check 4 |

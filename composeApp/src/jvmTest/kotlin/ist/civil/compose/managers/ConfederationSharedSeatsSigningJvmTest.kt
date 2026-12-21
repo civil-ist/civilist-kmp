@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -15,15 +15,15 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.Confederation
-import mobi.giza.compose.database.model.ConfederationSigningStage
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements
-import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
-import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.Confederation
+import ist.civil.compose.database.model.ConfederationSigningStage
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatements
+import ist.civil.compose.nostr.confederation.ConfederationRitualEvents
+import ist.civil.compose.nostr.confederation.ConfederationSigningEvents
 
 /**
  * A confederation whose people are seated in several of its groups, as admins of related groups

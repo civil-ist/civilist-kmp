@@ -1,4 +1,4 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 expect object AppVersion {
     val versionName: String

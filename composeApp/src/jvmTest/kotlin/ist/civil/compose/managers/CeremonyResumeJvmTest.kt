@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -6,11 +6,11 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.types.DkgApprovalStep
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
 
 /**
  * A ceremony that holds everything it needs and will be sent nothing more moves

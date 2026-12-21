@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
@@ -40,43 +40,43 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.extensions.toFormattedTimeAndDateString
+import ist.civil.compose.extensions.toFormattedTimeAndDateString
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import kotlin.time.Clock
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.new_note
-import mobi.giza.compose.resources.next
-import mobi.giza.compose.resources.something_went_wrong_and_we_were_unable_to_3
-import mobi.giza.compose.resources.the_above_will_be_your_new_note
-import mobi.giza.compose.resources.transmit_note
-import mobi.giza.compose.resources.type_out_what_you_would_like_to_publish
-import mobi.giza.compose.resources.what_s_your_comment_on_the_below
-import mobi.giza.compose.resources.what_s_your_reply_to_the_above
-import mobi.giza.compose.resources.what_vibrations_do_you_want_to_send_out
-import mobi.giza.compose.resources.replying_to
+import ist.civil.compose.resources.new_note
+import ist.civil.compose.resources.next
+import ist.civil.compose.resources.something_went_wrong_and_we_were_unable_to_3
+import ist.civil.compose.resources.the_above_will_be_your_new_note
+import ist.civil.compose.resources.transmit_note
+import ist.civil.compose.resources.type_out_what_you_would_like_to_publish
+import ist.civil.compose.resources.what_s_your_comment_on_the_below
+import ist.civil.compose.resources.what_s_your_reply_to_the_above
+import ist.civil.compose.resources.what_vibrations_do_you_want_to_send_out
+import ist.civil.compose.resources.replying_to
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun WriteNewNoteScreen(
     activeUserPublicKey: HexKey,
-    initialWriteNewNoteUIState: mobi.giza.compose.ui.view.state.WriteNewNoteUIState = mobi.giza.compose.ui.view.state.WriteNewNoteUIState.Loading,
+    initialWriteNewNoteUIState: ist.civil.compose.ui.view.state.WriteNewNoteUIState = ist.civil.compose.ui.view.state.WriteNewNoteUIState.Loading,
     replyToNostrEventId: HexKey?,
     quotedNostrEventId: HexKey?,
     onNostrEventPublished: () -> Unit,
     onNavigateToNostrEvent: (HexKey) -> Unit,
     onNavigateBack: () -> Unit,
-    nostrRepository: mobi.giza.compose.repository.NostrRepository
+    nostrRepository: ist.civil.compose.repository.NostrRepository
 ) {
-    val writeNewNoteViewModel: mobi.giza.compose.ui.view.model.WriteNewNoteViewModel =  viewModel (
-        factory = mobi.giza.compose.ui.view.model.WriteNewNoteViewModel.factory(
+    val writeNewNoteViewModel: ist.civil.compose.ui.view.model.WriteNewNoteViewModel =  viewModel (
+        factory = ist.civil.compose.ui.view.model.WriteNewNoteViewModel.factory(
             activeUserPublicKey = activeUserPublicKey,
             replyToNostrEventId = replyToNostrEventId,
             quotedNostrEventId = quotedNostrEventId,
@@ -113,10 +113,10 @@ fun WriteNewNoteScreen(
             ) {
 
                 when (val writeNewNoteUIState = writeNewNoteViewModel.writeNewNoteUIState) {
-                    is mobi.giza.compose.ui.view.state.WriteNewNoteUIState.Loading -> {
-                        mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator()
+                    is ist.civil.compose.ui.view.state.WriteNewNoteUIState.Loading -> {
+                        ist.civil.compose.ui.composable.widgets.LoadingDataIndicator()
                     }
-                    is mobi.giza.compose.ui.view.state.WriteNewNoteUIState.InputPrompt -> {
+                    is ist.civil.compose.ui.view.state.WriteNewNoteUIState.InputPrompt -> {
 
                         val listState = rememberLazyListState()
 
@@ -195,7 +195,7 @@ fun WriteNewNoteScreen(
                                             )
                                         },
                                         leadingIcon = {
-                                            mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar(
+                                            ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar(
                                                 profile = writeNewNoteUIState.localProfile.profile,
                                                 size = 35.dp
                                             )
@@ -212,8 +212,8 @@ fun WriteNewNoteScreen(
                                         },
                                         outputTransformation = OutputTransformation {
                                             val content = originalText.toString()
-                                            val nostrProfiles = mobi.giza.compose.ui.composable.widgets.content.ContentParser.parse(content.trimEnd('\n', '\r'), emptyMap(), emptyMap(), trimBlankLines = true)
-                                                .filterIsInstance<mobi.giza.compose.ui.composable.widgets.content.ContentSegment.NostrProfileSegment>()
+                                            val nostrProfiles = ist.civil.compose.ui.composable.widgets.content.ContentParser.parse(content.trimEnd('\n', '\r'), emptyMap(), emptyMap(), trimBlankLines = true)
+                                                .filterIsInstance<ist.civil.compose.ui.composable.widgets.content.ContentSegment.NostrProfileSegment>()
                                                 // TODO: We might want to order these profiles by the startIndex so that we can replace the better
 
                                             if (writeNewNoteViewModel.mentionedProfiles.isNotEmpty()) {
@@ -229,7 +229,7 @@ fun WriteNewNoteScreen(
 
                                                         addStyle(
                                                             SpanStyle(
-                                                                color = mobi.giza.compose.ui.composable.widgets.profile.ProfileColor.fromPublicKey(mentionedProfile.publicKey)
+                                                                color = ist.civil.compose.ui.composable.widgets.profile.ProfileColor.fromPublicKey(mentionedProfile.publicKey)
                                                             ),
                                                             nostrProfile.startIndex,
                                                             nostrProfile.startIndex + profileMention.length
@@ -256,7 +256,7 @@ fun WriteNewNoteScreen(
                                                     )
                                                 },
                                                 leadingIcon = {
-                                                    mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar(
+                                                    ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar(
                                                         profile = profile
                                                     )
                                                 },
@@ -311,7 +311,7 @@ fun WriteNewNoteScreen(
                         }
 
                     }
-                    is mobi.giza.compose.ui.view.state.WriteNewNoteUIState.ConfirmNote-> {
+                    is ist.civil.compose.ui.view.state.WriteNewNoteUIState.ConfirmNote-> {
 
                         val listState = rememberLazyListState()
 
@@ -361,7 +361,7 @@ fun WriteNewNoteScreen(
                                         )
                                     }
 
-                                    mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar(
+                                    ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar(
                                         profile = writeNewNoteUIState.localProfile.profile
                                     )
 
@@ -373,9 +373,9 @@ fun WriteNewNoteScreen(
                                         )
                                     }
 
-                                    mobi.giza.compose.ui.composable.widgets.content.RichContent(
+                                    ist.civil.compose.ui.composable.widgets.content.RichContent(
                                         // Hack to have the thing rendered for a preview...
-                                        nostrEvent = mobi.giza.compose.database.model.NostrEvent(
+                                        nostrEvent = ist.civil.compose.database.model.NostrEvent(
                                             id = "",
                                             content = writeNewNoteUIState.text,
                                             sig = "",
@@ -386,8 +386,8 @@ fun WriteNewNoteScreen(
                                         ),
                                         localQuotedNostrEvent = null,
                                         mentionedProfiles = writeNewNoteViewModel.mentionableProfiles.map {
-                                            mobi.giza.compose.database.model.intermdiate.LocalMention(
-                                                mention = mobi.giza.compose.database.model.Mention(
+                                            ist.civil.compose.database.model.intermdiate.LocalMention(
+                                                mention = ist.civil.compose.database.model.Mention(
                                                     mentionedPublicKey = it.publicKey,
                                                     mentioningNostrEventId = ""
                                                 ),
@@ -456,7 +456,7 @@ fun WriteNewNoteScreen(
                         }
 
                     }
-                    is mobi.giza.compose.ui.view.state.WriteNewNoteUIState.Error -> {
+                    is ist.civil.compose.ui.view.state.WriteNewNoteUIState.Error -> {
                         Spacer(
                             modifier = Modifier.weight(1f)
                         )
@@ -482,7 +482,7 @@ fun WriteNewNoteScreen(
 @ConformancePreviews
 @Composable
 private fun WriteNewNoteScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {
@@ -491,10 +491,10 @@ private fun WriteNewNoteScreenPreview() {
                 replyToNostrEventId = null,
                 quotedNostrEventId = null,
                 initialWriteNewNoteUIState =
-                    mobi.giza.compose.ui.view.state.WriteNewNoteUIState.InputPrompt(
+                    ist.civil.compose.ui.view.state.WriteNewNoteUIState.InputPrompt(
 //                        text = "Yes, I did it. So WHAT?!",
-                        inReplyToNostrEvent = mobi.giza.compose.database.model.intermdiate.LocalNostrEvent(
-                            nostrEvent = mobi.giza.compose.database.model.NostrEvent(
+                        inReplyToNostrEvent = ist.civil.compose.database.model.intermdiate.LocalNostrEvent(
+                            nostrEvent = ist.civil.compose.database.model.NostrEvent(
                                 id = "eventId",
                                 pubKey = "publicKey",
                                 content = """Lorem Ipsum is simply dummy text of the printing and typesetting industry. 
@@ -506,14 +506,14 @@ It has survived not only five centuries, but also the leap into electronic types
                                 sig = "",
                                 kind = TextNoteEvent.KIND
                             ),
-                            profile = mobi.giza.compose.database.model.Profile(
+                            profile = ist.civil.compose.database.model.Profile(
                                 publicKey = "pubKey",
                                 displayName = "John Doe",
                                 nostrEventId = "nostrEventId"
                             ),
                         ),
-                        localProfile = mobi.giza.compose.database.model.intermdiate.LocalProfileWithFollowing(
-                            nostrEvent = mobi.giza.compose.database.model.NostrEvent(
+                        localProfile = ist.civil.compose.database.model.intermdiate.LocalProfileWithFollowing(
+                            nostrEvent = ist.civil.compose.database.model.NostrEvent(
                                 id = "eventId",
                                 pubKey = "publicKey",
                                 content = """Lorem Ipsum is simply dummy text of the printing and typesetting industry. 
@@ -525,7 +525,7 @@ It has survived not only five centuries, but also the leap into electronic types
                                 sig = "",
                                 kind = TextNoteEvent.KIND
                             ),
-                            profile = mobi.giza.compose.database.model.Profile(
+                            profile = ist.civil.compose.database.model.Profile(
                                 publicKey = "pubKey",
                                 displayName = "John Doe",
                                 nip05 = "john@doe.com",
@@ -537,7 +537,7 @@ It has survived not only five centuries, but also the leap into electronic types
                 onNostrEventPublished = {},
                 onNavigateToNostrEvent = {},
                 onNavigateBack = {},
-                nostrRepository = mobi.giza.compose.repository.NostrRepository.NO_OP_NOSTR_REPOSITORY
+                nostrRepository = ist.civil.compose.repository.NostrRepository.NO_OP_NOSTR_REPOSITORY
             )
         }
     }

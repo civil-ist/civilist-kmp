@@ -1,13 +1,13 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.RelayUrlInput
-import mobi.giza.compose.nostr.Relays
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.RelayUrlInput
+import ist.civil.compose.nostr.Relays
 
 /**
  * Where the group receives direct messages: a kind 10050 the group signs (D8 of
@@ -40,7 +40,7 @@ object GroupDmRelays {
      * @throws IllegalArgumentException when a relay is not one [RelayUrlInput] accepts: the
      * signers would decline it (`InboxRefusal.RELAYS_SHAPE`), so it is not proposed.
      */
-    suspend fun propose(database: GizaDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey, relays: List<String>): FrostSigningSession {
+    suspend fun propose(database: CivilistDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey, relays: List<String>): FrostSigningSession {
         val normalised = relaysIn(tagsFor(relays)) ?: throw IllegalArgumentException("Every relay has to be a public wss:// address")
         return FrostSigningManager.proposeSigning(
             database = database,
@@ -53,12 +53,12 @@ object GroupDmRelays {
     }
 
     /** The newest 10050 the group signed in [chatRoomId], if it has signed one. */
-    suspend fun signedListOf(database: GizaDatabase, chatRoomId: HexKey): GroupSignedEvent? =
+    suspend fun signedListOf(database: CivilistDatabase, chatRoomId: HexKey): GroupSignedEvent? =
         database.groupSignedEventDao().getByChatRoomIdAndKind(chatRoomId, KIND)
             .filter { it.publicKey.equals(chatRoomId, ignoreCase = true) }
             .maxByOrNull { it.createdAt }
 
     /** Where the group receives messages, or null while it has not opened them. */
-    suspend fun relaysOf(database: GizaDatabase, chatRoomId: HexKey): List<String>? =
+    suspend fun relaysOf(database: CivilistDatabase, chatRoomId: HexKey): List<String>? =
         signedListOf(database, chatRoomId)?.let { relaysIn(it.tags) }
 }

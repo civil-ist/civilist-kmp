@@ -6,7 +6,7 @@
 // set between iosMain and jvmMain, which is a change to how the module is wired rather than to
 // what it does.
 
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import fr.acinq.phoenix.PhoenixGlobal
 import fr.acinq.phoenix.data.DecryptSeedResult
@@ -14,7 +14,7 @@ import fr.acinq.phoenix.data.WalletId
 import fr.acinq.phoenix.managers.SeedManager
 import fr.acinq.phoenix.utils.preferences.UserWalletMetadata
 import kotlinx.coroutines.flow.Flow
-import mobi.giza.compose.extensions.JvmGlobalPrefs
+import ist.civil.compose.extensions.JvmGlobalPrefs
 
 actual fun loadAndDecryptSeed(phoenixGlobal: PhoenixGlobal): DecryptSeedResult {
     return SeedManager.loadAndDecrypt(

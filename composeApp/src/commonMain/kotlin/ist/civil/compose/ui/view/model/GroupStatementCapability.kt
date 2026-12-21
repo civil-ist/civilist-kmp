@@ -1,9 +1,9 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import com.vitorpamplona.marmot.groups.currentGroupState
 import kotlinx.coroutines.CancellationException
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.MarmotProfile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.MarmotProfile
 
 /**
  * Whether a room is one the group can still speak as on nostr: put a profile or a post

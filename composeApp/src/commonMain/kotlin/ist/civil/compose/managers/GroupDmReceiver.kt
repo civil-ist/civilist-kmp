@@ -1,6 +1,6 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
-import mobi.giza.compose.nostr.DisappearingMessages
+import ist.civil.compose.nostr.DisappearingMessages
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -9,17 +9,17 @@ import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.GroupDmMessage
-import mobi.giza.compose.database.model.GroupDmWrap
-import mobi.giza.compose.database.model.GroupDmWrapState
-import mobi.giza.compose.database.model.GroupEcdhRoundState
-import mobi.giza.compose.nostr.groupdm.EcdhPurpose
-import mobi.giza.compose.nostr.groupdm.Evidence
-import mobi.giza.compose.nostr.groupdm.GroupDmConversation
-import mobi.giza.compose.nostr.groupdm.GroupDmSeal
-import mobi.giza.compose.nostr.groupdm.GroupEcdhPayload
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.GroupDmMessage
+import ist.civil.compose.database.model.GroupDmWrap
+import ist.civil.compose.database.model.GroupDmWrapState
+import ist.civil.compose.database.model.GroupEcdhRoundState
+import ist.civil.compose.nostr.groupdm.EcdhPurpose
+import ist.civil.compose.nostr.groupdm.Evidence
+import ist.civil.compose.nostr.groupdm.GroupDmConversation
+import ist.civil.compose.nostr.groupdm.GroupDmSeal
+import ist.civil.compose.nostr.groupdm.GroupEcdhPayload
 
 /**
  * A room whose mail this device reads: where to ask for it, and the newest wrap already in
@@ -55,7 +55,7 @@ object GroupDmReceiver {
      * Whether this device reads [chatRoomId]'s mail: the feature on, its member a current
      * admin holding a share, and the group has signed where it receives messages (D7, D8).
      */
-    suspend fun readsFor(database: GizaDatabase, chatRoomId: HexKey, userPublicKey: HexKey): Boolean {
+    suspend fun readsFor(database: CivilistDatabase, chatRoomId: HexKey, userPublicKey: HexKey): Boolean {
         if (!ExperimentalFeatures.groupDirectMessages) return false
         val room = database.chatRoomDao().findChatRoomById(chatRoomId) ?: return false
         if (room.chatRoom.userPublicKey != userPublicKey) return false
@@ -67,14 +67,14 @@ object GroupDmReceiver {
     }
 
     /** Whether one of the group inbox's keys this device holds opens [wrap] (docs/group-inbox.md). */
-    private suspend fun opensWithInboxKey(database: GizaDatabase, roomId: HexKey, userPublicKey: HexKey, wrap: Event): Boolean {
+    private suspend fun opensWithInboxKey(database: CivilistDatabase, roomId: HexKey, userPublicKey: HexKey, wrap: Event): Boolean {
         if (!ExperimentalFeatures.groupInbox) return false
         val secrets = database.inboxKeyDao().getKeys(roomId, userPublicKey).mapNotNull { it.secretKey?.hexToByteArray() }
-        return secrets.isNotEmpty() && mobi.giza.compose.nostr.inbox.InboxWrap.open(wrap, secrets) != null
+        return secrets.isNotEmpty() && ist.civil.compose.nostr.inbox.InboxWrap.open(wrap, secrets) != null
     }
 
     /** The room a wrap is addressed to, among those this device reads for. */
-    suspend fun roomFor(database: GizaDatabase, wrap: Event, userPublicKey: HexKey): HexKey? {
+    suspend fun roomFor(database: CivilistDatabase, wrap: Event, userPublicKey: HexKey): HexKey? {
         if (wrap.kind != GiftWrapEvent.KIND) return null
         return wrap.tags.filter { it.size >= 2 && it[0] == "p" }.map { it[1].lowercase() }.distinct()
             .firstOrNull { readsFor(database, it, userPublicKey) }
@@ -84,7 +84,7 @@ object GroupDmReceiver {
      * A wrap from a relay: into the ledger of the room it is addressed to, if this device reads
      * for one, and moved as far as it can go. Whether it was the group's. Redelivery is a no-op.
      */
-    suspend fun receive(database: GizaDatabase, wrap: Event, userPublicKey: HexKey, nostrPrivateKey: ByteArray): Boolean {
+    suspend fun receive(database: CivilistDatabase, wrap: Event, userPublicKey: HexKey, nostrPrivateKey: ByteArray): Boolean {
         val roomId = roomFor(database, wrap, userPublicKey) ?: return false
         // The group's NIP-4E inbox key opens what a decoupled sender wrote, at once and with no
         // round: it is tried first, and a round is opened only for what it cannot open
@@ -108,7 +108,7 @@ object GroupDmReceiver {
      * seals whose key is not kept, and files every message whose keys are in hand. Returns
      * whether it changed anything, so the sweep knows to go round again.
      */
-    suspend fun step(database: GizaDatabase, context: GroupEcdhManager.RoomContext): Boolean {
+    suspend fun step(database: CivilistDatabase, context: GroupEcdhManager.RoomContext): Boolean {
         val dao = database.groupDmDao()
         var changed = false
 
@@ -174,7 +174,7 @@ object GroupDmReceiver {
      * A rumor into its conversation, once: the same rumor in two wraps is one message. A rumor
      * that is not kind 14 is filed as one the screen cannot show yet, not dropped.
      */
-    private suspend fun file(database: GizaDatabase, roomId: HexKey, rumor: Event, wrapId: HexKey) {
+    private suspend fun file(database: CivilistDatabase, roomId: HexKey, rumor: Event, wrapId: HexKey) {
         val inserted = database.groupDmDao().insertMessage(
             GroupDmMessage(
                 rumorId = rumor.id,
@@ -197,7 +197,7 @@ object GroupDmReceiver {
      * device's own: the group cut it off from new mail the moment the removal landed (D4).
      * Returns whether it forgot anything.
      */
-    suspend fun forgetIfRemoved(database: GizaDatabase, chatRoomId: HexKey, userPublicKey: HexKey): Boolean {
+    suspend fun forgetIfRemoved(database: CivilistDatabase, chatRoomId: HexKey, userPublicKey: HexKey): Boolean {
         val admins = RoomAdmins.of(database, chatRoomId)?.admins ?: return false
         if (userPublicKey in admins) return false
         val dao = database.groupDmDao()
@@ -207,7 +207,7 @@ object GroupDmReceiver {
         dao.wipeRoom(chatRoomId)
         database.scrubFreedPages()
         database.chatMessageDao().upsert(
-            mobi.giza.compose.database.model.ChatMessage(
+            ist.civil.compose.database.model.ChatMessage(
                 senderPublicKey = userPublicKey,
                 isUserMessage = true,
                 giftWrapPayloadId = null,
@@ -215,7 +215,7 @@ object GroupDmReceiver {
                 marmotInnerEventId = null,
                 chatRoomId = chatRoomId,
                 content = "You are no longer an admin, so this device forgot the group's direct messages",
-                messageType = mobi.giza.compose.database.model.ChatMessage.TYPE_GROUP_DM_FORGOTTEN,
+                messageType = ist.civil.compose.database.model.ChatMessage.TYPE_GROUP_DM_FORGOTTEN,
             )
         )
         logger.i { "Forgot ${chatRoomId.take(8)}'s direct messages: no longer an admin" }
@@ -226,7 +226,7 @@ object GroupDmReceiver {
      * What [ledger] waits on: how many more admins have to answer its open round, and which
      * current admins have not. Read from public rows only, so a screen can show it.
      */
-    suspend fun waitingOn(database: GizaDatabase, roomId: HexKey, ledger: GroupDmWrap): Pair<Int, List<HexKey>> {
+    suspend fun waitingOn(database: CivilistDatabase, roomId: HexKey, ledger: GroupDmWrap): Pair<Int, List<HexKey>> {
         val key = FrostSigningManager.completedKey(database, roomId) ?: return 0 to emptyList()
         val shares = ShareGenerations.active(database, key)
         val roomAdmins = RoomAdmins.of(database, roomId)?.admins.orEmpty()

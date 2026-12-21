@@ -1,4 +1,4 @@
-package mobi.giza.compose.cryptography.storedsecret
+package ist.civil.compose.cryptography.storedsecret
 
 import java.io.File
 import kotlin.test.Test
@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
  */
 class StoredSecretSourceJvmTest {
     private val root = File("src").takeIf { it.resolve("commonMain").isDirectory } ?: File("composeApp/src")
-    private val base = root.resolve("commonMain/kotlin/mobi/giza/compose")
+    private val base = root.resolve("commonMain/kotlin/ist/civil/compose")
 
     private val sources: Map<String, String> =
         (base.resolve("cryptography/storedsecret").listFiles { f -> f.extension == "kt" }!!.toList() +

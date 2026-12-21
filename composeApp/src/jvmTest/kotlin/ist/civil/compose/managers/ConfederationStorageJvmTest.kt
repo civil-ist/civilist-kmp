@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -7,9 +7,9 @@ import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.Nip01Crypto
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,22 +18,22 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.types.FrostSigningSubject
-import mobi.giza.compose.nostr.confederation.ConfederationProposalState
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.types.FrostSigningSubject
+import ist.civil.compose.nostr.confederation.ConfederationProposalState
 
 /**
  * Filing the confederation's statements, and reading a proposal's state back
  * (docs/confederation.md, Phase 4, with docs/confederation-without-coordinator.md's statements).
  */
 class ConfederationStorageJvmTest {
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
     @AfterTest
     fun close() = db.close()
@@ -192,22 +192,22 @@ class ConfederationStorageJvmTest {
 
     // ---- docs/confederation-dkg-inboxes.md, Phase 2: what a ceremony hears -------------------
 
-    private fun heard(id: Char, session: Char, at: kotlin.time.Instant) = mobi.giza.compose.database.model.ConfederationCeremonyHeard(
+    private fun heard(id: Char, session: Char, at: kotlin.time.Instant) = ist.civil.compose.database.model.ConfederationCeremonyHeard(
         id = id.toString().repeat(64), proposalId = proposal.id, sessionId = session.toString().repeat(64),
-        kind = mobi.giza.compose.nostr.confederation.ConfederationRitualEvents.HOST_KEYS, pubKey = npub(21), eventJson = "{}", heardAt = at,
+        kind = ist.civil.compose.nostr.confederation.ConfederationRitualEvents.HOST_KEYS, pubKey = npub(21), eventJson = "{}", heardAt = at,
     )
 
     @Test
     fun `a ceremony's heard messages stay while it runs, and go once it ends or is long unclaimed`() = runBlocking<Unit> {
         val dao = db.confederationCeremonyDao()
-        fun ceremony(id: Char, stage: mobi.giza.compose.database.model.ConfederationCeremonyStage) = mobi.giza.compose.database.model.ConfederationCeremony(
+        fun ceremony(id: Char, stage: ist.civil.compose.database.model.ConfederationCeremonyStage) = ist.civil.compose.database.model.ConfederationCeremony(
             id = id.toString().repeat(64), proposalId = proposal.id, userPublicKey = npub(21), basisJson = "{}", stage = stage,
         )
-        dao.upsert(ceremony('1', mobi.giza.compose.database.model.ConfederationCeremonyStage.DEALING))
-        dao.upsert(ceremony('2', mobi.giza.compose.database.model.ConfederationCeremonyStage.FAILED))
+        dao.upsert(ceremony('1', ist.civil.compose.database.model.ConfederationCeremonyStage.DEALING))
+        dao.upsert(ceremony('2', ist.civil.compose.database.model.ConfederationCeremonyStage.FAILED))
 
         val now = kotlin.time.Instant.fromEpochSeconds(1_800_000_000)
-        val old = now - with(kotlin.time.Duration) { (mobi.giza.compose.nostr.DisappearingMessages.CEREMONY_FLOOR + 3_600).seconds }
+        val old = now - with(kotlin.time.Duration) { (ist.civil.compose.nostr.DisappearingMessages.CEREMONY_FLOOR + 3_600).seconds }
         dao.insertCeremonyHeard(heard('a', '1', old))
         dao.insertCeremonyHeard(heard('b', '2', now))
         dao.insertCeremonyHeard(heard('c', '3', old))

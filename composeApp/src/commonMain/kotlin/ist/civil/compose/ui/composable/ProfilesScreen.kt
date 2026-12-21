@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,22 +13,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.loading_profiles
-import mobi.giza.compose.resources.profiles
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.loading_profiles
+import ist.civil.compose.resources.profiles
 import fr.acinq.phoenix.data.WalletId
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.wallet.AddProfileRows
-import mobi.giza.compose.ui.composable.widgets.wallet.WalletsSelector
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.ProfilesViewModel
-import mobi.giza.compose.ui.view.state.ProfilesUIState
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.wallet.AddProfileRows
+import ist.civil.compose.ui.composable.widgets.wallet.WalletsSelector
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.ProfilesViewModel
+import ist.civil.compose.ui.view.state.ProfilesUIState
 
 /**
  * The profiles on this device -- the one that is open above a divider, the others

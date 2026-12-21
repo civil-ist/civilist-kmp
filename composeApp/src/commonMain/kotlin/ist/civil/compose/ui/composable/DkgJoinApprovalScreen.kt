@@ -1,10 +1,10 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.this_subgroup_s_wallet_is_to_be_guarded
-import mobi.giza.compose.database.model.isGuardedSubgroup
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.you_already_share_with_these_people_this_makes_a_separate_group
+import ist.civil.compose.resources.this_subgroup_s_wallet_is_to_be_guarded
+import ist.civil.compose.database.model.isGuardedSubgroup
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.you_already_share_with_these_people_this_makes_a_separate_group
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,25 +12,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import mobi.giza.compose.database.model.types.DkgApprovalStep
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.DkgRepository
+import ist.civil.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.DkgRepository
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.identity.Identity
+import ist.civil.compose.identity.Identity
 import kotlinx.coroutines.flow.StateFlow
-import mobi.giza.compose.resources.join_the_ceremony
-import mobi.giza.compose.resources.join_the_key_ceremony_question
-import mobi.giza.compose.resources.nothing_has_been_published_from_this_device_yet_declining
-import mobi.giza.compose.resources.once_everyone_has_joined_your_device_contributes_to
-import mobi.giza.compose.resources.s_is_creating_a_shared_key_that_takes
-import mobi.giza.compose.resources.taking_part_with_these_members
-import mobi.giza.compose.resources.the_ceremony_cannot_finish_until_every_member_has
-import mobi.giza.compose.resources.this_group
-import mobi.giza.compose.resources.you
-import mobi.giza.compose.resources.your_device_publishes_the_key_it_will_be
-import mobi.giza.compose.resources.your_share_of_the_key_never_leaves_this
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.managers.MarmotGroupName
+import ist.civil.compose.resources.join_the_ceremony
+import ist.civil.compose.resources.join_the_key_ceremony_question
+import ist.civil.compose.resources.nothing_has_been_published_from_this_device_yet_declining
+import ist.civil.compose.resources.once_everyone_has_joined_your_device_contributes_to
+import ist.civil.compose.resources.s_is_creating_a_shared_key_that_takes
+import ist.civil.compose.resources.taking_part_with_these_members
+import ist.civil.compose.resources.the_ceremony_cannot_finish_until_every_member_has
+import ist.civil.compose.resources.this_group
+import ist.civil.compose.resources.you
+import ist.civil.compose.resources.your_device_publishes_the_key_it_will_be
+import ist.civil.compose.resources.your_share_of_the_key_never_leaves_this
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.managers.MarmotGroupName
 
 /**
  * Asks whether to join a shared key ceremony somebody else opened.

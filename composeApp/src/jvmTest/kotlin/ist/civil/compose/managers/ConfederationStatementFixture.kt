@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -6,11 +6,11 @@ import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.Nip01Crypto
 import fr.acinq.bitcoin.PrivateKey
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.confederation.ConfederationAdminList
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationStatements
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.confederation.ConfederationAdminList
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationStatements
 
 /**
  * Statements groups send each other, without a network to send them on
@@ -67,6 +67,6 @@ object ConfederationStatementFixture {
     }
 
     /** Files [rumor] on [db] as [by]'s inbox would, opened in the room [inboxRoomId]. */
-    suspend fun file(db: GizaDatabase, by: PrivateKey, rumor: Event, inboxRoomId: String? = null): Boolean =
+    suspend fun file(db: CivilistDatabase, by: PrivateKey, rumor: Event, inboxRoomId: String? = null): Boolean =
         ConfederationManager.recordStatement(db, rumor, seal(by, rumor), inboxRoomId)
 }

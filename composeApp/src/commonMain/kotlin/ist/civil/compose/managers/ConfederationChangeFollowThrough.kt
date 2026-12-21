@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -15,11 +15,11 @@ import kotlin.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ConfederationSigningAttempt
-import mobi.giza.compose.database.model.ConfederationSigningStage
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationChangeState
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ConfederationSigningAttempt
+import ist.civil.compose.database.model.ConfederationSigningStage
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationChangeState
 
 /**
  * From a proposal its groups endorsed -- a profile, a post, the charter -- to the confederation's
@@ -41,7 +41,7 @@ object ConfederationChangeFollowThrough {
     private val LOOK_AGAIN: Duration = 1.minutes
 
     /** Looks at every change this device holds, every [LOOK_AGAIN], for as long as it runs. */
-    suspend fun observe(database: GizaDatabase, keyPair: KeyPair, actor: ConfederationActor? = null) {
+    suspend fun observe(database: CivilistDatabase, keyPair: KeyPair, actor: ConfederationActor? = null) {
         val activeActor = actor ?: keyPair.privKey?.let(ConfederationActor::local) ?: return
         val me = keyPair.pubKey.toHexKey()
         while (true) {
@@ -54,11 +54,11 @@ object ConfederationChangeFollowThrough {
     }
 
     /** One look at every change this device holds. Returns the attempts it started. */
-    suspend fun sweep(database: GizaDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray, now: Instant = Clock.System.now()): List<ConfederationSigningAttempt> =
+    suspend fun sweep(database: CivilistDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray, now: Instant = Clock.System.now()): List<ConfederationSigningAttempt> =
         sweep(database, userPublicKey, ConfederationActor.local(nostrPrivateKey), now)
 
     /** Suspending [ConfederationActor] variant supporting both local keys and NIP-46 remote signers. */
-    suspend fun sweep(database: GizaDatabase, userPublicKey: HexKey, actor: ConfederationActor, now: Instant = Clock.System.now()): List<ConfederationSigningAttempt> =
+    suspend fun sweep(database: CivilistDatabase, userPublicKey: HexKey, actor: ConfederationActor, now: Instant = Clock.System.now()): List<ConfederationSigningAttempt> =
         database.confederationDao().getChanges().mapNotNull { row ->
             runCatching { takeNextStep(database, row.id, userPublicKey, actor, now) }
                 .onFailure { if (it is CancellationException) throw it; logger.e("Could not follow ${row.id.take(8)} through", it) }
@@ -70,7 +70,7 @@ object ConfederationChangeFollowThrough {
      * returns the attempt it started; null when there is nothing to do here yet.
      */
     suspend fun takeNextStep(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         changeId: HexKey,
         userPublicKey: HexKey,
         nostrPrivateKey: ByteArray,
@@ -79,7 +79,7 @@ object ConfederationChangeFollowThrough {
 
     /** Suspending [ConfederationActor] variant of [takeNextStep]. */
     suspend fun takeNextStep(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         changeId: HexKey,
         userPublicKey: HexKey,
         actor: ConfederationActor,
@@ -133,7 +133,7 @@ object ConfederationChangeFollowThrough {
     }
 
     /** When the [threshold]-th of [voucherIds] reached this device: the moment the change could be signed. */
-    private suspend fun arrivalOfThreshold(database: GizaDatabase, confederationId: HexKey, voucherIds: Set<HexKey>, threshold: Int): Instant? =
+    private suspend fun arrivalOfThreshold(database: CivilistDatabase, confederationId: HexKey, voucherIds: Set<HexKey>, threshold: Int): Instant? =
         database.confederationDao().getEventsForConfederation(confederationId)
             .filter { it.kind == ConfederationKinds.VOUCHER && it.id in voucherIds }
             .map { it.receivedAt }

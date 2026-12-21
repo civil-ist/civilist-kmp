@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.repository
+package ist.civil.compose.database.repository
 
 import co.touchlab.kermit.Logger
 import kotlinx.coroutines.NonCancellable
@@ -32,21 +32,21 @@ import com.vitorpamplona.quartz.nip25Reactions.ReactionEvent
 import com.vitorpamplona.quartz.nip31Alts.AltTag
 import com.vitorpamplona.quartz.nip50Search.SearchRelayListEvent
 import com.vitorpamplona.quartz.nip51Lists.relayLists.FavoriteRelayListEvent
-import mobi.giza.compose.database.GENESIS_AT
-import mobi.giza.compose.database.dao.NostrEventDao
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.BroadcastStatus
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.MarmotCommitResult
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.UnsignedNostrEvent
-import mobi.giza.compose.database.model.intermdiate.LocalAccount
-import mobi.giza.compose.database.model.intermdiate.LocalBroadcastNostrEventRequest
-import mobi.giza.compose.database.model.types.SynchronizationFilter
-import mobi.giza.compose.database.query.NostrEventFilterQuery
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.Relays
+import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.dao.NostrEventDao
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.BroadcastStatus
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.MarmotCommitResult
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.UnsignedNostrEvent
+import ist.civil.compose.database.model.intermdiate.LocalAccount
+import ist.civil.compose.database.model.intermdiate.LocalBroadcastNostrEventRequest
+import ist.civil.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.database.query.NostrEventFilterQuery
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.Relays
 // NIP-51 has two RelayTag classes with identical `assemble` signatures: the generic list one
 // uses "r", while the relay-list events (kind 10007 search, kind 10012 feeds) parse "relay".
 // Importing the wrong one compiled cleanly and produced lists nothing could read back.
@@ -64,28 +64,28 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.dao.MarmotOutboundDao
-import mobi.giza.compose.database.dao.StoreNostrEventOutcome
-import mobi.giza.compose.managers.ChillDkgRitualManager
-import mobi.giza.compose.managers.ConfederationActor
-import mobi.giza.compose.managers.ConfederationRitualManager
-import mobi.giza.compose.managers.ConfederationSigningManager
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.managers.ShareRefreshManager
-import mobi.giza.compose.managers.StoredSecretManager
-import mobi.giza.compose.managers.InboxKeyRitualManager
-import mobi.giza.compose.managers.InboxRotation
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.dao.MarmotOutboundDao
+import ist.civil.compose.database.dao.StoreNostrEventOutcome
+import ist.civil.compose.managers.ChillDkgRitualManager
+import ist.civil.compose.managers.ConfederationActor
+import ist.civil.compose.managers.ConfederationRitualManager
+import ist.civil.compose.managers.ConfederationSigningManager
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.managers.ShareRefreshManager
+import ist.civil.compose.managers.StoredSecretManager
+import ist.civil.compose.managers.InboxKeyRitualManager
+import ist.civil.compose.managers.InboxRotation
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import kotlinx.coroutines.CancellationException
-import mobi.giza.compose.database.model.PreOpenedGiftWrap
-import mobi.giza.compose.database.model.PendingMarmotDirectMessage
-import mobi.giza.compose.database.model.deferredRemoteDirectMessageMutex
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.nostr.MarmotDirectMessage
-import mobi.giza.compose.nostr.normalizedRelayComparisonKey
+import ist.civil.compose.database.model.PreOpenedGiftWrap
+import ist.civil.compose.database.model.PendingMarmotDirectMessage
+import ist.civil.compose.database.model.deferredRemoteDirectMessageMutex
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.nostr.MarmotDirectMessage
+import ist.civil.compose.nostr.normalizedRelayComparisonKey
 
 /**
  * @param activeIdentity whose requests the two fetch queues are stamped with. Every
@@ -95,10 +95,10 @@ import mobi.giza.compose.nostr.normalizedRelayComparisonKey
  *   and is what a test that has no identity gets.
  */
 class DatabaseNostrRepository(
-    private val database: mobi.giza.compose.database.GizaDatabase,
+    private val database: ist.civil.compose.database.CivilistDatabase,
     private val scope: CoroutineScope,
     private val activeIdentity: StateFlow<Identity?> = MutableStateFlow(null),
-): mobi.giza.compose.repository.NostrRepository, mobi.giza.compose.repository.RelayRepository {
+): ist.civil.compose.repository.NostrRepository, ist.civil.compose.repository.RelayRepository {
     companion object {
         const val TAG = "DatabaseNostrRepository"
 
@@ -145,14 +145,14 @@ class DatabaseNostrRepository(
     override suspend fun observeRelation(
         publicKey: HexKey,
         activePublicKey: HexKey
-    ): Flow<List<mobi.giza.compose.database.model.Connection>> {
+    ): Flow<List<ist.civil.compose.database.model.Connection>> {
         return database.connectionDao().observeRelation(
             alicePublicKey = publicKey,
             bobPublicKey = activePublicKey
         )
     }
 
-    override suspend fun deleteConnection(connection: mobi.giza.compose.database.model.Connection) {
+    override suspend fun deleteConnection(connection: ist.civil.compose.database.model.Connection) {
         database.connectionDao().delete(connection)
     }
 
@@ -179,11 +179,11 @@ class DatabaseNostrRepository(
         ) > 0
     }
 
-    override suspend fun observePendingSynchronizeNostrEventRequests(ownerPublicKey: HexKey): Flow<mobi.giza.compose.database.model.SynchronizeNostrEventRequest?> {
+    override suspend fun observePendingSynchronizeNostrEventRequests(ownerPublicKey: HexKey): Flow<ist.civil.compose.database.model.SynchronizeNostrEventRequest?> {
         return database.synchronizeNostrEventRequestDao().observeSynchronizeNostrEventRequestsByStatusFor("pending", ownerPublicKey)
     }
 
-    override suspend fun observePendingNegentropySynchronizeRequests(ownerPublicKey: HexKey): Flow<mobi.giza.compose.database.model.NegentropySynchronizeRequest?> {
+    override suspend fun observePendingNegentropySynchronizeRequests(ownerPublicKey: HexKey): Flow<ist.civil.compose.database.model.NegentropySynchronizeRequest?> {
         return database.negentropySynchronizeRequestDao().observeNegentropySynchronizeRequestsByStatusFor("pending", ownerPublicKey)
     }
 
@@ -286,7 +286,7 @@ class DatabaseNostrRepository(
                                 )
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                            } catch (e: ist.civil.compose.security.DatabaseStateRollbackException) {
                                 throw e
                             } catch (e: Throwable) {
                                 wrapFailedBestEffort = true
@@ -540,8 +540,8 @@ class DatabaseNostrRepository(
         publicKey: HexKey,
         mentionedPublicKeys: List<HexKey>,
         textInput: String,
-        inReplyToNostrEvent: mobi.giza.compose.database.model.intermdiate.LocalNostrEvent?,
-        quotedNostrEvent: mobi.giza.compose.database.model.intermdiate.LocalNostrEvent?,
+        inReplyToNostrEvent: ist.civil.compose.database.model.intermdiate.LocalNostrEvent?,
+        quotedNostrEvent: ist.civil.compose.database.model.intermdiate.LocalNostrEvent?,
         onError: () -> Unit,
         onSuccess: () -> Unit
     ) {
@@ -834,7 +834,7 @@ class DatabaseNostrRepository(
                     )
                 val broadcastNostrEventReceiptId = existingReceipt?.id
                     ?: database.broadcastNostrEventReceiptDao().upsert(
-                        mobi.giza.compose.database.model.BroadcastNostrEventReceipt(
+                        ist.civil.compose.database.model.BroadcastNostrEventReceipt(
                             nostrEventId = target.nostrEventId,
                             unsignedNostrEventId = target.unsignedNostrEventId,
                             isAccepted = true,
@@ -853,7 +853,7 @@ class DatabaseNostrRepository(
                         )
                     if (existingRelation == null) {
                         database.chatMessageBroadcastNostrEventReceiptRelationDao().upsert(
-                            mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation(
+                            ist.civil.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation(
                                 chatMessageId = chatMessageBroadcastNostrEventRequestRelation.chatMessageId,
                                 broadcastNostrEventReceiptId = broadcastNostrEventReceiptId
                             )
@@ -942,7 +942,7 @@ class DatabaseNostrRepository(
                     obligationId = obligationId,
                     commitEventId = marmotCommitResult.id,
                 )
-                if (outcome == mobi.giza.compose.managers.MarmotEngine.CommitApplyOutcome.NOT_APPLICABLE) {
+                if (outcome == ist.civil.compose.managers.MarmotEngine.CommitApplyOutcome.NOT_APPLICABLE) {
                     val refreshed = database.marmotCommitResultDao().getMarmotCommitRequestById(nostrEventId)
                         ?: marmotCommitResult
                     markCommitSupersededLocked(refreshed, announceIfNewlySuperseded = true)
@@ -962,7 +962,7 @@ class DatabaseNostrRepository(
                     obligationBytes = marmotCommitResult.rejectedObligationBytes,
                     commitEventId = marmotCommitResult.id,
                 )
-                if (outcome == mobi.giza.compose.managers.MarmotEngine.CommitApplyOutcome.NOT_APPLICABLE) {
+                if (outcome == ist.civil.compose.managers.MarmotEngine.CommitApplyOutcome.NOT_APPLICABLE) {
                     val refreshed = database.marmotCommitResultDao().getMarmotCommitRequestById(nostrEventId)
                         ?: marmotCommitResult
                     markCommitSupersededLocked(refreshed, announceIfNewlySuperseded = true)
@@ -1227,7 +1227,7 @@ class DatabaseNostrRepository(
         }
     }
 
-    override suspend fun synchronizeNostrEventRequestProcessed(synchronizeNostrEventRequest: mobi.giza.compose.database.model.SynchronizeNostrEventRequest) {
+    override suspend fun synchronizeNostrEventRequestProcessed(synchronizeNostrEventRequest: ist.civil.compose.database.model.SynchronizeNostrEventRequest) {
         database.synchronizeNostrEventRequestDao().upsert(
             synchronizeNostrEventRequest.copy(
                 status = "sent",
@@ -1236,15 +1236,15 @@ class DatabaseNostrRepository(
         )
     }
 
-    override suspend fun synchronizeNostrEventRequestCompleted(synchronizeNostrEventRequest: mobi.giza.compose.database.model.SynchronizeNostrEventRequest) {
+    override suspend fun synchronizeNostrEventRequestCompleted(synchronizeNostrEventRequest: ist.civil.compose.database.model.SynchronizeNostrEventRequest) {
         database.synchronizeNostrEventRequestDao().markCompleteIfSent(
             id = synchronizeNostrEventRequest.id,
-            status = mobi.giza.compose.nostr.SignInSync.STATUS_COMPLETE,
+            status = ist.civil.compose.nostr.SignInSync.STATUS_COMPLETE,
             updatedAt = Clock.System.now(),
         )
     }
 
-    override suspend fun negentropySynchronizeRequestProcessed(negentropySynchronizeRequest: mobi.giza.compose.database.model.NegentropySynchronizeRequest) {
+    override suspend fun negentropySynchronizeRequestProcessed(negentropySynchronizeRequest: ist.civil.compose.database.model.NegentropySynchronizeRequest) {
         database.negentropySynchronizeRequestDao().upsert(
             negentropySynchronizeRequest.copy(
                 status = "sent",
@@ -1253,7 +1253,7 @@ class DatabaseNostrRepository(
         )
     }
 
-    override suspend fun saveBroadcastReceipt(broadcastNostrEventReceipt: mobi.giza.compose.database.model.BroadcastNostrEventReceipt) {
+    override suspend fun saveBroadcastReceipt(broadcastNostrEventReceipt: ist.civil.compose.database.model.BroadcastNostrEventReceipt) {
         database.broadcastNostrEventReceiptDao().upsert(
             broadcastNostrEventReceipt
         )
@@ -1286,7 +1286,7 @@ class DatabaseNostrRepository(
                     database.nostrDao().persistRemoteDirectMessage(work, activeKeyPair, delivery)
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                } catch (e: ist.civil.compose.security.DatabaseStateRollbackException) {
                     throw e
                 } catch (e: Throwable) {
                     // No final chat row is written, so signer-aware reindexing can retry this event.
@@ -1418,7 +1418,7 @@ class DatabaseNostrRepository(
                         )
                     if (existingReceipt == null) {
                         database.broadcastNostrEventReceiptDao().upsert(
-                            mobi.giza.compose.database.model.BroadcastNostrEventReceipt(
+                            ist.civil.compose.database.model.BroadcastNostrEventReceipt(
                                 nostrEventId = nostrEvent.id,
                                 unsignedNostrEventId = nostrEvent.unsignedNostrEventId,
                                 isAccepted = true,
@@ -1504,7 +1504,7 @@ class DatabaseNostrRepository(
                 )
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            } catch (e: ist.civil.compose.security.DatabaseStateRollbackException) {
                 throw e
             } catch (e: Throwable) {
                 logger.w("Could not auto-replay unresolved group events for $chatRoomId: ${e.message}")
@@ -1541,7 +1541,7 @@ class DatabaseNostrRepository(
 
     override suspend fun saveNostrEvent(
         nostrEvent: NostrEvent,
-        synchronizeNostrEventRequest: mobi.giza.compose.database.model.SynchronizeNostrEventRequest,
+        synchronizeNostrEventRequest: ist.civil.compose.database.model.SynchronizeNostrEventRequest,
         synchronizationRelayURLs: List<String>,
         activeKeyPair: KeyPair,
     ) {
@@ -1583,7 +1583,7 @@ class DatabaseNostrRepository(
                 )
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            } catch (e: ist.civil.compose.security.DatabaseStateRollbackException) {
                 throw e
             } catch (e: Throwable) {
                 logger.e("Failed to save nostrEvent ${nostrEvent.id}", e)
@@ -1603,7 +1603,7 @@ class DatabaseNostrRepository(
 
     override suspend fun saveNostrEvent(
         nostrEvent: NostrEvent,
-        negentropySynchronizeRequest: mobi.giza.compose.database.model.NegentropySynchronizeRequest,
+        negentropySynchronizeRequest: ist.civil.compose.database.model.NegentropySynchronizeRequest,
         synchronizationRelayURLs: List<String>,
         activeKeyPair: KeyPair
     ) {
@@ -1647,7 +1647,7 @@ class DatabaseNostrRepository(
                 )
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            } catch (e: ist.civil.compose.security.DatabaseStateRollbackException) {
                 throw e
             } catch (e: Throwable) {
                 logger.e("Failed to save nostr event ${nostrEvent.id}", e)
@@ -1702,7 +1702,7 @@ class DatabaseNostrRepository(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            } catch (e: ist.civil.compose.security.DatabaseStateRollbackException) {
                 throw e
             } catch (e: Throwable) {
                 logger.e("Failed to save nostr event ${nostrEvent.id}", e)
@@ -1725,7 +1725,7 @@ class DatabaseNostrRepository(
      * queued while nothing is active stays nobody's, which any identity may drain.
      */
     override suspend fun queueSynchronizeNostrEvent(
-        synchronizeNostrEventRequests: List<mobi.giza.compose.database.model.SynchronizeNostrEventRequest>,
+        synchronizeNostrEventRequests: List<ist.civil.compose.database.model.SynchronizeNostrEventRequest>,
     ) {
         val owner = activeIdentity.value?.nostrPublicKey
         database.synchronizeNostrEventRequestDao().insert(
@@ -1733,7 +1733,7 @@ class DatabaseNostrRepository(
         )
     }
 
-    override suspend fun queueNegentropySynchronizeRequest(negentropySynchronizeRequests: List<mobi.giza.compose.database.model.NegentropySynchronizeRequest>) {
+    override suspend fun queueNegentropySynchronizeRequest(negentropySynchronizeRequests: List<ist.civil.compose.database.model.NegentropySynchronizeRequest>) {
         val owner = activeIdentity.value?.nostrPublicKey
         database.negentropySynchronizeRequestDao().insert(
             negentropySynchronizeRequests.map { it.copy(ownerPublicKey = it.ownerPublicKey ?: owner) }
@@ -1754,7 +1754,7 @@ class DatabaseNostrRepository(
         )
     }
 
-    override suspend fun observeNostrFeed(): Flow<List<mobi.giza.compose.database.model.intermdiate.LocalNostrEvent>> {
+    override suspend fun observeNostrFeed(): Flow<List<ist.civil.compose.database.model.intermdiate.LocalNostrEvent>> {
         return database.nostrEventDao().observeNostrEvents(
             kinds = arrayOf(
                 TextNoteEvent.KIND,
@@ -1765,7 +1765,7 @@ class DatabaseNostrRepository(
         )
     }
 
-    override suspend fun observeNostrFeed(synchronizationFilter: SynchronizationFilter): Flow<List<mobi.giza.compose.database.model.intermdiate.LocalNostrEvent>> {
+    override suspend fun observeNostrFeed(synchronizationFilter: SynchronizationFilter): Flow<List<ist.civil.compose.database.model.intermdiate.LocalNostrEvent>> {
         return when {
             synchronizationFilter.kinds != null && synchronizationFilter.search != null -> {
                 logger.d("observeFilteredNostrEvents: $synchronizationFilter")
@@ -1814,7 +1814,7 @@ class DatabaseNostrRepository(
         }
     }
 
-    override suspend fun observeNostrEventsMatching(synchronizationFilter: SynchronizationFilter): Flow<List<mobi.giza.compose.database.model.intermdiate.LocalNostrEvent>> {
+    override suspend fun observeNostrEventsMatching(synchronizationFilter: SynchronizationFilter): Flow<List<ist.civil.compose.database.model.intermdiate.LocalNostrEvent>> {
         return database.nostrEventDao().observeNostrEventsMatchingFilter(
             NostrEventFilterQuery.build(synchronizationFilter)
         )
@@ -1905,50 +1905,50 @@ class DatabaseNostrRepository(
         return if (onlyGroupEvents && nothingElseAsked) rooms.toTypedArray() else null
     }
 
-    override suspend fun observeLocalNostrEventById(nostrEventId: String): Flow<mobi.giza.compose.database.model.intermdiate.LocalNostrEvent?> {
+    override suspend fun observeLocalNostrEventById(nostrEventId: String): Flow<ist.civil.compose.database.model.intermdiate.LocalNostrEvent?> {
         return database.nostrEventDao().observeNostrEventById(nostrEventId)
     }
 
-    override suspend fun searchableProfiles(excludingPublicKeys: Array<HexKey>): List<mobi.giza.compose.database.model.Profile> {
+    override suspend fun searchableProfiles(excludingPublicKeys: Array<HexKey>): List<ist.civil.compose.database.model.Profile> {
         return database.profileDao().getAllProfilesExcludingOnesWithThesePublicKeys(
             excludedPublicKeys = excludingPublicKeys
         )
     }
 
-    override suspend fun filterProfiles(searchTerm: String): List<mobi.giza.compose.database.model.intermdiate.LocalProfile> {
+    override suspend fun filterProfiles(searchTerm: String): List<ist.civil.compose.database.model.intermdiate.LocalProfile> {
         return database.profileDao().filterProfiles(searchTerm = searchTerm)
     }
 
 
-    override suspend fun observeProfileWithFollowers(publicKey: String): Flow<mobi.giza.compose.database.model.intermdiate.LocalProfileWithFollowers?> {
+    override suspend fun observeProfileWithFollowers(publicKey: String): Flow<ist.civil.compose.database.model.intermdiate.LocalProfileWithFollowers?> {
         return database.profileDao().observeProfileWithFollowersByPublicKey(publicKey)
     }
 
-    override suspend fun observeProfileWithFollowing(publicKey: String): Flow<mobi.giza.compose.database.model.intermdiate.LocalProfileWithFollowing?> {
+    override suspend fun observeProfileWithFollowing(publicKey: String): Flow<ist.civil.compose.database.model.intermdiate.LocalProfileWithFollowing?> {
         return database.profileDao().observeProfileWithFollowingByPublicKey(publicKey)
     }
 
-    override suspend fun getRecentSearches(): List<mobi.giza.compose.database.model.RecentSearch> {
+    override suspend fun getRecentSearches(): List<ist.civil.compose.database.model.RecentSearch> {
         return database.recentSearchDao().getAllRecentSearches()
     }
 
-    override suspend fun removeRecentSearch(recentSearch: mobi.giza.compose.database.model.RecentSearch) {
+    override suspend fun removeRecentSearch(recentSearch: ist.civil.compose.database.model.RecentSearch) {
         database.recentSearchDao().deleteRecentSearch(recentSearch)
     }
 
     override suspend fun saveSearchQuery(
         query: String,
-        synchronizationFilterArray: mobi.giza.compose.database.model.typealiases.SynchronizationFilterArray?
+        synchronizationFilterArray: ist.civil.compose.database.model.typealiases.SynchronizationFilterArray?
     ) {
         database.recentSearchDao().upsert(
-            mobi.giza.compose.database.model.RecentSearch(
+            ist.civil.compose.database.model.RecentSearch(
                 query = query,
                 synchronizationFilters = synchronizationFilterArray
             )
         )
     }
 
-    override suspend fun observePublicKeyRelays(publicKey: String): Flow<List<mobi.giza.compose.database.model.Relay>> {
+    override suspend fun observePublicKeyRelays(publicKey: String): Flow<List<ist.civil.compose.database.model.Relay>> {
         return database.relayDao().observePublicKeyRelays(publicKey)
     }
 

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -17,16 +17,16 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.extensions.shortened
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.repository.StoredSecretRepository
-import mobi.giza.compose.text.ProposedEvent
-import mobi.giza.compose.ui.view.state.GroupSecretUIState
-import mobi.giza.compose.ui.view.state.ProposalState
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.extensions.shortened
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.repository.StoredSecretRepository
+import ist.civil.compose.text.ProposedEvent
+import ist.civil.compose.ui.view.state.GroupSecretUIState
+import ist.civil.compose.ui.view.state.ProposalState
 
 /**
  * One stored secret (docs/group-stored-secrets.md, Phase 9): for an nsec, every proposal made

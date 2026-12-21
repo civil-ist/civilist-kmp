@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -16,35 +16,35 @@ import fr.acinq.phoenix.utils.preferences.InternalPrefs
 import fr.acinq.phoenix.utils.preferences.UserPrefs
 import kotlinx.coroutines.flow.MutableStateFlow
 import okio.Path.Companion.toPath
-import mobi.giza.compose.database.GENESIS_AT
-import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
-import mobi.giza.compose.database.model.UnsignedNostrEvent
-import mobi.giza.compose.database.model.intermdiate.LocalAccount
-import mobi.giza.compose.database.model.types.SynchronizationFilter
-import mobi.giza.compose.extensions.hexToNpubHrp
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.nostr.SignInSync
+import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.model.SynchronizeNostrEventRequest
+import ist.civil.compose.database.model.UnsignedNostrEvent
+import ist.civil.compose.database.model.intermdiate.LocalAccount
+import ist.civil.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.extensions.hexToNpubHrp
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.nostr.SignInSync
 import java.nio.file.Files
 import kotlin.time.Instant
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalNostrEvent
-import mobi.giza.compose.database.model.intermdiate.LocalProfileWithFollowing
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.DkgRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.state.ActiveProfileUIState
-import mobi.giza.compose.ui.view.state.HomeScreenUIState
-import mobi.giza.compose.ui.view.state.ProfilePreviewUIState
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalNostrEvent
+import ist.civil.compose.database.model.intermdiate.LocalProfileWithFollowing
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.DkgRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.state.ActiveProfileUIState
+import ist.civil.compose.ui.view.state.HomeScreenUIState
+import ist.civil.compose.ui.view.state.ProfilePreviewUIState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -261,7 +261,7 @@ class ReadOnlyEntrancesJvmTest {
 
     @Composable
     private fun AsIdentity(canSign: Boolean, content: @Composable () -> Unit) {
-        GizaTheme {
+        CivilistTheme {
             ProvideSnackbarHost {
                 CompositionLocalProvider(LocalCanSign provides canSign) {
                     content()

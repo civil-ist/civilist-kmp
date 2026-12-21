@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.chat
+package ist.civil.compose.ui.composable.widgets.chat
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -10,13 +10,13 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runDesktopComposeUiTest
-import mobi.giza.compose.database.model.BroadcastNostrEventReceipt
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.BroadcastStatus
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatMessageRecipient
-import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
-import mobi.giza.compose.ui.theme.GizaTheme
+import ist.civil.compose.database.model.BroadcastNostrEventReceipt
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.BroadcastStatus
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatMessageRecipient
+import ist.civil.compose.database.model.intermdiate.LocalChatMessage
+import ist.civil.compose.ui.theme.CivilistTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -74,7 +74,7 @@ class MessageInfoSheetJvmTest {
             )
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                         MessageInfoSheetContent(
                             message = message,
@@ -106,7 +106,7 @@ class MessageInfoSheetJvmTest {
             )
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                         MessageInfoSheetContent(
                             message = pending,
@@ -145,7 +145,7 @@ class MessageInfoSheetJvmTest {
             )
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                         MessageInfoSheetContent(
                             message = sent,
@@ -185,7 +185,7 @@ class MessageInfoSheetJvmTest {
             )
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                         MessageInfoSheetContent(
                             message = legacy,

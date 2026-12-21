@@ -1,10 +1,10 @@
-package mobi.giza.compose.nostr.storedsecret
+package ist.civil.compose.nostr.storedsecret
 
-import mobi.giza.compose.nostr.DisappearingMessages
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.frost.ShareRefreshEvents
-import mobi.giza.compose.nostr.frost.ShareRepairEvents
-import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
+import ist.civil.compose.nostr.DisappearingMessages
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.frost.ShareRefreshEvents
+import ist.civil.compose.nostr.frost.ShareRepairEvents
+import ist.civil.compose.nostr.groupdm.GroupEcdhEvents
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

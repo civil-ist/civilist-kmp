@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
@@ -21,17 +21,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.identity.CredentialParser
-import mobi.giza.compose.nostr.DirectMessagePeerSync
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.ConfederationRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.view.state.ProposeConfederationUIState
-import mobi.giza.compose.ui.view.state.ProposeConfederationUIState.GroupLookup
-import mobi.giza.compose.ui.view.state.ProposeConfederationUIState.Lookup
-import mobi.giza.compose.managers.ConfederationName
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.identity.CredentialParser
+import ist.civil.compose.nostr.DirectMessagePeerSync
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.ConfederationRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.view.state.ProposeConfederationUIState
+import ist.civil.compose.ui.view.state.ProposeConfederationUIState.GroupLookup
+import ist.civil.compose.ui.view.state.ProposeConfederationUIState.Lookup
+import ist.civil.compose.managers.ConfederationName
 
 /**
  * The form a group's admin fills in to propose a confederation (docs/confederation.md,

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
@@ -19,17 +19,17 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import mobi.giza.compose.identity.CredentialParser
-import mobi.giza.compose.identity.CredentialProblem
-import mobi.giza.compose.identity.IdentityWriter
-import mobi.giza.compose.identity.SignInCredential
-import mobi.giza.compose.identity.remote.NostrConnectPairing
-import mobi.giza.compose.identity.remote.RemoteSignerConfig
-import mobi.giza.compose.identity.remote.RemoteSignerPool
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.view.state.SignInToProfileUIState
-import mobi.giza.compose.ui.view.state.form.SignInToProfileFormState
-import mobi.giza.compose.identity.recoverycode.RecoveryCode
+import ist.civil.compose.identity.CredentialParser
+import ist.civil.compose.identity.CredentialProblem
+import ist.civil.compose.identity.IdentityWriter
+import ist.civil.compose.identity.SignInCredential
+import ist.civil.compose.identity.remote.NostrConnectPairing
+import ist.civil.compose.identity.remote.RemoteSignerConfig
+import ist.civil.compose.identity.remote.RemoteSignerPool
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.view.state.SignInToProfileUIState
+import ist.civil.compose.ui.view.state.form.SignInToProfileFormState
+import ist.civil.compose.identity.recoverycode.RecoveryCode
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 
 /** Applies an optional 32-byte host-key backup to a freshly paired remote identity. */

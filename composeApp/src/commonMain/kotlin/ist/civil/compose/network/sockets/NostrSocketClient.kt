@@ -1,4 +1,4 @@
-package mobi.giza.compose.network.sockets
+package ist.civil.compose.network.sockets
 
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.serialization.json.JsonObject
@@ -20,7 +20,7 @@ interface NostrSocketClient {
 
     /**
      * Permanently fences this socket client from ever opening or sending frames again after it
-     * has been evicted or removed from a [mobi.giza.compose.network.relays.RelayPool] (M3).
+     * has been evicted or removed from a [ist.civil.compose.network.relays.RelayPool] (M3).
      */
     fun markRetired() {}
 

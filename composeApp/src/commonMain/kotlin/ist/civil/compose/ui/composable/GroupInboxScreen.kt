@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,38 +34,38 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.extensions.toFormattedTimeAndDateString
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.GroupInboxRepository
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.couldn_t_find_the_group
-import mobi.giza.compose.resources.earlier_mail_is_not_on_this_device
-import mobi.giza.compose.resources.inbox
-import mobi.giza.compose.resources.inbox_settings
-import mobi.giza.compose.resources.n_messages_this_device_can_t_open
-import mobi.giza.compose.resources.nobody_has_written_to_the_group_yet
-import mobi.giza.compose.resources.one_message_this_device_can_t_open
-import mobi.giza.compose.resources.the_group_wrote
-import mobi.giza.compose.resources.the_group_hasn_t_announced_its_inbox
-import mobi.giza.compose.resources.why_a_message_can_t_be_opened
-import mobi.giza.compose.ui.composable.navigation.routes.GroupInboxConversationRoute
-import mobi.giza.compose.ui.composable.navigation.routes.GroupInboxSettingsRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.EmptyState
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.GroupInboxViewModel
-import mobi.giza.compose.ui.view.state.GroupInboxUIState
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.extensions.toFormattedTimeAndDateString
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.GroupInboxRepository
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.couldn_t_find_the_group
+import ist.civil.compose.resources.earlier_mail_is_not_on_this_device
+import ist.civil.compose.resources.inbox
+import ist.civil.compose.resources.inbox_settings
+import ist.civil.compose.resources.n_messages_this_device_can_t_open
+import ist.civil.compose.resources.nobody_has_written_to_the_group_yet
+import ist.civil.compose.resources.one_message_this_device_can_t_open
+import ist.civil.compose.resources.the_group_wrote
+import ist.civil.compose.resources.the_group_hasn_t_announced_its_inbox
+import ist.civil.compose.resources.why_a_message_can_t_be_opened
+import ist.civil.compose.ui.composable.navigation.routes.GroupInboxConversationRoute
+import ist.civil.compose.ui.composable.navigation.routes.GroupInboxSettingsRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.EmptyState
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.GroupInboxViewModel
+import ist.civil.compose.ui.view.state.GroupInboxUIState
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -224,7 +224,7 @@ private fun ConversationRow(conversation: GroupInboxRepository.ConversationSumma
 @Composable
 private fun GroupInboxScreenPreview() {
     val chatRoomId = "d".repeat(64)
-    GizaTheme {
+    CivilistTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             GroupInboxScreen(
                 activeUserPublicKey = "a".repeat(64),

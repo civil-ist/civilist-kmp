@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -9,14 +9,14 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgApprovalStep
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.repository.ChatRepository
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.repository.ChatRepository
 
 /**
  * The key state of a ceremony a device finished signs itself, and nothing else

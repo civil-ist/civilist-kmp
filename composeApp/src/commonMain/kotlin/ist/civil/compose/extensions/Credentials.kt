@@ -1,4 +1,4 @@
-package mobi.giza.compose.extensions
+package ist.civil.compose.extensions
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip19Bech32.bech32.Bech32
@@ -65,6 +65,6 @@ fun String.extractKeyPairFromPrivateKeyOrThrow(): Pair<String, String> {
         nsec to pubkey.toNpub()
     } catch (error: IllegalArgumentException) {
         Logger.withTag("String.extractKeyPairFromPrivateKeyOrThrow").w(error) { error.message ?: "" }
-        throw mobi.giza.compose.exceptions.InvalidNostrPrivateKeyException()
+        throw ist.civil.compose.exceptions.InvalidNostrPrivateKeyException()
     }
 }

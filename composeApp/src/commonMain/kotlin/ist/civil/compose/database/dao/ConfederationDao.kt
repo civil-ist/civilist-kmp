@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Insert
@@ -8,10 +8,10 @@ import androidx.room3.Transaction
 import androidx.room3.Upsert
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.Flow
-import mobi.giza.compose.database.model.ConfederationEvent
-import mobi.giza.compose.database.model.ConfederationInvitee
-import mobi.giza.compose.database.model.ConfederationSigning
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.database.model.ConfederationEvent
+import ist.civil.compose.database.model.ConfederationInvitee
+import ist.civil.compose.database.model.ConfederationSigning
+import ist.civil.compose.nostr.confederation.ConfederationKinds
 
 @Dao
 abstract class ConfederationDao {

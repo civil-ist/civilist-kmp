@@ -1,9 +1,9 @@
-package mobi.giza.compose.identity.recoverycode
+package ist.civil.compose.identity.recoverycode
 
 import fr.acinq.bitcoin.MnemonicCode
 import fr.acinq.phoenix.utils.MnemonicLanguage
-import mobi.giza.compose.identity.PhraseKeys
-import mobi.giza.compose.identity.StoredIdentity
+import ist.civil.compose.identity.PhraseKeys
+import ist.civil.compose.identity.StoredIdentity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs

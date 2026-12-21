@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model.types
+package ist.civil.compose.database.model.types
 
 /**
  * How far a share refresh has got on this device (docs/frost-share-refresh.md,

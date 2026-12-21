@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -23,19 +23,19 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.SynchronizationFilter
-import mobi.giza.compose.exceptions.MarmotCommitPendingException
-import mobi.giza.compose.exceptions.MarmotConvergencePendingException
-import mobi.giza.compose.exceptions.MarmotKeyPackageProfileException
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.view.state.AddMemberToChatRoomConfirmationUIState
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.exceptions.MarmotCommitPendingException
+import ist.civil.compose.exceptions.MarmotConvergencePendingException
+import ist.civil.compose.exceptions.MarmotKeyPackageProfileException
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.view.state.AddMemberToChatRoomConfirmationUIState
 
 /**
  * Inviting one person into a room that already exists -- the app's one way of

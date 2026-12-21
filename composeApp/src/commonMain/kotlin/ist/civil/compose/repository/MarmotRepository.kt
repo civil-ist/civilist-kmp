@@ -1,12 +1,12 @@
-package mobi.giza.compose.repository
+package ist.civil.compose.repository
 
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.MarmotKeyPackageBundle
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.MarmotKeyPackageBundle
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
-import mobi.giza.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.MarmotProfile
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import kotlinx.coroutines.flow.Flow
 

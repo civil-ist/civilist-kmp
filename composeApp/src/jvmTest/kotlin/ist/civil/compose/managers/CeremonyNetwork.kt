@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.crypto.curve25519.Ed25519
@@ -10,21 +10,21 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import kotlin.random.Random
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgApprovalStep
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
 
 /**
  * Several devices running one key ceremony, and the signing sessions after it, with
@@ -53,7 +53,7 @@ class CeremonyNetwork private constructor(
     class Device(val keys: KeyPair) {
         val publicKey: HexKey = keys.pubKey.toHexKey()
         val privateKey: ByteArray get() = keys.privKey!!
-        val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
         override fun toString() = publicKey.take(8)
     }
@@ -298,7 +298,7 @@ class CeremonyNetwork private constructor(
             return CeremonyNetwork(Transport.MARMOT, roomId, devices)
         }
 
-        private suspend fun seedProfile(database: GizaDatabase, publicKey: HexKey) {
+        private suspend fun seedProfile(database: CivilistDatabase, publicKey: HexKey) {
             if (database.profileDao().getProfileByPublicKey(publicKey) != null) return
 
             val nostrEventId = publicKey.take(63) + "f"

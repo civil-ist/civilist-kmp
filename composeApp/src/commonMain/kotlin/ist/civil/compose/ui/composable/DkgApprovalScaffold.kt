@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,24 +29,24 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.database.model.types.DkgApprovalStep
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.DkgRepository
-import mobi.giza.compose.ui.view.model.DkgRitualViewModel
-import mobi.giza.compose.ui.view.state.DkgRitualUIState
+import ist.civil.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.DkgRepository
+import ist.civil.compose.ui.view.model.DkgRitualViewModel
+import ist.civil.compose.ui.view.state.DkgRitualUIState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.identity.Identity
+import ist.civil.compose.identity.Identity
 import kotlinx.coroutines.flow.StateFlow
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.back
-import mobi.giza.compose.resources.not_now
+import ist.civil.compose.resources.back
+import ist.civil.compose.resources.not_now
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.theme.readableContent
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.theme.readableContent
 
 /**
  * The frame a ChillDKG approval screen sits in: the view model, the states where

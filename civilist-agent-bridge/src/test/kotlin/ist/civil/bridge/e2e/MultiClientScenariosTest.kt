@@ -1,4 +1,4 @@
-package mobi.giza.bridge.e2e
+package ist.civil.bridge.e2e
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -7,7 +7,7 @@ import kotlinx.coroutines.runBlocking
 
 /**
  * Multi-client scenarios over the [RelayBus]. Each client is the real
- * [mobi.giza.bridge.BridgeProfileEngine] with durable state on disk, so these exercise the
+ * [ist.civil.bridge.BridgeProfileEngine] with durable state on disk, so these exercise the
  * product runtime rather than a mock: MLS join, chat convergence, dedup, partition catch-up
  * and restart.
  */

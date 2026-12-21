@@ -124,7 +124,7 @@ and phases that touch UI also with:
 
 Before changing anything, a test that states the promise and shows where it fails.
 
-**Add** `composeApp/src/jvmTest/kotlin/mobi/giza/compose/managers/RobustGroupAdminsJvmTest.kt`,
+**Add** `composeApp/src/jvmTest/kotlin/ist/civil/compose/managers/RobustGroupAdminsJvmTest.kt`,
 on the `CeremonyNetwork` harness `RobustRoomKeyCeremonyTest` uses, with three devices:
 
 - `every founding member is an admin of the room the key makes, on every device` -- run the

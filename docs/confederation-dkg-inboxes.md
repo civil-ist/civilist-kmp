@@ -21,8 +21,8 @@ the bridge.
 Written against `24991e1c`, on 2026-11-23. **Built, Phases 0 to 8, but for the device run**, one commit
 a phase, behind `ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`, both off in
 release. Nothing here has run on a phone, a desktop client or a real relay. Paths starting `K/` are
-under `composeApp/src/commonMain/kotlin/mobi/giza/compose/`, and test paths starting `T/` are under
-`composeApp/src/jvmTest/kotlin/mobi/giza/compose/`.
+under `composeApp/src/commonMain/kotlin/ist/civil/compose/`, and test paths starting `T/` are under
+`composeApp/src/jvmTest/kotlin/ist/civil/compose/`.
 
 **Development devices.** Schema 54 changed while it was built (Phases 5 and 7 folded into it), so a
 device that ran a build from between the phases holds a 54 Room will not open; clear its data. A

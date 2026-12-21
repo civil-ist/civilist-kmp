@@ -1,4 +1,4 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 /**
  * Features built but not shipped: on in a debug or development build, off in a

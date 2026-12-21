@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 /**
  * Pure-Kotlin, strictly linear-time (`O(n)`), dependency-free Markdown parser tailored for

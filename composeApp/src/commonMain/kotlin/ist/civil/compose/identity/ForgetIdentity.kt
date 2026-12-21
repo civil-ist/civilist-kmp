@@ -1,6 +1,6 @@
-package mobi.giza.compose.identity
+package ist.civil.compose.identity
 
-import mobi.giza.compose.repository.NostrRepository
+import ist.civil.compose.repository.NostrRepository
 
 /**
  * Takes an identity off the device: the credential out of the file, its preference

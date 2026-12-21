@@ -1,11 +1,11 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.model.ChatMessageRecipient
+import ist.civil.compose.database.model.ChatMessageRecipient
 import kotlin.time.Instant
 
 @Dao

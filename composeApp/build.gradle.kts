@@ -12,7 +12,7 @@ plugins {
     alias(libs.plugins.ksp)
     // No sqldelight plugin here on purpose. The fr.acinq.phoenix.db.sqldelight databases this
     // module used to generate are the same three lightning-kmp-app's :library generates from an
-    // identical copy of the .sq sources, and nothing under mobi.giza touches them. Generating
+    // identical copy of the .sq sources, and nothing under ist.civil touches them. Generating
     // them on both sides put every generated class in the apk twice, which debug tolerates and
     // mergeDexRelease rejects as duplicate types. The library's copies are the ones that count.
 }
@@ -139,7 +139,7 @@ kotlin {
             implementation(libs.sqldelight.runtime)
             implementation(libs.sqldelight.coroutines.extensions)
 
-            implementation(projects.gizaMarmotCore)
+            implementation(projects.civilistMarmotCore)
             implementation(libs.vitorpamplona.quartz)
 
             // The Marmot engine, which quartz 2.3.0 dropped: the three processors, the
@@ -238,19 +238,17 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinNativeLink>().configureEa
 }
 
 android {
-    namespace = "mobi.giza.android"
+    namespace = "ist.civil.android"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 
     buildFeatures {
         buildConfig = true
     }
     defaultConfig {
-        // The store identity and the namespace are one value, but for this commit: the
-        // civil.ist fork moves the store identity ahead of the sources (docs/civilist-fork.md,
-        // Phase 2), and `namespace` -- the package of `R` and `BuildConfig`, and what the
-        // manifest's relative `android:name=".GizaApplication"` resolves against -- follows
-        // with the sources in Phase 3. They were split the same way for one commit of the Giza
-        // fork, and when the app was com.it.curated.
+        // The store identity and the namespace are one value. They were split when the app
+        // was com.it.curated, and again for one commit of each fork, when the store identity
+        // moved ahead of the sources (docs/civilist-fork.md, Phase 2). `BuildConfig` and the
+        // manifest's relative `android:name=".CivilistApplication"` resolve against it.
         applicationId = "ist.civil.android"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
@@ -354,7 +352,7 @@ dependencies {
  * changes nothing here (docs/giza-rebrand.md, D6).
  */
 compose.resources {
-    packageOfResClass = "mobi.giza.compose.resources"
+    packageOfResClass = "ist.civil.compose.resources"
 }
 
 room3 {
@@ -383,7 +381,7 @@ val m3Audit = tasks.register("m3Audit") {
 
     val script = rootProject.layout.projectDirectory.file("docs/scripts/m3-audit.sh").asFile
     val uiSources = rootProject.layout.projectDirectory
-        .dir("composeApp/src/commonMain/kotlin/mobi/giza/compose/ui")
+        .dir("composeApp/src/commonMain/kotlin/ist/civil/compose/ui")
     val projectDirectory = rootProject.layout.projectDirectory.asFile
 
     inputs.file(script).withPropertyName("auditScript")
@@ -567,7 +565,7 @@ tasks.named("check") { dependsOn(magpieLockAudit) }
 
 compose.desktop {
     application {
-        mainClass = "mobi.giza.desktop.MainKt"
+        mainClass = "ist.civil.desktop.MainKt"
 
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)

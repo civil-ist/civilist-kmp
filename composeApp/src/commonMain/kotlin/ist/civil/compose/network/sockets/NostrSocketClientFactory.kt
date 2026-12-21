@@ -1,4 +1,4 @@
-package mobi.giza.compose.network.sockets
+package ist.civil.compose.network.sockets
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
@@ -6,7 +6,7 @@ import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.serialization.kotlinx.KotlinxWebsocketSerializationConverter
 import io.ktor.websocket.ChannelOverflow
 import kotlinx.serialization.json.Json
-import mobi.giza.compose.network.platformHttpClientEngineFactory
+import ist.civil.compose.network.platformHttpClientEngineFactory
 
 internal const val MAX_WEBSOCKET_INCOMING_QUEUE = 1
 internal const val MAX_WEBSOCKET_OUTGOING_QUEUE = 16
@@ -44,7 +44,7 @@ internal val defaultSocketsHttpClient by lazy {
 
 
 /**
- * How [mobi.giza.compose.network.relays.RelayPool] gets a socket for a relay.
+ * How [ist.civil.compose.network.relays.RelayPool] gets a socket for a relay.
  *
  * An interface rather than the object directly, so the pool's subscription bookkeeping — what
  * it retains, when it replays, when it lets a socket stop reconnecting — can be exercised

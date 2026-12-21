@@ -1,7 +1,7 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
-import mobi.giza.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.MarmotProfile
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
@@ -12,15 +12,15 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.repository.ChatRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.repository.ChatRepository
 
 /**
  * Creating a Marmot room at an id the group's key derives, once, for every flow
@@ -106,7 +106,7 @@ object MarmotGroupCreation {
      * one carried over from a name minted under `&` -- cannot get in.
      */
     suspend fun create(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRepository: ChatRepository,
         groupId: String,
         name: String,
@@ -257,7 +257,7 @@ object MarmotGroupCreation {
      * creator would put an admin into the room the group never chose.
      */
     suspend fun createFor(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRepository: ChatRepository,
         ceremony: DkgSession,
         ceremonyRoom: LocalChatRoom,
@@ -328,7 +328,7 @@ object MarmotGroupCreation {
      * comes from a Welcome, which is already past the founding commit.
      */
     suspend fun uninvitedFounders(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         room: LocalChatRoom,
         ceremony: DkgSession,
         ceremonyRoom: LocalChatRoom,
@@ -345,7 +345,7 @@ object MarmotGroupCreation {
      * room it ran in -- or null where this device holds no key state for the room,
      * no record of that ceremony, or no longer the room it ran in.
      */
-    suspend fun ceremonyOf(database: GizaDatabase, chatRoomId: String): Pair<DkgSession, LocalChatRoom>? {
+    suspend fun ceremonyOf(database: CivilistDatabase, chatRoomId: String): Pair<DkgSession, LocalChatRoom>? {
         val state = database.groupKeyStateDao().getByChatRoomId(chatRoomId) ?: return null
         val ceremony = database.dkgSessionDao().getSessionById(state.dkgSessionId) ?: return null
         val ceremonyRoom = database.chatRoomDao().findChatRoomById(ceremony.chatRoomId) ?: return null
@@ -361,7 +361,7 @@ object MarmotGroupCreation {
      * founding. docs/robust-group-admins.md, Phase 4.
      */
     suspend fun finishFoundingInvite(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRepository: ChatRepository,
         ceremony: DkgSession,
         ceremonyRoom: LocalChatRoom,
@@ -401,7 +401,7 @@ object MarmotGroupCreation {
     }
 
     /** The room's live group: the row's on the legacy profile, the engine's on the current one. */
-    private suspend fun liveGroupOf(database: GizaDatabase, room: LocalChatRoom): MlsGroup? =
+    private suspend fun liveGroupOf(database: CivilistDatabase, room: LocalChatRoom): MlsGroup? =
         when (room.chatRoom.marmotProfile()) {
             MarmotProfile.LEGACY -> room.chatRoom.toMlsGroup()
             MarmotProfile.CURRENT -> database.marmotEngine.groupFor(room.routingId)
@@ -426,7 +426,7 @@ object MarmotGroupCreation {
      * Swallowed on failure, like `adopt` above it: the room is made and usable,
      * and what a missing flag costs is a label rather than anything being wrong.
      */
-    private suspend fun flagAdmins(database: GizaDatabase, groupId: String) {
+    private suspend fun flagAdmins(database: CivilistDatabase, groupId: String) {
         runCatching {
             val group = database.chatRoomDao().findChatRoomById(groupId)?.chatRoom?.toMlsGroup() ?: return
             AdminFlags.reconcile(database, groupId, group)
@@ -439,7 +439,7 @@ object MarmotGroupCreation {
      * Exact `kind:30443` KeyPackage event IDs pinned on each participant's `HOST_KEY` message
      * (`dkg_kp` tag) for [ceremonyId], keyed by lowercase participant public key.
      */
-    suspend fun pinnedKeyPackageIdsFor(database: GizaDatabase, ceremonyId: String): Map<HexKey, HexKey> =
+    suspend fun pinnedKeyPackageIdsFor(database: CivilistDatabase, ceremonyId: String): Map<HexKey, HexKey> =
         database.dkgSessionDao()
             .getMessagesByKind(ceremonyId, DkgRitualEvents.HOST_KEY)
             .mapNotNull { message ->

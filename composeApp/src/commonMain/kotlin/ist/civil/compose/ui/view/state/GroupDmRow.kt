@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 /**
  * What a group's screen says about its direct messages (docs/group-threshold-ecdh.md,

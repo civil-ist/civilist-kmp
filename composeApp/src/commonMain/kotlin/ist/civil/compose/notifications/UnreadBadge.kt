@@ -1,4 +1,4 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import androidx.compose.material3.Badge
 import androidx.compose.material3.MaterialTheme
@@ -7,8 +7,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.unread_count
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.unread_count
 import org.jetbrains.compose.resources.stringResource
 
 /**

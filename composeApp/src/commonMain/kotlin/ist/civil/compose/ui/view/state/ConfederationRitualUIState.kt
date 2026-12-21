@@ -1,6 +1,6 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
-import mobi.giza.compose.database.model.ConfederationCeremony
+import ist.civil.compose.database.model.ConfederationCeremony
 
 /** A confederation's key ceremony on this device (docs/confederation.md, Phase 11). */
 sealed interface ConfederationRitualUIState {

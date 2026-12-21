@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity
+package ist.civil.compose.identity
 
 import com.vitorpamplona.crypto.random.RandomInstance
 
@@ -37,12 +37,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.identity.recoverycode.RecoveryCode
-import mobi.giza.compose.identity.recoverycode.RecoveryCodeKeys
-import mobi.giza.compose.identity.remote.HostKeySeedStore
-import mobi.giza.compose.identity.remote.RemoteSignerConfig
-import mobi.giza.compose.identity.remote.RemoteSignerStore
-import mobi.giza.compose.ui.view.model.WritingSeedState
+import ist.civil.compose.identity.recoverycode.RecoveryCode
+import ist.civil.compose.identity.recoverycode.RecoveryCodeKeys
+import ist.civil.compose.identity.remote.HostKeySeedStore
+import ist.civil.compose.identity.remote.RemoteSignerConfig
+import ist.civil.compose.identity.remote.RemoteSignerStore
+import ist.civil.compose.ui.view.model.WritingSeedState
 import okio.FileSystem
 import okio.SYSTEM
 

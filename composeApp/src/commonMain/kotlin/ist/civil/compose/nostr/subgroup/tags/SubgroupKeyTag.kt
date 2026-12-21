@@ -1,9 +1,9 @@
-package mobi.giza.compose.nostr.subgroup.tags
+package ist.civil.compose.nostr.subgroup.tags
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.has
 import com.vitorpamplona.quartz.utils.ensure
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
 
 /**
  * The subgroup's own ChillDKG threshold public key, 33-byte compressed hex.

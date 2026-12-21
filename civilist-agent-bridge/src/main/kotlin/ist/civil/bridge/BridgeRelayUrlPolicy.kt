@@ -1,4 +1,4 @@
-package mobi.giza.bridge
+package ist.civil.bridge
 
 import co.touchlab.kermit.Logger
 import java.net.URI
@@ -6,7 +6,7 @@ import java.net.URISyntaxException
 
 /**
  * Security policy and resource bounds for Nostr relay URLs and WebSocket framing
- * used by `giza-agent-bridge`.
+ * used by `civilist-agent-bridge`.
  *
  * Production builds require `wss://`. Cleartext `ws://` is permitted strictly for
  * loopback addresses (`localhost`, `127.0.0.0/8`, `[::1]`) only when explicitly opted in

@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room3.Room
@@ -22,19 +22,19 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.IdentityKind
-import mobi.giza.compose.identity.toWalletId
-import mobi.giza.compose.notifications.NotificationDispatcher
-import mobi.giza.compose.notifications.NotificationStrings
-import mobi.giza.compose.notifications.PlatformNotifier
-import mobi.giza.compose.notifications.RoomNotification
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.IdentityKind
+import ist.civil.compose.identity.toWalletId
+import ist.civil.compose.notifications.NotificationDispatcher
+import ist.civil.compose.notifications.NotificationStrings
+import ist.civil.compose.notifications.PlatformNotifier
+import ist.civil.compose.notifications.RoomNotification
 import okio.Path.Companion.toPath
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
@@ -52,7 +52,7 @@ class BackgroundSyncPassJvmTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()
 
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
     @AfterTest
     fun closeDb() = db.close()
@@ -168,7 +168,7 @@ class BackgroundSyncPassJvmTest {
         // The engines see the identity and the connections held, as a launch would give them.
         while (active.value == null) delay(10)
         assertSame(identity, active.value)
-        assertTrue(mobi.giza.compose.AppLifecycle.KEEP_BACKGROUND_PASS in kept)
+        assertTrue(ist.civil.compose.AppLifecycle.KEEP_BACKGROUND_PASS in kept)
 
         // The reconciliation is queued and the relay answers.
         syncPending.value = true

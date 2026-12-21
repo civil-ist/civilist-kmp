@@ -1,4 +1,4 @@
-package mobi.giza.compose.repository
+package ist.civil.compose.repository
 
 /**
  * One group a NIP-17 room's members have made in it, as the room's details list it.

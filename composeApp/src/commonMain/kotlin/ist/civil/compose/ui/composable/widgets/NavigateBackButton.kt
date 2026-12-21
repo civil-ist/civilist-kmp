@@ -1,12 +1,12 @@
-package mobi.giza.compose.ui.composable.widgets
+package ist.civil.compose.ui.composable.widgets
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.back
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.back
 import org.jetbrains.compose.resources.stringResource
 
 /**

@@ -1,27 +1,27 @@
-package mobi.giza.compose.database.repository
+package ist.civil.compose.database.repository
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.StoredSecret
-import mobi.giza.compose.database.model.StoredSecretHolder
-import mobi.giza.compose.database.model.StoredSecretRecovery
-import mobi.giza.compose.database.model.StoredSecretRecoveryAnswer
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.managers.ShareGenerations
-import mobi.giza.compose.managers.StoredSecretManager
-import mobi.giza.compose.managers.StoredSecretRecoveryManager
-import mobi.giza.compose.nostr.storedsecret.StoredSecretDeal
-import mobi.giza.compose.nostr.storedsecret.StoredSecretType
-import mobi.giza.compose.repository.StoredSecretRepository
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.StoredSecret
+import ist.civil.compose.database.model.StoredSecretHolder
+import ist.civil.compose.database.model.StoredSecretRecovery
+import ist.civil.compose.database.model.StoredSecretRecoveryAnswer
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.managers.ShareGenerations
+import ist.civil.compose.managers.StoredSecretManager
+import ist.civil.compose.managers.StoredSecretRecoveryManager
+import ist.civil.compose.nostr.storedsecret.StoredSecretDeal
+import ist.civil.compose.nostr.storedsecret.StoredSecretType
+import ist.civil.compose.repository.StoredSecretRepository
 
 class DatabaseStoredSecretRepository(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val activeIdentity: StateFlow<Identity?>,
 ) : StoredSecretRepository {
     override val activeUserPublicKey: HexKey? get() = activeIdentity.value?.nostrPublicKey

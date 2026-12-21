@@ -1,6 +1,6 @@
-package mobi.giza.compose
+package ist.civil.compose
 
-import mobi.giza.android.BuildConfig
+import ist.civil.android.BuildConfig
 
 actual object AppVersion {
     actual val versionName: String

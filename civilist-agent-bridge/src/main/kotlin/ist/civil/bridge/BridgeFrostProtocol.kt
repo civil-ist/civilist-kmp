@@ -1,4 +1,4 @@
-package mobi.giza.bridge
+package ist.civil.bridge
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -17,7 +17,7 @@ import fr.acinq.bitcoin.crypto.frost.TweakCache
 import fr.acinq.bitcoin.utils.Either
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
-import mobi.giza.compose.extensions.parseEventQuietlyOrNull
+import ist.civil.compose.extensions.parseEventQuietlyOrNull
 
 /**
  * Wire-compatible ChillDKG + FROST constants, tag parsers, and key derivation matching

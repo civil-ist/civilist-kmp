@@ -1,3 +1,3 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 actual class PlatformContext

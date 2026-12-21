@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity
+package ist.civil.compose.identity
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
@@ -13,7 +13,7 @@ import fr.acinq.phoenix.data.WalletId
 import fr.acinq.phoenix.managers.nostrPublicKeyHex
 import fr.acinq.phoenix.utils.preferences.InternalPrefs
 import fr.acinq.phoenix.utils.preferences.UserPrefs
-import mobi.giza.compose.identity.remote.RemoteSignerConfig
+import ist.civil.compose.identity.remote.RemoteSignerConfig
 
 /**
  * What the device holds beside an identity's key, which decides what else it can have.

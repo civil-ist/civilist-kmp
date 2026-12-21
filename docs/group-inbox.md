@@ -64,7 +64,7 @@ reply has been opened by a client that follows nostr-protocol/nips#2361 -- or by
 not, which is the case D13 warns about and nobody has watched happen.
 
 Written against `5ac4c053`, on 2026-11-22. Paths starting `K/` are under
-`composeApp/src/commonMain/kotlin/mobi/giza/compose/`.
+`composeApp/src/commonMain/kotlin/ist/civil/compose/`.
 
 ---
 

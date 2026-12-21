@@ -1,16 +1,16 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Clock
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.managers.FrostSigningManager
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.managers.FrostSigningManager
 
 /**
  * How a proposal is classified for the list, and what the classification is

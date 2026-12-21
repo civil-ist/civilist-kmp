@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -12,15 +12,15 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.BroadcastStatus
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.types.DkgApprovalStep
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
-import mobi.giza.compose.nostr.KeyPackageByIdSync
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.dkg.tags.DkgKeyPackageTag
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.BroadcastStatus
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.nostr.KeyPackageByIdSync
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.dkg.tags.DkgKeyPackageTag
 
 class DkgKeyPackagePinningJvmTest {
 

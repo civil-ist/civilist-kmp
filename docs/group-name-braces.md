@@ -159,7 +159,7 @@ These checks were run while writing the plan, against `dc4ed388`. Phase 0 runs t
   | `ConfederationManager` (lines 143–152 and 188), `ConfederationFormation` (line 86), `ConfederationChangeRefusal` (line 166), `ConfederationProfileManager` (line 95) | sentences stored as transcript lines or notes | written with `{{…}}` (D6) |
   | `ConfederationSigningManager` (221), `ConfederationChangeRefusal` (127) | byte-for-byte comparisons | untouched |
 
-- **Database.** `GizaDatabase` is at `version = 54`.
+- **Database.** `CivilistDatabase` is at `version = 54`.
 - **The name field.** `SelectSubgroupAdminsScreen` (line 171) shows `PREFIX` in the
   `prefix` slot. Material3's `suffix` slot is drawn at the field's trailing edge, not
   straight after the text: `internal/TextFieldImpl.kt` in 1.5.0-alpha22, line 1189, places
@@ -408,7 +408,7 @@ for bare names.
   grep -rn "MarmotGroupName" composeApp/src
   grep -rn "parseName(" composeApp/src/commonMain --include=*.kt
   grep -rn "subject" iosApp --include=*.swift
-  grep -n "version = " composeApp/src/commonMain/kotlin/mobi/giza/compose/database/GizaDatabase.kt
+  grep -n "version = " composeApp/src/commonMain/kotlin/ist/civil/compose/database/CivilistDatabase.kt
   grep -rnE "(proposal|charter|confederation|membership\([^)]*\)\??)\.name\b|confederationName" composeApp/src/commonMain --include=*.kt
   ```
 
@@ -493,7 +493,7 @@ confederation.
 
 - Extract `renameMarmotRooms(connection, rule)` from `MarmotGroupNameMigrationSpec`, and
   repoint v53 at `MarmotGroupName::bare` (D4).
-- Add `MarmotGroupBareNameMigrationSpec`, and set `GizaDatabase` to `version = 55` with
+- Add `MarmotGroupBareNameMigrationSpec`, and set `CivilistDatabase` to `version = 55` with
   `AutoMigration(from = 54, to = 55, spec = …)`. Add a comment in the style of v53's. The
   schema does not change. Room generated this kind of migration at v53. If it will not here,
   register a manual `Migration(54, 55)`.

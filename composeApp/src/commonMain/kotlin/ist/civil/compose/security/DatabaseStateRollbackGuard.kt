@@ -1,14 +1,14 @@
-package mobi.giza.compose.security
+package ist.civil.compose.security
 
 import androidx.room3.PooledConnection
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.execSQL
 import fr.acinq.bitcoin.crypto.Digest
-import mobi.giza.compose.database.crypto.DatabaseSecretMigration
-import mobi.giza.compose.database.crypto.FrostSigningStateAuth
-import mobi.giza.compose.database.model.DatabaseStateEpoch
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.database.crypto.DatabaseSecretMigration
+import ist.civil.compose.database.crypto.FrostSigningStateAuth
+import ist.civil.compose.database.model.DatabaseStateEpoch
+import ist.civil.compose.extensions.toHex
 import okio.Buffer
 import okio.Path
 

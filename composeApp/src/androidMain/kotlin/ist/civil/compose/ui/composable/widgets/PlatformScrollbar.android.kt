@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets
+package ist.civil.compose.ui.composable.widgets
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable

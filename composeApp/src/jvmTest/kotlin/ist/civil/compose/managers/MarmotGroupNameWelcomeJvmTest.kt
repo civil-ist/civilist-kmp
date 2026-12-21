@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -10,9 +10,9 @@ import kotlin.test.assertNotNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
 
 /**
  * A room joined from a Welcome is stored by the same rule as a room this device made: bare.
@@ -28,8 +28,8 @@ import mobi.giza.compose.database.repository.DatabaseMarmotRepository
  */
 class MarmotGroupNameWelcomeJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val db: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
     private val marmotRepository = DatabaseMarmotRepository(db, CoroutineScope(Dispatchers.Default))
 

@@ -1,9 +1,9 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import kotlinx.coroutines.CancellationException
-import mobi.giza.compose.database.model.types.MarmotReindexReport
-import mobi.giza.compose.security.DatabaseStateRollbackException
+import ist.civil.compose.database.model.types.MarmotReindexReport
+import ist.civil.compose.security.DatabaseStateRollbackException
 
 /**
  * Reads a backlog of group events again, repeatedly, until repeating stops helping.

@@ -1,8 +1,8 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.types.ShareStanding
+import ist.civil.compose.database.model.types.ShareStanding
 
 /**
  * A room's key, as the Shares section shows it (docs/frost-share-refresh.md,
@@ -41,7 +41,7 @@ data class SharesSummary(
 
     /**
      * The rotate action, as the section shows it (docs/rotation-waits-for-key-state.md).
-     * [ShareRefreshManager.rotationHold][mobi.giza.compose.managers.ShareRefreshManager.rotationHold]
+     * [ShareRefreshManager.rotationHold][ist.civil.compose.managers.ShareRefreshManager.rotationHold]
      * decides it, the same function proposing asks, so the button and the protocol agree.
      */
     sealed interface Rotation {

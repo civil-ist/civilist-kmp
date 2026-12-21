@@ -1,8 +1,8 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 sealed interface SearchUIState {
     data class Loaded(
-        val localNostrEvents: List<mobi.giza.compose.database.model.intermdiate.LocalNostrEvent>
+        val localNostrEvents: List<ist.civil.compose.database.model.intermdiate.LocalNostrEvent>
     ): SearchUIState
 
     data object Error: SearchUIState

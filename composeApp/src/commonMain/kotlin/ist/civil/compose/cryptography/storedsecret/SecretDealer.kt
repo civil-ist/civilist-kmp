@@ -1,4 +1,4 @@
-package mobi.giza.compose.cryptography.storedsecret
+package ist.civil.compose.cryptography.storedsecret
 
 import com.vitorpamplona.quartz.nip44Encryption.Nip44v2
 import fr.acinq.bitcoin.ByteVector32
@@ -7,7 +7,7 @@ import fr.acinq.bitcoin.PublicKey
 import fr.acinq.bitcoin.crypto.frost.Frost
 import fr.acinq.bitcoin.crypto.frost.KeyMaterial
 import fr.acinq.secp256k1.Secp256k1
-import mobi.giza.compose.cryptography.threshold.ThresholdEcdh
+import ist.civil.compose.cryptography.threshold.ThresholdEcdh
 
 /**
  * The dealer's half of storing a secret with the group (docs/group-stored-secrets.md).

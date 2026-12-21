@@ -253,7 +253,7 @@ show `#` until Phase 3. That is the intended in-between state, and it fixes itse
 
 ### Phase 3. Rooms already on the device (schema v52, v53 as merged)
 
-- `GizaDatabase` version 51 → 52. The schema does not change, so register
+- `CivilistDatabase` version 51 → 52. The schema does not change, so register
   `AutoMigration(from = 51, to = 52, spec = MarmotGroupNameMigration::class)`, following
   `ReadMarkMigrationSpec`. If Room will not generate an auto-migration with no schema
   difference, use a manual `Migration(51, 52)` registered the same way as the manual ones

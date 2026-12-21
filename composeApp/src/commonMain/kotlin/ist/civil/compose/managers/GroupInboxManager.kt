@@ -1,25 +1,25 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
-import mobi.giza.compose.nostr.DirectMessagePeerSync
-import mobi.giza.compose.nostr.DisappearingMessages
+import ist.civil.compose.nostr.DirectMessagePeerSync
+import ist.civil.compose.nostr.DisappearingMessages
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import kotlin.time.Clock
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.GroupInboxMessage
-import mobi.giza.compose.database.model.GroupInboxWrap
-import mobi.giza.compose.database.model.InboxKey
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
-import mobi.giza.compose.nostr.confederation.ConfederationStatements
-import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
-import mobi.giza.compose.nostr.inbox.InboxConversation
-import mobi.giza.compose.nostr.inbox.InboxSeal
-import mobi.giza.compose.nostr.inbox.InboxWrap
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.GroupInboxMessage
+import ist.civil.compose.database.model.GroupInboxWrap
+import ist.civil.compose.database.model.InboxKey
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationRitualEvents
+import ist.civil.compose.nostr.confederation.ConfederationStatements
+import ist.civil.compose.nostr.confederation.ConfederationSigningEvents
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.nostr.inbox.InboxConversation
+import ist.civil.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.nostr.inbox.InboxWrap
 
 /**
  * Reading a group's inbox (docs/group-inbox.md, D8 and D9): every gift wrap addressed to a group
@@ -35,7 +35,7 @@ object GroupInboxManager {
     private val logger = Logger.withTag("GroupInboxManager")
 
     /** The secrets this identity can open [chatRoomId]'s mail with, newest generation first. */
-    private suspend fun openers(database: GizaDatabase, chatRoomId: String, userPublicKey: HexKey): List<InboxKey> =
+    private suspend fun openers(database: CivilistDatabase, chatRoomId: String, userPublicKey: HexKey): List<InboxKey> =
         database.inboxKeyDao().getKeys(chatRoomId, userPublicKey).filter { it.secretKey != null }
 
     /**
@@ -44,7 +44,7 @@ object GroupInboxManager {
      * known, or not one this device can open yet -- which is kept and counted, not dropped.
      */
     suspend fun receive(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         wrap: Event,
         userPublicKey: HexKey,
         /** The identity's key, to act on a confederation's signing at once (docs/confederation-room-removal.md, D4); without it, what comes is only filed. */
@@ -76,7 +76,7 @@ object GroupInboxManager {
      * that arrives after the mail -- a ceremony finishing, a restore -- is for. Returns how many
      * it opened.
      */
-    suspend fun reopen(database: GizaDatabase, chatRoomId: String, userPublicKey: HexKey): Int {
+    suspend fun reopen(database: CivilistDatabase, chatRoomId: String, userPublicKey: HexKey): Int {
         val keys = openers(database, chatRoomId, userPublicKey)
         if (keys.isEmpty()) return 0
         return database.groupInboxDao().getUnopenedWraps(chatRoomId).count { row ->
@@ -86,7 +86,7 @@ object GroupInboxManager {
     }
 
     private suspend fun open(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         roomId: String,
         userPublicKey: HexKey,
         wrap: Event,
@@ -175,7 +175,7 @@ object GroupInboxManager {
      * in the room, once. Cooperation, not enforcement: a device that does not run this keeps
      * what it had, and the rotation that follows is what the group can do about it.
      */
-    suspend fun forgetIfNotAdmin(database: GizaDatabase, chatRoomId: String, userPublicKey: HexKey, stillAdmin: Boolean) {
+    suspend fun forgetIfNotAdmin(database: CivilistDatabase, chatRoomId: String, userPublicKey: HexKey, stillAdmin: Boolean) {
         if (stillAdmin) return
         if (openers(database, chatRoomId, userPublicKey).isEmpty()) return
         database.inboxKeyDao().wipeKeys(chatRoomId, userPublicKey, Clock.System.now())
@@ -202,7 +202,7 @@ object GroupInboxManager {
      * queues a `kind:0/10044/10050` refresh so replies and endorsements seal to its rotated key.
      */
     private suspend fun refreshSenderInboxIfRotated(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         opened: InboxSeal.Opened,
         ownerPublicKey: HexKey?,
     ) {

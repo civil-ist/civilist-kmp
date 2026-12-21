@@ -1,4 +1,4 @@
-package mobi.giza.compose.hermes
+package ist.civil.compose.hermes
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable

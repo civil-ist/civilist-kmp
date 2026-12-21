@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.chronicle
+package ist.civil.compose.nostr.chronicle
 
 import androidx.compose.runtime.Immutable
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -10,10 +10,10 @@ import com.vitorpamplona.quartz.nip01Core.signers.eventTemplate
 import com.vitorpamplona.quartz.nip31Alts.alt
 import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlinx.serialization.json.jsonArray
-import mobi.giza.compose.network.serialization.CommonJson
-import mobi.giza.compose.nostr.chronicle.tags.ChronicleIdTag
-import mobi.giza.compose.nostr.chronicle.tags.ChroniclePageTag
-import mobi.giza.compose.nostr.chronicle.tags.ChronicleRecipientTag
+import ist.civil.compose.network.serialization.CommonJson
+import ist.civil.compose.nostr.chronicle.tags.ChronicleIdTag
+import ist.civil.compose.nostr.chronicle.tags.ChroniclePageTag
+import ist.civil.compose.nostr.chronicle.tags.ChronicleRecipientTag
 
 /**
  * 30327

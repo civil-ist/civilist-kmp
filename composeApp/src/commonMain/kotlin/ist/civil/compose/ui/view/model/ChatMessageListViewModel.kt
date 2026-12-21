@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
@@ -23,30 +23,30 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalParticipant
-import mobi.giza.compose.database.model.types.DkgApprovalStep
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.FrostSigningSubject
-import mobi.giza.compose.database.model.types.SynchronizationFilter
-import mobi.giza.compose.extensions.shortened
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.nostr.ChatReactions
-import mobi.giza.compose.nostr.ChatReplies
-import mobi.giza.compose.nostr.ChatThreads
-import mobi.giza.compose.nostr.MemberProfileSync
-import mobi.giza.compose.nostr.Nip17Filters
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.DkgRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.text.ProposedEvent
-import mobi.giza.compose.ui.view.state.ChatMessageListUIState
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.intermdiate.LocalChatMessage
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalParticipant
+import ist.civil.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.FrostSigningSubject
+import ist.civil.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.extensions.shortened
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.nostr.ChatReactions
+import ist.civil.compose.nostr.ChatReplies
+import ist.civil.compose.nostr.ChatThreads
+import ist.civil.compose.nostr.MemberProfileSync
+import ist.civil.compose.nostr.Nip17Filters
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.DkgRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.text.ProposedEvent
+import ist.civil.compose.ui.view.state.ChatMessageListUIState
 
 class ChatMessageListViewModel(
     initialChatMessageListUIState: ChatMessageListUIState,
@@ -767,8 +767,8 @@ class ChatMessageListViewModel(
 
     fun sendAgentApprovalDecision(
         promptMessage: LocalChatMessage,
-        request: mobi.giza.compose.nostr.AgentApprovals.ApprovalRequest,
-        choice: mobi.giza.compose.nostr.AgentApprovals.ApprovalChoice,
+        request: ist.civil.compose.nostr.AgentApprovals.ApprovalRequest,
+        choice: ist.civil.compose.nostr.AgentApprovals.ApprovalChoice,
     ) {
         if (choice !in request.allowedChoices) return
         viewModelScope.launch(Dispatchers.IO) {

@@ -1,4 +1,4 @@
-package mobi.giza.compose.bunker
+package ist.civil.compose.bunker
 
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -27,7 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 
 /**
  * NIP-46 request authorizer for a Giza FROST threshold group bunker.

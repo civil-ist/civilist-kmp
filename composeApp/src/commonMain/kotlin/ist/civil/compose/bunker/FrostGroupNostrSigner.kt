@@ -1,4 +1,4 @@
-package mobi.giza.compose.bunker
+package ist.civil.compose.bunker
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -17,9 +17,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.exceptions.SigningRejectedException
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.exceptions.SigningRejectedException
 
 /**
  * [NostrSigner] implementation whose [pubKey] is a Giza group's FROST derived signing key

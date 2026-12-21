@@ -1,13 +1,13 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
-import mobi.giza.compose.database.GENESIS_AT
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalParticipant
+import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalParticipant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

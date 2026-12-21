@@ -1,7 +1,7 @@
-package mobi.giza.compose.network
+package ist.civil.compose.network
 
 import io.ktor.client.HttpClient
-import mobi.giza.compose.PlatformContext
+import ist.civil.compose.PlatformContext
 
 /**
  * Resolves [host] and returns validated public numeric IP literals only if every resolved address

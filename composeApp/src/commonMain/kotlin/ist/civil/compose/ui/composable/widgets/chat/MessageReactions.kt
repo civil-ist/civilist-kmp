@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.chat
+package ist.civil.compose.ui.composable.widgets.chat
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -42,23 +42,23 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.nostr.ChatReactions
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.add_reaction
-import mobi.giza.compose.resources.filter_all_count
-import mobi.giza.compose.resources.more_reactions_description
-import mobi.giza.compose.resources.react_with
-import mobi.giza.compose.resources.reaction_count_description
-import mobi.giza.compose.resources.reactions
-import mobi.giza.compose.resources.tap_to_remove
-import mobi.giza.compose.resources.you
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.dialogs.ModalBottomSheet
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.emoji.EmojiCatalog
-import mobi.giza.compose.ui.emoji.EmojiFontFamily
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.nostr.ChatReactions
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.add_reaction
+import ist.civil.compose.resources.filter_all_count
+import ist.civil.compose.resources.more_reactions_description
+import ist.civil.compose.resources.react_with
+import ist.civil.compose.resources.reaction_count_description
+import ist.civil.compose.resources.reactions
+import ist.civil.compose.resources.tap_to_remove
+import ist.civil.compose.resources.you
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.dialogs.ModalBottomSheet
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.emoji.EmojiCatalog
+import ist.civil.compose.ui.emoji.EmojiFontFamily
+import ist.civil.compose.ui.theme.spacing
 import org.jetbrains.compose.resources.stringResource
 
 /**

@@ -1,13 +1,13 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalParticipant
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalParticipant
 
 /**
  * Who the signing screen lists as able to answer a proposal.

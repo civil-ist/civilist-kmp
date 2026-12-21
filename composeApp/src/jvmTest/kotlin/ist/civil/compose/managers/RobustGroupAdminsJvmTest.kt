@@ -1,6 +1,6 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
-import mobi.giza.compose.ui.view.state.GovernanceStatus
+import ist.civil.compose.ui.view.state.GovernanceStatus
 import androidx.room3.Room
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
 import com.vitorpamplona.marmot.groups.isLocalAdmin
@@ -26,20 +26,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.types.DkgApprovalStep
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
-import mobi.giza.compose.database.repository.DatabaseNostrRepository
-import mobi.giza.compose.nostr.MarmotProfile
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.database.repository.DatabaseNostrRepository
+import ist.civil.compose.nostr.MarmotProfile
 
 /**
  * The promise a robust group makes -- "everyone administers the group together" --
@@ -58,7 +58,7 @@ class RobustGroupAdminsJvmTest {
     private class Phone : AutoCloseable {
         val keyPair = KeyPair()
         val publicKey: HexKey = keyPair.pubKey.toHexKey()
-        val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
         val chatRepository = DatabaseChatRepository(db, CoroutineScope(Dispatchers.Default))
         private val nostrRepository = DatabaseNostrRepository(db, CoroutineScope(Dispatchers.Default))
         private val marmotRepository = DatabaseMarmotRepository(db, CoroutineScope(Dispatchers.Default))

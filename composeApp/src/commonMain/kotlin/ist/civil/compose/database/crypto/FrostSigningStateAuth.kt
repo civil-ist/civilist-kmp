@@ -1,10 +1,10 @@
-package mobi.giza.compose.database.crypto
+package ist.civil.compose.database.crypto
 
 import fr.acinq.bitcoin.crypto.Digest
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.security.DatabaseSecretCipher
-import mobi.giza.compose.security.DatabaseSecretDecryptionException
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.security.DatabaseSecretCipher
+import ist.civil.compose.security.DatabaseSecretDecryptionException
 import okio.Buffer
 
 /**

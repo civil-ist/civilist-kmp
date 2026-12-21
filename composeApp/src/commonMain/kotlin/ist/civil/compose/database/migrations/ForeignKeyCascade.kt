@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.migrations
+package ist.civil.compose.database.migrations
 
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL

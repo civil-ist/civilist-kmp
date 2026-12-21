@@ -1,6 +1,6 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
-import mobi.giza.compose.database.model.MarmotKeyPackageBundle
+import ist.civil.compose.database.model.MarmotKeyPackageBundle
 
 sealed interface KeyPackageManagementUIState {
     data class Loaded(

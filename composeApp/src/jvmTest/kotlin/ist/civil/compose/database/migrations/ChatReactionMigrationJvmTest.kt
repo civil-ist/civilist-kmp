@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.migrations
+package ist.civil.compose.database.migrations
 
 import androidx.room3.Room
 import androidx.sqlite.SQLiteConnection
@@ -18,9 +18,9 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatReaction
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatReaction
 
 /**
  * Verifies AutoMigration(63 -> 64) adds the `ChatReaction` table cleanly on an existing v63 DB.
@@ -37,7 +37,7 @@ class ChatReactionMigrationJvmTest {
 
     private val schemas: File =
         (File("schemas").takeIf { it.isDirectory } ?: File("composeApp/schemas"))
-            .resolve("mobi.giza.compose.database.GizaDatabase")
+            .resolve("ist.civil.compose.database.CivilistDatabase")
 
     private fun schema(version: Int): JsonObject =
         Json.parseToJsonElement(schemas.resolve("$version.json").readText()).jsonObject["database"]!!.jsonObject
@@ -104,7 +104,7 @@ class ChatReactionMigrationJvmTest {
     fun `migrating v63 to v64 creates ChatReaction table and preserves existing room`(): Unit = runBlocking {
         writeV63()
 
-        val database = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
+        val database = getRoomDatabase(Room.databaseBuilder<CivilistDatabase>(name = file.absolutePath))
         try {
             assertTrue(database.chatReactionDao().getByChatRoomId(roomId).isEmpty())
             val reaction = ChatReaction(

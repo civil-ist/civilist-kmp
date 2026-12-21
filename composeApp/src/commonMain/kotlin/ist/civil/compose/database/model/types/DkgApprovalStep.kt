@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model.types
+package ist.civil.compose.database.model.types
 
 /**
  * Everything a ChillDKG ritual has ever asked this device's owner before publishing

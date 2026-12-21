@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
@@ -7,10 +7,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import mobi.giza.compose.repository.MarmotRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.view.state.CreateProfileUIState
-import mobi.giza.compose.ui.view.state.form.CreateProfileFormState
+import ist.civil.compose.repository.MarmotRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.view.state.CreateProfileUIState
+import ist.civil.compose.ui.view.state.form.CreateProfileFormState
 import co.touchlab.kermit.Logger
 import fr.acinq.phoenix.data.WalletId
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -18,7 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import mobi.giza.compose.identity.NewProfileWriter
+import ist.civil.compose.identity.NewProfileWriter
 
 class CreateProfileViewModel(
     val initialCreateProfileUIState: CreateProfileUIState,

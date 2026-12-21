@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package mobi.giza.compose.ui.composable.widgets.wallet
+package ist.civil.compose.ui.composable.widgets.wallet
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,9 +44,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import mobi.giza.compose.ui.composable.widgets.buttons.Clickable
-import mobi.giza.compose.ui.composable.widgets.dialogs.ModalBottomSheet
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.ui.composable.widgets.buttons.Clickable
+import ist.civil.compose.ui.composable.widgets.dialogs.ModalBottomSheet
+import ist.civil.compose.ui.theme.spacing
 
 object WalletAvatars {
     val list = listOf(

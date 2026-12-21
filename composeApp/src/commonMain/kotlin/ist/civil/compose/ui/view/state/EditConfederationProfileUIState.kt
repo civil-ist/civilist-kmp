@@ -1,8 +1,8 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.nostr.GroupNostrProfile
-import mobi.giza.compose.repository.ChangeProblem
+import ist.civil.compose.nostr.GroupNostrProfile
+import ist.civil.compose.repository.ChangeProblem
 
 /** The form for a change to a confederation's profile (docs/confederation-profile.md, D2). */
 sealed interface EditConfederationProfileUIState {

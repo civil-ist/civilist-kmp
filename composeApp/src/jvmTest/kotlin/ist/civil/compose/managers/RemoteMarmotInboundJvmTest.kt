@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room3.Room
@@ -35,20 +35,20 @@ import kotlinx.coroutines.runBlocking
 import okio.Path.Companion.toPath
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.PendingMarmotDirectMessage
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
-import mobi.giza.compose.database.repository.DatabaseNostrRepository
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.remote.RemoteSignerConfig
-import mobi.giza.compose.identity.toWalletId
-import mobi.giza.compose.nostr.MarmotDirectMessage
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.PendingMarmotDirectMessage
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.database.repository.DatabaseNostrRepository
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.remote.RemoteSignerConfig
+import ist.civil.compose.identity.toWalletId
+import ist.civil.compose.nostr.MarmotDirectMessage
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.tags.people.PTag
@@ -57,7 +57,7 @@ import com.vitorpamplona.quartz.nip01Core.tags.people.PTag
 class RemoteMarmotInboundJvmTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
     private val marmotRepository = DatabaseMarmotRepository(db, CoroutineScope(Dispatchers.Default))
     private val user = KeyPair()
     private val userHex = user.pubKey.toHexKey()
@@ -159,7 +159,7 @@ class RemoteMarmotInboundJvmTest {
         val identity = if (local) {
             Identity.signing(
                 id = id,
-                kind = mobi.giza.compose.identity.IdentityKind.NostrSecret,
+                kind = ist.civil.compose.identity.IdentityKind.NostrSecret,
                 nostrPrivateKey = PrivateKey(user.privKey!!),
                 userPrefs = UserPrefs(prefs("user")),
                 internalPrefs = InternalPrefs(prefs("internal")),

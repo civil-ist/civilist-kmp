@@ -1,3 +1,3 @@
-package mobi.giza.compose.exceptions
+package ist.civil.compose.exceptions
 
 class InvalidNostrPrivateKeyException: RuntimeException()

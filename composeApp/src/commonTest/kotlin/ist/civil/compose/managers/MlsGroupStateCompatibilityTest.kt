@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.currentGroupState
@@ -14,7 +14,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import mobi.giza.compose.extensions.exporterSecret
+import ist.civil.compose.extensions.exporterSecret
 
 /**
  * A group state blob written by the engine the app shipped before this move still opens.

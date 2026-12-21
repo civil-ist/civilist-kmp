@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,33 +29,33 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.intermdiate.LocalNostrEvent
-import mobi.giza.compose.extensions.hexToNpubHrp
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.QRCodeView
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.view.model.ShareProfileViewModel
-import mobi.giza.compose.ui.view.state.ShareProfileUIState
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.intermdiate.LocalNostrEvent
+import ist.civil.compose.extensions.hexToNpubHrp
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.QRCodeView
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.view.model.ShareProfileViewModel
+import ist.civil.compose.ui.view.state.ShareProfileUIState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.profile
-import mobi.giza.compose.resources.re_broadcast
-import mobi.giza.compose.resources.something_went_wrong
-import mobi.giza.compose.resources.we_couldn_t_find_the_local_profile_please
-import mobi.giza.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.resources.profile
+import ist.civil.compose.resources.re_broadcast
+import ist.civil.compose.resources.something_went_wrong
+import ist.civil.compose.resources.we_couldn_t_find_the_local_profile_please
+import ist.civil.compose.ui.composable.widgets.ErrorState
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -223,7 +223,7 @@ fun ShareProfileScreen(
 @ConformancePreviews
 @Composable
 private fun UnannouncedProfileScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {
@@ -242,7 +242,7 @@ It has survived not only five centuries, but also the leap into electronic types
                             sig = "",
                             kind = MetadataEvent.KIND
                         ),
-                        profile = mobi.giza.compose.database.model.Profile(
+                        profile = ist.civil.compose.database.model.Profile(
                             publicKey = "84dee6e676e5bb67b4ad4e042cf70cbd8681155db535942fcc6a0533858a7240",
                             displayName = "John Doe",
                             nostrEventId = "nostrEventId",

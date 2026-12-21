@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package mobi.giza.compose.ui.composable.widgets.wallet
+package ist.civil.compose.ui.composable.widgets.wallet
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,22 +43,22 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import mobi.giza.compose.ui.composable.widgets.buttons.Clickable
+import ist.civil.compose.ui.composable.widgets.buttons.Clickable
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import fr.acinq.phoenix.data.WalletId
 import fr.acinq.phoenix.utils.preferences.UserWalletMetadata
 import fr.acinq.phoenix.utils.preferences.getByWalletIdOrDefault
-import mobi.giza.compose.extensions.hexToNpubHrp
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.read_only
-import mobi.giza.compose.resources.recovery_code
-import mobi.giza.compose.resources.recovery_phrase
-import mobi.giza.compose.resources.remote_signer
+import ist.civil.compose.extensions.hexToNpubHrp
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.read_only
+import ist.civil.compose.resources.recovery_code
+import ist.civil.compose.resources.recovery_phrase
+import ist.civil.compose.resources.remote_signer
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.identity.StoredIdentity
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.identity.StoredIdentity
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.theme.spacing
 
 /**
  * The device's profiles as a list: the open one above a divider, the others below,
@@ -147,7 +147,7 @@ private fun AvailableWalletView(
 ) {
     var showWalletEditDialog by remember { mutableStateOf(false) }
     if (showWalletEditDialog) {
-        mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator(
+        ist.civil.compose.ui.composable.widgets.LoadingDataIndicator(
             text = "Edit function coming soon"
         )
 //        EditWalletDialog(

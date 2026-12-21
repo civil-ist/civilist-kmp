@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room3.Room
@@ -25,26 +25,26 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.BroadcastStatus
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Relay
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.database.repository.DatabaseNostrRepository
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.IdentityKind
-import mobi.giza.compose.identity.toWalletId
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
-import mobi.giza.compose.network.sockets.NostrSocketClient
-import mobi.giza.compose.network.sockets.NostrSocketClientFactory
-import mobi.giza.compose.network.sockets.SocketConnectionClosedCallback
-import mobi.giza.compose.network.sockets.SocketConnectionOpenedCallback
-import mobi.giza.compose.network.sockets.SocketConnectionReopenedCallback
-import mobi.giza.compose.nostr.normalizedRelayComparisonKey
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.repository.RelayRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.BroadcastStatus
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Relay
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.repository.DatabaseNostrRepository
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.IdentityKind
+import ist.civil.compose.identity.toWalletId
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.network.sockets.NostrSocketClient
+import ist.civil.compose.network.sockets.NostrSocketClientFactory
+import ist.civil.compose.network.sockets.SocketConnectionClosedCallback
+import ist.civil.compose.network.sockets.SocketConnectionOpenedCallback
+import ist.civil.compose.network.sockets.SocketConnectionReopenedCallback
+import ist.civil.compose.nostr.normalizedRelayComparisonKey
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.repository.RelayRepository
 import okio.Path.Companion.toPath
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
@@ -63,7 +63,7 @@ class SynchronizationBroadcastSchedulingJvmTest {
     @get:Rule
     val temporaryFolder = TemporaryFolder()
 
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
     private val vmJob = SupervisorJob()
     private val repoJob = SupervisorJob()
     private val vmScope = CoroutineScope(vmJob + Dispatchers.IO)

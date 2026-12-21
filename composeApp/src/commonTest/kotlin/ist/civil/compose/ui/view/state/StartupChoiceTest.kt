@@ -1,7 +1,7 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 import fr.acinq.phoenix.data.WalletId
-import mobi.giza.compose.identity.StoredIdentity
+import ist.civil.compose.identity.StoredIdentity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

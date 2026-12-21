@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,9 +36,9 @@ import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.chat.KeepThreadAnchoredOnViewportShrink
-import mobi.giza.compose.ui.theme.GizaTheme
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.chat.KeepThreadAnchoredOnViewportShrink
+import ist.civil.compose.ui.theme.CivilistTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -54,7 +54,7 @@ class ChatRoomComposerKeyboardJvmTest {
             val sent = mutableListOf<String>()
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     OutlinedTextField(
                         modifier = Modifier
                             .testTag("composer")
@@ -121,7 +121,7 @@ class ChatRoomComposerKeyboardJvmTest {
             }
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     CompositionLocalProvider(LocalSoftwareKeyboardController provides fakeKeyboard) {
                         val dismissKeyboard = rememberDismissKeyboard()
                         Column(modifier = Modifier.fillMaxSize()) {
@@ -182,7 +182,7 @@ class ChatRoomComposerKeyboardJvmTest {
             }
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     CompositionLocalProvider(LocalSoftwareKeyboardController provides fakeKeyboard) {
                         val dismissKeyboard = rememberDismissKeyboard()
                         Column(modifier = Modifier.fillMaxSize()) {
@@ -235,7 +235,7 @@ class ChatRoomComposerKeyboardJvmTest {
             var listHeight by mutableStateOf(480.dp)
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     val listState = rememberLazyListState(initialFirstVisibleItemIndex = 19)
                     KeepThreadAnchoredOnViewportShrink(
                         listState = listState,
@@ -273,7 +273,7 @@ class ChatRoomComposerKeyboardJvmTest {
             var listHeight by mutableStateOf(480.dp)
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     val listState = rememberLazyListState(initialFirstVisibleItemIndex = 0)
                     KeepThreadAnchoredOnViewportShrink(
                         listState = listState,

@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
@@ -19,23 +19,23 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.GovernanceProposal
-import mobi.giza.compose.database.model.GovernanceProposalStage
-import mobi.giza.compose.database.model.MarmotCommitResult
-import mobi.giza.compose.database.model.MarmotGroupEvent
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.exceptions.MarmotCommitPendingException
-import mobi.giza.compose.exceptions.MarmotMissingChatGroupException
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.nostr.frost.GovernanceCarrierEvent
-import mobi.giza.compose.nostr.frost.GovernanceChange
-import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
-import mobi.giza.compose.nostr.frost.OwnCommitEvent
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.GovernanceProposal
+import ist.civil.compose.database.model.GovernanceProposalStage
+import ist.civil.compose.database.model.MarmotCommitResult
+import ist.civil.compose.database.model.MarmotGroupEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.exceptions.MarmotCommitPendingException
+import ist.civil.compose.exceptions.MarmotMissingChatGroupException
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.nostr.frost.GovernanceCarrierEvent
+import ist.civil.compose.nostr.frost.GovernanceChange
+import ist.civil.compose.nostr.frost.GovernanceStatementEvent
+import ist.civil.compose.nostr.frost.OwnCommitEvent
 import com.vitorpamplona.marmot.appComponents.GroupLifecycleV1
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
 import com.vitorpamplona.mls.components.ComponentsList
@@ -114,7 +114,7 @@ object GovernanceManager {
      * signing session. Throws, in words a person can act on, when it cannot.
      */
     suspend fun propose(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         peerKeyPackageEventId: HexKey? = null,
@@ -179,7 +179,7 @@ object GovernanceManager {
      * device's own -- and the states either side of it.
      */
     internal suspend fun record(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         prepared: Prepared,
@@ -227,7 +227,7 @@ object GovernanceManager {
      * proposer's own is not checked here: it built it, and cannot process its own
      * commit to look.
      */
-    suspend fun refusalOf(database: GizaDatabase, localChatRoom: LocalChatRoom, statement: Event): String? {
+    suspend fun refusalOf(database: CivilistDatabase, localChatRoom: LocalChatRoom, statement: Event): String? {
         val group = database.marmotEngine.groupFor(localChatRoom.routingId) ?: return "this device holds no state for the group"
         val ownProposal = database.governanceProposalDao().getById(statement.id)
         if (ownProposal != null) {
@@ -267,7 +267,7 @@ object GovernanceManager {
      * (so [onCommitConfirmed] will fire when the relay accepts it).
      */
     suspend fun onSigned(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         signedEvents: List<Event>,
         onCommitConfirmed: (suspend () -> Unit)? = null,
     ): Boolean {
@@ -292,7 +292,7 @@ object GovernanceManager {
      * already completed and durably recorded its signed statement in [GroupSignedEventDao],
      * so a transient publish failure or crash after signing does not strand the signed change.
      */
-    suspend fun retryPendingSigned(database: GizaDatabase) {
+    suspend fun retryPendingSigned(database: CivilistDatabase) {
         database.governanceProposalDao().getAll()
             .filter { it.stage == GovernanceProposalStage.SIGNING }
             .forEach { proposal ->
@@ -322,7 +322,7 @@ object GovernanceManager {
      * has moved past is marked stale and said so: its commit can no longer land.
      */
     suspend fun publish(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         proposal: GovernanceProposal,
         signed: Event,
         relays: List<String> = Relays.DefaultDMRelayList.map { it.url },
@@ -482,7 +482,7 @@ object GovernanceManager {
      * not bare. Nothing when nothing is waiting.
      */
     suspend fun publishOwnCommit(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         relays: List<String> = Relays.DefaultDMRelayList.map { it.url },
     ) {
@@ -540,7 +540,7 @@ object GovernanceManager {
      * commit's confirmation, as `publishCommit` does for a bare one.
      */
     private suspend fun sendEnvelope(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRoomId: String,
         routingId: HexKey,
         me: HexKey,
@@ -627,7 +627,7 @@ object GovernanceManager {
         }
     }
 
-    private suspend fun announce(database: GizaDatabase, chatRoomId: String, me: HexKey, content: String) {
+    private suspend fun announce(database: CivilistDatabase, chatRoomId: String, me: HexKey, content: String) {
         database.chatMessageDao().upsert(
             ChatMessage(
                 content = content,

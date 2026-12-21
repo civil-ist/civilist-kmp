@@ -1,8 +1,8 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
 
 /** One of the group's conversations, for its list (docs/group-threshold-ecdh.md, Phase 8). */
 data class GroupDmConversationSummary(

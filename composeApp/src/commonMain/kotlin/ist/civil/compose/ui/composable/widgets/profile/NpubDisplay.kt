@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.profile
+package ist.civil.compose.ui.composable.widgets.profile
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -37,18 +37,18 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.copied
-import mobi.giza.compose.resources.copy
-import mobi.giza.compose.resources.copy_npub
-import mobi.giza.compose.resources.npub_copied
-import mobi.giza.compose.resources.public_key
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.composable.widgets.rememberNotifier
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.copied
+import ist.civil.compose.resources.copy
+import ist.civil.compose.resources.copy_npub
+import ist.civil.compose.resources.npub_copied
+import ist.civil.compose.resources.public_key
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.composable.widgets.rememberNotifier
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.spacing
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Duration.Companion.seconds
 
@@ -185,7 +185,7 @@ fun NpubKeyCard(
 @ConformancePreviews
 @Composable
 private fun NpubKeyCardPreview() {
-    GizaTheme {
+    CivilistTheme {
         ProvideSnackbarHost {
             Surface(modifier = Modifier.padding(MaterialTheme.spacing.containerPadding)) {
                 NpubKeyCard(

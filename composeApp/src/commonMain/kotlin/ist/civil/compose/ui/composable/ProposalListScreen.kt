@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -47,71 +47,71 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlin.time.Clock
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.extensions.toFormattedTimeAndDateString
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.text.ProposedEvent
-import mobi.giza.compose.ui.composable.navigation.routes.FrostSigningRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.model.ProposalListViewModel
-import mobi.giza.compose.ui.view.state.ProposalFilter
-import mobi.giza.compose.ui.view.state.ProposalListUIState
-import mobi.giza.compose.ui.view.state.ProposalState
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.extensions.toFormattedTimeAndDateString
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.text.ProposedEvent
+import ist.civil.compose.ui.composable.navigation.routes.FrostSigningRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.model.ProposalListViewModel
+import ist.civil.compose.ui.view.state.ProposalFilter
+import ist.civil.compose.ui.view.state.ProposalListUIState
+import ist.civil.compose.ui.view.state.ProposalState
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.abandoned
-import mobi.giza.compose.resources.some_proposals_had_already_settled
-import mobi.giza.compose.resources.asked_again_about_all
-import mobi.giza.compose.resources.ask_all_again
-import mobi.giza.compose.resources.everyone_has_signed_this_session
-import mobi.giza.compose.resources.asked_again_to_sign
-import mobi.giza.compose.resources.asked_again_recently
-import mobi.giza.compose.resources.asked_again
-import mobi.giza.compose.resources.ask_again
-import mobi.giza.compose.resources.you_declined
-import mobi.giza.compose.resources.you_are_signing
-import mobi.giza.compose.resources.you_agreed
-import mobi.giza.compose.resources.signed_by_the_group
-import mobi.giza.compose.resources.of_signatures_are_in
-import mobi.giza.compose.resources.of_members_have_offered_to_sign
-import mobi.giza.compose.resources.needs_your_review
-import mobi.giza.compose.resources.enough_members_took_part_without_you
-import mobi.giza.compose.resources.abandoned_nothing_was_signed
-import mobi.giza.compose.resources.everything_else
-import mobi.giza.compose.resources.filter_all
-import mobi.giza.compose.resources.filter_and_count
-import mobi.giza.compose.resources.being_signed
-import mobi.giza.compose.resources.needs_you
-import mobi.giza.compose.resources.no_proposal_has_been_abandoned
-import mobi.giza.compose.resources.no_proposal_is_being_signed
-import mobi.giza.compose.resources.no_proposal_is_waiting_on_members
-import mobi.giza.compose.resources.nothing_is_waiting_for_your_signature
-import mobi.giza.compose.resources.signed
-import mobi.giza.compose.resources.this_group_has_not_signed_anything_yet
-import mobi.giza.compose.resources.waiting_on_members
-import mobi.giza.compose.resources.proposals
-import mobi.giza.compose.resources.review
-import mobi.giza.compose.resources.stored_secret_signs_as
-import mobi.giza.compose.resources.this_group_has_not_been_asked_to_sign
-import mobi.giza.compose.resources.waiting_for_you
-import mobi.giza.compose.resources.of_them_could_not_be_read
+import ist.civil.compose.resources.abandoned
+import ist.civil.compose.resources.some_proposals_had_already_settled
+import ist.civil.compose.resources.asked_again_about_all
+import ist.civil.compose.resources.ask_all_again
+import ist.civil.compose.resources.everyone_has_signed_this_session
+import ist.civil.compose.resources.asked_again_to_sign
+import ist.civil.compose.resources.asked_again_recently
+import ist.civil.compose.resources.asked_again
+import ist.civil.compose.resources.ask_again
+import ist.civil.compose.resources.you_declined
+import ist.civil.compose.resources.you_are_signing
+import ist.civil.compose.resources.you_agreed
+import ist.civil.compose.resources.signed_by_the_group
+import ist.civil.compose.resources.of_signatures_are_in
+import ist.civil.compose.resources.of_members_have_offered_to_sign
+import ist.civil.compose.resources.needs_your_review
+import ist.civil.compose.resources.enough_members_took_part_without_you
+import ist.civil.compose.resources.abandoned_nothing_was_signed
+import ist.civil.compose.resources.everything_else
+import ist.civil.compose.resources.filter_all
+import ist.civil.compose.resources.filter_and_count
+import ist.civil.compose.resources.being_signed
+import ist.civil.compose.resources.needs_you
+import ist.civil.compose.resources.no_proposal_has_been_abandoned
+import ist.civil.compose.resources.no_proposal_is_being_signed
+import ist.civil.compose.resources.no_proposal_is_waiting_on_members
+import ist.civil.compose.resources.nothing_is_waiting_for_your_signature
+import ist.civil.compose.resources.signed
+import ist.civil.compose.resources.this_group_has_not_signed_anything_yet
+import ist.civil.compose.resources.waiting_on_members
+import ist.civil.compose.resources.proposals
+import ist.civil.compose.resources.review
+import ist.civil.compose.resources.stored_secret_signs_as
+import ist.civil.compose.resources.this_group_has_not_been_asked_to_sign
+import ist.civil.compose.resources.waiting_for_you
+import ist.civil.compose.resources.of_them_could_not_be_read
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.EmptyState
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.rememberNotifier
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.composable.widgets.EmptyState
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.rememberNotifier
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 /**
  * Everything the group has asked its shared key to sign.
@@ -836,7 +836,7 @@ private fun ProposalListScreenPreview() {
         signerId = 1
     )
 
-    GizaTheme {
+    CivilistTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             ProposalListScreen(
                 activeUserPublicKey = "u".repeat(64),

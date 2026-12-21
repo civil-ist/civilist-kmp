@@ -1,4 +1,4 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 import fr.acinq.bitcoin.ByteVector
 import fr.acinq.bitcoin.ByteVector32

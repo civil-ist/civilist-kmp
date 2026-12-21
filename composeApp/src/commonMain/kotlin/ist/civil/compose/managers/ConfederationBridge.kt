@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
@@ -20,21 +20,21 @@ import kotlin.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ConfederationCarry
-import mobi.giza.compose.database.model.GroupInboxPublication
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.repository.DisappearingSettingsStore
-import mobi.giza.compose.nostr.DisappearingMessages
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
-import mobi.giza.compose.nostr.confederation.ConfederationRosterBuilder
-import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
-import mobi.giza.compose.nostr.inbox.InboxSeal
-import mobi.giza.compose.nostr.inbox.InboxWire
-import mobi.giza.compose.nostr.inbox.InboxWrap
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ConfederationCarry
+import ist.civil.compose.database.model.GroupInboxPublication
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.repository.DisappearingSettingsStore
+import ist.civil.compose.nostr.DisappearingMessages
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationRitualEvents
+import ist.civil.compose.nostr.confederation.ConfederationRosterBuilder
+import ist.civil.compose.nostr.confederation.ConfederationSigningEvents
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.nostr.inbox.InboxWire
+import ist.civil.compose.nostr.inbox.InboxWrap
 
 /**
  * Each group's admins carrying a confederation's signing messages between the group's own room and
@@ -98,7 +98,7 @@ object ConfederationBridge {
     }
 
     /** The groups and seats [scope] is carried between, or null when this device cannot tell yet. */
-    private suspend fun planOf(database: GizaDatabase, scope: CarryScope): ConfederationRosterBuilder.Plan? = when (scope) {
+    private suspend fun planOf(database: CivilistDatabase, scope: CarryScope): ConfederationRosterBuilder.Plan? = when (scope) {
         is CarryScope.Signing -> ConfederationSigningManager.held(database, scope.id)?.plan
         is CarryScope.Ceremony -> ConfederationRitualManager.carryPlan(database, scope.id)
     }
@@ -111,7 +111,7 @@ object ConfederationBridge {
     private val LOOK_AGAIN: Duration = 5.seconds
 
     /** Sweeps every [LOOK_AGAIN] for as long as it runs. */
-    suspend fun observe(database: GizaDatabase, keyPair: KeyPair, signer: NostrSigner? = null) {
+    suspend fun observe(database: CivilistDatabase, keyPair: KeyPair, signer: NostrSigner? = null) {
         val activeSigner = signer ?: keyPair.privKey?.let { NostrSignerInternal(KeyPair(privKey = it)) } ?: return
         val me = keyPair.pubKey.toHexKey()
         while (true) {
@@ -128,7 +128,7 @@ object ConfederationBridge {
      * member, or written by this device's owner. Owed out, by this device's turn, when its owner is one
      * of the group's admins holding its inbox key.
      */
-    suspend fun heardInRoom(database: GizaDatabase, groupRoomId: String, scope: CarryScope, events: List<Event>, userPublicKey: HexKey, now: Instant = Clock.System.now()) {
+    suspend fun heardInRoom(database: CivilistDatabase, groupRoomId: String, scope: CarryScope, events: List<Event>, userPublicKey: HexKey, now: Instant = Clock.System.now()) {
         val dao = database.confederationCeremonyDao()
         events.forEach { markCarried(database, it.id, groupRoomId, ConfederationCarry.IN, now) }
         val place = placeOf(database, groupRoomId, userPublicKey) ?: return
@@ -152,7 +152,7 @@ object ConfederationBridge {
      * group need carry them out. Owed into the room, by this device's turn, when the group has a seated
      * member who is not one of its admins.
      */
-    suspend fun heardInInbox(database: GizaDatabase, groupRoomId: String, scope: CarryScope, events: List<Event>, userPublicKey: HexKey, now: Instant = Clock.System.now()) {
+    suspend fun heardInInbox(database: CivilistDatabase, groupRoomId: String, scope: CarryScope, events: List<Event>, userPublicKey: HexKey, now: Instant = Clock.System.now()) {
         val dao = database.confederationCeremonyDao()
         events.forEach { markCarried(database, it.id, groupRoomId, ConfederationCarry.OUT, now) }
         val place = placeOf(database, groupRoomId, userPublicKey) ?: return
@@ -174,25 +174,25 @@ object ConfederationBridge {
      * [eventId] carried for [groupRoomId] in [direction], whether by this device or by somebody it saw:
      * a done row where there was none, so this device never takes a turn at it later.
      */
-    private suspend fun markCarried(database: GizaDatabase, eventId: HexKey, groupRoomId: String, direction: String, at: Instant) {
+    private suspend fun markCarried(database: CivilistDatabase, eventId: HexKey, groupRoomId: String, direction: String, at: Instant) {
         val dao = database.confederationCeremonyDao()
         if (dao.finishCarry(eventId, groupRoomId, direction, at) > 0) return
         dao.insertCarry(ConfederationCarry(eventId, groupRoomId, direction, confederationId = "", eventJson = "", dueAt = at, doneAt = at))
     }
 
     /** This person's place among [groupRoomId]'s current admins, or null when they are not one. */
-    private suspend fun placeOf(database: GizaDatabase, groupRoomId: String, userPublicKey: HexKey): Int? =
+    private suspend fun placeOf(database: CivilistDatabase, groupRoomId: String, userPublicKey: HexKey): Int? =
         RoomAdmins.of(database, groupRoomId)?.admins?.sorted()?.indexOf(userPublicKey)?.takeIf { it >= 0 }
 
     /**
      * Carries everything due, in envelopes per group, scope and direction, each up to the byte budget.
      * Returns how many envelopes went.
      */
-    suspend fun sweep(database: GizaDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray, now: Instant = Clock.System.now()): Int =
+    suspend fun sweep(database: CivilistDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray, now: Instant = Clock.System.now()): Int =
         sweep(database, userPublicKey, NostrSignerInternal(KeyPair(privKey = nostrPrivateKey)), now)
 
     /** Suspending [NostrSigner] variant supporting both local keys and NIP-46 remote signers. */
-    suspend fun sweep(database: GizaDatabase, userPublicKey: HexKey, signer: NostrSigner, now: Instant = Clock.System.now()): Int = mutex.withLock {
+    suspend fun sweep(database: CivilistDatabase, userPublicKey: HexKey, signer: NostrSigner, now: Instant = Clock.System.now()): Int = mutex.withLock {
         val dao = database.confederationCeremonyDao()
         val due = dao.getDueCarries(now)
         var sent = 0
@@ -239,7 +239,7 @@ object ConfederationBridge {
 
     /** One envelope from this person to every member group's inbox, owed under [groupRoomId]. */
     private suspend fun carryOut(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         groupRoomId: String,
         scope: CarryScope,
         events: List<Event>,
@@ -289,7 +289,7 @@ object ConfederationBridge {
     }
 
     /** One envelope into [groupRoomId]'s room, from this person, for its seated members who read no inbox. */
-    private suspend fun carryIn(database: GizaDatabase, groupRoomId: String, scope: CarryScope, events: List<Event>, userPublicKey: HexKey): Boolean {
+    private suspend fun carryIn(database: CivilistDatabase, groupRoomId: String, scope: CarryScope, events: List<Event>, userPublicKey: HexKey): Boolean {
         database.chatRoomDao().findChatRoomById(groupRoomId)?.takeIf { it.chatRoom.mlsGroupState != null } ?: return false
         when (scope) {
             is CarryScope.Signing -> ConfederationSigningManager.queueEnvelope(database, groupRoomId, scope.id, userPublicKey, events)
@@ -300,11 +300,11 @@ object ConfederationBridge {
     }
 
     /** The key [group]'s inbox reads with: its own announcement, signed by the group, as this device last heard it. */
-    private suspend fun inboxKeyOf(database: GizaDatabase, group: HexKey): HexKey? =
+    private suspend fun inboxKeyOf(database: CivilistDatabase, group: HexKey): HexKey? =
         InboxReplies.recipientOf(database, group).takeIf { it.announcement != null }?.encryptionKey
 
     /** Where [group] reads its inbox: the relays it announced in its 10050, or the app's defaults. */
-    private suspend fun relaysOf(database: GizaDatabase, group: HexKey): List<NormalizedRelayUrl> =
+    private suspend fun relaysOf(database: CivilistDatabase, group: HexKey): List<NormalizedRelayUrl> =
         InboxReplies.announcedRelaysOf(database, group).ifEmpty { null }
             ?: database.nostrEventDao().getNostrEventByPublicKeyAndKind(group, InboxAnnouncement.RELAYS_KIND)
                 ?.toEvent()?.let { InboxAnnouncement.announcedRelaysOf(it) }?.ifEmpty { null }

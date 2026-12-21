@@ -37,7 +37,7 @@ out to be* records where the build chose differently. Written against `1888f0b1`
 | 10 | `e3e0e455` | `StoredSecretRecoveryJvmTest` 5/5: a holder asks, another approves, only the requester opens it and `forget` makes it unopenable; a forged partial opens nothing; enough declines and it never can; an nsec is never opened; a non-holder cannot ask. `StoredSecretSourceJvmTest` 2/2 |
 | 11 | `3fc72788` | `StoredSecretRetireJvmTest` 2/2. **Rotation and enrollment on an admin change not built** (D13) |
 | 12 | this commit | `compileDebugKotlinAndroid`, the whole `jvmTest` (2531/2531), the M3, brand and wallet audits. **No device run**: Android, desktop and iOS are not checked | Paths
-starting `K/` are under `composeApp/src/commonMain/kotlin/mobi/giza/compose/`. Paths starting
+starting `K/` are under `composeApp/src/commonMain/kotlin/ist/civil/compose/`. Paths starting
 `B/` are under bitcoin-kmp, at
 `lightning-kmp-app/experimental/lightning-kmp/experimental/bitcoin-kmp/src/commonMain/kotlin/fr/acinq/bitcoin/`.
 

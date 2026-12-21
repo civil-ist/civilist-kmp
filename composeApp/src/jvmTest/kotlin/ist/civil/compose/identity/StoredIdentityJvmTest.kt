@@ -1,11 +1,11 @@
-package mobi.giza.compose.identity
+package ist.civil.compose.identity
 
 import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.phoenix.data.UserWallet
 import fr.acinq.phoenix.data.WalletId
 import fr.acinq.phoenix.security.NostrCredential
-import mobi.giza.compose.identity.remote.RemoteSignerConfig
+import ist.civil.compose.identity.remote.RemoteSignerConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -147,9 +147,9 @@ class StoredIdentityJvmTest {
 
     // --- recovery codes (docs/recovery-code-v3.md, Phase 4) ---
 
-    private val code = (mobi.giza.compose.identity.recoverycode.RecoveryCode.parse("LBZC-MYTK-E9P3-7C7B-AHJN-KX79-22CY-WAY7-K7QZ")
-        as mobi.giza.compose.identity.recoverycode.RecoveryCode.Parse.Valid).code
-    private val codeWords = mobi.giza.compose.identity.recoverycode.RecoveryCodeKeys.words(code)
+    private val code = (ist.civil.compose.identity.recoverycode.RecoveryCode.parse("LBZC-MYTK-E9P3-7C7B-AHJN-KX79-22CY-WAY7-K7QZ")
+        as ist.civil.compose.identity.recoverycode.RecoveryCode.Parse.Valid).code
+    private val codeWords = ist.civil.compose.identity.recoverycode.RecoveryCodeKeys.words(code)
     private val codeWallet = UserWallet(walletId = PhraseKeys.profileId(codeWords), nodeId = "", words = codeWords)
 
     @Test

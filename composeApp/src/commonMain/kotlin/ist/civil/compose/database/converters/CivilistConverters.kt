@@ -1,13 +1,13 @@
-package mobi.giza.compose.database.converters
+package ist.civil.compose.database.converters
 
 import androidx.room3.ColumnTypeConverter
-import mobi.giza.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.database.model.types.SynchronizationFilter
 import co.touchlab.kermit.Logger
 import kotlinx.serialization.json.Json
 import kotlin.time.Instant
 
-class GizaConverters {
-    val logger = Logger.withTag("GizaConverters")
+class CivilistConverters {
+    val logger = Logger.withTag("CivilistConverters")
 
     @ColumnTypeConverter
     fun fromTimestamp(value: Long?): Instant? {

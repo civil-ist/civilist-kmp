@@ -1,7 +1,7 @@
-package mobi.giza.compose.ui.composable.navigation.routes
+package ist.civil.compose.ui.composable.navigation.routes
 
 import kotlinx.serialization.Serializable
-import mobi.giza.compose.ui.view.state.ProposalFilter
+import ist.civil.compose.ui.view.state.ProposalFilter
 
 /**
  * Everything a group has asked its shared key to sign.

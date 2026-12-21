@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.ComposeUiTest
@@ -25,15 +25,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import okio.Path.Companion.toPath
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.extensions.hexToNpubHrp
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.IdentityKind
-import mobi.giza.compose.identity.StoredIdentity
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.model.ProfilesViewModel
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.extensions.hexToNpubHrp
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.IdentityKind
+import ist.civil.compose.identity.StoredIdentity
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.model.ProfilesViewModel
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -97,7 +97,7 @@ class ProfilesScreenJvmTest {
 
     @Composable
     private fun Screen(viewModel: ProfilesViewModel, onRetry: () -> Unit = {}) {
-        GizaTheme {
+        CivilistTheme {
             ProvideSnackbarHost {
                 ProfilesScreen(
                     viewModel = viewModel,

@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.inbox
+package ist.civil.compose.nostr.inbox
 
 import com.vitorpamplona.quartz.experimental.decoupling.setup.EncryptionKeyListEvent
 import com.vitorpamplona.quartz.experimental.decoupling.setup.tags.KeyTag
@@ -8,7 +8,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
 import com.vitorpamplona.quartz.nip17Dm.settings.tags.RelayTag
-import mobi.giza.compose.nostr.RelayUrlInput
+import ist.civil.compose.nostr.RelayUrlInput
 
 /**
  * The two public events that make a group writable to (docs/group-inbox.md, D5 and D6), both

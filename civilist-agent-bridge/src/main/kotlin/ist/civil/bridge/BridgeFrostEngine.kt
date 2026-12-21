@@ -1,4 +1,4 @@
-package mobi.giza.bridge
+package ist.civil.bridge
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
@@ -24,7 +24,7 @@ import fr.acinq.secp256k1.ChilldkgFault
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import mobi.giza.compose.extensions.parseEventQuietlyOrNull
+import ist.civil.compose.extensions.parseEventQuietlyOrNull
 
 @Serializable
 data class BridgeFrostNotification(

@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Insert
@@ -8,9 +8,9 @@ import androidx.room3.Transaction
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
-import mobi.giza.compose.database.model.DisappearingSetting
-import mobi.giza.compose.database.model.ExpiredGiftWrap
-import mobi.giza.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.DisappearingSetting
+import ist.civil.compose.database.model.ExpiredGiftWrap
+import ist.civil.compose.database.model.GiftWrapPayload
 
 /** The settings and the tombstones of docs/disappearing-messages.md. */
 @Dao
@@ -196,7 +196,7 @@ abstract class DisappearingDao {
      */
     @Transaction
     open suspend fun sweepGroupMessages(now: Instant): Int {
-        val kinds = mobi.giza.compose.nostr.DisappearingMessages.WRITTEN_KINDS.toList()
+        val kinds = ist.civil.compose.nostr.DisappearingMessages.WRITTEN_KINDS.toList()
         blankExpiredGroupDmWraps(now)
         deleteExpiredGroupDmOutbound(now)
         val dms = deleteExpiredGroupDmMessages(now)

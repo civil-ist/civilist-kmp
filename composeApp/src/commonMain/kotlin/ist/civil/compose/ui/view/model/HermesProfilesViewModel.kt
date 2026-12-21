@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,11 +14,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import mobi.giza.compose.hermes.HermesEndpointStore
-import mobi.giza.compose.hermes.HermesProvisioningTransport
-import mobi.giza.compose.hermes.HermesValidation
-import mobi.giza.compose.ui.view.state.HermesInventoryState
-import mobi.giza.compose.ui.view.state.HermesProfilesUIState
+import ist.civil.compose.hermes.HermesEndpointStore
+import ist.civil.compose.hermes.HermesProvisioningTransport
+import ist.civil.compose.hermes.HermesValidation
+import ist.civil.compose.ui.view.state.HermesInventoryState
+import ist.civil.compose.ui.view.state.HermesProfilesUIState
 
 /**
  * Coordinates Hermes profile discovery, provider/model catalog loading (with generation fencing),

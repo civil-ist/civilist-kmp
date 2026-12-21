@@ -1,6 +1,6 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
-import mobi.giza.compose.database.model.types.FrostSigningSubject
+import ist.civil.compose.database.model.types.FrostSigningSubject
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateSetOf
@@ -17,17 +17,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import mobi.giza.compose.database.model.intermdiate.FrostSignerTally
-import mobi.giza.compose.database.model.intermdiate.LocalFrostSigningSession
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.extensions.shortened
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.text.ProposedEvent
-import mobi.giza.compose.ui.view.state.ProposalFilter
-import mobi.giza.compose.ui.view.state.ProposalListUIState
+import ist.civil.compose.database.model.intermdiate.FrostSignerTally
+import ist.civil.compose.database.model.intermdiate.LocalFrostSigningSession
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.extensions.shortened
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.text.ProposedEvent
+import ist.civil.compose.ui.view.state.ProposalFilter
+import ist.civil.compose.ui.view.state.ProposalListUIState
 
 /**
  * Everything a group has asked its shared key to sign.

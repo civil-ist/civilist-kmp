@@ -1,7 +1,7 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
-import mobi.giza.compose.database.repository.DisappearingSettingsStore
-import mobi.giza.compose.nostr.DisappearingMessages
+import ist.civil.compose.database.repository.DisappearingSettingsStore
+import ist.civil.compose.nostr.DisappearingMessages
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -12,19 +12,19 @@ import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.GroupDmMessage
-import mobi.giza.compose.database.model.GroupDmOutbound
-import mobi.giza.compose.database.model.GroupDmWrapState
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.groupdm.EcdhPurpose
-import mobi.giza.compose.nostr.groupdm.Evidence
-import mobi.giza.compose.nostr.groupdm.GroupDmConversation
-import mobi.giza.compose.nostr.groupdm.GroupDmManifest
-import mobi.giza.compose.nostr.groupdm.GroupDmSeal
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.GroupDmMessage
+import ist.civil.compose.database.model.GroupDmOutbound
+import ist.civil.compose.database.model.GroupDmWrapState
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.groupdm.EcdhPurpose
+import ist.civil.compose.nostr.groupdm.Evidence
+import ist.civil.compose.nostr.groupdm.GroupDmConversation
+import ist.civil.compose.nostr.groupdm.GroupDmManifest
+import ist.civil.compose.nostr.groupdm.GroupDmSeal
 
 /**
  * The group writing to someone (D10 and D12 of docs/group-threshold-ecdh.md): one rumor, one
@@ -57,7 +57,7 @@ object GroupDmSender {
      * Something [recipient] signed that this device can check: a seal they sent the group, or
      * any event of theirs it holds. The smallest of them, since the manifest carries it.
      */
-    suspend fun evidenceFor(database: GizaDatabase, roomId: HexKey, recipient: HexKey): Event? {
+    suspend fun evidenceFor(database: CivilistDatabase, roomId: HexKey, recipient: HexKey): Event? {
         val r = recipient.lowercase()
         val seals = database.groupDmDao().getWrapsInState(roomId, GroupDmWrapState.OPENED.name)
             .mapNotNull { it.sealJson?.let { json -> runCatching { Event.fromJson(json) }.getOrNull() } }
@@ -71,7 +71,7 @@ object GroupDmSender {
     }
 
     /** Where [recipient] receives messages: their 10050, or the publish set and the app's DM relays. */
-    suspend fun relaysFor(database: GizaDatabase, recipient: HexKey): List<String> {
+    suspend fun relaysFor(database: CivilistDatabase, recipient: HexKey): List<String> {
         val listed = database.nostrEventDao().getNostrEventByPublicKeyAndKind(recipient.lowercase(), GroupDmRelays.KIND)
             ?.let { GroupDmRelays.relaysIn(it.tags) }
         return listed?.takeIf { it.isNotEmpty() }
@@ -84,7 +84,7 @@ object GroupDmSender {
      * [Outcome.Preparing]; the composer tries again once the round combines.
      */
     suspend fun send(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         nostrPrivateKey: ByteArray,
@@ -145,7 +145,7 @@ object GroupDmSender {
      * outgoing in its conversation, and one owed wrap per recipient, keyed by the seal's id,
      * waiting for the signature. Idempotent.
      */
-    suspend fun record(database: GizaDatabase, session: FrostSigningSession, roomId: HexKey, rumor: Event, manifest: GroupDmManifest) {
+    suspend fun record(database: CivilistDatabase, session: FrostSigningSession, roomId: HexKey, rumor: Event, manifest: GroupDmManifest) {
         val dao = database.groupDmDao()
         dao.insertMessage(
             GroupDmMessage(
@@ -179,7 +179,7 @@ object GroupDmSender {
      * A batch of seals the group just signed: the proposer's device wraps each for its recipient
      * and owes it to their relays. Other devices hold the same rows unwrapped, for Send again.
      */
-    suspend fun onSigned(database: GizaDatabase, session: FrostSigningSession, signedEvents: List<Event>) {
+    suspend fun onSigned(database: CivilistDatabase, session: FrostSigningSession, signedEvents: List<Event>) {
         if (signedEvents.none { it.kind == SealEvent.KIND }) return
         if (!session.isCoordinator()) return
         wrapOwed(database, session.id, signedEvents)
@@ -189,7 +189,7 @@ object GroupDmSender {
      * Send again, from any admin's device: wraps whatever this device has not wrapped, from the
      * signed seals every signer holds, and owes them again. Whether there was anything to send.
      */
-    suspend fun sendAgain(database: GizaDatabase, signingSessionId: String): Boolean {
+    suspend fun sendAgain(database: CivilistDatabase, signingSessionId: String): Boolean {
         val signed = database.groupDmDao().getOutbound(signingSessionId).mapNotNull { row ->
             database.groupSignedEventDao().getById(row.sealId)?.toEvent()
         }
@@ -200,7 +200,7 @@ object GroupDmSender {
         return rows > 0 || database.groupDmDao().getOutbound(signingSessionId).any { it.publishedAt == null }
     }
 
-    private suspend fun wrapOwed(database: GizaDatabase, signingSessionId: String, signedEvents: List<Event>): Int {
+    private suspend fun wrapOwed(database: CivilistDatabase, signingSessionId: String, signedEvents: List<Event>): Int {
         val dao = database.groupDmDao()
         var wrapped = 0
         // The rumor's lifetime, which quartz turns into the wrap's own expiry (D5).
@@ -224,7 +224,7 @@ object GroupDmSender {
      * Proposals of the group's messages this device held back while it computed a recipient's
      * key (D13, check 4): handed to the signing manager again now that a round has combined.
      */
-    suspend fun retryHeld(database: GizaDatabase, context: GroupEcdhManager.RoomContext, nostrPrivateKey: ByteArray) {
+    suspend fun retryHeld(database: CivilistDatabase, context: GroupEcdhManager.RoomContext, nostrPrivateKey: ByteArray) {
         database.marmotInnerEventDao().getByChatRoomAndKinds(context.roomId, listOf(FrostSigningEvents.PROPOSAL))
             .filter { GroupDmManifest.isCarriedBy(it.tags) }
             .forEach { stored ->

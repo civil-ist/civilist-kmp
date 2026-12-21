@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
@@ -18,20 +18,20 @@ import fr.acinq.secp256k1.ChilldkgFault
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.InboxKey
-import mobi.giza.compose.database.model.InboxKeyCeremony
-import mobi.giza.compose.database.model.InboxKeyCeremonyMessage
-import mobi.giza.compose.database.model.InboxKeyCeremonyStage
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.InboxKey
+import ist.civil.compose.database.model.InboxKeyCeremony
+import ist.civil.compose.database.model.InboxKeyCeremonyMessage
+import ist.civil.compose.database.model.InboxKeyCeremonyStage
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.nostr.inbox.InboxKeyRitualEvents
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
-import mobi.giza.compose.nostr.inbox.InboxWire
+import ist.civil.compose.nostr.inbox.InboxWire
 
 /**
  * The group's inbox key ceremony (docs/group-inbox.md, D2, D3 and D4): ChillDKG at threshold 1
@@ -80,7 +80,7 @@ object InboxKeyRitualManager {
      * Why [userPublicKey] cannot open an inbox key ceremony in [localChatRoom] now, or null if
      * they can. Read by the screens, so a button that could only fail is never offered.
      */
-    suspend fun refusal(database: GizaDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey): String? {
+    suspend fun refusal(database: CivilistDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey): String? {
         if (!ExperimentalFeatures.groupInbox) return "This build has no group inbox"
         val room = localChatRoom.chatRoom
         if (room.mlsGroupState == null || room.leftGroupAt != null) return "Only a group's own room can have an inbox"
@@ -97,7 +97,7 @@ object InboxKeyRitualManager {
     }
 
     /** The generation a new ceremony in [chatRoomId] makes: one past any this device has seen. */
-    suspend fun nextGeneration(database: GizaDatabase, chatRoomId: String, userPublicKey: HexKey): Int {
+    suspend fun nextGeneration(database: CivilistDatabase, chatRoomId: String, userPublicKey: HexKey): Int {
         val keys = database.inboxKeyDao().getKeys(chatRoomId, userPublicKey).maxOfOrNull { it.generation }
         val ceremony = database.inboxKeyDao().getLatestCeremony(chatRoomId, userPublicKey)
             ?.takeIf { it.stage == InboxKeyCeremonyStage.COMPLETE }?.generation
@@ -110,7 +110,7 @@ object InboxKeyRitualManager {
      * [refusal]'s reason when the room cannot have one.
      */
     suspend fun propose(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         nostrPrivateKey: ByteArray,
@@ -153,7 +153,7 @@ object InboxKeyRitualManager {
      * call twice with the same message: every write is keyed and every step recomputed.
      */
     suspend fun process(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         innerEvent: Event,
         userPublicKey: HexKey,
@@ -182,7 +182,7 @@ object InboxKeyRitualManager {
      * Moves every inbox key ceremony [userPublicKey] takes part in as far as its stored
      * messages allow, for a ceremony left mid-round by a crash. Returns how many it looked at.
      */
-    suspend fun resumeRunning(database: GizaDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray): Int {
+    suspend fun resumeRunning(database: CivilistDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray): Int {
         val running = database.inboxKeyDao().getRunningCeremonies(userPublicKey).filter { it.isParticipant() }
         running.forEach { ceremony ->
             val room = database.chatRoomDao().findChatRoomById(ceremony.chatRoomId) ?: return@forEach
@@ -195,7 +195,7 @@ object InboxKeyRitualManager {
      * Ends a running ceremony for everyone in it. Only an admin it names can: a member who was
      * never in it walking away is not the ceremony failing. Returns whether it was ended.
      */
-    suspend fun abandon(database: GizaDatabase, localChatRoom: LocalChatRoom, sessionId: String): Boolean {
+    suspend fun abandon(database: CivilistDatabase, localChatRoom: LocalChatRoom, sessionId: String): Boolean {
         val ceremony = database.inboxKeyDao().getCeremony(sessionId) ?: return false
         if (!ceremony.isRunning || !ceremony.isParticipant()) return false
         fail(database, ceremony, ABANDONED, ceremony.userPublicKey)
@@ -206,7 +206,7 @@ object InboxKeyRitualManager {
     // ---- arrival -------------------------------------------------------------------------------
 
     private suspend fun accept(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         innerEvent: Event,
         sessionId: String,
@@ -301,7 +301,7 @@ object InboxKeyRitualManager {
     }
 
     /** Every message of [ceremony] that arrived before its proposal, read back out of the room's inner events. */
-    private suspend fun replayStored(database: GizaDatabase, localChatRoom: LocalChatRoom, ceremony: InboxKeyCeremony) {
+    private suspend fun replayStored(database: CivilistDatabase, localChatRoom: LocalChatRoom, ceremony: InboxKeyCeremony) {
         val stored = database.marmotInnerEventDao()
             .getByChatRoomAndKinds(chatRoomId = ceremony.chatRoomId, kinds = (InboxKeyRitualEvents.ALL - InboxKeyRitualEvents.PROPOSAL).toList())
             .filter { InboxKeyRitualEvents.parseSessionId(it.tags) == ceremony.id }
@@ -316,7 +316,7 @@ object InboxKeyRitualManager {
      * from a participant, the coordinator's aggregates only from the coordinator: taking either
      * from anyone else would let any member stall the ceremony by getting a bogus one in first.
      */
-    private suspend fun record(database: GizaDatabase, ceremony: InboxKeyCeremony, innerEvent: Event): Boolean {
+    private suspend fun record(database: CivilistDatabase, ceremony: InboxKeyCeremony, innerEvent: Event): Boolean {
         val participants = ceremony.participants()
         val sender = innerEvent.pubKey
         when (innerEvent.kind) {
@@ -356,7 +356,7 @@ object InboxKeyRitualManager {
         return true
     }
 
-    private suspend fun store(database: GizaDatabase, ceremony: InboxKeyCeremony, sender: HexKey, kind: Kind, payload: String) {
+    private suspend fun store(database: CivilistDatabase, ceremony: InboxKeyCeremony, sender: HexKey, kind: Kind, payload: String) {
         val inserted = database.inboxKeyDao().insertMessage(InboxKeyCeremonyMessage(ceremony.id, sender, kind, payload))
         if (inserted > 0) {
             database.inboxKeyDao().getCeremony(ceremony.id)?.let {
@@ -372,7 +372,7 @@ object InboxKeyRitualManager {
      * somebody. Each step asks whether its output exists rather than what the stage says, so a
      * re-entry repeats no work and skips none.
      */
-    private suspend fun advance(database: GizaDatabase, localChatRoom: LocalChatRoom, sessionId: String, nostrPrivateKey: ByteArray) {
+    private suspend fun advance(database: CivilistDatabase, localChatRoom: LocalChatRoom, sessionId: String, nostrPrivateKey: ByteArray) {
         val start = database.inboxKeyDao().getCeremony(sessionId) ?: return
         if (!start.isRunning || !start.isParticipant()) return
         val roomId = start.chatRoomId
@@ -467,12 +467,12 @@ object InboxKeyRitualManager {
      * two aggregations need no secret, and every message they take is in the room. Null while
      * any is missing, or if they do not aggregate.
      */
-    internal suspend fun keyWatched(database: GizaDatabase, ceremony: InboxKeyCeremony): HexKey? =
+    internal suspend fun keyWatched(database: CivilistDatabase, ceremony: InboxKeyCeremony): HexKey? =
         runCatching { watchedKey(database, ceremony) }.getOrNull()?.also { key ->
             database.inboxKeyDao().getCeremony(ceremony.id)?.let { database.inboxKeyDao().upsertCeremony(it.copy(inboxPublicKey = key)) }
         }
 
-    private suspend fun watchedKey(database: GizaDatabase, ceremony: InboxKeyCeremony): HexKey? {
+    private suspend fun watchedKey(database: CivilistDatabase, ceremony: InboxKeyCeremony): HexKey? {
         val hostPublicKeys = hostPublicKeys(database, ceremony) ?: return null
         val pmsgs1 = ordered(database, ceremony, InboxKeyRitualEvents.ROUND_1) ?: return null
         val pmsgs2 = ordered(database, ceremony, InboxKeyRitualEvents.ROUND_2) ?: return null
@@ -484,7 +484,7 @@ object InboxKeyRitualManager {
     }
 
     /** The participants' host keys, sorted, or null while any is outstanding. */
-    private suspend fun hostPublicKeys(database: GizaDatabase, ceremony: InboxKeyCeremony): List<PublicKey>? {
+    private suspend fun hostPublicKeys(database: CivilistDatabase, ceremony: InboxKeyCeremony): List<PublicKey>? {
         val participants = ceremony.participants()
         val hostKeys = database.inboxKeyDao().getMessages(ceremony.id)
             .filter { it.kind == InboxKeyRitualEvents.HOST_KEY && it.senderPublicKey in participants }
@@ -493,7 +493,7 @@ object InboxKeyRitualManager {
     }
 
     /** A round's messages, one per participant, in host-key order; null while any is missing. */
-    private suspend fun ordered(database: GizaDatabase, ceremony: InboxKeyCeremony, kind: Kind): List<ByteArray>? {
+    private suspend fun ordered(database: CivilistDatabase, ceremony: InboxKeyCeremony, kind: Kind): List<ByteArray>? {
         val messages = database.inboxKeyDao().getMessages(ceremony.id)
         val hostKeyOf = messages.filter { it.kind == InboxKeyRitualEvents.HOST_KEY }.associate { it.senderPublicKey to it.payload.lowercase() }
         val participants = ceremony.participants()
@@ -523,19 +523,19 @@ object InboxKeyRitualManager {
         throw IllegalStateException("The inbox key ceremony's $step failed: $reason$culprit")
     }
 
-    private suspend fun own(database: GizaDatabase, ceremony: InboxKeyCeremony, kind: Kind) =
+    private suspend fun own(database: CivilistDatabase, ceremony: InboxKeyCeremony, kind: Kind) =
         database.inboxKeyDao().getMessage(ceremony.id, ceremony.userPublicKey, kind)
 
-    private suspend fun coordinatorMessage(database: GizaDatabase, ceremony: InboxKeyCeremony, kind: Kind): String? =
+    private suspend fun coordinatorMessage(database: CivilistDatabase, ceremony: InboxKeyCeremony, kind: Kind): String? =
         database.inboxKeyDao().getMessage(ceremony.id, ceremony.coordinatorPublicKey, kind)?.payload
 
-    private suspend fun moveTo(database: GizaDatabase, ceremony: InboxKeyCeremony, stage: InboxKeyCeremonyStage) {
+    private suspend fun moveTo(database: CivilistDatabase, ceremony: InboxKeyCeremony, stage: InboxKeyCeremonyStage) {
         val current = database.inboxKeyDao().getCeremony(ceremony.id) ?: return
         if (!current.isRunning || current.stage.ordinal >= stage.ordinal) return
         database.inboxKeyDao().upsertCeremony(current.copy(stage = stage, updatedAt = Clock.System.now()))
     }
 
-    private suspend fun fail(database: GizaDatabase, ceremony: InboxKeyCeremony, reason: String, culprit: HexKey) {
+    private suspend fun fail(database: CivilistDatabase, ceremony: InboxKeyCeremony, reason: String, culprit: HexKey) {
         val current = database.inboxKeyDao().getCeremony(ceremony.id) ?: ceremony
         if (current.stage == InboxKeyCeremonyStage.FAILED) return
         database.inboxKeyDao().upsertCeremony(
@@ -547,7 +547,7 @@ object InboxKeyRitualManager {
     // ---- the wire ------------------------------------------------------------------------------
 
     /** Sends one of this device's messages and records it, so its own is in every aggregation. */
-    private suspend fun publishOwn(database: GizaDatabase, localChatRoom: LocalChatRoom, ceremony: InboxKeyCeremony, kind: Kind, content: String) {
+    private suspend fun publishOwn(database: CivilistDatabase, localChatRoom: LocalChatRoom, ceremony: InboxKeyCeremony, kind: Kind, content: String) {
         broadcast(database, localChatRoom, ceremony, kind, content)
         store(database, ceremony, ceremony.userPublicKey, kind, content)
     }
@@ -558,7 +558,7 @@ object InboxKeyRitualManager {
      * rebuilds; nothing later needs them.
      */
     private suspend fun broadcast(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         ceremony: InboxKeyCeremony,
         kind: Kind,
@@ -587,7 +587,7 @@ object InboxKeyRitualManager {
 
     // ---- the transcript ------------------------------------------------------------------------
 
-    private suspend fun announceStarted(database: GizaDatabase, ceremony: InboxKeyCeremony) {
+    private suspend fun announceStarted(database: CivilistDatabase, ceremony: InboxKeyCeremony) {
         val n = ceremony.participants().size
         val text = if (ceremony.generation == 0) {
             "started making the group's inbox key with its $n admins. Every admin will hold it, and it finishes once all of them have taken part."
@@ -597,7 +597,7 @@ object InboxKeyRitualManager {
         announce(database, ceremony, ChatMessage.TYPE_INBOX_KEY_STARTED, text, ceremony.coordinatorPublicKey)
     }
 
-    private suspend fun announce(database: GizaDatabase, ceremony: InboxKeyCeremony, type: String, content: String, actor: HexKey) {
+    private suspend fun announce(database: CivilistDatabase, ceremony: InboxKeyCeremony, type: String, content: String, actor: HexKey) {
         database.chatMessageDao().upsert(
             ChatMessage(
                 senderPublicKey = actor,

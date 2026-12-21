@@ -1,16 +1,16 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import kotlin.random.Random
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgApprovalStep
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.repository.ChatRepository
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.repository.ChatRepository
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals

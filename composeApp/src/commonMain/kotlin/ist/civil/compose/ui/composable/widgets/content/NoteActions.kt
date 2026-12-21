@@ -1,6 +1,6 @@
-package mobi.giza.compose.ui.composable.widgets.content
+package ist.civil.compose.ui.composable.widgets.content
 
-import mobi.giza.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.NostrEvent
 
 data class NoteActions(
     val onReply: (NostrEvent) -> Unit = {},

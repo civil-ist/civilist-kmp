@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
@@ -24,32 +24,32 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.PlatformContext
-import mobi.giza.compose.cryptography.storedsecret.SecretDealer
-import mobi.giza.compose.database.builder.PlatformDatabaseBuilder
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.StoredSecret
-import mobi.giza.compose.database.model.StoredSecretRecovery
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.database.model.types.KeyOrigin
-import mobi.giza.compose.database.model.types.ShareGenerationState
-import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
-import mobi.giza.compose.database.model.types.StoredSecretState
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.groupdm.AdminSeal
-import mobi.giza.compose.nostr.storedsecret.StoredSecretDeal
-import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
-import mobi.giza.compose.nostr.storedsecret.StoredSecretStatement
-import mobi.giza.compose.nostr.storedsecret.StoredSecretType
-import mobi.giza.compose.security.DatabaseSecretKeySource
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.PlatformContext
+import ist.civil.compose.cryptography.storedsecret.SecretDealer
+import ist.civil.compose.database.builder.PlatformDatabaseBuilder
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.StoredSecret
+import ist.civil.compose.database.model.StoredSecretRecovery
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.database.model.types.KeyOrigin
+import ist.civil.compose.database.model.types.ShareGenerationState
+import ist.civil.compose.database.model.types.StoredSecretRecoveryState
+import ist.civil.compose.database.model.types.StoredSecretState
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.groupdm.AdminSeal
+import ist.civil.compose.nostr.storedsecret.StoredSecretDeal
+import ist.civil.compose.nostr.storedsecret.StoredSecretEvents
+import ist.civil.compose.nostr.storedsecret.StoredSecretStatement
+import ist.civil.compose.nostr.storedsecret.StoredSecretType
+import ist.civil.compose.security.DatabaseSecretKeySource
 
 /**
  * What a dealt key must never be mistaken for, and what a restart must finish: a deal that
@@ -66,7 +66,7 @@ class StoredSecretResumeJvmTest {
         ExperimentalFeatures.storedSecretsOverride = null
     }
 
-    private suspend fun held(type: StoredSecretType = StoredSecretType.NSEC): mobi.giza.compose.database.model.StoredSecret {
+    private suspend fun held(type: StoredSecretType = StoredSecretType.NSEC): ist.civil.compose.database.model.StoredSecret {
         ExperimentalFeatures.storedSecretsOverride = true
         val alice = network.all().first()
         val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, type, "Treasury", KeyPair().privKey!!.toHex())
@@ -434,7 +434,7 @@ class StoredSecretResumeJvmTest {
                 javaBin,
                 "-cp",
                 classpath,
-                "mobi.giza.compose.managers.StoredSecretTwoProcessScrubProbe",
+                "ist.civil.compose.managers.StoredSecretTwoProcessScrubProbe",
                 appDir.absolutePath,
                 passphrase,
                 roomId,

@@ -1,4 +1,4 @@
-package mobi.giza.bridge.e2e
+package ist.civil.bridge.e2e
 
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.Test

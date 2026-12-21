@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -12,7 +12,7 @@ class SovereignWalletStartupViewModel(
     val phoenixGlobal: PhoenixGlobal
 ): ViewModel() {
     fun getShowIntroFlow(): Flow<Boolean> {
-        return mobi.giza.compose.extensions.getShowIntroFlow(phoenixGlobal)
+        return ist.civil.compose.extensions.getShowIntroFlow(phoenixGlobal)
     }
 
     companion object {

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,11 +14,11 @@ import androidx.compose.ui.unit.dp
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import kotlin.test.Test
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.GroupKeyState
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
+import ist.civil.compose.database.model.GroupKeyState
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
 
 /**
  * The one thing about this sheet that reading it does not settle.
@@ -78,7 +78,7 @@ class GroupKeyStateSheetLayoutJvmTest {
     fun `the signed event wraps inside the sheet rather than running off it`() =
         runDesktopComposeUiTest(width = 800, height = 2400) {
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     // The sheet reports a copy through the snackbar host, so it
                     // needs one in scope the way every screen does.
                     ProvideSnackbarHost {
@@ -105,7 +105,7 @@ class GroupKeyStateSheetLayoutJvmTest {
     fun `a device holding no signed event still renders the state`() =
         runDesktopComposeUiTest(width = 800, height = 2400) {
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     ProvideSnackbarHost {
                         Box(modifier = Modifier.width(phoneWidth).testTag(SHEET)) {
                             GroupKeyStateSheetContent(

@@ -1,4 +1,4 @@
-package mobi.giza.compose.cryptography.threshold
+package ist.civil.compose.cryptography.threshold
 
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.PublicKey
@@ -6,7 +6,7 @@ import fr.acinq.bitcoin.PublicKey
 /**
  * Lagrange coefficients at zero, over FROST participant ids.
  *
- * A participant id is 0-based, as `KeyMaterial.publicSharesOf` and [mobi.giza.compose.managers.ShareGenerations]
+ * A participant id is 0-based, as `KeyMaterial.publicSharesOf` and [ist.civil.compose.managers.ShareGenerations]
  * index it; the point its share was evaluated at is the id plus one, as BIP 445 says
  * (docs/group-threshold-ecdh.md, Phase 0, check 1).
  */

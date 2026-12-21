@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -6,11 +6,11 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import kotlin.time.Clock
 import kotlinx.coroutines.CancellationException
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.InboxKeyCeremony
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.InboxKeyCeremony
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
 
 /**
  * What follows an inbox key ceremony on the device that coordinated it (docs/group-inbox.md,
@@ -25,7 +25,7 @@ object InboxFollowThrough {
     private val logger = Logger.withTag("InboxFollowThrough")
 
     /** Called once, on every participant's device, when [ceremony] has made its key. */
-    suspend fun onKeyMade(database: GizaDatabase, localChatRoom: LocalChatRoom, ceremony: InboxKeyCeremony) {
+    suspend fun onKeyMade(database: CivilistDatabase, localChatRoom: LocalChatRoom, ceremony: InboxKeyCeremony) {
         if (!ceremony.isCoordinator()) return
         val key = database.inboxKeyDao().getKey(ceremony.chatRoomId, ceremony.userPublicKey, ceremony.generation) ?: return
         val now = Clock.System.now().epochSeconds

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -36,12 +36,12 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.toKeyPair
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.nostr.SignInSync
-import mobi.giza.compose.repository.MarmotRepository
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.toKeyPair
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.SignInSync
+import ist.civil.compose.repository.MarmotRepository
 
 internal fun Event.matchesSigningRequest(
     requestedPublicKey: String,
@@ -57,8 +57,8 @@ internal fun Event.matchesSigningRequest(
 
 class NotaryViewModel(
     val activeIdentityStateFlow: StateFlow<Identity?>,
-    val nostrRepository: mobi.giza.compose.repository.NostrRepository,
-    val chatRepository: mobi.giza.compose.repository.ChatRepository,
+    val nostrRepository: ist.civil.compose.repository.NostrRepository,
+    val chatRepository: ist.civil.compose.repository.ChatRepository,
     val marmotRepository: MarmotRepository,
     val scope: CoroutineScope,
     private val initialRetryBackoff: Duration = 5.seconds,
@@ -79,8 +79,8 @@ class NotaryViewModel(
 
         fun factory(
             activeIdentityStateFlow: StateFlow<Identity?>,
-            nostrRepository: mobi.giza.compose.repository.NostrRepository,
-            chatRepository: mobi.giza.compose.repository.ChatRepository,
+            nostrRepository: ist.civil.compose.repository.NostrRepository,
+            chatRepository: ist.civil.compose.repository.ChatRepository,
             marmotRepository: MarmotRepository,
             scope: CoroutineScope,
         ): ViewModelProvider.Factory = viewModelFactory {
@@ -154,13 +154,13 @@ class NotaryViewModel(
      * peer still on the MIP-era path keeps finding us on the relays it always did.
      */
     private suspend fun publishRelaysFor(event: Event): List<String> = when (event.kind) {
-        MetadataEvent.KIND -> mobi.giza.compose.nostr.Relays.eventFinderRelaySet.map { it.url }
+        MetadataEvent.KIND -> ist.civil.compose.nostr.Relays.eventFinderRelaySet.map { it.url }
         KeyPackageEvent.KIND -> keyPackagePublishRelaysFor(event.pubKey)
-        else -> mobi.giza.compose.nostr.Relays.DefaultDMRelayList.map { it.url }
+        else -> ist.civil.compose.nostr.Relays.DefaultDMRelayList.map { it.url }
     }
 
     private suspend fun keyPackagePublishRelaysFor(publicKey: HexKey): List<String> {
-        val defaults = mobi.giza.compose.nostr.Relays.DefaultDMRelayList
+        val defaults = ist.civil.compose.nostr.Relays.DefaultDMRelayList
         val outbox = nostrRepository.getNostrEvent(publicKey, AdvertisedRelayListEvent.KIND)
             ?.let { SignInSync.writeRelaysOf(it.tags, alreadyAsked = emptyList()) }
             .orEmpty()

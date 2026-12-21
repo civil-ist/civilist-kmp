@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,10 +15,10 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import mobi.giza.compose.managers.GroupDmSender
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.GroupDmRepository
-import mobi.giza.compose.ui.view.state.GroupDmConversationUIState
+import ist.civil.compose.managers.GroupDmSender
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.GroupDmRepository
+import ist.civil.compose.ui.view.state.GroupDmConversationUIState
 
 /**
  * One of a group's conversations, watched, and marked read while it is open
@@ -46,7 +46,7 @@ class GroupDmConversationViewModel(
             val participants = conversationId?.let { groupDmRepository.participantsOf(chatRoomId, it) }?.takeIf { it.isNotEmpty() } ?: recipients
             val names = participants.map { groupDmRepository.nameOf(it) }
             // A new conversation is the one its recipients make: the same id the first message files under.
-            val id = conversationId ?: mobi.giza.compose.nostr.groupdm.GroupDmConversation.idOf(recipients)
+            val id = conversationId ?: ist.civil.compose.nostr.groupdm.GroupDmConversation.idOf(recipients)
             val lines = if (isAdmin) groupDmRepository.observeConversation(chatRoomId, id) else flowOf(emptyList())
             lines.collect { current ->
                 if (isAdmin) groupDmRepository.markRead(chatRoomId, id)

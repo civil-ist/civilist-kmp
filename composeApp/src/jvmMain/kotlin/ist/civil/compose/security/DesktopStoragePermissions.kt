@@ -1,4 +1,4 @@
-package mobi.giza.compose.security
+package ist.civil.compose.security
 
 import co.touchlab.kermit.Logger
 import java.io.File

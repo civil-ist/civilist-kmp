@@ -1,4 +1,4 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -9,8 +9,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import mobi.giza.compose.AppLifecycle
-import mobi.giza.compose.repository.ChatRepository
+import ist.civil.compose.AppLifecycle
+import ist.civil.compose.repository.ChatRepository
 
 /**
  * The room whose transcript is on screen, or null. Read by the notification policy, which posts

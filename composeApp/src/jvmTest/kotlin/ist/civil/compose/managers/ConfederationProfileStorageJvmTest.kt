@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -16,20 +16,20 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.repository.DatabaseConfederationRepository
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.ConfederationStatementFixture.key
-import mobi.giza.compose.managers.ConfederationStatementFixture.npub
-import mobi.giza.compose.managers.ConfederationStatementFixture.seal
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationChangeState
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.repository.DatabaseConfederationRepository
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.ConfederationStatementFixture.key
+import ist.civil.compose.managers.ConfederationStatementFixture.npub
+import ist.civil.compose.managers.ConfederationStatementFixture.seal
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationChangeState
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatements
 
 /** A confederation's profile changes, filed and read back (docs/confederation-profile.md, Phase 1). */
 class ConfederationProfileStorageJvmTest {
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
     @AfterTest
     fun close() = db.close()

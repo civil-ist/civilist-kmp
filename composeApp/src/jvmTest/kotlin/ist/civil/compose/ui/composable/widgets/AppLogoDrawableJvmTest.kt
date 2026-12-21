@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets
+package ist.civil.compose.ui.composable.widgets
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
@@ -11,8 +11,8 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.compose_multiplatform
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.compose_multiplatform
 import org.jetbrains.compose.resources.painterResource
 import kotlin.math.abs
 import kotlin.test.Test

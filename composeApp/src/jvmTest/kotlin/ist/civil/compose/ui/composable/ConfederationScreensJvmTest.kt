@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,30 +12,30 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import kotlin.test.Test
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.confederation.ConfederationStatements
-import mobi.giza.compose.nostr.confederation.ConfederationAdminList
-import mobi.giza.compose.nostr.confederation.ConfederationStatus
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.ConfederationRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.state.ConfederationProposalUIState
-import mobi.giza.compose.ui.view.state.ConfederationRitualUIState
-import mobi.giza.compose.database.model.ConfederationCeremony
-import mobi.giza.compose.database.model.ConfederationCeremonyStage
-import mobi.giza.compose.ui.view.state.ConfederationsUIState
-import mobi.giza.compose.ui.view.state.ProposeConfederationUIState
-import mobi.giza.compose.ui.view.state.ProposeConfederationUIState.GroupLookup
-import mobi.giza.compose.ui.view.state.ProposeConfederationUIState.Lookup
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.confederation.ConfederationStatements
+import ist.civil.compose.nostr.confederation.ConfederationAdminList
+import ist.civil.compose.nostr.confederation.ConfederationStatus
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.ConfederationRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.state.ConfederationProposalUIState
+import ist.civil.compose.ui.view.state.ConfederationRitualUIState
+import ist.civil.compose.database.model.ConfederationCeremony
+import ist.civil.compose.database.model.ConfederationCeremonyStage
+import ist.civil.compose.ui.view.state.ConfederationsUIState
+import ist.civil.compose.ui.view.state.ProposeConfederationUIState
+import ist.civil.compose.ui.view.state.ProposeConfederationUIState.GroupLookup
+import ist.civil.compose.ui.view.state.ProposeConfederationUIState.Lookup
 
 /** The confederation's two screens as a member first meets them (docs/confederation.md, Phase 6). */
 @OptIn(ExperimentalTestApi::class)
 class ConfederationScreensJvmTest {
-    private val roomId = mobi.giza.compose.managers.ConfederationStatementFixture.npub(1)
-    private val polis = mobi.giza.compose.managers.ConfederationStatementFixture.npub(2)
+    private val roomId = ist.civil.compose.managers.ConfederationStatementFixture.npub(1)
+    private val polis = ist.civil.compose.managers.ConfederationStatementFixture.npub(2)
 
     private fun proposal(expiresAt: Long) = ConfederationStatements.Proposal(
         id = "p".padEnd(64, '0'), proposingGroup = polis, createdAt = 1, groups = listOf(polis, roomId),
@@ -109,7 +109,7 @@ class ConfederationScreensJvmTest {
             status = accepted(),
             names = mapOf(polis to "Polis", roomId to "This group"),
             canSign = true,
-            outcome = mobi.giza.compose.managers.ConfederationManager.Outcome(accepted(), emptyMap(), 4, emptyMap(), emptyList(), emptyList()),
+            outcome = ist.civil.compose.managers.ConfederationManager.Outcome(accepted(), emptyMap(), 4, emptyMap(), emptyList(), emptyList()),
             holdsRole = true,
         )
     ) {
@@ -123,7 +123,7 @@ class ConfederationScreensJvmTest {
             localChatRoom = localChatRoom,
             status = accepted(),
             canSign = true,
-            outcome = mobi.giza.compose.managers.ConfederationManager.Outcome(accepted(), emptyMap(), 4, emptyMap(), emptyList(), emptyList()),
+            outcome = ist.civil.compose.managers.ConfederationManager.Outcome(accepted(), emptyMap(), 4, emptyMap(), emptyList(), emptyList()),
             holdsRole = false,
         )
     ) {
@@ -132,8 +132,8 @@ class ConfederationScreensJvmTest {
 
     private fun accepted() = ConfederationStatus(
         proposal = proposal(expiresAt = 4_000_000_000),
-        state = mobi.giza.compose.nostr.confederation.ConfederationProposalState.ACCEPTED,
-        answers = mapOf(polis to mobi.giza.compose.nostr.confederation.ConfederationAnswer.ACCEPTED, roomId to mobi.giza.compose.nostr.confederation.ConfederationAnswer.ACCEPTED),
+        state = ist.civil.compose.nostr.confederation.ConfederationProposalState.ACCEPTED,
+        answers = mapOf(polis to ist.civil.compose.nostr.confederation.ConfederationAnswer.ACCEPTED, roomId to ist.civil.compose.nostr.confederation.ConfederationAnswer.ACCEPTED),
         acceptances = emptyMap(),
     )
 
@@ -166,7 +166,7 @@ class ConfederationScreensJvmTest {
     private fun render(propose: ProposeConfederationUIState, assertions: ComposeUiTest.() -> Unit) =
         runDesktopComposeUiTest(width = 400, height = 3000) {
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     ProvideSnackbarHost {
                         Box(modifier = Modifier.fillMaxSize()) {
                             ProposeConfederationScreen(
@@ -189,7 +189,7 @@ class ConfederationScreensJvmTest {
     private fun renderList(state: ConfederationsUIState, assertions: ComposeUiTest.() -> Unit) =
         runDesktopComposeUiTest(width = 400, height = 3000) {
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     ProvideSnackbarHost {
                         Box(modifier = Modifier.fillMaxSize()) {
                             ConfederationsScreen(
@@ -243,7 +243,7 @@ class ConfederationScreensJvmTest {
     private fun renderProposal(state: ConfederationProposalUIState, assertions: ComposeUiTest.() -> Unit) =
         runDesktopComposeUiTest(width = 400, height = 3000) {
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     ProvideSnackbarHost {
                         Box(modifier = Modifier.fillMaxSize()) {
                             ConfederationProposalScreen(
@@ -334,7 +334,7 @@ class ConfederationScreensJvmTest {
     private fun renderRitual(state: ConfederationRitualUIState, assertions: ComposeUiTest.() -> Unit) =
         runDesktopComposeUiTest(width = 400, height = 3000) {
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     ProvideSnackbarHost {
                         Box(modifier = Modifier.fillMaxSize()) {
                             ConfederationRitualScreen(

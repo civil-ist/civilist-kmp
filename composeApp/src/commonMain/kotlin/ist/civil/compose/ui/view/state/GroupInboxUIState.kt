@@ -1,7 +1,7 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.repository.GroupInboxRepository
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.repository.GroupInboxRepository
 
 /** The group's inbox screen (docs/group-inbox.md, Phase 7). */
 sealed interface GroupInboxUIState {

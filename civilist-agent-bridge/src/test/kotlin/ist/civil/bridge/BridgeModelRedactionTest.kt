@@ -1,4 +1,4 @@
-package mobi.giza.bridge
+package ist.civil.bridge
 
 import java.nio.file.Path
 import kotlin.test.Test

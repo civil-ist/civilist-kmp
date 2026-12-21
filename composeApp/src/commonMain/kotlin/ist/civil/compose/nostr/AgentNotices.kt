@@ -1,7 +1,7 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.intermdiate.LocalChatMessage
 
 /**
  * Structured wire decoding, display normalization, and consecutive-run collapsing for

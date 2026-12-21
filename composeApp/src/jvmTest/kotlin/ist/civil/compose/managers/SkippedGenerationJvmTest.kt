@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
@@ -21,10 +21,10 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
-import mobi.giza.compose.extensions.exporterSecret
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.extensions.exporterSecret
 
 /**
  * The bug docs/mls-skipped-keys.md is about, closed in two places.
@@ -64,8 +64,8 @@ import mobi.giza.compose.extensions.exporterSecret
  */
 class SkippedGenerationJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val db: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
     private val marmotRepository = DatabaseMarmotRepository(db, CoroutineScope(Dispatchers.Default))
 

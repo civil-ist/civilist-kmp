@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity
+package ist.civil.compose.identity
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -23,14 +23,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import mobi.giza.compose.AppVersion
-import mobi.giza.compose.identity.recoverycode.RecoveryCode
-import mobi.giza.compose.identity.recoverycode.RecoveryCodeKeys
-import mobi.giza.compose.identity.remote.EncryptedRemoteSigners
-import mobi.giza.compose.identity.remote.HostKeySeedStore
-import mobi.giza.compose.identity.remote.RemoteSignerConfig
-import mobi.giza.compose.identity.remote.RemoteSignerStore
-import mobi.giza.compose.ui.view.model.WritingSeedState
+import ist.civil.compose.AppVersion
+import ist.civil.compose.identity.recoverycode.RecoveryCode
+import ist.civil.compose.identity.recoverycode.RecoveryCodeKeys
+import ist.civil.compose.identity.remote.EncryptedRemoteSigners
+import ist.civil.compose.identity.remote.HostKeySeedStore
+import ist.civil.compose.identity.remote.RemoteSignerConfig
+import ist.civil.compose.identity.remote.RemoteSignerStore
+import ist.civil.compose.ui.view.model.WritingSeedState
 
 /**
  * Puts a new identity on disk, one function per kind, and prepares the per-identity

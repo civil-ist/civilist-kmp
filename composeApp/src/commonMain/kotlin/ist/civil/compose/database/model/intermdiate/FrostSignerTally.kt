@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model.intermdiate
+package ist.civil.compose.database.model.intermdiate
 
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 

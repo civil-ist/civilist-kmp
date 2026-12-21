@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -23,11 +23,11 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.recoverycode.RecoveryCode
-import mobi.giza.compose.identity.recoverycode.RecoveryCodeKeys
-import mobi.giza.compose.ui.view.state.BackupCheckState
-import mobi.giza.compose.ui.view.state.RecoveryCodeUIState
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.recoverycode.RecoveryCode
+import ist.civil.compose.identity.recoverycode.RecoveryCodeKeys
+import ist.civil.compose.ui.view.state.BackupCheckState
+import ist.civil.compose.ui.view.state.RecoveryCodeUIState
 import kotlin.random.Random
 
 /**

@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
@@ -9,10 +9,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.text.ProposedEvent
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.text.ProposedEvent
 
 /**
  * Phase 6 of docs/group-threshold-ecdh.md: the group's decision to receive direct messages, a

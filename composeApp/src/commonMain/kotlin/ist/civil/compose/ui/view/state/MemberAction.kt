@@ -1,10 +1,10 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 
 /**
  * What can be done to one member of a room, as the member row's menu offers it.
- * Computed by `mobi.giza.compose.managers.MemberActionPolicy` from the group's
+ * Computed by `ist.civil.compose.managers.MemberActionPolicy` from the group's
  * state, so the screen never decides an action itself. See
  * docs/member-admin-promotion.md, Phase 11, and docs/member-row-actions.md.
  */

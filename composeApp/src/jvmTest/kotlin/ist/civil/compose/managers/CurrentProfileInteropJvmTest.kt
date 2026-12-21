@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.marmot.GroupEventResult
@@ -23,15 +23,15 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
 
 /**
  * Two implementations in one current-profile group: the app's engine over a
- * `GizaDatabase`, and a bare library stand-in -- `MlsGroupManager` and the two
+ * `CivilistDatabase`, and a bare library stand-in -- `MlsGroupManager` and the two
  * processors over an in-memory store -- playing Amethyst. docs/marmot-v2.md,
  * Phases 5 and 8.
  *
@@ -42,8 +42,8 @@ import mobi.giza.compose.database.repository.DatabaseMarmotRepository
  */
 class CurrentProfileInteropJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val db: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
     private val marmotRepository = DatabaseMarmotRepository(db, CoroutineScope(Dispatchers.Default))
 

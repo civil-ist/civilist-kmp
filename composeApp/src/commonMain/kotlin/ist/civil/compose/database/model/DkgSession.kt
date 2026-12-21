@@ -1,15 +1,15 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.ColumnInfo
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
 import androidx.room3.Index
 import androidx.room3.PrimaryKey
-import mobi.giza.compose.database.model.traits.LocalStoreEntity
-import mobi.giza.compose.database.model.traits.TimestampedEntity
-import mobi.giza.compose.database.model.types.DkgApprovalStep
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.KeyOrigin
+import ist.civil.compose.database.model.traits.LocalStoreEntity
+import ist.civil.compose.database.model.traits.TimestampedEntity
+import ist.civil.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.KeyOrigin
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import fr.acinq.bitcoin.ByteVector

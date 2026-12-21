@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity.remote
+package ist.civil.compose.identity.remote
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
@@ -21,7 +21,7 @@ import com.vitorpamplona.quartz.nip46RemoteSigner.NostrConnectURI
 import com.vitorpamplona.quartz.nip46RemoteSigner.signer.NostrSignerRemote
 import com.vitorpamplona.quartz.utils.TimeUtils
 import fr.acinq.bitcoin.PrivateKey
-import mobi.giza.compose.nostr.RelayUrlSecurity
+import ist.civil.compose.nostr.RelayUrlSecurity
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,7 +86,7 @@ internal class NostrConnectPairingValidator(
  * pairing (`bunker://` URI or `nostrconnect://` QR) and ongoing active-identity signing.
  *
  * Keeping NIP-46 traffic on its own [NostrClient] keeps bunker relays completely isolated
- * from Giza's DM/outbox [mobi.giza.compose.network.relays.RelaysSocketManager] pool.
+ * from Giza's DM/outbox [ist.civil.compose.network.relays.RelaysSocketManager] pool.
  */
 class RemoteSignerPool(
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),

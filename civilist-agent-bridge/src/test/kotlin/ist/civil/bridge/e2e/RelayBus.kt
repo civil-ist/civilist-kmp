@@ -1,4 +1,4 @@
-package mobi.giza.bridge.e2e
+package ist.civil.bridge.e2e
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
@@ -8,9 +8,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
-import mobi.giza.bridge.BridgeNostrTransport
-import mobi.giza.bridge.BridgePublishOutcome
-import mobi.giza.bridge.BridgeSubscriptionFilter
+import ist.civil.bridge.BridgeNostrTransport
+import ist.civil.bridge.BridgePublishOutcome
+import ist.civil.bridge.BridgeSubscriptionFilter
 
 /**
  * Deterministic in-memory relay shared by every client in a scenario.

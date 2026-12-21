@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,46 +41,46 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.managers.Quorum
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.DkgRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.you_already_have_a_group_with_these_people
-import mobi.giza.compose.resources.you_already_have_groups_with_these_people
-import mobi.giza.compose.resources.this_will_be_a_separate_group_with_the_same_name
-import mobi.giza.compose.resources.an_unnamed_group
-import mobi.giza.compose.resources.create_group
-import mobi.giza.compose.resources.creating_the_group_starts_a_key_ceremony
-import mobi.giza.compose.resources.all_of_you_administer_this_group_together
-import mobi.giza.compose.resources.fewer_approvals
-import mobi.giza.compose.resources.how_many_of_you_have_to_agree
-import mobi.giza.compose.resources.more_approvals
-import mobi.giza.compose.resources.of
-import mobi.giza.compose.resources.open_chat
-import mobi.giza.compose.resources.start_the_key_ceremony
-import mobi.giza.compose.resources.was_created_but_its_shared_key_ceremony
-import mobi.giza.compose.resources.a_group_needs_at_least_people
-import mobi.giza.compose.resources.you_and_one_other
-import mobi.giza.compose.resources.you_and_others
-import mobi.giza.compose.ui.composable.navigation.routes.CreateSharedKeyRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.buttons.ExtendedFab
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.SelectQuorumViewModel
-import mobi.giza.compose.ui.view.state.SelectQuorumUIState
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.managers.Quorum
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.DkgRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.you_already_have_a_group_with_these_people
+import ist.civil.compose.resources.you_already_have_groups_with_these_people
+import ist.civil.compose.resources.this_will_be_a_separate_group_with_the_same_name
+import ist.civil.compose.resources.an_unnamed_group
+import ist.civil.compose.resources.create_group
+import ist.civil.compose.resources.creating_the_group_starts_a_key_ceremony
+import ist.civil.compose.resources.all_of_you_administer_this_group_together
+import ist.civil.compose.resources.fewer_approvals
+import ist.civil.compose.resources.how_many_of_you_have_to_agree
+import ist.civil.compose.resources.more_approvals
+import ist.civil.compose.resources.of
+import ist.civil.compose.resources.open_chat
+import ist.civil.compose.resources.start_the_key_ceremony
+import ist.civil.compose.resources.was_created_but_its_shared_key_ceremony
+import ist.civil.compose.resources.a_group_needs_at_least_people
+import ist.civil.compose.resources.you_and_one_other
+import ist.civil.compose.resources.you_and_others
+import ist.civil.compose.ui.composable.navigation.routes.CreateSharedKeyRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.buttons.ExtendedFab
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.SelectQuorumViewModel
+import ist.civil.compose.ui.view.state.SelectQuorumUIState
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.managers.MarmotGroupName
+import ist.civil.compose.managers.MarmotGroupName
 
 /**
  * Last step of group creation: how many of the group have to agree to a change,
@@ -409,7 +409,7 @@ private fun QuorumPicker(
 @ConformancePreviews
 @Composable
 private fun SelectQuorumScreenPreview() {
-    GizaTheme {
+    CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {

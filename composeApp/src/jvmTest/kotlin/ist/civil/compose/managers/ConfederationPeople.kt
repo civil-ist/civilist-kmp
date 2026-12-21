@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -7,23 +7,23 @@ import fr.acinq.bitcoin.Crypto
 import fr.acinq.bitcoin.PrivateKey
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ConfederationCeremony
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.InboxKey
-import mobi.giza.compose.database.model.InboxKeyState
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
-import mobi.giza.compose.nostr.inbox.InboxWire
-import mobi.giza.compose.nostr.inbox.InboxSeal
-import mobi.giza.compose.nostr.inbox.InboxWrap
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ConfederationCeremony
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.confederation.ConfederationRitualEvents
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.InboxKey
+import ist.civil.compose.database.model.InboxKeyState
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.nostr.inbox.InboxWire
+import ist.civil.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.nostr.inbox.InboxWrap
 import kotlinx.coroutines.flow.first
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
@@ -39,7 +39,7 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
  * runs the admins' turns at carrying and delivers the inboxes' wraps.
  */
 /** The envelopes a group's room and its inbox carry: the ceremony's (30379) and signing's (30398). */
-private val ENVELOPES = setOf(ConfederationRitualEvents.CARRIED, mobi.giza.compose.nostr.confederation.ConfederationSigningEvents.CARRIED)
+private val ENVELOPES = setOf(ConfederationRitualEvents.CARRIED, ist.civil.compose.nostr.confederation.ConfederationSigningEvents.CARRIED)
 
 class ConfederationPeople(
     /** Each group's admins, by the number [secret] makes a person's key from. A number in two groups is one person. */
@@ -57,7 +57,7 @@ class ConfederationPeople(
     val groupKeys = adminsByGroup.indices.map { secret(it + 1) }
     val groups = groupKeys.map(::npub)
 
-    inner class Device(val secret: PrivateKey, val db: GizaDatabase) {
+    inner class Device(val secret: PrivateKey, val db: CivilistDatabase) {
         val person = npub(secret)
         val received = mutableSetOf<String>()
         val nsec: ByteArray get() = secret.value.toByteArray()
@@ -84,7 +84,7 @@ class ConfederationPeople(
         }
         val people = adminsByGroup.flatten().distinct()
         people.map(::secret).forEach { key ->
-            val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+            val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
             (people.map(::npub)).forEach { member -> profile(db, member, member.take(6)) }
             groups.forEachIndexed { i, group -> profile(db, group, names[i]) }
             val device = Device(key, db)
@@ -96,7 +96,7 @@ class ConfederationPeople(
 
     fun everyStatement(): List<Pair<PrivateKey, Event>> = listOf(groupKeys[0] to proposal) + groupKeys.drop(1).zip(acceptances)
 
-    private suspend fun profile(db: GizaDatabase, key: HexKey, name: String) {
+    private suspend fun profile(db: CivilistDatabase, key: HexKey, name: String) {
         val eventId = Crypto.sha256(key.encodeToByteArray()).toHex()
         db.nostrEventDao().upsert(NostrEvent(id = eventId, pubKey = key, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)))
         db.profileDao().upsert(Profile(publicKey = key, nostrEventId = eventId, displayName = name, createdAt = Instant.fromEpochSeconds(1_790_000_000)))

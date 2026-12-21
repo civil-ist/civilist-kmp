@@ -1,6 +1,6 @@
-package mobi.giza.compose.cryptography
+package ist.civil.compose.cryptography
 
-import mobi.giza.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.NostrEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
@@ -8,12 +8,12 @@ import com.vitorpamplona.quartz.nip19Bech32.bech32.Bech32
 import com.vitorpamplona.quartz.nip51Lists.encryption.PrivateTagsInContent
 import kotlin.time.Instant
 
-fun mobi.giza.compose.database.model.UnsignedNostrEvent.signOrThrow(nsec: String): NostrEvent {
+fun ist.civil.compose.database.model.UnsignedNostrEvent.signOrThrow(nsec: String): NostrEvent {
     val hexPrivateKey = Bech32.decodeBytes(nsec).second
     return this.signOrThrow(hexPrivateKey)
 }
 
-fun mobi.giza.compose.database.model.UnsignedNostrEvent.signOrThrow(hexPrivateKey: ByteArray): NostrEvent {
+fun ist.civil.compose.database.model.UnsignedNostrEvent.signOrThrow(hexPrivateKey: ByteArray): NostrEvent {
     val tempSigner = NostrSignerSync(
         KeyPair(
             privKey = hexPrivateKey

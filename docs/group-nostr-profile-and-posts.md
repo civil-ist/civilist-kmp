@@ -46,7 +46,7 @@ peer.
 
 The reference implementation is Curare at `dc1895ee` (`databending/curated-kmp`, package
 `to.curare.compose`). Below, paths starting `K/` are under
-`composeApp/src/commonMain/kotlin/mobi/giza/compose/`, and paths starting `C/` are the same
+`composeApp/src/commonMain/kotlin/ist/civil/compose/`, and paths starting `C/` are the same
 tree in Curare under `to/curare/compose/`.
 
 ---
@@ -228,7 +228,7 @@ Instead:
 
 - Reinstate `EventPublishTransport`, a one-method interface, as the test seam.
 - Restore `override` on `RelaysSocketManager.publishEvent(nostrEvent, relays)`.
-- Pass `synchronizationViewModel.relaysSocketManager` from `GizaNavHost`, as Bennu did.
+- Pass `synchronizationViewModel.relaysSocketManager` from `CivilistNavHost`, as Bennu did.
 
 The throwaway wire `NostrEvent` is built from `GroupSignedEvent.toEvent()` and never
 saved.
@@ -379,7 +379,7 @@ Skippable. Phases 5 to 8 do not depend on it.
 
 - Routes in `K/ui/composable/navigation/routes/`: `GroupNostrProfileRoute` and
   `EditGroupNostrProfileRoute(activeUserPublicKey, chatRoomId, relayHint)`. Register both
-  in `GizaNavHost` the way `MemberActionUnavailableRoute` is (`:1211-1226`).
+  in `CivilistNavHost` the way `MemberActionUnavailableRoute` is (`:1211-1226`).
 - `GroupNostrProfileViewModel` / `UIState` / `Screen`, and
   `EditGroupNostrProfileViewModel` / `UIState` / `Screen`, from Curare. Then bring each
   screen up to `CLAUDE.md`:

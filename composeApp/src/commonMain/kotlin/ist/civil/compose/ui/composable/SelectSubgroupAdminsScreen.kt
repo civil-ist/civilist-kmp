@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,42 +34,42 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.identity.Identity
+import ist.civil.compose.identity.Identity
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.a_subgroup_needs_at_least_two_admins
-import mobi.giza.compose.resources.admin_of_this_group
-import mobi.giza.compose.resources.fewer_approvals
-import mobi.giza.compose.resources.more_approvals
-import mobi.giza.compose.resources.anyone_in_this_group_can_run_a_subgroup
-import mobi.giza.compose.resources.has_no_key_package_yet
-import mobi.giza.compose.resources.how_many_admins_have_to_approve_a_change
-import mobi.giza.compose.resources.new_subgroup
-import mobi.giza.compose.resources.of
-import mobi.giza.compose.resources.start_the_key_ceremony
-import mobi.giza.compose.resources.what_is_the_subgroup_called
-import mobi.giza.compose.resources.who_runs_the_subgroup
-import mobi.giza.compose.resources.you_coordinate_this_subgroup
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.a_subgroup_needs_at_least_two_admins
+import ist.civil.compose.resources.admin_of_this_group
+import ist.civil.compose.resources.fewer_approvals
+import ist.civil.compose.resources.more_approvals
+import ist.civil.compose.resources.anyone_in_this_group_can_run_a_subgroup
+import ist.civil.compose.resources.has_no_key_package_yet
+import ist.civil.compose.resources.how_many_admins_have_to_approve_a_change
+import ist.civil.compose.resources.new_subgroup
+import ist.civil.compose.resources.of
+import ist.civil.compose.resources.start_the_key_ceremony
+import ist.civil.compose.resources.what_is_the_subgroup_called
+import ist.civil.compose.resources.who_runs_the_subgroup
+import ist.civil.compose.resources.you_coordinate_this_subgroup
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.managers.MarmotGroupName
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.DkgRepository
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.buttons.ExtendedFab
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.SelectSubgroupAdminsViewModel
-import mobi.giza.compose.ui.view.state.SelectSubgroupAdminsUIState
+import ist.civil.compose.managers.MarmotGroupName
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.DkgRepository
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.buttons.ExtendedFab
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.SelectSubgroupAdminsViewModel
+import ist.civil.compose.ui.view.state.SelectSubgroupAdminsUIState
 
 /**
  * Picks who runs a subgroup, what it is called, on what quorum, and whether its
@@ -338,7 +338,7 @@ private fun QuorumStepper(
 @ConformancePreviews
 @Composable
 private fun SelectSubgroupAdminsScreenPreview() {
-    GizaTheme {
+    CivilistTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             SelectSubgroupAdminsScreen(
                 activeUserPublicKey = "a".repeat(64),

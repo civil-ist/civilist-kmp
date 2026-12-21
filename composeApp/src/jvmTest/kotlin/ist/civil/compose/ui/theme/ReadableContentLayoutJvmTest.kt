@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.theme
+package ist.civil.compose.ui.theme
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -78,7 +78,7 @@ class ReadableContentLayoutJvmTest {
             var margin: Dp? = null
             runDesktopComposeUiTest(width = windowWidth, height = 900) {
                 setContent {
-                    GizaTheme {
+                    CivilistTheme {
                         seen = MaterialTheme.breakpoint
                         margin = MaterialTheme.spacing.screenMargin
                     }
@@ -109,7 +109,7 @@ class ReadableContentLayoutJvmTest {
 
     @Composable
     private fun TaggedContent() {
-        GizaTheme {
+        CivilistTheme {
             Box(Modifier.readableContent()) {
                 Box(Modifier.fillMaxWidth().height(8.dp).testTag(Content))
             }

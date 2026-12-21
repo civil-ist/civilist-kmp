@@ -1,9 +1,9 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.ChatMessage
 
 /**
  * What has to be written once a queued inner event has been encrypted into a
@@ -15,8 +15,8 @@ import mobi.giza.compose.database.model.ChatMessage
  * Letting the second decide the first is what silenced FROST signing: the
  * broadcast rows were written inside `chatMessageOrNull?.let { }`, and protocol
  * traffic has no ChatMessage -- `ChatMessage.applyInnerEvent` returns null for
- * every [mobi.giza.compose.nostr.frost.FrostSigningEvents] kind and for
- * [mobi.giza.compose.nostr.frost.GroupKeyStateEvent], and
+ * every [ist.civil.compose.nostr.frost.FrostSigningEvents] kind and for
+ * [ist.civil.compose.nostr.frost.GroupKeyStateEvent], and
  * `FrostSigningManager` queues its messages without one. So every signing
  * proposal was MLS-encrypted, wrapped, persisted and marked processed, and then
  * never sent to a relay. Nothing failed; the other participants simply never saw

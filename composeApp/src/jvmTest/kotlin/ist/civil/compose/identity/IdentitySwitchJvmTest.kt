@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity
+package ist.civil.compose.identity
 
 import com.vitorpamplona.crypto.random.RandomInstance
 
@@ -31,18 +31,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.UnsignedNostrEvent
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
-import mobi.giza.compose.database.repository.DatabaseNostrRepository
-import mobi.giza.compose.extensions.getGlobalPrefs
-import mobi.giza.compose.ui.view.model.NavigationViewModel
-import mobi.giza.compose.ui.view.model.NotaryViewModel
-import mobi.giza.compose.ui.view.model.SovereignWalletViewModel
-import mobi.giza.compose.ui.view.state.NavigationUIState
-import mobi.giza.compose.ui.view.state.StartupChoice
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.UnsignedNostrEvent
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.database.repository.DatabaseNostrRepository
+import ist.civil.compose.extensions.getGlobalPrefs
+import ist.civil.compose.ui.view.model.NavigationViewModel
+import ist.civil.compose.ui.view.model.NotaryViewModel
+import ist.civil.compose.ui.view.model.SovereignWalletViewModel
+import ist.civil.compose.ui.view.state.NavigationUIState
+import ist.civil.compose.ui.view.state.StartupChoice
 
 /**
  * A switch, end to end -- Phase 2 of docs/multiple-profiles.md -- through the real
@@ -64,7 +64,7 @@ class IdentitySwitchJvmTest {
     private lateinit var appDir: File
     private lateinit var phoenixGlobal: PhoenixGlobal
 
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
     private val scope = CoroutineScope(Job() + Dispatchers.IO)
     private val nostrRepository = DatabaseNostrRepository(db, scope)
     private val chatRepository = DatabaseChatRepository(db, scope)

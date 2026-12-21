@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.coil
+package ist.civil.compose.ui.composable.widgets.coil
 
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.DefaultAlpha

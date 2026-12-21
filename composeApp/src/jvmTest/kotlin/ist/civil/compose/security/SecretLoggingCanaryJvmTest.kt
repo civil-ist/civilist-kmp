@@ -1,4 +1,4 @@
-package mobi.giza.compose.security
+package ist.civil.compose.security
 
 import androidx.room3.Room
 import co.touchlab.kermit.LogWriter
@@ -33,30 +33,30 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.ConfederationCeremony
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.GiftWrapMessage
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.model.InboxKey
-import mobi.giza.compose.database.model.InboxKeyCeremony
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.MarmotKeyPackageBundle
-import mobi.giza.compose.database.model.MarmotPublishObligation
-import mobi.giza.compose.database.model.MarmotRetainedEpochSecret
-import mobi.giza.compose.database.model.MarmotSenderRatchet
-import mobi.giza.compose.database.model.ShareRepairSession
-import mobi.giza.compose.database.model.intermdiate.ChatRoomLastMessage
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
-import mobi.giza.compose.extensions.exporterSecret
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.MarmotStandIn
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.ConfederationCeremony
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.GiftWrapMessage
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.InboxKey
+import ist.civil.compose.database.model.InboxKeyCeremony
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.MarmotKeyPackageBundle
+import ist.civil.compose.database.model.MarmotPublishObligation
+import ist.civil.compose.database.model.MarmotRetainedEpochSecret
+import ist.civil.compose.database.model.MarmotSenderRatchet
+import ist.civil.compose.database.model.ShareRepairSession
+import ist.civil.compose.database.model.intermdiate.ChatRoomLastMessage
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.extensions.exporterSecret
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.MarmotStandIn
 
 /**
  * Canary tests for H3 (secret & plaintext log redaction).
@@ -68,8 +68,8 @@ import mobi.giza.compose.managers.MarmotStandIn
  */
 class SecretLoggingCanaryJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val db: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
     private val scope = CoroutineScope(Dispatchers.Default)
     private val marmotRepository = DatabaseMarmotRepository(db, scope)
@@ -432,7 +432,7 @@ class SecretLoggingCanaryJvmTest {
 
         withCapturedLogs { capture ->
             // 1. Direct ChatMessage.fromGroupEventResult path
-            val thrown = assertFailsWith<mobi.giza.compose.exceptions.MarmotUnprocessableInnerEventException> {
+            val thrown = assertFailsWith<ist.civil.compose.exceptions.MarmotUnprocessableInnerEventException> {
                 ChatMessage.fromGroupEventResult(
                     database = db,
                     activeKeyPair = user,
@@ -481,16 +481,16 @@ class SecretLoggingCanaryJvmTest {
         // to prove neither FrostSigningEvents.decodeProposal nor NIP-17 ingestion logs malformed JSON.
         withCapturedLogs { capture ->
             // 1. Direct single and batch malformed proposal decode (both branches of decodeProposal).
-            kotlin.test.assertNull(mobi.giza.compose.nostr.frost.FrostSigningEvents.decodeProposal("NOT_JSON:$singleCanary"))
-            kotlin.test.assertNull(mobi.giza.compose.nostr.frost.FrostSigningEvents.decodeProposal("""["NOT_JSON:$batchCanary"]"""))
+            kotlin.test.assertNull(ist.civil.compose.nostr.frost.FrostSigningEvents.decodeProposal("NOT_JSON:$singleCanary"))
+            kotlin.test.assertNull(ist.civil.compose.nostr.frost.FrostSigningEvents.decodeProposal("""["NOT_JSON:$batchCanary"]"""))
 
             // 2. Real NIP-17 GiftWrap carrying a malformed FROST PROPOSAL rumor through NostrDao.storeNostrEvent.
             val rumor = RumorAssembler.assembleRumor<com.vitorpamplona.quartz.nip01Core.core.Event>(
                 pubKey = sender.pubKey,
                 ev = com.vitorpamplona.quartz.nip01Core.signers.EventTemplate(
                     createdAt = TimeUtils.now(),
-                    kind = mobi.giza.compose.nostr.frost.FrostSigningEvents.PROPOSAL,
-                    tags = mobi.giza.compose.nostr.frost.FrostSigningEvents.assembleTags(
+                    kind = ist.civil.compose.nostr.frost.FrostSigningEvents.PROPOSAL,
+                    tags = ist.civil.compose.nostr.frost.FrostSigningEvents.assembleTags(
                         sessionId = "ab".repeat(32),
                         dkgSessionId = "cd".repeat(32),
                     ) + arrayOf(arrayOf("p", receiverSigner.pubKey)),
@@ -502,7 +502,7 @@ class SecretLoggingCanaryJvmTest {
             MarmotStandIn.seedProfile(db, receiverSigner.pubKey, "receiver")
             runCatching {
                 db.nostrDao().storeNostrEvent(
-                    nostrEvent = mobi.giza.compose.database.model.NostrEvent(
+                    nostrEvent = ist.civil.compose.database.model.NostrEvent(
                         id = wrap.id,
                         pubKey = wrap.pubKey,
                         createdAt = Instant.fromEpochSeconds(wrap.createdAt),

@@ -1,19 +1,19 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Delete
 import androidx.room3.Query
 import androidx.room3.Transaction
 import androidx.room3.Upsert
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
 import kotlinx.coroutines.flow.Flow
 
 /**
  * The chat-list queries carry the room's newest line with them.
  *
  * A correlated subquery rather than a `GROUP BY chatRoomId` with `MAX(createdAt)`: an
- * [mobi.giza.compose.database.model.ChatMessage] timestamp is stored to the second,
+ * [ist.civil.compose.database.model.ChatMessage] timestamp is stored to the second,
  * so a burst of ritual lines written in the same second ties, and the aggregate would
  * pick one of them arbitrarily. Falling back to `id DESC` breaks the tie on the order
  * the rows were actually written, which is the order the transcript shows them in.

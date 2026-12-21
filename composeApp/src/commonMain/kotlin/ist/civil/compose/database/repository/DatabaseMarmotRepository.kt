@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.repository
+package ist.civil.compose.database.repository
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
@@ -18,21 +18,21 @@ import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.MarmotKeyPackageBundle
-import mobi.giza.compose.database.model.UnsignedNostrEvent
-import mobi.giza.compose.exceptions.MarmotMissingChatGroupException
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.MarmotDirectMessage
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.repository.MarmotRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.MarmotKeyPackageBundle
+import ist.civil.compose.database.model.UnsignedNostrEvent
+import ist.civil.compose.exceptions.MarmotMissingChatGroupException
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.MarmotDirectMessage
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.repository.MarmotRepository
 
 /**
  * Based on MlsGroupManager in quarts...
  */
 class DatabaseMarmotRepository(
-    val database: GizaDatabase,
+    val database: CivilistDatabase,
     val scope: CoroutineScope
 ): MarmotRepository {
     private val logger = Logger.withTag(TAG)
@@ -132,7 +132,7 @@ class DatabaseMarmotRepository(
         )
         logger.d("keyPackageEventId: $id (${profile.wireName}, slot $dTag)")
 
-        // Persisted through GizaDatabase.marmotKeyPackageBundleDao(), which encrypts the
+        // Persisted through CivilistDatabase.marmotKeyPackageBundleDao(), which encrypts the
         // three private key columns at rest with XChaCha20-Poly1305 bound to (table, column, id)
         // under the platform-KeyStore-wrapped database DEK (see EncryptedDaos / DatabaseSecretCipher).
         database.marmotKeyPackageBundleDao().upsert(

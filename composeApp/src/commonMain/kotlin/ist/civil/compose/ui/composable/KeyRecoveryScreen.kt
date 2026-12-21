@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -49,47 +49,47 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.IdentityKind
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.IdentityKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.back_up_group_host_key
-import mobi.giza.compose.resources.back_up_group_host_key_description
-import mobi.giza.compose.resources.cloud_backup
-import mobi.giza.compose.resources.copy_group_host_key
-import mobi.giza.compose.resources.download_and_securely_store_everything
-import mobi.giza.compose.resources.emergency_kit
-import mobi.giza.compose.resources.encrypt_and_back_your_recovery_information
-import mobi.giza.compose.resources.key_held_by_remote_signer
-import mobi.giza.compose.resources.group_host_key_copied
-import mobi.giza.compose.resources.key_recovery
-import mobi.giza.compose.resources.not_backed_up_yet
-import mobi.giza.compose.resources.nostr_secret_key
-import mobi.giza.compose.resources.recovery_code
-import mobi.giza.compose.resources.recovery_phrase
-import mobi.giza.compose.resources.write_down_and_secure_the_nine_block_code
-import mobi.giza.compose.resources.store_the_nsec_that_signs_as_this_profile
-import mobi.giza.compose.resources.these_are_your_keys_keep_them_safe_no_wallet
-import mobi.giza.compose.resources.you_said_you_stored_it
-import mobi.giza.compose.resources.these_are_your_keys_keep_them_safe_so_they
-import mobi.giza.compose.resources.write_down_and_secure_the_12_word_phrase
-import mobi.giza.compose.resources.yolo
-import mobi.giza.compose.resources.you_only_live_once_lose_this_phone_and_the
-import mobi.giza.compose.resources.you_said_you_wrote_it_down
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.back_up_group_host_key
+import ist.civil.compose.resources.back_up_group_host_key_description
+import ist.civil.compose.resources.cloud_backup
+import ist.civil.compose.resources.copy_group_host_key
+import ist.civil.compose.resources.download_and_securely_store_everything
+import ist.civil.compose.resources.emergency_kit
+import ist.civil.compose.resources.encrypt_and_back_your_recovery_information
+import ist.civil.compose.resources.key_held_by_remote_signer
+import ist.civil.compose.resources.group_host_key_copied
+import ist.civil.compose.resources.key_recovery
+import ist.civil.compose.resources.not_backed_up_yet
+import ist.civil.compose.resources.nostr_secret_key
+import ist.civil.compose.resources.recovery_code
+import ist.civil.compose.resources.recovery_phrase
+import ist.civil.compose.resources.write_down_and_secure_the_nine_block_code
+import ist.civil.compose.resources.store_the_nsec_that_signs_as_this_profile
+import ist.civil.compose.resources.these_are_your_keys_keep_them_safe_no_wallet
+import ist.civil.compose.resources.you_said_you_stored_it
+import ist.civil.compose.resources.these_are_your_keys_keep_them_safe_so_they
+import ist.civil.compose.resources.write_down_and_secure_the_12_word_phrase
+import ist.civil.compose.resources.yolo
+import ist.civil.compose.resources.you_only_live_once_lose_this_phone_and_the
+import ist.civil.compose.resources.you_said_you_wrote_it_down
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.extensions.hexToNpubHrp
-import mobi.giza.compose.ui.composable.navigation.routes.ImplementationPendingRoute
-import mobi.giza.compose.ui.composable.navigation.routes.NostrSecretRoute
-import mobi.giza.compose.ui.composable.navigation.routes.RecoveryCodeRoute
-import mobi.giza.compose.ui.composable.navigation.routes.RecoveryPhraseRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.extensions.hexToNpubHrp
+import ist.civil.compose.ui.composable.navigation.routes.ImplementationPendingRoute
+import ist.civil.compose.ui.composable.navigation.routes.NostrSecretRoute
+import ist.civil.compose.ui.composable.navigation.routes.RecoveryCodeRoute
+import ist.civil.compose.ui.composable.navigation.routes.RecoveryPhraseRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
 
 /**
  * Everything that can put this profile back on another phone.
@@ -416,7 +416,7 @@ private fun KeyRecoveryOption(
 @ConformancePreviews
 @Composable
 private fun KeyRecoveryScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {

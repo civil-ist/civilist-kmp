@@ -1,4 +1,4 @@
-package mobi.giza.compose.repository
+package ist.civil.compose.repository
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
@@ -11,29 +11,29 @@ import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatReaction
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.model.GroupKeyState
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.MarmotReindexReport
-import mobi.giza.compose.managers.MarmotGroupCreation
-import mobi.giza.compose.managers.SubgroupManager
-import mobi.giza.compose.nostr.GroupNostrProfile
-import mobi.giza.compose.nostr.GroupPost
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.managers.PromotionManager
-import mobi.giza.compose.managers.MemberActionPolicy
-import mobi.giza.compose.ui.view.state.GovernanceStatus
-import mobi.giza.compose.ui.view.state.MemberActionOption
-import mobi.giza.compose.ui.view.state.SharesSummary
-import mobi.giza.compose.ui.view.state.RotationPreview
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatReaction
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.GroupKeyState
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.intermdiate.LocalChatMessage
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.MarmotReindexReport
+import ist.civil.compose.managers.MarmotGroupCreation
+import ist.civil.compose.managers.SubgroupManager
+import ist.civil.compose.nostr.GroupNostrProfile
+import ist.civil.compose.nostr.GroupPost
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.managers.PromotionManager
+import ist.civil.compose.managers.MemberActionPolicy
+import ist.civil.compose.ui.view.state.GovernanceStatus
+import ist.civil.compose.ui.view.state.MemberActionOption
+import ist.civil.compose.ui.view.state.SharesSummary
+import ist.civil.compose.ui.view.state.RotationPreview
 
 interface ChatRepository {
     suspend fun observeChatRoomListByPublicKey(publicKey: String): Flow<List<LocalChatRoom>>
@@ -45,10 +45,10 @@ interface ChatRepository {
     suspend fun markChatRoomRead(chatRoomId: String) {}
 
     /** Each of [publicKey]'s rooms that has unread lines, by room id. Empty where nothing stores them. */
-    fun observeUnreadCounts(publicKey: String): Flow<Map<String, mobi.giza.compose.database.dao.RoomUnread>> =
+    fun observeUnreadCounts(publicKey: String): Flow<Map<String, ist.civil.compose.database.dao.RoomUnread>> =
         kotlinx.coroutines.flow.flowOf(emptyMap())
 
-    /** Mutes or unmutes [chatRoomId]: [mobi.giza.compose.database.model.ChatRoom.NOTIFICATIONS_ALL] or `…_MUTED`. */
+    /** Mutes or unmutes [chatRoomId]: [ist.civil.compose.database.model.ChatRoom.NOTIFICATIONS_ALL] or `…_MUTED`. */
     suspend fun setChatRoomNotifications(chatRoomId: String, notifications: String) {}
 
     suspend fun getChatRoomListByPublicKey(publicKey: String): List<LocalChatRoom>
@@ -164,7 +164,7 @@ interface ChatRepository {
      * The group's inbox as its row on the group's screen shows it, or null where this device
      * has nothing of it to show (docs/group-inbox.md, D9).
      */
-    suspend fun inboxSummary(localChatRoom: LocalChatRoom): mobi.giza.compose.ui.view.state.InboxRowSummary? = null
+    suspend fun inboxSummary(localChatRoom: LocalChatRoom): ist.civil.compose.ui.view.state.InboxRowSummary? = null
 
 
     /**
@@ -175,7 +175,7 @@ interface ChatRepository {
     suspend fun memberConfederations(chatRoomId: String): List<Pair<String, String>> = emptyList()
 
     /** What [chatRoomId]'s screen says about its direct messages, to [userPublicKey]. docs/group-threshold-ecdh.md. */
-    suspend fun groupDmRow(chatRoomId: String, userPublicKey: HexKey): mobi.giza.compose.ui.view.state.GroupDmRow? = null
+    suspend fun groupDmRow(chatRoomId: String, userPublicKey: HexKey): ist.civil.compose.ui.view.state.GroupDmRow? = null
 
     /**
      * Whether the signed-in identity can put a proposal for [confederationId] to sign something to
@@ -250,10 +250,10 @@ interface ChatRepository {
     suspend fun getChatMessageRelayForPublicKey(publicKey: HexKey): DmRelayListEvent?
 
     fun observeDmRelaysForPublicKey(publicKey: HexKey): Flow<List<NormalizedRelayUrl>> =
-        kotlinx.coroutines.flow.flowOf(mobi.giza.compose.nostr.Relays.DefaultDMRelayList)
+        kotlinx.coroutines.flow.flowOf(ist.civil.compose.nostr.Relays.DefaultDMRelayList)
 
     suspend fun getDmRelaysForPublicKey(publicKey: HexKey): List<NormalizedRelayUrl> =
-        mobi.giza.compose.nostr.Relays.DefaultDMRelayList
+        ist.civil.compose.nostr.Relays.DefaultDMRelayList
 
     /**
      * A peer's usable KeyPackage for a room on [roomProfile].
@@ -453,14 +453,14 @@ interface ChatRepository {
 
     /**
      * Sends an unambiguous, agent-addressed decision (`once`, `session`, `always`, or `deny`) in
-     * response to a structured [mobi.giza.compose.nostr.AgentApprovals.ApprovalRequest].
+     * response to a structured [ist.civil.compose.nostr.AgentApprovals.ApprovalRequest].
      */
     suspend fun sendAgentApprovalReply(
         localChatRoom: LocalChatRoom,
-        request: mobi.giza.compose.nostr.AgentApprovals.ApprovalRequest,
+        request: ist.civil.compose.nostr.AgentApprovals.ApprovalRequest,
         promptEventId: HexKey?,
         targetAgentPubkey: HexKey,
-        choice: mobi.giza.compose.nostr.AgentApprovals.ApprovalChoice,
+        choice: ist.civil.compose.nostr.AgentApprovals.ApprovalChoice,
         threadRootEventId: HexKey? = null,
     ) {}
 

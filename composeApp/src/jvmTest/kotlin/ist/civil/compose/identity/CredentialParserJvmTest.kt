@@ -1,6 +1,6 @@
-package mobi.giza.compose.identity
+package ist.civil.compose.identity
 
-import mobi.giza.compose.extensions.hexToNpubHrp
+import ist.civil.compose.extensions.hexToNpubHrp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -198,7 +198,7 @@ class CredentialParserJvmTest {
     @Test
     fun `a code's words are the code's key`() {
         val parsed = assertIs<SignInCredential.RecoveryCode>(recognised(code))
-        val words = mobi.giza.compose.identity.recoverycode.RecoveryCodeKeys.words(parsed.code).joinToString(" ")
+        val words = ist.civil.compose.identity.recoverycode.RecoveryCodeKeys.words(parsed.code).joinToString(" ")
         assertEquals(codePublicKey, assertIs<SignInCredential.RecoveryPhrase>(recognised(words)).nostrPublicKey)
     }
 

@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -9,8 +9,8 @@ import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.nostr.frost.FrostSigningEvents
 
 /**
  * Phase 1 of docs/group-stored-secrets.md: what the stored-secret work builds on, pinned

@@ -1,6 +1,6 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
-import mobi.giza.compose.managers.MarmotGroupName
+import ist.civil.compose.managers.MarmotGroupName
 
 /**
  * The room's name as it is drawn: a Marmot room's [ChatRoom.subject] in braces, a NIP-17

@@ -1,6 +1,6 @@
 # Multi-client end-to-end harness
 
-`giza-agent-bridge/src/test/kotlin/mobi/giza/bridge/e2e/` drives several **real**
+`civilist-agent-bridge/src/test/kotlin/ist/civil/bridge/e2e/` drives several **real**
 `BridgeProfileEngine` instances against one relay, with durable state on disk. It is the
 headless half of the real-device strategy: the same product runtime that runs on a phone,
 minus the UI, so protocol and convergence bugs reproduce deterministically and in parallel
@@ -11,7 +11,7 @@ before any hardware is involved.
 ### In-memory (default, hermetic)
 
 ```bash
-./gradlew :giza-agent-bridge:test --tests 'mobi.giza.bridge.e2e.*' \
+./gradlew :civilist-agent-bridge:test --tests 'ist.civil.bridge.e2e.*' \
   -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:native:buildSecp256k1LinuxArm64 \
   -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 ```
@@ -24,8 +24,8 @@ cross-compiler-less host cannot build.
 Get a wok 0.7.x binary (the relay runbook's `deploy/fetch-wok.sh` does this), then:
 
 ```bash
-GIZA_E2E_WOK_BIN=/path/to/wok ./gradlew :giza-agent-bridge:test \
-  --tests 'mobi.giza.bridge.e2e.LiveRelayScenariosTest' -x ...same exclusions...
+GIZA_E2E_WOK_BIN=/path/to/wok ./gradlew :civilist-agent-bridge:test \
+  --tests 'ist.civil.bridge.e2e.LiveRelayScenariosTest' -x ...same exclusions...
 ```
 
 `DisposableWokRelay` starts wok on an ephemeral loopback port with a temp LMDB directory,
@@ -34,8 +34,8 @@ open writes and no auth, and tears it down afterwards. No allowlist, no load on 
 ### Against an existing relay
 
 ```bash
-GIZA_E2E_RELAY=wss://relay.twentyone.ist ./gradlew :giza-agent-bridge:test \
-  --tests 'mobi.giza.bridge.e2e.LiveRelayScenariosTest' -x ...same exclusions...
+GIZA_E2E_RELAY=wss://relay.twentyone.ist ./gradlew :civilist-agent-bridge:test \
+  --tests 'ist.civil.bridge.e2e.LiveRelayScenariosTest' -x ...same exclusions...
 ```
 
 Only use this with the allowlisted identity pool below, and keep the volume low -- this is the
@@ -145,7 +145,7 @@ Connect a device and make it visible with `adb devices`. From the repository roo
 
 ```bash
 ANDROID_HOME=/path/to/Android/Sdk ./gradlew :composeApp:connectedDebugAndroidTest \
-  -Pandroid.testInstrumentationRunnerArguments.class=mobi.giza.compose.e2e.AndroidMlsDeviceRoundTripTest,mobi.giza.compose.e2e.AndroidAppUiSmokeTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=ist.civil.compose.e2e.AndroidMlsDeviceRoundTripTest,ist.civil.compose.e2e.AndroidAppUiSmokeTest \
   -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 ```
 
@@ -158,7 +158,7 @@ On macOS, run the Kotlin/Native MLS test from the repository root:
 
 ```bash
 ./gradlew :composeApp:iosSimulatorArm64Test \
-  --tests 'mobi.giza.compose.e2e.IosMlsDeviceRoundTripTest'
+  --tests 'ist.civil.compose.e2e.IosMlsDeviceRoundTripTest'
 ```
 
 Run the app-hosted XCUITest against an available simulator (choose a destination shown by

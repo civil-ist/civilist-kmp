@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -14,14 +14,14 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.nostr.confederation.ConfederationAdminList
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationStatements
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.inbox.InboxReplyManifest
-import mobi.giza.compose.nostr.inbox.InboxSeal
-import mobi.giza.compose.nostr.inbox.InboxWire
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.nostr.confederation.ConfederationAdminList
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationStatements
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.inbox.InboxReplyManifest
+import ist.civil.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.nostr.inbox.InboxWire
 
 /**
  * What a member's device does with a proposal to sign one of its group's statements about a
@@ -232,7 +232,7 @@ class ConfederationDeclineJvmTest {
         val proposalId = atlas()
         network.signed(agora) { ConfederationManager.proposeWithdrawal(it.db, it.room(), it.publicKey, proposalId).id }
         network.everyDevice.forEach {
-            assertEquals(mobi.giza.compose.nostr.confederation.ConfederationProposalState.WITHDRAWN, ConfederationManager.status(it.db, proposalId)?.state)
+            assertEquals(ist.civil.compose.nostr.confederation.ConfederationProposalState.WITHDRAWN, ConfederationManager.status(it.db, proposalId)?.state)
         }
     }
 }

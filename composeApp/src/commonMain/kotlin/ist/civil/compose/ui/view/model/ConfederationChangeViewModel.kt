@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -16,13 +16,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.managers.ConfederationChangeRefusal
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.ConfederationRepository
-import mobi.giza.compose.ui.view.state.ConfederationChangeUIState
-import mobi.giza.compose.ui.view.state.ConfederationChangeUIState.Field
-import mobi.giza.compose.ui.view.state.ConfederationChangeUIState.FieldName
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.managers.ConfederationChangeRefusal
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.ConfederationRepository
+import ist.civil.compose.ui.view.state.ConfederationChangeUIState
+import ist.civil.compose.ui.view.state.ConfederationChangeUIState.Field
+import ist.civil.compose.ui.view.state.ConfederationChangeUIState.FieldName
 
 /**
  * One proposal for a confederation to sign something -- a profile, a post, its charter -- from one of

@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
@@ -28,26 +28,26 @@ import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.SynchronizationFilter
-import mobi.giza.compose.network.relays.LiveSubscriptionTransport
-import mobi.giza.compose.network.relays.isRelayBackPressure
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
-import mobi.giza.compose.network.sockets.endsLiveSubscription
-import mobi.giza.compose.nostr.DmRelayRouting
-import mobi.giza.compose.nostr.MemberProfileSync
-import mobi.giza.compose.nostr.Nip17Filters
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.ConfederationRepository
-import mobi.giza.compose.repository.GroupInboxRepository
-import mobi.giza.compose.nostr.inbox.InboxWrap
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.network.relays.LiveSubscriptionTransport
+import ist.civil.compose.network.relays.isRelayBackPressure
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.network.sockets.endsLiveSubscription
+import ist.civil.compose.nostr.DmRelayRouting
+import ist.civil.compose.nostr.MemberProfileSync
+import ist.civil.compose.nostr.Nip17Filters
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.ConfederationRepository
+import ist.civil.compose.repository.GroupInboxRepository
+import ist.civil.compose.nostr.inbox.InboxWrap
 import kotlinx.coroutines.flow.combine
-import mobi.giza.compose.repository.NostrRepository
+import ist.civil.compose.repository.NostrRepository
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -88,7 +88,7 @@ class LiveSubscriptionManager(
      * Where a group's mail goes, rather than the `NostrEvent` table (docs/group-threshold-ecdh.md,
      * Phase 7). Null, or the feature off, and nothing is asked for.
      */
-    private val groupDmRepository: mobi.giza.compose.repository.GroupDmRepository? = null,
+    private val groupDmRepository: ist.civil.compose.repository.GroupDmRepository? = null,
     /**
      * Where gift wraps to a group this identity holds an inbox key for are filed
      * (docs/group-inbox.md, D8), never as `NostrEvent` rows nor through the personal inbox.
@@ -120,9 +120,9 @@ class LiveSubscriptionManager(
          * What `live-group-dm` asks each relay for: kind 1059 p-tagged to the groups that list
          * that relay, or every group on the app's own DM relays. Keyed by relay.
          */
-        internal fun groupDmFilters(inboxes: List<mobi.giza.compose.managers.GroupDmInbox>): Map<String, List<Filter>> {
+        internal fun groupDmFilters(inboxes: List<ist.civil.compose.managers.GroupDmInbox>): Map<String, List<Filter>> {
             if (inboxes.isEmpty()) return emptyMap()
-            val byRelay = mutableMapOf<String, MutableList<mobi.giza.compose.managers.GroupDmInbox>>()
+            val byRelay = mutableMapOf<String, MutableList<ist.civil.compose.managers.GroupDmInbox>>()
             inboxes.forEach { inbox ->
                 (inbox.relays + Relays.DefaultDMRelayList.map { it.url }).distinct().forEach { relay ->
                     byRelay.getOrPut(relay) { mutableListOf() } += inbox
@@ -390,7 +390,7 @@ class LiveSubscriptionManager(
      * pipeline, never to the `NostrEvent` table (docs/group-threshold-ecdh.md, D9).
      */
     @OptIn(FlowPreview::class)
-    private suspend fun followGroupDirectMessages(publicKey: HexKey, keyPair: KeyPair, repository: mobi.giza.compose.repository.GroupDmRepository) {
+    private suspend fun followGroupDirectMessages(publicKey: HexKey, keyPair: KeyPair, repository: ist.civil.compose.repository.GroupDmRepository) {
         val secret = keyPair.privKey ?: return
         repository.observeReadableRooms(publicKey)
             .map { groupDmFilters(it) }

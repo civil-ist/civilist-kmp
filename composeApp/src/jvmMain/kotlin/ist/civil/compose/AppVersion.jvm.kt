@@ -1,4 +1,4 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 /**
  * Android reads these from `BuildConfig`, which the android plugin generates. There is no

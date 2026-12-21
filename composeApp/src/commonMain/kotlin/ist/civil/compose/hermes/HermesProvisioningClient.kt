@@ -1,4 +1,4 @@
-package mobi.giza.compose.hermes
+package ist.civil.compose.hermes
 
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import io.ktor.client.HttpClient
@@ -25,7 +25,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import mobi.giza.compose.network.platformHttpClientEngineFactory
+import ist.civil.compose.network.platformHttpClientEngineFactory
 
 data class HermesHttpResponse(
     val statusCode: Int,

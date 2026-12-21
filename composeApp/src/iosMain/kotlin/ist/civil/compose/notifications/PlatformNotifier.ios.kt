@@ -1,11 +1,11 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import mobi.giza.compose.PlatformContext
+import ist.civil.compose.PlatformContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -104,7 +104,7 @@ fun notificationAction(actionIdentifier: String, userInfo: Map<Any?, *>, text: S
     if (userPublicKey == null || chatRoomId == null || key == null) return onDone()
     actionScope.launch {
         try {
-            val runtime = mobi.giza.compose.gizaRuntime()
+            val runtime = ist.civil.compose.civilistRuntime()
             when (actionIdentifier) {
                 NotificationActions.ACTION_MARK_READ -> NotificationActions.markRead(runtime, chatRoomId, key)
                 NotificationActions.ACTION_REPLY -> NotificationActions.reply(runtime, userPublicKey, chatRoomId, key, text.orEmpty())

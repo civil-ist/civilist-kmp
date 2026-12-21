@@ -1,3 +1,3 @@
-package mobi.giza.compose.database.model.typealiases
+package ist.civil.compose.database.model.typealiases
 
-typealias SynchronizationFilterArray = Array<mobi.giza.compose.database.model.types.SynchronizationFilter>
+typealias SynchronizationFilterArray = Array<ist.civil.compose.database.model.types.SynchronizationFilter>

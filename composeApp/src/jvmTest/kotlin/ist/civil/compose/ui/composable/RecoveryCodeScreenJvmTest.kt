@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.ComposeUiTest
@@ -10,10 +10,10 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.hasScrollAction
-import mobi.giza.compose.identity.recoverycode.RecoveryCode
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.state.BackupCheckState
-import mobi.giza.compose.ui.view.state.RecoveryCodeUIState
+import ist.civil.compose.identity.recoverycode.RecoveryCode
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.state.BackupCheckState
+import ist.civil.compose.ui.view.state.RecoveryCodeUIState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -31,7 +31,7 @@ class RecoveryCodeScreenJvmTest {
 
     @Composable
     private fun Screen(state: RecoveryCodeUIState, check: BackupCheckState = BackupCheckState.Idle) {
-        GizaTheme {
+        CivilistTheme {
             RecoveryCodeContent(
                 uiState = state,
                 backupCheck = check,

@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import androidx.room3.useWriterConnection
@@ -13,11 +13,11 @@ import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import kotlin.test.AfterTest
-import mobi.giza.compose.extensions.exporterSecret
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.ui.view.state.GovernanceStatus
-import mobi.giza.compose.database.repository.DatabaseNostrRepository
-import mobi.giza.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.extensions.exporterSecret
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.ui.view.state.GovernanceStatus
+import ist.civil.compose.database.repository.DatabaseNostrRepository
+import ist.civil.compose.database.repository.DatabaseChatRepository
 import kotlin.test.assertIs
 import kotlin.test.assertFailsWith
 import kotlin.test.Test
@@ -28,15 +28,15 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
-import mobi.giza.compose.nostr.frost.PromotionEvents
-import mobi.giza.compose.nostr.frost.GovernanceCarrierEvent
-import mobi.giza.compose.nostr.frost.GovernanceChange
-import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
-import mobi.giza.compose.nostr.frost.OwnCommitEvent
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.nostr.frost.PromotionEvents
+import ist.civil.compose.nostr.frost.GovernanceCarrierEvent
+import ist.civil.compose.nostr.frost.GovernanceChange
+import ist.civil.compose.nostr.frost.GovernanceStatementEvent
+import ist.civil.compose.nostr.frost.OwnCommitEvent
 
 /**
  * The door a governed room's commits come through. docs/member-admin-promotion.md,
@@ -49,7 +49,7 @@ import mobi.giza.compose.nostr.frost.OwnCommitEvent
  */
 class GovernanceGateJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
     private val marmotRepository = DatabaseMarmotRepository(db, CoroutineScope(Dispatchers.Default))
     private val chatRepository = DatabaseChatRepository(db, CoroutineScope(Dispatchers.Default))
     private val nostrRepository = DatabaseNostrRepository(db, CoroutineScope(Dispatchers.Default))
@@ -245,7 +245,7 @@ class GovernanceGateJvmTest {
     }
 
     /** The app's change, built and kept as `propose` keeps it, and the group's signature on it. */
-    private suspend fun appProposes(propose: (com.vitorpamplona.mls.group.MlsGroup) -> Unit): Pair<mobi.giza.compose.database.model.GovernanceProposal, Event> {
+    private suspend fun appProposes(propose: (com.vitorpamplona.mls.group.MlsGroup) -> Unit): Pair<ist.civil.compose.database.model.GovernanceProposal, Event> {
         val prepared = GovernanceManager.prepare(appGroup(), routingId, propose)
         val signed = statement(prepared.commitEvent, prepared.change, prepared.epoch)
         val proposal = GovernanceManager.record(db, room(), userHex, prepared, statementId = signed.id, sessionId = "session-" + signed.id.take(8))
@@ -280,7 +280,7 @@ class GovernanceGateJvmTest {
         val carried = assertIs<com.vitorpamplona.marmot.GroupEventResult.ApplicationMessage>(dana.inbound.processGroupEvent(carrier))
         val statement = assertNotNull(GovernanceCarrierEvent.statementOf(Event.fromJson(carried.innerEventJson)))
         assertEquals(signed.id, statement.id)
-        dana.inbound.processGroupEvent(assertNotNull(mobi.giza.compose.nostr.frost.GovernanceEvents.innerCommitOf(statement)))
+        dana.inbound.processGroupEvent(assertNotNull(ist.civil.compose.nostr.frost.GovernanceEvents.innerCommitOf(statement)))
         assertEquals(setOf(userHex), dana.manager.getGroup(routingId)!!.currentAdminIdentities(), "Dana is in another group")
 
         // The carrier coming back to this device is not news.
@@ -303,7 +303,7 @@ class GovernanceGateJvmTest {
         GovernanceManager.publish(db, proposal, signed)
 
         assertEquals(
-            mobi.giza.compose.database.model.GovernanceProposalStage.STALE,
+            ist.civil.compose.database.model.GovernanceProposalStage.STALE,
             db.governanceProposalDao().getById(proposal.id)!!.stage,
         )
         assertEquals(1, lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).size)
@@ -334,7 +334,7 @@ class GovernanceGateJvmTest {
         erin.makeBundle()
         val epoch = appGroup().epoch
         val staged = dana.manager.stageAddMember(routingId, erin.bundle.keyPackage.toTlsBytes())
-        val added = mobi.giza.compose.nostr.frost.AddedMember(erin.hex, erin.bundle.keyPackage.reference().toHex())
+        val added = ist.civil.compose.nostr.frost.AddedMember(erin.hex, erin.bundle.keyPackage.reference().toHex())
         danaCarries(statement(commitEvent(staged.result), GovernanceChange(adds = setOf(added)), epoch))
         dana.manager.installState(routingId, staged.pendingState)
         erin.manager.processWelcome(assertNotNull(staged.result.welcomeBytes), erin.bundle)
@@ -347,7 +347,7 @@ class GovernanceGateJvmTest {
         val carried = assertIs<com.vitorpamplona.marmot.GroupEventResult.ApplicationMessage>(dana.inbound.processGroupEvent(carrier))
         val envelope = Event.fromJson(carried.innerEventJson)
         val statement = GovernanceCarrierEvent.statementOf(envelope) ?: envelope
-        dana.inbound.processGroupEvent(assertNotNull(mobi.giza.compose.nostr.frost.GovernanceEvents.innerCommitOf(statement)))
+        dana.inbound.processGroupEvent(assertNotNull(ist.civil.compose.nostr.frost.GovernanceEvents.innerCommitOf(statement)))
     }
 
     @Test
@@ -400,11 +400,11 @@ class GovernanceGateJvmTest {
         MarmotStandIn.seedProfile(db, erin.hex, "Erin")
         erin.makeBundle()
         val welcomesBefore = db.giftWrapPayloadDao().getAllGiftWrapUnsigned().count { it.kind == com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent.KIND }
-        val packageRow = mobi.giza.compose.database.model.MarmotKeyPackage(
+        val packageRow = ist.civil.compose.database.model.MarmotKeyPackage(
             id = erin.hex, publicKey = erin.hex,
-            tlsEncodedMarmotKeyPackage = erin.bundle.keyPackage.toTlsBytes(), profile = mobi.giza.compose.nostr.MarmotProfile.CURRENT.wireName,
+            tlsEncodedMarmotKeyPackage = erin.bundle.keyPackage.toTlsBytes(), profile = ist.civil.compose.nostr.MarmotProfile.CURRENT.wireName,
         )
-        db.participantDao().upsert(listOf(mobi.giza.compose.database.model.Participant(participantPublicKey = erin.hex, chatRoomId = roomId, relayHint = null)))
+        db.participantDao().upsert(listOf(ist.civil.compose.database.model.Participant(participantPublicKey = erin.hex, chatRoomId = roomId, relayHint = null)))
 
         val prepared = GovernanceManager.prepare(appGroup(), routingId, GovernanceManager.addition(packageRow.tlsEncodedMarmotKeyPackage))
         val signed = statement(prepared.commitEvent, prepared.change, prepared.epoch)
@@ -440,16 +440,16 @@ class GovernanceGateJvmTest {
     fun `in a governed keyed room an admin is offered demoting another, and stepping down`() = runBlocking {
         governedRoom()
         appIsAdmin()
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         try {
             val actions = AdminGovernance.memberActions(appGroup(), userHex, floor = 1)
-            assertTrue(mobi.giza.compose.ui.view.state.MemberAction.REMOVE_AS_ADMIN in actions[dana.hex].orEmpty())
-            assertTrue(mobi.giza.compose.ui.view.state.MemberAction.STEP_DOWN in actions[userHex].orEmpty(), "an admin's own row offered no step-down")
+            assertTrue(ist.civil.compose.ui.view.state.MemberAction.REMOVE_AS_ADMIN in actions[dana.hex].orEmpty())
+            assertTrue(ist.civil.compose.ui.view.state.MemberAction.STEP_DOWN in actions[userHex].orEmpty(), "an admin's own row offered no step-down")
             val atTheFloor = AdminGovernance.memberActions(appGroup(), userHex, floor = 2)
-            assertFalse(mobi.giza.compose.ui.view.state.MemberAction.REMOVE_AS_ADMIN in atTheFloor[dana.hex].orEmpty(), "the floor was ignored")
-            assertFalse(mobi.giza.compose.ui.view.state.MemberAction.STEP_DOWN in atTheFloor[userHex].orEmpty(), "the floor was ignored for a step-down")
+            assertFalse(ist.civil.compose.ui.view.state.MemberAction.REMOVE_AS_ADMIN in atTheFloor[dana.hex].orEmpty(), "the floor was ignored")
+            assertFalse(ist.civil.compose.ui.view.state.MemberAction.STEP_DOWN in atTheFloor[userHex].orEmpty(), "the floor was ignored for a step-down")
         } finally {
-            mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = null
+            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
         }
     }
 
@@ -483,7 +483,7 @@ class GovernanceGateJvmTest {
     fun `the admin whose it is to propose a step-down takes the request up`() = runBlocking {
         governedRoom()
         appIsAdmin()
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         try {
             danaSays(PromotionEvents.STEP_DOWN, "", PromotionEvents.stepDownTags(roomId))
 
@@ -494,7 +494,7 @@ class GovernanceGateJvmTest {
             assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).any { "as they asked" in it.content && "at least 2 admins" in it.content })
             assertTrue(db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.STEP_DOWN)).isEmpty(), "the request was kept")
         } finally {
-            mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = null
+            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
         }
     }
 
@@ -503,7 +503,7 @@ class GovernanceGateJvmTest {
         governedRoom()
         // A request the app sent while it was an admin, filed after it stopped being one.
         db.marmotInnerEventDao().upsert(
-            mobi.giza.compose.database.model.MarmotInnerEvent(
+            ist.civil.compose.database.model.MarmotInnerEvent(
                 id = "ab".repeat(32), publicKey = userHex, kind = PromotionEvents.STEP_DOWN,
                 createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_000),
                 tags = PromotionEvents.stepDownTags(roomId), content = "", chatRoomId = roomId,
@@ -527,13 +527,13 @@ class GovernanceGateJvmTest {
         assertTrue(GovernanceFollowThrough.rotationsOwed(db).isEmpty(), "a rotation was owed before the change landed")
         okTheLatestCommit()
 
-        assertEquals(mobi.giza.compose.database.model.GovernanceProposalStage.APPLIED, db.governanceProposalDao().getById(proposal.id)!!.stage)
+        assertEquals(ist.civil.compose.database.model.GovernanceProposalStage.APPLIED, db.governanceProposalDao().getById(proposal.id)!!.stage)
         assertEquals(listOf(proposal.id), GovernanceFollowThrough.rotationsOwed(db).map { it.id })
 
         // This room has no ceremony behind it, so the rotation cannot start: the
         // room says so, and the change is not asked about again.
         GovernanceFollowThrough.pass(db, user)
-        assertEquals(mobi.giza.compose.database.model.GovernanceProposalStage.DONE, db.governanceProposalDao().getById(proposal.id)!!.stage)
+        assertEquals(ist.civil.compose.database.model.GovernanceProposalStage.DONE, db.governanceProposalDao().getById(proposal.id)!!.stage)
         assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).any { "Shares section" in it.content })
         assertTrue(GovernanceFollowThrough.rotationsOwed(db).isEmpty())
     }
@@ -548,7 +548,7 @@ class GovernanceGateJvmTest {
         GovernanceManager.publish(db, proposal, signed)
         okTheLatestCommit()
         // A restart between the OK and the row being marked.
-        db.governanceProposalDao().upsert(db.governanceProposalDao().getById(proposal.id)!!.copy(stage = mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED))
+        db.governanceProposalDao().upsert(db.governanceProposalDao().getById(proposal.id)!!.copy(stage = ist.civil.compose.database.model.GovernanceProposalStage.PUBLISHED))
 
         assertEquals(listOf(proposal.id), GovernanceFollowThrough.rotationsOwed(db).map { it.id })
     }
@@ -575,9 +575,9 @@ class GovernanceGateJvmTest {
         )
         val me = holders.indexOf(userHex)
         db.dkgSessionDao().upsert(
-            mobi.giza.compose.database.model.DkgSession(
+            ist.civil.compose.database.model.DkgSession(
                 id = ceremonyId, chatRoomId = roomId, coordinatorPublicKey = holders.first(), userPublicKey = userHex,
-                threshold = t, participantCount = holders.size, stage = mobi.giza.compose.database.model.types.DkgRitualStage.COMPLETE,
+                threshold = t, participantCount = holders.size, stage = ist.civil.compose.database.model.types.DkgRitualStage.COMPLETE,
                 hostPublicKey = hosts[me], round1Random = "1".repeat(64), round2AuxRandom = "2".repeat(64),
                 thresholdPublicKey = material.thresholdPublicKey.value.toHex(),
                 secretShare = material.secretShares[ids[me]].value.toHex(),
@@ -586,14 +586,14 @@ class GovernanceGateJvmTest {
         )
         holders.forEachIndexed { i, holder ->
             db.dkgSessionDao().upsert(
-                mobi.giza.compose.database.model.DkgParticipantMessage(
+                ist.civil.compose.database.model.DkgParticipantMessage(
                     sessionId = ceremonyId, participantPublicKey = holder,
-                    kind = mobi.giza.compose.nostr.dkg.DkgRitualEvents.HOST_KEY, payload = hosts[i],
+                    kind = ist.civil.compose.nostr.dkg.DkgRitualEvents.HOST_KEY, payload = hosts[i],
                 )
             )
         }
         db.groupKeyStateDao().upsert(
-            mobi.giza.compose.database.model.GroupKeyState(
+            ist.civil.compose.database.model.GroupKeyState(
                 chatRoomId = roomId, dkgSessionId = ceremonyId, thresholdPublicKey = material.thresholdPublicKey.value.toHex(),
                 derivationPath = SharedKeyDerivation.formatPath(SharedKeyDerivation.MARMOT_ADMIN_GROUP_PATH),
                 announcedBy = roomId, announcedAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_000),
@@ -602,8 +602,8 @@ class GovernanceGateJvmTest {
     }
 
     /** A rotation of the room's key, proposed by Dana and still dealing. */
-    private suspend fun rotationRunning(): mobi.giza.compose.database.model.ShareRefreshSession =
-        mobi.giza.compose.database.model.ShareRefreshSession(
+    private suspend fun rotationRunning(): ist.civil.compose.database.model.ShareRefreshSession =
+        ist.civil.compose.database.model.ShareRefreshSession(
             id = "r".repeat(64), chatRoomId = roomId, dkgSessionId = ceremonyId, coordinatorPublicKey = dana.hex,
             userPublicKey = userHex, baseGeneration = 0, recipientIds = "0,1",
             round1Random = "3".repeat(64), auxRandom = "4".repeat(64),
@@ -620,7 +620,7 @@ class GovernanceGateJvmTest {
         appIsAdmin()
         erinAddedSigned()
         roomKeyHeldBy(listOf(dana.hex, userHex))
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         try {
             val refused = assertFailsWith<IllegalStateException> { PromotionManager.offer(db, room(), userHex, erin.hex) }
             assertTrue("Rotate the group's shares once" in refused.message.orEmpty(), refused.message)
@@ -639,7 +639,7 @@ class GovernanceGateJvmTest {
                 assertFailsWith<IllegalStateException> { PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!) }.message,
             )
         } finally {
-            mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = null
+            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
         }
     }
 
@@ -650,7 +650,7 @@ class GovernanceGateJvmTest {
         appIsAdmin()
         erinAddedSigned()
         roomKeyHeldBy(listOf(dana.hex, userHex))
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         try {
             PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
             val offer = db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.OFFER)).single()
@@ -664,7 +664,7 @@ class GovernanceGateJvmTest {
             assertTrue(db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.OFFER)).isEmpty(), "the offer stayed")
             assertTrue(PromotionManager.acceptedOffers(db, userHex).isEmpty())
         } finally {
-            mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = null
+            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
         }
     }
 
@@ -675,7 +675,7 @@ class GovernanceGateJvmTest {
         appIsAdmin()
         roomKeyHeldBy(listOf(dana.hex, userHex))
         val rotation = rotationRunning()
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         try {
             danaSays(PromotionEvents.STEP_DOWN, "", PromotionEvents.stepDownTags(roomId))
             assertEquals(0, PromotionManager.followStepDowns(db, userHex))
@@ -684,12 +684,12 @@ class GovernanceGateJvmTest {
 
             // The rotation ends; the next pass takes the request up. This room is at its
             // floor, so the demotion is refused there, out loud, and the request is used.
-            db.shareRefreshDao().upsert(rotation.copy(stage = mobi.giza.compose.database.model.types.ShareRefreshStage.FAILED))
+            db.shareRefreshDao().upsert(rotation.copy(stage = ist.civil.compose.database.model.types.ShareRefreshStage.FAILED))
             PromotionManager.followStepDowns(db, userHex)
             assertTrue(db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.STEP_DOWN)).isEmpty())
             assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).any { "as they asked" in it.content })
         } finally {
-            mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = null
+            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
         }
     }
 
@@ -716,7 +716,7 @@ class GovernanceGateJvmTest {
         erinAddedSigned()
         roomKeyHeldBy(listOf(dana.hex, userHex))
         rotationRunning()
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         try {
             assertEquals(AdminGovernance.ROTATION_PENDING_REFUSAL, assertFailsWith<IllegalStateException> { PromotionManager.offer(db, room(), userHex, erin.hex) }.message)
             assertEquals(AdminGovernance.ROTATION_PENDING_REFUSAL, assertFailsWith<IllegalStateException> { PromotionManager.requestStepDown(db, room(), userHex) }.message)
@@ -724,12 +724,12 @@ class GovernanceGateJvmTest {
 
             // The member rows say why, with the share holders' removal held and nobody else's.
             val options = chatRepository.memberActionOptions(room())
-            val rotating = options.getValue(dana.hex).first { it.action == mobi.giza.compose.ui.view.state.MemberAction.REMOVE_AS_ADMIN }.blockers
-            assertTrue(rotating.any { it is mobi.giza.compose.ui.view.state.MemberActionBlocker.RotationPending }, rotating.toString())
-            val erinRemoval = options.getValue(erin.hex).first { it.action == mobi.giza.compose.ui.view.state.MemberAction.REMOVE_FROM_GROUP }.blockers
-            assertTrue(erinRemoval.none { it is mobi.giza.compose.ui.view.state.MemberActionBlocker.RotationPending }, erinRemoval.toString())
+            val rotating = options.getValue(dana.hex).first { it.action == ist.civil.compose.ui.view.state.MemberAction.REMOVE_AS_ADMIN }.blockers
+            assertTrue(rotating.any { it is ist.civil.compose.ui.view.state.MemberActionBlocker.RotationPending }, rotating.toString())
+            val erinRemoval = options.getValue(erin.hex).first { it.action == ist.civil.compose.ui.view.state.MemberAction.REMOVE_FROM_GROUP }.blockers
+            assertTrue(erinRemoval.none { it is ist.civil.compose.ui.view.state.MemberActionBlocker.RotationPending }, erinRemoval.toString())
         } finally {
-            mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = null
+            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
         }
     }
 
@@ -738,7 +738,7 @@ class GovernanceGateJvmTest {
     fun `inviting or removing a member with no share does not touch the shares`() {
         val holders = setOf(dana.hex, userHex)
         assertFalse(AdminGovernance.touchesShares(GovernanceChange(removes = setOf(erin.hex)), holders))
-        assertFalse(AdminGovernance.touchesShares(GovernanceChange(adds = setOf(mobi.giza.compose.nostr.frost.AddedMember(erin.hex, "r"))), holders))
+        assertFalse(AdminGovernance.touchesShares(GovernanceChange(adds = setOf(ist.civil.compose.nostr.frost.AddedMember(erin.hex, "r"))), holders))
         assertTrue(AdminGovernance.touchesShares(GovernanceChange(removes = setOf(dana.hex)), holders))
         assertTrue(AdminGovernance.touchesShares(GovernanceChange(admins = setOf(userHex)), holders))
     }
@@ -793,7 +793,7 @@ class GovernanceGateJvmTest {
         )
         val carrierEvent = dana.outbound.buildGroupEventFromBytes(routingId, carrierPayload.encodeToPayload()).signedEvent
         db.nostrEventDao().upsert(
-            mobi.giza.compose.database.model.NostrEvent(
+            ist.civil.compose.database.model.NostrEvent(
                 id = carrierEvent.id,
                 createdAt = kotlin.time.Instant.fromEpochSeconds(carrierEvent.createdAt),
                 content = carrierEvent.content,
@@ -804,7 +804,7 @@ class GovernanceGateJvmTest {
             )
         )
         db.marmotGroupEventDao().upsert(
-            mobi.giza.compose.database.model.MarmotGroupEvent(
+            ist.civil.compose.database.model.MarmotGroupEvent(
                 id = carrierEvent.id,
                 userPublicKey = userHex,
                 publicKey = carrierEvent.pubKey,
@@ -815,7 +815,7 @@ class GovernanceGateJvmTest {
             )
         )
         db.marmotInnerEventDao().upsert(
-            mobi.giza.compose.database.model.MarmotInnerEvent(
+            ist.civil.compose.database.model.MarmotInnerEvent(
                 id = carrierPayload.id,
                 publicKey = dana.hex,
                 chatRoomId = roomId,
@@ -997,7 +997,7 @@ class GovernanceGateJvmTest {
         erin.makeBundle()
         val epoch2 = appGroup().epoch
         val reinvite = dana.manager.stageAddMember(routingId, erin.bundle.keyPackage.toTlsBytes())
-        val added = mobi.giza.compose.nostr.frost.AddedMember(erin.hex, erin.bundle.keyPackage.reference().toHex())
+        val added = ist.civil.compose.nostr.frost.AddedMember(erin.hex, erin.bundle.keyPackage.reference().toHex())
         danaCarries(statement(commitEvent(reinvite.result), GovernanceChange(adds = setOf(added)), epoch2))
         dana.manager.installState(routingId, reinvite.pendingState)
 
@@ -1039,25 +1039,25 @@ class GovernanceGateJvmTest {
         roomKeyHeldBy(listOf(dana.hex, userHex))
         // Move key to generation 1 with a matching signed GroupKeyState so no rotation is pending.
         val keyRow = db.dkgSessionDao().getSessionById(ceremonyId)!!
-        val gen1 = mobi.giza.compose.database.model.KeyShareGeneration(
+        val gen1 = ist.civil.compose.database.model.KeyShareGeneration(
             dkgSessionId = ceremonyId,
             generation = 1,
             secretShare = keyRow.secretShare,
             publicShares = keyRow.publicShares!!,
-            state = mobi.giza.compose.database.model.types.ShareGenerationState.ACTIVE,
+            state = ist.civil.compose.database.model.types.ShareGenerationState.ACTIVE,
         )
         db.keyShareDao().upsert(gen1)
-        val hosts = db.dkgSessionDao().getMessagesByKind(ceremonyId, mobi.giza.compose.nostr.dkg.DkgRitualEvents.HOST_KEY)
+        val hosts = db.dkgSessionDao().getMessagesByKind(ceremonyId, ist.civil.compose.nostr.dkg.DkgRitualEvents.HOST_KEY)
             .sortedBy { it.payload.lowercase() }
         db.keyShareDao().upsert(
             hosts.mapIndexed { idx, row ->
-                mobi.giza.compose.database.model.KeyShareMember(
+                ist.civil.compose.database.model.KeyShareMember(
                     dkgSessionId = ceremonyId,
                     generation = 1,
                     participantId = idx,
                     memberPublicKey = row.participantPublicKey,
                     hostPublicKey = row.payload.lowercase(),
-                    standing = mobi.giza.compose.database.model.types.ShareStanding.LIVE,
+                    standing = ist.civil.compose.database.model.types.ShareStanding.LIVE,
                 )
             }
         )
@@ -1068,11 +1068,11 @@ class GovernanceGateJvmTest {
                 publicSharesHash = ShareGenerations.publicSharesHash(gen1.publicShareList()!!),
             )
         )
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         try {
             val offerId = PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
             val erinHost = "02" + KeyPair().pubKey.toHexKey()
-            val accept = mobi.giza.compose.database.model.MarmotInnerEvent(
+            val accept = ist.civil.compose.database.model.MarmotInnerEvent(
                 id = "ac".repeat(32),
                 publicKey = erin.hex,
                 kind = PromotionEvents.ACCEPT,
@@ -1100,7 +1100,7 @@ class GovernanceGateJvmTest {
                 PromotionManager.propose(db, room(), userHex, offer, accept)
             }
         } finally {
-            mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = null
+            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
         }
     }
 
@@ -1112,25 +1112,25 @@ class GovernanceGateJvmTest {
         roomKeyHeldBy(listOf(dana.hex, userHex))
         // Move key to generation 1 with a matching signed GroupKeyState so no rotation is pending.
         val keyRow = db.dkgSessionDao().getSessionById(ceremonyId)!!
-        val gen1 = mobi.giza.compose.database.model.KeyShareGeneration(
+        val gen1 = ist.civil.compose.database.model.KeyShareGeneration(
             dkgSessionId = ceremonyId,
             generation = 1,
             secretShare = keyRow.secretShare,
             publicShares = keyRow.publicShares!!,
-            state = mobi.giza.compose.database.model.types.ShareGenerationState.ACTIVE,
+            state = ist.civil.compose.database.model.types.ShareGenerationState.ACTIVE,
         )
         db.keyShareDao().upsert(gen1)
-        val hosts = db.dkgSessionDao().getMessagesByKind(ceremonyId, mobi.giza.compose.nostr.dkg.DkgRitualEvents.HOST_KEY)
+        val hosts = db.dkgSessionDao().getMessagesByKind(ceremonyId, ist.civil.compose.nostr.dkg.DkgRitualEvents.HOST_KEY)
             .sortedBy { it.payload.lowercase() }
         db.keyShareDao().upsert(
             hosts.mapIndexed { idx, row ->
-                mobi.giza.compose.database.model.KeyShareMember(
+                ist.civil.compose.database.model.KeyShareMember(
                     dkgSessionId = ceremonyId,
                     generation = 1,
                     participantId = idx,
                     memberPublicKey = row.participantPublicKey,
                     hostPublicKey = row.payload.lowercase(),
-                    standing = mobi.giza.compose.database.model.types.ShareStanding.LIVE,
+                    standing = ist.civil.compose.database.model.types.ShareStanding.LIVE,
                 )
             }
         )
@@ -1141,7 +1141,7 @@ class GovernanceGateJvmTest {
                 publicSharesHash = ShareGenerations.publicSharesHash(gen1.publicShareList()!!),
             )
         )
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         try {
             suspend fun erinJoinedEpoch(): Long =
                 room().localParticipants.first { it.participant.participantPublicKey == erin.hex }.participant.joinedEpoch!!
@@ -1149,7 +1149,7 @@ class GovernanceGateJvmTest {
             val initialIncarnation = assertNotNull(PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
             val offerId = PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
             val erinHost = "02" + KeyPair().pubKey.toHexKey()
-            val accept = mobi.giza.compose.database.model.MarmotInnerEvent(
+            val accept = ist.civil.compose.database.model.MarmotInnerEvent(
                 id = "ae".repeat(32),
                 publicKey = erin.hex,
                 kind = PromotionEvents.ACCEPT,
@@ -1197,7 +1197,7 @@ class GovernanceGateJvmTest {
                 PromotionManager.propose(db, room(), userHex, offer, accept)
             }
         } finally {
-            mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = null
+            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
         }
     }
 
@@ -1208,25 +1208,25 @@ class GovernanceGateJvmTest {
         erinAddedSigned()
         roomKeyHeldBy(listOf(dana.hex, userHex))
         val keyRow = db.dkgSessionDao().getSessionById(ceremonyId)!!
-        val gen1 = mobi.giza.compose.database.model.KeyShareGeneration(
+        val gen1 = ist.civil.compose.database.model.KeyShareGeneration(
             dkgSessionId = ceremonyId,
             generation = 1,
             secretShare = keyRow.secretShare,
             publicShares = keyRow.publicShares!!,
-            state = mobi.giza.compose.database.model.types.ShareGenerationState.ACTIVE,
+            state = ist.civil.compose.database.model.types.ShareGenerationState.ACTIVE,
         )
         db.keyShareDao().upsert(gen1)
-        val hosts = db.dkgSessionDao().getMessagesByKind(ceremonyId, mobi.giza.compose.nostr.dkg.DkgRitualEvents.HOST_KEY)
+        val hosts = db.dkgSessionDao().getMessagesByKind(ceremonyId, ist.civil.compose.nostr.dkg.DkgRitualEvents.HOST_KEY)
             .sortedBy { it.payload.lowercase() }
         db.keyShareDao().upsert(
             hosts.mapIndexed { idx, row ->
-                mobi.giza.compose.database.model.KeyShareMember(
+                ist.civil.compose.database.model.KeyShareMember(
                     dkgSessionId = ceremonyId,
                     generation = 1,
                     participantId = idx,
                     memberPublicKey = row.participantPublicKey,
                     hostPublicKey = row.payload.lowercase(),
-                    standing = mobi.giza.compose.database.model.types.ShareStanding.LIVE,
+                    standing = ist.civil.compose.database.model.types.ShareStanding.LIVE,
                 )
             }
         )
@@ -1237,7 +1237,7 @@ class GovernanceGateJvmTest {
                 publicSharesHash = ShareGenerations.publicSharesHash(gen1.publicShareList()!!),
             )
         )
-        mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = true
+        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         try {
             suspend fun erinJoinedEpoch(): Long =
                 room().localParticipants.first { it.participant.participantPublicKey == erin.hex }.participant.joinedEpoch!!
@@ -1251,7 +1251,7 @@ class GovernanceGateJvmTest {
 
             // 1. Legacy tagless ACCEPT (missing member_incarnation) and missing/malformed offer_epoch ACCEPT must be rejected.
             val erinHost = "02" + KeyPair().pubKey.toHexKey()
-            val taglessAccept = mobi.giza.compose.database.model.MarmotInnerEvent(
+            val taglessAccept = ist.civil.compose.database.model.MarmotInnerEvent(
                 id = "b1".repeat(32),
                 publicKey = erin.hex,
                 kind = PromotionEvents.ACCEPT,
@@ -1270,7 +1270,7 @@ class GovernanceGateJvmTest {
             }
             db.marmotInnerEventDao().deleteById(taglessAccept.id)
 
-            val missingEpochAccept = mobi.giza.compose.database.model.MarmotInnerEvent(
+            val missingEpochAccept = ist.civil.compose.database.model.MarmotInnerEvent(
                 id = "b3".repeat(32),
                 publicKey = erin.hex,
                 kind = PromotionEvents.ACCEPT,
@@ -1289,7 +1289,7 @@ class GovernanceGateJvmTest {
             }
             db.marmotInnerEventDao().deleteById(missingEpochAccept.id)
 
-            val malformedEpochAccept = mobi.giza.compose.database.model.MarmotInnerEvent(
+            val malformedEpochAccept = ist.civil.compose.database.model.MarmotInnerEvent(
                 id = "b4".repeat(32),
                 publicKey = erin.hex,
                 kind = PromotionEvents.ACCEPT,
@@ -1311,7 +1311,7 @@ class GovernanceGateJvmTest {
 
             // 2. Valid ACCEPT survives an unrelated own-key-update commit authored by Erin
             //    (LeafNodeSource.COMMIT rotates Erin's HPKE encryption key, NOT her membership).
-            val matchingAccept = mobi.giza.compose.database.model.MarmotInnerEvent(
+            val matchingAccept = ist.civil.compose.database.model.MarmotInnerEvent(
                 id = "b2".repeat(32),
                 publicKey = erin.hex,
                 kind = PromotionEvents.ACCEPT,
@@ -1405,7 +1405,7 @@ class GovernanceGateJvmTest {
             val currentIncarnation = assertNotNull(PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
             val offer2Id = PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
             val offer2 = assertNotNull(db.marmotInnerEventDao().getById(offer2Id))
-            val accept2 = mobi.giza.compose.database.model.MarmotInnerEvent(
+            val accept2 = ist.civil.compose.database.model.MarmotInnerEvent(
                 id = "b5".repeat(32),
                 publicKey = erin.hex,
                 kind = PromotionEvents.ACCEPT,
@@ -1469,7 +1469,7 @@ class GovernanceGateJvmTest {
                 PromotionManager.propose(db, room(), userHex, offer2, accept2)
             }
         } finally {
-            mobi.giza.compose.ExperimentalFeatures.shareRefreshOverride = null
+            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
         }
     }
 
@@ -1482,7 +1482,7 @@ class GovernanceGateJvmTest {
         // Record the signed statement in GroupSignedEventDao just as FrostSigningManager.recordSignedEvents
         // does before invoking GovernanceManager.onSigned(...).
         db.groupSignedEventDao().record(
-            mobi.giza.compose.database.model.GroupSignedEvent.fromEvent(
+            ist.civil.compose.database.model.GroupSignedEvent.fromEvent(
                 event = signed,
                 chatRoomId = roomId,
                 derivationPath = "m/0",
@@ -1520,7 +1520,7 @@ class GovernanceGateJvmTest {
             "Failed envelope publish must leave no broadcast requests",
         )
         assertEquals(
-            mobi.giza.compose.database.model.GovernanceProposalStage.SIGNING,
+            ist.civil.compose.database.model.GovernanceProposalStage.SIGNING,
             db.governanceProposalDao().getById(proposal.id)?.stage,
             "Failed envelope publish must leave proposal in SIGNING stage",
         )
@@ -1562,7 +1562,7 @@ class GovernanceGateJvmTest {
             "Failed proposal stage transition must roll back broadcast requests",
         )
         assertEquals(
-            mobi.giza.compose.database.model.GovernanceProposalStage.SIGNING,
+            ist.civil.compose.database.model.GovernanceProposalStage.SIGNING,
             db.governanceProposalDao().getById(proposal.id)?.stage,
         )
 
@@ -1571,7 +1571,7 @@ class GovernanceGateJvmTest {
         //    and confirming the carrier transitions the proposal cleanly to APPLIED.
         GovernanceManager.retryPendingSigned(db)
         assertEquals(
-            mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED,
+            ist.civil.compose.database.model.GovernanceProposalStage.PUBLISHED,
             db.governanceProposalDao().getById(proposal.id)?.stage,
             "retryPendingSigned must atomically publish the signed proposal",
         )
@@ -1589,7 +1589,7 @@ class GovernanceGateJvmTest {
             .count { it.chatMessage.content.contains("overtaken", ignoreCase = true) }
         GovernanceManager.publish(db, proposal, signed)
         assertEquals(
-            mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED,
+            ist.civil.compose.database.model.GovernanceProposalStage.PUBLISHED,
             db.governanceProposalDao().getById(proposal.id)?.stage,
             "Duplicate publish() with stale SIGNING snapshot must NOT regress PUBLISHED to STALE",
         )
@@ -1609,7 +1609,7 @@ class GovernanceGateJvmTest {
         lastCarrier()
         assertEquals(epoch + 1, appGroup().epoch)
         assertEquals(
-            mobi.giza.compose.database.model.GovernanceProposalStage.APPLIED,
+            ist.civil.compose.database.model.GovernanceProposalStage.APPLIED,
             db.governanceProposalDao().getById(proposal.id)?.stage,
             "Confirming retried governed carrier must transition proposal to APPLIED",
         )
@@ -1690,7 +1690,7 @@ class GovernanceGateJvmTest {
         assertEquals(epoch + 1, appGroup().epoch)
         val carried = assertIs<com.vitorpamplona.marmot.GroupEventResult.ApplicationMessage>(dana.inbound.processGroupEvent(carrier))
         val statement = assertNotNull(GovernanceCarrierEvent.statementOf(Event.fromJson(carried.innerEventJson)))
-        dana.inbound.processGroupEvent(assertNotNull(mobi.giza.compose.nostr.frost.GovernanceEvents.innerCommitOf(statement)))
+        dana.inbound.processGroupEvent(assertNotNull(ist.civil.compose.nostr.frost.GovernanceEvents.innerCommitOf(statement)))
         assertEquals(setOf(userHex), dana.manager.getGroup(routingId)!!.currentAdminIdentities())
 
         // 3. Unrecoverable contamination (both framedCommitBytes AND commitEvent.content corrupted):
@@ -1708,7 +1708,7 @@ class GovernanceGateJvmTest {
         GovernanceManager.publish(db, proposal2, signed2)
 
         assertEquals(
-            mobi.giza.compose.database.model.GovernanceProposalStage.STALE,
+            ist.civil.compose.database.model.GovernanceProposalStage.STALE,
             db.governanceProposalDao().getById(proposal2.id)?.stage,
             "Unrecoverable contaminated commit row must transition SIGNING -> STALE",
         )
@@ -1735,7 +1735,7 @@ class GovernanceGateJvmTest {
             }
             GovernanceManager.publish(db, proposalA, signedA)
             assertEquals(
-                mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED,
+                ist.civil.compose.database.model.GovernanceProposalStage.PUBLISHED,
                 db.governanceProposalDao().getById(proposalA.id)?.stage,
             )
 
@@ -1765,7 +1765,7 @@ class GovernanceGateJvmTest {
                 ),
             )
             db.marmotPublishObligationDao().upsert(
-                mobi.giza.compose.database.model.MarmotPublishObligation(
+                ist.civil.compose.database.model.MarmotPublishObligation(
                     obligationId = legacyObligationIdA,
                     bytes = contaminatedObligationA.encodeTls(),
                 ),
@@ -1803,7 +1803,7 @@ class GovernanceGateJvmTest {
             val carrierA = lastCarrier()
             val carriedA = assertIs<com.vitorpamplona.marmot.GroupEventResult.ApplicationMessage>(dana.inbound.processGroupEvent(carrierA))
             val statementA = assertNotNull(GovernanceCarrierEvent.statementOf(Event.fromJson(carriedA.innerEventJson)))
-            dana.inbound.processGroupEvent(assertNotNull(mobi.giza.compose.nostr.frost.GovernanceEvents.innerCommitOf(statementA)))
+            dana.inbound.processGroupEvent(assertNotNull(ist.civil.compose.nostr.frost.GovernanceEvents.innerCommitOf(statementA)))
 
             // 2. Test recoverRejectedCommit + replayConfirmedSideEffects on a contaminated rejected obligation!
             val (proposalB, signedB) = appProposes { copy ->
@@ -1846,7 +1846,7 @@ class GovernanceGateJvmTest {
             val carrierB = lastCarrier()
             val carriedB = assertIs<com.vitorpamplona.marmot.GroupEventResult.ApplicationMessage>(dana.inbound.processGroupEvent(carrierB))
             val statementB = assertNotNull(GovernanceCarrierEvent.statementOf(Event.fromJson(carriedB.innerEventJson)))
-            dana.inbound.processGroupEvent(assertNotNull(mobi.giza.compose.nostr.frost.GovernanceEvents.innerCommitOf(statementB)))
+            dana.inbound.processGroupEvent(assertNotNull(ist.civil.compose.nostr.frost.GovernanceEvents.innerCommitOf(statementB)))
 
             // 3. Unrecoverable PUBLISHED contamination (both framedCommitBytes AND encrypted commit events corrupted):
             //    confirmPublished MUST fail closed (NOT_APPLICABLE), drop the gate obligation, scrub commit bytes,
@@ -1869,7 +1869,7 @@ class GovernanceGateJvmTest {
                 pendingState = cleanPendingC.pendingState,
             )
             // Corrupt proposalC.commitEventJson and stored kind:445 NostrEvent rows so recovery is impossible.
-            db.governanceProposalDao().upsert(proposalC.copy(stage = mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED, commitEventJson = "{}"))
+            db.governanceProposalDao().upsert(proposalC.copy(stage = ist.civil.compose.database.model.GovernanceProposalStage.PUBLISHED, commitEventJson = "{}"))
             for (ev in db.nostrEventDao().getMarmotGroupNostrEventsByChatRoomId(routingId)) {
                 db.nostrEventDao().upsert(ev.copy(content = "corrupted"))
             }
@@ -1882,7 +1882,7 @@ class GovernanceGateJvmTest {
                 ),
             )
             db.marmotPublishObligationDao().upsert(
-                mobi.giza.compose.database.model.MarmotPublishObligation(
+                ist.civil.compose.database.model.MarmotPublishObligation(
                     obligationId = legacyObligationIdC,
                     bytes = contaminatedObligationC.encodeTls(),
                 ),
@@ -1897,7 +1897,7 @@ class GovernanceGateJvmTest {
             assertTrue(upgradedEngineC.gate.allPending().isEmpty(), "Unrecoverable obligation must be resolved out of publish gate")
             db.marmotEngine.reconcileGateWithStore()
             assertEquals(
-                mobi.giza.compose.database.model.GovernanceProposalStage.STALE,
+                ist.civil.compose.database.model.GovernanceProposalStage.STALE,
                 db.governanceProposalDao().getById(proposalC.id)?.stage,
                 "Unrecoverable PUBLISHED proposal must transition to STALE",
             )
@@ -1937,7 +1937,7 @@ class GovernanceGateJvmTest {
                 commitRowD.preCommitExporterSecret,
             ).signedEvent
             db.nostrEventDao().upsert(
-                mobi.giza.compose.database.model.NostrEvent(
+                ist.civil.compose.database.model.NostrEvent(
                     id = competingGroupEvent.id,
                     pubKey = competingGroupEvent.pubKey,
                     createdAt = kotlin.time.Instant.fromEpochSeconds(competingGroupEvent.createdAt),
@@ -1958,7 +1958,7 @@ class GovernanceGateJvmTest {
             )
             db.governanceProposalDao().upsert(
                 proposalD.copy(
-                    stage = mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED,
+                    stage = ist.civil.compose.database.model.GovernanceProposalStage.PUBLISHED,
                     commitEventJson = "{}",
                 ),
             )
@@ -1974,7 +1974,7 @@ class GovernanceGateJvmTest {
                 ),
             )
             db.marmotPublishObligationDao().upsert(
-                mobi.giza.compose.database.model.MarmotPublishObligation(
+                ist.civil.compose.database.model.MarmotPublishObligation(
                     obligationId = legacyObligationIdD,
                     bytes = contaminatedObligationD.encodeTls(),
                 ),
@@ -2029,7 +2029,7 @@ class GovernanceGateJvmTest {
             val confirmedTsE = kotlin.time.Clock.System.now()
             db.governanceProposalDao().upsert(
                 proposalE.copy(
-                    stage = mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED,
+                    stage = ist.civil.compose.database.model.GovernanceProposalStage.PUBLISHED,
                     commitEventJson = "{}",
                 ),
             )
@@ -2064,7 +2064,7 @@ class GovernanceGateJvmTest {
                 preservedRowE.rejectedObligationBytes!!.contentEquals(contaminatedSnapshotBytesE),
             )
             assertEquals(
-                mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED,
+                ist.civil.compose.database.model.GovernanceProposalStage.PUBLISHED,
                 db.governanceProposalDao().getById(proposalE.id)?.stage,
                 "Confirmed PUBLISHED proposal must NOT be downgraded to STALE",
             )
@@ -2099,7 +2099,7 @@ class GovernanceGateJvmTest {
             val pendingA = assertNotNull(db.marmotEngine.gate.allPending().singleOrNull())
             val commitRowA = assertNotNull(db.marmotCommitResultDao().getMarmotCommitRequestById(proposalA.commitEventId))
             db.broadcastNostrEventRequestDao().upsert(
-                mobi.giza.compose.database.model.BroadcastNostrEventRequest(
+                ist.civil.compose.database.model.BroadcastNostrEventRequest(
                     nostrEventId = commitRowA.id,
                     relayURL = "wss://relay.example.com",
                 ),
@@ -2121,7 +2121,7 @@ class GovernanceGateJvmTest {
             val pendingB = assertNotNull(db.marmotEngine.gate.allPending().singleOrNull())
             val commitRowB = assertNotNull(db.marmotCommitResultDao().getMarmotCommitRequestById(proposalB.commitEventId))
             db.broadcastNostrEventRequestDao().upsert(
-                mobi.giza.compose.database.model.BroadcastNostrEventRequest(
+                ist.civil.compose.database.model.BroadcastNostrEventRequest(
                     nostrEventId = commitRowB.id,
                     relayURL = "wss://relay.example.com",
                 ),
@@ -2163,7 +2163,7 @@ class GovernanceGateJvmTest {
                 pendingState = pendingA.pendingState,
             )
             db.marmotPublishObligationDao().upsert(
-                mobi.giza.compose.database.model.MarmotPublishObligation(
+                ist.civil.compose.database.model.MarmotPublishObligation(
                     obligationId = sharedLegacyId,
                     bytes = contaminatedObligationA.encodeTls(),
                 ),
@@ -2189,10 +2189,10 @@ class GovernanceGateJvmTest {
                 ),
             )
             db.governanceProposalDao().upsert(
-                proposalA.copy(stage = mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED),
+                proposalA.copy(stage = ist.civil.compose.database.model.GovernanceProposalStage.PUBLISHED),
             )
             db.governanceProposalDao().upsert(
-                proposalB.copy(stage = mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED),
+                proposalB.copy(stage = ist.civil.compose.database.model.GovernanceProposalStage.PUBLISHED),
             )
             var followUpRan = false
             db.marmotEngine.gate.restore()
@@ -2212,7 +2212,7 @@ class GovernanceGateJvmTest {
             )
 
             db.broadcastNostrEventRequestDao().upsert(
-                mobi.giza.compose.database.model.BroadcastNostrEventRequest(
+                ist.civil.compose.database.model.BroadcastNostrEventRequest(
                     nostrEventId = commitRowB.id,
                     relayURL = "wss://reject-relay.example.com",
                 ),
@@ -2223,9 +2223,9 @@ class GovernanceGateJvmTest {
             )
             // Mark reqB REJECTED first so rejecting reqBReject rejects B across all relays in scope.
             db.broadcastNostrEventRequestDao().upsert(
-                reqB.copy(status = mobi.giza.compose.database.model.BroadcastStatus.REJECTED),
+                reqB.copy(status = ist.civil.compose.database.model.BroadcastStatus.REJECTED),
             )
-            nostrRepository.broadcastProcessed(reqBReject, mobi.giza.compose.database.model.BroadcastStatus.REJECTED, "refused")
+            nostrRepository.broadcastProcessed(reqBReject, ist.civil.compose.database.model.BroadcastStatus.REJECTED, "refused")
             kotlin.test.assertNull(
                 db.marmotCommitResultDao().getMarmotCommitRequestById(commitRowB.id)?.rejectedObligationBytes,
                 "Rejecting colliding B must NOT snapshot A onto B",
@@ -2237,7 +2237,7 @@ class GovernanceGateJvmTest {
             assertFalse(followUpRan)
 
             db.broadcastNostrEventRequestDao().upsert(
-                mobi.giza.compose.database.model.BroadcastNostrEventRequest(
+                ist.civil.compose.database.model.BroadcastNostrEventRequest(
                     nostrEventId = commitRowB.id,
                     relayURL = "wss://relay.example.com",
                 ),
@@ -2258,10 +2258,10 @@ class GovernanceGateJvmTest {
                     updatedAt = fixedTs,
                 ),
             )
-            nostrRepository.broadcastProcessed(reqBCheck1, mobi.giza.compose.database.model.BroadcastStatus.PUBLISHED, null)
+            nostrRepository.broadcastProcessed(reqBCheck1, ist.civil.compose.database.model.BroadcastStatus.PUBLISHED, null)
             assertFalse(followUpRan, "Competing B confirmation must not fire or drop A's follow-up")
             assertEquals(
-                mobi.giza.compose.database.model.BroadcastStatus.REJECTED,
+                ist.civil.compose.database.model.BroadcastStatus.REJECTED,
                 db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(reqBCheck1.id)?.status,
             )
             assertNotNull(db.marmotEngine.gate.allPending().singleOrNull { it.obligationId == sharedLegacyId })
@@ -2291,7 +2291,7 @@ class GovernanceGateJvmTest {
                 "Unproven B with poisoned rejectedObligationBytes=A must NOT recover A",
             )
             db.broadcastNostrEventRequestDao().upsert(
-                mobi.giza.compose.database.model.BroadcastNostrEventRequest(
+                ist.civil.compose.database.model.BroadcastNostrEventRequest(
                     nostrEventId = commitRowB.id,
                     relayURL = "wss://relay2.example.com",
                 ),
@@ -2300,9 +2300,9 @@ class GovernanceGateJvmTest {
                 db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestsByNostrEventId(commitRowB.id)
                     .firstOrNull { it.relayURL == "wss://relay2.example.com" },
             )
-            nostrRepository.broadcastProcessed(reqBCheck2, mobi.giza.compose.database.model.BroadcastStatus.PUBLISHED, null)
+            nostrRepository.broadcastProcessed(reqBCheck2, ist.civil.compose.database.model.BroadcastStatus.PUBLISHED, null)
             assertEquals(
-                mobi.giza.compose.database.model.BroadcastStatus.REJECTED,
+                ist.civil.compose.database.model.BroadcastStatus.REJECTED,
                 db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(reqBCheck2.id)?.status,
             )
             assertNotNull(db.marmotEngine.gate.allPending().singleOrNull { it.obligationId == sharedLegacyId })
@@ -2385,7 +2385,7 @@ class GovernanceGateJvmTest {
 
             // 2. Confirming A via DatabaseNostrRepository (immutable commitEventId = commitRowA.id) heals ONLY A,
             //    installs A's pendingState, confirms ONLY commitRowA, runs A's follow-up, and leaves commitRowB UNCONFIRMED!
-            nostrRepository.broadcastProcessed(reqA, mobi.giza.compose.database.model.BroadcastStatus.PUBLISHED, null)
+            nostrRepository.broadcastProcessed(reqA, ist.civil.compose.database.model.BroadcastStatus.PUBLISHED, null)
             assertTrue(followUpRan)
             assertTrue(
                 appGroup().saveState().groupContext.toTlsBytes().contentEquals(pendingA.pendingState.groupContext.toTlsBytes()),
@@ -2433,14 +2433,14 @@ class GovernanceGateJvmTest {
                 ),
             )
             db.marmotPublishObligationDao().upsert(
-                mobi.giza.compose.database.model.MarmotPublishObligation(
+                ist.civil.compose.database.model.MarmotPublishObligation(
                     obligationId = legacyObligationId,
                     bytes = contaminatedObligation.encodeTls(),
                 ),
             )
             db.governanceProposalDao().upsert(
                 proposal.copy(
-                    stage = mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED,
+                    stage = ist.civil.compose.database.model.GovernanceProposalStage.PUBLISHED,
                     commitEventJson = "{}",
                 ),
             )
@@ -2463,7 +2463,7 @@ class GovernanceGateJvmTest {
             assertEquals(0, scrubbedRow.framedCommitBytes.size)
             assertNotNull(scrubbedRow.deletedAt)
             assertEquals(
-                mobi.giza.compose.database.model.GovernanceProposalStage.STALE,
+                ist.civil.compose.database.model.GovernanceProposalStage.STALE,
                 db.governanceProposalDao().getById(proposal.id)?.stage,
             )
 
@@ -2625,7 +2625,7 @@ class GovernanceGateJvmTest {
             )
             val encodedSnapshot = legacyValidObligation.encodeTls()
             db.marmotPublishObligationDao().upsert(
-                mobi.giza.compose.database.model.MarmotPublishObligation(
+                ist.civil.compose.database.model.MarmotPublishObligation(
                     obligationId = legacyId,
                     bytes = encodedSnapshot,
                 ),
@@ -2640,7 +2640,7 @@ class GovernanceGateJvmTest {
                 ),
             )
             db.governanceProposalDao().upsert(
-                proposal.copy(stage = mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED),
+                proposal.copy(stage = ist.civil.compose.database.model.GovernanceProposalStage.PUBLISHED),
             )
             db.useWriterConnection { conn ->
                 conn.usePrepared("DELETE FROM NostrEvent WHERE id = ?") { stmt ->
@@ -2666,7 +2666,7 @@ class GovernanceGateJvmTest {
             val preservedSnapshot = assertNotNull(preservedRow.rejectedObligationBytes)
             assertTrue(preservedSnapshot.contentEquals(encodedSnapshot))
             assertEquals(
-                mobi.giza.compose.database.model.GovernanceProposalStage.PUBLISHED,
+                ist.civil.compose.database.model.GovernanceProposalStage.PUBLISHED,
                 db.governanceProposalDao().getById(proposal.id)?.stage,
             )
         }

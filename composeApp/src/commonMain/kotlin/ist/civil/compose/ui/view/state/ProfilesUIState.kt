@@ -1,10 +1,10 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import fr.acinq.phoenix.data.WalletId
 import fr.acinq.phoenix.utils.preferences.UserWalletMetadata
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.identity.StoredIdentity
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.identity.StoredIdentity
 
 /**
  * The switcher's states. Three, not four: an empty list cannot happen while something

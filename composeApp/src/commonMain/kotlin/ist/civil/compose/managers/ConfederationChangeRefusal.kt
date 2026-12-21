@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -7,14 +7,14 @@ import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
 import com.vitorpamplona.quartz.nip01Core.metadata.UserMetadata
 import kotlin.time.Clock
-import mobi.giza.compose.database.GizaDatabase
+import ist.civil.compose.database.CivilistDatabase
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
-import mobi.giza.compose.nostr.confederation.ConfederationCharterEvent
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationChangeState
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements.Change
-import mobi.giza.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.nostr.confederation.ConfederationCharterEvent
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationChangeState
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatements
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatements.Change
+import ist.civil.compose.nostr.inbox.InboxSeal
 
 /**
  * What a member's device refuses to sign for its group about what a confederation would sign, out
@@ -55,7 +55,7 @@ object ConfederationChangeRefusal {
      * [read] is the seals already opened and checked by `ConfederationRefusal`.
      */
     suspend fun of(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRoomId: String,
         userPublicKey: HexKey,
         rumor: Event,
@@ -103,7 +103,7 @@ object ConfederationChangeRefusal {
 
     /** D2's rules for a proposal this group makes, by what it would have the confederation sign. */
     private suspend fun changeRefusal(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRoomId: String,
         membership: ConfederationProfileManager.Membership,
         change: Change,
@@ -144,7 +144,7 @@ object ConfederationChangeRefusal {
      * carried with this device's own inbox key and verified as its author's -- then filed, as the
      * inbox would have filed it.
      */
-    private suspend fun changeFor(database: GizaDatabase, roomId: HexKey, userPublicKey: HexKey, changeId: HexKey, carried: ConfederationRefusal.Carried): Change? {
+    private suspend fun changeFor(database: CivilistDatabase, roomId: HexKey, userPublicKey: HexKey, changeId: HexKey, carried: ConfederationRefusal.Carried): Change? {
         ConfederationProfileManager.change(database, changeId)?.let { return it }
         val seal = carried.invitationJson?.let { Event.fromJsonOrNull(it) }?.takeIf { it.kind == InboxSeal.KIND && it.verify() } ?: return null
         val keys = database.inboxKeyDao().getKeys(roomId, userPublicKey).mapNotNull { it.secretKey }
@@ -159,7 +159,7 @@ object ConfederationChangeRefusal {
      * confederation would sign -- a profile field by field, a post's words, a charter's groups -- and
      * who has endorsed it so far.
      */
-    suspend fun notes(database: GizaDatabase, chatRoomId: String, rumor: Event): List<String> {
+    suspend fun notes(database: CivilistDatabase, chatRoomId: String, rumor: Event): List<String> {
         val change = ConfederationChangeStatements.parseChange(rumor)
             ?: ConfederationChangeStatements.parseAnswer(rumor)?.let { ConfederationProfileManager.change(database, it.changeId) }
             ?: return emptyList()

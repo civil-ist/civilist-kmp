@@ -1,13 +1,13 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
-import mobi.giza.compose.nostr.confederation.ConfederationChangeState
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.GroupPost
+import ist.civil.compose.nostr.confederation.ConfederationChangeState
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.GroupPost
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.GroupNostrProfile
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatus
-import mobi.giza.compose.repository.ChangeProblem
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.GroupNostrProfile
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatus
+import ist.civil.compose.repository.ChangeProblem
 
 /** A formed confederation, seen from one of its member groups (docs/confederation-profile.md, D1). */
 sealed interface ConfederationUIState {

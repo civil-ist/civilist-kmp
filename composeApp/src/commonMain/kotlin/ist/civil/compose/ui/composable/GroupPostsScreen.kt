@@ -1,7 +1,7 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
-import mobi.giza.compose.ui.composable.widgets.buttons.BroadcastButton
-import mobi.giza.compose.ui.composable.navigation.routes.BroadcastGroupSignedEventRoute
+import ist.civil.compose.ui.composable.widgets.buttons.BroadcastButton
+import ist.civil.compose.ui.composable.navigation.routes.BroadcastGroupSignedEventRoute
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,38 +33,38 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.a_reply
-import mobi.giza.compose.resources.add_post
-import mobi.giza.compose.resources.posted_on
-import mobi.giza.compose.resources.posts
-import mobi.giza.compose.resources.this_device_holds_no_posts_for_this_group
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.a_reply
+import ist.civil.compose.resources.add_post
+import ist.civil.compose.resources.posted_on
+import ist.civil.compose.resources.posts
+import ist.civil.compose.resources.this_device_holds_no_posts_for_this_group
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.extensions.inComparableGroups
-import mobi.giza.compose.extensions.toFormattedTimeAndDateString
-import mobi.giza.compose.nostr.GroupNostrProfile
-import mobi.giza.compose.nostr.GroupPost
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.ui.composable.navigation.routes.AddGroupPostRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.EmptyState
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.GroupPostsViewModel
-import mobi.giza.compose.ui.view.state.GroupPostsUIState
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.extensions.inComparableGroups
+import ist.civil.compose.extensions.toFormattedTimeAndDateString
+import ist.civil.compose.nostr.GroupNostrProfile
+import ist.civil.compose.nostr.GroupPost
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.ui.composable.navigation.routes.AddGroupPostRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.EmptyState
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.GroupPostsViewModel
+import ist.civil.compose.ui.view.state.GroupPostsUIState
 import kotlin.time.Instant
 
 /**
@@ -316,7 +316,7 @@ private fun AddPostButton(onClick: () -> Unit) {
 private fun GroupPostsScreenPreview() {
     val chatRoomId = "d".repeat(64)
 
-    GizaTheme {
+    CivilistTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             GroupPostsScreen(
                 activeUserPublicKey = "a".repeat(64),

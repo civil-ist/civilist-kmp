@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Insert
@@ -9,12 +9,12 @@ import androidx.room3.Upsert
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
-import mobi.giza.compose.database.model.GroupConversationKey
-import mobi.giza.compose.database.model.GroupDmMessage
-import mobi.giza.compose.database.model.GroupDmOutbound
-import mobi.giza.compose.database.model.GroupDmWrap
-import mobi.giza.compose.database.model.GroupEcdhPartial
-import mobi.giza.compose.database.model.GroupEcdhRound
+import ist.civil.compose.database.model.GroupConversationKey
+import ist.civil.compose.database.model.GroupDmMessage
+import ist.civil.compose.database.model.GroupDmOutbound
+import ist.civil.compose.database.model.GroupDmWrap
+import ist.civil.compose.database.model.GroupEcdhPartial
+import ist.civil.compose.database.model.GroupEcdhRound
 
 /** A group's direct messages and the rounds that open them (docs/group-threshold-ecdh.md, Phase 4). */
 @Dao
@@ -128,7 +128,7 @@ abstract class GroupDmDao {
     @Query("SELECT * FROM GroupDmOutbound WHERE publishedAt IS NULL")
     abstract suspend fun getOwed(): List<GroupDmOutbound>
 
-    /** What this device owes relays and has the event for: what [mobi.giza.compose.managers.GroupDmPublisher] sends. */
+    /** What this device owes relays and has the event for: what [ist.civil.compose.managers.GroupDmPublisher] sends. */
     @Query("SELECT * FROM GroupDmOutbound WHERE publishedAt IS NULL AND wrapJson IS NOT NULL")
     abstract fun observeOwed(): Flow<List<GroupDmOutbound>>
 

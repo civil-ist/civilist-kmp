@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,28 +27,28 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
-import mobi.giza.compose.database.model.types.SynchronizationFilter
-import mobi.giza.compose.extensions.toChatListTimestampString
-import mobi.giza.compose.nostr.Nip17Filters
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.view.state.ChatRoomListUIState
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.extensions.toChatListTimestampString
+import ist.civil.compose.nostr.Nip17Filters
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.view.state.ChatRoomListUIState
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.combine
-import mobi.giza.compose.notifications.UnreadBadge
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.notifications.UnreadBadge
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.loading
-import mobi.giza.compose.resources.no_messages_go_to_a_profile_and_send_them_a
-import mobi.giza.compose.resources.something_went_wrong
-import mobi.giza.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.resources.loading
+import ist.civil.compose.resources.no_messages_go_to_a_profile_and_send_them_a
+import ist.civil.compose.resources.something_went_wrong
+import ist.civil.compose.ui.composable.widgets.ErrorState
 
 class ChatRoomListViewModel(
     initialChatRoomListUIState: ChatRoomListUIState,
@@ -124,7 +124,7 @@ class ChatRoomListViewModel(
             val relayChatRoomMaps = if (allRoutingIds.isEmpty()) {
                 emptyList()
             } else {
-                mobi.giza.compose.managers.LiveSubscriptionManager
+                ist.civil.compose.managers.LiveSubscriptionManager
                     .groupRelaysFrom(chatRooms, dmRelays)
                     .map { relayUrl -> relayUrl to allRoutingIds }
             }
@@ -158,7 +158,7 @@ class ChatRoomListViewModel(
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     @Composable
     fun RenderFeed(
-        onNavigateToDirectMessageDetail: (mobi.giza.compose.ui.composable.navigation.routes.Route) -> Unit
+        onNavigateToDirectMessageDetail: (ist.civil.compose.ui.composable.navigation.routes.Route) -> Unit
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -192,7 +192,7 @@ class ChatRoomListViewModel(
                                         modifier = Modifier.fillMaxWidth(),
                                         onClick = {
                                             onNavigateToDirectMessageDetail.invoke(
-                                                mobi.giza.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute(
+                                                ist.civil.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute(
                                                     activeUserPublicKey = publicKey,
                                                     chatRoomId = localChatRoom.chatRoom.id,
                                                     relayHint = localChatRoom.localParticipants.firstOrNull { it.participant.participantPublicKey != localChatRoom.chatRoom.userPublicKey }?.participant?.relayHint

@@ -1,12 +1,12 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.CancellationException
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.InboxKeyState
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.InboxKeyState
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
 
 /**
  * When the group's inbox key has to change because its admins have (docs/group-inbox.md, D14).
@@ -29,7 +29,7 @@ object InboxRotation {
      * Whether [localChatRoom]'s inbox key was made over admins the room no longer has, as
      * [userPublicKey]'s device sees it. False where there is no key, or the admins cannot be read.
      */
-    suspend fun isOwed(database: GizaDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey): Boolean {
+    suspend fun isOwed(database: CivilistDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey): Boolean {
         val roomId = localChatRoom.chatRoom.id
         val keys = database.inboxKeyDao().getKeys(roomId, userPublicKey).filter { it.state != InboxKeyState.WIPED }
         if (keys.isEmpty()) return false
@@ -39,7 +39,7 @@ object InboxRotation {
     }
 
     /** Whether [userPublicKey] is the admin whose device starts an owed rotation in [chatRoomId]. */
-    suspend fun startsIt(database: GizaDatabase, chatRoomId: String, userPublicKey: HexKey): Boolean =
+    suspend fun startsIt(database: CivilistDatabase, chatRoomId: String, userPublicKey: HexKey): Boolean =
         RoomAdmins.of(database, chatRoomId)?.admins?.minOrNull() == userPublicKey
 
     /**
@@ -47,7 +47,7 @@ object InboxRotation {
      * the sweep; repeats nothing, since a running ceremony is not started twice. Returns how many it
      * started.
      */
-    suspend fun pass(database: GizaDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray): Int {
+    suspend fun pass(database: CivilistDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray): Int {
         if (!ExperimentalFeatures.groupInbox) return 0
         var started = 0
         database.inboxKeyDao().getHeldKeys(userPublicKey).map { it.chatRoomId }.distinct().forEach { roomId ->

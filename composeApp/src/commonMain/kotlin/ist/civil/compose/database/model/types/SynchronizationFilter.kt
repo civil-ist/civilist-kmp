@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model.types
+package ist.civil.compose.database.model.types
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind

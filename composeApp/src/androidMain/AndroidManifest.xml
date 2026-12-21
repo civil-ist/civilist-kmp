@@ -29,7 +29,7 @@
          plaintext, and a copied share cannot be rotated away from. See
          res/xml/data_extraction_rules.xml and docs/frost-share-refresh.md, Phase 5. -->
     <application
-        android:name=".GizaApplication"
+        android:name=".CivilistApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
@@ -43,7 +43,7 @@
         <activity
             android:exported="true"
             android:launchMode="singleTop"
-            android:name="mobi.giza.android.MainActivity"
+            android:name="ist.civil.android.MainActivity"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -52,11 +52,11 @@
             </intent-filter>
         </activity>
         <receiver
-            android:name="mobi.giza.compose.notifications.NotificationActionReceiver"
+            android:name="ist.civil.compose.notifications.NotificationActionReceiver"
             android:exported="false" />
 
         <service
-            android:name="mobi.giza.android.background.StayConnectedService"
+            android:name="ist.civil.android.background.StayConnectedService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property

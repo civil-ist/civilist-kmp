@@ -1,6 +1,6 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
-import mobi.giza.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.MarmotProfile
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -12,20 +12,20 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.GENESIS_AT
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalParticipant
-import mobi.giza.compose.nostr.DirectMessagePeerSync
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.view.state.ProfilePreviewUIState
-import mobi.giza.compose.ui.view.state.ProfilePreviewUIState.Readiness
+import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.SynchronizeNostrEventRequest
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalParticipant
+import ist.civil.compose.nostr.DirectMessagePeerSync
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.view.state.ProfilePreviewUIState
+import ist.civil.compose.ui.view.state.ProfilePreviewUIState.Readiness
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -253,7 +253,7 @@ class ProfilePreviewViewModelJvmTest {
 
         viewModel.initiate()
         await { viewModel.profilePreviewUIState == loaded(Readiness.Checking) }
-        await { viewModel.profilePreviewUIState == loaded(Readiness.NotYetOnGiza) }
+        await { viewModel.profilePreviewUIState == loaded(Readiness.NotYetOnCivilist) }
 
         rooms.keyPackage.value = keyPackage(alice)
         await { viewModel.profilePreviewUIState == loaded(Readiness.CanStartChat) }
@@ -266,7 +266,7 @@ class ProfilePreviewViewModelJvmTest {
         val viewModel = viewModel(recorder, Rooms())
 
         viewModel.initiate()
-        await { viewModel.profilePreviewUIState == loaded(Readiness.NotYetOnGiza) }
+        await { viewModel.profilePreviewUIState == loaded(Readiness.NotYetOnCivilist) }
         assertEquals(bothAsks, recorder.effects)
 
         viewModel.retry()
@@ -274,7 +274,7 @@ class ProfilePreviewViewModelJvmTest {
         await { recorder.effects.size == 3 }
         assertEquals(bothAsks + chatAsk, recorder.effects)
 
-        await { viewModel.profilePreviewUIState == loaded(Readiness.NotYetOnGiza) }
+        await { viewModel.profilePreviewUIState == loaded(Readiness.NotYetOnCivilist) }
     }
 
     // --- fixtures -----------------------------------------------------------------------

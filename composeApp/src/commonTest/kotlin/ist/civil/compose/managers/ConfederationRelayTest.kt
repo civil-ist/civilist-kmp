@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -25,22 +25,22 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.ConfederationEvent
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.managers.LiveSubscriptionManager.Companion.CONFEDERATION_SUB_ID
-import mobi.giza.compose.network.dto.RelayDTO
-import mobi.giza.compose.network.relays.EventPublishTransport
-import mobi.giza.compose.network.relays.LiveSubscriptionTransport
-import mobi.giza.compose.network.relays.NostrPublishResult
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.ConfederationRepository
-import mobi.giza.compose.repository.NostrRepository
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.ConfederationEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.managers.LiveSubscriptionManager.Companion.CONFEDERATION_SUB_ID
+import ist.civil.compose.network.dto.RelayDTO
+import ist.civil.compose.network.relays.EventPublishTransport
+import ist.civil.compose.network.relays.LiveSubscriptionTransport
+import ist.civil.compose.network.relays.NostrPublishResult
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.ConfederationRepository
+import ist.civil.compose.repository.NostrRepository
 
 /**
  * The confederation on the public wire (docs/confederation.md, Phase 5, narrowed by
@@ -294,6 +294,6 @@ private class ConfederationRecordingNostr : NostrRepository by NostrRepository.N
     }
 
     override suspend fun queueNegentropySynchronizeRequest(
-        negentropySynchronizeRequests: List<mobi.giza.compose.database.model.NegentropySynchronizeRequest>,
+        negentropySynchronizeRequests: List<ist.civil.compose.database.model.NegentropySynchronizeRequest>,
     ) = Unit
 }

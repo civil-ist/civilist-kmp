@@ -1,6 +1,6 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
-import mobi.giza.compose.exceptions.NostrPublishException
+import ist.civil.compose.exceptions.NostrPublishException
 
 /**
  * What a `BroadcastNostrEventRequest.status` can be, and how a relay's answer

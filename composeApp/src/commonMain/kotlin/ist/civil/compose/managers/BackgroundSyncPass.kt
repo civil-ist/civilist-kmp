@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -18,10 +18,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
-import mobi.giza.compose.AppLifecycle
-import mobi.giza.compose.database.dao.NotificationDao
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.notifications.NotificationDispatcher
+import ist.civil.compose.AppLifecycle
+import ist.civil.compose.database.dao.NotificationDao
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.notifications.NotificationDispatcher
 
 /**
  * One bounded sync while the app is off screen: what returning to the foreground does, on a

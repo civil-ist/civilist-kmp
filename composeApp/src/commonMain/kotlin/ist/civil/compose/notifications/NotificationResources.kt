@@ -1,20 +1,20 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.action_mark_read
-import mobi.giza.compose.resources.action_reply
-import mobi.giza.compose.resources.action_reply_hint
-import mobi.giza.compose.resources.notification_channel_group_activity
-import mobi.giza.compose.resources.notification_channel_group_activity_description
-import mobi.giza.compose.resources.notification_channel_messages
-import mobi.giza.compose.resources.notification_channel_messages_description
-import mobi.giza.compose.resources.notification_channel_needs_you
-import mobi.giza.compose.resources.notification_channel_needs_you_description
-import mobi.giza.compose.resources.notification_more
-import mobi.giza.compose.resources.notification_new_message
-import mobi.giza.compose.resources.notification_note_to_self
-import mobi.giza.compose.resources.notification_someone
-import mobi.giza.compose.resources.notification_you
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.action_mark_read
+import ist.civil.compose.resources.action_reply
+import ist.civil.compose.resources.action_reply_hint
+import ist.civil.compose.resources.notification_channel_group_activity
+import ist.civil.compose.resources.notification_channel_group_activity_description
+import ist.civil.compose.resources.notification_channel_messages
+import ist.civil.compose.resources.notification_channel_messages_description
+import ist.civil.compose.resources.notification_channel_needs_you
+import ist.civil.compose.resources.notification_channel_needs_you_description
+import ist.civil.compose.resources.notification_more
+import ist.civil.compose.resources.notification_new_message
+import ist.civil.compose.resources.notification_note_to_self
+import ist.civil.compose.resources.notification_someone
+import ist.civil.compose.resources.notification_you
 import org.jetbrains.compose.resources.getString
 
 /** The catalogue's words for notifications, read outside any composition. */

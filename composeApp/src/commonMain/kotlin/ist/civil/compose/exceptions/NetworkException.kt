@@ -1,4 +1,4 @@
-package mobi.giza.compose.exceptions
+package ist.civil.compose.exceptions
 
 class NetworkException(
     message: String? = null,

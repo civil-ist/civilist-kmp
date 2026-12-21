@@ -1,7 +1,7 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
-import mobi.giza.compose.managers.DisappearingMessageSweeper
-import mobi.giza.compose.managers.ConfederationFormation
+import ist.civil.compose.managers.DisappearingMessageSweeper
+import ist.civil.compose.managers.ConfederationFormation
 import androidx.room3.Dao
 import androidx.room3.Transaction
 import co.touchlab.kermit.Logger
@@ -10,12 +10,12 @@ import kotlinx.coroutines.withContext
 import com.vitorpamplona.marmot.GroupEventResult
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
-import mobi.giza.compose.managers.GovernanceGate
-import mobi.giza.compose.managers.MarmotGroupName
-import mobi.giza.compose.nostr.frost.GovernanceEvents
-import mobi.giza.compose.nostr.frost.GovernanceCarrierEvent
-import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
-import mobi.giza.compose.nostr.frost.OwnCommitEvent
+import ist.civil.compose.managers.GovernanceGate
+import ist.civil.compose.managers.MarmotGroupName
+import ist.civil.compose.nostr.frost.GovernanceEvents
+import ist.civil.compose.nostr.frost.GovernanceCarrierEvent
+import ist.civil.compose.nostr.frost.GovernanceStatementEvent
+import ist.civil.compose.nostr.frost.OwnCommitEvent
 import com.vitorpamplona.marmot.groups.currentGroupState
 import com.vitorpamplona.marmot.groups.currentMarmotData
 import com.vitorpamplona.marmot.groups.currentNostrGroupId
@@ -35,7 +35,7 @@ import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
-import mobi.giza.compose.managers.ConfederationActor
+import ist.civil.compose.managers.ConfederationActor
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
@@ -51,73 +51,73 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.withLock
-import mobi.giza.compose.database.GENESIS_AT
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.Connection
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.model.PreOpenedGiftWrap
-import mobi.giza.compose.database.model.MarmotGroupEvent
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.MarmotRouting
-import mobi.giza.compose.database.model.Mention
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.NostrEventRelay
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.PendingMarmotDirectMessage
-import mobi.giza.compose.database.model.Post
-import mobi.giza.compose.database.model.deferredRemoteDirectMessageMutex
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.MarmotReindexReport
-import mobi.giza.compose.database.model.types.SynchronizationFilter
-import mobi.giza.compose.exceptions.GiftWrapImpersonationException
-import mobi.giza.compose.exceptions.GiftWrapSealDecryptionException
-import mobi.giza.compose.exceptions.GiftWrapUnsealException
-import mobi.giza.compose.exceptions.MarmotMissingChatGroupException
-import mobi.giza.compose.exceptions.MarmotMissingNostrGroupDataExtension
-import mobi.giza.compose.exceptions.MarmotNotMemberOfChatGroupException
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.AdminFlags
-import mobi.giza.compose.managers.ChillDkgRitualManager
-import mobi.giza.compose.managers.ShareRefreshManager
-import mobi.giza.compose.managers.ShareRepairManager
-import mobi.giza.compose.managers.CommitOrdering
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.managers.GroupKeyStateManager
-import mobi.giza.compose.managers.MarmotEngine.Companion.inRoom
-import mobi.giza.compose.managers.MarmotInboundManager
-import mobi.giza.compose.managers.MarmotReindexSweep
-import mobi.giza.compose.managers.MlsGroupCache
-import mobi.giza.compose.managers.PromotionManager
-import mobi.giza.compose.managers.WelcomeBundleMatch
-import mobi.giza.compose.managers.roomDescription
-import mobi.giza.compose.managers.roomId
-import mobi.giza.compose.managers.roomName
-import mobi.giza.compose.managers.routingId
-import mobi.giza.compose.nostr.DmRelayRouting
-import mobi.giza.compose.nostr.MarmotDirectMessage
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.nostr.RelayUrlSecurity
-import mobi.giza.compose.extensions.exporterSecret
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
-import mobi.giza.compose.managers.ConfederationRitualManager
-import mobi.giza.compose.managers.ConfederationSigningManager
-import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
-import mobi.giza.compose.managers.InboxKeyRitualManager
-import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.nostr.frost.ShareRefreshEvents
-import mobi.giza.compose.nostr.frost.ShareRepairEvents
-import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
-import mobi.giza.compose.managers.GroupEcdhManager
-import mobi.giza.compose.managers.GroupDmReceiver
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.Connection
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.PreOpenedGiftWrap
+import ist.civil.compose.database.model.MarmotGroupEvent
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.MarmotRouting
+import ist.civil.compose.database.model.Mention
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.NostrEventRelay
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.PendingMarmotDirectMessage
+import ist.civil.compose.database.model.Post
+import ist.civil.compose.database.model.deferredRemoteDirectMessageMutex
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.MarmotReindexReport
+import ist.civil.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.exceptions.GiftWrapImpersonationException
+import ist.civil.compose.exceptions.GiftWrapSealDecryptionException
+import ist.civil.compose.exceptions.GiftWrapUnsealException
+import ist.civil.compose.exceptions.MarmotMissingChatGroupException
+import ist.civil.compose.exceptions.MarmotMissingNostrGroupDataExtension
+import ist.civil.compose.exceptions.MarmotNotMemberOfChatGroupException
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.AdminFlags
+import ist.civil.compose.managers.ChillDkgRitualManager
+import ist.civil.compose.managers.ShareRefreshManager
+import ist.civil.compose.managers.ShareRepairManager
+import ist.civil.compose.managers.CommitOrdering
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.managers.GroupKeyStateManager
+import ist.civil.compose.managers.MarmotEngine.Companion.inRoom
+import ist.civil.compose.managers.MarmotInboundManager
+import ist.civil.compose.managers.MarmotReindexSweep
+import ist.civil.compose.managers.MlsGroupCache
+import ist.civil.compose.managers.PromotionManager
+import ist.civil.compose.managers.WelcomeBundleMatch
+import ist.civil.compose.managers.roomDescription
+import ist.civil.compose.managers.roomId
+import ist.civil.compose.managers.roomName
+import ist.civil.compose.managers.routingId
+import ist.civil.compose.nostr.DmRelayRouting
+import ist.civil.compose.nostr.MarmotDirectMessage
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.RelayUrlSecurity
+import ist.civil.compose.extensions.exporterSecret
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.confederation.ConfederationRitualEvents
+import ist.civil.compose.managers.ConfederationRitualManager
+import ist.civil.compose.managers.ConfederationSigningManager
+import ist.civil.compose.nostr.confederation.ConfederationSigningEvents
+import ist.civil.compose.managers.InboxKeyRitualManager
+import ist.civil.compose.nostr.inbox.InboxKeyRitualEvents
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.nostr.frost.ShareRefreshEvents
+import ist.civil.compose.nostr.frost.ShareRepairEvents
+import ist.civil.compose.nostr.groupdm.GroupEcdhEvents
+import ist.civil.compose.managers.GroupEcdhManager
+import ist.civil.compose.managers.GroupDmReceiver
+import ist.civil.compose.nostr.frost.FrostSigningEvents
 
 data class StoreNostrEventOutcome(
     val pendingDirectMessage: PendingMarmotDirectMessage? = null,
@@ -131,7 +131,7 @@ private data class IndexGroupEventOutcome(
 
 @Dao
 abstract class NostrDao(
-    private val database: mobi.giza.compose.database.GizaDatabase,
+    private val database: ist.civil.compose.database.CivilistDatabase,
 ) {
     val logger = Logger.withTag("NostrDao")
     internal var beforeProtocolDispatchForTest: ((Event) -> Unit)? = null
@@ -152,7 +152,7 @@ abstract class NostrDao(
     )
 
     open suspend fun publishNostrEvent(
-        unsignedNostrEvent: mobi.giza.compose.database.model.UnsignedNostrEvent,
+        unsignedNostrEvent: ist.civil.compose.database.model.UnsignedNostrEvent,
         nostrEvent: NostrEvent,
         relayURLs: List<String>,
         activeKeyPair: KeyPair
@@ -187,7 +187,7 @@ abstract class NostrDao(
      */
     @Transaction
     protected open suspend fun commitPublishedNostrEvent(
-        unsignedNostrEvent: mobi.giza.compose.database.model.UnsignedNostrEvent,
+        unsignedNostrEvent: ist.civil.compose.database.model.UnsignedNostrEvent,
         nostrEvent: NostrEvent,
         relayURLs: List<String>
     ) {
@@ -292,7 +292,7 @@ abstract class NostrDao(
                     wrapSucceeded = true
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                } catch (e: ist.civil.compose.security.DatabaseStateRollbackException) {
                     throw e
                 } catch (e: Throwable) {
                     logger.w("Gift wrap ${wrap.id} could not be opened on the second try", e)
@@ -872,7 +872,7 @@ abstract class NostrDao(
                             // A message from the seal's author that cites one of ours shows they
                             // have it (docs/delivery-receipts.md, D4). The seal check above is what
                             // makes `publicKey` theirs.
-                            mobi.giza.compose.managers.DeliveryEvidence.record(
+                            ist.civil.compose.managers.DeliveryEvidence.record(
                                 database = database,
                                 chatRoomId = decryptedGiftWrapPayload.chatRoomId,
                                 senderPublicKey = decryptedGiftWrapPayload.publicKey,
@@ -963,7 +963,7 @@ abstract class NostrDao(
                                         relayURL = relayURL,
                                         profilePublicKeysToSync = profilePublicKeysToSync,
                                     )
-                                    mobi.giza.compose.managers.ChatReactionManager.replayStoredNip17Reactions(
+                                    ist.civil.compose.managers.ChatReactionManager.replayStoredNip17Reactions(
                                         database = database,
                                         chatRoomId = decryptedGiftWrapPayload.chatRoomId,
                                     )
@@ -1313,7 +1313,7 @@ abstract class NostrDao(
                                     )
                                 }
                             } else if (decryptedGiftWrapPayload.kind == com.vitorpamplona.quartz.nip25Reactions.ReactionEvent.KIND) {
-                                mobi.giza.compose.managers.ChatReactionManager.recordInboundReaction(
+                                ist.civil.compose.managers.ChatReactionManager.recordInboundReaction(
                                     database = database,
                                     chatRoomId = decryptedGiftWrapPayload.chatRoomId,
                                     eventId = decryptedGiftWrapPayload.rumorEventId(),
@@ -1325,7 +1325,7 @@ abstract class NostrDao(
                                 )
                                 logger.d("Reaction: id=${decryptedGiftWrapPayload.id.take(8)}… recorded")
                             } else if (decryptedGiftWrapPayload.kind == com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent.KIND) {
-                                mobi.giza.compose.managers.ChatReactionManager.applyInboundDeletion(
+                                ist.civil.compose.managers.ChatReactionManager.applyInboundDeletion(
                                     database = database,
                                     chatRoomId = decryptedGiftWrapPayload.chatRoomId,
                                     senderPublicKey = decryptedGiftWrapPayload.publicKey,
@@ -1932,8 +1932,8 @@ abstract class NostrDao(
         // A member's message citing one of ours shows they have it (docs/delivery-receipts.md,
         // D4). Who sent it is the MLS leaf, never the key the payload names.
         if (groupEventResult is GroupEventResult.ApplicationMessage && senderIdentity != null) {
-            mobi.giza.compose.extensions.parseEventQuietlyOrNull(groupEventResult.innerEventJson)?.let { innerEvent ->
-                mobi.giza.compose.managers.DeliveryEvidence.record(
+            ist.civil.compose.extensions.parseEventQuietlyOrNull(groupEventResult.innerEventJson)?.let { innerEvent ->
+                ist.civil.compose.managers.DeliveryEvidence.record(
                     database = database,
                     chatRoomId = localChatRoom.chatRoom.id,
                     senderPublicKey = senderIdentity,
@@ -1966,7 +1966,7 @@ abstract class NostrDao(
         // every other event the group has signed.
         if (groupEventResult is GroupEventResult.ApplicationMessage) {
             var dispatchFailed = false
-            mobi.giza.compose.extensions.parseEventQuietlyOrNull(groupEventResult.innerEventJson)
+            ist.civil.compose.extensions.parseEventQuietlyOrNull(groupEventResult.innerEventJson)
                 ?.let { innerEvent ->
                     try {
                         beforeProtocolDispatchForTest?.invoke(innerEvent)
@@ -1981,7 +1981,7 @@ abstract class NostrDao(
                         afterProtocolDispatchForTest?.invoke(innerEvent)
                     } catch (t: Throwable) {
                         if (t is CancellationException ||
-                            t is mobi.giza.compose.security.DatabaseStateRollbackException
+                            t is ist.civil.compose.security.DatabaseStateRollbackException
                         ) {
                             throw t
                         }
@@ -2158,9 +2158,9 @@ abstract class NostrDao(
             // A secret stored with the group: its deal, the holders' answers and
             // its recoveries (docs/group-stored-secrets.md). Not gated here: a
             // holder on a build without the feature declines out loud (D14).
-            mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.isMessageKind(innerEvent.kind) ->
+            ist.civil.compose.nostr.storedsecret.StoredSecretEvents.isMessageKind(innerEvent.kind) ->
                 effectiveHostSeed?.let { seed ->
-                    mobi.giza.compose.managers.StoredSecretManager.process(
+                    ist.civil.compose.managers.StoredSecretManager.process(
                         database = database,
                         localChatRoom = localChatRoom,
                         innerEvent = innerEvent,
@@ -2209,7 +2209,7 @@ abstract class NostrDao(
         if (activeKeyPair.privKey != null || signer == null) return null
         if (senderIdentity == activeKeyPair.pubKey.toHexKey()) return null
         val application = groupEventResult as? GroupEventResult.ApplicationMessage ?: return null
-        val inner = mobi.giza.compose.extensions.parseEventQuietlyOrNull(application.innerEventJson) ?: return null
+        val inner = ist.civil.compose.extensions.parseEventQuietlyOrNull(application.innerEventJson) ?: return null
         val (wrap, filedAs) = when (inner.kind) {
             GiftWrapEvent.KIND -> inner to inner.id
             MarmotDirectMessage.ENVELOPE_KIND -> {
@@ -2811,7 +2811,7 @@ abstract class NostrDao(
                                     )
                                 } catch (t: Throwable) {
                                     if (t is CancellationException ||
-                                        t is mobi.giza.compose.security.DatabaseStateRollbackException
+                                        t is ist.civil.compose.security.DatabaseStateRollbackException
                                     ) {
                                         throw t
                                     }
@@ -2857,7 +2857,7 @@ abstract class NostrDao(
                     }
                 } catch (t: Throwable) {
                     if (t is CancellationException ||
-                        t is mobi.giza.compose.security.DatabaseStateRollbackException
+                        t is ist.civil.compose.security.DatabaseStateRollbackException
                     ) {
                         throw t
                     }
@@ -2921,7 +2921,7 @@ abstract class NostrDao(
         DkgRitualEvents.isDkgRitualKind(kind) ||
             ShareRefreshEvents.isShareRefreshKind(kind) ||
             ShareRepairEvents.isShareRepairKind(kind) ||
-            mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.isMessageKind(kind) ->
+            ist.civil.compose.nostr.storedsecret.StoredSecretEvents.isMessageKind(kind) ->
             effectiveHostSeed != null
         InboxKeyRitualEvents.isInboxKeyKind(kind) ->
             !ExperimentalFeatures.groupInbox || effectiveHostSeed != null
@@ -3036,7 +3036,7 @@ abstract class NostrDao(
             return
         }
 
-        val replyToEvent = mobi.giza.compose.nostr.ChatReplies
+        val replyToEvent = ist.civil.compose.nostr.ChatReplies
             .extractReplyTargetEventId(decryptedGiftWrapPayload.tags, allowUnmarked = true)
             ?.takeUnless { it.equals(decryptedGiftWrapPayload.rumorEventId(), ignoreCase = true) }
 
@@ -3119,7 +3119,7 @@ abstract class NostrDao(
         )
 
         database.participantDao().upsert(participants)
-        mobi.giza.compose.managers.ChatReactionManager.replayStoredNip17Reactions(
+        ist.civil.compose.managers.ChatReactionManager.replayStoredNip17Reactions(
             database = database,
             chatRoomId = decryptedGiftWrapPayload.chatRoomId,
         )
@@ -3129,7 +3129,7 @@ abstract class NostrDao(
 
     /**
      * Persist the rescheduling using a transaction so that we are assured of the existence of the
-     * [ChatMessageBroadcastNostrEventRequestRelation] when we produce the [mobi.giza.compose.database.model.BroadcastNostrEventReceipt]
+     * [ChatMessageBroadcastNostrEventRequestRelation] when we produce the [ist.civil.compose.database.model.BroadcastNostrEventReceipt]
      */
     @Transaction
     open suspend fun rescheduleBroadcastNostrEventRequests(broadcastNostrEventRequests: List<BroadcastNostrEventRequest>) {

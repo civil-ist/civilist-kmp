@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
@@ -23,23 +23,23 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.ConfederationEvent
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.FrostSigningSubject
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.extensions.toNpub
-import mobi.giza.compose.managers.ConfederationManager
-import mobi.giza.compose.nostr.confederation.ConfederationStatus
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.ConfederationRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.ui.view.state.ProposeConfederationUIState
-import mobi.giza.compose.ui.view.state.ProposeConfederationUIState.Lookup
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.ConfederationEvent
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.SynchronizeNostrEventRequest
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.FrostSigningSubject
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.extensions.toNpub
+import ist.civil.compose.managers.ConfederationManager
+import ist.civil.compose.nostr.confederation.ConfederationStatus
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.ConfederationRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.ui.view.state.ProposeConfederationUIState
+import ist.civil.compose.ui.view.state.ProposeConfederationUIState.Lookup
 
 /**
  * The form for proposing a confederation (docs/confederation.md, Phase 6, and

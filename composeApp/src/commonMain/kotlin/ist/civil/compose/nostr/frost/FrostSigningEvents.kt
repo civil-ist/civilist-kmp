@@ -1,17 +1,17 @@
-package mobi.giza.compose.nostr.frost
+package ist.civil.compose.nostr.frost
 
-import mobi.giza.compose.nostr.RetiredKinds
+import ist.civil.compose.nostr.RetiredKinds
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import kotlinx.serialization.json.jsonArray
-import mobi.giza.compose.network.serialization.CommonJson
-import mobi.giza.compose.nostr.frost.tags.FrostGenerationTag
-import mobi.giza.compose.nostr.frost.tags.FrostKeyTag
-import mobi.giza.compose.nostr.frost.tags.FrostSessionIdTag
-import mobi.giza.compose.nostr.frost.tags.FrostSignerIdsTag
-import mobi.giza.compose.nostr.frost.tags.FrostSilentMembersTag
+import ist.civil.compose.network.serialization.CommonJson
+import ist.civil.compose.nostr.frost.tags.FrostGenerationTag
+import ist.civil.compose.nostr.frost.tags.FrostKeyTag
+import ist.civil.compose.nostr.frost.tags.FrostSessionIdTag
+import ist.civil.compose.nostr.frost.tags.FrostSignerIdsTag
+import ist.civil.compose.nostr.frost.tags.FrostSilentMembersTag
 
 /**
  * The nostr kinds a FROST signing session is carried on.
@@ -215,7 +215,7 @@ object FrostSigningEvents {
      */
     fun decodeProposal(content: String): List<Event>? {
         if (!content.trimStart().startsWith("[")) {
-            return mobi.giza.compose.extensions.parseEventQuietlyOrNull(content)?.let { listOf(it) }
+            return ist.civil.compose.extensions.parseEventQuietlyOrNull(content)?.let { listOf(it) }
         }
 
         val elements = runCatching { CommonJson.parseToJsonElement(content).jsonArray }
@@ -224,7 +224,7 @@ object FrostSigningEvents {
             ?: return null
 
         return elements.map { element ->
-            mobi.giza.compose.extensions.parseEventQuietlyOrNull(element.toString()) ?: return null
+            ist.civil.compose.extensions.parseEventQuietlyOrNull(element.toString()) ?: return null
         }
     }
 }

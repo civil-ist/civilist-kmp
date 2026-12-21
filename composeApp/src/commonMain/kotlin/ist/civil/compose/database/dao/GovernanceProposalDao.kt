@@ -1,10 +1,10 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Query
 import androidx.room3.Upsert
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.GovernanceProposal
+import ist.civil.compose.database.model.GovernanceProposal
 
 /** Changes this device proposed to a governed room (docs/member-admin-promotion.md, Phase 5). */
 @Dao

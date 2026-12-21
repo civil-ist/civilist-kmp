@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 /**
  * The group's inbox as its row on the group's screen shows it (docs/group-inbox.md, Phase 7).

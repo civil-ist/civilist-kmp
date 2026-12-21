@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model.types
+package ist.civil.compose.database.model.types
 
 /**
  * What a replay of a room's stored kind:445 events did.

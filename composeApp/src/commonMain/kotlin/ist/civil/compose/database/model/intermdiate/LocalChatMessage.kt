@@ -1,68 +1,68 @@
-package mobi.giza.compose.database.model.intermdiate
+package ist.civil.compose.database.model.intermdiate
 
 import androidx.room3.Embedded
 import androidx.room3.Junction
 import androidx.room3.Relation
-import mobi.giza.compose.database.model.BroadcastStatus
-import mobi.giza.compose.nostr.DeliveryStatus
+import ist.civil.compose.database.model.BroadcastStatus
+import ist.civil.compose.nostr.DeliveryStatus
 
 data class LocalChatMessage(
-    @Embedded val chatMessage: mobi.giza.compose.database.model.ChatMessage,
+    @Embedded val chatMessage: ist.civil.compose.database.model.ChatMessage,
 
     @Relation(
         parentColumns = ["senderPublicKey"],
         entityColumns = ["publicKey"]
     )
-    val profile: mobi.giza.compose.database.model.Profile?,
+    val profile: ist.civil.compose.database.model.Profile?,
 
     @Relation(
         parentColumns = ["id"],
         entityColumns = ["chatMessageId"]
     )
-    val chatMessageBroadcastNostrEventReceiptRelation: mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation? = null,
+    val chatMessageBroadcastNostrEventReceiptRelation: ist.civil.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation? = null,
 
     /** Every relay acknowledgement of this message's events, one per event and relay. */
     @Relation(
         parentColumns = ["id"],
         entityColumns = ["id"],
         associateBy = Junction(
-            value = mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation::class,
+            value = ist.civil.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation::class,
             parentColumns = ["chatMessageId"],
             entityColumns = ["broadcastNostrEventReceiptId"],
         )
     )
-    val broadcastNostrEventReceipts: List<mobi.giza.compose.database.model.BroadcastNostrEventReceipt> = emptyList(),
+    val broadcastNostrEventReceipts: List<ist.civil.compose.database.model.BroadcastNostrEventReceipt> = emptyList(),
 
 
     @Relation(
         parentColumns = ["id"],
         entityColumns = ["chatMessageId"]
     )
-    val chatMessageBroadcastNostrEventRequestRelation: mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation? = null,
+    val chatMessageBroadcastNostrEventRequestRelation: ist.civil.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation? = null,
 
     @Relation(
         parentColumns = ["id"],
         entityColumns = ["id"],
         associateBy = Junction(
-            value = mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation::class,
+            value = ist.civil.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation::class,
             parentColumns = ["chatMessageId"],
             entityColumns = ["broadcastNostrEventRequestId"],
         )
     )
-    val broadcastNostrEventRequests: List<mobi.giza.compose.database.model.BroadcastNostrEventRequest> = emptyList(),
+    val broadcastNostrEventRequests: List<ist.civil.compose.database.model.BroadcastNostrEventRequest> = emptyList(),
 
     @Relation(
         parentColumns = ["id"],
         entityColumns = ["chatMessageId"]
     )
-    val chatMessageNostrEventRelation: mobi.giza.compose.database.model.ChatMessageNostrEventRelation? = null,
+    val chatMessageNostrEventRelation: ist.civil.compose.database.model.ChatMessageNostrEventRelation? = null,
 
     /** Who a message this device sent was for, never the sender (docs/delivery-receipts.md, D3). */
     @Relation(
         parentColumns = ["id"],
         entityColumns = ["chatMessageId"]
     )
-    val recipients: List<mobi.giza.compose.database.model.ChatMessageRecipient> = emptyList(),
+    val recipients: List<ist.civil.compose.database.model.ChatMessageRecipient> = emptyList(),
 ) {
     /**
      * True when no relay accepted this message and every queued broadcast request ended in a
@@ -79,7 +79,7 @@ data class LocalChatMessage(
     private val attempts: List<DeliveryStatus.Attempt>
         get() = broadcastNostrEventRequests.map { DeliveryStatus.Attempt(it.nostrEventId, it.status) }
 
-    private fun mobi.giza.compose.database.model.ChatMessageRecipient.asRecipient() =
+    private fun ist.civil.compose.database.model.ChatMessageRecipient.asRecipient() =
         DeliveryStatus.Recipient(recipientPublicKey, wrapNostrEventId, confirmed = confirmedAt != null)
 
     /** What the bubble shows under a message this device sent (docs/delivery-receipts.md, D1). */
@@ -92,7 +92,7 @@ data class LocalChatMessage(
         )
 
     /** Where each recipient's copy has got to, for the message info sheet. */
-    val recipientLegs: List<Pair<mobi.giza.compose.database.model.ChatMessageRecipient, DeliveryStatus.Leg>>
+    val recipientLegs: List<Pair<ist.civil.compose.database.model.ChatMessageRecipient, DeliveryStatus.Leg>>
         get() {
             val accepted = acceptedEventIds
             val tried = attempts
@@ -103,7 +103,7 @@ data class LocalChatMessage(
      * The relay attempts that reach someone: every attempt but the sender's own NIP-17 copy, or
      * every attempt for a message sent before its recipients were recorded.
      */
-    val recipientAttempts: List<mobi.giza.compose.database.model.BroadcastNostrEventRequest>
+    val recipientAttempts: List<ist.civil.compose.database.model.BroadcastNostrEventRequest>
         get() {
             if (recipients.isEmpty()) return broadcastNostrEventRequests
             val reaching = recipients.mapNotNullTo(HashSet()) { it.wrapNostrEventId } + listOfNotNull(chatMessage.marmotGroupEventId)

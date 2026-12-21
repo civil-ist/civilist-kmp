@@ -1,4 +1,4 @@
-package mobi.giza.compose.bunker
+package ist.civil.compose.bunker
 
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
@@ -9,19 +9,19 @@ import com.vitorpamplona.quartz.nip46RemoteSigner.NostrConnectEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import kotlin.time.Clock
-import mobi.giza.compose.managers.GroupStatementRefusal
-import mobi.giza.compose.nostr.RetiredKinds
-import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
-import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
-import mobi.giza.compose.nostr.inbox.InboxSeal
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.managers.GroupStatementRefusal
+import ist.civil.compose.nostr.RetiredKinds
+import ist.civil.compose.nostr.storedsecret.StoredSecretEvents
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.frost.GovernanceStatementEvent
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.groupdm.GroupEcdhEvents
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.nostr.inbox.InboxKeyRitualEvents
+import ist.civil.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
 
 /**
  * Fail-closed security policy governing what an external NIP-46 client may ask a Giza

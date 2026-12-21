@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -41,50 +41,50 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.GroupEventProposal
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.text.ProposedEvent
-import mobi.giza.compose.ui.composable.navigation.routes.FrostSigningRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.buttons.ExtendedFab
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.composable.widgets.rememberNotifier
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.ProposeGroupEventViewModel
-import mobi.giza.compose.ui.view.state.ProposeGroupEventUIState
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.GroupEventProposal
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.text.ProposedEvent
+import ist.civil.compose.ui.composable.navigation.routes.FrostSigningRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.buttons.ExtendedFab
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.composable.widgets.rememberNotifier
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.ProposeGroupEventViewModel
+import ist.civil.compose.ui.view.state.ProposeGroupEventUIState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.a_post_needs_something_to_say
-import mobi.giza.compose.resources.an_event_is_a_json_object
-import mobi.giza.compose.resources.an_event_needs_a_kind
-import mobi.giza.compose.resources.content_must_be_text
-import mobi.giza.compose.resources.could_not_ask_the_group_to_sign_this_event
-import mobi.giza.compose.resources.eg_kind_1_tags_content
-import mobi.giza.compose.resources.kind_n
-import mobi.giza.compose.resources.kind_n_has_nowhere_to_go_on_this_screen
-import mobi.giza.compose.resources.paste_an_unsigned_event_for_the_group_to_sign
-import mobi.giza.compose.resources.propose_event
-import mobi.giza.compose.resources.tags_must_be_a_list_of_lists_of_strings
-import mobi.giza.compose.resources.that_is_not_json
-import mobi.giza.compose.resources.the_content_is_not_a_profile
-import mobi.giza.compose.resources.the_group_signs_an_event_so_it_takes_a_quorum
-import mobi.giza.compose.resources.this_group_has_no_shared_key_to_sign_an_event
-import mobi.giza.compose.resources.unsigned_event
-import mobi.giza.compose.resources.what_the_group_would_sign
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.a_post_needs_something_to_say
+import ist.civil.compose.resources.an_event_is_a_json_object
+import ist.civil.compose.resources.an_event_needs_a_kind
+import ist.civil.compose.resources.content_must_be_text
+import ist.civil.compose.resources.could_not_ask_the_group_to_sign_this_event
+import ist.civil.compose.resources.eg_kind_1_tags_content
+import ist.civil.compose.resources.kind_n
+import ist.civil.compose.resources.kind_n_has_nowhere_to_go_on_this_screen
+import ist.civil.compose.resources.paste_an_unsigned_event_for_the_group_to_sign
+import ist.civil.compose.resources.propose_event
+import ist.civil.compose.resources.tags_must_be_a_list_of_lists_of_strings
+import ist.civil.compose.resources.that_is_not_json
+import ist.civil.compose.resources.the_content_is_not_a_profile
+import ist.civil.compose.resources.the_group_signs_an_event_so_it_takes_a_quorum
+import ist.civil.compose.resources.this_group_has_no_shared_key_to_sign_an_event
+import ist.civil.compose.resources.unsigned_event
+import ist.civil.compose.resources.what_the_group_would_sign
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.database.model.title
+import ist.civil.compose.database.model.title
 
 /**
  * An unsigned event, pasted, for the group to sign.
@@ -403,7 +403,7 @@ private fun RefusalNotice(refused: GroupEventProposal.Refused) {
 @ConformancePreviews
 @Composable
 private fun ProposeGroupEventScreenPreview() {
-    GizaTheme {
+    CivilistTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             ProposeGroupEventScreen(
                 activeUserPublicKey = "",

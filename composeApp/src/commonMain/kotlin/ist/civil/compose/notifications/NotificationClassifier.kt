@@ -1,7 +1,7 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatMessage.Companion as Line
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatMessage.Companion as Line
 
 /** What kind of notification a line is, which decides its channel and its switch. D7. */
 enum class NotificationCategory {

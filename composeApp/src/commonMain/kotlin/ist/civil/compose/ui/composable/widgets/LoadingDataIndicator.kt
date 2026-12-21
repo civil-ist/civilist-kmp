@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets
+package ist.civil.compose.ui.composable.widgets
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -13,8 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 /**
  * The app's one loading state, used at 41 call sites.
@@ -69,7 +69,7 @@ fun LoadingDataIndicator(
 @ConformancePreviews
 @Composable
 private fun TransferHistoryScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             LoadingDataIndicator(
                 text = "Starting up"

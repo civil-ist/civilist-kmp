@@ -1,4 +1,4 @@
-package mobi.giza.compose.cryptography.threshold
+package ist.civil.compose.cryptography.threshold
 
 import com.vitorpamplona.crypto.kdf.Hkdf
 import fr.acinq.bitcoin.PublicKey

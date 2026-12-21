@@ -1,15 +1,15 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import com.vitorpamplona.crypto.random.RandomInstance
 
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.phoenix.managers.nostrPublicKeyHex
-import mobi.giza.compose.identity.IdentityWriter
-import mobi.giza.compose.identity.NewProfile
-import mobi.giza.compose.identity.NewProfileWriter
-import mobi.giza.compose.identity.StoredIdentity
-import mobi.giza.compose.identity.recoverycode.RecoveryCode
-import mobi.giza.compose.identity.recoverycode.RecoveryCodeKeys
+import ist.civil.compose.identity.IdentityWriter
+import ist.civil.compose.identity.NewProfile
+import ist.civil.compose.identity.NewProfileWriter
+import ist.civil.compose.identity.StoredIdentity
+import ist.civil.compose.identity.recoverycode.RecoveryCode
+import ist.civil.compose.identity.recoverycode.RecoveryCodeKeys
 
 /**
  * A profile with a backup to write down: a fresh nine-block recovery code, written with its

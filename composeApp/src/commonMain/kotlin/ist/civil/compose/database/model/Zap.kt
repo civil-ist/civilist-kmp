@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
@@ -61,9 +61,9 @@ data class Zap(
     override val viewedAt: Instant? = null,
     override val deletedAt: Instant? = null,
     override val broadcastedAt: Instant? = null,
-) : mobi.giza.compose.database.model.traits.NostrEventEntity,
-    mobi.giza.compose.database.model.traits.TimestampedEntity,
-    mobi.giza.compose.database.model.traits.LocalStoreEntity,
-    mobi.giza.compose.database.model.traits.UserViewableEntity,
-    mobi.giza.compose.database.model.traits.BroadcastableEntity,
-    mobi.giza.compose.database.model.traits.SoftDeletableEntity
+) : ist.civil.compose.database.model.traits.NostrEventEntity,
+    ist.civil.compose.database.model.traits.TimestampedEntity,
+    ist.civil.compose.database.model.traits.LocalStoreEntity,
+    ist.civil.compose.database.model.traits.UserViewableEntity,
+    ist.civil.compose.database.model.traits.BroadcastableEntity,
+    ist.civil.compose.database.model.traits.SoftDeletableEntity

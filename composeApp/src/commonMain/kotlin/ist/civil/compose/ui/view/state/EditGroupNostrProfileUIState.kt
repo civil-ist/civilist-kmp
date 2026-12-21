@@ -1,7 +1,7 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.GroupNostrProfile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.GroupNostrProfile
 
 sealed interface EditGroupNostrProfileUIState {
     data class Loaded(

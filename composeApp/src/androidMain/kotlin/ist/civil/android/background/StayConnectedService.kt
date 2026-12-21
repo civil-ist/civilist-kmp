@@ -1,4 +1,4 @@
-package mobi.giza.android.background
+package ist.civil.android.background
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -18,15 +18,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import mobi.giza.android.GizaApplication
-import mobi.giza.android.MainActivity
-import mobi.giza.android.R
-import mobi.giza.compose.AppLifecycle
-import mobi.giza.compose.identity.DefaultIdentity
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.stay_connected_channel
-import mobi.giza.compose.resources.stay_connected_notification
+import ist.civil.android.CivilistApplication
+import ist.civil.android.MainActivity
+import ist.civil.android.R
+import ist.civil.compose.AppLifecycle
+import ist.civil.compose.identity.DefaultIdentity
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.stay_connected_channel
+import ist.civil.compose.resources.stay_connected_notification
 import org.jetbrains.compose.resources.getString
 
 /**
@@ -55,7 +55,7 @@ class StayConnectedService : Service() {
         )
         AppLifecycle.keepConnected(AppLifecycle.KEEP_STAY_CONNECTED)
 
-        val runtime = (application as GizaApplication).runtime
+        val runtime = (application as CivilistApplication).runtime
         scope.launch {
             runtime.synchronization
             runtime.notary
@@ -73,7 +73,7 @@ class StayConnectedService : Service() {
 
     override fun onDestroy() {
         AppLifecycle.release(AppLifecycle.KEEP_STAY_CONNECTED)
-        val runtime = (application as GizaApplication).runtime
+        val runtime = (application as CivilistApplication).runtime
         activatedHere?.let { identity ->
             if (!AppLifecycle.isVisible.value) runtime.activeIdentity.compareAndSet(identity, null)
         }

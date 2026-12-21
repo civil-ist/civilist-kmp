@@ -1,7 +1,7 @@
-package mobi.giza.compose.database.model.types
+package ist.civil.compose.database.model.types
 
 /**
- * Where a [mobi.giza.compose.database.model.DkgSession]'s key came from.
+ * Where a [ist.civil.compose.database.model.DkgSession]'s key came from.
  *
  * A dealt key is a secret a member stored with the group (docs/group-stored-secrets.md, D1).
  * It is a `DkgSession` row so that signing, generations and wiping all work on it unchanged,

@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity
+package ist.civil.compose.identity
 
 import com.vitorpamplona.crypto.random.RandomInstance
 
@@ -32,13 +32,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.GENESIS_AT
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.UnsignedNostrEvent
-import mobi.giza.compose.database.model.intermdiate.LocalAccount
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.view.model.NavigationViewModel
-import mobi.giza.compose.ui.view.state.NavigationUIState
+import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.UnsignedNostrEvent
+import ist.civil.compose.database.model.intermdiate.LocalAccount
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.view.model.NavigationViewModel
+import ist.civil.compose.ui.view.state.NavigationUIState
 
 /**
  * The path a user takes, end to end, with the network faked at the repository.

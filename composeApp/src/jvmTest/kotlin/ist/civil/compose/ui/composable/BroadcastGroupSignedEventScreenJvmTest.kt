@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,20 +19,20 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.displayUrl
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.exceptions.NostrPublishException
-import mobi.giza.compose.network.dto.RelayDTO
-import mobi.giza.compose.network.relays.EventPublishTransport
-import mobi.giza.compose.network.relays.NostrPublishResult
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.ui.composable.widgets.ProvideSnackbarHost
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.state.BroadcastGroupSignedEventUIState
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.exceptions.NostrPublishException
+import ist.civil.compose.network.dto.RelayDTO
+import ist.civil.compose.network.relays.EventPublishTransport
+import ist.civil.compose.network.relays.NostrPublishResult
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.ui.composable.widgets.ProvideSnackbarHost
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.state.BroadcastGroupSignedEventUIState
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -189,7 +189,7 @@ class BroadcastGroupSignedEventScreenJvmTest {
         assertions: ComposeUiTest.() -> Unit
     ) = runDesktopComposeUiTest(width = 400, height = 3000) {
         setContent {
-            GizaTheme {
+            CivilistTheme {
                 ProvideSnackbarHost {
                     Box(modifier = Modifier.fillMaxSize()) {
                         BroadcastGroupSignedEventScreen(

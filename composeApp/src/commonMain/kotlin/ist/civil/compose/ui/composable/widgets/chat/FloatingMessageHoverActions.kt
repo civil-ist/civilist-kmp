@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.chat
+package ist.civil.compose.ui.composable.widgets.chat
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -31,12 +31,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.add_reaction
-import mobi.giza.compose.resources.copy_message
-import mobi.giza.compose.resources.reply
-import mobi.giza.compose.resources.reply_in_thread
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.add_reaction
+import ist.civil.compose.resources.copy_message
+import ist.civil.compose.resources.reply
+import ist.civil.compose.resources.reply_in_thread
+import ist.civil.compose.ui.theme.spacing
 import org.jetbrains.compose.resources.stringResource
 
 internal const val FLOATING_HOVER_ACTIONS_TAG = "floating_hover_actions"

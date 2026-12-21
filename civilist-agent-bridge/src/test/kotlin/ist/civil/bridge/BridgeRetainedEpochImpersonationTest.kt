@@ -1,4 +1,4 @@
-package mobi.giza.bridge
+package ist.civil.bridge
 
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.marmot.GroupEventResult
@@ -40,8 +40,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.extensions.exporterSecret
-import mobi.giza.compose.managers.RetainedEpochAppGuard
+import ist.civil.compose.extensions.exporterSecret
+import ist.civil.compose.managers.RetainedEpochAppGuard
 
 @OptIn(ExperimentalEncodingApi::class)
 class BridgeRetainedEpochImpersonationTest {

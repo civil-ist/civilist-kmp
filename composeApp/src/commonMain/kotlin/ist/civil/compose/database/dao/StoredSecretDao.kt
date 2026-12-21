@@ -1,16 +1,16 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Query
 import androidx.room3.Upsert
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
-import mobi.giza.compose.database.model.StoredSecret
-import mobi.giza.compose.database.model.StoredSecretHolder
-import mobi.giza.compose.database.model.StoredSecretRecovery
-import mobi.giza.compose.database.model.StoredSecretRecoveryAnswer
-import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
-import mobi.giza.compose.database.model.types.StoredSecretState
+import ist.civil.compose.database.model.StoredSecret
+import ist.civil.compose.database.model.StoredSecretHolder
+import ist.civil.compose.database.model.StoredSecretRecovery
+import ist.civil.compose.database.model.StoredSecretRecoveryAnswer
+import ist.civil.compose.database.model.types.StoredSecretRecoveryState
+import ist.civil.compose.database.model.types.StoredSecretState
 
 /** The secrets stored with a group, as this device holds them (docs/group-stored-secrets.md). */
 @Dao

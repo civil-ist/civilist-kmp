@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -18,20 +18,20 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.ConfederationFixture
-import mobi.giza.compose.database.GENESIS_AT
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
-import mobi.giza.compose.nostr.inbox.InboxReplyManifest
-import mobi.giza.compose.nostr.inbox.InboxSeal
-import mobi.giza.compose.nostr.inbox.InboxWire
-import mobi.giza.compose.nostr.inbox.InboxWrap
+import ist.civil.compose.ConfederationFixture
+import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.nostr.inbox.InboxReplyManifest
+import ist.civil.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.nostr.inbox.InboxWire
+import ist.civil.compose.nostr.inbox.InboxWrap
 
 /**
  * What docs/confederation-without-coordinator.md rests on, checked before anything is built on it
@@ -43,7 +43,7 @@ class ConfederationWithoutCoordinatorPremiseJvmTest {
     private val hostSecrets = ConfederationFixture.hostSecrets
     private fun seed(tag: Int, i: Int) = ConfederationFixture.seed(tag, i)
 
-    private val databases = mutableListOf<GizaDatabase>()
+    private val databases = mutableListOf<CivilistDatabase>()
     private var harness: GroupInboxHarness? = null
 
     @AfterTest
@@ -81,7 +81,7 @@ class ConfederationWithoutCoordinatorPremiseJvmTest {
     fun `two people making the ceremony's room get the same room`() = runBlocking {
         val people = (1..4).map { PrivateKey(ByteArray(32).also { b -> b[0] = 0x31; b[31] = it.toByte() }).publicKey().xOnly().value.toHex() }
         val ids = people.take(2).map { me ->
-            val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>()).also { databases += it }
+            val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>()).also { databases += it }
             people.forEach { key ->
                 val eventId = "f$key".take(64)
                 db.nostrEventDao().insert(NostrEvent(id = eventId, pubKey = key, kind = 0, tags = emptyArray(), content = "{}", sig = "", createdAt = GENESIS_AT))
@@ -159,9 +159,9 @@ class ConfederationWithoutCoordinatorPremiseJvmTest {
         val aInbox = ByteArray(32).also { it[0] = 0x62; it[31] = 1 }
         val now = kotlin.time.Clock.System.now().epochSeconds
         val admins = (1..2).map { InboxWire.publicKeyOf(ByteArray(32).also { b -> b[0] = 0x63; b[31] = it.toByte() }) }
-        val rumor = mobi.giza.compose.nostr.confederation.ConfederationStatements.proposal(
+        val rumor = ist.civil.compose.nostr.confederation.ConfederationStatements.proposal(
             aGroup, listOf(b.roomId), 2, "Atlas", "ab".repeat(32), now + 1000,
-            mobi.giza.compose.nostr.confederation.ConfederationAdminList.ofV2(null, aGroup, 2, admins)!!, now,
+            ist.civil.compose.nostr.confederation.ConfederationAdminList.ofV2(null, aGroup, 2, admins)!!, now,
         )
         val seal = signed(aSigner, InboxSeal.template(rumor, aInbox, bInbox, now - 60))
         val wrap = InboxWrap.wrap(seal, b.roomId, bInbox)

@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.confederation
+package ist.civil.compose.nostr.confederation
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import fr.acinq.bitcoin.ByteVector32
@@ -13,9 +13,9 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
-import mobi.giza.compose.ConfederationFixture
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.SharedKeyDerivation
+import ist.civil.compose.ConfederationFixture
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.SharedKeyDerivation
 
 /**
  * The roster every participant derives on its own (docs/confederation.md, Phase 10): it parses as

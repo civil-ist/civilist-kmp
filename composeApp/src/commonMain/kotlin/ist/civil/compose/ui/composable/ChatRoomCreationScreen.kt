@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,25 +26,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.view.model.ChatRoomCreationViewModel
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.view.model.ChatRoomCreationViewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.choose_who_to_chat_with
-import mobi.giza.compose.resources.enter_the_name_you_want_to_use_for_your
-import mobi.giza.compose.resources.name_eg_group_discussions
-import mobi.giza.compose.resources.new_chat
-import mobi.giza.compose.resources.this_will_be_shown_when_people_open_the_chat
-import mobi.giza.compose.resources.this_will_be_the_display_name_for_this_chat
-import mobi.giza.compose.resources.what_should_people_know_about_you
-import mobi.giza.compose.resources.what_will_be_discussed_in_this_chat_room
+import ist.civil.compose.resources.choose_who_to_chat_with
+import ist.civil.compose.resources.enter_the_name_you_want_to_use_for_your
+import ist.civil.compose.resources.name_eg_group_discussions
+import ist.civil.compose.resources.new_chat
+import ist.civil.compose.resources.this_will_be_shown_when_people_open_the_chat
+import ist.civil.compose.resources.this_will_be_the_display_name_for_this_chat
+import ist.civil.compose.resources.what_should_people_know_about_you
+import ist.civil.compose.resources.what_will_be_discussed_in_this_chat_room
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -190,7 +190,7 @@ fun ChatRoomCreationScreen(
 @ConformancePreviews
 @Composable
 private fun LoadingScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {

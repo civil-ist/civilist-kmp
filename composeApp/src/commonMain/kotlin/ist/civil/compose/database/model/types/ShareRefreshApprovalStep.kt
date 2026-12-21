@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model.types
+package ist.civil.compose.database.model.types
 
 /**
  * Everything a share refresh has ever asked a recipient. One step is still

@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -9,20 +9,20 @@ import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.crypto.frost.Frost
 import fr.acinq.bitcoin.crypto.frost.KeyMaterial
 import kotlin.time.Clock
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
 
 /**
  * One keyed group of three on one device at a time: a proposal made on one member's device is
@@ -53,7 +53,7 @@ class SigningProposalHarness(
     val members = names.map { it.repeat(64).take(64) }
     private val hostKeys = names.indices.map { "2${('a' + it)}".padEnd(66, '0') }
 
-    lateinit var db: GizaDatabase
+    lateinit var db: CivilistDatabase
         private set
     lateinit var room: LocalChatRoom
         private set
@@ -66,9 +66,9 @@ class SigningProposalHarness(
      * Opens [owner]'s device: a fresh database holding the room and a completed ceremony.
      * [prepare] runs on it before it is returned, for whatever else the device should hold.
      */
-    suspend fun openDevice(owner: HexKey, prepare: suspend (GizaDatabase) -> Unit = {}): GizaDatabase {
+    suspend fun openDevice(owner: HexKey, prepare: suspend (CivilistDatabase) -> Unit = {}): CivilistDatabase {
         close()
-        db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        db = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
         val index = members.indexOf(owner)
         val nostrEventId = "e$owner".take(64)
@@ -127,8 +127,8 @@ class SigningProposalHarness(
      */
     suspend fun propose(
         proposer: HexKey,
-        prepare: suspend (GizaDatabase) -> Unit = {},
-        propose: suspend (GizaDatabase, LocalChatRoom) -> FrostSigningSession,
+        prepare: suspend (CivilistDatabase) -> Unit = {},
+        propose: suspend (CivilistDatabase, LocalChatRoom) -> FrostSigningSession,
     ): Sent {
         openDevice(proposer, prepare)
         val session = propose(db, room)
@@ -139,7 +139,7 @@ class SigningProposalHarness(
     }
 
     /** Opens [recipient]'s device and hands it [sent], as the inbound path would. */
-    suspend fun deliver(sent: Sent, recipient: HexKey, prepare: suspend (GizaDatabase) -> Unit = {}) {
+    suspend fun deliver(sent: Sent, recipient: HexKey, prepare: suspend (CivilistDatabase) -> Unit = {}) {
         openDevice(recipient, prepare)
         FrostSigningManager.processSigningPayload(
             database = db,

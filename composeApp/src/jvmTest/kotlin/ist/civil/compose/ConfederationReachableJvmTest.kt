@@ -1,4 +1,4 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 import fr.acinq.bitcoin.ByteVector
 import fr.acinq.bitcoin.ByteVector32
@@ -10,7 +10,7 @@ import fr.acinq.bitcoin.crypto.confederation.ConfederationSignerSelection
 import fr.acinq.bitcoin.crypto.confederation.ConfederationSigning
 import fr.acinq.bitcoin.crypto.confederation.ConfederationSigningSession
 import fr.acinq.bitcoin.crypto.confederation.ConfederationTweak
-import mobi.giza.compose.managers.SharedKeyDerivation
+import ist.civil.compose.managers.SharedKeyDerivation
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

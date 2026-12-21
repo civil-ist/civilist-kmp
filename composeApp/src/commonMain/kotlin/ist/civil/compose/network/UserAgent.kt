@@ -1,4 +1,4 @@
-package mobi.giza.compose.network
+package ist.civil.compose.network
 
 object UserAgent {
     const val APP_NAME = "Giza"

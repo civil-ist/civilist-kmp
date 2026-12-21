@@ -1,6 +1,6 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
-import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
+import ist.civil.compose.nostr.confederation.ConfederationSigningEvents
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -12,21 +12,21 @@ import fr.acinq.bitcoin.Crypto
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.crypto.frost.Frost
 import fr.acinq.bitcoin.crypto.frost.KeyMaterial
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.inbox.InboxKeyRitualEvents
 
 /**
  * One keyed group, a device per member, for the group inbox's tests (docs/group-inbox.md).
@@ -83,7 +83,7 @@ class GroupInboxHarness(
         ExperimentalFeatures.groupInboxOverride = null
     }
 
-    inner class Device(val name: String, val publicKey: HexKey, val secret: ByteArray, val db: GizaDatabase) {
+    inner class Device(val name: String, val publicKey: HexKey, val secret: ByteArray, val db: CivilistDatabase) {
         /** Inner events already handed to this device, so a pump terminates. */
         val received = mutableSetOf<String>()
 
@@ -99,7 +99,7 @@ class GroupInboxHarness(
 
     suspend fun device(name: String): Device {
         val publicKey = keyOf.getValue(name)
-        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
         everyone.forEach { member ->
             val eventId = "e$member".take(64)
@@ -146,7 +146,7 @@ class GroupInboxHarness(
 
     /** The kinds [pump] carries between devices. */
     var carried: Set<Int> = FrostSigningEvents.ALL + InboxKeyRitualEvents.ALL + ConfederationSigningEvents.CARRIED +
-        mobi.giza.compose.nostr.confederation.ConfederationRitualEvents.CARRIED
+        ist.civil.compose.nostr.confederation.ConfederationRitualEvents.CARRIED
 
     private suspend fun outbox(device: Device): List<MarmotInnerEvent> =
         device.db.marmotInnerEventDao()
@@ -180,7 +180,7 @@ class GroupInboxHarness(
                         row.kind == ConfederationSigningEvents.CARRIED ->
                             ConfederationSigningManager.process(to.db, room, event, to.publicKey, to.secret)
                         // And its key ceremony (docs/confederation-dkg-inboxes.md, Phase 5).
-                        row.kind == mobi.giza.compose.nostr.confederation.ConfederationRitualEvents.CARRIED ->
+                        row.kind == ist.civil.compose.nostr.confederation.ConfederationRitualEvents.CARRIED ->
                             ConfederationRitualManager.processFromRoom(to.db, room, event, to.publicKey, to.secret)
                     }
                 }

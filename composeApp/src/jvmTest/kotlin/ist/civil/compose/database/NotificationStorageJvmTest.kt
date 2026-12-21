@@ -1,4 +1,4 @@
-package mobi.giza.compose.database
+package ist.civil.compose.database
 
 import androidx.room3.Room
 import kotlin.test.AfterTest
@@ -11,11 +11,11 @@ import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
 
 /**
  * Read marks, the notification cursor and the ledger, over the app's own schema.
@@ -23,7 +23,7 @@ import mobi.giza.compose.database.model.Profile
  */
 class NotificationStorageJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
     private val dao = db.notificationDao()
 
     @AfterTest
@@ -88,7 +88,7 @@ class NotificationStorageJvmTest {
 
         line()
         assertEquals(1, dao.unreadCount(roomOne))
-        assertEquals(listOf(mobi.giza.compose.database.dao.RoomUnread(roomOne, 1, ChatRoom.NOTIFICATIONS_ALL)), dao.observeUnreadCounts(user).first())
+        assertEquals(listOf(ist.civil.compose.database.dao.RoomUnread(roomOne, 1, ChatRoom.NOTIFICATIONS_ALL)), dao.observeUnreadCounts(user).first())
     }
 
     @Test

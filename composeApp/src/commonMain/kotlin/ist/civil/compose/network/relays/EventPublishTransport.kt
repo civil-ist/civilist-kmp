@@ -1,8 +1,8 @@
-package mobi.giza.compose.network.relays
+package ist.civil.compose.network.relays
 
 import kotlinx.coroutines.flow.Flow
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.network.dto.RelayDTO
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.network.dto.RelayDTO
 
 /**
  * The slice of the relay layer a one-off publish needs.
@@ -28,6 +28,6 @@ interface EventPublishTransport {
      *
      * @see RelayPool.publishEvent
      */
-    @Throws(mobi.giza.compose.exceptions.NostrPublishException::class, kotlin.coroutines.cancellation.CancellationException::class)
+    @Throws(ist.civil.compose.exceptions.NostrPublishException::class, kotlin.coroutines.cancellation.CancellationException::class)
     suspend fun publishEvent(nostrEvent: NostrEvent, relays: Set<RelayDTO>): Flow<NostrPublishResult>
 }

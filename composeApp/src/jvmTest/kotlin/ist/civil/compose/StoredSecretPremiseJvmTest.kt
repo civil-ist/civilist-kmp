@@ -1,4 +1,4 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 import com.vitorpamplona.quartz.nip44Encryption.Nip44v2
 import fr.acinq.bitcoin.ByteVector32
@@ -9,13 +9,13 @@ import fr.acinq.bitcoin.crypto.dkg.chill.ChillDKG
 import fr.acinq.bitcoin.crypto.frost.Frost
 import fr.acinq.bitcoin.crypto.frost.FrostRefresh
 import fr.acinq.bitcoin.crypto.frost.KeyMaterial
-import mobi.giza.compose.cryptography.threshold.Dleq
-import mobi.giza.compose.cryptography.threshold.EcdhPartial
-import mobi.giza.compose.cryptography.threshold.NpubTweak
-import mobi.giza.compose.cryptography.threshold.ThresholdEcdh
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.SharedKeyDerivation
-import mobi.giza.compose.nostr.RetiredKinds
+import ist.civil.compose.cryptography.threshold.Dleq
+import ist.civil.compose.cryptography.threshold.EcdhPartial
+import ist.civil.compose.cryptography.threshold.NpubTweak
+import ist.civil.compose.cryptography.threshold.ThresholdEcdh
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.SharedKeyDerivation
+import ist.civil.compose.nostr.RetiredKinds
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

@@ -1,4 +1,4 @@
-package mobi.giza.bridge.e2e
+package ist.civil.bridge.e2e
 
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
@@ -22,10 +22,10 @@ import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import com.vitorpamplona.quartz.utils.TimeUtils
 import com.vitorpamplona.mls.group.MlsGroup
-import mobi.giza.compose.extensions.exporterSecret
-import mobi.giza.compose.managers.roomId
-import mobi.giza.compose.managers.routingId
-import mobi.giza.bridge.KtorBridgeNostrTransport
+import ist.civil.compose.extensions.exporterSecret
+import ist.civil.compose.managers.roomId
+import ist.civil.compose.managers.routingId
+import ist.civil.bridge.KtorBridgeNostrTransport
 import java.nio.file.Path
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi

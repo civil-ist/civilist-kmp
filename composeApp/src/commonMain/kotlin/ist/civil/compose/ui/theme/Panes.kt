@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.theme
+package ist.civil.compose.ui.theme
 
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp

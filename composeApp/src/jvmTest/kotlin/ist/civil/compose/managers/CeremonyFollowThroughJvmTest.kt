@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -12,21 +12,21 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.types.DkgApprovalStep
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.managers.GroupFixtures.keyMaterial
-import mobi.giza.compose.managers.GroupFixtures.owner
-import mobi.giza.compose.managers.GroupFixtures.roomOf
-import mobi.giza.compose.managers.GroupFixtures.thresholdKeyOf
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
-import mobi.giza.compose.repository.ChatRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.managers.GroupFixtures.keyMaterial
+import ist.civil.compose.managers.GroupFixtures.owner
+import ist.civil.compose.managers.GroupFixtures.roomOf
+import ist.civil.compose.managers.GroupFixtures.thresholdKeyOf
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.repository.ChatRepository
 
 /**
  * A finished ceremony taken on to a working room by the coordinator's device, with
@@ -39,7 +39,7 @@ import mobi.giza.compose.repository.ChatRepository
  */
 class CeremonyFollowThroughJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
     @AfterTest
     fun closeDb() = db.close()
@@ -111,7 +111,7 @@ class CeremonyFollowThroughJvmTest {
         )
     }
 
-    private suspend fun next(session: DkgSession, database: GizaDatabase = db) =
+    private suspend fun next(session: DkgSession, database: CivilistDatabase = db) =
         CeremonyFollowThrough.takeNextStep(database, chatRepository, session, KeyPair())
 
     /**
@@ -267,13 +267,13 @@ class CeremonyFollowThroughJvmTest {
         assertTrue(created.isEmpty())
     }
 
-    private suspend fun keyStateSessions(database: GizaDatabase, roomId: String, dkgSessionId: String) =
+    private suspend fun keyStateSessions(database: CivilistDatabase, roomId: String, dkgSessionId: String) =
         sessionsCarrying(database, roomId, GroupKeyStateEvent.KIND) {
             GroupKeyStateEvent.parseDkgSessionId(it.tags) == dkgSessionId
         }
 
     private suspend fun sessionsCarrying(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         roomId: String,
         kind: Int,
         about: (Event) -> Boolean = { true },

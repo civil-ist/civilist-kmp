@@ -1,4 +1,4 @@
-package mobi.giza.compose.repository
+package ist.civil.compose.repository
 
 import com.vitorpamplona.quartz.nip19Bech32.toNsec
 import com.vitorpamplona.quartz.nip51Lists.relayLists.FavoriteRelayListEvent
@@ -10,9 +10,9 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import mobi.giza.compose.cryptography.signOrThrow
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.network.asClientTag
+import ist.civil.compose.cryptography.signOrThrow
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.network.asClientTag
 
 /**
  * As seen in Primal
@@ -36,10 +36,10 @@ class NostrNotaryRepository(
     private val _responses = Channel<SignResult>()
     private fun setResponse(response: SignResult) = scope.launch { _responses.send(response) }
 
-    suspend fun signNostrEvent(unsignedNostrEvent: mobi.giza.compose.database.model.UnsignedNostrEvent): SignResult {
+    suspend fun signNostrEvent(unsignedNostrEvent: ist.civil.compose.database.model.UnsignedNostrEvent): SignResult {
         val result = try {
             signNostrEvent(publicKey = unsignedNostrEvent.pubKey, event = unsignedNostrEvent)
-        } catch (error: mobi.giza.compose.exceptions.SignatureException) {
+        } catch (error: ist.civil.compose.exceptions.SignatureException) {
             return SignResult.Rejected(error)
         }
 
@@ -53,24 +53,24 @@ class NostrNotaryRepository(
         }
     }
 
-    fun verifySignature(nostrEvent: mobi.giza.compose.database.model.NostrEvent): Boolean {
+    fun verifySignature(nostrEvent: ist.civil.compose.database.model.NostrEvent): Boolean {
         throw NotImplementedError()
     }
 
-    fun onSuccess(nostrEvent: mobi.giza.compose.database.model.NostrEvent) {
+    fun onSuccess(nostrEvent: ist.civil.compose.database.model.NostrEvent) {
         setResponse(SignResult.Signed(nostrEvent))
     }
 
     fun onFailure() {
-        setResponse(SignResult.Rejected(mobi.giza.compose.exceptions.SigningRejectedException()))
+        setResponse(SignResult.Rejected(ist.civil.compose.exceptions.SigningRejectedException()))
     }
 
     private fun findNsecOrThrow(activeUserPublicKey: String): String =
         runCatching {
             activeIdentityStateFlow.value?.nostrPrivateKey?.value?.toByteArray()?.toNsec()
-        }.getOrNull() ?: throw mobi.giza.compose.exceptions.SigningKeyNotFoundException()
+        }.getOrNull() ?: throw ist.civil.compose.exceptions.SigningKeyNotFoundException()
 
-    private fun signNostrEvent(publicKey: String, event: mobi.giza.compose.database.model.UnsignedNostrEvent): mobi.giza.compose.database.model.NostrEvent {
+    private fun signNostrEvent(publicKey: String, event: ist.civil.compose.database.model.UnsignedNostrEvent): ist.civil.compose.database.model.NostrEvent {
         val isExternalSignerLogin = runCatching {
 //            credentialsStore.isExternalSignerCredential(npub = publicKey.hexToNpubHrp())
             false
@@ -83,9 +83,9 @@ class NostrNotaryRepository(
         return event.signOrThrow(nsec = findNsecOrThrow(publicKey))
     }
 
-    suspend fun signRelayListMetadata(userId: String, relays: List<mobi.giza.compose.network.dto.RelayDTO>): SignResult {
+    suspend fun signRelayListMetadata(userId: String, relays: List<ist.civil.compose.network.dto.RelayDTO>): SignResult {
         return signNostrEvent(
-            unsignedNostrEvent = mobi.giza.compose.database.model.UnsignedNostrEvent(
+            unsignedNostrEvent = ist.civil.compose.database.model.UnsignedNostrEvent(
                 pubKey = userId,
                 content = "",
                 kind = FavoriteRelayListEvent.KIND,
@@ -100,20 +100,20 @@ class NostrNotaryRepository(
                         }
                     )
                 }
-                    .toTypedArray() + listOf(mobi.giza.compose.network.UserAgent.CLIENT_NAME.asClientTag()),
+                    .toTypedArray() + listOf(ist.civil.compose.network.UserAgent.CLIENT_NAME.asClientTag()),
             ),
         )
     }
 
     sealed class NotarySideEffect {
-        data class RequestSignature(val unsignedEvent: mobi.giza.compose.database.model.UnsignedNostrEvent) : NotarySideEffect()
+        data class RequestSignature(val unsignedEvent: ist.civil.compose.database.model.UnsignedNostrEvent) : NotarySideEffect()
     }
 
     sealed class SignResult {
-        data class Signed(val event: mobi.giza.compose.database.model.NostrEvent) : SignResult()
-        data class Rejected(val error: mobi.giza.compose.exceptions.SignatureException) : SignResult()
+        data class Signed(val event: ist.civil.compose.database.model.NostrEvent) : SignResult()
+        data class Rejected(val error: ist.civil.compose.exceptions.SignatureException) : SignResult()
 
-        fun unwrapOrThrow(onFailure: ((mobi.giza.compose.exceptions.SignatureException) -> Unit)? = null): mobi.giza.compose.database.model.NostrEvent =
+        fun unwrapOrThrow(onFailure: ((ist.civil.compose.exceptions.SignatureException) -> Unit)? = null): ist.civil.compose.database.model.NostrEvent =
             when (this) {
                 is Rejected -> {
                     onFailure?.invoke(this.error)
@@ -125,7 +125,7 @@ class NostrNotaryRepository(
                 }
             }
 
-        fun getOrNull(onFailure: ((mobi.giza.compose.exceptions.SignatureException) -> Unit)? = null): mobi.giza.compose.database.model.NostrEvent? =
+        fun getOrNull(onFailure: ((ist.civil.compose.exceptions.SignatureException) -> Unit)? = null): ist.civil.compose.database.model.NostrEvent? =
             when (this) {
                 is Rejected -> {
                     onFailure?.invoke(this.error)

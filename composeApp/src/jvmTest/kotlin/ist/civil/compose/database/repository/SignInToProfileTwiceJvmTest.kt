@@ -1,13 +1,13 @@
-package mobi.giza.compose.database.repository
+package ist.civil.compose.database.repository
 
 import androidx.room3.Room
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.GENESIS_AT
-import mobi.giza.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.builder.getRoomDatabase
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -24,8 +24,8 @@ import kotlin.test.assertEquals
  */
 class SignInToProfileTwiceJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val db: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
     private val scope = CoroutineScope(Job())
     private val repository = DatabaseNostrRepository(db, scope)

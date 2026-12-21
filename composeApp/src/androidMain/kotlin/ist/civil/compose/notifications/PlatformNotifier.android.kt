@@ -1,4 +1,4 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import android.Manifest
 import android.app.NotificationChannel
@@ -21,9 +21,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
-import mobi.giza.android.MainActivity
-import mobi.giza.android.R
-import mobi.giza.compose.PlatformContext
+import ist.civil.android.MainActivity
+import ist.civil.android.R
+import ist.civil.compose.PlatformContext
 
 actual fun platformNotifier(platformContext: PlatformContext): PlatformNotifier =
     AndroidNotifier(platformContext.applicationContext)

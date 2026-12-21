@@ -39,7 +39,7 @@ jobs:
       - name: Bridge tests and conformance audits
         run: |
           ./gradlew \
-            :giza-agent-bridge:test \
+            :civilist-agent-bridge:test \
             :composeApp:assembleDebugAndroidTest \
             :composeApp:m3Audit :composeApp:brandAudit :composeApp:walletAudit :composeApp:magpieLockAudit \
             -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:native:buildSecp256k1LinuxArm64 \
@@ -50,7 +50,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bridge-test-results-${{ github.run_id }}-${{ github.run_attempt }}
-          path: giza-agent-bridge/build/test-results/test/
+          path: civilist-agent-bridge/build/test-results/test/
           if-no-files-found: warn
           retention-days: 7
 
@@ -89,8 +89,8 @@ jobs:
 
       - name: Live relay scenarios
         run: |
-          ./gradlew :giza-agent-bridge:test \
-            --tests 'mobi.giza.bridge.e2e.LiveRelayScenariosTest' \
+          ./gradlew :civilist-agent-bridge:test \
+            --tests 'ist.civil.bridge.e2e.LiveRelayScenariosTest' \
             -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:native:buildSecp256k1LinuxArm64 \
             -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 
@@ -99,7 +99,7 @@ jobs:
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
 
-          suite = ET.parse('giza-agent-bridge/build/test-results/test/TEST-mobi.giza.bridge.e2e.LiveRelayScenariosTest.xml').getroot()
+          suite = ET.parse('civilist-agent-bridge/build/test-results/test/TEST-ist.civil.bridge.e2e.LiveRelayScenariosTest.xml').getroot()
           assert suite.attrib['tests'] == '9', suite.attrib
           assert suite.attrib['skipped'] == '0', suite.attrib
           PY
@@ -110,7 +110,7 @@ jobs:
         with:
           name: live-wok-test-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            giza-agent-bridge/build/test-results/test/
+            civilist-agent-bridge/build/test-results/test/
             /tmp/giza-e2e-wok-*/wok.log
           if-no-files-found: warn
           retention-days: 7

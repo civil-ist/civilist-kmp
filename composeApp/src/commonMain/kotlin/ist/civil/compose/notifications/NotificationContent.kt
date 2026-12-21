@@ -1,9 +1,9 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.title
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.title
 
 /**
  * The words a notification is built from that are not anybody's message: read from the string
@@ -104,7 +104,7 @@ object NotificationContent {
                     text = when {
                         category == NotificationCategory.Messages && !showMessageText -> strings.newMessage
                         line.messageType == ChatMessage.TYPE_AGENT_APPROVAL ->
-                            mobi.giza.compose.nostr.AgentApprovals.previewText(line.content)
+                            ist.civil.compose.nostr.AgentApprovals.previewText(line.content)
                         else -> line.content
                     },
                     at = line.createdAt,

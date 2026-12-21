@@ -1,4 +1,4 @@
-package mobi.giza.compose.cryptography.threshold
+package ist.civil.compose.cryptography.threshold
 
 import com.vitorpamplona.quartz.nip44Encryption.Nip44v2
 import fr.acinq.bitcoin.ByteVector32
@@ -14,8 +14,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.SharedKeyDerivation
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.SharedKeyDerivation
 
 /**
  * Phase 2 of docs/group-threshold-ecdh.md: the arithmetic, alone, against quartz's NIP-44.
@@ -198,7 +198,7 @@ class ThresholdEcdhJvmTest {
     @Test
     fun `nothing in the package can build the group's secret`() {
         val root = File("src").takeIf { it.resolve("commonMain").isDirectory } ?: File("composeApp/src")
-        val sources = root.resolve("commonMain/kotlin/mobi/giza/compose/cryptography/threshold")
+        val sources = root.resolve("commonMain/kotlin/ist/civil/compose/cryptography/threshold")
             .listFiles { f -> f.extension == "kt" }!!.associate { it.name to it.readText() }
         assertTrue(sources.isNotEmpty())
         sources.forEach { (name, text) ->

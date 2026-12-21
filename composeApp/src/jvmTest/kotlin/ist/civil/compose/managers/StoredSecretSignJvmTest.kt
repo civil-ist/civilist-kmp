@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -13,12 +13,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.model.StoredSecret
-import mobi.giza.compose.database.model.types.StoredSecretState
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.storedsecret.StoredSecretType
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.model.StoredSecret
+import ist.civil.compose.database.model.types.StoredSecretState
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.storedsecret.StoredSecretType
 
 /**
  * Phase 7 of docs/group-stored-secrets.md: the group signing as a stored nsec (D8), with the

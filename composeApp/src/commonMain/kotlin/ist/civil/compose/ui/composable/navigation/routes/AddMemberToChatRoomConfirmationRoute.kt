@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.navigation.routes
+package ist.civil.compose.ui.composable.navigation.routes
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.serialization.Serializable

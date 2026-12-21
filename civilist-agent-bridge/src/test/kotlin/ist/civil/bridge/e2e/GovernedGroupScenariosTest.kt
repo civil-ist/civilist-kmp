@@ -1,4 +1,4 @@
-package mobi.giza.bridge.e2e
+package ist.civil.bridge.e2e
 
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
@@ -18,15 +18,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.extensions.exporterSecret
-import mobi.giza.compose.managers.GovernanceGate
-import mobi.giza.compose.managers.GovernanceMarker
-import mobi.giza.compose.managers.KeyedRoomPathParser
-import mobi.giza.compose.managers.MarmotRoomIdentity
-import mobi.giza.compose.managers.routingId
-import mobi.giza.compose.nostr.frost.GovernanceCarrierEvent
-import mobi.giza.compose.nostr.frost.GovernanceChange
-import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
+import ist.civil.compose.extensions.exporterSecret
+import ist.civil.compose.managers.GovernanceGate
+import ist.civil.compose.managers.GovernanceMarker
+import ist.civil.compose.managers.KeyedRoomPathParser
+import ist.civil.compose.managers.MarmotRoomIdentity
+import ist.civil.compose.managers.routingId
+import ist.civil.compose.nostr.frost.GovernanceCarrierEvent
+import ist.civil.compose.nostr.frost.GovernanceChange
+import ist.civil.compose.nostr.frost.GovernanceStatementEvent
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 
 /**

@@ -1,21 +1,21 @@
-package mobi.giza.compose.repository
+package ist.civil.compose.repository
 
-import mobi.giza.compose.database.model.BroadcastNostrEventReceipt
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.Connection
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.RecentSearch
-import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
-import mobi.giza.compose.database.model.UnsignedNostrEvent
-import mobi.giza.compose.database.model.intermdiate.LocalAccount
-import mobi.giza.compose.database.model.intermdiate.LocalBroadcastNostrEventRequest
-import mobi.giza.compose.database.model.intermdiate.LocalNostrEvent
-import mobi.giza.compose.database.model.intermdiate.LocalProfile
-import mobi.giza.compose.database.model.intermdiate.LocalProfileWithFollowers
-import mobi.giza.compose.database.model.intermdiate.LocalProfileWithFollowing
-import mobi.giza.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.database.model.BroadcastNostrEventReceipt
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.Connection
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.RecentSearch
+import ist.civil.compose.database.model.SynchronizeNostrEventRequest
+import ist.civil.compose.database.model.UnsignedNostrEvent
+import ist.civil.compose.database.model.intermdiate.LocalAccount
+import ist.civil.compose.database.model.intermdiate.LocalBroadcastNostrEventRequest
+import ist.civil.compose.database.model.intermdiate.LocalNostrEvent
+import ist.civil.compose.database.model.intermdiate.LocalProfile
+import ist.civil.compose.database.model.intermdiate.LocalProfileWithFollowers
+import ist.civil.compose.database.model.intermdiate.LocalProfileWithFollowing
+import ist.civil.compose.database.model.types.SynchronizationFilter
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -263,7 +263,7 @@ interface NostrRepository {
 
     suspend fun removeRecentSearch(recentSearch: RecentSearch)
 
-    suspend fun saveSearchQuery(query: String, synchronizationFilterArray: mobi.giza.compose.database.model.typealiases.SynchronizationFilterArray? = null)
+    suspend fun saveSearchQuery(query: String, synchronizationFilterArray: ist.civil.compose.database.model.typealiases.SynchronizationFilterArray? = null)
 
     suspend fun rescheduleBroadcastNostrEventRequests(broadcastNostrEventRequests: List<BroadcastNostrEventRequest>)
 
@@ -498,7 +498,7 @@ interface NostrRepository {
 
             override suspend fun saveSearchQuery(
                 query: String,
-                synchronizationFilterArray: mobi.giza.compose.database.model.typealiases.SynchronizationFilterArray?
+                synchronizationFilterArray: ist.civil.compose.database.model.typealiases.SynchronizationFilterArray?
             ) {
                 TODO("Not yet implemented")
             }

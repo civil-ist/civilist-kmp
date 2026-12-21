@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -12,13 +12,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.model.GroupDmOutbound
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.network.dto.RelayDTO
-import mobi.giza.compose.network.relays.EventPublishTransport
-import mobi.giza.compose.network.relays.RelayPool
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
-import mobi.giza.compose.repository.GroupDmRepository
+import ist.civil.compose.database.model.GroupDmOutbound
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.network.dto.RelayDTO
+import ist.civil.compose.network.relays.EventPublishTransport
+import ist.civil.compose.network.relays.RelayPool
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.repository.GroupDmRepository
 
 /**
  * Sends what a group's direct messages owe relays, and keeps trying until one takes each

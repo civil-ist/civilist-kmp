@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.chronicle
+package ist.civil.compose.nostr.chronicle
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import kotlin.test.Test
@@ -8,13 +8,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import mobi.giza.compose.nostr.chronicle.tags.ChronicleIdTag
-import mobi.giza.compose.nostr.chronicle.tags.ChroniclePageTag
-import mobi.giza.compose.nostr.chronicle.tags.ChronicleRecipientTag
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
-import mobi.giza.compose.nostr.RetiredKinds
+import ist.civil.compose.nostr.chronicle.tags.ChronicleIdTag
+import ist.civil.compose.nostr.chronicle.tags.ChroniclePageTag
+import ist.civil.compose.nostr.chronicle.tags.ChronicleRecipientTag
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.nostr.RetiredKinds
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import com.vitorpamplona.quartz.nip65RelayList.AdvertisedRelayListEvent

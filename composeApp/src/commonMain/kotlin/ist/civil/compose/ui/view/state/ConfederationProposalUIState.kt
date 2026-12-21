@@ -1,10 +1,10 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.managers.ConfederationManager
-import mobi.giza.compose.database.model.ConfederationCeremony
-import mobi.giza.compose.nostr.confederation.ConfederationStatus
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.managers.ConfederationManager
+import ist.civil.compose.database.model.ConfederationCeremony
+import ist.civil.compose.nostr.confederation.ConfederationStatus
 
 /** One proposal, seen from one of the groups it names (docs/confederation.md, Phase 7). */
 sealed interface ConfederationProposalUIState {
@@ -27,7 +27,7 @@ sealed interface ConfederationProposalUIState {
     ) : ConfederationProposalUIState {
         private val roomId get() = localChatRoom.chatRoom.id
 
-        private val open get() = status.state == mobi.giza.compose.nostr.confederation.ConfederationProposalState.OPEN
+        private val open get() = status.state == ist.civil.compose.nostr.confederation.ConfederationProposalState.OPEN
 
         /** This group is invited, has not answered, and nothing is waiting to be signed. */
         val canAnswer: Boolean

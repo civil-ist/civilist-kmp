@@ -269,7 +269,7 @@ Without a sweep it never moves.
  * allow. What a tap on "Store your new share" used to do, for rotations that
  * already have everything they need and will receive nothing more.
  */
-suspend fun resumeRunning(database: GizaDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray): Int
+suspend fun resumeRunning(database: CivilistDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray): Int
 ```
 
 - **What it selects:** a new `ShareRefreshDao.getRunningSessionsFor(userPublicKey)`,

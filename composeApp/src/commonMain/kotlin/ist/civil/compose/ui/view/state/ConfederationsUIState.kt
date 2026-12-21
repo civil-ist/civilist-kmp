@@ -1,7 +1,7 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.confederation.ConfederationStatus
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.confederation.ConfederationStatus
 
 /** A group's confederation proposals, as this device holds them (docs/confederation.md, Phase 6). */
 sealed interface ConfederationsUIState {

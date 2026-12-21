@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity.recoverycode
+package ist.civil.compose.identity.recoverycode
 
 /**
  * Muun's recovery code format, versions 1 to 3, as specified on the

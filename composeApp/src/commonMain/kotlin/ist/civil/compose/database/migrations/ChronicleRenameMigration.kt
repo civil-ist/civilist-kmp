@@ -1,9 +1,9 @@
-package mobi.giza.compose.database.migrations
+package ist.civil.compose.database.migrations
 
 import androidx.room3.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
-import mobi.giza.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatMessage
 
 /**
  * Renames the group's signed record from "archive" to "chronicle", everywhere the

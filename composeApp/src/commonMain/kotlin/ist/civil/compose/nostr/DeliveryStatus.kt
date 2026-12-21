@@ -1,7 +1,7 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.model.BroadcastStatus
+import ist.civil.compose.database.model.BroadcastStatus
 
 /**
  * Where a message this device sent has got to, as the person sees it under the bubble.

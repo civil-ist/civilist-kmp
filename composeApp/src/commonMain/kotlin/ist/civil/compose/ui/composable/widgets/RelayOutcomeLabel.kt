@@ -1,14 +1,14 @@
-package mobi.giza.compose.ui.composable.widgets
+package ist.civil.compose.ui.composable.widgets
 
 import androidx.compose.runtime.Composable
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.relay_accepted
-import mobi.giza.compose.resources.relay_could_not_send
-import mobi.giza.compose.resources.relay_no_answer
-import mobi.giza.compose.resources.relay_rejected
-import mobi.giza.compose.resources.relay_sending
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.relay_accepted
+import ist.civil.compose.resources.relay_could_not_send
+import ist.civil.compose.resources.relay_no_answer
+import ist.civil.compose.resources.relay_rejected
+import ist.civil.compose.resources.relay_sending
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.ui.view.model.BroadcastGroupSignedEventViewModel.RelayOutcome
+import ist.civil.compose.ui.view.model.BroadcastGroupSignedEventViewModel.RelayOutcome
 
 /**
  * One relay's answer to a broadcast, in the words both screens that show one

@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
@@ -7,7 +7,7 @@ import com.vitorpamplona.quartz.nip65RelayList.AdvertisedRelayListEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
 
 /**
  * What a direct message with one person asks the relays for, and whom it asks.

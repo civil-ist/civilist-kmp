@@ -1,5 +1,5 @@
-package mobi.giza.compose.database.repository
+package ist.civil.compose.database.repository
 
 class DatabasePostRepository(
-    private val database: mobi.giza.compose.database.GizaDatabase
-): mobi.giza.compose.repository.PostRepository
+    private val database: ist.civil.compose.database.CivilistDatabase
+): ist.civil.compose.repository.PostRepository

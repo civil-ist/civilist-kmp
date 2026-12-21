@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
@@ -6,9 +6,9 @@ import androidx.room3.Index
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.traits.LocalStoreEntity
-import mobi.giza.compose.database.model.traits.TimestampedEntity
-import mobi.giza.compose.database.model.types.ShareStanding
+import ist.civil.compose.database.model.traits.LocalStoreEntity
+import ist.civil.compose.database.model.traits.TimestampedEntity
+import ist.civil.compose.database.model.types.ShareStanding
 
 /**
  * Who holds participant id [participantId] at one generation of a key, and

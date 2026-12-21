@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.migrations
+package ist.civil.compose.database.migrations
 
 import androidx.room3.Room
 import androidx.sqlite.SQLiteConnection
@@ -18,9 +18,9 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ConfederationCarry
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ConfederationCarry
 
 /**
  * 53 -> 54: the confederation's key ceremony stops needing its NIP-17 room
@@ -39,7 +39,7 @@ class ConfederationCeremonyInboxMigrationJvmTest {
 
     private val schemas: File =
         (File("schemas").takeIf { it.isDirectory } ?: File("composeApp/schemas"))
-            .resolve("mobi.giza.compose.database.GizaDatabase")
+            .resolve("ist.civil.compose.database.CivilistDatabase")
 
     private fun schema(version: Int): JsonObject =
         Json.parseToJsonElement(schemas.resolve("$version.json").readText()).jsonObject["database"]!!.jsonObject
@@ -154,7 +154,7 @@ class ConfederationCeremonyInboxMigrationJvmTest {
     fun `a ceremony room goes with its rounds, a founders' chat that was one keeps its room and messages, and the ceremony stays`(): Unit = runBlocking {
         writeV53()
 
-        val database = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
+        val database = getRoomDatabase(Room.databaseBuilder<CivilistDatabase>(name = file.absolutePath))
         try {
             assertNull(database.chatRoomDao().findChatRoomById(ceremonyRoom), "a room that held nothing but the ceremony is gone")
             val founders = assertNotNull(database.chatRoomDao().findChatRoomById(foundersRoom), "the founders' chat stays")
@@ -176,7 +176,7 @@ class ConfederationCeremonyInboxMigrationJvmTest {
     fun `a carry already on the device is a signing's, and the ceremony's heard store opens empty`(): Unit = runBlocking {
         writeV53()
 
-        val database = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
+        val database = getRoomDatabase(Room.databaseBuilder<CivilistDatabase>(name = file.absolutePath))
         try {
             val carry = database.confederationCeremonyDao().getCarries(group).single()
             assertEquals(ConfederationCarry.SIGNING, carry.scope)

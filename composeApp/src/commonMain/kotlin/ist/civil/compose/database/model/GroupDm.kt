@@ -1,6 +1,6 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
-import mobi.giza.compose.nostr.DisappearingMessages
+import ist.civil.compose.nostr.DisappearingMessages
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
 import androidx.room3.Index
@@ -8,7 +8,7 @@ import androidx.room3.PrimaryKey
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.nostr.groupdm.EcdhPurpose
+import ist.civil.compose.nostr.groupdm.EcdhPurpose
 
 /*
  * A group's direct messages, by threshold ECDH (docs/group-threshold-ecdh.md, Phase 4).

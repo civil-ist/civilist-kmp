@@ -1,18 +1,18 @@
-package mobi.giza.compose.database.repository
+package ist.civil.compose.database.repository
 
 import androidx.room3.withWriteTransaction
-import mobi.giza.compose.repository.GroupMadeHere
-import mobi.giza.compose.repository.AdminRoom
-import mobi.giza.compose.nostr.DisappearingMessages
-import mobi.giza.compose.nostr.GroupPost
-import mobi.giza.compose.nostr.GroupNostrProfile
+import ist.civil.compose.repository.GroupMadeHere
+import ist.civil.compose.repository.AdminRoom
+import ist.civil.compose.nostr.DisappearingMessages
+import ist.civil.compose.nostr.GroupPost
+import ist.civil.compose.nostr.GroupNostrProfile
 import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import com.vitorpamplona.quartz.nip25Reactions.ReactionEvent
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
-import mobi.giza.compose.database.model.ShareRefreshSession
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.frost.PromotionEvents
+import ist.civil.compose.database.model.ShareRefreshSession
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.frost.PromotionEvents
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
@@ -22,18 +22,18 @@ import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
-import mobi.giza.compose.ui.view.model.matchesSigningRequest
-import mobi.giza.compose.managers.AdminGovernance
-import mobi.giza.compose.managers.GovernanceGate
-import mobi.giza.compose.managers.PromotionManager
-import mobi.giza.compose.managers.GovernanceFollowThrough
-import mobi.giza.compose.managers.MemberActionContext
-import mobi.giza.compose.managers.MemberActionPolicy
-import mobi.giza.compose.managers.MemberActionRoom
-import mobi.giza.compose.managers.MarmotInboundManager
-import mobi.giza.compose.managers.AdminFlags
-import mobi.giza.compose.managers.SharedKeyDerivation
-import mobi.giza.compose.managers.CeremonyFollowThrough
+import ist.civil.compose.ui.view.model.matchesSigningRequest
+import ist.civil.compose.managers.AdminGovernance
+import ist.civil.compose.managers.GovernanceGate
+import ist.civil.compose.managers.PromotionManager
+import ist.civil.compose.managers.GovernanceFollowThrough
+import ist.civil.compose.managers.MemberActionContext
+import ist.civil.compose.managers.MemberActionPolicy
+import ist.civil.compose.managers.MemberActionRoom
+import ist.civil.compose.managers.MarmotInboundManager
+import ist.civil.compose.managers.AdminFlags
+import ist.civil.compose.managers.SharedKeyDerivation
+import ist.civil.compose.managers.CeremonyFollowThrough
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
@@ -62,53 +62,53 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import mobi.giza.compose.nostr.DmRelayRouting
-import mobi.giza.compose.database.GENESIS_AT
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatReaction
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.model.GroupKeyState
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.MarmotRouting
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.MarmotReindexReport
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.toKeyPair
-import mobi.giza.compose.managers.ShareRefreshManager
-import mobi.giza.compose.ui.view.state.GovernanceStatus
-import mobi.giza.compose.ui.view.state.MemberActionOption
-import mobi.giza.compose.managers.RotationHold
-import mobi.giza.compose.managers.RoomAdmins
-import mobi.giza.compose.ui.view.state.MemberActionBlocker
-import mobi.giza.compose.ui.view.state.SharesSummary
-import mobi.giza.compose.ui.view.state.RotationPreview
-import mobi.giza.compose.database.model.types.ShareStanding
-import mobi.giza.compose.database.model.types.ShareRepairStage
-import mobi.giza.compose.database.model.types.ShareRefreshStage
-import mobi.giza.compose.database.model.types.ShareRefreshApprovalStep
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.managers.ShareGenerations
-import mobi.giza.compose.managers.ShareRepairManager
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.managers.ChronicleManager
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.ConfederationRitualManager
-import mobi.giza.compose.managers.ConfederationSigningManager
-import mobi.giza.compose.managers.ConfederationFormation
-import mobi.giza.compose.managers.GroupEcdhManager
-import mobi.giza.compose.managers.GroupKeyStateManager
-import mobi.giza.compose.managers.MarmotGroupCreation
-import mobi.giza.compose.managers.SubgroupManager
-import mobi.giza.compose.nostr.ChatReactions
-import mobi.giza.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.DmRelayRouting
+import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatReaction
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.GroupKeyState
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.MarmotRouting
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.intermdiate.LocalChatMessage
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.MarmotReindexReport
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.toKeyPair
+import ist.civil.compose.managers.ShareRefreshManager
+import ist.civil.compose.ui.view.state.GovernanceStatus
+import ist.civil.compose.ui.view.state.MemberActionOption
+import ist.civil.compose.managers.RotationHold
+import ist.civil.compose.managers.RoomAdmins
+import ist.civil.compose.ui.view.state.MemberActionBlocker
+import ist.civil.compose.ui.view.state.SharesSummary
+import ist.civil.compose.ui.view.state.RotationPreview
+import ist.civil.compose.database.model.types.ShareStanding
+import ist.civil.compose.database.model.types.ShareRepairStage
+import ist.civil.compose.database.model.types.ShareRefreshStage
+import ist.civil.compose.database.model.types.ShareRefreshApprovalStep
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.managers.ShareGenerations
+import ist.civil.compose.managers.ShareRepairManager
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.managers.ChronicleManager
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.ConfederationRitualManager
+import ist.civil.compose.managers.ConfederationSigningManager
+import ist.civil.compose.managers.ConfederationFormation
+import ist.civil.compose.managers.GroupEcdhManager
+import ist.civil.compose.managers.GroupKeyStateManager
+import ist.civil.compose.managers.MarmotGroupCreation
+import ist.civil.compose.managers.SubgroupManager
+import ist.civil.compose.nostr.ChatReactions
+import ist.civil.compose.nostr.MarmotProfile
 
 /** How often the group's direct-message rounds are swept while the app runs (docs/group-threshold-ecdh.md, Phase 5). */
 private val GROUP_DM_SWEEP_INTERVAL = kotlin.time.Duration.parse("20s")
@@ -127,10 +127,10 @@ private data class PreparedGiftWrap(
  *   that has only the public key still gets a legacy room without it.
  */
 class DatabaseChatRepository(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val scope: CoroutineScope,
     private val activeIdentity: StateFlow<Identity?> = MutableStateFlow(null),
-): mobi.giza.compose.repository.ChatRepository {
+): ist.civil.compose.repository.ChatRepository {
     val logger = Logger.withTag(TAG)
 
     override suspend fun createMarmotGroup(
@@ -228,7 +228,7 @@ class DatabaseChatRepository(
         val hostSeed = matchingIdentity?.hostKeySeed ?: keyPair.privKey
         val signer = matchingIdentity?.signer ?: keyPair.privKey?.let { NostrSignerInternal(KeyPair(privKey = it)) }
         val confederationActor = if (hostSeed != null && signer != null) {
-            mobi.giza.compose.managers.ConfederationActor(hostSeed, signer)
+            ist.civil.compose.managers.ConfederationActor(hostSeed, signer)
         } else null
         launch { CeremonyFollowThrough.observe(database = database, chatRepository = this@DatabaseChatRepository, keyPair = keyPair) }
         // What a governed room's signed changes need after they land: a rotation
@@ -240,10 +240,10 @@ class DatabaseChatRepository(
         if (ExperimentalFeatures.confederation) {
             // A change to a formed confederation's profile its groups endorsed, signed by the
             // confederation with nobody asked. docs/confederation-profile.md, D6.
-            launch { mobi.giza.compose.managers.ConfederationChangeFollowThrough.observe(database = database, keyPair = keyPair, actor = confederationActor) }
+            launch { ist.civil.compose.managers.ConfederationChangeFollowThrough.observe(database = database, keyPair = keyPair, actor = confederationActor) }
             // Each group's admins carrying the confederation's signing between the group's room and
             // the other groups' inboxes. docs/confederation-room-removal.md, D4.
-            launch { mobi.giza.compose.managers.ConfederationBridge.observe(database = database, keyPair = keyPair, signer = signer) }
+            launch { ist.civil.compose.managers.ConfederationBridge.observe(database = database, keyPair = keyPair, signer = signer) }
             confederationActor?.let { actor ->
                 val me = keyPair.pubKey.toHex()
                 // The key ceremony of a proposal every group accepted, joined with nobody asked:
@@ -293,7 +293,7 @@ class DatabaseChatRepository(
         database.notificationDao().markAllRead(chatRoomId)
     }
 
-    override fun observeUnreadCounts(publicKey: String): Flow<Map<String, mobi.giza.compose.database.dao.RoomUnread>> =
+    override fun observeUnreadCounts(publicKey: String): Flow<Map<String, ist.civil.compose.database.dao.RoomUnread>> =
         database.notificationDao().observeUnreadCounts(publicKey)
             .map { counts -> counts.associateBy { it.chatRoomId } }
 
@@ -381,41 +381,41 @@ class DatabaseChatRepository(
         null
     }
 
-    override suspend fun groupDmRow(chatRoomId: String, userPublicKey: HexKey): mobi.giza.compose.ui.view.state.GroupDmRow? {
+    override suspend fun groupDmRow(chatRoomId: String, userPublicKey: HexKey): ist.civil.compose.ui.view.state.GroupDmRow? {
         if (!ExperimentalFeatures.groupDirectMessages) return null
         val key = FrostSigningManager.completedKey(database, chatRoomId) ?: return null
-        val receives = mobi.giza.compose.managers.GroupDmRelays.relaysOf(database, chatRoomId) != null
+        val receives = ist.civil.compose.managers.GroupDmRelays.relaysOf(database, chatRoomId) != null
         val admin = RoomAdmins.of(database, chatRoomId)?.admins?.contains(userPublicKey) == true &&
             ShareGenerations.active(database, key).signerIds.containsKey(userPublicKey)
         return when {
-            admin && receives -> mobi.giza.compose.ui.view.state.GroupDmRow.Messages(
+            admin && receives -> ist.civil.compose.ui.view.state.GroupDmRow.Messages(
                 unread = database.groupDmDao().countUnread(chatRoomId)
             )
-            admin -> mobi.giza.compose.ui.view.state.GroupDmRow.OpenMessages
-            receives -> mobi.giza.compose.ui.view.state.GroupDmRow.ReceivesMessages
+            admin -> ist.civil.compose.ui.view.state.GroupDmRow.OpenMessages
+            receives -> ist.civil.compose.ui.view.state.GroupDmRow.ReceivesMessages
             else -> null
         }
     }
 
-    override suspend fun inboxSummary(localChatRoom: LocalChatRoom): mobi.giza.compose.ui.view.state.InboxRowSummary? {
-        if (!mobi.giza.compose.ExperimentalFeatures.groupInbox || localChatRoom.chatRoom.mlsGroupState == null) return null
+    override suspend fun inboxSummary(localChatRoom: LocalChatRoom): ist.civil.compose.ui.view.state.InboxRowSummary? {
+        if (!ist.civil.compose.ExperimentalFeatures.groupInbox || localChatRoom.chatRoom.mlsGroupState == null) return null
         val roomId = localChatRoom.chatRoom.id
         val user = localChatRoom.chatRoom.userPublicKey
         val holds = database.inboxKeyDao().getKeys(roomId, user).any { it.secretKey != null }
         val running = database.inboxKeyDao().getRunningCeremoniesIn(roomId).any { it.userPublicKey == user && it.isParticipant() }
         val canSetUp = !holds && !running &&
-            mobi.giza.compose.managers.InboxKeyRitualManager.refusal(database, localChatRoom, user) == null
+            ist.civil.compose.managers.InboxKeyRitualManager.refusal(database, localChatRoom, user) == null
         if (!holds && !running && !canSetUp) return null
         val unread = if (holds) database.groupInboxDao().getMessages(roomId).count { !it.outgoing && it.readAt == null } else 0
-        return mobi.giza.compose.ui.view.state.InboxRowSummary(holdsKey = holds, unread = unread, ceremonyRunning = running, canSetUp = canSetUp)
+        return ist.civil.compose.ui.view.state.InboxRowSummary(holdsKey = holds, unread = unread, ceremonyRunning = running, canSetUp = canSetUp)
     }
 
     override suspend fun confederationProposalCount(chatRoomId: String): Int =
         database.confederationDao().getProposalsNaming(chatRoomId).size
 
     override suspend fun memberConfederations(chatRoomId: String): List<Pair<String, String>> = try {
-        mobi.giza.compose.managers.ConfederationProfileManager.confederationsOf(database, chatRoomId).mapNotNull { id ->
-            mobi.giza.compose.managers.ConfederationProfileManager.membership(database, id)?.let { id to it.name }
+        ist.civil.compose.managers.ConfederationProfileManager.confederationsOf(database, chatRoomId).mapNotNull { id ->
+            ist.civil.compose.managers.ConfederationProfileManager.membership(database, id)?.let { id to it.name }
         }
     } catch (e: Throwable) {
         logger.e("Error reading the confederations of $chatRoomId", e)
@@ -425,7 +425,7 @@ class DatabaseChatRepository(
     override suspend fun canSignAsConfederation(chatRoomId: String, confederationId: HexKey): Boolean {
         if (!ExperimentalFeatures.confederation) return false
         val me = activeIdentity.value?.takeIf { it.canSign }?.nostrPublicKey ?: return false
-        return mobi.giza.compose.managers.ConfederationProfileManager.changeProblem(database, chatRoomId, me, confederationId) == null
+        return ist.civil.compose.managers.ConfederationProfileManager.changeProblem(database, chatRoomId, me, confederationId) == null
     }
 
     override suspend fun proposeAsConfederation(
@@ -436,14 +436,14 @@ class DatabaseChatRepository(
         content: String,
     ): String {
         val identity = activeIdentity.value ?: throw IllegalStateException("No identity is signed in")
-        return mobi.giza.compose.managers.ConfederationProfileManager.proposeChange(
+        return ist.civil.compose.managers.ConfederationProfileManager.proposeChange(
             database, localChatRoom, identity.nostrPublicKey, confederationId, tags, content, kind = kind,
         ).id
     }
 
-    override suspend fun confederationByline(confederationId: HexKey): Pair<mobi.giza.compose.nostr.GroupNostrProfile?, String>? {
-        val membership = mobi.giza.compose.managers.ConfederationProfileManager.membership(database, confederationId) ?: return null
-        return mobi.giza.compose.managers.ConfederationProfileManager.profiles(database, confederationId).newestProfile to membership.name
+    override suspend fun confederationByline(confederationId: HexKey): Pair<ist.civil.compose.nostr.GroupNostrProfile?, String>? {
+        val membership = ist.civil.compose.managers.ConfederationProfileManager.membership(database, confederationId) ?: return null
+        return ist.civil.compose.managers.ConfederationProfileManager.profiles(database, confederationId).newestProfile to membership.name
     }
 
     override suspend fun canSign(chatRoomId: String): Boolean = try {
@@ -886,7 +886,7 @@ class DatabaseChatRepository(
         authorPublicKey: HexKey,
         ownerPublicKey: HexKey?,
     ) {
-        mobi.giza.compose.nostr.KeyPackageByIdSync.enqueueFetchById(
+        ist.civil.compose.nostr.KeyPackageByIdSync.enqueueFetchById(
             database = database,
             keyPackageEventId = keyPackageEventId,
             authorPublicKey = authorPublicKey,
@@ -987,24 +987,24 @@ class DatabaseChatRepository(
 
     override suspend fun sendAgentApprovalReply(
         localChatRoom: LocalChatRoom,
-        request: mobi.giza.compose.nostr.AgentApprovals.ApprovalRequest,
+        request: ist.civil.compose.nostr.AgentApprovals.ApprovalRequest,
         promptEventId: HexKey?,
         targetAgentPubkey: HexKey,
-        choice: mobi.giza.compose.nostr.AgentApprovals.ApprovalChoice,
+        choice: ist.civil.compose.nostr.AgentApprovals.ApprovalChoice,
         threadRootEventId: HexKey?,
     ) {
         require(choice in request.allowedChoices) {
             "Choice ${choice.wireName} is not allowed for approval ${request.requestId}"
         }
-        val normalizedTarget = mobi.giza.compose.nostr.ChatThreads.normalizeEventIdOrNull(targetAgentPubkey)
+        val normalizedTarget = ist.civil.compose.nostr.ChatThreads.normalizeEventIdOrNull(targetAgentPubkey)
             ?: throw IllegalArgumentException("Invalid targetAgentPubkey: $targetAgentPubkey")
         val mlsGroup = localChatRoom.chatRoom.toMlsGroup()
         if (mlsGroup == null) {
             val dmText = when (choice) {
-                mobi.giza.compose.nostr.AgentApprovals.ApprovalChoice.ONCE -> "/approve ${request.requestId}"
-                mobi.giza.compose.nostr.AgentApprovals.ApprovalChoice.SESSION -> "/approve ${request.requestId} session"
-                mobi.giza.compose.nostr.AgentApprovals.ApprovalChoice.ALWAYS -> "/approve ${request.requestId} always"
-                mobi.giza.compose.nostr.AgentApprovals.ApprovalChoice.DENY -> "/deny ${request.requestId}"
+                ist.civil.compose.nostr.AgentApprovals.ApprovalChoice.ONCE -> "/approve ${request.requestId}"
+                ist.civil.compose.nostr.AgentApprovals.ApprovalChoice.SESSION -> "/approve ${request.requestId} session"
+                ist.civil.compose.nostr.AgentApprovals.ApprovalChoice.ALWAYS -> "/approve ${request.requestId} always"
+                ist.civil.compose.nostr.AgentApprovals.ApprovalChoice.DENY -> "/deny ${request.requestId}"
             }
             sendChatMessage(text = dmText, localChatRoom = localChatRoom)
             return
@@ -1017,11 +1017,11 @@ class DatabaseChatRepository(
                 "Cannot answer approval for $normalizedTarget: not a member of ${localChatRoom.chatRoom.id}"
             )
 
-        val normalizedRoot = mobi.giza.compose.nostr.ChatThreads.normalizeEventIdOrNull(threadRootEventId)
-        val normalizedPrompt = mobi.giza.compose.nostr.ChatThreads.normalizeEventIdOrNull(promptEventId)
+        val normalizedRoot = ist.civil.compose.nostr.ChatThreads.normalizeEventIdOrNull(threadRootEventId)
+        val normalizedPrompt = ist.civil.compose.nostr.ChatThreads.normalizeEventIdOrNull(promptEventId)
         val createdAt = Clock.System.now().epochSeconds
-        val fallbackText = mobi.giza.compose.nostr.AgentApprovals.formatFallbackReplyText(choice, request.requestId)
-        val tags = mobi.giza.compose.nostr.AgentApprovals.assembleApprovalReplyTags(
+        val fallbackText = ist.civil.compose.nostr.AgentApprovals.formatFallbackReplyText(choice, request.requestId)
+        val tags = ist.civil.compose.nostr.AgentApprovals.assembleApprovalReplyTags(
             requestId = request.requestId,
             choice = choice,
             targetAgentPubkey = normalizedTarget,
@@ -1036,7 +1036,7 @@ class DatabaseChatRepository(
             content = fallbackText,
             kind = ChatEvent.KIND,
         )
-        val replyPayload = mobi.giza.compose.nostr.AgentApprovals.ApprovalReply(
+        val replyPayload = ist.civil.compose.nostr.AgentApprovals.ApprovalReply(
             requestId = request.requestId,
             choice = choice.wireName,
             targetAgentPubkey = normalizedTarget,
@@ -1058,7 +1058,7 @@ class DatabaseChatRepository(
         )
         database.chatMessageDao().upsert(
             ChatMessage(
-                content = mobi.giza.compose.nostr.AgentApprovals.encodeReply(replyPayload),
+                content = ist.civil.compose.nostr.AgentApprovals.encodeReply(replyPayload),
                 chatRoomId = localChatRoom.chatRoom.id,
                 senderPublicKey = localChatRoom.chatRoom.userPublicKey,
                 isUserMessage = true,
@@ -1130,12 +1130,12 @@ class DatabaseChatRepository(
             }
 
             val normalizedThreadRootId = if (directMessageRecipient == null) {
-                mobi.giza.compose.nostr.ChatThreads.normalizeEventIdOrNull(threadRootEventId)
+                ist.civil.compose.nostr.ChatThreads.normalizeEventIdOrNull(threadRootEventId)
             } else {
                 null
             }
             val normalizedReplyToEventId = if (directMessageRecipient == null) {
-                mobi.giza.compose.nostr.ChatReplies.normalizeEventIdOrNull(replyToEventId)
+                ist.civil.compose.nostr.ChatReplies.normalizeEventIdOrNull(replyToEventId)
             } else {
                 null
             }
@@ -1149,9 +1149,9 @@ class DatabaseChatRepository(
                     )
                 )
             } ?: (
-                mobi.giza.compose.nostr.ChatThreads.assembleThreadTags(normalizedThreadRootId) +
-                    mobi.giza.compose.nostr.ChatReplies.assembleReplyTags(normalizedReplyToEventId) +
-                    mobi.giza.compose.nostr.ChatMentions.assembleMentionTags(
+                ist.civil.compose.nostr.ChatThreads.assembleThreadTags(normalizedThreadRootId) +
+                    ist.civil.compose.nostr.ChatReplies.assembleReplyTags(normalizedReplyToEventId) +
+                    ist.civil.compose.nostr.ChatMentions.assembleMentionTags(
                         text = text,
                         relayHintFor = { pubkey ->
                             localChatRoom.localParticipants
@@ -1222,10 +1222,10 @@ class DatabaseChatRepository(
             }
             val canonicalReplyToEventId = replyToEventId?.let { id ->
                 database.giftWrapPayloadDao().getById(id)?.rumorEventId()
-                    ?: mobi.giza.compose.nostr.ChatReplies.normalizeEventIdOrNull(id)
+                    ?: ist.civil.compose.nostr.ChatReplies.normalizeEventIdOrNull(id)
             }
             val baseTags = (
-                receiverTags + mobi.giza.compose.nostr.ChatReplies.assembleReplyTags(canonicalReplyToEventId)
+                receiverTags + ist.civil.compose.nostr.ChatReplies.assembleReplyTags(canonicalReplyToEventId)
                 ).toTypedArray()
 
             val createdAt = Clock.System.now().epochSeconds
@@ -1277,7 +1277,7 @@ class DatabaseChatRepository(
     override fun updateChatRoomSubject(
         publicKey: String,
         subject: String
-    ): mobi.giza.compose.database.model.ChatRoom? {
+    ): ist.civil.compose.database.model.ChatRoom? {
         // TODO: Update chatRoom with subject...
         return null
     }
@@ -1304,11 +1304,11 @@ class DatabaseChatRepository(
                 val fresh = DmRelayRouting.unionWithDefaults(announced).map { it.url }.filter { it !in tried }
                 if (fresh.isEmpty()) return@sumOf 0
                 val ids = database.broadcastNostrEventRequestDao().insert(
-                    fresh.map { mobi.giza.compose.database.model.BroadcastNostrEventRequest(nostrEventId = wrapId, relayURL = it, createdAt = now, updatedAt = now) }
+                    fresh.map { ist.civil.compose.database.model.BroadcastNostrEventRequest(nostrEventId = wrapId, relayURL = it, createdAt = now, updatedAt = now) }
                 )
                 ids.forEach { id ->
                     database.chatMessageBroadcastNostrEventRequestRelationDao().upsert(
-                        mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation(
+                        ist.civil.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation(
                             chatMessageId = chatMessageId,
                             broadcastNostrEventRequestId = id,
                         )

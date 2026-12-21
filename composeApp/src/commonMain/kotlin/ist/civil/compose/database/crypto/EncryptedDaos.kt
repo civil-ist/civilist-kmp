@@ -1,55 +1,55 @@
-package mobi.giza.compose.database.crypto
+package ist.civil.compose.database.crypto
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.dao.ChatRoomDao
-import mobi.giza.compose.database.dao.ConfederationCeremonyDao
-import mobi.giza.compose.database.dao.DkgSessionDao
-import mobi.giza.compose.database.dao.FrostSigningSessionDao
-import mobi.giza.compose.database.dao.GovernanceProposalDao
-import mobi.giza.compose.database.dao.GroupDmDao
-import mobi.giza.compose.database.dao.InboxKeyDao
-import mobi.giza.compose.database.dao.KeyShareDao
-import mobi.giza.compose.database.dao.MarmotCommitResultDao
-import mobi.giza.compose.database.dao.MarmotKeyPackageBundleDao
-import mobi.giza.compose.database.dao.MarmotPublishObligationDao
-import mobi.giza.compose.database.dao.MarmotRetainedEpochSecretDao
-import mobi.giza.compose.database.dao.MarmotSenderRatchetDao
-import mobi.giza.compose.database.dao.ShareRefreshDao
-import mobi.giza.compose.database.dao.ShareRepairDao
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.ConfederationCeremony
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSessionLedger
-import mobi.giza.compose.database.model.GovernanceProposal
-import mobi.giza.compose.database.model.GroupConversationKey
-import mobi.giza.compose.database.model.GroupDmMessage
-import mobi.giza.compose.database.model.GroupDmOutbound
-import mobi.giza.compose.database.model.GroupDmWrap
-import mobi.giza.compose.database.model.GroupEcdhPartial
-import mobi.giza.compose.database.model.GroupEcdhRound
-import mobi.giza.compose.database.model.InboxKey
-import mobi.giza.compose.database.model.InboxKeyCeremony
-import mobi.giza.compose.database.model.KeyShareGeneration
-import mobi.giza.compose.database.model.KeyShareMember
-import mobi.giza.compose.database.model.MarmotCommitResult
-import mobi.giza.compose.database.model.MarmotKeyPackageBundle
-import mobi.giza.compose.database.model.MarmotPublishObligation
-import mobi.giza.compose.database.model.MarmotRetainedEpochSecret
-import mobi.giza.compose.database.model.MarmotSenderRatchet
-import mobi.giza.compose.database.model.ShareRefreshConfirmation
-import mobi.giza.compose.database.model.ShareRefreshMessage
-import mobi.giza.compose.database.model.ShareRefreshSession
-import mobi.giza.compose.database.model.ShareRepairSession
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalFrostSigningSession
-import mobi.giza.compose.security.DatabaseSecretCipher
-import mobi.giza.compose.security.DatabaseStateRollbackException
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.dao.ChatRoomDao
+import ist.civil.compose.database.dao.ConfederationCeremonyDao
+import ist.civil.compose.database.dao.DkgSessionDao
+import ist.civil.compose.database.dao.FrostSigningSessionDao
+import ist.civil.compose.database.dao.GovernanceProposalDao
+import ist.civil.compose.database.dao.GroupDmDao
+import ist.civil.compose.database.dao.InboxKeyDao
+import ist.civil.compose.database.dao.KeyShareDao
+import ist.civil.compose.database.dao.MarmotCommitResultDao
+import ist.civil.compose.database.dao.MarmotKeyPackageBundleDao
+import ist.civil.compose.database.dao.MarmotPublishObligationDao
+import ist.civil.compose.database.dao.MarmotRetainedEpochSecretDao
+import ist.civil.compose.database.dao.MarmotSenderRatchetDao
+import ist.civil.compose.database.dao.ShareRefreshDao
+import ist.civil.compose.database.dao.ShareRepairDao
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.ConfederationCeremony
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSessionLedger
+import ist.civil.compose.database.model.GovernanceProposal
+import ist.civil.compose.database.model.GroupConversationKey
+import ist.civil.compose.database.model.GroupDmMessage
+import ist.civil.compose.database.model.GroupDmOutbound
+import ist.civil.compose.database.model.GroupDmWrap
+import ist.civil.compose.database.model.GroupEcdhPartial
+import ist.civil.compose.database.model.GroupEcdhRound
+import ist.civil.compose.database.model.InboxKey
+import ist.civil.compose.database.model.InboxKeyCeremony
+import ist.civil.compose.database.model.KeyShareGeneration
+import ist.civil.compose.database.model.KeyShareMember
+import ist.civil.compose.database.model.MarmotCommitResult
+import ist.civil.compose.database.model.MarmotKeyPackageBundle
+import ist.civil.compose.database.model.MarmotPublishObligation
+import ist.civil.compose.database.model.MarmotRetainedEpochSecret
+import ist.civil.compose.database.model.MarmotSenderRatchet
+import ist.civil.compose.database.model.ShareRefreshConfirmation
+import ist.civil.compose.database.model.ShareRefreshMessage
+import ist.civil.compose.database.model.ShareRefreshSession
+import ist.civil.compose.database.model.ShareRepairSession
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalFrostSigningSession
+import ist.civil.compose.security.DatabaseSecretCipher
+import ist.civil.compose.security.DatabaseStateRollbackException
 
 internal object RowSecretCodec {
     fun encryptChatRoom(cipher: DatabaseSecretCipher, room: ChatRoom): ChatRoom {
@@ -371,7 +371,7 @@ internal object RowSecretCodec {
 }
 
 internal class EncryptedChatRoomDao(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val delegate: ChatRoomDao,
     private val holder: DatabaseSecretCipherHolder,
 ) : ChatRoomDao by delegate {
@@ -438,7 +438,7 @@ internal class EncryptedChatRoomDao(
 }
 
 internal class EncryptedMarmotKeyPackageBundleDao(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val delegate: MarmotKeyPackageBundleDao,
     private val holder: DatabaseSecretCipherHolder,
 ) : MarmotKeyPackageBundleDao by delegate {
@@ -471,7 +471,7 @@ internal class EncryptedMarmotKeyPackageBundleDao(
 }
 
 internal class EncryptedMarmotRetainedEpochSecretDao(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val delegate: MarmotRetainedEpochSecretDao,
     private val holder: DatabaseSecretCipherHolder,
 ) : MarmotRetainedEpochSecretDao by delegate {
@@ -506,7 +506,7 @@ internal class EncryptedMarmotRetainedEpochSecretDao(
 }
 
 internal class EncryptedMarmotSenderRatchetDao(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val delegate: MarmotSenderRatchetDao,
     private val holder: DatabaseSecretCipherHolder,
 ) : MarmotSenderRatchetDao by delegate {
@@ -527,7 +527,7 @@ internal class EncryptedMarmotSenderRatchetDao(
 }
 
 internal class EncryptedDkgSessionDao(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val delegate: DkgSessionDao,
     private val holder: DatabaseSecretCipherHolder,
 ) : DkgSessionDao by delegate {
@@ -611,7 +611,7 @@ internal class EncryptedDkgSessionDao(
 }
 
 internal class EncryptedKeyShareDao(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val delegate: KeyShareDao,
     private val holder: DatabaseSecretCipherHolder,
 ) : KeyShareDao by delegate {
@@ -641,7 +641,7 @@ internal class EncryptedKeyShareDao(
 }
 
 internal class EncryptedShareRefreshDao(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val delegate: ShareRefreshDao,
     private val holder: DatabaseSecretCipherHolder,
 ) : ShareRefreshDao() {
@@ -719,7 +719,7 @@ internal class EncryptedShareRefreshDao(
 }
 
 internal class EncryptedShareRepairDao(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val delegate: ShareRepairDao,
     private val holder: DatabaseSecretCipherHolder,
 ) : ShareRepairDao by delegate {
@@ -740,7 +740,7 @@ internal class EncryptedShareRepairDao(
 }
 
 internal class EncryptedInboxKeyDao(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val delegate: InboxKeyDao,
     private val holder: DatabaseSecretCipherHolder,
 ) : InboxKeyDao by delegate {
@@ -837,14 +837,14 @@ internal class EncryptedInboxKeyDao(
 }
 
 internal class EncryptedFrostSigningSessionDao(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val delegate: FrostSigningSessionDao,
     private val holder: DatabaseSecretCipherHolder,
 ) : FrostSigningSessionDao by delegate {
     private suspend fun verifySessionAndLedger(
         cipher: DatabaseSecretCipher,
-        session: mobi.giza.compose.database.model.FrostSigningSession,
-    ): mobi.giza.compose.database.model.FrostSigningSession {
+        session: ist.civil.compose.database.model.FrostSigningSession,
+    ): ist.civil.compose.database.model.FrostSigningSession {
         val decryptedItems = delegate.getItems(session.id).map {
             RowSecretCodec.decryptFrostSigningItem(cipher, it)
         }
@@ -866,7 +866,7 @@ internal class EncryptedFrostSigningSessionDao(
         }
     }
 
-    override suspend fun getSessionById(sessionId: String): mobi.giza.compose.database.model.FrostSigningSession? =
+    override suspend fun getSessionById(sessionId: String): ist.civil.compose.database.model.FrostSigningSession? =
         holder.withAuthenticatedFrostReadSnapshot(database) { cipher ->
             val session = delegate.getSessionById(sessionId)
             if (session == null) {
@@ -887,7 +887,7 @@ internal class EncryptedFrostSigningSessionDao(
             delegate.getSessionIdsForChatRoom(chatRoomId)
         }
 
-    override fun observeSessionById(sessionId: String): Flow<mobi.giza.compose.database.model.FrostSigningSession?> =
+    override fun observeSessionById(sessionId: String): Flow<ist.civil.compose.database.model.FrostSigningSession?> =
         delegate.observeSessionById(sessionId).map {
             // Re-read session, items, ledger, and DatabaseStateEpoch inside ONE pinned MVCC
             // snapshot so concurrent legitimate writes between Room's Flow invalidation query and
@@ -944,7 +944,7 @@ internal class EncryptedFrostSigningSessionDao(
             }
         }
 
-    override suspend fun getLatestSessionForChatRoom(chatRoomId: String): mobi.giza.compose.database.model.FrostSigningSession? =
+    override suspend fun getLatestSessionForChatRoom(chatRoomId: String): ist.civil.compose.database.model.FrostSigningSession? =
         holder.withAuthenticatedFrostReadSnapshot(database) { cipher ->
             val session = delegate.getLatestSessionForChatRoom(chatRoomId)
             val verified = session?.let { verifySessionAndLedger(cipher, it) }
@@ -952,21 +952,21 @@ internal class EncryptedFrostSigningSessionDao(
             verified
         }
 
-    override suspend fun getSessionsForChatRoom(chatRoomId: String): List<mobi.giza.compose.database.model.FrostSigningSession> =
+    override suspend fun getSessionsForChatRoom(chatRoomId: String): List<ist.civil.compose.database.model.FrostSigningSession> =
         holder.withAuthenticatedFrostReadSnapshot(database) { cipher ->
             val verified = delegate.getSessionsForChatRoom(chatRoomId).map { verifySessionAndLedger(cipher, it) }
             ensureNoDeletedOrUnledgeredSessions()
             verified
         }
 
-    override suspend fun getOpenUnansweredSessionsFor(userPublicKey: HexKey): List<mobi.giza.compose.database.model.FrostSigningSession> =
+    override suspend fun getOpenUnansweredSessionsFor(userPublicKey: HexKey): List<ist.civil.compose.database.model.FrostSigningSession> =
         holder.withAuthenticatedFrostReadSnapshot(database) { cipher ->
             val verified = delegate.getOpenUnansweredSessionsFor(userPublicKey).map { verifySessionAndLedger(cipher, it) }
             ensureNoDeletedOrUnledgeredSessions()
             verified
         }
 
-    override suspend fun getOpenSessionsForKey(dkgSessionId: String): List<mobi.giza.compose.database.model.FrostSigningSession> =
+    override suspend fun getOpenSessionsForKey(dkgSessionId: String): List<ist.civil.compose.database.model.FrostSigningSession> =
         holder.withAuthenticatedFrostReadSnapshot(database) { cipher ->
             val verified = delegate.getOpenSessionsForKey(dkgSessionId).map { verifySessionAndLedger(cipher, it) }
             ensureNoDeletedOrUnledgeredSessions()
@@ -1041,7 +1041,7 @@ internal class EncryptedFrostSigningSessionDao(
     private suspend fun verifyExistingSessionAndLedgerBeforeWrite(
         cipher: DatabaseSecretCipher,
         sessionId: String,
-        existingSession: mobi.giza.compose.database.model.FrostSigningSession?,
+        existingSession: ist.civil.compose.database.model.FrostSigningSession?,
         existingItems: List<FrostSigningItem>,
     ) {
         val ledgerMac = database.frostSigningSessionLedgerDao().getMac(sessionId)
@@ -1062,8 +1062,8 @@ internal class EncryptedFrostSigningSessionDao(
     }
 
     private fun requiresEpochRatchetForSessionTransition(
-        existing: mobi.giza.compose.database.model.FrostSigningSession?,
-        updated: mobi.giza.compose.database.model.FrostSigningSession,
+        existing: ist.civil.compose.database.model.FrostSigningSession?,
+        updated: ist.civil.compose.database.model.FrostSigningSession,
     ): Boolean {
         if (existing == null) {
             return updated.ownPartialSignedAt != null
@@ -1071,8 +1071,8 @@ internal class EncryptedFrostSigningSessionDao(
         if (updated.ownPartialSignedAt != existing.ownPartialSignedAt) return true
         if (updated.signDeclinedAt != existing.signDeclinedAt) return true
         if (updated.stage != existing.stage &&
-            (updated.stage == mobi.giza.compose.database.model.types.FrostSigningStage.FAILED ||
-                updated.stage == mobi.giza.compose.database.model.types.FrostSigningStage.COMPLETE)
+            (updated.stage == ist.civil.compose.database.model.types.FrostSigningStage.FAILED ||
+                updated.stage == ist.civil.compose.database.model.types.FrostSigningStage.COMPLETE)
         ) {
             return true
         }
@@ -1091,7 +1091,7 @@ internal class EncryptedFrostSigningSessionDao(
         }
     }
 
-    override suspend fun upsert(frostSigningSession: mobi.giza.compose.database.model.FrostSigningSession) {
+    override suspend fun upsert(frostSigningSession: ist.civil.compose.database.model.FrostSigningSession) {
         val cipher = holder.ensureReady(database)
         var ratchetEpoch = false
         holder.withMonotonicStateAdvance(database, shouldAdvance = { ratchetEpoch }) {
@@ -1154,7 +1154,7 @@ internal class EncryptedFrostSigningSessionDao(
     }
 
     override suspend fun upsertSessionAndItems(
-        session: mobi.giza.compose.database.model.FrostSigningSession,
+        session: ist.civil.compose.database.model.FrostSigningSession,
         items: List<FrostSigningItem>,
     ) {
         val cipher = holder.ensureReady(database)
@@ -1182,9 +1182,9 @@ internal class EncryptedFrostSigningSessionDao(
     }
 
     override suspend fun recordOwnPartialAndWipeSessionNonces(
-        session: mobi.giza.compose.database.model.FrostSigningSession,
+        session: ist.civil.compose.database.model.FrostSigningSession,
         wipedItems: List<FrostSigningItem>,
-        message: mobi.giza.compose.database.model.FrostSignerMessage,
+        message: ist.civil.compose.database.model.FrostSignerMessage,
     ) {
         val cipher = holder.ensureReady(database)
         holder.withMonotonicStateAdvance(database) {
@@ -1206,7 +1206,7 @@ internal class EncryptedFrostSigningSessionDao(
 }
 
 internal class EncryptedGroupDmDao(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val delegate: GroupDmDao,
     private val holder: DatabaseSecretCipherHolder,
 ) : GroupDmDao() {
@@ -1287,7 +1287,7 @@ internal class EncryptedGroupDmDao(
 }
 
 internal class EncryptedConfederationCeremonyDao(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val delegate: ConfederationCeremonyDao,
     private val holder: DatabaseSecretCipherHolder,
 ) : ConfederationCeremonyDao by delegate {
@@ -1325,7 +1325,7 @@ internal class EncryptedConfederationCeremonyDao(
 }
 
 internal class EncryptedGovernanceProposalDao(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val delegate: GovernanceProposalDao,
     private val holder: DatabaseSecretCipherHolder,
 ) : GovernanceProposalDao by delegate {
@@ -1358,7 +1358,7 @@ internal class EncryptedGovernanceProposalDao(
 }
 
 internal class EncryptedMarmotPublishObligationDao(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val delegate: MarmotPublishObligationDao,
     private val holder: DatabaseSecretCipherHolder,
 ) : MarmotPublishObligationDao by delegate {
@@ -1380,7 +1380,7 @@ internal class EncryptedMarmotPublishObligationDao(
 }
 
 internal class EncryptedMarmotCommitResultDao(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val delegate: MarmotCommitResultDao,
     private val holder: DatabaseSecretCipherHolder,
 ) : MarmotCommitResultDao by delegate {

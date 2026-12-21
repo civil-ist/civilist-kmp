@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.groupdm
+package ist.civil.compose.nostr.groupdm
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -16,12 +16,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.cryptography.threshold.Dleq
-import mobi.giza.compose.cryptography.threshold.EcdhPartial
-import mobi.giza.compose.cryptography.threshold.NpubTweak
-import mobi.giza.compose.cryptography.threshold.ThresholdEcdh
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.SharedKeyDerivation
+import ist.civil.compose.cryptography.threshold.Dleq
+import ist.civil.compose.cryptography.threshold.EcdhPartial
+import ist.civil.compose.cryptography.threshold.NpubTweak
+import ist.civil.compose.cryptography.threshold.ThresholdEcdh
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.SharedKeyDerivation
 
 /**
  * Phase 3 of docs/group-threshold-ecdh.md: the wire, against quartz's stock NIP-17. A message

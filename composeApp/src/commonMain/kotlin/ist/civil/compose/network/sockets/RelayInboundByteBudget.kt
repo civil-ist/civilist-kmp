@@ -1,4 +1,4 @@
-package mobi.giza.compose.network.sockets
+package ist.civil.compose.network.sockets
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred

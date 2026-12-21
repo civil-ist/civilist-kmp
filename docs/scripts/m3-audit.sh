@@ -18,7 +18,7 @@ set -uo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 
-UI=composeApp/src/commonMain/kotlin/mobi/giza/compose/ui
+UI=composeApp/src/commonMain/kotlin/ist/civil/compose/ui
 THEME="$UI/theme"
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity
+package ist.civil.compose.identity
 
 import com.vitorpamplona.crypto.random.RandomInstance
 
@@ -29,15 +29,15 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
-import mobi.giza.compose.database.repository.DatabaseNostrRepository
-import mobi.giza.compose.ui.view.model.CreateProfileViewModel
-import mobi.giza.compose.ui.view.model.SignInToProfileViewModel
-import mobi.giza.compose.ui.view.model.SovereignWalletViewModel
-import mobi.giza.compose.ui.view.model.bareKeyProfileWriter
-import mobi.giza.compose.ui.view.state.CreateProfileUIState
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.database.repository.DatabaseNostrRepository
+import ist.civil.compose.ui.view.model.CreateProfileViewModel
+import ist.civil.compose.ui.view.model.SignInToProfileViewModel
+import ist.civil.compose.ui.view.model.SovereignWalletViewModel
+import ist.civil.compose.ui.view.model.bareKeyProfileWriter
+import ist.civil.compose.ui.view.state.CreateProfileUIState
 
 /**
  * A profile added from inside -- Phase 5 of docs/multiple-profiles.md -- through the
@@ -57,7 +57,7 @@ class AddProfileFromInsideJvmTest {
     private lateinit var appDir: File
     private lateinit var phoenixGlobal: PhoenixGlobal
 
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
     private val scope = CoroutineScope(Job() + Dispatchers.IO)
     private val nostrRepository = DatabaseNostrRepository(db, scope)
     private val marmotRepository = DatabaseMarmotRepository(db, scope)
@@ -94,8 +94,8 @@ class AddProfileFromInsideJvmTest {
         nostrRepository = nostrRepository,
         writeNostrKey = { key -> sovereign.writeNostrKey(key) },
         writeNostrPublicKey = { pubkey -> sovereign.writeNostrPublicKey(pubkey) },
-        writeRecoveryPhrase = { _, _, onError -> onError(mobi.giza.compose.ui.view.model.WritingSeedState.Error.CannotLoadSeedMap) },
-        writeRecoveryCode = { mobi.giza.compose.identity.IdentityWriter.WriteRecoveryCodeResult.CannotLoadKeys },
+        writeRecoveryPhrase = { _, _, onError -> onError(ist.civil.compose.ui.view.model.WritingSeedState.Error.CannotLoadSeedMap) },
+        writeRecoveryCode = { ist.civil.compose.identity.IdentityWriter.WriteRecoveryCodeResult.CannotLoadKeys },
     )
 
     private fun activated(stored: StoredIdentity.NostrSecret): Identity {

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,14 +21,14 @@ import kotlinx.coroutines.launch
 class NostrEventDetailViewModel(
     val activeUserPublicKey: HexKey,
     val nostrEventId: HexKey,
-    initialNostrEventDetailUIState: mobi.giza.compose.ui.view.state.NostrEventDetailUIState,
-    val nostrRepository: mobi.giza.compose.repository.NostrRepository
+    initialNostrEventDetailUIState: ist.civil.compose.ui.view.state.NostrEventDetailUIState,
+    val nostrRepository: ist.civil.compose.repository.NostrRepository
 ): ViewModel() {
-    var nostrEventDetailUIState: mobi.giza.compose.ui.view.state.NostrEventDetailUIState by mutableStateOf(initialNostrEventDetailUIState)
+    var nostrEventDetailUIState: ist.civil.compose.ui.view.state.NostrEventDetailUIState by mutableStateOf(initialNostrEventDetailUIState)
         private set
 
     fun retryLoad() {
-        nostrEventDetailUIState = mobi.giza.compose.ui.view.state.NostrEventDetailUIState.Loading
+        nostrEventDetailUIState = ist.civil.compose.ui.view.state.NostrEventDetailUIState.Loading
         loadNostrFeed()
     }
 
@@ -36,11 +36,11 @@ class NostrEventDetailViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             // Sync Notifications... might want to also run this in the background
             nostrRepository.queueSynchronizeNostrEvent(
-                mobi.giza.compose.nostr.Relays.DefaultDMRelayList.take(1).map { normalizedRelay -> // TODO: Sync from all relays instead of 1
-                    mobi.giza.compose.database.model.SynchronizeNostrEventRequest(
+                ist.civil.compose.nostr.Relays.DefaultDMRelayList.take(1).map { normalizedRelay -> // TODO: Sync from all relays instead of 1
+                    ist.civil.compose.database.model.SynchronizeNostrEventRequest(
                         purpose = "detail",
                         synchronizationFilters = arrayOf(
-                            mobi.giza.compose.database.model.types.SynchronizationFilter(
+                            ist.civil.compose.database.model.types.SynchronizationFilter(
                                 kinds = arrayOf(
                                     TextNoteEvent.KIND,
                                     RepostEvent.KIND,
@@ -69,11 +69,11 @@ class NostrEventDetailViewModel(
                 nostrEventId
             ).collectLatest { localNostrEvent ->
                 nostrEventDetailUIState = if (localNostrEvent != null) {
-                    mobi.giza.compose.ui.view.state.NostrEventDetailUIState.Loaded(
+                    ist.civil.compose.ui.view.state.NostrEventDetailUIState.Loaded(
                         localNostrEvent = localNostrEvent
                     )
                 } else {
-                    mobi.giza.compose.ui.view.state.NostrEventDetailUIState.Error
+                    ist.civil.compose.ui.view.state.NostrEventDetailUIState.Error
                 }
             }
         }
@@ -85,8 +85,8 @@ class NostrEventDetailViewModel(
         fun factory(
             nostrEventId: HexKey,
             activeUserPublicKey: HexKey,
-            initialNostrEventDetailUIState: mobi.giza.compose.ui.view.state.NostrEventDetailUIState = mobi.giza.compose.ui.view.state.NostrEventDetailUIState.Loading,
-            nostrRepository: mobi.giza.compose.repository.NostrRepository,
+            initialNostrEventDetailUIState: ist.civil.compose.ui.view.state.NostrEventDetailUIState = ist.civil.compose.ui.view.state.NostrEventDetailUIState.Loading,
+            nostrRepository: ist.civil.compose.repository.NostrRepository,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 NostrEventDetailViewModel(

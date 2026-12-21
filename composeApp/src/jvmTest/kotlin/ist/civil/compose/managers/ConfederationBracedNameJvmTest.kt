@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -13,11 +13,11 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.time.Clock
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.Confederation
-import mobi.giza.compose.database.model.ConfederationSigningStage
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements
-import mobi.giza.compose.nostr.confederation.ConfederationCharterEvent
+import ist.civil.compose.database.model.Confederation
+import ist.civil.compose.database.model.ConfederationSigningStage
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatements
+import ist.civil.compose.nostr.confederation.ConfederationCharterEvent
 
 /**
  * A confederation whose name, as proposed, has braces in it: the guard on docs/group-name-braces.md,

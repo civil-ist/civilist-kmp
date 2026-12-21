@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model.intermdiate
+package ist.civil.compose.database.model.intermdiate
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -9,14 +9,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.room3.Embedded
 import androidx.room3.Relation
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.MarmotRouting
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.extensions.memberName
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileColor
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.MarmotRouting
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.extensions.memberName
+import ist.civil.compose.ui.composable.widgets.profile.ProfileColor
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.model.title
+import ist.civil.compose.database.model.title
 
 data class LocalChatRoom(
     @Embedded val chatRoom: ChatRoom,
@@ -162,12 +162,12 @@ data class LocalChatRoom(
         }
 
         if (lastChatMessage.messageType == ChatMessage.TYPE_AGENT_APPROVAL) {
-            val summary = mobi.giza.compose.nostr.AgentApprovals.previewText(lastChatMessage.content)
+            val summary = ist.civil.compose.nostr.AgentApprovals.previewText(lastChatMessage.content)
             return "${nameFor(lastChatMessage.senderPublicKey)}: $summary"
         }
 
         if (lastChatMessage.messageType == ChatMessage.TYPE_AGENT_APPROVAL_REPLY) {
-            val summary = mobi.giza.compose.nostr.AgentApprovals.replyPreviewText(lastChatMessage.content)
+            val summary = ist.civil.compose.nostr.AgentApprovals.replyPreviewText(lastChatMessage.content)
             return if (lastChatMessage.isUserMessage) {
                 "You: $summary"
             } else {
@@ -186,7 +186,7 @@ data class LocalChatRoom(
             it.participant.participantPublicKey != chatRoom.userPublicKey
         } > 1
 
-        val preview = mobi.giza.compose.nostr.ChatMentions.replaceMentionsPlainText(
+        val preview = ist.civil.compose.nostr.ChatMentions.replaceMentionsPlainText(
             text = lastChatMessage.content,
             resolveName = ::nameFor,
         )

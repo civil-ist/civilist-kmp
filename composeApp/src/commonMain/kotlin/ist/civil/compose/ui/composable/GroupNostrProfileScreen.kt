@@ -1,7 +1,7 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
-import mobi.giza.compose.ui.composable.widgets.buttons.BroadcastButton
-import mobi.giza.compose.ui.composable.navigation.routes.BroadcastGroupSignedEventRoute
+import ist.civil.compose.ui.composable.widgets.buttons.BroadcastButton
+import ist.civil.compose.ui.composable.navigation.routes.BroadcastGroupSignedEventRoute
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -33,36 +33,36 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
 import com.vitorpamplona.quartz.nip01Core.metadata.UserMetadata
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.edit_nostr_profile
-import mobi.giza.compose.resources.no_name_on_this_profile
-import mobi.giza.compose.resources.nostr_profile
-import mobi.giza.compose.resources.signed_by_the_group_on
-import mobi.giza.compose.resources.this_device_holds_no_profile_for_this_group
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.edit_nostr_profile
+import ist.civil.compose.resources.no_name_on_this_profile
+import ist.civil.compose.resources.nostr_profile
+import ist.civil.compose.resources.signed_by_the_group_on
+import ist.civil.compose.resources.this_device_holds_no_profile_for_this_group
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.extensions.toFormattedTimeAndDateString
-import mobi.giza.compose.nostr.GroupNostrProfile
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.ui.composable.navigation.routes.EditGroupNostrProfileRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.EmptyState
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.GroupNostrProfileViewModel
-import mobi.giza.compose.ui.view.state.GroupNostrProfileUIState
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.extensions.toFormattedTimeAndDateString
+import ist.civil.compose.nostr.GroupNostrProfile
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.ui.composable.navigation.routes.EditGroupNostrProfileRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.EmptyState
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.GroupNostrProfileViewModel
+import ist.civil.compose.ui.view.state.GroupNostrProfileUIState
 import kotlin.time.Instant
 
 /**
@@ -316,7 +316,7 @@ private fun EditNostrProfileButton(onClick: () -> Unit) {
 @ConformancePreviews
 @Composable
 private fun GroupNostrProfileScreenPreview() {
-    GizaTheme {
+    CivilistTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             GroupNostrProfileScreen(
                 activeUserPublicKey = "a".repeat(64),

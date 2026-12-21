@@ -1,11 +1,11 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.async
 import androidx.room3.Room
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.model.MarmotKeyPackage
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
@@ -41,18 +41,18 @@ import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
-import mobi.giza.compose.ConfederationFixture
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ConfederationCeremony
-import mobi.giza.compose.database.model.ConfederationCeremonyStage
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
-import mobi.giza.compose.nostr.confederation.ConfederationRosterBuilder
-import mobi.giza.compose.database.model.ChatRoom
+import ist.civil.compose.ConfederationFixture
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ConfederationCeremony
+import ist.civil.compose.database.model.ConfederationCeremonyStage
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.confederation.ConfederationRitualEvents
+import ist.civil.compose.nostr.confederation.ConfederationRosterBuilder
+import ist.civil.compose.database.model.ChatRoom
 
 /**
  * A confederation's key ceremony across devices, one person to a device, with nobody coordinating
@@ -180,7 +180,7 @@ class ConfederationCeremonyJvmTest {
             assertEquals(
                 1,
                 agoraAdmin.db.chatMessageDao().getChatMessagesByChatRoomId(groups[0])
-                    .count { it.chatMessage.messageType == mobi.giza.compose.database.model.ChatMessage.TYPE_CONFEDERATION_FORMED },
+                    .count { it.chatMessage.messageType == ist.civil.compose.database.model.ChatMessage.TYPE_CONFEDERATION_FORMED },
                 "one line in the admin's own group room",
             )
         }
@@ -511,8 +511,8 @@ class ConfederationCeremonyJvmTest {
             val admin = network.device(11)
             val events = (0 until 40).map { n ->
                 NostrSignerSync(KeyPair(admin.nsec)).sign<Event>(
-                    Clock.System.now().epochSeconds + n, mobi.giza.compose.nostr.confederation.ConfederationSigningEvents.NONCES,
-                    arrayOf(mobi.giza.compose.nostr.confederation.ConfederationSigningEvents.confederationTag(confederation.id)), "x".repeat(2_000),
+                    Clock.System.now().epochSeconds + n, ist.civil.compose.nostr.confederation.ConfederationSigningEvents.NONCES,
+                    arrayOf(ist.civil.compose.nostr.confederation.ConfederationSigningEvents.confederationTag(confederation.id)), "x".repeat(2_000),
                 )
             }
             ConfederationBridge.heardInRoom(admin.db, groups[0], ConfederationBridge.CarryScope.Signing(confederation.id), events, admin.person)
@@ -604,7 +604,7 @@ class ConfederationCeremonyJvmTest {
     @Test
     fun `a roster whose largest message cannot fit an envelope is refused before anyone deals`() = runBlocking<Unit> {
         // Twelve groups of ten, a person seated in three of them: three dealings at 120 roles.
-        val db = mobi.giza.compose.database.builder.getRoomDatabase(androidx.room3.Room.inMemoryDatabaseBuilder<mobi.giza.compose.database.GizaDatabase>())
+        val db = ist.civil.compose.database.builder.getRoomDatabase(androidx.room3.Room.inMemoryDatabaseBuilder<ist.civil.compose.database.CivilistDatabase>())
         try {
             val keys = (1..12).map { ConfederationStatementFixture.key(it) }
             val npubs = keys.map(ConfederationStatementFixture::npub)
@@ -636,9 +636,9 @@ class ConfederationCeremonyJvmTest {
             val shared = network.device(11)
             listOf(groups[0], groups[1]).forEach { group ->
                 val lines = shared.db.chatMessageDao().getChatMessagesByChatRoomId(group).map { it.chatMessage }
-                    .filter { it.messageType in mobi.giza.compose.database.model.ChatMessage.CONFEDERATION_CEREMONY_TYPES }
+                    .filter { it.messageType in ist.civil.compose.database.model.ChatMessage.CONFEDERATION_CEREMONY_TYPES }
                 assertEquals(
-                    setOf(mobi.giza.compose.database.model.ChatMessage.TYPE_CONFEDERATION_CEREMONY_STARTED, mobi.giza.compose.database.model.ChatMessage.TYPE_CONFEDERATION_CEREMONY_COMPLETE),
+                    setOf(ist.civil.compose.database.model.ChatMessage.TYPE_CONFEDERATION_CEREMONY_STARTED, ist.civil.compose.database.model.ChatMessage.TYPE_CONFEDERATION_CEREMONY_COMPLETE),
                     lines.map { it.messageType }.toSet(),
                     "started and finished, in ${group.take(6)}",
                 )
@@ -646,7 +646,7 @@ class ConfederationCeremonyJvmTest {
             }
             assertEquals(
                 emptyList(),
-                shared.db.chatMessageDao().getChatMessagesByChatRoomId(groups[2]).filter { it.chatMessage.messageType in mobi.giza.compose.database.model.ChatMessage.CONFEDERATION_CEREMONY_TYPES },
+                shared.db.chatMessageDao().getChatMessagesByChatRoomId(groups[2]).filter { it.chatMessage.messageType in ist.civil.compose.database.model.ChatMessage.CONFEDERATION_CEREMONY_TYPES },
                 "nothing in a room this device does not hold a seat for",
             )
         }
@@ -654,7 +654,7 @@ class ConfederationCeremonyJvmTest {
 
     // ---- docs/confederation-room-removal.md, Phase 7: no room of its own -------------------------
 
-    private fun formed(): mobi.giza.compose.database.model.Confederation {
+    private fun formed(): ist.civil.compose.database.model.Confederation {
         setUp()
         joinAll()
         pump()

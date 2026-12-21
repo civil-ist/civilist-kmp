@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
@@ -18,11 +18,11 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import mobi.giza.compose.database.model.intermdiate.LocalAccount
-import mobi.giza.compose.nostr.SignInSync
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.view.state.UnsyncedProfileUIState
-import mobi.giza.compose.ui.view.state.form.CreateProfileFormState
+import ist.civil.compose.database.model.intermdiate.LocalAccount
+import ist.civil.compose.nostr.SignInSync
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.view.state.UnsyncedProfileUIState
+import ist.civil.compose.ui.view.state.form.CreateProfileFormState
 
 /**
  * The screen that waits for a sign-in sync, and the one decision it makes: whether the

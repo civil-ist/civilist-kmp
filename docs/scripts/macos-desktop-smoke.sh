@@ -18,8 +18,8 @@ done
 unset GIZA_E2E_RELAY
 
 ./gradlew :composeApp:jvmTest --console=plain
-./gradlew :giza-agent-bridge:cleanTest :giza-agent-bridge:test \
-    --tests 'mobi.giza.bridge.e2e.*' --console=plain
+./gradlew :civilist-agent-bridge:cleanTest :civilist-agent-bridge:test \
+    --tests 'ist.civil.bridge.e2e.*' --console=plain
 ./gradlew :composeApp:createDistributable :composeApp:packageDmg --console=plain
 
 python3 -E - <<'PY'
@@ -42,11 +42,11 @@ jvm = totals("composeApp/build/test-results/jvmTest/TEST-*.xml")
 assert jvm["tests"] > 0 and jvm["skipped"] == 0, jvm
 assert jvm["failures"] == 0 and jvm["errors"] == 0, jvm
 
-e2e = totals("giza-agent-bridge/build/test-results/test/TEST-mobi.giza.bridge.e2e.*.xml")
+e2e = totals("civilist-agent-bridge/build/test-results/test/TEST-ist.civil.bridge.e2e.*.xml")
 assert e2e["tests"] >= 21 and e2e["skipped"] == 0, e2e
 assert e2e["failures"] == 0 and e2e["errors"] == 0, e2e
 
-live = totals("giza-agent-bridge/build/test-results/test/TEST-mobi.giza.bridge.e2e.LiveRelayScenariosTest.xml")
+live = totals("civilist-agent-bridge/build/test-results/test/TEST-ist.civil.bridge.e2e.LiveRelayScenariosTest.xml")
 assert live == {"tests": 9, "skipped": 0, "failures": 0, "errors": 0}, live
 
 print(f"macOS JVM: {jvm}")

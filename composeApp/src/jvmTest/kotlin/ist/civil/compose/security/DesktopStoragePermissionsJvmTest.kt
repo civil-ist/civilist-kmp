@@ -1,4 +1,4 @@
-package mobi.giza.compose.security
+package ist.civil.compose.security
 
 import java.io.File
 import java.nio.file.Files
@@ -15,10 +15,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.PlatformContext
-import mobi.giza.compose.database.builder.PlatformDatabaseBuilder
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.NostrEvent
+import ist.civil.compose.PlatformContext
+import ist.civil.compose.database.builder.PlatformDatabaseBuilder
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.NostrEvent
 
 class DesktopStoragePermissionsJvmTest {
 
@@ -287,7 +287,7 @@ class DesktopStoragePermissionsJvmTest {
                 Files.setPosixFilePermissions(walFile.toPath(), PosixFilePermissions.fromString("rw-r--r--"))
                 Files.setPosixFilePermissions(shmFile.toPath(), PosixFilePermissions.fromString("rw-r--r--"))
 
-                val rawDriver = mobi.giza.compose.database.builder.SecureDeleteDriver(
+                val rawDriver = ist.civil.compose.database.builder.SecureDeleteDriver(
                     androidx.sqlite.driver.bundled.BundledSQLiteDriver()
                 )
                 val conn = rawDriver.open(File(appDir, "aux.db").absolutePath)
@@ -380,7 +380,7 @@ class DesktopStoragePermissionsJvmTest {
             seeded.close()
         }
 
-        val driver = mobi.giza.compose.database.builder.SecureDeleteDriver(
+        val driver = ist.civil.compose.database.builder.SecureDeleteDriver(
             androidx.sqlite.driver.bundled.BundledSQLiteDriver()
         )
 

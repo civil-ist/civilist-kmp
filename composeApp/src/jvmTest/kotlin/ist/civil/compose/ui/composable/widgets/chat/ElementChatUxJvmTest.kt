@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.chat
+package ist.civil.compose.ui.composable.widgets.chat
 
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -25,13 +25,13 @@ import androidx.compose.ui.text.TextRange
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import mobi.giza.compose.nostr.ChatReactions
-import mobi.giza.compose.ui.composable.handleDesktopComposerKeyEvent
-import mobi.giza.compose.ui.composable.insertEmojiShortcodeIntoComposer
-import mobi.giza.compose.ui.composable.wrapComposerSelection
-import mobi.giza.compose.ui.emoji.EmojiCatalog
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.nostr.ChatReactions
+import ist.civil.compose.ui.composable.handleDesktopComposerKeyEvent
+import ist.civil.compose.ui.composable.insertEmojiShortcodeIntoComposer
+import ist.civil.compose.ui.composable.wrapComposerSelection
+import ist.civil.compose.ui.emoji.EmojiCatalog
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.spacing
 
 @OptIn(ExperimentalTestApi::class)
 class ElementChatUxJvmTest {
@@ -41,7 +41,7 @@ class ElementChatUxJvmTest {
         runDesktopComposeUiTest(width = 600, height = 240) {
             var addClicks = 0
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     ReactionPillsRow(
                         tallies = listOf(ChatReactions.ReactionTally("👍", 2, false)),
                         onPillClick = {},
@@ -62,7 +62,7 @@ class ElementChatUxJvmTest {
             var replyClicks = 0
             var threadClicks = 0
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     Box(modifier = Modifier.fillMaxSize().padding(MaterialTheme.spacing.space200)) {
                         MessageBubbleWithHoverActions(
                             isUserMessage = false,
@@ -123,7 +123,7 @@ class ElementChatUxJvmTest {
             var canCancel = true
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     OutlinedTextField(
                         modifier = Modifier
                             .testTag("composer")

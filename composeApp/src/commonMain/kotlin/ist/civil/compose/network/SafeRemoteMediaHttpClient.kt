@@ -1,4 +1,4 @@
-package mobi.giza.compose.network
+package ist.civil.compose.network
 
 import io.ktor.client.HttpClient
 import io.ktor.client.call.HttpClientCall

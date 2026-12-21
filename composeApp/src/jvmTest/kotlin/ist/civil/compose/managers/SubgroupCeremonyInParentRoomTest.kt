@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 
 import androidx.room3.Room
@@ -22,22 +22,22 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.isGuardedSubgroup
-import mobi.giza.compose.database.model.types.DkgApprovalStep
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.isGuardedSubgroup
+import ist.civil.compose.database.model.types.DkgApprovalStep
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
 
 /**
  * A subgroup's key ceremony, held in the room of the group making it.
@@ -67,13 +67,13 @@ import mobi.giza.compose.nostr.dkg.DkgRitualEvents
  */
 class SubgroupCeremonyInParentRoomTest {
 
-    private val parent: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val parent: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
 
     /** A second device's database, so a proposal can be received rather than made. */
-    private val receiver: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val receiver: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
 
     @AfterTest
@@ -127,7 +127,7 @@ class SubgroupCeremonyInParentRoomTest {
         subject = "Translation",
     )
 
-    private suspend fun innerEvents(database: GizaDatabase) = database.marmotInnerEventDao()
+    private suspend fun innerEvents(database: CivilistDatabase) = database.marmotInnerEventDao()
         .getByChatRoomAndKinds(parentRoomId, DkgRitualEvents.ALL.toList())
 
     /** The rumor as the manager queued it, which is what the other side receives. */
@@ -765,7 +765,7 @@ class SubgroupCeremonyInParentRoomTest {
         return assertNotNull(receiver.chatRoomDao().findChatRoomById(parentRoomId))
     }
 
-    private suspend fun seedProfile(database: GizaDatabase, publicKey: String) {
+    private suspend fun seedProfile(database: CivilistDatabase, publicKey: String) {
         if (database.profileDao().getProfileByPublicKey(publicKey) != null) return
 
         val nostrEventId = publicKey.take(63) + "f"

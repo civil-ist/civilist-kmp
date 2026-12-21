@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.inbox
+package ist.civil.compose.nostr.inbox
 
 import com.vitorpamplona.quartz.experimental.decoupling.setup.EncryptionKeyListEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event

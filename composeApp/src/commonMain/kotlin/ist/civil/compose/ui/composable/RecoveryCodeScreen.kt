@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,45 +47,45 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.viewmodel.compose.viewModel
 import fr.acinq.phoenix.PhoenixGlobal
 import kotlinx.coroutines.flow.StateFlow
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.recoverycode.RecoveryCode
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.backup_confirmation
-import mobi.giza.compose.resources.block_number
-import mobi.giza.compose.resources.check_backup
-import mobi.giza.compose.resources.could_not_unlock_your_recovery_code
-import mobi.giza.compose.resources.display_recovery_code
-import mobi.giza.compose.resources.hide
-import mobi.giza.compose.resources.i_understand_that_if_i_lose_this_phone_and_my_code
-import mobi.giza.compose.resources.keep_this_code_safe_do_not_share_it
-import mobi.giza.compose.resources.loading_preferences
-import mobi.giza.compose.resources.lose_this_phone_before_you_do_and_the
-import mobi.giza.compose.resources.no_profile_is_open_so_there_is_no_code_to_show
-import mobi.giza.compose.resources.recovery_code
-import mobi.giza.compose.resources.show_the_recovery_phrase_instead
-import mobi.giza.compose.resources.show_the_words
-import mobi.giza.compose.resources.the_ninth_block_is_part_of_the_code
-import mobi.giza.compose.resources.the_recovery_code_is_nine_blocks
-import mobi.giza.compose.resources.these_24_words_are_this_profile_for_other_apps
-import mobi.giza.compose.resources.this_device_holds_no_code_for_this_profile
-import mobi.giza.compose.resources.those_blocks_do_not_match
-import mobi.giza.compose.resources.type_blocks_from_what_you_wrote_down
-import mobi.giza.compose.resources.unlocking_your_code
-import mobi.giza.compose.resources.use_this_profile_in_another_app
-import mobi.giza.compose.resources.word_position
-import mobi.giza.compose.resources.you_have_not_backed_up_your_recovery_code
-import mobi.giza.compose.resources.your_backup_matches
-import mobi.giza.compose.resources.your_code_could_not_be_read_to_check
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.RecoveryCodeViewModel
-import mobi.giza.compose.ui.view.state.BackupCheckState
-import mobi.giza.compose.ui.view.state.RecoveryCodeUIState
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.recoverycode.RecoveryCode
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.backup_confirmation
+import ist.civil.compose.resources.block_number
+import ist.civil.compose.resources.check_backup
+import ist.civil.compose.resources.could_not_unlock_your_recovery_code
+import ist.civil.compose.resources.display_recovery_code
+import ist.civil.compose.resources.hide
+import ist.civil.compose.resources.i_understand_that_if_i_lose_this_phone_and_my_code
+import ist.civil.compose.resources.keep_this_code_safe_do_not_share_it
+import ist.civil.compose.resources.loading_preferences
+import ist.civil.compose.resources.lose_this_phone_before_you_do_and_the
+import ist.civil.compose.resources.no_profile_is_open_so_there_is_no_code_to_show
+import ist.civil.compose.resources.recovery_code
+import ist.civil.compose.resources.show_the_recovery_phrase_instead
+import ist.civil.compose.resources.show_the_words
+import ist.civil.compose.resources.the_ninth_block_is_part_of_the_code
+import ist.civil.compose.resources.the_recovery_code_is_nine_blocks
+import ist.civil.compose.resources.these_24_words_are_this_profile_for_other_apps
+import ist.civil.compose.resources.this_device_holds_no_code_for_this_profile
+import ist.civil.compose.resources.those_blocks_do_not_match
+import ist.civil.compose.resources.type_blocks_from_what_you_wrote_down
+import ist.civil.compose.resources.unlocking_your_code
+import ist.civil.compose.resources.use_this_profile_in_another_app
+import ist.civil.compose.resources.word_position
+import ist.civil.compose.resources.you_have_not_backed_up_your_recovery_code
+import ist.civil.compose.resources.your_backup_matches
+import ist.civil.compose.resources.your_code_could_not_be_read_to_check
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.RecoveryCodeViewModel
+import ist.civil.compose.ui.view.state.BackupCheckState
+import ist.civil.compose.ui.view.state.RecoveryCodeUIState
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -492,7 +492,7 @@ private fun DisclaimerCheckbox(checked: Boolean, onCheckedChange: (Boolean) -> U
 @ConformancePreviews
 @Composable
 private fun RecoveryCodeScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             RecoveryCodeContent(
                 uiState = RecoveryCodeUIState.Revealed(RecoveryCode.generate()),

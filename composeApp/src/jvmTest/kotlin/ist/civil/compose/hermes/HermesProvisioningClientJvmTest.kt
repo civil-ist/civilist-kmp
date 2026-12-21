@@ -1,4 +1,4 @@
-package mobi.giza.compose.hermes
+package ist.civil.compose.hermes
 
 import com.sun.net.httpserver.HttpServer
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair

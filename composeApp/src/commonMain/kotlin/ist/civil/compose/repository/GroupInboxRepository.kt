@@ -1,4 +1,4 @@
-package mobi.giza.compose.repository
+package ist.civil.compose.repository
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -7,11 +7,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.GroupInboxMessage
-import mobi.giza.compose.database.model.GroupInboxPublication
-import mobi.giza.compose.database.model.InboxKey
-import mobi.giza.compose.database.model.InboxKeyCeremony
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.GroupInboxMessage
+import ist.civil.compose.database.model.GroupInboxPublication
+import ist.civil.compose.database.model.InboxKey
+import ist.civil.compose.database.model.InboxKeyCeremony
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
 
 /** The group's inbox, as the screens and the sync see it (docs/group-inbox.md). */
 interface GroupInboxRepository {

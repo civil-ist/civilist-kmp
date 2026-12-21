@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -17,12 +17,12 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.InboxKeyCeremonyStage
-import mobi.giza.compose.database.model.InboxKeyState
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.nostr.inbox.InboxSeal
-import mobi.giza.compose.nostr.inbox.InboxWire
-import mobi.giza.compose.nostr.inbox.InboxWrap
+import ist.civil.compose.database.model.InboxKeyCeremonyStage
+import ist.civil.compose.database.model.InboxKeyState
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.nostr.inbox.InboxWire
+import ist.civil.compose.nostr.inbox.InboxWrap
 
 /**
  * The inbox key changing with the group's admins (docs/group-inbox.md, Phase 9): nobody is asked,

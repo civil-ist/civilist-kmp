@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,9 +13,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.GroupDmRepository
-import mobi.giza.compose.ui.view.state.GroupDmListUIState
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.GroupDmRepository
+import ist.civil.compose.ui.view.state.GroupDmListUIState
 
 /** A group's conversations, watched (docs/group-threshold-ecdh.md, Phase 8). */
 class GroupDmListViewModel(
@@ -40,7 +40,7 @@ class GroupDmListViewModel(
                 GroupDmListUIState.Loaded(
                     localChatRoom = room,
                     conversations = if (isAdmin) conversations else emptyList(),
-                    pending = if (isAdmin) pending else mobi.giza.compose.ui.view.state.GroupDmPending(),
+                    pending = if (isAdmin) pending else ist.civil.compose.ui.view.state.GroupDmPending(),
                     isAdmin = isAdmin,
                 )
             }.collect { uiState = it }

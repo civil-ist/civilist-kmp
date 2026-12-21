@@ -1,6 +1,6 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
-import mobi.giza.compose.repository.AdminRoom
+import ist.civil.compose.repository.AdminRoom
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 
 /**

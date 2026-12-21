@@ -1,10 +1,10 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatRoom
 
 /** An identity's switches. D7, D9; stored on `NotificationLedger`. */
 data class NotificationSettings(

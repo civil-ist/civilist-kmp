@@ -1,4 +1,4 @@
-package mobi.giza.compose.notifications
+package ist.civil.compose.notifications
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,13 +8,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import mobi.giza.compose.database.model.NotificationLedger
-import mobi.giza.compose.extensions.toChatListTimestampString
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.background_last_checked
-import mobi.giza.compose.resources.background_never_checked
-import mobi.giza.compose.resources.background_sync
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.database.model.NotificationLedger
+import ist.civil.compose.extensions.toChatListTimestampString
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.background_last_checked
+import ist.civil.compose.resources.background_never_checked
+import ist.civil.compose.resources.background_sync
+import ist.civil.compose.ui.theme.spacing
 import org.jetbrains.compose.resources.stringResource
 
 /**

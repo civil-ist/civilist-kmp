@@ -1,4 +1,4 @@
-package mobi.giza.compose.network
+package ist.civil.compose.network
 
 import io.ktor.http.Url
 import kotlin.concurrent.Volatile

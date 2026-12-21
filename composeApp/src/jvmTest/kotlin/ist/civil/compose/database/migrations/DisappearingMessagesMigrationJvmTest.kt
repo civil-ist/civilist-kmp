@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.migrations
+package ist.civil.compose.database.migrations
 
 import androidx.room3.Room
 import androidx.sqlite.SQLiteConnection
@@ -21,11 +21,11 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ExpiredGiftWrap
-import mobi.giza.compose.database.repository.DisappearingSettingsStore
-import mobi.giza.compose.nostr.DisappearingMessages
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ExpiredGiftWrap
+import ist.civil.compose.database.repository.DisappearingSettingsStore
+import ist.civil.compose.nostr.DisappearingMessages
 
 /**
  * 49 -> 50: disappearing messages' storage arrives empty, and an upgraded identity reads as the
@@ -45,7 +45,7 @@ class DisappearingMessagesMigrationJvmTest {
 
     private val schemas: File =
         (File("schemas").takeIf { it.isDirectory } ?: File("composeApp/schemas"))
-            .resolve("mobi.giza.compose.database.GizaDatabase")
+            .resolve("ist.civil.compose.database.CivilistDatabase")
 
     private fun schema(version: Int): JsonObject =
         Json.parseToJsonElement(schemas.resolve("$version.json").readText()).jsonObject["database"]!!.jsonObject
@@ -127,7 +127,7 @@ class DisappearingMessagesMigrationJvmTest {
     fun `an upgraded install keeps its messages, has no expiries, and defaults to a day`(): Unit = runBlocking {
         writeV49()
 
-        val database = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
+        val database = getRoomDatabase(Room.databaseBuilder<CivilistDatabase>(name = file.absolutePath))
         try {
             val room = assertNotNull(database.chatRoomDao().findChatRoomById(nip17Room)).chatRoom
             assertNull(room.disappearingMessageSecs, "an upgraded room was given an override")
@@ -150,7 +150,7 @@ class DisappearingMessagesMigrationJvmTest {
     fun `the override wins, Off is a value, and the default can change`(): Unit = runBlocking {
         writeV49()
 
-        val database = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
+        val database = getRoomDatabase(Room.databaseBuilder<CivilistDatabase>(name = file.absolutePath))
         try {
             val store = DisappearingSettingsStore(database)
             store.saveDefault(user, DisappearingMessages.HOUR)
@@ -168,7 +168,7 @@ class DisappearingMessagesMigrationJvmTest {
     fun `a tombstone lasts until its wrap would have`(): Unit = runBlocking {
         writeV49()
 
-        val database = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
+        val database = getRoomDatabase(Room.databaseBuilder<CivilistDatabase>(name = file.absolutePath))
         try {
             val dao = database.disappearingDao()
             dao.tombstone(ExpiredGiftWrap("c".repeat(64), Instant.fromEpochSeconds(2_000)))

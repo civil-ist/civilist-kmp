@@ -1,13 +1,13 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
-import mobi.giza.compose.repository.GroupMadeHere
+import ist.civil.compose.repository.GroupMadeHere
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.model.GroupKeyState
-import mobi.giza.compose.managers.SubgroupManager
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.GroupNostrProfile
-import mobi.giza.compose.nostr.GroupPost
+import ist.civil.compose.database.model.GroupKeyState
+import ist.civil.compose.managers.SubgroupManager
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.GroupNostrProfile
+import ist.civil.compose.nostr.GroupPost
 
 sealed interface ChatRoomDetailUIState {
     data class Loaded(

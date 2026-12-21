@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -15,22 +15,22 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.Confederation
-import mobi.giza.compose.database.model.ConfederationSigningStage
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements
-import mobi.giza.compose.database.model.ConfederationSigningAttempt
-import mobi.giza.compose.nostr.confederation.ConfederationChangeState
-import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
-import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.Confederation
+import ist.civil.compose.database.model.ConfederationSigningStage
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatements
+import ist.civil.compose.database.model.ConfederationSigningAttempt
+import ist.civil.compose.nostr.confederation.ConfederationChangeState
+import ist.civil.compose.nostr.confederation.ConfederationRitualEvents
+import ist.civil.compose.nostr.confederation.ConfederationSigningEvents
 
 /**
  * docs/confederation-profile.md, Phase 8: the plan end to end. Three groups of three admins, each
@@ -45,7 +45,7 @@ class ConfederationProfileNetworkJvmTest {
     private val agora = network.groups[0]
     private val polis = network.groups[1]
     private val ekklesia = network.groups[2]
-    private val databases = mutableListOf<GizaDatabase>()
+    private val databases = mutableListOf<CivilistDatabase>()
 
     private lateinit var confederation: Confederation
 
@@ -83,7 +83,7 @@ class ConfederationProfileNetworkJvmTest {
         network.close()
     }
 
-    private suspend fun profile(db: GizaDatabase, key: HexKey) {
+    private suspend fun profile(db: CivilistDatabase, key: HexKey) {
         if (db.profileDao().getProfileByPublicKey(key) != null) return
         val eventId = Crypto.sha256(("p" + key).encodeToByteArray()).toHex()
         db.nostrEventDao().upsert(NostrEvent(id = eventId, pubKey = key, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)))
@@ -143,7 +143,7 @@ class ConfederationProfileNetworkJvmTest {
             network.everyDevice.first { it.publicKey == attempt.userPublicKey }.db.confederationCeremonyDao().getAttempt(attempt.id)!!.signedEventJson!!
         })
         val charter = signCharter()
-        val watcher = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>()).also { databases += it }
+        val watcher = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>()).also { databases += it }
         val watcherKey = "f".repeat(63) + "1"
         profile(watcher, watcherKey)
         watcher.chatRoomDao().upsert(ChatRoom(id = polis.roomId, userPublicKey = watcherKey, subject = "Polis", description = null, mlsGroupState = "00"))

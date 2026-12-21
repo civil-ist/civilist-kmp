@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -12,9 +12,9 @@ import kotlin.test.assertNotNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
 
 /**
  * What the app does today that notifications change, pinned so each change is made on purpose.
@@ -25,7 +25,7 @@ import mobi.giza.compose.database.repository.DatabaseMarmotRepository
  */
 class NotificationTodayJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
     private val marmotRepository = DatabaseMarmotRepository(db, CoroutineScope(Dispatchers.Default))
 
     @AfterTest
@@ -65,17 +65,17 @@ class NotificationTodayJvmTest {
 
     /**
      * The object graph used to be built inside a composable, so nothing could run without a UI.
-     * Phase 2 moved it to `GizaRuntime`, one per process, and this names that file instead. A
+     * Phase 2 moved it to `CivilistRuntime`, one per process, and this names that file instead. A
      * second construction site is a second database handle and a second relay pool.
      */
     @Test
-    fun `the repositories are constructed in GizaRuntime and nowhere else`() {
+    fun `the repositories are constructed in CivilistRuntime and nowhere else`() {
         val builders = source.resolve("commonMain/kotlin").walkTopDown()
             .filter { it.isFile && it.extension == "kt" }
             .filter { "DatabaseNostrRepository(" in it.readText().replace("class DatabaseNostrRepository(", "") }
             .map { it.nameWithoutExtension }
             .toSet()
 
-        assertEquals(setOf("GizaRuntime"), builders)
+        assertEquals(setOf("CivilistRuntime"), builders)
     }
 }

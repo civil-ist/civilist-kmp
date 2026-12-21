@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
@@ -20,16 +20,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.managers.LiveSubscriptionManager.Companion.GIFT_WRAP_SUB_ID
-import mobi.giza.compose.managers.LiveSubscriptionManager.Companion.groupSubId
-import mobi.giza.compose.network.relays.LiveSubscriptionTransport
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.managers.LiveSubscriptionManager.Companion.GIFT_WRAP_SUB_ID
+import ist.civil.compose.managers.LiveSubscriptionManager.Companion.groupSubId
+import ist.civil.compose.network.relays.LiveSubscriptionTransport
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -632,7 +632,7 @@ class LiveSubscriptionReconcileTest {
         rooms: MutableStateFlow<List<LocalChatRoom>>,
         nostr: RecordingNostrRepository = RecordingNostrRepository(),
         holdConnections: MutableStateFlow<Boolean> = MutableStateFlow(true),
-        dmRelays: StateFlow<List<NormalizedRelayUrl>> = MutableStateFlow(mobi.giza.compose.nostr.Relays.DefaultDMRelayList),
+        dmRelays: StateFlow<List<NormalizedRelayUrl>> = MutableStateFlow(ist.civil.compose.nostr.Relays.DefaultDMRelayList),
     ) = launch {
         LiveSubscriptionManager(
             relaysSocketManager = transport,

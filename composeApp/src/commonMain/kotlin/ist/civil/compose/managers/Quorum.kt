@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 /**
  * How many of a group's members have to agree, and how big a group has to be for

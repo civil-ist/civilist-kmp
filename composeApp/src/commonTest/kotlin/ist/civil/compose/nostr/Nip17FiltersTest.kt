@@ -1,7 +1,7 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
-import mobi.giza.compose.database.query.NostrEventFilterQuery
-import mobi.giza.compose.network.serialization.encodeToJsonString
+import ist.civil.compose.database.query.NostrEventFilterQuery
+import ist.civil.compose.network.serialization.encodeToJsonString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

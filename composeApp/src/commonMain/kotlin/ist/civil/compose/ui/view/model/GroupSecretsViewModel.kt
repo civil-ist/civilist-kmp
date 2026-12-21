@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,11 +12,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.repository.StoredSecretRepository
-import mobi.giza.compose.ui.view.state.GroupSecretsUIState
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.repository.StoredSecretRepository
+import ist.civil.compose.ui.view.state.GroupSecretsUIState
 
 /** A group's stored secrets, watched for as long as the screen lives (docs/group-stored-secrets.md, Phase 8). */
 class GroupSecretsViewModel(

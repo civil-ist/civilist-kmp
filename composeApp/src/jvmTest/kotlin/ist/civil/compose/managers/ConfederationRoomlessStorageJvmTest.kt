@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -14,14 +14,14 @@ import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.Confederation
-import mobi.giza.compose.database.model.ConfederationEvent
-import mobi.giza.compose.database.model.ConfederationSigningAttempt
-import mobi.giza.compose.database.model.ConfederationSigningHeard
-import mobi.giza.compose.database.model.ConfederationSigningStage
-import mobi.giza.compose.database.repository.DatabaseConfederationRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.Confederation
+import ist.civil.compose.database.model.ConfederationEvent
+import ist.civil.compose.database.model.ConfederationSigningAttempt
+import ist.civil.compose.database.model.ConfederationSigningHeard
+import ist.civil.compose.database.model.ConfederationSigningStage
+import ist.civil.compose.database.repository.DatabaseConfederationRepository
 
 /**
  * A confederation's storage with no room under its id (docs/confederation-room-removal.md, Phase 1):
@@ -29,7 +29,7 @@ import mobi.giza.compose.database.repository.DatabaseConfederationRepository
  * forgotten after, and its posts are read from beside its charter and profile.
  */
 class ConfederationRoomlessStorageJvmTest {
-    private val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
     @AfterTest
     fun close() = db.close()

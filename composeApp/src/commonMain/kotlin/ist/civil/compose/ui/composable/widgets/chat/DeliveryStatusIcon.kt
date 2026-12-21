@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.chat
+package ist.civil.compose.ui.composable.widgets.chat
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -17,12 +17,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.nostr.DeliveryStatus
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.message_delivered
-import mobi.giza.compose.resources.message_not_sent
-import mobi.giza.compose.resources.message_sending
-import mobi.giza.compose.resources.message_sent
+import ist.civil.compose.nostr.DeliveryStatus
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.message_delivered
+import ist.civil.compose.resources.message_not_sent
+import ist.civil.compose.resources.message_sending
+import ist.civil.compose.resources.message_sent
 import org.jetbrains.compose.resources.stringResource
 
 /**

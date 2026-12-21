@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -7,8 +7,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.intermdiate.LocalChatMessage
 
 class AgentApprovalsTest {
     private val agentA = "a".repeat(64)

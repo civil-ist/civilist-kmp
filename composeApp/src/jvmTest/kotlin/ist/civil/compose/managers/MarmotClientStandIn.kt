@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.marmot.appComponents.GroupProfileV1
@@ -13,10 +13,10 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import kotlin.io.encoding.Base64
 import kotlin.test.assertNotNull
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.repository.DatabaseMarmotRepository
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.nostr.Relays
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.repository.DatabaseMarmotRepository
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.Relays
 
 /**
  * Another Marmot client, played by `MarmotManager` -- the library's own headless client,
@@ -69,7 +69,7 @@ internal class MarmotClientStandIn(val keyPair: KeyPair = KeyPair()) {
      * appears on a relay. Returns the app's room id.
      */
     suspend fun inviteApp(
-        db: GizaDatabase,
+        db: CivilistDatabase,
         marmotRepository: DatabaseMarmotRepository,
         user: KeyPair,
         routingId: HexKey,

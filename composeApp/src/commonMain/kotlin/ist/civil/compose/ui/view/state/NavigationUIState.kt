@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 abstract class NavigationUIState {
     data object Error: NavigationUIState()
@@ -11,28 +11,28 @@ abstract class NavigationUIState {
     data object Landing: NavigationUIState()
 
     data class UnsignedProfile(
-        val unsignedNostrEvent: mobi.giza.compose.database.model.UnsignedNostrEvent,
+        val unsignedNostrEvent: ist.civil.compose.database.model.UnsignedNostrEvent,
     ) : NavigationUIState()
 
     data class UnsyncedProfile(
-        val unsignedNostrEvent: mobi.giza.compose.database.model.UnsignedNostrEvent,
+        val unsignedNostrEvent: ist.civil.compose.database.model.UnsignedNostrEvent,
     ) : NavigationUIState()
 
     data class UnqueuedProfileSynchronization(
-        val unsignedNostrEvent: mobi.giza.compose.database.model.UnsignedNostrEvent,
+        val unsignedNostrEvent: ist.civil.compose.database.model.UnsignedNostrEvent,
     ) : NavigationUIState()
 
     data class UnindexedProfile(
-        val nostrEvent: mobi.giza.compose.database.model.NostrEvent,
+        val nostrEvent: ist.civil.compose.database.model.NostrEvent,
     ) : NavigationUIState()
 
     data class UnqueuedProfile(
-        val profile: mobi.giza.compose.database.model.Profile,
+        val profile: ist.civil.compose.database.model.Profile,
     ) : NavigationUIState()
 
 
     data class UnannouncedProfile(
-        val broadcastNostrEventRequest: mobi.giza.compose.database.model.BroadcastNostrEventRequest,
+        val broadcastNostrEventRequest: ist.civil.compose.database.model.BroadcastNostrEventRequest,
     ) : NavigationUIState()
 
 

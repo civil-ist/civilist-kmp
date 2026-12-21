@@ -1,9 +1,9 @@
-package mobi.giza.compose.ui.composable.navigation.routes
+package ist.civil.compose.ui.composable.navigation.routes
 
 import kotlinx.serialization.descriptors.SerialKind
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.serializer
-import mobi.giza.compose.ui.view.state.ProposalFilter
+import ist.civil.compose.ui.view.state.ProposalFilter
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

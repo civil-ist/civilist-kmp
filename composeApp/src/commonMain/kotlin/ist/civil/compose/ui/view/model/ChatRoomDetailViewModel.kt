@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -22,22 +22,22 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
-import mobi.giza.compose.managers.MarmotGroupCreation
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.MarmotReindexReport
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.model.types.ShareStanding
-import mobi.giza.compose.managers.AdminGovernance
-import mobi.giza.compose.managers.WalletRefusal
-import mobi.giza.compose.nostr.MarmotProfile
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.navigation.routes.HomeRoute
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.view.state.ChatRoomDetailUIState
-import mobi.giza.compose.ui.view.state.GovernanceStatus
-import mobi.giza.compose.ui.view.state.SharesSummary
-import mobi.giza.compose.ui.view.state.RotationPreview
+import ist.civil.compose.managers.MarmotGroupCreation
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.MarmotReindexReport
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.model.types.ShareStanding
+import ist.civil.compose.managers.AdminGovernance
+import ist.civil.compose.managers.WalletRefusal
+import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.navigation.routes.HomeRoute
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.view.state.ChatRoomDetailUIState
+import ist.civil.compose.ui.view.state.GovernanceStatus
+import ist.civil.compose.ui.view.state.SharesSummary
+import ist.civil.compose.ui.view.state.RotationPreview
 
 class ChatRoomDetailViewModel(
     val chatRoomId: String,

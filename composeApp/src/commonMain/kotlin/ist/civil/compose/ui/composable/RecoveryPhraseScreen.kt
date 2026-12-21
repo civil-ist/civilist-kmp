@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,36 +40,36 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import fr.acinq.phoenix.PhoenixGlobal
-import mobi.giza.compose.identity.Identity
+import ist.civil.compose.identity.Identity
 import kotlinx.coroutines.flow.StateFlow
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.backup_confirmation
-import mobi.giza.compose.resources.bip39_seed_with_the_standard_bip84
-import mobi.giza.compose.resources.could_not_unlock_your_phrase_please_try
-import mobi.giza.compose.resources.display_recovery_phrase
-import mobi.giza.compose.resources.hide
-import mobi.giza.compose.resources.i_have_saved_my_recovery_phrase_somewhere
-import mobi.giza.compose.resources.i_understand_that_if_i_lose_this_phone_and
-import mobi.giza.compose.resources.keep_this_phrase_safe_do_not_share_it
-import mobi.giza.compose.resources.loading_preferences
-import mobi.giza.compose.resources.lose_this_phone_before_you_do_and_the
-import mobi.giza.compose.resources.no_wallet_is_open_on_this_device_so_there
-import mobi.giza.compose.resources.recovery_phrase
-import mobi.giza.compose.resources.the_recovery_phrase_sometimes_called_a_seed
-import mobi.giza.compose.resources.this_device_holds_no_phrase_for_the_profile
-import mobi.giza.compose.resources.unlocking_your_phrase
-import mobi.giza.compose.resources.word_position
-import mobi.giza.compose.resources.you_have_not_backed_up_your_recovery_phrase
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.backup_confirmation
+import ist.civil.compose.resources.bip39_seed_with_the_standard_bip84
+import ist.civil.compose.resources.could_not_unlock_your_phrase_please_try
+import ist.civil.compose.resources.display_recovery_phrase
+import ist.civil.compose.resources.hide
+import ist.civil.compose.resources.i_have_saved_my_recovery_phrase_somewhere
+import ist.civil.compose.resources.i_understand_that_if_i_lose_this_phone_and
+import ist.civil.compose.resources.keep_this_phrase_safe_do_not_share_it
+import ist.civil.compose.resources.loading_preferences
+import ist.civil.compose.resources.lose_this_phone_before_you_do_and_the
+import ist.civil.compose.resources.no_wallet_is_open_on_this_device_so_there
+import ist.civil.compose.resources.recovery_phrase
+import ist.civil.compose.resources.the_recovery_phrase_sometimes_called_a_seed
+import ist.civil.compose.resources.this_device_holds_no_phrase_for_the_profile
+import ist.civil.compose.resources.unlocking_your_phrase
+import ist.civil.compose.resources.word_position
+import ist.civil.compose.resources.you_have_not_backed_up_your_recovery_phrase
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.RecoveryPhraseViewModel
-import mobi.giza.compose.ui.view.state.RecoveryPhraseUIState
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.RecoveryPhraseViewModel
+import ist.civil.compose.ui.view.state.RecoveryPhraseUIState
 
 /**
  * The twelve words behind this profile, shown once and on request.
@@ -448,7 +448,7 @@ private fun RecoveryPhraseCheckbox(
 @ConformancePreviews
 @Composable
 private fun RecoveryPhraseScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {
@@ -475,7 +475,7 @@ private fun RecoveryPhraseScreenPreview() {
 @ConformancePreviews
 @Composable
 private fun RecoveryPhraseScreenHiddenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {

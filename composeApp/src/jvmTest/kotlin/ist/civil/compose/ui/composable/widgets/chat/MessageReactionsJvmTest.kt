@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.chat
+package ist.civil.compose.ui.composable.widgets.chat
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,12 +27,12 @@ import androidx.compose.ui.text.TextRange
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import mobi.giza.compose.nostr.ChatReactions
-import mobi.giza.compose.ui.composable.insertEmojiIntoComposer
-import mobi.giza.compose.ui.emoji.EmojiFontFamily
-import mobi.giza.compose.ui.emoji.findSystemEmojiFontFile
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.nostr.ChatReactions
+import ist.civil.compose.ui.composable.insertEmojiIntoComposer
+import ist.civil.compose.ui.emoji.EmojiFontFamily
+import ist.civil.compose.ui.emoji.findSystemEmojiFontFile
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.spacing
 
 @OptIn(ExperimentalTestApi::class)
 class MessageReactionsJvmTest {
@@ -49,7 +49,7 @@ class MessageReactionsJvmTest {
                 ChatReactions.ReactionTally("😮", 1, false),
             )
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     ReactionPillsRow(
                         tallies = tallies,
                         onPillClick = { clicked += it },
@@ -75,7 +75,7 @@ class MessageReactionsJvmTest {
             val picked = mutableListOf<String>()
             var moreClicks = 0
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     QuickReactionBar(
                         selectedEmojis = setOf("❤️"),
                         onSelectEmoji = { picked += it },
@@ -101,7 +101,7 @@ class MessageReactionsJvmTest {
             var reactClicks = 0
 
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     Box(modifier = Modifier.fillMaxWidth().testTag("host")) {
                         Card(modifier = Modifier.fillMaxWidth().testTag("card")) {
                             Column(modifier = Modifier.padding(MaterialTheme.spacing.space125)) {
@@ -149,7 +149,7 @@ class MessageReactionsJvmTest {
         runDesktopComposeUiTest(width = 500, height = 600) {
             val picked = mutableListOf<String>()
             setContent {
-                GizaTheme {
+                CivilistTheme {
                     EmojiPickerContent(
                         recentEmojis = listOf("🔥"),
                         onEmojiPicked = { picked += it },

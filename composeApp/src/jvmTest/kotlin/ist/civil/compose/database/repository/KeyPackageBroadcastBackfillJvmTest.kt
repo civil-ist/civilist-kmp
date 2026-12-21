@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.repository
+package ist.civil.compose.database.repository
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
@@ -14,18 +14,18 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GENESIS_AT
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.BroadcastStatus
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.nostr.MarmotProfile
+import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.BroadcastStatus
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.nostr.MarmotProfile
 
 class KeyPackageBroadcastBackfillJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val db: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
     private val scope = CoroutineScope(Dispatchers.Default)
     private val marmotRepository = DatabaseMarmotRepository(db, scope)
@@ -33,7 +33,7 @@ class KeyPackageBroadcastBackfillJvmTest {
     @AfterTest
     fun closeDb() = db.close()
 
-    private suspend fun signQueuedKeyPackage(user: KeyPair): Pair<mobi.giza.compose.database.model.UnsignedNostrEvent, NostrEvent> {
+    private suspend fun signQueuedKeyPackage(user: KeyPair): Pair<ist.civil.compose.database.model.UnsignedNostrEvent, NostrEvent> {
         val userHex = user.pubKey.toHexKey()
         val unsigned = db.unsignedNostrEventDao().getAllUnprocessedUnsignedNostrEvents()
             .single { it.kind == KeyPackageEvent.KIND && it.pubKey == userHex }
@@ -196,7 +196,7 @@ class KeyPackageBroadcastBackfillJvmTest {
         db.unsignedNostrEventDao().deleteAllForPublicKey(userHex)
         db.broadcastNostrEventRequestDao().insert(
             listOf(
-                mobi.giza.compose.database.model.BroadcastNostrEventRequest(
+                ist.civil.compose.database.model.BroadcastNostrEventRequest(
                     nostrEventId = event.id,
                     unsignedNostrEventId = null,
                     status = BroadcastStatus.PUBLISHED,
@@ -234,7 +234,7 @@ class KeyPackageBroadcastBackfillJvmTest {
         db.unsignedNostrEventDao().deleteAllForPublicKey(userHex)
         db.broadcastNostrEventRequestDao().insert(
             listOf(
-                mobi.giza.compose.database.model.BroadcastNostrEventRequest(
+                ist.civil.compose.database.model.BroadcastNostrEventRequest(
                     nostrEventId = event1.id,
                     unsignedNostrEventId = null,
                     status = BroadcastStatus.PUBLISHED,

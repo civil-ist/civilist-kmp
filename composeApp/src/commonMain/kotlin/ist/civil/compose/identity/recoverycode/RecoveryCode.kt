@@ -1,11 +1,11 @@
-package mobi.giza.compose.identity.recoverycode
+package ist.civil.compose.identity.recoverycode
 
 import com.vitorpamplona.crypto.random.RandomInstance
 import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.crypto.Digest
 import fr.acinq.bitcoin.crypto.hmac
-import mobi.giza.compose.identity.recoverycode.RecoveryCodeFormat.Checked
+import ist.civil.compose.identity.recoverycode.RecoveryCodeFormat.Checked
 
 /**
  * Why an input is not a recovery code. The first check to fail decides it, in the order of

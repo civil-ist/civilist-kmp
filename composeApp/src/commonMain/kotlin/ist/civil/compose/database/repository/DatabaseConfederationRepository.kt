@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.repository
+package ist.civil.compose.database.repository
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -8,51 +8,51 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import mobi.giza.compose.identity.Identity
+import ist.civil.compose.identity.Identity
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
-import mobi.giza.compose.managers.ConfederationProfileManager
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatus
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements
-import mobi.giza.compose.nostr.GroupNostrProfile
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.nostr.GroupPost
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.managers.ConfederationChangeRefusal
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.managers.InboxReplies
-import mobi.giza.compose.repository.ChangeProblem
+import ist.civil.compose.managers.ConfederationProfileManager
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatus
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatements
+import ist.civil.compose.nostr.GroupNostrProfile
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.nostr.GroupPost
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.managers.ConfederationChangeRefusal
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.managers.InboxReplies
+import ist.civil.compose.repository.ChangeProblem
 import com.vitorpamplona.quartz.nip01Core.metadata.UserMetadata
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.Confederation
-import mobi.giza.compose.database.model.ConfederationCeremony
-import mobi.giza.compose.database.model.ConfederationCeremonyMessage
-import mobi.giza.compose.database.model.ConfederationEvent
-import mobi.giza.compose.database.model.ConfederationSigningAttempt
-import mobi.giza.compose.database.model.ConfederationSigningMessage
-import mobi.giza.compose.managers.ConfederationSigningManager
-import mobi.giza.compose.managers.ConfederationRitualManager
-import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
-import mobi.giza.compose.nostr.confederation.ConfederationRosterBuilder
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.Confederation
+import ist.civil.compose.database.model.ConfederationCeremony
+import ist.civil.compose.database.model.ConfederationCeremonyMessage
+import ist.civil.compose.database.model.ConfederationEvent
+import ist.civil.compose.database.model.ConfederationSigningAttempt
+import ist.civil.compose.database.model.ConfederationSigningMessage
+import ist.civil.compose.managers.ConfederationSigningManager
+import ist.civil.compose.managers.ConfederationRitualManager
+import ist.civil.compose.nostr.confederation.ConfederationRitualEvents
+import ist.civil.compose.nostr.confederation.ConfederationRosterBuilder
 import fr.acinq.bitcoin.utils.Either
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.managers.RoomAdmins
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationStatus
-import mobi.giza.compose.managers.ConfederationManager
-import mobi.giza.compose.nostr.confederation.ConfederationStatements
-import mobi.giza.compose.managers.ConfederationRefusal
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.repository.ConfederationRepository
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.managers.RoomAdmins
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationStatus
+import ist.civil.compose.managers.ConfederationManager
+import ist.civil.compose.nostr.confederation.ConfederationStatements
+import ist.civil.compose.managers.ConfederationRefusal
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.repository.ConfederationRepository
 
 class DatabaseConfederationRepository(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     private val scope: CoroutineScope,
     /** The identity the app runs as: its key opens the acceptances when it coordinates. */
     private val activeIdentity: StateFlow<Identity?> = MutableStateFlow(null),
@@ -71,11 +71,11 @@ class DatabaseConfederationRepository(
     override fun ceremonyPlan(ceremony: ConfederationCeremony): ConfederationRosterBuilder.Plan? =
         ConfederationRitualManager.planOf(ceremony)
 
-    private fun confederationActorOrNull(): mobi.giza.compose.managers.ConfederationActor? {
+    private fun confederationActorOrNull(): ist.civil.compose.managers.ConfederationActor? {
         val identity = activeIdentity.value ?: return null
         val seed = identity.hostKeySeed ?: return null
         val signer = identity.signer ?: return null
-        return mobi.giza.compose.managers.ConfederationActor(seed, signer)
+        return ist.civil.compose.managers.ConfederationActor(seed, signer)
     }
 
     override suspend fun joinCeremony(proposalId: HexKey): ConfederationCeremony {
@@ -236,7 +236,7 @@ class DatabaseConfederationRepository(
         RoomAdmins.of(database, chatRoomId)?.admins?.contains(userPublicKey) == true
 
     override suspend fun hasInbox(groupPublicKey: HexKey): Boolean =
-        mobi.giza.compose.managers.InboxReplies.hasAnnouncedKey(database, groupPublicKey)
+        ist.civil.compose.managers.InboxReplies.hasAnnouncedKey(database, groupPublicKey)
 
     override suspend fun holdsAnnouncedInbox(chatRoomId: String, userPublicKey: HexKey): Boolean =
         ConfederationManager.announcedInboxKey(database, chatRoomId, userPublicKey) != null

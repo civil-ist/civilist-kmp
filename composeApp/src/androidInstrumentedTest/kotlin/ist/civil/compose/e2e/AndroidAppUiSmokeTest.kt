@@ -1,9 +1,9 @@
-package mobi.giza.compose.e2e
+package ist.civil.compose.e2e
 
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import mobi.giza.android.MainActivity
+import ist.civil.android.MainActivity
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith

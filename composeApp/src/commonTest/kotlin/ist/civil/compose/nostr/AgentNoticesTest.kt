@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -7,9 +7,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
-import mobi.giza.compose.notifications.NotificationClassifier
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.intermdiate.LocalChatMessage
+import ist.civil.compose.notifications.NotificationClassifier
 
 class AgentNoticesTest {
     private val rootId = "a".repeat(64)

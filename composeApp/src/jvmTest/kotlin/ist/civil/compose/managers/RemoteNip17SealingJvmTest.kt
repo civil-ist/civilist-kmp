@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
@@ -25,14 +25,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.repository.DatabaseChatRepository
 
 /** Multi-recipient crash and retry behavior of asynchronous NIP-17 sealing. */
 class RemoteNip17SealingJvmTest {
-    private val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
     private val repository = DatabaseChatRepository(db, CoroutineScope(Dispatchers.Unconfined))
     private val user = KeyPair()
     private val alice = KeyPair()

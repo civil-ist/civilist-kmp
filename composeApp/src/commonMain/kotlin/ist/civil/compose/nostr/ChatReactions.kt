@@ -1,8 +1,8 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatMessage
 
 /**
  * Pure domain logic for NIP-25 (`kind:7`) emoji reactions and NIP-09 (`kind:5`) reaction retractions

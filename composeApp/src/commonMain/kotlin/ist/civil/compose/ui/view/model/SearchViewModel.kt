@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -15,22 +15,22 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
 
 class SearchViewModel(
-    initialSearchUIState: mobi.giza.compose.ui.view.state.SearchUIState,
-    val nostrRepository: mobi.giza.compose.repository.NostrRepository,
-    val searchRepository: mobi.giza.compose.repository.SearchRepository,
+    initialSearchUIState: ist.civil.compose.ui.view.state.SearchUIState,
+    val nostrRepository: ist.civil.compose.repository.NostrRepository,
+    val searchRepository: ist.civil.compose.repository.SearchRepository,
 ): ViewModel() {
     val logger = Logger.withTag(TAG)
 
-    var searchUIState: mobi.giza.compose.ui.view.state.SearchUIState by mutableStateOf(initialSearchUIState)
+    var searchUIState: ist.civil.compose.ui.view.state.SearchUIState by mutableStateOf(initialSearchUIState)
         private set
 
-    var searchableProfiles = mutableStateListOf<mobi.giza.compose.database.model.Profile>()
+    var searchableProfiles = mutableStateListOf<ist.civil.compose.database.model.Profile>()
         private set
 
-    var filteredProfiles = mutableStateListOf<mobi.giza.compose.database.model.Profile>()
+    var filteredProfiles = mutableStateListOf<ist.civil.compose.database.model.Profile>()
         private set
 
-    var recentSearches = mutableStateListOf<mobi.giza.compose.database.model.RecentSearch>()
+    var recentSearches = mutableStateListOf<ist.civil.compose.database.model.RecentSearch>()
         private set
 
     init {
@@ -65,7 +65,7 @@ class SearchViewModel(
         }
     }
 
-    fun removeRecentSearch(recentSearch: mobi.giza.compose.database.model.RecentSearch) {
+    fun removeRecentSearch(recentSearch: ist.civil.compose.database.model.RecentSearch) {
         viewModelScope.launch(Dispatchers.IO) {
             nostrRepository.removeRecentSearch(recentSearch)
             recentSearches.remove(recentSearch)
@@ -76,9 +76,9 @@ class SearchViewModel(
         const val TAG = "SearchViewModel"
 
         fun factory(
-            initialSearchUIState: mobi.giza.compose.ui.view.state.SearchUIState = mobi.giza.compose.ui.view.state.SearchUIState.Prompt,
-            nostrRepository: mobi.giza.compose.repository.NostrRepository,
-            searchRepository: mobi.giza.compose.repository.SearchRepository,
+            initialSearchUIState: ist.civil.compose.ui.view.state.SearchUIState = ist.civil.compose.ui.view.state.SearchUIState.Prompt,
+            nostrRepository: ist.civil.compose.repository.NostrRepository,
+            searchRepository: ist.civil.compose.repository.SearchRepository,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 SearchViewModel(

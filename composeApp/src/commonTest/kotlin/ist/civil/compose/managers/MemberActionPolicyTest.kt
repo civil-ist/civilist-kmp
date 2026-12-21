@@ -1,8 +1,8 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
-import mobi.giza.compose.ui.view.state.MemberAction
-import mobi.giza.compose.ui.view.state.MemberActionBlocker
-import mobi.giza.compose.ui.view.state.MemberActionOption
+import ist.civil.compose.ui.view.state.MemberAction
+import ist.civil.compose.ui.view.state.MemberActionBlocker
+import ist.civil.compose.ui.view.state.MemberActionOption
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

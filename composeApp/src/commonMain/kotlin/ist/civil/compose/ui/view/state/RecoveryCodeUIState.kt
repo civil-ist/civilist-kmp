@@ -1,6 +1,6 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
-import mobi.giza.compose.identity.recoverycode.RecoveryCode
+import ist.civil.compose.identity.recoverycode.RecoveryCode
 
 /**
  * What the recovery code screen is showing. As with the phrase, the code is held only while

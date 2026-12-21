@@ -1,4 +1,4 @@
-package mobi.giza.bridge.e2e
+package ist.civil.bridge.e2e
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -6,18 +6,18 @@ import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
-import mobi.giza.compose.extensions.parseEventQuietlyOrNull
-import mobi.giza.bridge.BridgeInboundMessage
-import mobi.giza.bridge.BridgeFrostNotification
-import mobi.giza.bridge.BridgeNostrTransport
-import mobi.giza.bridge.BridgeProfileConfig
-import mobi.giza.bridge.BridgeProfileEngine
-import mobi.giza.bridge.BridgeProfileStatus
+import ist.civil.compose.extensions.parseEventQuietlyOrNull
+import ist.civil.bridge.BridgeInboundMessage
+import ist.civil.bridge.BridgeFrostNotification
+import ist.civil.bridge.BridgeNostrTransport
+import ist.civil.bridge.BridgeProfileConfig
+import ist.civil.bridge.BridgeProfileEngine
+import ist.civil.bridge.BridgeProfileStatus
 
 /**
  * A headless Giza client: the production [BridgeProfileEngine] over its own durable state
  * directory and its own transport connection (an in-memory [ClientTransport] or a real
- * [mobi.giza.bridge.KtorBridgeNostrTransport]).
+ * [ist.civil.bridge.KtorBridgeNostrTransport]).
  *
  * [restart] stops the engine, releases its state lock, and opens a fresh engine over the
  * same directory and key -- the closest a JVM harness gets to killing and relaunching the

@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Room
 import com.vitorpamplona.crypto.random.RandomInstance
@@ -21,17 +21,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.model.MarmotKeyPackageBundle
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.UnsignedNostrEvent
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.nostr.Relays
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.MarmotKeyPackageBundle
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.UnsignedNostrEvent
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.nostr.Relays
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -53,8 +53,8 @@ import kotlin.time.Instant
  */
 class NostrDaoJvmTest {
 
-    private val db: GizaDatabase = getRoomDatabase(
-        Room.inMemoryDatabaseBuilder<GizaDatabase>()
+    private val db: CivilistDatabase = getRoomDatabase(
+        Room.inMemoryDatabaseBuilder<CivilistDatabase>()
     )
 
     @AfterTest
@@ -575,7 +575,7 @@ class NostrDaoJvmTest {
             event(marmotGroupEventId, Instant.fromEpochSeconds(1_000), kind = 445)
         )
         db.marmotGroupEventDao().upsert(
-            mobi.giza.compose.database.model.MarmotGroupEvent(
+            ist.civil.compose.database.model.MarmotGroupEvent(
                 id = marmotGroupEventId,
                 userPublicKey = author,
                 publicKey = author,
@@ -586,7 +586,7 @@ class NostrDaoJvmTest {
             )
         )
         db.chatMessageDao().upsert(
-            mobi.giza.compose.database.model.ChatMessage(
+            ist.civil.compose.database.model.ChatMessage(
                 content = "a sent message",
                 chatRoomId = roomId,
                 senderPublicKey = author,

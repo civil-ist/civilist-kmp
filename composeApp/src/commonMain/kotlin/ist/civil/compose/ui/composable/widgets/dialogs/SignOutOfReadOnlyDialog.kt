@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.dialogs
+package ist.civil.compose.ui.composable.widgets.dialogs
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Logout
@@ -7,14 +7,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.cancel
-import mobi.giza.compose.resources.sign_out
-import mobi.giza.compose.resources.this_device_holds_no_key_for_s_so_there
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.cancel
+import ist.civil.compose.resources.sign_out
+import ist.civil.compose.resources.this_device_holds_no_key_for_s_so_there
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.extensions.hexToNpubHrp
-import mobi.giza.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.extensions.hexToNpubHrp
+import ist.civil.compose.ui.composable.widgets.Decorative
 
 /**
  * The confirmation before a read-only identity leaves the device, naming the npub so

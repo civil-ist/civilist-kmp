@@ -1,10 +1,10 @@
-package mobi.giza.compose.nostr.confederation
+package ist.civil.compose.nostr.confederation
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.Crypto
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 
 /**
  * What every device derives on its own once every group has accepted, so that nobody has to

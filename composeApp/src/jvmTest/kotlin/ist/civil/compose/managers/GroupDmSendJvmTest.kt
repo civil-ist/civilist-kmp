@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -24,21 +24,21 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.database.repository.DatabaseGroupDmRepository
-import mobi.giza.compose.network.dto.RelayDTO
-import mobi.giza.compose.network.relays.EventPublishTransport
-import mobi.giza.compose.network.relays.NostrPublishResult
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.groupdm.AdminSeal
-import mobi.giza.compose.nostr.groupdm.EcdhPurpose
-import mobi.giza.compose.nostr.groupdm.GroupDmManifest
-import mobi.giza.compose.nostr.groupdm.GroupDmSeal
-import mobi.giza.compose.text.ProposedEvent
-import mobi.giza.compose.ui.view.state.GroupDmOutgoingState
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.database.repository.DatabaseGroupDmRepository
+import ist.civil.compose.network.dto.RelayDTO
+import ist.civil.compose.network.relays.EventPublishTransport
+import ist.civil.compose.network.relays.NostrPublishResult
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.groupdm.AdminSeal
+import ist.civil.compose.nostr.groupdm.EcdhPurpose
+import ist.civil.compose.nostr.groupdm.GroupDmManifest
+import ist.civil.compose.nostr.groupdm.GroupDmSeal
+import ist.civil.compose.text.ProposedEvent
+import ist.civil.compose.ui.view.state.GroupDmOutgoingState
 
 /**
  * Phase 9 of docs/group-threshold-ecdh.md: the group writing to someone. A proposed by A and

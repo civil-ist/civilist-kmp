@@ -55,8 +55,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
 /// The two tasks: a quick refresh and a longer processing run, each the Kotlin pass with its own
 /// deadline. Rescheduled every time one runs and every time the app leaves the screen.
 enum BackgroundSync {
-    static let refresh = "mobi.giza.refresh"
-    static let processing = "mobi.giza.sync"
+    static let refresh = "ist.civil.refresh"
+    static let processing = "ist.civil.sync"
 
     static func register() {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: refresh, using: nil) { task in

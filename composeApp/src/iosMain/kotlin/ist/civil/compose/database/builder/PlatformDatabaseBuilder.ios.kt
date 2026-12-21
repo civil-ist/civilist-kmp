@@ -1,10 +1,10 @@
-package mobi.giza.compose.database.builder
+package ist.civil.compose.database.builder
 
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
-import mobi.giza.compose.PlatformContext
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.security.IosStorageHardening
+import ist.civil.compose.PlatformContext
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.security.IosStorageHardening
 import kotlinx.cinterop.ExperimentalForeignApi
 import okio.Path
 import okio.Path.Companion.toPath
@@ -13,10 +13,10 @@ import platform.Foundation.NSFileManager
 import platform.Foundation.NSUserDomainMask
 
 actual object PlatformDatabaseBuilder {
-    actual fun getDatabaseBuilder(platformContext: PlatformContext): RoomDatabase.Builder<GizaDatabase> {
+    actual fun getDatabaseBuilder(platformContext: PlatformContext): RoomDatabase.Builder<CivilistDatabase> {
         IosStorageHardening.hardenLocalStorage()
         val dbFilePath = IosStorageHardening.prepareDatabaseFilePath(documentDirectory())
-        return Room.databaseBuilder<GizaDatabase>(
+        return Room.databaseBuilder<CivilistDatabase>(
             name = dbFilePath,
         )
     }
@@ -33,7 +33,7 @@ actual object PlatformDatabaseBuilder {
         return requireNotNull(documentDirectory?.path)
     }
 
-    actual fun getInMemoryDatabaseBuilder(platform: PlatformContext): RoomDatabase.Builder<GizaDatabase> {
+    actual fun getInMemoryDatabaseBuilder(platform: PlatformContext): RoomDatabase.Builder<CivilistDatabase> {
         return Room.inMemoryDatabaseBuilder()
     }
 
@@ -48,7 +48,7 @@ actual object PlatformDatabaseBuilder {
             "Resolved iOS database path has no parent directory"
         }
         return PersistentDatabaseConfig(
-            builder = Room.databaseBuilder<GizaDatabase>(
+            builder = Room.databaseBuilder<CivilistDatabase>(
                 name = dbFilePath,
             ),
             keyDirectory = keyDir,

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -17,13 +17,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import mobi.giza.compose.managers.Quorum
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.managers.ChillDkgRitualManager
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.DkgRepository
-import mobi.giza.compose.ui.view.state.CreateSharedKeyUIState
-import mobi.giza.compose.ui.view.state.CreateSharedKeyUIState.Refused.Reason
+import ist.civil.compose.managers.Quorum
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.managers.ChillDkgRitualManager
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.DkgRepository
+import ist.civil.compose.ui.view.state.CreateSharedKeyUIState
+import ist.civil.compose.ui.view.state.CreateSharedKeyUIState.Refused.Reason
 
 /**
  * Starts a group's key ceremony in a NIP-17 room: the room's first group, or

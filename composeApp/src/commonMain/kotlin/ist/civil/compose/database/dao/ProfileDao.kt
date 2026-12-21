@@ -1,12 +1,12 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
 import androidx.room3.Upsert
-import mobi.giza.compose.database.GENESIS_AT
-import mobi.giza.compose.database.model.Profile
+import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.model.Profile
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.Flow
 import kotlin.time.Instant
@@ -24,7 +24,7 @@ interface ProfileDao {
 
 
     @Query("SELECT * FROM NostrEvent WHERE kind = 0 AND content LIKE '%' || :searchTerm || '%' ORDER BY createdAt DESC LIMIT :limit")
-    suspend fun  filterProfiles(searchTerm: String, limit: Int = 50): List<mobi.giza.compose.database.model.intermdiate.LocalProfile>
+    suspend fun  filterProfiles(searchTerm: String, limit: Int = 50): List<ist.civil.compose.database.model.intermdiate.LocalProfile>
 
     @Query("SELECT * FROM Profile WHERE publicKey = :publicKey")
     suspend fun getProfileByPublicKey(publicKey: String): Profile?
@@ -36,10 +36,10 @@ interface ProfileDao {
     suspend fun getProfileByPublicKeys(publicKeys: List<String>): List<Profile>
 
     @Query("SELECT * FROM NostrEvent WHERE kind = 0 AND pubKey = :publicKey")
-    fun observeProfileWithFollowersByPublicKey(publicKey: String): Flow<mobi.giza.compose.database.model.intermdiate.LocalProfileWithFollowers?>
+    fun observeProfileWithFollowersByPublicKey(publicKey: String): Flow<ist.civil.compose.database.model.intermdiate.LocalProfileWithFollowers?>
 
     @Query("SELECT * FROM NostrEvent WHERE kind = 0 AND pubKey = :publicKey")
-    fun observeProfileWithFollowingByPublicKey(publicKey: String): Flow<mobi.giza.compose.database.model.intermdiate.LocalProfileWithFollowing?>
+    fun observeProfileWithFollowingByPublicKey(publicKey: String): Flow<ist.civil.compose.database.model.intermdiate.LocalProfileWithFollowing?>
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertPlaceholderProfile(profile: Profile)

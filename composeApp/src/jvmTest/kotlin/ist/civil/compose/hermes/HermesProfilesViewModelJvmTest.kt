@@ -1,4 +1,4 @@
-package mobi.giza.compose.hermes
+package ist.civil.compose.hermes
 
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
@@ -12,8 +12,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
-import mobi.giza.compose.ui.view.model.HermesProfilesViewModel
-import mobi.giza.compose.ui.view.state.HermesInventoryState
+import ist.civil.compose.ui.view.model.HermesProfilesViewModel
+import ist.civil.compose.ui.view.state.HermesInventoryState
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HermesProfilesViewModelJvmTest {

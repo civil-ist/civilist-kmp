@@ -1,14 +1,14 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
 import androidx.room3.PrimaryKey
-import mobi.giza.compose.database.model.traits.BroadcastableEntity
-import mobi.giza.compose.database.model.traits.LocalStoreEntity
-import mobi.giza.compose.database.model.traits.SoftDeletableEntity
-import mobi.giza.compose.database.model.traits.TimestampedEntity
+import ist.civil.compose.database.model.traits.BroadcastableEntity
+import ist.civil.compose.database.model.traits.LocalStoreEntity
+import ist.civil.compose.database.model.traits.SoftDeletableEntity
+import ist.civil.compose.database.model.traits.TimestampedEntity
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.MarmotProfile
 import kotlin.time.Clock
 import kotlin.time.Instant
 

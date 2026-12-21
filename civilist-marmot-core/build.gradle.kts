@@ -30,7 +30,7 @@ kotlin {
 }
 
 android {
-    namespace = "mobi.giza.marmot.core"
+    namespace = "ist.civil.marmot.core"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
     defaultConfig {
         minSdk = libs.versions.android.minSdk.get().toInt()

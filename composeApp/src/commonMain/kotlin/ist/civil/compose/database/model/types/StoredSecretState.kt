@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model.types
+package ist.civil.compose.database.model.types
 
 /** Where a stored secret is, on this device (docs/group-stored-secrets.md). */
 enum class StoredSecretState {

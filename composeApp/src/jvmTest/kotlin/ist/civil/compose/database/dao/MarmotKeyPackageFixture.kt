@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import com.vitorpamplona.crypto.curve25519.Ed25519
 import com.vitorpamplona.crypto.curve25519.X25519
@@ -26,9 +26,9 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlin.io.encoding.Base64
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.nostr.Relays
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.nostr.Relays
 
 /**
  * A real MLS key package for [publicKey], built the same way

@@ -1,4 +1,4 @@
-package mobi.giza.compose.e2e
+package ist.civil.compose.e2e
 
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
@@ -14,9 +14,9 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip59Giftwrap.rumors.RumorAssembler
 import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import com.vitorpamplona.quartz.utils.TimeUtils
-import mobi.giza.compose.extensions.exporterSecret
-import mobi.giza.compose.managers.roomId
-import mobi.giza.compose.managers.routingId
+import ist.civil.compose.extensions.exporterSecret
+import ist.civil.compose.managers.roomId
+import ist.civil.compose.managers.routingId
 
 /**
  * In-process control surface over the real MLS runtime for the iOS device suite.

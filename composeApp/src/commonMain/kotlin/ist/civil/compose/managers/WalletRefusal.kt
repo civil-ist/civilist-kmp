@@ -1,9 +1,9 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
-import mobi.giza.compose.nostr.RetiredKinds
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.nostr.RetiredKinds
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
 
 /**
  * What Giza declines to sign, now that it has no wallet (docs/giza-wallet-removal.md,

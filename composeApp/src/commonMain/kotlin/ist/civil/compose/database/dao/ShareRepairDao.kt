@@ -1,11 +1,11 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Query
 import androidx.room3.Upsert
 import com.vitorpamplona.quartz.nip01Core.core.Kind
-import mobi.giza.compose.database.model.ShareRepairMessage
-import mobi.giza.compose.database.model.ShareRepairSession
+import ist.civil.compose.database.model.ShareRepairMessage
+import ist.civil.compose.database.model.ShareRepairSession
 
 /** Share repairs (docs/frost-share-refresh.md, Phase 10). Read through `ShareRepairManager`. */
 @Dao

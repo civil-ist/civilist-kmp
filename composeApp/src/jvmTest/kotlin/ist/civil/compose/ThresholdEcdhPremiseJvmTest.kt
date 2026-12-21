@@ -1,4 +1,4 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 import com.vitorpamplona.crypto.kdf.Hkdf
 import com.vitorpamplona.quartz.nip44Encryption.Nip44v2
@@ -8,8 +8,8 @@ import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.PublicKey
 import fr.acinq.bitcoin.crypto.frost.Frost
 import fr.acinq.bitcoin.crypto.frost.KeyMaterial
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.SharedKeyDerivation
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.SharedKeyDerivation
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -198,7 +198,7 @@ class ThresholdEcdhPremiseJvmTest {
 
     @Test
     fun `check 5 - kinds 30400 and 30401 are free here`() {
-        val retired = mobi.giza.compose.nostr.RetiredKinds.WALLET + mobi.giza.compose.nostr.RetiredKinds.GROUP_LIGHTNING
+        val retired = ist.civil.compose.nostr.RetiredKinds.WALLET + ist.civil.compose.nostr.RetiredKinds.GROUP_LIGHTNING
         assertFalse(30400 in retired)
         assertFalse(30401 in retired)
     }

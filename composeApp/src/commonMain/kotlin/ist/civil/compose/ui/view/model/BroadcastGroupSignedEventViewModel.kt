@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
@@ -26,20 +26,20 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.exceptions.NostrPublishException
-import mobi.giza.compose.network.dto.RelayDTO
-import mobi.giza.compose.network.relays.EventPublishTransport
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
-import mobi.giza.compose.network.relays.NostrPublishResult
-import mobi.giza.compose.network.relays.RelayPool
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
-import mobi.giza.compose.nostr.RelayUrlInput
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.ui.view.state.BroadcastGroupSignedEventUIState
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.exceptions.NostrPublishException
+import ist.civil.compose.network.dto.RelayDTO
+import ist.civil.compose.network.relays.EventPublishTransport
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.network.relays.NostrPublishResult
+import ist.civil.compose.network.relays.RelayPool
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.nostr.RelayUrlInput
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.ui.view.state.BroadcastGroupSignedEventUIState
 import kotlin.time.Duration.Companion.milliseconds
 
 /**

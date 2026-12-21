@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package mobi.giza.compose.ui.composable.widgets.dialogs
+package ist.civil.compose.ui.composable.widgets.dialogs
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -37,7 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.ui.theme.spacing
 
 /** Provides a Material3 [ModalBottomSheet] with some presets. Content is contained in a [Column] with [internalPadding]. */
 @OptIn(ExperimentalMaterial3Api::class)

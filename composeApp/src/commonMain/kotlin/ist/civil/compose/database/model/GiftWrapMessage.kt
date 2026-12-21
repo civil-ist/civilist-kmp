@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
@@ -101,11 +101,11 @@ data class GiftWrapMessage(
      * when the relay would have dropped it. Null for never. docs/disappearing-messages.md, D6.
      */
     val expiresAt: Instant? = null,
-): mobi.giza.compose.database.model.traits.NostrEventEntity,
-    mobi.giza.compose.database.model.traits.TimestampedEntity,
-    mobi.giza.compose.database.model.traits.LocalStoreEntity,
-    mobi.giza.compose.database.model.traits.UserViewableEntity,
-    mobi.giza.compose.database.model.traits.SoftDeletableEntity {
+): ist.civil.compose.database.model.traits.NostrEventEntity,
+    ist.civil.compose.database.model.traits.TimestampedEntity,
+    ist.civil.compose.database.model.traits.LocalStoreEntity,
+    ist.civil.compose.database.model.traits.UserViewableEntity,
+    ist.civil.compose.database.model.traits.SoftDeletableEntity {
 
     @Ignore
     private val logger = Logger.withTag("GiftWrapMessage")

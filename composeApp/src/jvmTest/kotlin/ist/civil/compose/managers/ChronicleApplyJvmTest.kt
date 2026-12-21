@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -26,25 +26,25 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.chronicle.ChronicleEvent
-import mobi.giza.compose.nostr.chronicle.ChronicleKinds
-import mobi.giza.compose.nostr.chronicle.ChronicleRequestEvent
-import mobi.giza.compose.nostr.chronicle.TEST_KINDS
-import mobi.giza.compose.nostr.chronicle.tags.ChronicleIdTag
-import mobi.giza.compose.nostr.chronicle.tags.ChroniclePageTag
-import mobi.giza.compose.nostr.chronicle.tags.ChronicleRecipientTag
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.chronicle.ChronicleEvent
+import ist.civil.compose.nostr.chronicle.ChronicleKinds
+import ist.civil.compose.nostr.chronicle.ChronicleRequestEvent
+import ist.civil.compose.nostr.chronicle.TEST_KINDS
+import ist.civil.compose.nostr.chronicle.tags.ChronicleIdTag
+import ist.civil.compose.nostr.chronicle.tags.ChroniclePageTag
+import ist.civil.compose.nostr.chronicle.tags.ChronicleRecipientTag
 import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
 
 /**
  * Two devices, two databases: one that did the work and one that arrived after
@@ -67,10 +67,10 @@ import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
  */
 class ChronicleApplyJvmTest {
     /** The member who did the work. */
-    private val sender: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val sender: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
     /** The member who arrived afterwards. No share, no sessions, no history. */
-    private val receiver: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val receiver: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
 
     @AfterTest
     fun closeDbs() {
@@ -179,7 +179,7 @@ class ChronicleApplyJvmTest {
     private fun template(kind: Int, createdAt: Long, content: String, tags: Array<Array<String>> = emptyArray()) =
         EventTemplate<Event>(createdAt = createdAt, kind = kind, tags = tags, content = content)
 
-    private suspend fun seedRoom(db: GizaDatabase, user: String) {
+    private suspend fun seedRoom(db: CivilistDatabase, user: String) {
         val nostrEventId = "c".repeat(63) + if (user == newMember) "1" else "2"
         db.nostrEventDao().upsert(
             NostrEvent(
@@ -207,7 +207,7 @@ class ChronicleApplyJvmTest {
      * What `FrostSigningManager.complete` does with a finished batch: file the
      * events as the group signed them, then apply them.
      */
-    private suspend fun recordAndApply(db: GizaDatabase, event: Event) {
+    private suspend fun recordAndApply(db: CivilistDatabase, event: Event) {
         db.groupSignedEventDao().record(
             GroupSignedEvent.fromEvent(
                 event = event,
@@ -318,12 +318,12 @@ class ChronicleApplyJvmTest {
      * and a chronicle that re-authored each as whoever sent it would pass a count
      * and fail the only thing it is for.
      */
-    private suspend fun fingerprints(db: GizaDatabase): List<Triple<String, String, String>> =
+    private suspend fun fingerprints(db: CivilistDatabase): List<Triple<String, String, String>> =
         db.groupSignedEventDao().getByChatRoomId(chatRoomId)
             .map { Triple(it.id, it.publicKey, it.signature) }
             .sortedBy { it.first }
 
-    private suspend fun lines(db: GizaDatabase) =
+    private suspend fun lines(db: CivilistDatabase) =
         db.chatMessageDao().getChatMessagesByChatRoomId(chatRoomId).map { it.chatMessage.messageType }
 
     @Test
@@ -596,7 +596,7 @@ class ChronicleApplyJvmTest {
 
     // ---- Asking for one --------------------------------------------------
 
-    private suspend fun queued(db: GizaDatabase, kind: Int) = db.marmotInnerEventDao()
+    private suspend fun queued(db: CivilistDatabase, kind: Int) = db.marmotInnerEventDao()
         .getByChatRoomAndKinds(chatRoomId, listOf(kind))
         .filter { it.marmotGroupEventId == null }
 

@@ -1,15 +1,15 @@
-package mobi.giza.compose.nostr.subgroup
+package ist.civil.compose.nostr.subgroup
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip01Core.tags.dTag.DTag
 import com.vitorpamplona.quartz.nip01Core.tags.people.PTag
-import mobi.giza.compose.managers.SharedKeyDerivation
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.frost.tags.FrostDerivationPathTag
-import mobi.giza.compose.nostr.subgroup.tags.SubgroupKeyTag
-import mobi.giza.compose.nostr.subgroup.tags.SubgroupParentTag
+import ist.civil.compose.managers.SharedKeyDerivation
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.frost.tags.FrostDerivationPathTag
+import ist.civil.compose.nostr.subgroup.tags.SubgroupKeyTag
+import ist.civil.compose.nostr.subgroup.tags.SubgroupParentTag
 
 /**
  * A group saying, with a quorum, that another group is its child.

@@ -1,7 +1,7 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 import fr.acinq.phoenix.data.WalletId
-import mobi.giza.compose.identity.StoredIdentity
+import ist.civil.compose.identity.StoredIdentity
 
 /**
  * Which profile the startup screen opens without asking, and when it asks instead.

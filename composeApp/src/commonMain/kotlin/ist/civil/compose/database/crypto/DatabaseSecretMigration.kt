@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.crypto
+package ist.civil.compose.database.crypto
 
 import androidx.room3.deferredTransaction
 import androidx.room3.immediateTransaction
@@ -15,24 +15,24 @@ import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.DatabaseStateEpoch
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.security.DatabaseSecretCipher
-import mobi.giza.compose.security.DatabaseSecretDecryptionException
-import mobi.giza.compose.security.DatabaseSecretKeyException
-import mobi.giza.compose.security.DatabaseSecretKeySource
-import mobi.giza.compose.security.DatabaseSecretKeyStore
-import mobi.giza.compose.security.DatabaseSecretMigrationState
-import mobi.giza.compose.security.DatabaseStateEpochAuth
-import mobi.giza.compose.security.DatabaseStateRollbackException
-import mobi.giza.compose.security.DatabaseStateRollbackVerifier
-import mobi.giza.compose.security.PlatformStateEpochSnapshot
-import mobi.giza.compose.security.beginPlatformStateEpochAdvance
-import mobi.giza.compose.security.commitPlatformStateEpochAdvance
-import mobi.giza.compose.security.isMigrationCompleteAnchored
-import mobi.giza.compose.security.recordMigrationCompleteAnchor
-import mobi.giza.compose.security.withDatabaseKeyDirectoryLock
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.DatabaseStateEpoch
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.security.DatabaseSecretCipher
+import ist.civil.compose.security.DatabaseSecretDecryptionException
+import ist.civil.compose.security.DatabaseSecretKeyException
+import ist.civil.compose.security.DatabaseSecretKeySource
+import ist.civil.compose.security.DatabaseSecretKeyStore
+import ist.civil.compose.security.DatabaseSecretMigrationState
+import ist.civil.compose.security.DatabaseStateEpochAuth
+import ist.civil.compose.security.DatabaseStateRollbackException
+import ist.civil.compose.security.DatabaseStateRollbackVerifier
+import ist.civil.compose.security.PlatformStateEpochSnapshot
+import ist.civil.compose.security.beginPlatformStateEpochAdvance
+import ist.civil.compose.security.commitPlatformStateEpochAdvance
+import ist.civil.compose.security.isMigrationCompleteAnchored
+import ist.civil.compose.security.recordMigrationCompleteAnchor
+import ist.civil.compose.security.withDatabaseKeyDirectoryLock
 
 /**
  * Coordinates DEK loading, fail-closed missing-key detection, completion anchoring
@@ -135,7 +135,7 @@ class DatabaseSecretCipherHolder(
      * Ensures [onDatabaseOpen] has completed before a DAO write encrypts its first row on a
      * lazily opened database. Fast-paths to a single volatile read once initialized.
      */
-    suspend fun ensureReady(database: GizaDatabase): DatabaseSecretCipher {
+    suspend fun ensureReady(database: CivilistDatabase): DatabaseSecretCipher {
         if (initialized) {
             return requireCipher()
         }
@@ -177,7 +177,7 @@ class DatabaseSecretCipherHolder(
      * snapshots (`T1` vs `T2`), while remaining completely lock-free with respect to writers.
      */
     suspend fun <T> withAuthenticatedFrostReadSnapshot(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         block: suspend (DatabaseSecretCipher) -> T,
     ): T {
         val activeNested = coroutineContext[ActiveMonotonicAdvanceContext]
@@ -267,7 +267,7 @@ class DatabaseSecretCipherHolder(
      * catching selective FROST row restoration, splicing, or deletion even when `DatabaseStateEpoch`
      * was left untouched at the current epoch (H2 residual).
      */
-    suspend fun verifyFrostStateBoundToCurrentEpoch(database: GizaDatabase) {
+    suspend fun verifyFrostStateBoundToCurrentEpoch(database: CivilistDatabase) {
         withAuthenticatedFrostReadSnapshot(database) { }
     }
 
@@ -293,7 +293,7 @@ class DatabaseSecretCipherHolder(
      * Re-entrant calls on the same coroutine/holder piggyback on the active transaction/lock.
      */
     suspend fun <T> withMonotonicStateAdvance(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         shouldAdvance: (T) -> Boolean = { true },
         requireVerifiedScrubBeforeFinalize: Boolean = false,
         block: suspend () -> T,
@@ -647,7 +647,7 @@ class DatabaseSecretCipherHolder(
      *   invalidated, and the database is never left in an ambiguous `[N, N+1]` state on disk;
      *   returns `false` to indicate the outer transaction rolled back.
      */
-    suspend fun flushPendingStateEpochCommit(database: GizaDatabase): Boolean {
+    suspend fun flushPendingStateEpochCommit(database: CivilistDatabase): Boolean {
         if (keySource !is DatabaseSecretKeySource.PlatformKeyStore) {
             if (ephemeralStagedFrostDigestHex == null) return true
             ensureReady(database)
@@ -692,7 +692,7 @@ class DatabaseSecretCipherHolder(
     }
 
     private suspend fun flushPendingStateEpochCommitUnderWriterLock(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         transactor: androidx.room3.Transactor,
         activeCipher: DatabaseSecretCipher,
         currentAnchorId: String,
@@ -1389,7 +1389,7 @@ class DatabaseSecretCipherHolder(
 /**
  * Row-level legacy plaintext detection, malformed-envelope validation, and atomic upgrade
  * migration for all 16 MLS/FROST secret-bearing tables (27 columns) plus FROST session
- * clear-field MAC backfills in `GizaDatabase`.
+ * clear-field MAC backfills in `CivilistDatabase`.
  */
 object DatabaseSecretMigration {
     /** Legacy v56 `PRAGMA application_id` marker (`"GZE1"`). */

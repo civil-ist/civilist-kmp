@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.foundation.text.input.TextFieldState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -20,14 +20,14 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.GroupNostrProfile
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.ui.composable.GroupSignedWorkFixtures
-import mobi.giza.compose.ui.view.state.EditGroupNostrProfileUIState
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.GroupNostrProfile
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.ui.composable.GroupSignedWorkFixtures
+import ist.civil.compose.ui.view.state.EditGroupNostrProfileUIState
 
 /**
  * What the profile form puts to the group's quorum: the event, not the screen.

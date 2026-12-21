@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
@@ -22,19 +22,19 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.repository.DatabaseChatRepository
-import mobi.giza.compose.network.dto.RelayDTO
-import mobi.giza.compose.network.relays.EventPublishTransport
-import mobi.giza.compose.network.relays.NostrPublishResult
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
-import mobi.giza.compose.nostr.RetiredKinds
-import mobi.giza.compose.ui.view.state.BroadcastGroupSignedEventUIState
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.repository.DatabaseChatRepository
+import ist.civil.compose.network.dto.RelayDTO
+import ist.civil.compose.network.relays.EventPublishTransport
+import ist.civil.compose.network.relays.NostrPublishResult
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.nostr.RetiredKinds
+import ist.civil.compose.ui.view.state.BroadcastGroupSignedEventUIState
 
 /**
  * A broadcast of the group's profile writes nothing to this device's tables
@@ -50,7 +50,7 @@ import mobi.giza.compose.ui.view.state.BroadcastGroupSignedEventUIState
 @OptIn(ExperimentalCoroutinesApi::class)
 class BroadcastLeavesNoRowJvmTest {
 
-    private val database: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+    private val database: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
     private val chatRoomId = "d4c3b2a1".repeat(8)
     private val member = "a".repeat(64)
 

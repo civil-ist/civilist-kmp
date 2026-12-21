@@ -801,7 +801,7 @@ class PrQuorumVerifierTests(unittest.TestCase):
             panel_pubkey=panel_pub,
             verdict="approve",
             summary="Clean diff and 56/56 tests pass",
-            checks=[":giza-agent-bridge:test: pass"],
+            checks=[":civilist-agent-bridge:test: pass"],
         )
         kimi_pub, req_changes_ev = make_signed_review(
             89,

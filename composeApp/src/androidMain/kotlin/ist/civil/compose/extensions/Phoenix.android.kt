@@ -1,16 +1,16 @@
-package mobi.giza.compose.extensions
+package ist.civil.compose.extensions
 
-import mobi.giza.android.GizaApplication
+import ist.civil.android.CivilistApplication
 import fr.acinq.phoenix.PhoenixGlobal
 import fr.acinq.phoenix.utils.preferences.GlobalPrefs
 import kotlinx.coroutines.flow.Flow
 
 actual fun getShowIntroFlow(phoenixGlobal: PhoenixGlobal): Flow<Boolean> {
-    val machankuraApplication = phoenixGlobal.ctx.applicationContext as GizaApplication
+    val machankuraApplication = phoenixGlobal.ctx.applicationContext as CivilistApplication
     return machankuraApplication.getGlobalPrefs().getShowIntro
 }
 
 actual fun getGlobalPrefs(phoenixGlobal: PhoenixGlobal): GlobalPrefs {
-    val machankuraApplication = phoenixGlobal.ctx.applicationContext as GizaApplication
+    val machankuraApplication = phoenixGlobal.ctx.applicationContext as CivilistApplication
     return machankuraApplication.getGlobalPrefs()
 }

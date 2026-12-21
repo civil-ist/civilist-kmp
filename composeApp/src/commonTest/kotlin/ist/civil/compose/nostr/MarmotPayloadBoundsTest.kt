@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotJson
@@ -15,8 +15,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
-import mobi.giza.compose.nostr.chronicle.ChronicleEvent
-import mobi.giza.compose.nostr.chronicle.TEST_KINDS
+import ist.civil.compose.nostr.chronicle.ChronicleEvent
+import ist.civil.compose.nostr.chronicle.TEST_KINDS
 
 /**
  * The app's largest payloads fit inside what a conformant Marmot decoder will read.

@@ -1,16 +1,16 @@
-package mobi.giza.compose.repository
+package ist.civil.compose.repository
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.StoredSecret
-import mobi.giza.compose.database.model.StoredSecretHolder
-import mobi.giza.compose.database.model.StoredSecretRecovery
-import mobi.giza.compose.database.model.StoredSecretRecoveryAnswer
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.storedsecret.StoredSecretDeal
-import mobi.giza.compose.nostr.storedsecret.StoredSecretType
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.StoredSecret
+import ist.civil.compose.database.model.StoredSecretHolder
+import ist.civil.compose.database.model.StoredSecretRecovery
+import ist.civil.compose.database.model.StoredSecretRecoveryAnswer
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.storedsecret.StoredSecretDeal
+import ist.civil.compose.nostr.storedsecret.StoredSecretType
 
 /** The secrets stored with a group, for the screens that show them (docs/group-stored-secrets.md). */
 interface StoredSecretRepository {

@@ -1,18 +1,18 @@
-package mobi.giza.compose.database.crypto
+package ist.civil.compose.database.crypto
 
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
-import mobi.giza.compose.security.DatabaseSecretCipher
-import mobi.giza.compose.security.DatabaseSecretKeyException
-import mobi.giza.compose.security.DatabaseSecretKeySource
-import mobi.giza.compose.security.DatabaseSecretKeyStore
-import mobi.giza.compose.security.DatabaseStateEpochAuth
-import mobi.giza.compose.security.DatabaseStateRollbackException
-import mobi.giza.compose.security.commitPlatformStateEpochAdvance
-import mobi.giza.compose.security.isMigrationCompleteAnchored
-import mobi.giza.compose.security.loadPlatformStateEpoch
-import mobi.giza.compose.security.recordMigrationCompleteAnchor
-import mobi.giza.compose.security.withDatabaseKeyDirectoryLock
+import ist.civil.compose.security.DatabaseSecretCipher
+import ist.civil.compose.security.DatabaseSecretKeyException
+import ist.civil.compose.security.DatabaseSecretKeySource
+import ist.civil.compose.security.DatabaseSecretKeyStore
+import ist.civil.compose.security.DatabaseStateEpochAuth
+import ist.civil.compose.security.DatabaseStateRollbackException
+import ist.civil.compose.security.commitPlatformStateEpochAdvance
+import ist.civil.compose.security.isMigrationCompleteAnchored
+import ist.civil.compose.security.loadPlatformStateEpoch
+import ist.civil.compose.security.recordMigrationCompleteAnchor
+import ist.civil.compose.security.withDatabaseKeyDirectoryLock
 
 /**
  * Structured outcome of bounded conservative quarantine recovery from an ambiguous `[C, C+1]`

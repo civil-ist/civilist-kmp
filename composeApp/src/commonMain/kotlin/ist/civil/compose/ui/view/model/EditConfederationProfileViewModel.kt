@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -15,10 +15,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.ConfederationRepository
-import mobi.giza.compose.ui.composable.widgets.NostrProfileFieldStates
-import mobi.giza.compose.ui.view.state.EditConfederationProfileUIState
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.ConfederationRepository
+import ist.civil.compose.ui.composable.widgets.NostrProfileFieldStates
+import ist.civil.compose.ui.view.state.EditConfederationProfileUIState
 
 /**
  * The form for a change to a confederation's profile (docs/confederation-profile.md, D2). Pressing

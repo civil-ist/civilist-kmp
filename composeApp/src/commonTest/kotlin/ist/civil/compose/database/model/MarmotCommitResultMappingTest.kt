@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import com.vitorpamplona.mls.messages.CommitResult
 import kotlin.test.Test

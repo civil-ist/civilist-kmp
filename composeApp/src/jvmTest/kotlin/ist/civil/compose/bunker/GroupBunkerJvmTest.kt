@@ -1,4 +1,4 @@
-package mobi.giza.compose.bunker
+package ist.civil.compose.bunker
 
 import androidx.room3.Room
 import androidx.room3.useWriterConnection
@@ -50,33 +50,33 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.database.repository.DatabaseFrostSigningRepository
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.managers.FrostSigningManager
-import mobi.giza.compose.managers.ProtocolRetention
-import mobi.giza.compose.managers.SharedKeyDerivation
-import mobi.giza.compose.nostr.RetiredKinds
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
-import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
-import mobi.giza.compose.text.ProposedEvent
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.database.repository.DatabaseFrostSigningRepository
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.FrostSigningManager
+import ist.civil.compose.managers.ProtocolRetention
+import ist.civil.compose.managers.SharedKeyDerivation
+import ist.civil.compose.nostr.RetiredKinds
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.frost.GovernanceStatementEvent
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.groupdm.GroupEcdhEvents
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.nostr.inbox.InboxKeyRitualEvents
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.text.ProposedEvent
 
 /**
  * End-to-end validation of Spike 1: a Giza 2-of-3 FROST group acting as a standard
@@ -107,7 +107,7 @@ class GroupBunkerJvmTest {
     private val bob = members[1]
     private val carol = members[2]
 
-    private val openDbs = mutableListOf<GizaDatabase>()
+    private val openDbs = mutableListOf<CivilistDatabase>()
 
     @AfterTest
     fun tearDown() {
@@ -117,13 +117,13 @@ class GroupBunkerJvmTest {
 
     private data class Device(
         val owner: HexKey,
-        val db: GizaDatabase,
+        val db: CivilistDatabase,
         val room: LocalChatRoom,
         val seenPayloadIds: MutableSet<String> = mutableSetOf(),
     )
 
     private suspend fun createDevice(owner: HexKey): Device {
-        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
         openDbs += db
         val index = members.indexOf(owner)
 
@@ -589,7 +589,7 @@ class GroupBunkerJvmTest {
     @Test
     fun `a stored secret's kinds are never signed for an outside app`() {
         val now = 1_765_000_000L
-        mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.ALL.forEach { kind ->
+        ist.civil.compose.nostr.storedsecret.StoredSecretEvents.ALL.forEach { kind ->
             assertIs<GroupBunkerPolicy.Decision.Refused>(
                 GroupBunkerPolicy.validate(kind = kind, tags = emptyArray(), content = "{}", createdAt = now, nowEpochSeconds = now),
                 "kind $kind",

@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import androidx.compose.ui.graphics.Color
 import kotlin.test.Test
@@ -7,7 +7,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.measureTime
-import mobi.giza.compose.ui.composable.widgets.chat.buildMarkdownAnnotatedString
+import ist.civil.compose.ui.composable.widgets.chat.buildMarkdownAnnotatedString
 
 class ChatMarkdownTest {
 

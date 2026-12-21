@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity.recoverycode
+package ist.civil.compose.identity.recoverycode
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -7,7 +7,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import mobi.giza.compose.identity.recoverycode.RecoveryCodeFormat.Checked
+import ist.civil.compose.identity.recoverycode.RecoveryCodeFormat.Checked
 import fr.acinq.bitcoin.crypto.hmac
 import kotlin.test.Test
 import kotlin.test.assertEquals

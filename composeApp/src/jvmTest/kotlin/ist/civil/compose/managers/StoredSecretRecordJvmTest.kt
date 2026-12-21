@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import kotlin.test.AfterTest
@@ -7,13 +7,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.types.StoredSecretState
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
-import mobi.giza.compose.nostr.storedsecret.StoredSecretStatement
-import mobi.giza.compose.nostr.storedsecret.StoredSecretType
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.types.StoredSecretState
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.storedsecret.StoredSecretEvents
+import ist.civil.compose.nostr.storedsecret.StoredSecretStatement
+import ist.civil.compose.nostr.storedsecret.StoredSecretType
 
 /**
  * Phase 5 of docs/group-stored-secrets.md: once every holder has its share, the dealer's device
@@ -64,7 +64,7 @@ class StoredSecretRecordJvmTest {
         val (alice, bob, carol) = all
         val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, StoredSecretType.OPAQUE, "Wifi", "hunter2")
         // The dealer's record is held back; Bob proposes one with the wrong hash.
-        network.pump(hold = { event, _ -> event.kind == mobi.giza.compose.nostr.frost.FrostSigningEvents.PROPOSAL })
+        network.pump(hold = { event, _ -> event.kind == ist.civil.compose.nostr.frost.FrostSigningEvents.PROPOSAL })
         // An honest device refuses to propose a record it would itself decline, so Bob's is a
         // modified one: it believes in a deal nobody else was sent.
         bob.db.storedSecretDao().upsert(bob.secret(dealt.id)!!.copy(dealHash = "0".repeat(64)))

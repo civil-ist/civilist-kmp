@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.frost
+package ist.civil.compose.nostr.frost
 
 import com.vitorpamplona.crypto.sha2.sha256
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1

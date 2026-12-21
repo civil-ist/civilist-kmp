@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.repository
+package ist.civil.compose.database.repository
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -14,23 +14,23 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.GroupInboxMessage
-import mobi.giza.compose.database.model.GroupInboxPublication
-import mobi.giza.compose.database.model.InboxKeyCeremony
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.managers.ConfederationActor
-import mobi.giza.compose.managers.GroupInboxManager
-import mobi.giza.compose.managers.InboxAnnouncements
-import mobi.giza.compose.managers.InboxKeyRitualManager
-import mobi.giza.compose.managers.InboxReplies
-import mobi.giza.compose.managers.InboxRotation
-import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
-import mobi.giza.compose.repository.GroupInboxRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.GroupInboxMessage
+import ist.civil.compose.database.model.GroupInboxPublication
+import ist.civil.compose.database.model.InboxKeyCeremony
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.managers.ConfederationActor
+import ist.civil.compose.managers.GroupInboxManager
+import ist.civil.compose.managers.InboxAnnouncements
+import ist.civil.compose.managers.InboxKeyRitualManager
+import ist.civil.compose.managers.InboxReplies
+import ist.civil.compose.managers.InboxRotation
+import ist.civil.compose.nostr.inbox.InboxKeyRitualEvents
+import ist.civil.compose.repository.GroupInboxRepository
 
 class DatabaseGroupInboxRepository(
-    private val database: GizaDatabase,
+    private val database: CivilistDatabase,
     @Suppress("unused") private val scope: CoroutineScope,
     /** The identity the app runs as: its key takes part in the ceremonies it starts. */
     private val activeIdentity: StateFlow<Identity?> = MutableStateFlow(null),

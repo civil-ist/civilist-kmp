@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -12,13 +12,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
-import mobi.giza.compose.repository.ChatRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.repository.ChatRepository
 
 /**
  * Takes a finished ceremony the rest of the way to a working room, without the
@@ -113,7 +113,7 @@ object CeremonyFollowThrough {
      * for a member a room was blocked on. Intermediate changes are skipped -- each
      * pass reads everything again from the database.
      */
-    suspend fun observe(database: GizaDatabase, chatRepository: ChatRepository, keyPair: KeyPair) {
+    suspend fun observe(database: CivilistDatabase, chatRepository: ChatRepository, keyPair: KeyPair) {
         val userPublicKey = keyPair.pubKey.toHexKey()
 
         triggers(database, userPublicKey)
@@ -131,7 +131,7 @@ object CeremonyFollowThrough {
             }
     }
 
-    private fun triggers(database: GizaDatabase, userPublicKey: HexKey): Flow<List<DkgSession>> = combine(
+    private fun triggers(database: CivilistDatabase, userPublicKey: HexKey): Flow<List<DkgSession>> = combine(
         database.dkgSessionDao().observeCompletedSessionsCoordinatedBy(userPublicKey),
         database.groupSignedEventDao().observeByKind(GroupKeyStateEvent.KIND),
         database.groupSignedEventDao().observeByKind(SubgroupBirthCertificateEvent.KIND),
@@ -143,7 +143,7 @@ object CeremonyFollowThrough {
      * last step taken.
      */
     suspend fun followThrough(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRepository: ChatRepository,
         session: DkgSession,
         keyPair: KeyPair,
@@ -163,7 +163,7 @@ object CeremonyFollowThrough {
      * that it ran, so a step interrupted halfway, or asked for twice, does no harm.
      */
     suspend fun takeNextStep(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRepository: ChatRepository,
         session: DkgSession,
         keyPair: KeyPair,
@@ -285,12 +285,12 @@ object CeremonyFollowThrough {
         }
     }
 
-    private suspend fun isCertified(database: GizaDatabase, roomId: String, parentChatRoomId: HexKey): Boolean =
+    private suspend fun isCertified(database: CivilistDatabase, roomId: String, parentChatRoomId: HexKey): Boolean =
         database.groupSignedEventDao()
             .getByKind(SubgroupBirthCertificateEvent.KIND)
             .any { SubgroupBirthCertificateEvent.certifies(it.toEvent(), roomId, parentChatRoomId) }
 
-    private suspend fun isKeyStateSigned(database: GizaDatabase, roomId: String): Boolean =
+    private suspend fun isKeyStateSigned(database: CivilistDatabase, roomId: String): Boolean =
         GroupKeyStateManager.stateAmong(
             database.groupSignedEventDao().getByKind(GroupKeyStateEvent.KIND),
             roomId
@@ -301,7 +301,7 @@ object CeremonyFollowThrough {
      * is [about] what is being asked, or null if nobody has asked.
      */
     private suspend fun latestSessionCarrying(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRoomId: String,
         kind: Kind,
         about: (Event) -> Boolean,

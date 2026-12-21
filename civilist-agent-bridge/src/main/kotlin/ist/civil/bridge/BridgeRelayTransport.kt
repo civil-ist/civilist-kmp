@@ -1,4 +1,4 @@
-package mobi.giza.bridge
+package ist.civil.bridge
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -6,7 +6,7 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import com.vitorpamplona.quartz.utils.TimeUtils
-import mobi.giza.compose.extensions.parseEventQuietlyOrNull
+import ist.civil.compose.extensions.parseEventQuietlyOrNull
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
@@ -159,7 +159,7 @@ data class BridgePublishOutcome(
 }
 
 /**
- * Minimal Nostr relay transport seam for `giza-agent-bridge`, allowing deterministic
+ * Minimal Nostr relay transport seam for `civilist-agent-bridge`, allowing deterministic
  * in-memory relay tests alongside the production Ktor CIO WebSocket client.
  */
 interface BridgeNostrTransport {

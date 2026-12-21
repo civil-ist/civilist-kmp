@@ -1,13 +1,13 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.StoredSecret
-import mobi.giza.compose.database.model.StoredSecretHolder
-import mobi.giza.compose.database.model.StoredSecretRecovery
-import mobi.giza.compose.database.model.StoredSecretRecoveryAnswer
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.text.ProposedEvent
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.StoredSecret
+import ist.civil.compose.database.model.StoredSecretHolder
+import ist.civil.compose.database.model.StoredSecretRecovery
+import ist.civil.compose.database.model.StoredSecretRecoveryAnswer
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.text.ProposedEvent
 
 /** The list of a group's stored secrets (docs/group-stored-secrets.md, Phase 8). */
 sealed interface GroupSecretsUIState {

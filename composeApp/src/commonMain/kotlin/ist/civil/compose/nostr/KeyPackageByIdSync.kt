@@ -1,12 +1,12 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
 import com.vitorpamplona.quartz.nip65RelayList.AdvertisedRelayListEvent
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
-import mobi.giza.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.SynchronizeNostrEventRequest
+import ist.civil.compose.database.model.types.SynchronizationFilter
 
 /**
  * Targeted relay fetch for one ceremony-pinned `kind:30443` KeyPackage event ID.
@@ -20,7 +20,7 @@ object KeyPackageByIdSync {
     const val PURPOSE = "ceremony-key-package"
 
     suspend fun targetRelayUrlsFor(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         authorPublicKey: HexKey,
     ): List<String> {
         val normalizedAuthor = authorPublicKey.lowercase()
@@ -44,7 +44,7 @@ object KeyPackageByIdSync {
     }
 
     suspend fun enqueueFetchById(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         keyPackageEventId: HexKey,
         authorPublicKey: HexKey,
         ownerPublicKey: HexKey? = null,

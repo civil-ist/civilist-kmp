@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Query
@@ -14,8 +14,8 @@ interface ChatMessageBroadcastNostrEventReceiptRelationDao {
     suspend fun getByChatMessageAndReceipt(
         chatMessageId: Long,
         broadcastNostrEventReceiptId: Long,
-    ): mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation?
+    ): ist.civil.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation?
 
     @Upsert
-    suspend fun upsert(chatMessageBroadcastNostrEventReceiptRelation: mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation)
+    suspend fun upsert(chatMessageBroadcastNostrEventReceiptRelation: ist.civil.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation)
 }

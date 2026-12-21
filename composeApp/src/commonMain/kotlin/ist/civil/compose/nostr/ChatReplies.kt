@@ -1,8 +1,8 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.intermdiate.LocalChatMessage
 
 /**
  * Pure domain helpers for inline quoted replies, Element-style consecutive message grouping,

@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
@@ -9,25 +9,25 @@ import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ConfederationEvent
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.InboxKeyState
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.extensions.toNpub
-import mobi.giza.compose.nostr.confederation.ConfederationAdminList
-import mobi.giza.compose.nostr.confederation.ConfederationCharterEvent
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationProposalState
-import mobi.giza.compose.nostr.confederation.ConfederationStatements
-import mobi.giza.compose.nostr.confederation.ConfederationStatus
-import mobi.giza.compose.nostr.DirectMessagePeerSync
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.inbox.InboxReplyManifest
-import mobi.giza.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ConfederationEvent
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.InboxKeyState
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.extensions.toNpub
+import ist.civil.compose.nostr.confederation.ConfederationAdminList
+import ist.civil.compose.nostr.confederation.ConfederationCharterEvent
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationProposalState
+import ist.civil.compose.nostr.confederation.ConfederationStatements
+import ist.civil.compose.nostr.confederation.ConfederationStatus
+import ist.civil.compose.nostr.DirectMessagePeerSync
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.inbox.InboxReplyManifest
+import ist.civil.compose.nostr.inbox.InboxSeal
 
 /**
  * The confederation's statements on this device: proposing them, filing them, and reading a
@@ -47,7 +47,7 @@ object ConfederationManager {
      * confederation event still heard on relays. Returns whether it was new. A statement is never
      * filed this way: it arrives through an inbox, as [recordStatement].
      */
-    suspend fun record(database: GizaDatabase, event: Event): Boolean {
+    suspend fun record(database: CivilistDatabase, event: Event): Boolean {
         // A formed confederation's profile, heard on a relay (docs/confederation-profile.md, D7).
         if (event.kind == com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent.KIND) return ConfederationProfileManager.hearProfile(database, event)
         if (event.kind != ConfederationKinds.CHARTER) return false
@@ -83,7 +83,7 @@ object ConfederationManager {
      * unsigned rumor the group's word (D3). Callers have opened it already; this checks again,
      * since nothing else stands between a forged statement and the table.
      */
-    suspend fun recordStatement(database: GizaDatabase, rumor: Event, seal: Event?, inboxRoomId: String?): Boolean {
+    suspend fun recordStatement(database: CivilistDatabase, rumor: Event, seal: Event?, inboxRoomId: String?): Boolean {
         if (!ConfederationStatements.isStatementKind(rumor.kind)) return false
         if (seal != null && (!seal.verify() || !seal.pubKey.equals(rumor.pubKey, ignoreCase = true))) {
             logger.w("Statement ${rumor.id.take(8)} came in a seal that is not its author's; dropping")
@@ -129,7 +129,7 @@ object ConfederationManager {
      * proposal names. An answer whose proposal this device does not hold yet gets its line when
      * the proposal is filed. Written by each device for itself, sending nothing.
      */
-    private suspend fun announce(database: GizaDatabase, statement: Event, proposalId: HexKey) {
+    private suspend fun announce(database: CivilistDatabase, statement: Event, proposalId: HexKey) {
         val proposal = proposal(database, proposalId) ?: return
         val rooms = proposal.groupPublicKeys.mapNotNull { database.chatRoomDao().findChatRoomById(it) }
         if (rooms.isEmpty()) return
@@ -177,7 +177,7 @@ object ConfederationManager {
      * admins hear that their group is part of a confederation. A claim by the confederation's
      * key, which the line says.
      */
-    private suspend fun announceCharter(database: GizaDatabase, event: Event) {
+    private suspend fun announceCharter(database: CivilistDatabase, event: Event) {
         val charter = ConfederationCharterEvent.parse(event) ?: return
         charter.groups.forEach { group ->
             if (database.chatRoomDao().findChatRoomById(group) == null) return@forEach
@@ -202,7 +202,7 @@ object ConfederationManager {
      * room's name drawn in braces, else its npub. Only the room's name is a group's name in the
      * sense of docs/group-name-braces.md; a profile's name is one the group chose for itself.
      */
-    suspend fun nameOf(database: GizaDatabase, group: HexKey, inRoom: String? = null): String {
+    suspend fun nameOf(database: CivilistDatabase, group: HexKey, inRoom: String? = null): String {
         if (group == inRoom) return "This group"
         val profile = database.profileDao().getProfileByPublicKey(group)?.takeIf { it.isResolved() }
         return profile?.displayName?.takeIf { it.isNotBlank() }
@@ -216,7 +216,7 @@ object ConfederationManager {
      * the statement, as every device that completes the session does. The device that proposed it
      * wraps and sends the seals, as the inbox does a reply's (`InboxReplies.onSigned`).
      */
-    suspend fun onSigned(database: GizaDatabase, session: FrostSigningSession, signedEvents: List<Event>) {
+    suspend fun onSigned(database: CivilistDatabase, session: FrostSigningSession, signedEvents: List<Event>) {
         val rumor = ConfederationRefusal.Carried.from(database.confederationDao().getSigning(session.id)).rumor ?: return
         if (signedEvents.none { it.kind == InboxSeal.KIND && it.pubKey.equals(session.chatRoomId, ignoreCase = true) }) return
         if (rumor.kind in ConfederationKinds.CHANGE_KINDS) {
@@ -227,14 +227,14 @@ object ConfederationManager {
     }
 
     /** The proposal [proposalId], if this device holds it. */
-    suspend fun proposal(database: GizaDatabase, proposalId: HexKey): ConfederationStatements.Proposal? =
+    suspend fun proposal(database: CivilistDatabase, proposalId: HexKey): ConfederationStatements.Proposal? =
         database.confederationDao().getEvent(proposalId)
             ?.takeIf { it.kind == ConfederationKinds.PROPOSAL }
             ?.let { ConfederationStatements.parseProposal(it.toEvent()) }
 
     /** Where [proposalId] stands on this device, or null if this device does not hold it. */
     suspend fun status(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         proposalId: HexKey,
         now: Long = Clock.System.now().epochSeconds,
     ): ConfederationStatus? {
@@ -263,7 +263,7 @@ object ConfederationManager {
      * The same function on the proposer's device and every signer's, so the list each of them
      * builds comes out the same when they see the same group.
      */
-    suspend fun adminListFor(database: GizaDatabase, chatRoomId: String, proposalId: HexKey?): ConfederationAdminList? =
+    suspend fun adminListFor(database: CivilistDatabase, chatRoomId: String, proposalId: HexKey?): ConfederationAdminList? =
         disclosureFor(database, chatRoomId)?.listFor(proposalId)
 
     /** The admins and threshold [adminListFor] reads, before there is a proposal id to bind them to. */
@@ -276,14 +276,14 @@ object ConfederationManager {
                 admins.all(ConfederationKinds::isPublicKey)
     }
 
-    suspend fun disclosureFor(database: GizaDatabase, chatRoomId: String): Disclosure? {
+    suspend fun disclosureFor(database: CivilistDatabase, chatRoomId: String): Disclosure? {
         val admins = RoomAdmins.of(database, chatRoomId)?.admins ?: return null
         val threshold = FrostSigningManager.completedKey(database, chatRoomId)?.threshold ?: return null
         return Disclosure(chatRoomId, admins, threshold)
     }
 
     /** The inbox key [roomId] has announced and this device holds: what its statements are sealed from (D5). */
-    suspend fun announcedInboxKey(database: GizaDatabase, roomId: HexKey, userPublicKey: HexKey) =
+    suspend fun announcedInboxKey(database: CivilistDatabase, roomId: HexKey, userPublicKey: HexKey) =
         database.inboxKeyDao().getKeys(roomId, userPublicKey).firstOrNull { it.state == InboxKeyState.ANNOUNCED && it.secretKey != null }
 
     /**
@@ -292,7 +292,7 @@ object ConfederationManager {
      * its inbox key (e.g. after an admin change) is answered at its newest announced key rather
      * than a retired generation.
      */
-    suspend fun askAboutGroups(database: GizaDatabase, proposalId: HexKey, ownerPublicKey: HexKey?) {
+    suspend fun askAboutGroups(database: CivilistDatabase, proposalId: HexKey, ownerPublicKey: HexKey?) {
         val proposal = proposal(database, proposalId) ?: return
         val groups = proposal.groupPublicKeys.distinct()
         if (groups.isEmpty()) return
@@ -303,7 +303,7 @@ object ConfederationManager {
     }
 
     /** Why [group] cannot be sent a statement from this device, or null when it can: it has to have announced an inbox (D5). */
-    suspend fun inboxProblem(database: GizaDatabase, group: HexKey): String? =
+    suspend fun inboxProblem(database: CivilistDatabase, group: HexKey): String? =
         if (InboxReplies.hasAnnouncedKey(database, group)) null else "${nameOf(database, group)} has announced no inbox"
 
     /**
@@ -312,7 +312,7 @@ object ConfederationManager {
      * [userPublicKey] only proposes the signing session, and has to be one of the group's admins.
      */
     suspend fun proposeConfederation(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         invitees: List<HexKey>,
@@ -348,7 +348,7 @@ object ConfederationManager {
 
     /** Proposes that this group accept [proposalId], showing its admins to every group it names (D4). */
     suspend fun proposeAcceptance(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         proposalId: HexKey,
@@ -363,7 +363,7 @@ object ConfederationManager {
 
     /** Proposes that this group reject [proposalId], saying [reason] if it gives one. */
     suspend fun proposeRejection(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         proposalId: HexKey,
@@ -378,7 +378,7 @@ object ConfederationManager {
 
     /** Proposes that this group, which made [proposalId], take it back. */
     suspend fun proposeWithdrawal(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         proposalId: HexKey,
@@ -400,7 +400,7 @@ object ConfederationManager {
      * announced inbox here, a recipient has announced none, or the statement would not fit.
      */
     internal suspend fun proposeStatement(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         rumor: Event,
@@ -432,7 +432,7 @@ object ConfederationManager {
      * [proposeStatement] so a test can hand in seals with one thing wrong with them.
      */
     internal suspend fun proposeSealed(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         rumor: Event,
@@ -470,7 +470,7 @@ object ConfederationManager {
      * The proposal [proposalId] and the seal that carried it to [group], from this device's store.
      * The seal is null for a proposal this group made: its own signing session vouches for it.
      */
-    private suspend fun heldProposal(database: GizaDatabase, proposalId: HexKey, group: HexKey): Pair<ConfederationStatements.Proposal, String?> {
+    private suspend fun heldProposal(database: CivilistDatabase, proposalId: HexKey, group: HexKey): Pair<ConfederationStatements.Proposal, String?> {
         val row = database.confederationDao().getEvent(proposalId)?.takeIf { it.kind == ConfederationKinds.PROPOSAL }
             ?: throw IllegalStateException("This device does not hold that proposal")
         val proposal = ConfederationStatements.parseProposal(row.toEvent())
@@ -501,7 +501,7 @@ object ConfederationManager {
         val ready: Boolean get() = status.state == ConfederationProposalState.ACCEPTED && problems.isEmpty()
     }
 
-    suspend fun outcome(database: GizaDatabase, proposalId: HexKey): Outcome? {
+    suspend fun outcome(database: CivilistDatabase, proposalId: HexKey): Outcome? {
         val status = status(database, proposalId) ?: return null
         val proposal = status.proposal
         val adminLists = status.adminLists

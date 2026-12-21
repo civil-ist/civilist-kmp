@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
@@ -14,17 +14,17 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.jsonPrimitive
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.exceptions.NostrPublishException
-import mobi.giza.compose.network.dto.RelayDTO
-import mobi.giza.compose.network.relays.EventPublishTransport
-import mobi.giza.compose.network.relays.NostrPublishResult
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.ui.view.model.BroadcastGroupSignedEventViewModel.RelayOutcome
-import mobi.giza.compose.ui.view.state.BroadcastGroupSignedEventUIState
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.exceptions.NostrPublishException
+import ist.civil.compose.network.dto.RelayDTO
+import ist.civil.compose.network.relays.EventPublishTransport
+import ist.civil.compose.network.relays.NostrPublishResult
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.ui.view.model.BroadcastGroupSignedEventViewModel.RelayOutcome
+import ist.civil.compose.ui.view.state.BroadcastGroupSignedEventUIState
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test

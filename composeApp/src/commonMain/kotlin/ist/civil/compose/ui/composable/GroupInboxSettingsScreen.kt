@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -40,52 +40,52 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.InboxKeyCeremonyStage
-import mobi.giza.compose.database.model.InboxKeyState
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.RelayUrlInput
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.GroupInboxRepository
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.abandon
-import mobi.giza.compose.resources.announced_anyone_can_write_to_it
-import mobi.giza.compose.resources.couldn_t_find_the_group
-import mobi.giza.compose.resources.couldn_t_start_the_ceremony
-import mobi.giza.compose.resources.inbox_key_generation
-import mobi.giza.compose.resources.inbox_settings
-import mobi.giza.compose.resources.inbox_setup_explainer
-import mobi.giza.compose.resources.mail_arrives_on
-import mobi.giza.compose.resources.no_inbox_relays_were_valid
-import mobi.giza.compose.resources.one_relay_per_line
-import mobi.giza.compose.resources.retired_kept_to_open_older_mail
-import mobi.giza.compose.resources.rotate_explainer
-import mobi.giza.compose.resources.rotate_the_inbox_key
-import mobi.giza.compose.resources.set_up_an_inbox
-import mobi.giza.compose.resources.the_admins_are_making_the_inbox_key
-import mobi.giza.compose.resources.the_ceremony_ended
-import mobi.giza.compose.resources.the_admins_have_changed_since_this_key_was_made
-import mobi.giza.compose.resources.the_inbox_key_ceremony_started
-import mobi.giza.compose.resources.try_again
-import mobi.giza.compose.resources.waiting_for_the_group_to_sign_its_announcement
-import mobi.giza.compose.resources.waiting_on
-import mobi.giza.compose.resources.where_mail_should_arrive
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.ErrorState
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.rememberNotifier
-import mobi.giza.compose.ui.theme.ConformancePreviews
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.view.model.GroupInboxSettingsViewModel
-import mobi.giza.compose.ui.view.state.GroupInboxSettingsUIState
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.InboxKeyCeremonyStage
+import ist.civil.compose.database.model.InboxKeyState
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.RelayUrlInput
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.GroupInboxRepository
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.abandon
+import ist.civil.compose.resources.announced_anyone_can_write_to_it
+import ist.civil.compose.resources.couldn_t_find_the_group
+import ist.civil.compose.resources.couldn_t_start_the_ceremony
+import ist.civil.compose.resources.inbox_key_generation
+import ist.civil.compose.resources.inbox_settings
+import ist.civil.compose.resources.inbox_setup_explainer
+import ist.civil.compose.resources.mail_arrives_on
+import ist.civil.compose.resources.no_inbox_relays_were_valid
+import ist.civil.compose.resources.one_relay_per_line
+import ist.civil.compose.resources.retired_kept_to_open_older_mail
+import ist.civil.compose.resources.rotate_explainer
+import ist.civil.compose.resources.rotate_the_inbox_key
+import ist.civil.compose.resources.set_up_an_inbox
+import ist.civil.compose.resources.the_admins_are_making_the_inbox_key
+import ist.civil.compose.resources.the_ceremony_ended
+import ist.civil.compose.resources.the_admins_have_changed_since_this_key_was_made
+import ist.civil.compose.resources.the_inbox_key_ceremony_started
+import ist.civil.compose.resources.try_again
+import ist.civil.compose.resources.waiting_for_the_group_to_sign_its_announcement
+import ist.civil.compose.resources.waiting_on
+import ist.civil.compose.resources.where_mail_should_arrive
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.rememberNotifier
+import ist.civil.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.view.model.GroupInboxSettingsViewModel
+import ist.civil.compose.ui.view.state.GroupInboxSettingsUIState
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -284,7 +284,7 @@ private fun SetUp(busy: Boolean, refusal: String?, canSign: Boolean, onSetUp: (S
 @Composable
 private fun GroupInboxSettingsScreenPreview() {
     val chatRoomId = "d".repeat(64)
-    GizaTheme {
+    CivilistTheme {
         Surface(modifier = Modifier.fillMaxSize()) {
             GroupInboxSettingsScreen(
                 activeUserPublicKey = "a".repeat(64),

@@ -18,11 +18,11 @@ java {
 }
 
 application {
-    mainClass.set("mobi.giza.bridge.MainKt")
+    mainClass.set("ist.civil.bridge.MainKt")
 }
 
 dependencies {
-    implementation(projects.gizaMarmotCore)
+    implementation(projects.civilistMarmotCore)
     // Resolved via the lightning-kmp-app -> lightning-kmp -> bitcoin-kmp -> secp256k1-kmp composite build
     // (carries ChillDKG and FROST modules).
     implementation("fr.acinq.bitcoin:bitcoin-kmp:0.29.0")

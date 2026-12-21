@@ -1,4 +1,4 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -23,7 +23,7 @@ class AppDirJvmTest {
     fun `the directory is civilist on linux, macos and windows`() {
         for (os in listOf("Linux", "Mac OS X", "Windows 11")) {
             System.setProperty("os.name", os)
-            assertEquals("civilist", defaultGizaDir().name, "on $os")
+            assertEquals("civilist", defaultCivilistDir().name, "on $os")
         }
     }
 }

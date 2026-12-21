@@ -1,8 +1,8 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
-import mobi.giza.compose.database.model.BroadcastStatus
-import mobi.giza.compose.nostr.DeliveryStatus.Attempt
-import mobi.giza.compose.nostr.DeliveryStatus.Recipient
+import ist.civil.compose.database.model.BroadcastStatus
+import ist.civil.compose.nostr.DeliveryStatus.Attempt
+import ist.civil.compose.nostr.DeliveryStatus.Recipient
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

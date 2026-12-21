@@ -1,4 +1,4 @@
-package mobi.giza.compose.network
+package ist.civil.compose.network
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -64,39 +64,39 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.GroupInboxPublication
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.repository.DatabaseGroupInboxRepository
-import mobi.giza.compose.exceptions.NetworkException
-import mobi.giza.compose.identity.remote.KtorWebsocketBuilder
-import mobi.giza.compose.managers.GroupInboxPublisher
-import mobi.giza.compose.managers.LiveSubscriptionManager
-import mobi.giza.compose.network.dto.RelayDTO
-import mobi.giza.compose.network.relays.EventPublishTransport
-import mobi.giza.compose.network.relays.LiveSubscriptionTransport
-import mobi.giza.compose.network.relays.NostrPublishResult
-import mobi.giza.compose.network.relays.RelayPool
-import mobi.giza.compose.network.sockets.MAX_WEBSOCKET_INCOMING_QUEUE
-import mobi.giza.compose.network.sockets.MAX_WEBSOCKET_OUTGOING_QUEUE
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
-import mobi.giza.compose.network.sockets.NostrSocketClient
-import mobi.giza.compose.network.sockets.NostrSocketClientFactory
-import mobi.giza.compose.network.sockets.NostrSocketClientImpl
-import mobi.giza.compose.network.sockets.RelayInboundByteBudget
-import mobi.giza.compose.network.sockets.SocketConnectionClosedCallback
-import mobi.giza.compose.network.sockets.SocketConnectionOpenedCallback
-import mobi.giza.compose.network.sockets.SocketConnectionReopenedCallback
-import mobi.giza.compose.network.sockets.configureSocketsWebSockets
-import mobi.giza.compose.network.sockets.defaultSocketsHttpClient
-import mobi.giza.compose.nostr.RelayUrlSecurity
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.repository.CachingImportRepository
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.GroupInboxPublication
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.repository.DatabaseGroupInboxRepository
+import ist.civil.compose.exceptions.NetworkException
+import ist.civil.compose.identity.remote.KtorWebsocketBuilder
+import ist.civil.compose.managers.GroupInboxPublisher
+import ist.civil.compose.managers.LiveSubscriptionManager
+import ist.civil.compose.network.dto.RelayDTO
+import ist.civil.compose.network.relays.EventPublishTransport
+import ist.civil.compose.network.relays.LiveSubscriptionTransport
+import ist.civil.compose.network.relays.NostrPublishResult
+import ist.civil.compose.network.relays.RelayPool
+import ist.civil.compose.network.sockets.MAX_WEBSOCKET_INCOMING_QUEUE
+import ist.civil.compose.network.sockets.MAX_WEBSOCKET_OUTGOING_QUEUE
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.network.sockets.NostrSocketClient
+import ist.civil.compose.network.sockets.NostrSocketClientFactory
+import ist.civil.compose.network.sockets.NostrSocketClientImpl
+import ist.civil.compose.network.sockets.RelayInboundByteBudget
+import ist.civil.compose.network.sockets.SocketConnectionClosedCallback
+import ist.civil.compose.network.sockets.SocketConnectionOpenedCallback
+import ist.civil.compose.network.sockets.SocketConnectionReopenedCallback
+import ist.civil.compose.network.sockets.configureSocketsWebSockets
+import ist.civil.compose.network.sockets.defaultSocketsHttpClient
+import ist.civil.compose.nostr.RelayUrlSecurity
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.repository.CachingImportRepository
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppRelaySecurityJvmTest {
@@ -317,7 +317,7 @@ class AppRelaySecurityJvmTest {
     @Test
     fun `M9 - GroupInboxPublisher fails closed instead of broadcasting when all recipient relays are disallowed`(): Unit = runBlocking {
         RelayUrlSecurity.allowLoopbackCleartextOverride = false
-        val db: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        val db: CivilistDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
         try {
             val signer = NostrSignerInternal(KeyPair())
             val wrap = signer.sign(EventTemplate<Event>(TimeUtils.now(), 1059, emptyArray(), "private-wrap"))
@@ -1432,10 +1432,10 @@ class AppRelaySecurityJvmTest {
             // ensureSocketConnectionOrThrow() or sendEVENT() calls fail closed and never reopen it.
             pool.removeRelays(setOf(RelayDTO(url = relayUrl, read = true, write = true)))
             assertEquals(1, retiredFlags.size)
-            assertFailsWith<mobi.giza.compose.exceptions.NetworkException> {
+            assertFailsWith<ist.civil.compose.exceptions.NetworkException> {
                 client.ensureSocketConnectionOrThrow()
             }
-            assertFailsWith<mobi.giza.compose.exceptions.NetworkException> {
+            assertFailsWith<ist.civil.compose.exceptions.NetworkException> {
                 client.sendMESSAGE("""["EVENT",{}]""", ensureSessionBeforeSend = true)
             }
         } finally {
@@ -1540,7 +1540,7 @@ class AppRelaySecurityJvmTest {
 
         val connectResult = withTimeout(1_000) { connectDeferred.await() }
         assertTrue(connectResult.isFailure, "Retired socket must fail ensureSocketConnectionOrThrow")
-        assertTrue(connectResult.exceptionOrNull() is mobi.giza.compose.exceptions.NetworkException)
+        assertTrue(connectResult.exceptionOrNull() is ist.civil.compose.exceptions.NetworkException)
         assertEquals(0, openedCallbacks, "onSocketConnectionOpened must NEVER fire for a retired socket")
         assertFalse(client1.isSessionActiveForTest(), "Retired socket must never install an active session")
         assertTrue(fakeSession1.closed, "Session returned after retirement must be closed immediately")
@@ -1559,7 +1559,7 @@ class AppRelaySecurityJvmTest {
         assertTrue(client2.isSessionActiveForTest())
 
         client2.markRetired()
-        assertFailsWith<mobi.giza.compose.exceptions.NetworkException> {
+        assertFailsWith<ist.civil.compose.exceptions.NetworkException> {
             client2.sendMESSAGE("""["EVENT",{"id":"dead"}]""", ensureSessionBeforeSend = true)
         }
         assertNull(
@@ -1734,7 +1734,7 @@ class AppRelaySecurityJvmTest {
         withTimeout(1_000) { openStarted.await() }
         withTimeout(3_000) { stalledOpenClient.close() }
         val openOutcome = withTimeout(1_000) { openDeferred.await() }
-        assertTrue(openOutcome.exceptionOrNull() is mobi.giza.compose.exceptions.NetworkException)
+        assertTrue(openOutcome.exceptionOrNull() is ist.civil.compose.exceptions.NetworkException)
         assertFalse(stalledOpenClient.isSessionActiveForTest())
 
         // 4. Round 6/7 Dekker fence: close() arrives while connectInternal(isReconnect = false) holds
@@ -1781,7 +1781,7 @@ class AppRelaySecurityJvmTest {
 
         withTimeout(3_000) { dekkerClose.await() }
         val dekkerConnectOutcome = withTimeout(1_000) { dekkerConnect.await() }
-        assertTrue(dekkerConnectOutcome.exceptionOrNull() is mobi.giza.compose.exceptions.NetworkException)
+        assertTrue(dekkerConnectOutcome.exceptionOrNull() is ist.civil.compose.exceptions.NetworkException)
         assertFalse(dekkerOpenerCalled, "Dekker fence must abort before entering stalled openSession()")
         assertFalse(dekkerClient.isSessionActiveForTest())
     }
@@ -1789,17 +1789,17 @@ class AppRelaySecurityJvmTest {
     @Test
     fun `Low-relay-memory - tightened 32-relay frame and queue bounds cap worst-case memory and gate parsing behind byte budget`(): Unit = runBlocking {
         // 1. Verify tightened constants keep 32-relay worst-case queue + budget bounds within Tens of MiB.
-        assertEquals(1, mobi.giza.compose.network.sockets.MAX_WEBSOCKET_INCOMING_QUEUE)
-        assertEquals(16, mobi.giza.compose.network.sockets.MAX_WEBSOCKET_OUTGOING_QUEUE)
-        assertEquals(512L * 1024L, mobi.giza.compose.network.sockets.NostrSocketClientImpl.MAX_FRAME_BYTES)
-        assertEquals(1024L * 1024L, mobi.giza.compose.network.sockets.NostrSocketClientImpl.MAX_DECOMPRESSED_BYTES)
+        assertEquals(1, ist.civil.compose.network.sockets.MAX_WEBSOCKET_INCOMING_QUEUE)
+        assertEquals(16, ist.civil.compose.network.sockets.MAX_WEBSOCKET_OUTGOING_QUEUE)
+        assertEquals(512L * 1024L, ist.civil.compose.network.sockets.NostrSocketClientImpl.MAX_FRAME_BYTES)
+        assertEquals(1024L * 1024L, ist.civil.compose.network.sockets.NostrSocketClientImpl.MAX_DECOMPRESSED_BYTES)
         assertEquals(2L * 1024L * 1024L, RelayInboundByteBudget.DEFAULT_MAX_PER_RELAY_BYTES)
         assertEquals(16L * 1024L * 1024L, RelayInboundByteBudget.DEFAULT_MAX_GLOBAL_BYTES)
         assertEquals(32, RelayInboundByteBudget.DEFAULT_MAX_PER_RELAY_MESSAGES)
 
         // 2. Outbound sendMESSAGE rejects oversized frames (> MAX_FRAME_BYTES) before enqueueing onto Ktor's outgoing queue.
         val fakeSession = FakeWebSocketSession()
-        val socket = mobi.giza.compose.network.sockets.NostrSocketClientImpl(
+        val socket = ist.civil.compose.network.sockets.NostrSocketClientImpl(
             wssUrl = "wss://relay-memory-bounds.example.com",
             httpClient = HttpClient { install(WebSockets) },
             incomingCompressionEnabled = false,
@@ -1809,9 +1809,9 @@ class AppRelaySecurityJvmTest {
         try {
             socket.ensureSocketConnectionOrThrow()
             val oversizedMessage = "x".repeat(
-                mobi.giza.compose.network.sockets.NostrSocketClientImpl.MAX_FRAME_BYTES.toInt() + 1,
+                ist.civil.compose.network.sockets.NostrSocketClientImpl.MAX_FRAME_BYTES.toInt() + 1,
             )
-            assertFailsWith<mobi.giza.compose.exceptions.NetworkException> {
+            assertFailsWith<ist.civil.compose.exceptions.NetworkException> {
                 socket.sendMESSAGE(oversizedMessage)
             }
             assertNull(fakeSession.outgoingChannel.tryReceive().getOrNull(), "Oversized outbound frame must not be queued")
@@ -1836,7 +1836,7 @@ class AppRelaySecurityJvmTest {
                     .onSubscription { subscribed.complete(Unit) }
                     .collect { msg ->
                         synchronized(received) {
-                            received += (msg as mobi.giza.compose.network.sockets.NostrIncomingMessage.NoticeMessage).message.orEmpty()
+                            received += (msg as ist.civil.compose.network.sockets.NostrIncomingMessage.NoticeMessage).message.orEmpty()
                         }
                     }
             }
@@ -2097,7 +2097,7 @@ class AppRelaySecurityJvmTest {
             ) = Unit
 
             override suspend fun queueNegentropySynchronizeRequest(
-                negentropySynchronizeRequests: List<mobi.giza.compose.database.model.NegentropySynchronizeRequest>,
+                negentropySynchronizeRequests: List<ist.civil.compose.database.model.NegentropySynchronizeRequest>,
             ) = Unit
         }
         val manager = LiveSubscriptionManager(
@@ -2189,7 +2189,7 @@ class AppRelaySecurityJvmTest {
         }
 
         try {
-            assertFailsWith<mobi.giza.compose.exceptions.NetworkException> {
+            assertFailsWith<ist.civil.compose.exceptions.NetworkException> {
                 withTimeout(2_000) {
                     client.ensureSocketConnectionOrThrow()
                 }

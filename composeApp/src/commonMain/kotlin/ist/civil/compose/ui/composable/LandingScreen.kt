@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,20 +18,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.create_profile
-import mobi.giza.compose.resources.if_you_are_new_to_torch_or_just_want_to
-import mobi.giza.compose.resources.keep_the_feed_alive
-import mobi.giza.compose.resources.learn_more
-import mobi.giza.compose.resources.giza
-import mobi.giza.compose.resources.sign_in
-import mobi.giza.compose.resources.sign_in_with_a_recovery_phrase_an_nsec_or
+import ist.civil.compose.resources.create_profile
+import ist.civil.compose.resources.if_you_are_new_to_torch_or_just_want_to
+import ist.civil.compose.resources.keep_the_feed_alive
+import ist.civil.compose.resources.learn_more
+import ist.civil.compose.resources.giza
+import ist.civil.compose.resources.sign_in
+import ist.civil.compose.resources.sign_in_with_a_recovery_phrase_an_nsec_or
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @Composable
 fun LandingScreen(
@@ -115,7 +115,7 @@ fun LandingScreen(
 @ConformancePreviews
 @Composable
 private fun LandingScreenPreview() {
-    mobi.giza.compose.ui.theme.GizaTheme {
+    ist.civil.compose.ui.theme.CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {

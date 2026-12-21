@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.buttons
+package ist.civil.compose.ui.composable.widgets.buttons
 
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
@@ -10,11 +10,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.broadcast
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.broadcast
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.theme.spacing
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.theme.spacing
 
 /**
  * The way into `BroadcastGroupSignedEventScreen`, drawn the same under every

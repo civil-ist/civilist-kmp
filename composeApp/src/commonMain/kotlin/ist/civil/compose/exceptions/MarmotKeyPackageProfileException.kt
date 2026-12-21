@@ -1,4 +1,4 @@
-package mobi.giza.compose.exceptions
+package ist.civil.compose.exceptions
 
 /**
  * A peer's KeyPackage cannot join this room because its leaf is on the wrong Marmot

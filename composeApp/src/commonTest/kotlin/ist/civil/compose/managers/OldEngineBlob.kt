@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 /**
  * One group state blob, written by the engine the app shipped before it moved to

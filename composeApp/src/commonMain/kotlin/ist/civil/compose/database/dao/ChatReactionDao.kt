@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Query
@@ -6,7 +6,7 @@ import androidx.room3.Upsert
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
-import mobi.giza.compose.database.model.ChatReaction
+import ist.civil.compose.database.model.ChatReaction
 
 @Dao
 interface ChatReactionDao {

@@ -1,10 +1,10 @@
-package mobi.giza.compose.network.relays
+package ist.civil.compose.network.relays
 
 import androidx.annotation.VisibleForTesting
-import mobi.giza.compose.network.dto.toRelayDTO
-import mobi.giza.compose.network.sockets.filterByEventId
-import mobi.giza.compose.network.sockets.filterBySubscriptionId
-import mobi.giza.compose.network.sockets.completeOnSubscriptionEnd
+import ist.civil.compose.network.dto.toRelayDTO
+import ist.civil.compose.network.sockets.filterByEventId
+import ist.civil.compose.network.sockets.filterBySubscriptionId
+import ist.civil.compose.network.sockets.completeOnSubscriptionEnd
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.OptimizedJsonMapper
@@ -46,7 +46,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
-import mobi.giza.compose.nostr.normalizedRelayComparisonKey
+import ist.civil.compose.nostr.normalizedRelayComparisonKey
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -56,8 +56,8 @@ import kotlin.time.Duration.Companion.milliseconds
  * https://github.com/PrimalHQ/primal-android-app/blob/8a912053131764c39711cd0dc5012645498c9a4f/app/src/main/kotlin/net/primal/android/networking/relays/RelayPool.kt
  */
 class RelayPool(
-    private val nostrSocketClientFactory: mobi.giza.compose.network.sockets.NostrSocketClientFactory,
-    private val cachingImportRepository: mobi.giza.compose.repository.CachingImportRepository,
+    private val nostrSocketClientFactory: ist.civil.compose.network.sockets.NostrSocketClientFactory,
+    private val cachingImportRepository: ist.civil.compose.repository.CachingImportRepository,
     /**
      * Where this pool's own fire-and-forget work runs: status updates, the socket closes that
      * a relay-list change triggers, and the subscription replay a reconnect triggers.
@@ -89,7 +89,7 @@ class RelayPool(
         require(maxSocketClients > 0) { "maxSocketClients must be positive" }
     }
 
-    val relays: MutableSet<mobi.giza.compose.network.dto.RelayDTO> = mutableSetOf()
+    val relays: MutableSet<ist.civil.compose.network.dto.RelayDTO> = mutableSetOf()
 
     private val relayMutex = Mutex()
     private val authMutex = Mutex()
@@ -119,7 +119,7 @@ class RelayPool(
     private val retainedRequestsMutex = Mutex()
 
     @VisibleForTesting
-    var socketClients = setOf<mobi.giza.compose.network.sockets.NostrSocketClient>()
+    var socketClients = setOf<ist.civil.compose.network.sockets.NostrSocketClient>()
 
     private val _relayPoolStatus = MutableStateFlow(mapOf<String, Boolean>())
     val relayPoolStatus = _relayPoolStatus.asStateFlow()
@@ -129,11 +129,11 @@ class RelayPool(
         }
     }
 
-    private val onSocketConnectionOpenedCallback: mobi.giza.compose.network.sockets.SocketConnectionOpenedCallback = { url ->
+    private val onSocketConnectionOpenedCallback: ist.civil.compose.network.sockets.SocketConnectionOpenedCallback = { url ->
         updateRelayStatus(url = url, connected = true)
     }
 
-    private val onSocketConnectionClosedCallback: mobi.giza.compose.network.sockets.SocketConnectionClosedCallback = { url, _ ->
+    private val onSocketConnectionClosedCallback: ist.civil.compose.network.sockets.SocketConnectionClosedCallback = { url, _ ->
         updateRelayStatus(url = url, connected = false)
         val key = normalizedRelayComparisonKey(url)
         scope.launch {
@@ -145,11 +145,11 @@ class RelayPool(
         }
     }
 
-    private val onSocketConnectionReopenedCallback: mobi.giza.compose.network.sockets.SocketConnectionReopenedCallback = { url ->
+    private val onSocketConnectionReopenedCallback: ist.civil.compose.network.sockets.SocketConnectionReopenedCallback = { url ->
         scope.launch { replayRetainedRequests(url) }
     }
 
-    fun changeRelays(relays: List<mobi.giza.compose.network.dto.RelayDTO>) {
+    fun changeRelays(relays: List<ist.civil.compose.network.dto.RelayDTO>) {
         val boundedRelays = relays
             .distinctBy { normalizedRelayComparisonKey(it.url) }
             .take(maxSocketClients)
@@ -187,7 +187,7 @@ class RelayPool(
         this.relays.addAll(boundedRelays)
     }
 
-    fun removeRelays(relays: Set<mobi.giza.compose.network.dto.RelayDTO>) {
+    fun removeRelays(relays: Set<ist.civil.compose.network.dto.RelayDTO>) {
         val relayKeys = relays.map { normalizedRelayComparisonKey(it.url) }.toSet()
 
         val toRemoveSocketClients = socketClients.filter {
@@ -214,7 +214,7 @@ class RelayPool(
      * Removes only those relays in [relays] that currently have no retained live or one-shot
      * subscriptions, so updating user relays never retires a socket serving active DM/room traffic.
      */
-    suspend fun removeUnpinnedRelays(relays: Set<mobi.giza.compose.network.dto.RelayDTO>) {
+    suspend fun removeUnpinnedRelays(relays: Set<ist.civil.compose.network.dto.RelayDTO>) {
         if (relays.isEmpty()) return
         relayMutex.withLock {
             val pinnedKeys = retainedRequestsMutex.withLock { retainedRequests.keys.toSet() }
@@ -227,7 +227,7 @@ class RelayPool(
         }
     }
 
-    suspend fun addRelaysIfMissing(relays: Set<mobi.giza.compose.network.dto.RelayDTO>) {
+    suspend fun addRelaysIfMissing(relays: Set<ist.civil.compose.network.dto.RelayDTO>) {
         if (relays.isEmpty()) return
         relayMutex.withLock {
             addRelaysIfMissingLocked(relays)
@@ -235,9 +235,9 @@ class RelayPool(
     }
 
     /** Must be called while holding [relayMutex]. */
-    private suspend fun addRelaysIfMissingLocked(relays: Set<mobi.giza.compose.network.dto.RelayDTO>) {
+    private suspend fun addRelaysIfMissingLocked(relays: Set<ist.civil.compose.network.dto.RelayDTO>) {
         if (relays.isEmpty()) return
-        val requestedByKey = linkedMapOf<String, mobi.giza.compose.network.dto.RelayDTO>()
+        val requestedByKey = linkedMapOf<String, ist.civil.compose.network.dto.RelayDTO>()
         for (relay in relays) {
             val key = normalizedRelayComparisonKey(relay.url)
             if (key.isNotEmpty() && key !in requestedByKey) {
@@ -262,7 +262,7 @@ class RelayPool(
         if (candidatesToAdd.isEmpty()) return
 
         val workingClients = socketClients.toMutableSet()
-        val evictedClients = mutableListOf<mobi.giza.compose.network.sockets.NostrSocketClient>()
+        val evictedClients = mutableListOf<ist.civil.compose.network.sockets.NostrSocketClient>()
 
         val overflow = (workingClients.size + candidatesToAdd.size) - maxSocketClients
         if (overflow > 0) {
@@ -347,7 +347,7 @@ class RelayPool(
      * For coming back from the background, where trusting an old connection is the mistake: a
      * socket that was open when the OS suspended the process may appear connected while dead.
      * Phase 1 clears those stale sessions concurrently so one unreachable relay never stalls
-     * callers (such as [mobi.giza.compose.managers.LiveSubscriptionManager]) before they open or
+     * callers (such as [ist.civil.compose.managers.LiveSubscriptionManager]) before they open or
      * resume subscriptions on healthy relays.
      */
     suspend fun reconnectAll() {
@@ -384,7 +384,7 @@ class RelayPool(
         }
     }
 
-    private fun socketClientFor(relayUrl: String): mobi.giza.compose.network.sockets.NostrSocketClient? {
+    private fun socketClientFor(relayUrl: String): ist.civil.compose.network.sockets.NostrSocketClient? {
         val wanted = normalizedRelayComparisonKey(relayUrl)
 
         return socketClients.find { normalizedRelayComparisonKey(it.socketUrl) == wanted }
@@ -476,17 +476,17 @@ class RelayPool(
         }
     }
 
-    private fun attachAuthHandler(client: mobi.giza.compose.network.sockets.NostrSocketClient) {
+    private fun attachAuthHandler(client: ist.civil.compose.network.sockets.NostrSocketClient) {
         val key = normalizedRelayComparisonKey(client.socketUrl)
         val job = scope.launch {
             client.incomingMessages.collect { message ->
                 when (message) {
-                    is mobi.giza.compose.network.sockets.NostrIncomingMessage.AuthMessage -> {
+                    is ist.civil.compose.network.sockets.NostrIncomingMessage.AuthMessage -> {
                         authMutex.withLock { latestChallengeByRelay[key] = message.challenge }
                         scope.launch { attemptNip42Auth(client, key, message.challenge) }
                     }
 
-                    is mobi.giza.compose.network.sockets.NostrIncomingMessage.OkMessage -> {
+                    is ist.civil.compose.network.sockets.NostrIncomingMessage.OkMessage -> {
                         val matchedRelay = authMutex.withLock { pendingAuthEventIds.remove(message.eventId) }
                         if (matchedRelay == key) {
                             if (message.success) {
@@ -499,7 +499,7 @@ class RelayPool(
                         }
                     }
 
-                    is mobi.giza.compose.network.sockets.NostrIncomingMessage.ClosedMessage -> {
+                    is ist.civil.compose.network.sockets.NostrIncomingMessage.ClosedMessage -> {
                         if (message.message?.contains("auth-required", ignoreCase = true) == true) {
                             val retryChallenge = authMutex.withLock {
                                 if (attemptedAuthByRelay[key] == null) latestChallengeByRelay[key] else null
@@ -534,7 +534,7 @@ class RelayPool(
     }
 
     private suspend fun attemptNip42Auth(
-        client: mobi.giza.compose.network.sockets.NostrSocketClient,
+        client: ist.civil.compose.network.sockets.NostrSocketClient,
         key: String,
         challenge: String,
     ) {
@@ -579,7 +579,7 @@ class RelayPool(
             }
     }
 
-    private fun List<mobi.giza.compose.network.dto.RelayDTO>.mapAsNostrSocketClient() =
+    private fun List<ist.civil.compose.network.dto.RelayDTO>.mapAsNostrSocketClient() =
         this.map {
             nostrSocketClientFactory.create(
                 wssUrl = it.url,
@@ -589,15 +589,15 @@ class RelayPool(
             ).also { client -> attachAuthHandler(client) }
         }
 
-    @Throws(mobi.giza.compose.exceptions.NostrPublishException::class, kotlin.coroutines.cancellation.CancellationException::class)
-    suspend fun publishEvent(nostrEvent: mobi.giza.compose.database.model.NostrEvent, relays: Set<mobi.giza.compose.network.dto.RelayDTO> = emptySet()): Flow<NostrPublishResult> {
+    @Throws(ist.civil.compose.exceptions.NostrPublishException::class, kotlin.coroutines.cancellation.CancellationException::class)
+    suspend fun publishEvent(nostrEvent: ist.civil.compose.database.model.NostrEvent, relays: Set<ist.civil.compose.network.dto.RelayDTO> = emptySet()): Flow<NostrPublishResult> {
         return handlePublishEventToRelays(
             targetRelays = relays,
             nostrEvent = nostrEvent,
         )
     }
 
-    suspend fun query(reqCommand: ReqCmd, relayUrl: String): Flow<mobi.giza.compose.network.sockets.NostrIncomingMessage> {
+    suspend fun query(reqCommand: ReqCmd, relayUrl: String): Flow<ist.civil.compose.network.sockets.NostrIncomingMessage> {
         val filterRequest = OptimizedJsonMapper.toJson(reqCommand)
         // Atomically admit, look up, and retain under relayMutex so concurrent LRU eviction
         // cannot drop this socket between admission and subscription retention (M3).
@@ -618,7 +618,7 @@ class RelayPool(
         logger.d("socketClients: ${socketClients.map { it.socketUrl }}")
 
         if (nostrSocketClient == null) {
-            throw mobi.giza.compose.exceptions.NetworkException("$relayUrl is not connected")
+            throw ist.civil.compose.exceptions.NetworkException("$relayUrl is not connected")
         }
 
         return coroutineScope {
@@ -646,7 +646,7 @@ class RelayPool(
      * REQ, and the same collector starts receiving again without anything being rebuilt.
      */
     @OptIn(FlowPreview::class)
-    suspend fun openLiveSubscription(reqCommand: ReqCmd, relayUrl: String): Flow<mobi.giza.compose.network.sockets.NostrIncomingMessage> {
+    suspend fun openLiveSubscription(reqCommand: ReqCmd, relayUrl: String): Flow<ist.civil.compose.network.sockets.NostrIncomingMessage> {
         val filterRequest = OptimizedJsonMapper.toJson(reqCommand)
         val nostrSocketClient = relayMutex.withLock {
             addRelaysIfMissingLocked(
@@ -657,7 +657,7 @@ class RelayPool(
             socketClientFor(relayUrl)?.also {
                 retainRequest(relayUrl = relayUrl, subId = reqCommand.subId, message = filterRequest)
             }
-        } ?: throw mobi.giza.compose.exceptions.NetworkException("$relayUrl is not connected")
+        } ?: throw ist.civil.compose.exceptions.NetworkException("$relayUrl is not connected")
 
         // Attach the collector to the rendezvous SharedFlow BEFORE sending the REQ frame so fast
         // initial EVENT/EOSE/CLOSED responses are never dropped before collection starts.
@@ -713,7 +713,7 @@ class RelayPool(
     suspend fun closeLiveSubscription(subId: String, relayUrl: String) =
         closeQuery(CloseCmd(subId = subId), relayUrl)
 
-    suspend fun negentropySync(negOpenCmd: NegOpenCmd, relayUrl: String): Flow<mobi.giza.compose.network.sockets.NostrIncomingMessage> {
+    suspend fun negentropySync(negOpenCmd: NegOpenCmd, relayUrl: String): Flow<ist.civil.compose.network.sockets.NostrIncomingMessage> {
         val relayKey = normalizedRelayComparisonKey(relayUrl)
         val nostrSocketClient = relayMutex.withLock {
             addRelaysIfMissingLocked(setOf(NormalizedRelayUrl(relayUrl).url.toRelayDTO()))
@@ -728,7 +728,7 @@ class RelayPool(
         val negentropySyncRequest = OptimizedJsonMapper.toJson(negOpenCmd)
 
         if (nostrSocketClient == null) {
-            throw mobi.giza.compose.exceptions.NetworkException("$relayUrl is not connected")
+            throw ist.civil.compose.exceptions.NetworkException("$relayUrl is not connected")
         }
         return try {
             coroutineScope {
@@ -768,7 +768,7 @@ class RelayPool(
      */
     suspend fun sendNegentropyMessage(negMsgCmd: NegMsgCmd, relayUrl: String) {
         val nostrSocketClient = socketClientFor(relayUrl)
-            ?: throw mobi.giza.compose.exceptions.NetworkException("$relayUrl is not connected")
+            ?: throw ist.civil.compose.exceptions.NetworkException("$relayUrl is not connected")
 
         nostrSocketClient.sendMESSAGE(OptimizedJsonMapper.toJson(negMsgCmd))
     }
@@ -800,14 +800,14 @@ class RelayPool(
         }
     }
 
-    private fun Flow<mobi.giza.compose.network.sockets.NostrIncomingMessage>.transformWhileEventsAreIncoming() =
+    private fun Flow<ist.civil.compose.network.sockets.NostrIncomingMessage>.transformWhileEventsAreIncoming() =
         transformWhile {
             emit(it)
-            it is mobi.giza.compose.network.sockets.NostrIncomingMessage.EventMessage || it is mobi.giza.compose.network.sockets.NostrIncomingMessage.EventsMessage
+            it is ist.civil.compose.network.sockets.NostrIncomingMessage.EventMessage || it is ist.civil.compose.network.sockets.NostrIncomingMessage.EventsMessage
         }
 
     @OptIn(FlowPreview::class)
-    private suspend fun mobi.giza.compose.network.sockets.NostrSocketClient.queryAsFlow(subscriptionId: String): Flow<mobi.giza.compose.network.sockets.NostrIncomingMessage> {
+    private suspend fun ist.civil.compose.network.sockets.NostrSocketClient.queryAsFlow(subscriptionId: String): Flow<ist.civil.compose.network.sockets.NostrIncomingMessage> {
         return this.incomingMessages
             .filterBySubscriptionId(id = subscriptionId)
             // The socket's incomingMessages is a hot flow, so a filtered view of it
@@ -818,7 +818,7 @@ class RelayPool(
     }
 
     private data class PinnedPublishTargets(
-        val pinnedClients: List<Pair<String, mobi.giza.compose.network.sockets.NostrSocketClient>>,
+        val pinnedClients: List<Pair<String, ist.civil.compose.network.sockets.NostrSocketClient>>,
         val missingUrls: List<String>,
     )
 
@@ -828,10 +828,10 @@ class RelayPool(
      * concurrent LRU eviction can never close a client between lookup and publish collection (M3).
      */
     private suspend fun acquireAndPinForPublish(
-        targetRelays: Set<mobi.giza.compose.network.dto.RelayDTO>,
+        targetRelays: Set<ist.civil.compose.network.dto.RelayDTO>,
     ): PinnedPublishTargets = relayMutex.withLock {
         val requestedKeys = targetRelays.map { normalizedRelayComparisonKey(it.url) }.filter { it.isNotEmpty() }.toSet()
-        val selectedClients: List<mobi.giza.compose.network.sockets.NostrSocketClient>
+        val selectedClients: List<ist.civil.compose.network.sockets.NostrSocketClient>
         val missingUrls: List<String>
         if (targetRelays.isEmpty()) {
             logger.w("Empty Relays")
@@ -886,8 +886,8 @@ class RelayPool(
      */
     @OptIn(FlowPreview::class)
     private fun handlePublishEventToRelays(
-        targetRelays: Set<mobi.giza.compose.network.dto.RelayDTO>,
-        nostrEvent: mobi.giza.compose.database.model.NostrEvent,
+        targetRelays: Set<ist.civil.compose.network.dto.RelayDTO>,
+        nostrEvent: ist.civil.compose.database.model.NostrEvent,
     ): Flow<NostrPublishResult> = channelFlow {
         val targets = acquireAndPinForPublish(targetRelays)
         val pinnedKeys = targets.pinnedClients.map { it.first }
@@ -895,7 +895,7 @@ class RelayPool(
             for (missingUrl in targets.missingUrls) {
                 send(
                     NostrPublishResult(
-                        error = mobi.giza.compose.exceptions.NetworkException("Relay pool capacity reached for $missingUrl"),
+                        error = ist.civil.compose.exceptions.NetworkException("Relay pool capacity reached for $missingUrl"),
                         relayUrl = missingUrl,
                     )
                 )
@@ -908,7 +908,7 @@ class RelayPool(
                         if (socketClients.none { it === nostrSocketClient }) {
                             send(
                                 NostrPublishResult(
-                                    error = mobi.giza.compose.exceptions.NetworkException("Relay ${nostrSocketClient.socketUrl} was removed from pool"),
+                                    error = ist.civil.compose.exceptions.NetworkException("Relay ${nostrSocketClient.socketUrl} was removed from pool"),
                                     relayUrl = nostrSocketClient.socketUrl,
                                 )
                             )
@@ -932,7 +932,7 @@ class RelayPool(
                                 // an event that was never stored, and preserves the relay's reason.
                                 val rejection = if (!it.success) {
                                     logger.w { "relay $socketUrl rejected ${nostrEvent.id}: ${it.message}" }
-                                    mobi.giza.compose.exceptions.NostrPublishException(
+                                    ist.civil.compose.exceptions.NostrPublishException(
                                         message = it.message ?: "rejected by $socketUrl"
                                     )
                                 } else {
@@ -965,9 +965,9 @@ class RelayPool(
     }
 
     @FlowPreview
-    private suspend fun mobi.giza.compose.network.sockets.NostrSocketClient.sendEventAndAwaitOk(
-        nostrEvent: mobi.giza.compose.database.model.NostrEvent,
-    ): mobi.giza.compose.network.sockets.NostrIncomingMessage.OkMessage = coroutineScope {
+    private suspend fun ist.civil.compose.network.sockets.NostrSocketClient.sendEventAndAwaitOk(
+        nostrEvent: ist.civil.compose.database.model.NostrEvent,
+    ): ist.civil.compose.network.sockets.NostrIncomingMessage.OkMessage = coroutineScope {
         // Register the OK waiter on the hot SharedFlow BEFORE sending the EVENT frame so a
         // synchronous or low-latency relay OK is never missed.
         val subscribed = CompletableDeferred<Unit>()
@@ -975,7 +975,7 @@ class RelayPool(
             incomingMessages
                 .onSubscription { subscribed.complete(Unit) }
                 .filterByEventId(id = nostrEvent.id)
-                .filterIsInstance<mobi.giza.compose.network.sockets.NostrIncomingMessage.OkMessage>()
+                .filterIsInstance<ist.civil.compose.network.sockets.NostrIncomingMessage.OkMessage>()
                 .timeout(PUBLISH_TIMEOUT.milliseconds)
                 .first()
         }
@@ -990,6 +990,6 @@ class RelayPool(
     }
 
     private fun NostrPublishResult.isSuccessful(): Boolean {
-        return result is mobi.giza.compose.network.sockets.NostrIncomingMessage.OkMessage && result.success
+        return result is ist.civil.compose.network.sockets.NostrIncomingMessage.OkMessage && result.success
     }
 }

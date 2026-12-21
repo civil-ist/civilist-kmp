@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.graphics.Color
@@ -10,16 +10,16 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalParticipant
-import mobi.giza.compose.extensions.toNpub
-import mobi.giza.compose.ui.composable.insertMentionIntoComposer
-import mobi.giza.compose.ui.composable.mentionAutoResolveInputTransformation
-import mobi.giza.compose.ui.composable.removeMentionFromComposer
-import mobi.giza.compose.ui.composable.widgets.chat.formatChatContentWithMentions
-import mobi.giza.compose.ui.composable.widgets.chat.formatChatMessageForClipboard
-import mobi.giza.compose.ui.composable.widgets.chat.mentionSpanStyle
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalParticipant
+import ist.civil.compose.extensions.toNpub
+import ist.civil.compose.ui.composable.insertMentionIntoComposer
+import ist.civil.compose.ui.composable.mentionAutoResolveInputTransformation
+import ist.civil.compose.ui.composable.removeMentionFromComposer
+import ist.civil.compose.ui.composable.widgets.chat.formatChatContentWithMentions
+import ist.civil.compose.ui.composable.widgets.chat.formatChatMessageForClipboard
+import ist.civil.compose.ui.composable.widgets.chat.mentionSpanStyle
 
 class ChatMentionsJvmTest {
 

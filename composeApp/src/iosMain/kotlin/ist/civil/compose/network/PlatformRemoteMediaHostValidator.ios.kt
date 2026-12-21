@@ -1,4 +1,4 @@
-package mobi.giza.compose.network
+package ist.civil.compose.network
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
@@ -25,7 +25,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import mobi.giza.compose.PlatformContext
+import ist.civil.compose.PlatformContext
 import platform.posix.AF_INET6
 import platform.posix.AF_UNSPEC
 import platform.posix.INET6_ADDRSTRLEN

@@ -1,4 +1,4 @@
-package mobi.giza.compose.network
+package ist.civil.compose.network
 
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test

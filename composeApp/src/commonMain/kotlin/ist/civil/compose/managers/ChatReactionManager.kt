@@ -1,13 +1,13 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
 import com.vitorpamplona.quartz.nip25Reactions.ReactionEvent
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.ChatReaction
-import mobi.giza.compose.nostr.ChatReactions
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatReaction
+import ist.civil.compose.nostr.ChatReactions
 
 /**
  * Inbound persistence for NIP-25 (`kind:7`) reactions and NIP-09 (`kind:5`) retractions
@@ -22,7 +22,7 @@ object ChatReactionManager {
      * Returns `true` if a reaction row was stored, `false` if ignored/skipped.
      */
     suspend fun recordInboundReaction(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRoomId: String,
         eventId: HexKey,
         reactorPublicKey: HexKey,
@@ -65,7 +65,7 @@ object ChatReactionManager {
      * retractions via [recordInboundReaction].
      */
     suspend fun replayStoredNip17Reactions(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRoomId: String,
         now: Instant = Clock.System.now(),
     ): Int {
@@ -94,7 +94,7 @@ object ChatReactionManager {
      * authored by [senderPublicKey] (author-only enforcement).
      */
     suspend fun applyInboundDeletion(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRoomId: String,
         senderPublicKey: HexKey,
         tags: Array<Array<String>>,
@@ -110,7 +110,7 @@ object ChatReactionManager {
     }
 
     private suspend fun isAlreadyDeleted(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         chatRoomId: String,
         reactionEventId: HexKey,
         reactorPublicKey: HexKey,

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.emoji
+package ist.civil.compose.ui.emoji
 
 import androidx.compose.ui.text.font.FontFamily
 

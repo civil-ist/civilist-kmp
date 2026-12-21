@@ -1,10 +1,10 @@
-package mobi.giza.compose.nostr.inbox
+package ist.civil.compose.nostr.inbox
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip44Encryption.Nip44v2
 import fr.acinq.bitcoin.PrivateKey
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 
 /**
  * The arithmetic every piece of the group's inbox shares (docs/group-inbox.md).

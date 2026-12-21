@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.storedsecret
+package ist.civil.compose.nostr.storedsecret
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
@@ -6,7 +6,7 @@ import fr.acinq.bitcoin.Crypto
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 
 /**
  * The kinds and tags of a secret stored with the group (docs/group-stored-secrets.md, D12).

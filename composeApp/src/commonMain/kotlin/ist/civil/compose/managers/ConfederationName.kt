@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 /**
  * How a confederation's name is drawn: `Hellenic league`, drawn `{{Hellenic league}}`.

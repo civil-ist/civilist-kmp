@@ -1,10 +1,10 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.secp256k1.Hex
-import mobi.giza.compose.identity.PhraseKeys
-import mobi.giza.compose.identity.StoredIdentity
+import ist.civil.compose.identity.PhraseKeys
+import ist.civil.compose.identity.StoredIdentity
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

@@ -1,4 +1,4 @@
-package mobi.giza.compose.network.relays
+package ist.civil.compose.network.relays
 
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toRelay.CloseCmd
@@ -21,15 +21,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.network.dto.RelayDTO
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
-import mobi.giza.compose.network.sockets.NostrSocketClient
-import mobi.giza.compose.network.sockets.NostrSocketClientFactory
-import mobi.giza.compose.network.sockets.SocketConnectionClosedCallback
-import mobi.giza.compose.network.sockets.SocketConnectionOpenedCallback
-import mobi.giza.compose.network.sockets.SocketConnectionReopenedCallback
-import mobi.giza.compose.repository.CachingImportRepository
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.network.dto.RelayDTO
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.network.sockets.NostrSocketClient
+import ist.civil.compose.network.sockets.NostrSocketClientFactory
+import ist.civil.compose.network.sockets.SocketConnectionClosedCallback
+import ist.civil.compose.network.sockets.SocketConnectionOpenedCallback
+import ist.civil.compose.network.sockets.SocketConnectionReopenedCallback
+import ist.civil.compose.repository.CachingImportRepository
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

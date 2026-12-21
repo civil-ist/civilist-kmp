@@ -1,9 +1,9 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.runtime.remember
-import mobi.giza.compose.GizaRuntime
-import mobi.giza.compose.database.repository.DisappearingSettingsStore
-import mobi.giza.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
+import ist.civil.compose.CivilistRuntime
+import ist.civil.compose.database.repository.DisappearingSettingsStore
+import ist.civil.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -43,7 +43,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.TextRange
-import mobi.giza.compose.getPlatform
+import ist.civil.compose.getPlatform
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -80,7 +80,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import mobi.giza.compose.notifications.MarkReadWhileVisible
+import ist.civil.compose.notifications.MarkReadWhileVisible
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,72 +92,72 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.nostr.ChatMentions
-import mobi.giza.compose.nostr.ChatReplies
-import mobi.giza.compose.nostr.ChatThreads
-import mobi.giza.compose.ui.composable.widgets.chat.ChatThreadPanel
-import mobi.giza.compose.ui.composable.widgets.chat.mentionSpanStyle
-import mobi.giza.compose.ui.emoji.EmojiCatalog
-import mobi.giza.compose.ui.emoji.EmojiFontFamily
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileColor
+import ist.civil.compose.nostr.ChatMentions
+import ist.civil.compose.nostr.ChatReplies
+import ist.civil.compose.nostr.ChatThreads
+import ist.civil.compose.ui.composable.widgets.chat.ChatThreadPanel
+import ist.civil.compose.ui.composable.widgets.chat.mentionSpanStyle
+import ist.civil.compose.ui.emoji.EmojiCatalog
+import ist.civil.compose.ui.emoji.EmojiFontFamily
+import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
+import ist.civil.compose.ui.composable.widgets.profile.ProfileColor
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalParticipant
-import mobi.giza.compose.ui.view.model.ChatMessageListViewModel
-import mobi.giza.compose.ui.view.state.ChatMessageListUIState
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.DkgRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.navigation.routes.ConfederationChangeRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ConfederationRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomDetailRoute
-import mobi.giza.compose.ui.composable.navigation.routes.DkgRitualRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ConfederationRitualRoute
-import mobi.giza.compose.ui.composable.navigation.routes.ProposalListRoute
-import mobi.giza.compose.ui.composable.navigation.routes.proposalDestination
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.model.ChatRoomMessagingViewModel
-import mobi.giza.compose.ui.view.state.ChatRoomMessagingUIState
-import mobi.giza.compose.ui.view.state.ProposalFilter
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalParticipant
+import ist.civil.compose.ui.view.model.ChatMessageListViewModel
+import ist.civil.compose.ui.view.state.ChatMessageListUIState
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.DkgRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.navigation.routes.ConfederationChangeRoute
+import ist.civil.compose.ui.composable.navigation.routes.ConfederationRoute
+import ist.civil.compose.ui.composable.navigation.routes.ChatRoomDetailRoute
+import ist.civil.compose.ui.composable.navigation.routes.DkgRitualRoute
+import ist.civil.compose.ui.composable.navigation.routes.ConfederationRitualRoute
+import ist.civil.compose.ui.composable.navigation.routes.ProposalListRoute
+import ist.civil.compose.ui.composable.navigation.routes.proposalDestination
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.model.ChatRoomMessagingViewModel
+import ist.civil.compose.ui.view.state.ChatRoomMessagingUIState
+import ist.civil.compose.ui.view.state.ProposalFilter
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.nostr.AgentApprovals
-import mobi.giza.compose.ui.composable.widgets.chat.ChatTranscript
-import mobi.giza.compose.ui.composable.widgets.chat.EmojiPickerSheet
-import mobi.giza.compose.ui.composable.widgets.chat.PendingApprovalStrip
-import mobi.giza.compose.ui.composable.widgets.chat.ReactionDetailsSheet
+import ist.civil.compose.nostr.AgentApprovals
+import ist.civil.compose.ui.composable.widgets.chat.ChatTranscript
+import ist.civil.compose.ui.composable.widgets.chat.EmojiPickerSheet
+import ist.civil.compose.ui.composable.widgets.chat.PendingApprovalStrip
+import ist.civil.compose.ui.composable.widgets.chat.ReactionDetailsSheet
 import androidx.compose.runtime.mutableLongStateOf
 import kotlin.time.Clock
 import kotlinx.coroutines.delay
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.cancel_reply
-import mobi.giza.compose.resources.could_not_update_reaction
-import mobi.giza.compose.resources.creating_new_chat
-import mobi.giza.compose.resources.direct_message_detail
-import mobi.giza.compose.resources.direct_message_functionality_will_be_here
-import mobi.giza.compose.resources.insert_emoji
-import mobi.giza.compose.resources.replying_to
-import mobi.giza.compose.resources.say_what_now
-import mobi.giza.compose.resources.search_messages
-import mobi.giza.compose.resources.private_message_to
-import mobi.giza.compose.resources.private_to
-import mobi.giza.compose.resources.promotion_accepted
-import mobi.giza.compose.resources.remove_mention
+import ist.civil.compose.resources.cancel_reply
+import ist.civil.compose.resources.could_not_update_reaction
+import ist.civil.compose.resources.creating_new_chat
+import ist.civil.compose.resources.direct_message_detail
+import ist.civil.compose.resources.direct_message_functionality_will_be_here
+import ist.civil.compose.resources.insert_emoji
+import ist.civil.compose.resources.replying_to
+import ist.civil.compose.resources.say_what_now
+import ist.civil.compose.resources.search_messages
+import ist.civil.compose.resources.private_message_to
+import ist.civil.compose.resources.private_to
+import ist.civil.compose.resources.promotion_accepted
+import ist.civil.compose.resources.remove_mention
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
-import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
-import mobi.giza.compose.ui.composable.widgets.rememberNotifier
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.NavigateBackButton
+import ist.civil.compose.ui.composable.widgets.rememberNotifier
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -181,7 +181,7 @@ fun ChatRoomMessagingScreen(
     onNavigateBack: (() -> Unit)?,
     /** How long what the user writes here lasts (docs/disappearing-messages.md, D12); none in a preview. */
     disappearingSettings: DisappearingSettingsStore? = remember {
-        GizaRuntime.current()?.let { DisappearingSettingsStore(it.auxDatabaseManager.auxDatabase) }
+        CivilistRuntime.current()?.let { DisappearingSettingsStore(it.auxDatabaseManager.auxDatabase) }
     },
 ) {
     val chatRoomMessagingViewModel: ChatRoomMessagingViewModel = viewModel(
@@ -222,8 +222,8 @@ fun ChatRoomMessagingScreen(
                 val textFieldState = rememberTextFieldState()
                 val dismissKeyboard = rememberDismissKeyboard()
 
-                val chatMessageListViewModel: mobi.giza.compose.ui.view.model.ChatMessageListViewModel = viewModel(
-                    factory = mobi.giza.compose.ui.view.model.ChatMessageListViewModel.factory(
+                val chatMessageListViewModel: ist.civil.compose.ui.view.model.ChatMessageListViewModel = viewModel(
+                    factory = ist.civil.compose.ui.view.model.ChatMessageListViewModel.factory(
                         localChatRoom = chatRoomDetailUIState.localChatRoom,
                         nostrRepository = nostrRepository,
                         chatRepository = chatRepository,
@@ -1136,7 +1136,7 @@ internal fun ChatMessageComposer(
 @ConformancePreviews
 @Composable
 private fun ChatRoomMessagingScreenPreview() {
-    GizaTheme {
+    CivilistTheme {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {

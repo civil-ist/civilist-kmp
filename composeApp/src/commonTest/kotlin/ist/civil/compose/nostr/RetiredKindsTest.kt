@@ -1,12 +1,12 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
-import mobi.giza.compose.nostr.chronicle.ChronicleEvent
-import mobi.giza.compose.nostr.chronicle.ChronicleRequestEvent
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.subgroup.SubgroupBirthCertificateEvent
+import ist.civil.compose.nostr.chronicle.ChronicleEvent
+import ist.civil.compose.nostr.chronicle.ChronicleRequestEvent
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.subgroup.SubgroupBirthCertificateEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -26,7 +26,7 @@ class RetiredKindsTest {
         "a birth certificate" to setOf(SubgroupBirthCertificateEvent.KIND),
         "a direct message's envelope" to setOf(MarmotDirectMessage.ENVELOPE_KIND),
         "a confederation" to ConfederationKinds.ALL,
-        "a stored secret" to mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.ALL,
+        "a stored secret" to ist.civil.compose.nostr.storedsecret.StoredSecretEvents.ALL,
     )
 
     @Test

@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.Entity
 import androidx.room3.ForeignKey
@@ -12,7 +12,7 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
-import mobi.giza.compose.network.serialization.encodeToJsonString
+import ist.civil.compose.network.serialization.encodeToJsonString
 
 @OptIn(ExperimentalUuidApi::class)
 @Entity(
@@ -40,7 +40,7 @@ data class NegentropySynchronizeRequest(
 
     val level: Int,
 
-    val synchronizationFilter: mobi.giza.compose.database.model.types.SynchronizationFilter,
+    val synchronizationFilter: ist.civil.compose.database.model.types.SynchronizationFilter,
 
     /** The identity that asked; null for rows from before, which any identity may drain. See [SynchronizeNostrEventRequest.ownerPublicKey]. */
     val ownerPublicKey: HexKey? = null,
@@ -48,8 +48,8 @@ data class NegentropySynchronizeRequest(
     override val nostrEventId: HexKey? = null,
     override val createdAt: Instant = Clock.System.now(),
     override val updatedAt: Instant = createdAt,
-): mobi.giza.compose.database.model.traits.OptionalNostrEventEntity,
-    mobi.giza.compose.database.model.traits.TimestampedEntity {
+): ist.civil.compose.database.model.traits.OptionalNostrEventEntity,
+    ist.civil.compose.database.model.traits.TimestampedEntity {
 
     fun toSynchronizeNostrEventRequest(): SynchronizeNostrEventRequest {
         val since = synchronizationFilter.since // TODO: Update since -> until based on what we have in the local db...
@@ -73,7 +73,7 @@ data class NegentropySynchronizeRequest(
     companion object {
         fun computeId(
             relayURL: String,
-            synchronizationFilter: mobi.giza.compose.database.model.types.SynchronizationFilter,
+            synchronizationFilter: ist.civil.compose.database.model.types.SynchronizationFilter,
         ): String {
             return sha256(
                 data = relayURL.toByteArray()

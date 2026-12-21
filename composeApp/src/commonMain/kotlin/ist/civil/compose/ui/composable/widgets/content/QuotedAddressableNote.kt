@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.content
+package ist.civil.compose.ui.composable.widgets.content
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Row
@@ -17,15 +17,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.loading_note
+import ist.civil.compose.resources.loading_note
 
 
 @Composable
 internal fun QuotedAddressableNote(
-    localQuotedNostrEvent: mobi.giza.compose.database.model.intermdiate.LocalQuotedNostrEvent?,
+    localQuotedNostrEvent: ist.civil.compose.database.model.intermdiate.LocalQuotedNostrEvent?,
     kind: Int,
     dTag: String,
     author: String,

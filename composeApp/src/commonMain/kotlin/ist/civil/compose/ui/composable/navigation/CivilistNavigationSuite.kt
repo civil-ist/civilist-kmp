@@ -1,12 +1,12 @@
-package mobi.giza.compose.ui.composable.navigation
+package ist.civil.compose.ui.composable.navigation
 
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.unread_conversations
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.unread_conversations
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -19,9 +19,9 @@ import androidx.navigation.NavDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.navigation.routes.HomeRoute
-import mobi.giza.compose.ui.theme.Breakpoint
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.navigation.routes.HomeRoute
+import ist.civil.compose.ui.theme.Breakpoint
 
 /**
  * The navigation bar, collapsed rail or expanded rail, around whatever the nav host draws.
@@ -59,7 +59,7 @@ import mobi.giza.compose.ui.theme.Breakpoint
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun GizaNavigationSuite(
+fun CivilistNavigationSuite(
     navController: NavHostController,
     breakpoint: Breakpoint,
     activeUserPublicKey: String?,

@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
@@ -9,8 +9,8 @@ import com.vitorpamplona.quartz.nip19Bech32.entities.NProfile
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import mobi.giza.compose.database.model.intermdiate.LocalParticipant
-import mobi.giza.compose.extensions.toNpub
+import ist.civil.compose.database.model.intermdiate.LocalParticipant
+import ist.civil.compose.extensions.toNpub
 
 /**
  * NIP-27 (`nostr:npub1…` / `nostr:nprofile1…`) mention helpers for group chat.

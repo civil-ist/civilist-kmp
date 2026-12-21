@@ -1,10 +1,10 @@
-package mobi.giza.compose.database.model.intermdiate
+package ist.civil.compose.database.model.intermdiate
 
 import androidx.room3.Embedded
 import androidx.room3.Relation
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.Profile
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.Profile
 
 /**
  * One signing session with everything a list of them has to show.

@@ -1,4 +1,4 @@
-package mobi.giza.compose.identity
+package ist.civil.compose.identity
 
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -10,9 +10,9 @@ import fr.acinq.phoenix.data.WalletId
 import fr.acinq.phoenix.managers.nostrPrivateKey
 import fr.acinq.phoenix.managers.nostrPublicKeyHex
 import fr.acinq.phoenix.security.NostrCredential
-import mobi.giza.compose.identity.recoverycode.RecoveryCodeKeys
-import mobi.giza.compose.identity.recoverycode.RecoveryCode as Code
-import mobi.giza.compose.identity.remote.RemoteSignerConfig
+import ist.civil.compose.identity.recoverycode.RecoveryCodeKeys
+import ist.civil.compose.identity.recoverycode.RecoveryCode as Code
+import ist.civil.compose.identity.remote.RemoteSignerConfig
 
 /**
  * A profile this device holds something for, as listed before any of them is started.

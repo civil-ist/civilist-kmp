@@ -1,20 +1,20 @@
-package mobi.giza.compose.nostr
+package ist.civil.compose.nostr
 
 import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
 import com.vitorpamplona.quartz.nip17Dm.messages.ChatMessageEvent
-import mobi.giza.compose.nostr.DisappearingMessages.DAY
-import mobi.giza.compose.nostr.DisappearingMessages.ExpiryClass
-import mobi.giza.compose.nostr.DisappearingMessages.HOUR
-import mobi.giza.compose.nostr.DisappearingMessages.OFF
-import mobi.giza.compose.nostr.confederation.ConfederationKinds
-import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
-import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
-import mobi.giza.compose.nostr.dkg.DkgRitualEvents
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.nostr.frost.ShareRefreshEvents
-import mobi.giza.compose.nostr.frost.ShareRepairEvents
-import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
-import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
+import ist.civil.compose.nostr.DisappearingMessages.DAY
+import ist.civil.compose.nostr.DisappearingMessages.ExpiryClass
+import ist.civil.compose.nostr.DisappearingMessages.HOUR
+import ist.civil.compose.nostr.DisappearingMessages.OFF
+import ist.civil.compose.nostr.confederation.ConfederationKinds
+import ist.civil.compose.nostr.confederation.ConfederationRitualEvents
+import ist.civil.compose.nostr.confederation.ConfederationSigningEvents
+import ist.civil.compose.nostr.dkg.DkgRitualEvents
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.nostr.frost.ShareRefreshEvents
+import ist.civil.compose.nostr.frost.ShareRepairEvents
+import ist.civil.compose.nostr.groupdm.GroupEcdhEvents
+import ist.civil.compose.nostr.inbox.InboxKeyRitualEvents
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -37,7 +37,7 @@ class DisappearingMessagesTest {
         DkgRitualEvents.ALL + FrostSigningEvents.ALL + ConfederationRitualEvents.ALL + ConfederationSigningEvents.ALL +
             InboxKeyRitualEvents.ALL + ShareRefreshEvents.ALL + ShareRepairEvents.ALL + GroupEcdhEvents.ALL +
             ConfederationKinds.ALL + setOf(WelcomeEvent.KIND) +
-            mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES
+            ist.civil.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES
 
     @Test
     fun `every kind the app sends is classified on purpose`() {

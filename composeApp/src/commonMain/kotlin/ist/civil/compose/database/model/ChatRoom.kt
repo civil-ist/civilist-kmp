@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model
+package ist.civil.compose.database.model
 
 import androidx.room3.ColumnInfo
 import androidx.room3.Entity
@@ -18,11 +18,11 @@ import fr.acinq.bitcoin.PublicKey
 import fr.acinq.bitcoin.crypto.musig2.Musig2
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.traits.LocalStoreEntity
-import mobi.giza.compose.database.model.traits.SoftDeletableEntity
-import mobi.giza.compose.database.model.traits.TimestampedEntity
-import mobi.giza.compose.database.model.traits.UserViewableEntity
-import mobi.giza.compose.nostr.MarmotProfile
+import ist.civil.compose.database.model.traits.LocalStoreEntity
+import ist.civil.compose.database.model.traits.SoftDeletableEntity
+import ist.civil.compose.database.model.traits.TimestampedEntity
+import ist.civil.compose.database.model.traits.UserViewableEntity
+import ist.civil.compose.nostr.MarmotProfile
 
 @Entity(
     foreignKeys = [

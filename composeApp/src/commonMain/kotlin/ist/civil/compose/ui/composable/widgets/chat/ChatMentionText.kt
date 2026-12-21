@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.chat
+package ist.civil.compose.ui.composable.widgets.chat
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
@@ -7,8 +7,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.nostr.ChatMentions
-import mobi.giza.compose.ui.composable.widgets.profile.ProfileColor
+import ist.civil.compose.nostr.ChatMentions
+import ist.civil.compose.ui.composable.widgets.profile.ProfileColor
 
 /**
  * Highlight style for a registered NIP-27 `@mention` token in both the composer

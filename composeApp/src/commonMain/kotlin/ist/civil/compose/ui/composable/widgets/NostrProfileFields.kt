@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets
+package ist.civil.compose.ui.composable.widgets
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,18 +22,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
-import mobi.giza.compose.nostr.GroupNostrProfile
-import mobi.giza.compose.resources.Res
-import mobi.giza.compose.resources.about
-import mobi.giza.compose.resources.eg_a_group_translating_hard_books
-import mobi.giza.compose.resources.eg_group_example_com
-import mobi.giza.compose.resources.eg_https_example_com
-import mobi.giza.compose.resources.eg_https_example_com_group_png
-import mobi.giza.compose.resources.eg_translation_collective
-import mobi.giza.compose.resources.name
-import mobi.giza.compose.resources.nostr_address
-import mobi.giza.compose.resources.picture_url
-import mobi.giza.compose.resources.website
+import ist.civil.compose.nostr.GroupNostrProfile
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.about
+import ist.civil.compose.resources.eg_a_group_translating_hard_books
+import ist.civil.compose.resources.eg_group_example_com
+import ist.civil.compose.resources.eg_https_example_com
+import ist.civil.compose.resources.eg_https_example_com_group_png
+import ist.civil.compose.resources.eg_translation_collective
+import ist.civil.compose.resources.name
+import ist.civil.compose.resources.nostr_address
+import ist.civil.compose.resources.picture_url
+import ist.civil.compose.resources.website
 import org.jetbrains.compose.resources.stringResource
 
 /**

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.content
+package ist.civil.compose.ui.composable.widgets.content
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -33,13 +33,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import mobi.giza.compose.network.RemoteMediaPolicy
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.network.RemoteMediaPolicy
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.copy_url
-import mobi.giza.compose.resources.download
-import mobi.giza.compose.resources.tap_to_load
+import ist.civil.compose.resources.copy_url
+import ist.civil.compose.resources.download
+import ist.civil.compose.resources.tap_to_load
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

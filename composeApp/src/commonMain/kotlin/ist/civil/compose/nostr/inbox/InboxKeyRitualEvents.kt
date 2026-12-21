@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.inbox
+package ist.civil.compose.nostr.inbox
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
@@ -8,7 +8,7 @@ import com.vitorpamplona.quartz.nip01Core.core.Kind
  * ceremony at threshold 1 over the room's admins, carried as MLS inner events in the group's
  * own Marmot room.
  *
- * The same seven steps as the group's signing ceremony ([mobi.giza.compose.nostr.dkg.DkgRitualEvents]),
+ * The same seven steps as the group's signing ceremony ([ist.civil.compose.nostr.dkg.DkgRitualEvents]),
  * on kinds of their own. A `t = 1` key must never be filed where a signing key could be found,
  * and a device that knows only the signing ceremony's kinds -- an older build, or a Bennu
  * admin's -- would take a 30310 over a subset of the room for a subgroup's ceremony. On kinds it

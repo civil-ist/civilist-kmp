@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import androidx.room3.Room
 import androidx.room3.immediateTransaction
@@ -30,25 +30,25 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.Confederation
-import mobi.giza.compose.database.model.ConfederationSigningStage
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.GroupNostrProfile
-import mobi.giza.compose.nostr.inbox.InboxWrap
-import mobi.giza.compose.nostr.inbox.InboxSeal
-import mobi.giza.compose.nostr.confederation.ConfederationCharterEvent
-import mobi.giza.compose.nostr.confederation.ConfederationRitualEvents
-import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
-import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
-import mobi.giza.compose.nostr.confederation.ConfederationChangeState
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.Confederation
+import ist.civil.compose.database.model.ConfederationSigningStage
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.GroupNostrProfile
+import ist.civil.compose.nostr.inbox.InboxWrap
+import ist.civil.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.nostr.confederation.ConfederationCharterEvent
+import ist.civil.compose.nostr.confederation.ConfederationRitualEvents
+import ist.civil.compose.nostr.confederation.ConfederationSigningEvents
+import ist.civil.compose.nostr.frost.GroupKeyStateEvent
+import ist.civil.compose.nostr.confederation.ConfederationChangeState
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatements
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
@@ -437,7 +437,7 @@ class ConfederationSigningJvmTest {
         val attempt = propose()
         pump()
         // A member of Polis who was never one of its admins: Polis's room, and no record of the confederation.
-        val member = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+        val member = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
         try {
             val key = PrivateKey(ByteArray(32).also { it[0] = 0x73; it[31] = 1 })
             val person = npub(key)
@@ -560,8 +560,8 @@ class ConfederationSigningJvmTest {
         devices.values.forEach { d ->
             val group = groups[admins.indexOfFirst { members -> members.any { npub(secret(it)) == d.person } }]
             val lines = d.db.chatMessageDao().getChatMessagesByChatRoomId(group).map { it.chatMessage }
-            assertTrue(lines.none { it.messageType == mobi.giza.compose.database.model.ChatMessage.TYPE_CONFEDERATION_SIGNING_ASKED }, "${d.person.take(6)} was not asked")
-            val signing = lines.single { it.messageType == mobi.giza.compose.database.model.ChatMessage.TYPE_CONFEDERATION_SIGNING_PROPOSED && it.frostSigningSessionId == attempt.id }
+            assertTrue(lines.none { it.messageType == ist.civil.compose.database.model.ChatMessage.TYPE_CONFEDERATION_SIGNING_ASKED }, "${d.person.take(6)} was not asked")
+            val signing = lines.single { it.messageType == ist.civil.compose.database.model.ChatMessage.TYPE_CONFEDERATION_SIGNING_PROPOSED && it.frostSigningSessionId == attempt.id }
             assertTrue(signing.content.startsWith("Signing a post, endorsed by"), signing.content)
             assertTrue(!signing.isUserMessage)
         }

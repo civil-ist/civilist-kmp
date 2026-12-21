@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
@@ -9,8 +9,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.text.ProposedEvent
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.text.ProposedEvent
 
 /**
  * What Giza does today with the events a group's inbox is made of (docs/group-inbox.md,

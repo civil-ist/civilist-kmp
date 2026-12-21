@@ -1,9 +1,9 @@
-package mobi.giza.compose.nostr.inbox
+package ist.civil.compose.nostr.inbox
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import fr.acinq.bitcoin.Crypto
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 
 /**
  * Which conversation a message in a group's inbox belongs to (docs/group-inbox.md, D8).

@@ -1,4 +1,4 @@
-package mobi.giza.android
+package ist.civil.android
 
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
@@ -28,7 +28,7 @@ class MainActivityManifestAndroidTest {
         var mainActivity: Element? = null
         for (i in 0 until activities.length) {
             val element = activities.item(i) as? Element ?: continue
-            if (element.getAttributeNS(androidNs, "name") == "mobi.giza.android.MainActivity") {
+            if (element.getAttributeNS(androidNs, "name") == "ist.civil.android.MainActivity") {
                 mainActivity = element
                 break
             }

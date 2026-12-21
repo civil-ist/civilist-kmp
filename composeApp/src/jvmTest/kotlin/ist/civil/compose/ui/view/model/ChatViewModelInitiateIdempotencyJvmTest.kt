@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.foundation.pager.PagerState
 import java.util.concurrent.atomic.AtomicInteger
@@ -16,18 +16,18 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.database.dao.RoomUnread
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.database.model.intermdiate.LocalProfileWithFollowing
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.DkgRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.view.state.ChatMessageListUIState
-import mobi.giza.compose.ui.view.state.ChatRoomListUIState
-import mobi.giza.compose.ui.view.state.HomeScreenUIState
+import ist.civil.compose.database.dao.RoomUnread
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalChatMessage
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.intermdiate.LocalProfileWithFollowing
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.DkgRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.view.state.ChatMessageListUIState
+import ist.civil.compose.ui.view.state.ChatRoomListUIState
+import ist.civil.compose.ui.view.state.HomeScreenUIState
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModelInitiateIdempotencyJvmTest {

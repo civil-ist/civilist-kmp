@@ -1,23 +1,23 @@
-package mobi.giza.compose.repository
+package ist.civil.compose.repository
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlin.time.Instant
-import mobi.giza.compose.database.model.Confederation
-import mobi.giza.compose.database.model.ConfederationCeremony
-import mobi.giza.compose.database.model.ConfederationCeremonyMessage
-import mobi.giza.compose.database.model.ConfederationEvent
-import mobi.giza.compose.nostr.confederation.ConfederationRosterBuilder
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.managers.ConfederationManager
-import mobi.giza.compose.nostr.confederation.ConfederationStatus
-import mobi.giza.compose.nostr.confederation.ConfederationChangeStatus
-import mobi.giza.compose.managers.ConfederationProfileManager
-import mobi.giza.compose.nostr.GroupNostrProfile
-import mobi.giza.compose.nostr.GroupPost
+import ist.civil.compose.database.model.Confederation
+import ist.civil.compose.database.model.ConfederationCeremony
+import ist.civil.compose.database.model.ConfederationCeremonyMessage
+import ist.civil.compose.database.model.ConfederationEvent
+import ist.civil.compose.nostr.confederation.ConfederationRosterBuilder
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.managers.ConfederationManager
+import ist.civil.compose.nostr.confederation.ConfederationStatus
+import ist.civil.compose.nostr.confederation.ConfederationChangeStatus
+import ist.civil.compose.managers.ConfederationProfileManager
+import ist.civil.compose.nostr.GroupNostrProfile
+import ist.civil.compose.nostr.GroupPost
 import com.vitorpamplona.quartz.nip01Core.metadata.UserMetadata
 
 /**

@@ -1,14 +1,14 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import kotlin.time.Clock
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.GroupInboxPublication
-import mobi.giza.compose.database.model.InboxKeyState
-import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.GroupInboxPublication
+import ist.civil.compose.database.model.InboxKeyState
+import ist.civil.compose.nostr.Relays
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
 
 /**
  * What a signed announcement of the group's inbox changes on a device (docs/group-inbox.md, D7
@@ -17,7 +17,7 @@ import mobi.giza.compose.nostr.inbox.InboxAnnouncement
  */
 object InboxAnnouncements {
     /** Called by [FrostSigningManager.complete] on every device, with what the session signed. */
-    suspend fun onSigned(database: GizaDatabase, session: FrostSigningSession, signedEvents: List<Event>) {
+    suspend fun onSigned(database: CivilistDatabase, session: FrostSigningSession, signedEvents: List<Event>) {
         val roomId = session.chatRoomId
         val ours = signedEvents.filter {
             it.pubKey.equals(roomId, ignoreCase = true) &&
@@ -53,7 +53,7 @@ object InboxAnnouncements {
      * and every earlier one this device still holds is [InboxKeyState.RETIRED]. A later
      * generation made but not yet announced stays as it is.
      */
-    private suspend fun settle(database: GizaDatabase, roomId: String, userPublicKey: String, key: String, eventId: String) {
+    private suspend fun settle(database: CivilistDatabase, roomId: String, userPublicKey: String, key: String, eventId: String) {
         val keys = database.inboxKeyDao().getKeys(roomId, userPublicKey)
         val named = keys.firstOrNull { it.publicKey == key } ?: return
         val now = Clock.System.now()
@@ -68,7 +68,7 @@ object InboxAnnouncements {
     }
 
     /** The relays the group's mail should go to: this batch's 10050, else the newest one it signed. */
-    suspend fun relaysOf(database: GizaDatabase, roomId: String, batch: List<Event> = emptyList()): List<NormalizedRelayUrl> {
+    suspend fun relaysOf(database: CivilistDatabase, roomId: String, batch: List<Event> = emptyList()): List<NormalizedRelayUrl> {
         batch.firstOrNull { it.kind == InboxAnnouncement.RELAYS_KIND && it.pubKey.equals(roomId, ignoreCase = true) }
             ?.let { InboxAnnouncement.groupRelaysOf(it) }?.let { return it }
         return database.groupSignedEventDao().getByChatRoomIdAndKind(roomId, InboxAnnouncement.RELAYS_KIND)
@@ -79,7 +79,7 @@ object InboxAnnouncements {
     }
 
     /** The key the group's newest signed 10044 names, or null if it has announced none. */
-    suspend fun announcedKey(database: GizaDatabase, roomId: String): String? =
+    suspend fun announcedKey(database: CivilistDatabase, roomId: String): String? =
         database.groupSignedEventDao().getByChatRoomIdAndKind(roomId, InboxAnnouncement.KEY_KIND)
             .filter { it.publicKey.equals(roomId, ignoreCase = true) }
             .maxByOrNull { it.createdAt }

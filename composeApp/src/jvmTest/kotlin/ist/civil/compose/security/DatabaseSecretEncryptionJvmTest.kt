@@ -1,4 +1,4 @@
-package mobi.giza.compose.security
+package ist.civil.compose.security
 
 import androidx.room3.Room
 import androidx.room3.useWriterConnection
@@ -34,32 +34,32 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.PlatformContext
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.PlatformDatabaseBuilder
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.ConfederationCeremony
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.GovernanceProposal
-import mobi.giza.compose.database.model.GroupConversationKey
-import mobi.giza.compose.database.model.InboxKey
-import mobi.giza.compose.database.model.InboxKeyCeremony
-import mobi.giza.compose.database.model.KeyShareGeneration
-import mobi.giza.compose.database.model.MarmotCommitResult
-import mobi.giza.compose.database.model.MarmotKeyPackageBundle
-import mobi.giza.compose.database.model.MarmotPublishObligation
-import mobi.giza.compose.database.model.MarmotRetainedEpochSecret
-import mobi.giza.compose.database.model.MarmotSenderRatchet
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.ShareRefreshConfirmation
-import mobi.giza.compose.database.model.ShareRefreshSession
-import mobi.giza.compose.database.model.ShareRepairSession
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.database.model.types.ShareGenerationState
+import ist.civil.compose.PlatformContext
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.PlatformDatabaseBuilder
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.ConfederationCeremony
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.GovernanceProposal
+import ist.civil.compose.database.model.GroupConversationKey
+import ist.civil.compose.database.model.InboxKey
+import ist.civil.compose.database.model.InboxKeyCeremony
+import ist.civil.compose.database.model.KeyShareGeneration
+import ist.civil.compose.database.model.MarmotCommitResult
+import ist.civil.compose.database.model.MarmotKeyPackageBundle
+import ist.civil.compose.database.model.MarmotPublishObligation
+import ist.civil.compose.database.model.MarmotRetainedEpochSecret
+import ist.civil.compose.database.model.MarmotSenderRatchet
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.ShareRefreshConfirmation
+import ist.civil.compose.database.model.ShareRefreshSession
+import ist.civil.compose.database.model.ShareRepairSession
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.database.model.types.ShareGenerationState
 import okio.Path.Companion.toPath
 
 class DatabaseSecretEncryptionJvmTest {
@@ -75,7 +75,7 @@ class DatabaseSecretEncryptionJvmTest {
         tempDirs.clear()
     }
 
-    private fun openPersistent(appDir: File): GizaDatabase {
+    private fun openPersistent(appDir: File): CivilistDatabase {
         val config = PlatformDatabaseBuilder.getPersistentDatabaseConfig(PlatformContext(appDir))
         return getRoomDatabase(
             builder = config.builder,
@@ -178,7 +178,7 @@ class DatabaseSecretEncryptionJvmTest {
         )
     }
 
-    private suspend fun seedBaseEntities(db: GizaDatabase, f: SecretFixture) {
+    private suspend fun seedBaseEntities(db: CivilistDatabase, f: SecretFixture) {
         val evId = "c".repeat(64)
         db.nostrEventDao().upsert(
             NostrEvent(id = evId, pubKey = f.user, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)),
@@ -186,7 +186,7 @@ class DatabaseSecretEncryptionJvmTest {
         db.profileDao().upsert(Profile(publicKey = f.user, userName = "tester", nostrEventId = evId))
     }
 
-    private suspend fun writeAllSecretsThroughPublicDaos(db: GizaDatabase, f: SecretFixture) {
+    private suspend fun writeAllSecretsThroughPublicDaos(db: CivilistDatabase, f: SecretFixture) {
         seedBaseEntities(db, f)
         db.chatRoomDao().upsert(
             ChatRoom(id = f.roomId, userPublicKey = f.user, subject = "room", description = null, mlsGroupState = f.mlsState),
@@ -369,7 +369,7 @@ class DatabaseSecretEncryptionJvmTest {
         )
     }
 
-    private suspend fun assertAllSecretsDecryptCleanly(db: GizaDatabase, f: SecretFixture) {
+    private suspend fun assertAllSecretsDecryptCleanly(db: CivilistDatabase, f: SecretFixture) {
         assertEquals(f.mlsState, db.chatRoomDao().getMlsGroupState(f.roomId))
         assertEquals(f.mlsState, db.chatRoomDao().findChatRoomById(f.roomId)?.chatRoom?.mlsGroupState)
 
@@ -1293,7 +1293,7 @@ class DatabaseSecretEncryptionJvmTest {
         recordMigrationCompleteAnchor(oldSnapshotAnchorId, appDir.absolutePath.toPath(), fr.acinq.phoenix.security.KeyStoreNames.KEY_NO_AUTH)
         val validOldSnapshotBytes = anchorFile.readBytes()
         BundledSQLiteDriver().open(File(appDir, "aux.db").absolutePath).use { conn ->
-            conn.execSQL("PRAGMA application_id = ${mobi.giza.compose.database.crypto.DatabaseSecretMigration.COMPLETE_APPLICATION_ID}")
+            conn.execSQL("PRAGMA application_id = ${ist.civil.compose.database.crypto.DatabaseSecretMigration.COMPLETE_APPLICATION_ID}")
         }
         val (oldSnapExit, oldSnapOut) = runColdReplayProbe(appDir, passphrase, injectedRoomId)
         assertEquals(0, oldSnapExit, "Valid old anchor snapshot with intact application_id must still fail closed (output=$oldSnapOut)")
@@ -1354,7 +1354,7 @@ class DatabaseSecretEncryptionJvmTest {
             javaBin,
             "-cp",
             classpath,
-            "mobi.giza.compose.security.JvmColdReplayProbe",
+            "ist.civil.compose.security.JvmColdReplayProbe",
             appDir.absolutePath,
             passphrase,
             roomId,
@@ -1866,7 +1866,7 @@ class DatabaseSecretEncryptionJvmTest {
             javaBin,
             "-cp",
             classpath,
-            "mobi.giza.compose.security.JvmConcurrentBootstrapProbe",
+            "ist.civil.compose.security.JvmConcurrentBootstrapProbe",
             appDir.absolutePath,
             passphrase,
             readyFile.absolutePath,
@@ -2030,7 +2030,7 @@ class DatabaseSecretEncryptionJvmTest {
             javaBin,
             "-cp",
             classpath,
-            "mobi.giza.compose.security.JvmConcurrentFreshDbProbe",
+            "ist.civil.compose.security.JvmConcurrentFreshDbProbe",
             appDir.absolutePath,
             passphrase,
             readyFile.absolutePath,
@@ -2069,7 +2069,7 @@ class DatabaseSecretEncryptionJvmTest {
             ByteArrayInputStream(file.readBytes()).use { load(it) }
         }
 
-        // 1. Two processes both pre-construct GizaDatabase BEFORE aux-db-dek.enc exists (so both
+        // 1. Two processes both pre-construct CivilistDatabase BEFORE aux-db-dek.enc exists (so both
         //    start with cipher == null), then simultaneously open & write distinct encrypted rows.
         val raceDir = newDir("giza-r12-two-proc-fresh-db")
         val coordDir = newDir("giza-r12-two-proc-fresh-db-coord")
@@ -2122,7 +2122,7 @@ class DatabaseSecretEncryptionJvmTest {
         }
 
         // 2. Deterministic OS lock-hold proof specifically for pre-constructed holder -> DEK adoption:
-        //    Child C unlocks keystore and constructs GizaDatabase (cipher == null), signals readyC,
+        //    Child C unlocks keystore and constructs CivilistDatabase (cipher == null), signals readyC,
         //    parent then holds keystore.properties.lock and releases goC, confirms Child C stays
         //    blocked with aux-db-dek.enc absent, installs the winning DEK + anchor, and releases the
         //    lock so Child C adopts the winning DEK verbatim and writes a row decryptable by parent.
@@ -2139,7 +2139,7 @@ class DatabaseSecretEncryptionJvmTest {
         try {
             val spawned = spawnDbProbe(adoptDir, readyC, goC, outC, "room-proc-c", secretHexC)
             procC = spawned
-            // Wait until Child C has already finished unlockDurably and constructed GizaDatabase (cipher == null).
+            // Wait until Child C has already finished unlockDurably and constructed CivilistDatabase (cipher == null).
             waitForFile(readyC, "proc-c", spawned)
             assertFalse(File(adoptDir, DatabaseSecretKeyStore.FILE_NAME).exists())
 
@@ -2238,7 +2238,7 @@ object JvmConcurrentBootstrapProbe {
 
 /**
  * Standalone process entry point spawned by `DatabaseSecretEncryptionJvmTest` to verify that
- * concurrent desktop processes pre-constructing `GizaDatabase` holders BEFORE `aux-db-dek.enc`
+ * concurrent desktop processes pre-constructing `CivilistDatabase` holders BEFORE `aux-db-dek.enc`
  * exists serialize DEK initialization under the OS directory lock, adopt a single DEK, and write
  * SQLite rows decryptable by all processes.
  */
@@ -2255,7 +2255,7 @@ object JvmConcurrentFreshDbProbe {
 
         DesktopKeyStoreBootstrap.unlockDurably(passphrase.toCharArray(), appDir)
         val config = PlatformDatabaseBuilder.getPersistentDatabaseConfig(PlatformContext(appDir))
-        // Pre-construct GizaDatabase BEFORE the barrier while aux-db-dek.enc is still absent,
+        // Pre-construct CivilistDatabase BEFORE the barrier while aux-db-dek.enc is still absent,
         // so both concurrent processes start with DatabaseSecretCipherHolder.cipher == null.
         val db = getRoomDatabase(
             builder = config.builder,

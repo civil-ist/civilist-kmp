@@ -1,6 +1,6 @@
-package mobi.giza.compose.ui.view.state
+package ist.civil.compose.ui.view.state
 
-import mobi.giza.compose.database.model.Profile
+import ist.civil.compose.database.model.Profile
 
 /**
  * The person behind a pasted npub, before a chat with them is started.
@@ -47,6 +47,6 @@ sealed interface ProfilePreviewUIState {
         data object Checking : Readiness
 
         /** The relays have had their time and no key package came. */
-        data object NotYetOnGiza : Readiness
+        data object NotYetOnCivilist : Readiness
     }
 }

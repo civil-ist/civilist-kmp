@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import co.touchlab.kermit.Logger
 import kotlin.time.Clock
@@ -8,9 +8,9 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.nostr.DisappearingMessages
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.nostr.DisappearingMessages
 
 /**
  * Whether an expired payload may be deleted yet. What a person wrote may go the moment it expires;
@@ -18,7 +18,7 @@ import mobi.giza.compose.nostr.DisappearingMessages
  * rebuilt from those rows. docs/disappearing-messages.md, D6 and Phase 5.
  */
 fun interface PayloadRetention {
-    suspend fun isReleased(database: GizaDatabase, payload: GiftWrapPayload): Boolean
+    suspend fun isReleased(database: CivilistDatabase, payload: GiftWrapPayload): Boolean
 }
 
 /**
@@ -45,7 +45,7 @@ object DisappearingMessageSweeper {
     }
 
     suspend fun sweep(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         retention: PayloadRetention,
         now: Instant = Clock.System.now(),
     ): Swept {
@@ -87,7 +87,7 @@ object DisappearingMessageSweeper {
      * expiry is observed, so a message stamped to go in five minutes is not left for an hour; a
      * sweep that deletes something changes that table and starts the wait again.
      */
-    suspend fun run(database: GizaDatabase, retention: PayloadRetention, onSwept: suspend (Swept) -> Unit) {
+    suspend fun run(database: CivilistDatabase, retention: PayloadRetention, onSwept: suspend (Swept) -> Unit) {
         database.disappearingDao().observeNextPayloadExpiry().collectLatest { next ->
             next?.let { due ->
                 val wait = due - Clock.System.now()
@@ -108,7 +108,7 @@ object DisappearingMessageSweeper {
      * when that happens; without one, two days past the message's, which is the most the wrap can
      * outlive it by (D5).
      */
-    suspend fun dropOnArrival(database: GizaDatabase, wrapId: String, wrapTags: Array<Array<String>>, wrapCreatedAt: Long, rumorExpiry: Instant) {
+    suspend fun dropOnArrival(database: CivilistDatabase, wrapId: String, wrapTags: Array<Array<String>>, wrapCreatedAt: Long, rumorExpiry: Instant) {
         val dropAfter = DisappearingMessages.expirationOf(wrapTags, wrapCreatedAt)?.let { Instant.fromEpochSeconds(it) }
             ?: (rumorExpiry + DisappearingMessages.WRAP_SLACK.seconds)
         database.disappearingDao().dropOnArrival(wrapId, dropAfter, tombstoneUntil = dropAfter + DisappearingMessages.WRAP_SLACK.seconds)
@@ -122,6 +122,6 @@ object DisappearingMessageSweeper {
  * each protocol is done with its rounds (docs/disappearing-messages.md, Phase 4).
  */
 object WrittenOnlyRetention : PayloadRetention {
-    override suspend fun isReleased(database: GizaDatabase, payload: GiftWrapPayload): Boolean =
+    override suspend fun isReleased(database: CivilistDatabase, payload: GiftWrapPayload): Boolean =
         DisappearingMessages.classOf(payload.kind) == DisappearingMessages.ExpiryClass.Written
 }

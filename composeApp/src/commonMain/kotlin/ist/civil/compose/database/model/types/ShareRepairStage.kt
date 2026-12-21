@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.model.types
+package ist.civil.compose.database.model.types
 
 /**
  * How far a share repair -- re-enrollment of a member a refresh left stale --

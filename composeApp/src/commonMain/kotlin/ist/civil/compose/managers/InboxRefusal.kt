@@ -1,19 +1,19 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
-import mobi.giza.compose.nostr.DisappearingMessages
+import ist.civil.compose.nostr.DisappearingMessages
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.InboxKeyCeremony
-import mobi.giza.compose.database.model.InboxSigning
-import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
-import mobi.giza.compose.nostr.inbox.InboxAnnouncement
-import mobi.giza.compose.nostr.inbox.InboxReplyManifest
-import mobi.giza.compose.nostr.inbox.InboxSeal
-import mobi.giza.compose.nostr.inbox.InboxWire
-import mobi.giza.compose.database.model.InboxKey
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.InboxKeyCeremony
+import ist.civil.compose.database.model.InboxSigning
+import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.nostr.inbox.InboxAnnouncement
+import ist.civil.compose.nostr.inbox.InboxReplyManifest
+import ist.civil.compose.nostr.inbox.InboxSeal
+import ist.civil.compose.nostr.inbox.InboxWire
+import ist.civil.compose.database.model.InboxKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import kotlin.time.Clock
@@ -66,7 +66,7 @@ object InboxRefusal {
      * null when it would sign them.
      */
     suspend fun of(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         localChatRoom: LocalChatRoom,
         userPublicKey: HexKey,
         events: List<Event>,
@@ -94,7 +94,7 @@ object InboxRefusal {
      * D5's three checks on the key a 10044 names: it is what a ceremony in this room made, the
      * newest one, and that ceremony was run over the admins the room has now.
      */
-    private suspend fun keyRefusal(database: GizaDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey, key: HexKey): String? {
+    private suspend fun keyRefusal(database: CivilistDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey, key: HexKey): String? {
         val roomId = localChatRoom.chatRoom.id
         val completed = database.inboxKeyDao().getCompletedCeremonies(roomId, userPublicKey)
         val maker = completed.firstOrNull { keyOf(database, it) == key }
@@ -121,7 +121,7 @@ object InboxRefusal {
      * recipient announced (or their identity), opens every one, and refuses unless they all hold
      * the same rumor, written by the group to exactly the people the manifest names.
      */
-    private suspend fun replyRefusal(database: GizaDatabase, roomId: HexKey, userPublicKey: HexKey, events: List<Event>, manifest: String?, now: Long): String? {
+    private suspend fun replyRefusal(database: CivilistDatabase, roomId: HexKey, userPublicKey: HexKey, events: List<Event>, manifest: String?, now: Long): String? {
         if (events.any { it.kind != InboxSeal.KIND }) return REPLY_UNREADABLE
         val read = when (val result = readReply(database, roomId, userPublicKey, events, manifest)) {
             is Read.Refused -> return result.reason
@@ -139,7 +139,7 @@ object InboxRefusal {
         data class Refused(val reason: String) : Read
     }
 
-    private suspend fun readReply(database: GizaDatabase, roomId: HexKey, userPublicKey: HexKey, events: List<Event>, manifest: String?): Read =
+    private suspend fun readReply(database: CivilistDatabase, roomId: HexKey, userPublicKey: HexKey, events: List<Event>, manifest: String?): Read =
         readSealed(database, roomId, userPublicKey, events, manifest) { it == 14 }
 
     /**
@@ -150,7 +150,7 @@ object InboxRefusal {
      * is one of its own kinds (docs/confederation-without-coordinator.md, D6).
      */
     internal suspend fun readSealed(
-        database: GizaDatabase,
+        database: CivilistDatabase,
         roomId: HexKey,
         userPublicKey: HexKey,
         events: List<Event>,
@@ -200,7 +200,7 @@ object InboxRefusal {
      * device could not check -- a recipient who has announced no key may have an app that cannot
      * open a message from a group (D13).
      */
-    suspend fun notes(database: GizaDatabase, chatRoomId: String, userPublicKey: HexKey, sessionId: String, events: List<Event>): List<String> {
+    suspend fun notes(database: CivilistDatabase, chatRoomId: String, userPublicKey: HexKey, sessionId: String, events: List<Event>): List<String> {
         if (events.none(::isReplySeal)) return emptyList()
         val manifest = database.groupInboxDao().getSigning(sessionId)?.manifest
         val reply = (readReply(database, chatRoomId, userPublicKey, events, manifest) as? Read.Ok)?.reply
@@ -218,11 +218,11 @@ object InboxRefusal {
     }
 
     /** The manifest a resent proposal has to carry again, as it came. */
-    suspend fun carriedTagsFor(database: GizaDatabase, sessionId: String): Array<Array<String>> =
+    suspend fun carriedTagsFor(database: CivilistDatabase, sessionId: String): Array<Array<String>> =
         database.groupInboxDao().getSigning(sessionId)?.manifest?.let { arrayOf(InboxReplyManifest.tag(it)) } ?: emptyArray()
 
     /** The key [ceremony] made, recomputing it on a watcher's device that missed it at the time. */
-    private suspend fun keyOf(database: GizaDatabase, ceremony: InboxKeyCeremony): HexKey? =
+    private suspend fun keyOf(database: CivilistDatabase, ceremony: InboxKeyCeremony): HexKey? =
         ceremony.inboxPublicKey ?: InboxKeyRitualManager.keyWatched(database, ceremony)
 
     /**
@@ -230,7 +230,7 @@ object InboxRefusal {
      * naming a key this device holds the secret of, in a room whose quorum has announced an
      * inbox before. The decision to have an inbox was asked; keeping it is what a rotation is.
      */
-    suspend fun vouchesFor(database: GizaDatabase, localChatRoom: LocalChatRoom, session: FrostSigningSession, items: List<FrostSigningItem>): Boolean {
+    suspend fun vouchesFor(database: CivilistDatabase, localChatRoom: LocalChatRoom, session: FrostSigningSession, items: List<FrostSigningItem>): Boolean {
         val events = items.mapNotNull { Event.fromJsonOrNull(it.unsignedEventJson) }
         val announcement = events.singleOrNull()?.takeIf { it.kind == InboxAnnouncement.KEY_KIND } ?: return false
         if (of(database, localChatRoom, session.userPublicKey, events) != null) return false
@@ -245,7 +245,7 @@ object InboxRefusal {
     }
 
     /** Keeps why [sessionId] was refused, so the decline can say it. */
-    suspend fun remember(database: GizaDatabase, sessionId: String, chatRoomId: String, refusal: String?, manifest: String? = null) {
+    suspend fun remember(database: CivilistDatabase, sessionId: String, chatRoomId: String, refusal: String?, manifest: String? = null) {
         val existing = database.groupInboxDao().getSigning(sessionId)
         database.groupInboxDao().upsertSigning(
             (existing ?: InboxSigning(sessionId = sessionId, chatRoomId = chatRoomId)).copy(
@@ -255,6 +255,6 @@ object InboxRefusal {
         )
     }
 
-    suspend fun reasonFor(database: GizaDatabase, sessionId: String): String? =
+    suspend fun reasonFor(database: CivilistDatabase, sessionId: String): String? =
         database.groupInboxDao().getSigning(sessionId)?.refusal
 }

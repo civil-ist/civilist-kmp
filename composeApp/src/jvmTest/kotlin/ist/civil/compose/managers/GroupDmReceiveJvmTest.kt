@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -15,10 +15,10 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.model.GroupDmWrapState
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.nostr.groupdm.EcdhPurpose
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.model.GroupDmWrapState
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.nostr.groupdm.EcdhPurpose
 
 /**
  * Phase 7 of docs/group-threshold-ecdh.md: a person on a stock NIP-17 client writes to the
@@ -82,7 +82,7 @@ class GroupDmReceiveJvmTest {
         val relay = "wss://dm.example.com"
         val again = net.wrapFrom(sender, "through the old door")
         a.db.nostrDao().storeNostrEvent(
-            mobi.giza.compose.database.model.NostrEvent(
+            ist.civil.compose.database.model.NostrEvent(
                 id = again.id, pubKey = again.pubKey, kind = again.kind, tags = again.tags, content = again.content,
                 sig = again.sig, createdAt = kotlin.time.Instant.fromEpochSeconds(again.createdAt),
             ),
@@ -155,7 +155,7 @@ class GroupDmReceiveJvmTest {
 
     @Test
     fun `live-group-dm asks each relay for the groups that list it, two days before the newest wrap`() {
-        val dm = mobi.giza.compose.nostr.Relays.DefaultDMRelayList.first().url
+        val dm = ist.civil.compose.nostr.Relays.DefaultDMRelayList.first().url
         val filters = LiveSubscriptionManager.groupDmFilters(
             listOf(
                 GroupDmInbox("a".repeat(64), listOf("wss://one.example/"), newestWrapAt = 1_700_000_000),

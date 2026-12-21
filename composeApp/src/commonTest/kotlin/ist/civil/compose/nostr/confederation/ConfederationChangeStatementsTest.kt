@@ -1,4 +1,4 @@
-package mobi.giza.compose.nostr.confederation
+package ist.civil.compose.nostr.confederation
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -10,7 +10,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 
 /** What a formed confederation's groups say about its profile, and where a change stands (docs/confederation-profile.md, Phase 1). */
 class ConfederationChangeStatementsTest {

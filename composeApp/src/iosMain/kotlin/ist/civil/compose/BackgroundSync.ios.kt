@@ -1,4 +1,4 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -9,7 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import mobi.giza.compose.managers.BackgroundSyncPass
+import ist.civil.compose.managers.BackgroundSyncPass
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationState
 
@@ -48,7 +48,7 @@ fun startBackgroundSync(quick: Boolean, onDone: (Boolean) -> Unit): BackgroundSy
 
     val job = scope.launch {
         try {
-            val outcome = gizaRuntime().backgroundSync.run(
+            val outcome = civilistRuntime().backgroundSync.run(
                 kind = if (quick) BackgroundSyncPass.Kind.Quick else BackgroundSyncPass.Kind.Full,
                 deadline = if (quick) 25.seconds else 8.minutes,
             )

@@ -1,10 +1,10 @@
-package mobi.giza.compose.nostr.confederation
+package ist.civil.compose.nostr.confederation
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
-import mobi.giza.compose.nostr.confederation.tags.ConfederationGroupTag
-import mobi.giza.compose.nostr.confederation.tags.ConfederationThresholdTag
+import ist.civil.compose.nostr.confederation.tags.ConfederationGroupTag
+import ist.civil.compose.nostr.confederation.tags.ConfederationThresholdTag
 
 /**
  * A confederation saying, with its own key, which groups it is made of (docs/confederation.md,

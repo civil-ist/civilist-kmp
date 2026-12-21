@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.MutableState
@@ -35,25 +35,25 @@ import com.vitorpamplona.quartz.nip71Video.VideoShortEvent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
-import mobi.giza.compose.database.model.types.SynchronizationFilter
-import mobi.giza.compose.nostr.Relays
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.nostr.Relays
 
 enum class MetadataEventDetailType {
     Posts, Replies, Articles, Followers, Following, Zaps, Photos, Shorts, Videos,  Bookmarks, Reports, Relays
 }
 
 class MetadataEventDetailViewModel(
-    initialMetadataEventDetailUIState: mobi.giza.compose.ui.view.state.MetadataEventDetailUIState = mobi.giza.compose.ui.view.state.MetadataEventDetailUIState.Loading,
+    initialMetadataEventDetailUIState: ist.civil.compose.ui.view.state.MetadataEventDetailUIState = ist.civil.compose.ui.view.state.MetadataEventDetailUIState.Loading,
     val activeUserPublicKey: HexKey,
     val eventPublicKey: HexKey,
-    val nostrRepository: mobi.giza.compose.repository.NostrRepository,
+    val nostrRepository: ist.civil.compose.repository.NostrRepository,
     val pagerState: PagerState
 ): ViewModel() {
 
     val isActionPending: MutableState<Boolean> = mutableStateOf(false)
 
-    var metadataEventDetailUIState: mobi.giza.compose.ui.view.state.MetadataEventDetailUIState by mutableStateOf(initialMetadataEventDetailUIState)
+    var metadataEventDetailUIState: ist.civil.compose.ui.view.state.MetadataEventDetailUIState by mutableStateOf(initialMetadataEventDetailUIState)
         private set
 
     val logger = Logger.withTag("MetadataEventDetailViewModel")
@@ -105,7 +105,7 @@ class MetadataEventDetailViewModel(
             ).collect { relations ->
                 logger.d("We found relations: $relations")
 
-                metadataEventDetailUIState = mobi.giza.compose.ui.view.state.MetadataEventDetailUIState.Loaded(
+                metadataEventDetailUIState = ist.civil.compose.ui.view.state.MetadataEventDetailUIState.Loaded(
                     isActiveUser = isActiveUser(activeUserPublicKey),
                     followingActiveUserConnection = relations.find { connection -> connection.sourcePublicKey == eventPublicKey && connection.destinationPublicKey == activeUserPublicKey },
                     followedByActiveUserConnection = relations.find { connection -> connection.sourcePublicKey == activeUserPublicKey && connection.destinationPublicKey == eventPublicKey }
@@ -133,7 +133,7 @@ class MetadataEventDetailViewModel(
         metadataEventDetailType: MetadataEventDetailType
     ) = when (metadataEventDetailType) {
         MetadataEventDetailType.Posts -> {
-            mobi.giza.compose.database.model.types.SynchronizationFilter(
+            ist.civil.compose.database.model.types.SynchronizationFilter(
                 authors = arrayOf(
                     eventPublicKey
                 ),
@@ -145,7 +145,7 @@ class MetadataEventDetailViewModel(
             )
         }
         MetadataEventDetailType.Replies -> {
-            mobi.giza.compose.database.model.types.SynchronizationFilter(
+            ist.civil.compose.database.model.types.SynchronizationFilter(
                 authors = arrayOf(
                     eventPublicKey
                 ),
@@ -158,7 +158,7 @@ class MetadataEventDetailViewModel(
             )
         }
         MetadataEventDetailType.Articles -> {
-            mobi.giza.compose.database.model.types.SynchronizationFilter(
+            ist.civil.compose.database.model.types.SynchronizationFilter(
                 authors = arrayOf(
                     eventPublicKey
                 ),
@@ -169,7 +169,7 @@ class MetadataEventDetailViewModel(
             )
         }
         MetadataEventDetailType.Followers -> {
-            mobi.giza.compose.database.model.types.SynchronizationFilter(
+            ist.civil.compose.database.model.types.SynchronizationFilter(
                 authors = arrayOf(
                     eventPublicKey
                 ),
@@ -181,7 +181,7 @@ class MetadataEventDetailViewModel(
             )
         }
         MetadataEventDetailType.Following -> {
-            mobi.giza.compose.database.model.types.SynchronizationFilter(
+            ist.civil.compose.database.model.types.SynchronizationFilter(
                 authors = arrayOf(
                     eventPublicKey
                 ),
@@ -192,7 +192,7 @@ class MetadataEventDetailViewModel(
             )
         }
         MetadataEventDetailType.Zaps -> {
-            mobi.giza.compose.database.model.types.SynchronizationFilter(
+            ist.civil.compose.database.model.types.SynchronizationFilter(
                 authors = arrayOf(
                     eventPublicKey
                 ),
@@ -204,7 +204,7 @@ class MetadataEventDetailViewModel(
             )
         }
         MetadataEventDetailType.Photos -> {
-            mobi.giza.compose.database.model.types.SynchronizationFilter(
+            ist.civil.compose.database.model.types.SynchronizationFilter(
                 authors = arrayOf(
                     eventPublicKey
                 ),
@@ -215,7 +215,7 @@ class MetadataEventDetailViewModel(
             )
         }
         MetadataEventDetailType.Shorts -> {
-            mobi.giza.compose.database.model.types.SynchronizationFilter(
+            ist.civil.compose.database.model.types.SynchronizationFilter(
                 authors = arrayOf(
                     eventPublicKey
                 ),
@@ -226,7 +226,7 @@ class MetadataEventDetailViewModel(
             )
         }
         MetadataEventDetailType.Videos -> {
-            mobi.giza.compose.database.model.types.SynchronizationFilter(
+            ist.civil.compose.database.model.types.SynchronizationFilter(
                 authors = arrayOf(
                     eventPublicKey
                 ),
@@ -237,7 +237,7 @@ class MetadataEventDetailViewModel(
             )
         }
         MetadataEventDetailType.Bookmarks -> {
-            mobi.giza.compose.database.model.types.SynchronizationFilter(
+            ist.civil.compose.database.model.types.SynchronizationFilter(
                 authors = arrayOf(
                     eventPublicKey
                 ),
@@ -248,7 +248,7 @@ class MetadataEventDetailViewModel(
             )
         }
         MetadataEventDetailType.Reports -> {
-            mobi.giza.compose.database.model.types.SynchronizationFilter(
+            ist.civil.compose.database.model.types.SynchronizationFilter(
                 authors = arrayOf(
                     eventPublicKey
                 ),
@@ -259,7 +259,7 @@ class MetadataEventDetailViewModel(
             )
         }
         MetadataEventDetailType.Relays -> {
-            mobi.giza.compose.database.model.types.SynchronizationFilter(
+            ist.civil.compose.database.model.types.SynchronizationFilter(
                 authors = arrayOf(
                     eventPublicKey
                 ),
@@ -303,7 +303,7 @@ class MetadataEventDetailViewModel(
             val contactListTagList = followUsers.map { it }
 
             nostrRepository.saveUnsignedNostrEvent(
-                mobi.giza.compose.database.model.UnsignedNostrEvent(
+                ist.civil.compose.database.model.UnsignedNostrEvent(
                     pubKey = activeUserPublicKey,
                     kind = ContactListEvent.KIND,
                     tags = contactListTagList.toTypedArray(),
@@ -315,7 +315,7 @@ class MetadataEventDetailViewModel(
         }
     }
 
-    fun unfollow(connection: mobi.giza.compose.database.model.Connection) {
+    fun unfollow(connection: ist.civil.compose.database.model.Connection) {
         isActionPending.value = true
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -330,7 +330,7 @@ class MetadataEventDetailViewModel(
                     logger.d("User is not being followed so no need to unfollow: $eventPublicKey")
                 } else {
                     nostrRepository.saveUnsignedNostrEvent(
-                        mobi.giza.compose.database.model.UnsignedNostrEvent(
+                        ist.civil.compose.database.model.UnsignedNostrEvent(
                             pubKey = activeUserPublicKey,
                             kind = ContactListEvent.KIND,
                             tags = contactListEvent.tags.filter { it.size > 1 && it[1] != eventPublicKey }
@@ -354,7 +354,7 @@ class MetadataEventDetailViewModel(
         fun factory(
             activeUserPublicKey: HexKey,
             publicKey: HexKey,
-            nostrRepository: mobi.giza.compose.repository.NostrRepository,
+            nostrRepository: ist.civil.compose.repository.NostrRepository,
             pagerState: PagerState
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {

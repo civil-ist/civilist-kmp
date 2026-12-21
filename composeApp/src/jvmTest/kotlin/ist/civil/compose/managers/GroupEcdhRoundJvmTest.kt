@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
@@ -19,20 +19,20 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.cryptography.threshold.Dleq
-import mobi.giza.compose.cryptography.threshold.EcdhPartial
-import mobi.giza.compose.cryptography.threshold.ThresholdEcdh
-import mobi.giza.compose.database.model.GroupEcdhRoundState
-import mobi.giza.compose.database.model.KeyShareGeneration
-import mobi.giza.compose.database.model.KeyShareMember
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.types.ShareGenerationState
-import mobi.giza.compose.database.model.types.ShareStanding
-import mobi.giza.compose.extensions.toHex
-import mobi.giza.compose.nostr.groupdm.AdminSeal
-import mobi.giza.compose.nostr.groupdm.EcdhPurpose
-import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
-import mobi.giza.compose.nostr.groupdm.GroupEcdhPayload
+import ist.civil.compose.cryptography.threshold.Dleq
+import ist.civil.compose.cryptography.threshold.EcdhPartial
+import ist.civil.compose.cryptography.threshold.ThresholdEcdh
+import ist.civil.compose.database.model.GroupEcdhRoundState
+import ist.civil.compose.database.model.KeyShareGeneration
+import ist.civil.compose.database.model.KeyShareMember
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.types.ShareGenerationState
+import ist.civil.compose.database.model.types.ShareStanding
+import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.groupdm.AdminSeal
+import ist.civil.compose.nostr.groupdm.EcdhPurpose
+import ist.civil.compose.nostr.groupdm.GroupEcdhEvents
+import ist.civil.compose.nostr.groupdm.GroupEcdhPayload
 
 /**
  * Phase 5 of docs/group-threshold-ecdh.md: three admins at `t = 2` and a share-holder who is

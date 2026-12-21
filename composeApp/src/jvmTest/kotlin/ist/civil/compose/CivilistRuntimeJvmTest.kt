@@ -1,4 +1,4 @@
-package mobi.giza.compose
+package ist.civil.compose
 
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
@@ -12,7 +12,7 @@ import kotlin.test.assertSame
  * One runtime per process: whatever asks second gets what was made first.
  * docs/notifications-and-background-sync.md, Phase 2.
  */
-class GizaRuntimeJvmTest {
+class CivilistRuntimeJvmTest {
 
     @Test
     fun `the first value made is the one every later ask gets`() {

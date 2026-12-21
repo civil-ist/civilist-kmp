@@ -1,4 +1,4 @@
-package mobi.giza.compose.network.sockets
+package ist.civil.compose.network.sockets
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add

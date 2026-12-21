@@ -1,6 +1,6 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import fr.acinq.bitcoin.ByteVector
 import fr.acinq.bitcoin.PrivateKey
@@ -10,7 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
-import mobi.giza.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.FrostSigningSession
 
 /**
  * The derivation every member's device has to agree on, run against real FROST

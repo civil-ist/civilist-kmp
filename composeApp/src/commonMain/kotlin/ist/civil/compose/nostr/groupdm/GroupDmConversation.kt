@@ -1,9 +1,9 @@
-package mobi.giza.compose.nostr.groupdm
+package ist.civil.compose.nostr.groupdm
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import fr.acinq.bitcoin.Crypto
-import mobi.giza.compose.extensions.toHex
+import ist.civil.compose.extensions.toHex
 
 /**
  * Which of the group's conversations a message belongs to. NIP-17 defines a chat as the set of

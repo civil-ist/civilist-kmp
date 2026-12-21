@@ -1,4 +1,4 @@
-package mobi.giza.compose.database.dao
+package ist.civil.compose.database.dao
 
 import androidx.room3.Dao
 import androidx.room3.Insert
@@ -8,8 +8,8 @@ import androidx.room3.Transaction
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.NotificationLedger
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.NotificationLedger
 
 /**
  * Read marks, the notification cursor and the background sync's record.
@@ -171,5 +171,5 @@ data class RoomUnread(
     val unread: Int,
     val notifications: String,
 ) {
-    val isMuted: Boolean get() = notifications == mobi.giza.compose.database.model.ChatRoom.NOTIFICATIONS_MUTED
+    val isMuted: Boolean get() = notifications == ist.civil.compose.database.model.ChatRoom.NOTIFICATIONS_MUTED
 }

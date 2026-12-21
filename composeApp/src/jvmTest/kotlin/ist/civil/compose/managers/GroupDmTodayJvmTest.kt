@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -18,9 +18,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
-import mobi.giza.compose.text.ProposedEvent
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.text.ProposedEvent
 
 /**
  * What Giza does today with a group's direct messages, pinned before docs/group-threshold-ecdh.md
@@ -100,9 +100,9 @@ class GroupDmTodayJvmTest {
         val reason = harness.queued(FrostSigningEvents.DECLINE).single().content
         assertTrue(
             reason in setOf(
-                mobi.giza.compose.managers.GroupDmRefusal.REASON,
-                mobi.giza.compose.managers.GroupDmRefusal.CANNOT_READ,
-                mobi.giza.compose.managers.GroupDmRefusal.FEATURE_OFF,
+                ist.civil.compose.managers.GroupDmRefusal.REASON,
+                ist.civil.compose.managers.GroupDmRefusal.CANNOT_READ,
+                ist.civil.compose.managers.GroupDmRefusal.FEATURE_OFF,
             ),
             reason,
         )

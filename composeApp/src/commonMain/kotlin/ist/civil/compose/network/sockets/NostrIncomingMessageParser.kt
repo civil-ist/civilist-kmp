@@ -1,6 +1,6 @@
-package mobi.giza.compose.network.sockets
+package ist.civil.compose.network.sockets
 
-import mobi.giza.compose.network.serialization.decodeFromStringOrNull
+import ist.civil.compose.network.serialization.decodeFromStringOrNull
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.Kind
@@ -14,7 +14,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 fun String.parseIncomingMessage(): NostrIncomingMessage? {
-    val jsonArray = mobi.giza.compose.network.serialization.SocketsJson.decodeFromStringOrNull<JsonArray>(this)
+    val jsonArray = ist.civil.compose.network.serialization.SocketsJson.decodeFromStringOrNull<JsonArray>(this)
     val verbElement = jsonArray?.elementAtOrNull(0) ?: return null
 
     return try {
@@ -75,7 +75,7 @@ private fun JsonArray.takeAsEventIncomingMessage(): NostrIncomingMessage? {
 
     if (subscriptionId == null || kind == null) return null
 
-    val nostrEvent = mobi.giza.compose.database.model.NostrEvent.fromEvent(
+    val nostrEvent = ist.civil.compose.database.model.NostrEvent.fromEvent(
         Event.fromJson(
             event.toString()
         )
@@ -93,10 +93,10 @@ private fun JsonArray.takeAsEventsIncomingMessage(): NostrIncomingMessage? {
 
     if (subscriptionId == null || events == null) return null
 
-    val nostrEvents = mutableListOf<mobi.giza.compose.database.model.NostrEvent>()
+    val nostrEvents = mutableListOf<ist.civil.compose.database.model.NostrEvent>()
 
     events.map { it.jsonObject }.forEach { jsonEvent ->
-        mobi.giza.compose.database.model.NostrEvent.fromEvent(
+        ist.civil.compose.database.model.NostrEvent.fromEvent(
             Event.fromJson(
                 jsonEvent.toString()
             )

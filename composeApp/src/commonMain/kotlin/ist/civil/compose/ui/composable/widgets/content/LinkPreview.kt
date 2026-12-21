@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable.widgets.content
+package ist.civil.compose.ui.composable.widgets.content
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -26,9 +26,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.ktor.http.Url
-import mobi.giza.compose.network.RemoteMediaPolicy
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.network.RemoteMediaPolicy
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.ui.composable.widgets.Decorative
 
 @Composable
 internal fun LinkPreview(url: String) {

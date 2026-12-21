@@ -1,4 +1,4 @@
-package mobi.giza.compose.security
+package ist.civil.compose.security
 
 import androidx.room3.Room
 import androidx.room3.immediateTransaction
@@ -21,21 +21,21 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.builder.getRoomDatabase
-import mobi.giza.compose.database.crypto.DatabaseSecretMigration
-import mobi.giza.compose.database.crypto.FrostSigningStateAuth
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.FrostSignerMessage
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.MarmotCommitResult
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.types.FrostSigningStage
-import mobi.giza.compose.managers.RoomMlsGroupStateStore
-import mobi.giza.compose.managers.RoomPublishObligationStore
-import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.crypto.DatabaseSecretMigration
+import ist.civil.compose.database.crypto.FrostSigningStateAuth
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.FrostSignerMessage
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.MarmotCommitResult
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.types.FrostSigningStage
+import ist.civil.compose.managers.RoomMlsGroupStateStore
+import ist.civil.compose.managers.RoomPublishObligationStore
+import ist.civil.compose.nostr.frost.FrostSigningEvents
 import okio.Path.Companion.toPath
 
 /**
@@ -59,18 +59,18 @@ class DatabaseValidationRemediationJvmTest {
         tempDirs.clear()
     }
 
-    private fun openPersistent(appDir: File): GizaDatabase {
+    private fun openPersistent(appDir: File): CivilistDatabase {
         val dbFile = File(appDir, "aux.db")
-        val builder = Room.databaseBuilder<GizaDatabase>(name = dbFile.absolutePath)
+        val builder = Room.databaseBuilder<CivilistDatabase>(name = dbFile.absolutePath)
         return getRoomDatabase(
             builder = builder,
             secretKeySource = DatabaseSecretKeySource.PlatformKeyStore(appDir.absolutePath.toPath()),
         )
     }
 
-    private fun openEphemeralForTest(appDir: File): GizaDatabase {
+    private fun openEphemeralForTest(appDir: File): CivilistDatabase {
         val dbFile = File(appDir, "aux.db")
-        val builder = Room.databaseBuilder<GizaDatabase>(name = dbFile.absolutePath)
+        val builder = Room.databaseBuilder<CivilistDatabase>(name = dbFile.absolutePath)
         return getRoomDatabase(
             builder = builder,
             secretKeySource = DatabaseSecretKeySource.EphemeralForTest,
@@ -88,7 +88,7 @@ class DatabaseValidationRemediationJvmTest {
         return false
     }
 
-    private suspend fun seedRoomAndUser(db: GizaDatabase, user: String, roomId: String) {
+    private suspend fun seedRoomAndUser(db: CivilistDatabase, user: String, roomId: String) {
         val profileEventId = "10".repeat(32)
         db.nostrEventDao().upsert(
             NostrEvent(

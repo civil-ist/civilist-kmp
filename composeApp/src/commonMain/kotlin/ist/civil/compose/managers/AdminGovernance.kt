@@ -1,4 +1,4 @@
-package mobi.giza.compose.managers
+package ist.civil.compose.managers
 
 import com.vitorpamplona.marmot.groups.MarmotGroupPermissions
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
@@ -7,11 +7,11 @@ import com.vitorpamplona.mls.group.MlsGroup
 import com.vitorpamplona.mls.tree.Credential
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.database.GizaDatabase
-import mobi.giza.compose.database.model.types.DkgRitualStage
-import mobi.giza.compose.ui.view.state.AdminLeave
-import mobi.giza.compose.ui.view.state.MemberAction
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.types.DkgRitualStage
+import ist.civil.compose.ui.view.state.AdminLeave
+import ist.civil.compose.ui.view.state.MemberAction
 
 /**
  * Who may change who governs a room, in one place, so the screen that offers an
@@ -47,7 +47,7 @@ object AdminGovernance {
      * a device that holds none -- a member welcomed after the founding -- applies
      * the size floor alone.
      */
-    suspend fun adminFloor(database: GizaDatabase, chatRoomId: String, group: MlsGroup): Int {
+    suspend fun adminFloor(database: CivilistDatabase, chatRoomId: String, group: MlsGroup): Int {
         if (!isKeyedRoom(group)) return 1
         val key = GroupKeyStateManager.keyStateFor(database, chatRoomId)?.dkgSessionId
             ?.let { database.dkgSessionDao().getSessionById(it) }
@@ -143,7 +143,7 @@ object AdminGovernance {
      * The other direction, a rotation waiting on an admin change, is
      * [ShareRefreshManager.rotationHold]'s. Null in a room without a key.
      */
-    suspend fun adminChangeHold(database: GizaDatabase, localChatRoom: mobi.giza.compose.database.model.intermdiate.LocalChatRoom): RotationHold? {
+    suspend fun adminChangeHold(database: CivilistDatabase, localChatRoom: ist.civil.compose.database.model.intermdiate.LocalChatRoom): RotationHold? {
         val key = keyOf(database, localChatRoom.chatRoom.id) ?: return null
         return ShareRefreshManager.rotationPending(database, localChatRoom, key)
     }
@@ -158,7 +158,7 @@ object AdminGovernance {
      * [holders]. Inviting or removing anyone else leaves the roster alone, and
      * does not wait on a rotation (docs/admin-change-rotation.md, A6).
      */
-    fun touchesShares(change: mobi.giza.compose.nostr.frost.GovernanceChange, holders: Set<HexKey>): Boolean =
+    fun touchesShares(change: ist.civil.compose.nostr.frost.GovernanceChange, holders: Set<HexKey>): Boolean =
         change.admins != null || change.removes.any { it in holders }
 
     /**
@@ -171,14 +171,14 @@ object AdminGovernance {
      * non-admin holding a live share.
      */
     suspend fun sharesRefusal(
-        database: GizaDatabase,
-        localChatRoom: mobi.giza.compose.database.model.intermdiate.LocalChatRoom,
-        change: mobi.giza.compose.nostr.frost.GovernanceChange,
+        database: CivilistDatabase,
+        localChatRoom: ist.civil.compose.database.model.intermdiate.LocalChatRoom,
+        change: ist.civil.compose.nostr.frost.GovernanceChange,
         currentAdmins: Set<HexKey>,
     ): String? {
         val key = keyOf(database, localChatRoom.chatRoom.id) ?: return null
         val shares = ShareGenerations.active(database, key)
-        val holders = shares.roster.filter { it.standing == mobi.giza.compose.database.model.types.ShareStanding.LIVE }.map { it.memberPublicKey }.toSet()
+        val holders = shares.roster.filter { it.standing == ist.civil.compose.database.model.types.ShareStanding.LIVE }.map { it.memberPublicKey }.toSet()
         if (!touchesShares(change, holders)) return null
         if (adminChangeHold(database, localChatRoom) != null) return ROTATION_PENDING_REFUSAL
 
@@ -195,7 +195,7 @@ object AdminGovernance {
      * The key [chatRoomId] signs with, as this device holds it -- whether or not it
      * can sign with it now: a member withheld from a rotation still follows it.
      */
-    suspend fun keyOf(database: GizaDatabase, chatRoomId: String): mobi.giza.compose.database.model.DkgSession? =
+    suspend fun keyOf(database: CivilistDatabase, chatRoomId: String): ist.civil.compose.database.model.DkgSession? =
         GroupKeyStateManager.keyStateFor(database, chatRoomId)?.dkgSessionId
             ?.let { database.dkgSessionDao().getSessionById(it) }
             ?.takeIf { it.stage == DkgRitualStage.COMPLETE }

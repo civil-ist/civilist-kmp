@@ -1,27 +1,27 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import mobi.giza.compose.database.model.BroadcastStatus
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
-import mobi.giza.compose.database.model.intermdiate.LocalBroadcastNostrEventRequest
-import mobi.giza.compose.database.model.types.SynchronizationFilter
-import mobi.giza.compose.network.dto.toRelayDTO
-import mobi.giza.compose.AppLifecycle
-import mobi.giza.compose.managers.LiveSubscriptionManager
-import mobi.giza.compose.network.relays.RelayPool
-import mobi.giza.compose.network.relays.RelaysSocketManager
-import mobi.giza.compose.network.relays.isRelayBackPressure
-import mobi.giza.compose.network.sockets.NostrIncomingMessage
-import mobi.giza.compose.network.sockets.DefaultNostrSocketClientFactory
-import mobi.giza.compose.network.sockets.NostrSocketClientFactory
-import mobi.giza.compose.repository.CachingImportRepository
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.repository.RelayRepository
+import ist.civil.compose.database.model.BroadcastStatus
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.SynchronizeNostrEventRequest
+import ist.civil.compose.database.model.intermdiate.LocalBroadcastNostrEventRequest
+import ist.civil.compose.database.model.types.SynchronizationFilter
+import ist.civil.compose.network.dto.toRelayDTO
+import ist.civil.compose.AppLifecycle
+import ist.civil.compose.managers.LiveSubscriptionManager
+import ist.civil.compose.network.relays.RelayPool
+import ist.civil.compose.network.relays.RelaysSocketManager
+import ist.civil.compose.network.relays.isRelayBackPressure
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.network.sockets.DefaultNostrSocketClientFactory
+import ist.civil.compose.network.sockets.NostrSocketClientFactory
+import ist.civil.compose.repository.CachingImportRepository
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.repository.RelayRepository
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.negentropy.Negentropy
 import com.vitorpamplona.negentropy.storage.StorageVector
@@ -33,8 +33,8 @@ import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import com.vitorpamplona.quartz.nip77Negentropy.NegCloseCmd
 import com.vitorpamplona.quartz.nip77Negentropy.NegMsgCmd
 import com.vitorpamplona.quartz.nip77Negentropy.NegOpenCmd
-import mobi.giza.compose.identity.Identity
-import mobi.giza.compose.identity.toKeyPair
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.toKeyPair
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -48,8 +48,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.nostr.FailedBroadcastRetryTracker
-import mobi.giza.compose.nostr.normalizedRelayComparisonKey
+import ist.civil.compose.nostr.FailedBroadcastRetryTracker
+import ist.civil.compose.nostr.normalizedRelayComparisonKey
 import kotlin.time.Clock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -67,13 +67,13 @@ import com.vitorpamplona.quartz.nip65RelayList.AdvertisedRelayListEvent
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import mobi.giza.compose.nostr.SignInSync
+import ist.civil.compose.nostr.SignInSync
 import kotlinx.coroutines.sync.withPermit
-import mobi.giza.compose.ExperimentalFeatures
-import mobi.giza.compose.managers.ConfederationPublisher
-import mobi.giza.compose.managers.GroupInboxPublisher
-import mobi.giza.compose.repository.GroupInboxRepository
-import mobi.giza.compose.repository.ConfederationRepository
+import ist.civil.compose.ExperimentalFeatures
+import ist.civil.compose.managers.ConfederationPublisher
+import ist.civil.compose.managers.GroupInboxPublisher
+import ist.civil.compose.repository.GroupInboxRepository
+import ist.civil.compose.repository.ConfederationRepository
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -84,7 +84,7 @@ class SynchronizationViewModel(
     val relayRepository: RelayRepository,
     val scope: CoroutineScope,
     val confederationRepository: ConfederationRepository? = null,
-    val groupDmRepository: mobi.giza.compose.repository.GroupDmRepository? = null,
+    val groupDmRepository: ist.civil.compose.repository.GroupDmRepository? = null,
     val groupInboxRepository: GroupInboxRepository? = null,
     nostrSocketClientFactory: NostrSocketClientFactory = DefaultNostrSocketClientFactory,
     internal val failedBroadcastRetryTracker: FailedBroadcastRetryTracker = FailedBroadcastRetryTracker(),
@@ -123,7 +123,7 @@ class SynchronizationViewModel(
 
     /** Sends the group's signed 10050s and message wraps (docs/group-threshold-ecdh.md, D8 and D10). */
     private val groupDmPublisher = groupDmRepository?.let {
-        mobi.giza.compose.managers.GroupDmPublisher(repository = it, transport = relaysSocketManager)
+        ist.civil.compose.managers.GroupDmPublisher(repository = it, transport = relaysSocketManager)
     }
 
     /** Sends what this device owes relays for its groups' inboxes (docs/group-inbox.md, D7). */
@@ -191,7 +191,7 @@ class SynchronizationViewModel(
             relayRepository: RelayRepository,
             scope: CoroutineScope,
             confederationRepository: ConfederationRepository? = null,
-            groupDmRepository: mobi.giza.compose.repository.GroupDmRepository? = null,
+            groupDmRepository: ist.civil.compose.repository.GroupDmRepository? = null,
             groupInboxRepository: GroupInboxRepository? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
@@ -537,8 +537,8 @@ class SynchronizationViewModel(
      * profile.
      */
     private suspend fun followSignInHop(
-        nostrEvent: mobi.giza.compose.database.model.NostrEvent,
-        request: mobi.giza.compose.database.model.SynchronizeNostrEventRequest,
+        nostrEvent: ist.civil.compose.database.model.NostrEvent,
+        request: ist.civil.compose.database.model.SynchronizeNostrEventRequest,
     ) {
         if (request.purpose != SignInSync.PURPOSE || request.level != 0) return
         if (nostrEvent.kind != AdvertisedRelayListEvent.KIND) return
@@ -824,7 +824,7 @@ class SynchronizationViewModel(
      * A row the vector cannot hold is a row this device cannot reconcile; dropping it costs one
      * event's worth of extra transfer, where letting it through costs the entire sync.
      */
-    private fun List<mobi.giza.compose.database.model.NostrEvent>.toNegentropy(): Negentropy {
+    private fun List<ist.civil.compose.database.model.NostrEvent>.toNegentropy(): Negentropy {
         val storage = StorageVector()
         val seen = HashSet<String>(size)
 
@@ -856,7 +856,7 @@ class SynchronizationViewModel(
      * we have.
      */
     private suspend fun applyReconciliation(
-        negentropySynchronizeRequest: mobi.giza.compose.database.model.NegentropySynchronizeRequest,
+        negentropySynchronizeRequest: ist.civil.compose.database.model.NegentropySynchronizeRequest,
         needIds: Set<String>,
         sendIds: Set<String>,
         localEventIds: Set<String>,

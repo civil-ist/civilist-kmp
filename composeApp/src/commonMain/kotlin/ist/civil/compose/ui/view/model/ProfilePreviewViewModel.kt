@@ -1,6 +1,6 @@
-package mobi.giza.compose.ui.view.model
+package ist.civil.compose.ui.view.model
 
-import mobi.giza.compose.nostr.MarmotProfile
+import ist.civil.compose.nostr.MarmotProfile
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -18,13 +18,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.nostr.DirectMessagePeerSync
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.view.state.ProfilePreviewUIState
-import mobi.giza.compose.ui.view.state.ProfilePreviewUIState.Readiness
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.nostr.DirectMessagePeerSync
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.view.state.ProfilePreviewUIState
+import ist.civil.compose.ui.view.state.ProfilePreviewUIState.Readiness
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -89,7 +89,7 @@ class ProfilePreviewViewModel(
         relaysHadTheirTime = false
         when (val state = profilePreviewUIState) {
             is ProfilePreviewUIState.Loaded -> {
-                if (state.readiness == Readiness.NotYetOnGiza) {
+                if (state.readiness == Readiness.NotYetOnCivilist) {
                     profilePreviewUIState = state.copy(readiness = Readiness.Checking)
                 }
                 askTheRelays(profileToo = false)
@@ -135,7 +135,7 @@ class ProfilePreviewViewModel(
         val readiness = when {
             existingRoom != null -> existingRoom
             keyPackage != null -> Readiness.CanStartChat
-            relaysHadTheirTime -> Readiness.NotYetOnGiza
+            relaysHadTheirTime -> Readiness.NotYetOnCivilist
             else -> Readiness.Checking
         }
         // The clock stops only when there is nothing left to wait for. A profile on its
@@ -153,7 +153,7 @@ class ProfilePreviewViewModel(
                 ProfilePreviewUIState.Loading -> profilePreviewUIState = ProfilePreviewUIState.NotFound
                 is ProfilePreviewUIState.Loaded ->
                     if (state.readiness == Readiness.Checking) {
-                        profilePreviewUIState = state.copy(readiness = Readiness.NotYetOnGiza)
+                        profilePreviewUIState = state.copy(readiness = Readiness.NotYetOnCivilist)
                     }
                 else -> Unit
             }

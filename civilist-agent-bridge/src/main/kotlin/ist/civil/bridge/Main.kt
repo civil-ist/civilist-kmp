@@ -1,4 +1,4 @@
-package mobi.giza.bridge
+package ist.civil.bridge
 
 import co.touchlab.kermit.Logger
 import java.nio.file.Path
@@ -8,7 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.extensions.QuartzLogRedaction
+import ist.civil.compose.extensions.QuartzLogRedaction
 
 fun main(args: Array<String>) {
     QuartzLogRedaction.install()
@@ -30,7 +30,7 @@ fun main(args: Array<String>) {
         }
     }
 
-    val logger = Logger.withTag("giza-agent-bridge")
+    val logger = Logger.withTag("civilist-agent-bridge")
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val transport = KtorBridgeNostrTransport(scope)
     val ipcServer = BridgeIpcServer(
@@ -65,6 +65,6 @@ fun main(args: Array<String>) {
         ipcServer.startServer()
         ipcServer.loadExistingProfiles()
     }
-    logger.i("giza-agent-bridge running (profilesRoot=$profilesRoot, socket=$socketPath)")
+    logger.i("civilist-agent-bridge running (profilesRoot=$profilesRoot, socket=$socketPath)")
     shutdownLatch.await()
 }

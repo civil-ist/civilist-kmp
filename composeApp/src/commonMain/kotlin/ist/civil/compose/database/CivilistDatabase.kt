@@ -1,189 +1,189 @@
-package mobi.giza.compose.database
+package ist.civil.compose.database
 
 import androidx.room3.ColumnTypeConverters
 import androidx.room3.AutoMigration
-import mobi.giza.compose.database.migrations.ConfederationRoomRemovalMigration
-import mobi.giza.compose.database.migrations.ConfederationCeremonyInboxMigration
-import mobi.giza.compose.database.migrations.ConfederationSupergroupMigration
+import ist.civil.compose.database.migrations.ConfederationRoomRemovalMigration
+import ist.civil.compose.database.migrations.ConfederationCeremonyInboxMigration
+import ist.civil.compose.database.migrations.ConfederationSupergroupMigration
 import androidx.room3.ConstructedBy
 import androidx.room3.Database
 import androidx.room3.RoomDatabase
 import androidx.room3.immediateTransaction
 import androidx.room3.useWriterConnection
-import mobi.giza.compose.database.converters.GizaConverters
-import mobi.giza.compose.database.crypto.DatabaseSecretCipherHolder
-import mobi.giza.compose.database.crypto.EncryptedChatRoomDao
-import mobi.giza.compose.database.crypto.EncryptedConfederationCeremonyDao
-import mobi.giza.compose.database.crypto.EncryptedDkgSessionDao
-import mobi.giza.compose.database.crypto.EncryptedFrostSigningSessionDao
-import mobi.giza.compose.database.crypto.EncryptedGovernanceProposalDao
-import mobi.giza.compose.database.crypto.EncryptedGroupDmDao
-import mobi.giza.compose.database.crypto.EncryptedInboxKeyDao
-import mobi.giza.compose.database.crypto.EncryptedKeyShareDao
-import mobi.giza.compose.database.crypto.EncryptedMarmotCommitResultDao
-import mobi.giza.compose.database.crypto.EncryptedMarmotKeyPackageBundleDao
-import mobi.giza.compose.database.crypto.EncryptedMarmotPublishObligationDao
-import mobi.giza.compose.database.crypto.EncryptedMarmotRetainedEpochSecretDao
-import mobi.giza.compose.database.crypto.EncryptedMarmotSenderRatchetDao
-import mobi.giza.compose.database.crypto.EncryptedShareRefreshDao
-import mobi.giza.compose.database.crypto.EncryptedShareRepairDao
-import mobi.giza.compose.database.dao.BroadcastNostrEventReceiptDao
-import mobi.giza.compose.database.dao.ConfederationCeremonyDao
-import mobi.giza.compose.database.dao.ConfederationDao
-import mobi.giza.compose.database.dao.DisappearingDao
-import mobi.giza.compose.database.dao.BroadcastNostrEventRequestDao
-import mobi.giza.compose.database.dao.ChatMessageBroadcastNostrEventReceiptRelationDao
-import mobi.giza.compose.database.dao.ChatMessageRecipientDao
-import mobi.giza.compose.database.dao.ChatMessageBroadcastNostrEventRequestRelationDao
-import mobi.giza.compose.database.dao.ChatMessageDao
-import mobi.giza.compose.database.dao.ChatMessageNostrEventRelationDao
-import mobi.giza.compose.database.dao.ChatReactionDao
-import mobi.giza.compose.database.dao.ChatRoomDao
-import mobi.giza.compose.database.dao.ConnectionDao
-import mobi.giza.compose.database.dao.DatabaseStateEpochDao
-import mobi.giza.compose.database.dao.DkgSessionDao
-import mobi.giza.compose.database.dao.FrostSigningSessionDao
-import mobi.giza.compose.database.dao.FrostSigningSessionLedgerDao
-import mobi.giza.compose.database.dao.GiftWrapMessageDao
-import mobi.giza.compose.database.dao.GiftWrapPayloadDao
-import mobi.giza.compose.database.dao.GiftWrapSealDao
-import mobi.giza.compose.database.dao.GroupDmDao
-import mobi.giza.compose.database.dao.GroupKeyStateDao
-import mobi.giza.compose.database.dao.GroupSignedEventDao
-import mobi.giza.compose.database.dao.GroupInboxDao
-import mobi.giza.compose.database.dao.NotificationDao
-import mobi.giza.compose.database.migrations.ReadMarkMigrationSpec
-import mobi.giza.compose.database.migrations.MarmotGroupNameMigrationSpec
-import mobi.giza.compose.database.dao.InboxKeyDao
-import mobi.giza.compose.database.dao.InReplyToRelationDao
-import mobi.giza.compose.database.dao.KeyShareDao
-import mobi.giza.compose.database.dao.ShareRefreshDao
-import mobi.giza.compose.database.dao.ShareRepairDao
-import mobi.giza.compose.database.dao.StoredSecretDao
-import mobi.giza.compose.database.dao.GovernanceProposalDao
-import mobi.giza.compose.database.dao.MarmotCommitResultDao
-import mobi.giza.compose.database.dao.MarmotOutboundDao
-import mobi.giza.compose.database.dao.MarmotGroupEventDao
-import mobi.giza.compose.database.dao.MarmotInnerEventDao
-import mobi.giza.compose.database.dao.MarmotKeyPackageBundleDao
-import mobi.giza.compose.database.dao.MarmotRoutingDao
-import mobi.giza.compose.database.dao.MarmotPublishObligationDao
-import mobi.giza.compose.database.dao.MarmotKeyPackageDao
-import mobi.giza.compose.database.dao.MarmotRetainedEpochSecretDao
-import mobi.giza.compose.database.dao.MarmotSenderRatchetDao
-import mobi.giza.compose.database.dao.MentionDao
-import mobi.giza.compose.database.dao.NegentropySynchronizeRequestDao
-import mobi.giza.compose.database.dao.NegentropySynchronizeResultDao
-import mobi.giza.compose.database.dao.NostrDao
-import mobi.giza.compose.database.dao.NostrEventDao
-import mobi.giza.compose.database.dao.NostrEventRelayDao
-import mobi.giza.compose.database.dao.NostrNip17Dao
-import mobi.giza.compose.database.dao.ParticipantDao
-import mobi.giza.compose.database.dao.PostDao
-import mobi.giza.compose.database.dao.ProfileDao
-import mobi.giza.compose.database.dao.QuotedRelationDao
-import mobi.giza.compose.database.dao.ReactionDao
-import mobi.giza.compose.database.dao.RecentSearchDao
-import mobi.giza.compose.database.dao.RelayDao
-import mobi.giza.compose.database.dao.RepostedRelationDao
-import mobi.giza.compose.database.dao.SynchronizeNostrEventRequestDao
-import mobi.giza.compose.database.dao.SynchronizeNostrEventResultDao
-import mobi.giza.compose.database.dao.UnsignedNostrEventDao
-import mobi.giza.compose.database.dao.ZapDao
-import mobi.giza.compose.database.model.BroadcastNostrEventReceipt
-import mobi.giza.compose.database.model.BroadcastNostrEventRequest
-import mobi.giza.compose.database.model.ChatMessage
-import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation
-import mobi.giza.compose.database.model.ChatMessageRecipient
-import mobi.giza.compose.database.migrations.DeliveryRecipientsMigrationSpec
-import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
-import mobi.giza.compose.database.model.ChatMessageNostrEventRelation
-import mobi.giza.compose.database.model.ChatReaction
-import mobi.giza.compose.database.model.ChatRoom
-import mobi.giza.compose.database.model.Confederation
-import mobi.giza.compose.database.model.DisappearingSetting
-import mobi.giza.compose.database.model.ExpiredGiftWrap
-import mobi.giza.compose.database.model.GroupConversationKey
-import mobi.giza.compose.database.model.GroupDmMessage
-import mobi.giza.compose.database.model.GroupDmOutbound
-import mobi.giza.compose.database.model.GroupDmWrap
-import mobi.giza.compose.database.model.GroupEcdhPartial
-import mobi.giza.compose.database.model.GroupEcdhRound
-import mobi.giza.compose.database.model.ConfederationCeremony
-import mobi.giza.compose.database.model.ConfederationMember
-import mobi.giza.compose.database.model.ConfederationSigningAttempt
-import mobi.giza.compose.database.model.ConfederationSigningHeard
-import mobi.giza.compose.database.model.ConfederationCeremonyHeard
-import mobi.giza.compose.database.model.ConfederationCarry
-import mobi.giza.compose.database.model.ConfederationSigningMessage
-import mobi.giza.compose.database.model.ConfederationCeremonyMessage
-import mobi.giza.compose.database.model.ConfederationEvent
-import mobi.giza.compose.database.model.ConfederationInvitee
-import mobi.giza.compose.database.model.ConfederationSigning
-import mobi.giza.compose.database.model.Connection
-import mobi.giza.compose.database.model.DatabaseStateEpoch
-import mobi.giza.compose.database.model.FrostSigningSessionLedger
-import mobi.giza.compose.database.model.GiftWrapMessage
-import mobi.giza.compose.database.model.GiftWrapPayload
-import mobi.giza.compose.database.model.GiftWrapSeal
-import mobi.giza.compose.database.model.GroupKeyState
-import mobi.giza.compose.database.model.KeyShareGeneration
-import mobi.giza.compose.database.model.KeyShareMember
-import mobi.giza.compose.database.model.ShareRefreshConfirmation
-import mobi.giza.compose.database.model.ShareRefreshMessage
-import mobi.giza.compose.database.model.ShareRefreshSession
-import mobi.giza.compose.database.model.ShareRepairMessage
-import mobi.giza.compose.database.model.ShareRepairSession
-import mobi.giza.compose.database.model.StoredSecret
-import mobi.giza.compose.database.model.StoredSecretHolder
-import mobi.giza.compose.database.model.StoredSecretRecovery
-import mobi.giza.compose.database.model.StoredSecretRecoveryAnswer
-import mobi.giza.compose.database.model.GovernanceProposal
-import mobi.giza.compose.database.model.GroupSignedEvent
-import mobi.giza.compose.database.model.InReplyToRelation
-import mobi.giza.compose.database.model.MarmotCommitResult
-import mobi.giza.compose.database.model.MarmotGroupEvent
-import mobi.giza.compose.database.model.MarmotInnerEvent
-import mobi.giza.compose.database.model.MarmotKeyPackage
-import mobi.giza.compose.database.model.MarmotKeyPackageBundle
-import mobi.giza.compose.database.model.MarmotRouting
-import mobi.giza.compose.database.model.MarmotPublishObligation
-import mobi.giza.compose.database.model.MarmotOutboundGate
-import mobi.giza.compose.managers.MarmotEngine
-import mobi.giza.compose.database.model.MarmotRetainedEpochSecret
-import mobi.giza.compose.database.model.MarmotSenderRatchet
-import mobi.giza.compose.database.model.Mention
-import mobi.giza.compose.database.model.NegentropySynchronizeRequest
-import mobi.giza.compose.database.model.NegentropySynchronizeResult
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.NostrEventRelay
-import mobi.giza.compose.database.model.NotificationLedger
-import mobi.giza.compose.database.model.Participant
-import mobi.giza.compose.database.model.Post
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.QuotedRelation
-import mobi.giza.compose.database.model.Reaction
-import mobi.giza.compose.database.model.RecentSearch
-import mobi.giza.compose.database.model.DkgParticipantMessage
-import mobi.giza.compose.database.model.DkgSession
-import mobi.giza.compose.database.model.GroupInboxMessage
-import mobi.giza.compose.database.model.GroupInboxPublication
-import mobi.giza.compose.database.model.GroupInboxWrap
-import mobi.giza.compose.database.model.InboxKey
-import mobi.giza.compose.database.model.InboxKeyCeremony
-import mobi.giza.compose.database.model.InboxKeyCeremonyMessage
-import mobi.giza.compose.database.model.InboxSigning
-import mobi.giza.compose.database.model.FrostSignerMessage
-import mobi.giza.compose.database.model.FrostSigningItem
-import mobi.giza.compose.database.model.FrostSigningSession
-import mobi.giza.compose.database.model.Relay
-import mobi.giza.compose.database.model.RepostedRelation
-import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
-import mobi.giza.compose.database.model.SynchronizeNostrEventResult
-import mobi.giza.compose.database.model.UnsignedNostrEvent
-import mobi.giza.compose.database.model.Zap
+import ist.civil.compose.database.converters.CivilistConverters
+import ist.civil.compose.database.crypto.DatabaseSecretCipherHolder
+import ist.civil.compose.database.crypto.EncryptedChatRoomDao
+import ist.civil.compose.database.crypto.EncryptedConfederationCeremonyDao
+import ist.civil.compose.database.crypto.EncryptedDkgSessionDao
+import ist.civil.compose.database.crypto.EncryptedFrostSigningSessionDao
+import ist.civil.compose.database.crypto.EncryptedGovernanceProposalDao
+import ist.civil.compose.database.crypto.EncryptedGroupDmDao
+import ist.civil.compose.database.crypto.EncryptedInboxKeyDao
+import ist.civil.compose.database.crypto.EncryptedKeyShareDao
+import ist.civil.compose.database.crypto.EncryptedMarmotCommitResultDao
+import ist.civil.compose.database.crypto.EncryptedMarmotKeyPackageBundleDao
+import ist.civil.compose.database.crypto.EncryptedMarmotPublishObligationDao
+import ist.civil.compose.database.crypto.EncryptedMarmotRetainedEpochSecretDao
+import ist.civil.compose.database.crypto.EncryptedMarmotSenderRatchetDao
+import ist.civil.compose.database.crypto.EncryptedShareRefreshDao
+import ist.civil.compose.database.crypto.EncryptedShareRepairDao
+import ist.civil.compose.database.dao.BroadcastNostrEventReceiptDao
+import ist.civil.compose.database.dao.ConfederationCeremonyDao
+import ist.civil.compose.database.dao.ConfederationDao
+import ist.civil.compose.database.dao.DisappearingDao
+import ist.civil.compose.database.dao.BroadcastNostrEventRequestDao
+import ist.civil.compose.database.dao.ChatMessageBroadcastNostrEventReceiptRelationDao
+import ist.civil.compose.database.dao.ChatMessageRecipientDao
+import ist.civil.compose.database.dao.ChatMessageBroadcastNostrEventRequestRelationDao
+import ist.civil.compose.database.dao.ChatMessageDao
+import ist.civil.compose.database.dao.ChatMessageNostrEventRelationDao
+import ist.civil.compose.database.dao.ChatReactionDao
+import ist.civil.compose.database.dao.ChatRoomDao
+import ist.civil.compose.database.dao.ConnectionDao
+import ist.civil.compose.database.dao.DatabaseStateEpochDao
+import ist.civil.compose.database.dao.DkgSessionDao
+import ist.civil.compose.database.dao.FrostSigningSessionDao
+import ist.civil.compose.database.dao.FrostSigningSessionLedgerDao
+import ist.civil.compose.database.dao.GiftWrapMessageDao
+import ist.civil.compose.database.dao.GiftWrapPayloadDao
+import ist.civil.compose.database.dao.GiftWrapSealDao
+import ist.civil.compose.database.dao.GroupDmDao
+import ist.civil.compose.database.dao.GroupKeyStateDao
+import ist.civil.compose.database.dao.GroupSignedEventDao
+import ist.civil.compose.database.dao.GroupInboxDao
+import ist.civil.compose.database.dao.NotificationDao
+import ist.civil.compose.database.migrations.ReadMarkMigrationSpec
+import ist.civil.compose.database.migrations.MarmotGroupNameMigrationSpec
+import ist.civil.compose.database.dao.InboxKeyDao
+import ist.civil.compose.database.dao.InReplyToRelationDao
+import ist.civil.compose.database.dao.KeyShareDao
+import ist.civil.compose.database.dao.ShareRefreshDao
+import ist.civil.compose.database.dao.ShareRepairDao
+import ist.civil.compose.database.dao.StoredSecretDao
+import ist.civil.compose.database.dao.GovernanceProposalDao
+import ist.civil.compose.database.dao.MarmotCommitResultDao
+import ist.civil.compose.database.dao.MarmotOutboundDao
+import ist.civil.compose.database.dao.MarmotGroupEventDao
+import ist.civil.compose.database.dao.MarmotInnerEventDao
+import ist.civil.compose.database.dao.MarmotKeyPackageBundleDao
+import ist.civil.compose.database.dao.MarmotRoutingDao
+import ist.civil.compose.database.dao.MarmotPublishObligationDao
+import ist.civil.compose.database.dao.MarmotKeyPackageDao
+import ist.civil.compose.database.dao.MarmotRetainedEpochSecretDao
+import ist.civil.compose.database.dao.MarmotSenderRatchetDao
+import ist.civil.compose.database.dao.MentionDao
+import ist.civil.compose.database.dao.NegentropySynchronizeRequestDao
+import ist.civil.compose.database.dao.NegentropySynchronizeResultDao
+import ist.civil.compose.database.dao.NostrDao
+import ist.civil.compose.database.dao.NostrEventDao
+import ist.civil.compose.database.dao.NostrEventRelayDao
+import ist.civil.compose.database.dao.NostrNip17Dao
+import ist.civil.compose.database.dao.ParticipantDao
+import ist.civil.compose.database.dao.PostDao
+import ist.civil.compose.database.dao.ProfileDao
+import ist.civil.compose.database.dao.QuotedRelationDao
+import ist.civil.compose.database.dao.ReactionDao
+import ist.civil.compose.database.dao.RecentSearchDao
+import ist.civil.compose.database.dao.RelayDao
+import ist.civil.compose.database.dao.RepostedRelationDao
+import ist.civil.compose.database.dao.SynchronizeNostrEventRequestDao
+import ist.civil.compose.database.dao.SynchronizeNostrEventResultDao
+import ist.civil.compose.database.dao.UnsignedNostrEventDao
+import ist.civil.compose.database.dao.ZapDao
+import ist.civil.compose.database.model.BroadcastNostrEventReceipt
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
+import ist.civil.compose.database.model.ChatMessage
+import ist.civil.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation
+import ist.civil.compose.database.model.ChatMessageRecipient
+import ist.civil.compose.database.migrations.DeliveryRecipientsMigrationSpec
+import ist.civil.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
+import ist.civil.compose.database.model.ChatMessageNostrEventRelation
+import ist.civil.compose.database.model.ChatReaction
+import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.Confederation
+import ist.civil.compose.database.model.DisappearingSetting
+import ist.civil.compose.database.model.ExpiredGiftWrap
+import ist.civil.compose.database.model.GroupConversationKey
+import ist.civil.compose.database.model.GroupDmMessage
+import ist.civil.compose.database.model.GroupDmOutbound
+import ist.civil.compose.database.model.GroupDmWrap
+import ist.civil.compose.database.model.GroupEcdhPartial
+import ist.civil.compose.database.model.GroupEcdhRound
+import ist.civil.compose.database.model.ConfederationCeremony
+import ist.civil.compose.database.model.ConfederationMember
+import ist.civil.compose.database.model.ConfederationSigningAttempt
+import ist.civil.compose.database.model.ConfederationSigningHeard
+import ist.civil.compose.database.model.ConfederationCeremonyHeard
+import ist.civil.compose.database.model.ConfederationCarry
+import ist.civil.compose.database.model.ConfederationSigningMessage
+import ist.civil.compose.database.model.ConfederationCeremonyMessage
+import ist.civil.compose.database.model.ConfederationEvent
+import ist.civil.compose.database.model.ConfederationInvitee
+import ist.civil.compose.database.model.ConfederationSigning
+import ist.civil.compose.database.model.Connection
+import ist.civil.compose.database.model.DatabaseStateEpoch
+import ist.civil.compose.database.model.FrostSigningSessionLedger
+import ist.civil.compose.database.model.GiftWrapMessage
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.GiftWrapSeal
+import ist.civil.compose.database.model.GroupKeyState
+import ist.civil.compose.database.model.KeyShareGeneration
+import ist.civil.compose.database.model.KeyShareMember
+import ist.civil.compose.database.model.ShareRefreshConfirmation
+import ist.civil.compose.database.model.ShareRefreshMessage
+import ist.civil.compose.database.model.ShareRefreshSession
+import ist.civil.compose.database.model.ShareRepairMessage
+import ist.civil.compose.database.model.ShareRepairSession
+import ist.civil.compose.database.model.StoredSecret
+import ist.civil.compose.database.model.StoredSecretHolder
+import ist.civil.compose.database.model.StoredSecretRecovery
+import ist.civil.compose.database.model.StoredSecretRecoveryAnswer
+import ist.civil.compose.database.model.GovernanceProposal
+import ist.civil.compose.database.model.GroupSignedEvent
+import ist.civil.compose.database.model.InReplyToRelation
+import ist.civil.compose.database.model.MarmotCommitResult
+import ist.civil.compose.database.model.MarmotGroupEvent
+import ist.civil.compose.database.model.MarmotInnerEvent
+import ist.civil.compose.database.model.MarmotKeyPackage
+import ist.civil.compose.database.model.MarmotKeyPackageBundle
+import ist.civil.compose.database.model.MarmotRouting
+import ist.civil.compose.database.model.MarmotPublishObligation
+import ist.civil.compose.database.model.MarmotOutboundGate
+import ist.civil.compose.managers.MarmotEngine
+import ist.civil.compose.database.model.MarmotRetainedEpochSecret
+import ist.civil.compose.database.model.MarmotSenderRatchet
+import ist.civil.compose.database.model.Mention
+import ist.civil.compose.database.model.NegentropySynchronizeRequest
+import ist.civil.compose.database.model.NegentropySynchronizeResult
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.NostrEventRelay
+import ist.civil.compose.database.model.NotificationLedger
+import ist.civil.compose.database.model.Participant
+import ist.civil.compose.database.model.Post
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.QuotedRelation
+import ist.civil.compose.database.model.Reaction
+import ist.civil.compose.database.model.RecentSearch
+import ist.civil.compose.database.model.DkgParticipantMessage
+import ist.civil.compose.database.model.DkgSession
+import ist.civil.compose.database.model.GroupInboxMessage
+import ist.civil.compose.database.model.GroupInboxPublication
+import ist.civil.compose.database.model.GroupInboxWrap
+import ist.civil.compose.database.model.InboxKey
+import ist.civil.compose.database.model.InboxKeyCeremony
+import ist.civil.compose.database.model.InboxKeyCeremonyMessage
+import ist.civil.compose.database.model.InboxSigning
+import ist.civil.compose.database.model.FrostSignerMessage
+import ist.civil.compose.database.model.FrostSigningItem
+import ist.civil.compose.database.model.FrostSigningSession
+import ist.civil.compose.database.model.Relay
+import ist.civil.compose.database.model.RepostedRelation
+import ist.civil.compose.database.model.SynchronizeNostrEventRequest
+import ist.civil.compose.database.model.SynchronizeNostrEventResult
+import ist.civil.compose.database.model.UnsignedNostrEvent
+import ist.civil.compose.database.model.Zap
 import kotlin.time.Instant
-import mobi.giza.compose.database.migrations.MarmotGroupBareNameMigrationSpec
+import ist.civil.compose.database.migrations.MarmotGroupBareNameMigrationSpec
 
 val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
 
@@ -648,9 +648,9 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
     ]
 )
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
-@ConstructedBy(GizaDatabaseConstructor::class)
-@ColumnTypeConverters(GizaConverters::class)
-abstract class GizaDatabase: RoomDatabase() {
+@ConstructedBy(CivilistDatabaseConstructor::class)
+@ColumnTypeConverters(CivilistConverters::class)
+abstract class CivilistDatabase: RoomDatabase() {
     private val marmotEngineRef = kotlin.concurrent.atomics.AtomicReference<MarmotEngine?>(null)
 
     /**
@@ -716,7 +716,7 @@ abstract class GizaDatabase: RoomDatabase() {
      * Returns the structured quarantine report if the most recent database open recovered from an
      * ambiguous `[C, C+1]` + `dbEpoch == C` interrupted epoch advance, or `null` otherwise.
      */
-    fun lastAmbiguousRecoveryReport(): mobi.giza.compose.database.crypto.AmbiguousEpochRecoveryReport? =
+    fun lastAmbiguousRecoveryReport(): ist.civil.compose.database.crypto.AmbiguousEpochRecoveryReport? =
         if (::secretCipherHolder.isInitialized) {
             secretCipherHolder.lastAmbiguousRecoveryReport
         } else {
@@ -909,7 +909,7 @@ abstract class GizaDatabase: RoomDatabase() {
     /**
      * Folds the write-ahead log into the database file and truncates it to nothing.
      *
-     * `secure_delete` (see [mobi.giza.compose.database.builder.SecureDeleteDriver]) zeroes freed
+     * `secure_delete` (see [ist.civil.compose.database.builder.SecureDeleteDriver]) zeroes freed
      * content in the database's own pages, but in WAL mode every change first goes to `-wal` as a
      * whole page image, and those images stay in the file after a checkpoint until a later write
      * happens to reuse the space. A share written last week can still be sitting in a frame there
@@ -973,7 +973,7 @@ abstract class GizaDatabase: RoomDatabase() {
             }
         }
         pendingWalScrub = true
-        co.touchlab.kermit.Logger.withTag("GizaDatabase").w(
+        co.touchlab.kermit.Logger.withTag("CivilistDatabase").w(
             "wal_checkpoint(TRUNCATE) did not cleanly truncate after $attempts attempt(s); WAL frames remain busy",
         )
         return false
@@ -989,7 +989,7 @@ abstract class GizaDatabase: RoomDatabase() {
      */
     suspend fun wipeData() {
         marmotEngineRef.exchange(null)?.cancelForWipe()
-        mobi.giza.compose.managers.MlsGroupCache.clear()
+        ist.civil.compose.managers.MlsGroupCache.clear()
         withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
             useWriterConnection { transactor ->
                 transactor.usePrepared("PRAGMA defer_foreign_keys = ON") { it.step() }
@@ -1014,6 +1014,6 @@ abstract class GizaDatabase: RoomDatabase() {
         }
         pendingWalScrub = false
         marmotEngineRef.exchange(null)?.cancelForWipe()
-        mobi.giza.compose.managers.MlsGroupCache.clear()
+        ist.civil.compose.managers.MlsGroupCache.clear()
     }
 }

@@ -1,4 +1,4 @@
-package mobi.giza.compose.ui.composable
+package ist.civil.compose.ui.composable
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,48 +44,48 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
-import mobi.giza.compose.database.model.NostrEvent
-import mobi.giza.compose.database.model.Profile
-import mobi.giza.compose.database.model.intermdiate.LocalProfileWithFollowing
-import mobi.giza.compose.repository.ChatRepository
-import mobi.giza.compose.repository.NostrRepository
-import mobi.giza.compose.ui.composable.navigation.routes.Route
-import mobi.giza.compose.ui.composable.navigation.routes.SignInRoute
-import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
-import mobi.giza.compose.ui.composable.widgets.dialogs.NewChatBottomSheetDialog
-import mobi.giza.compose.ui.composable.widgets.dialogs.StartDirectMessageToNpubOrNip05Dialog
-import mobi.giza.compose.ui.theme.GizaTheme
-import mobi.giza.compose.ui.view.model.ChatRoomListViewModel
-import mobi.giza.compose.ui.view.model.HomeScreenType
-import mobi.giza.compose.ui.view.model.HomeViewModel
-import mobi.giza.compose.ui.view.state.HomeScreenUIState
+import ist.civil.compose.database.model.NostrEvent
+import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.intermdiate.LocalProfileWithFollowing
+import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.repository.NostrRepository
+import ist.civil.compose.ui.composable.navigation.routes.Route
+import ist.civil.compose.ui.composable.navigation.routes.SignInRoute
+import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
+import ist.civil.compose.ui.composable.widgets.dialogs.NewChatBottomSheetDialog
+import ist.civil.compose.ui.composable.widgets.dialogs.StartDirectMessageToNpubOrNip05Dialog
+import ist.civil.compose.ui.theme.CivilistTheme
+import ist.civil.compose.ui.view.model.ChatRoomListViewModel
+import ist.civil.compose.ui.view.model.HomeScreenType
+import ist.civil.compose.ui.view.model.HomeViewModel
+import ist.civil.compose.ui.view.state.HomeScreenUIState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import kotlinx.coroutines.launch
-import mobi.giza.compose.ui.theme.spacing
-import mobi.giza.compose.resources.Res
+import ist.civil.compose.ui.theme.spacing
+import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
-import mobi.giza.compose.resources.giza
-import mobi.giza.compose.resources.new_chat
-import mobi.giza.compose.ui.composable.widgets.ErrorState
+import ist.civil.compose.resources.giza
+import ist.civil.compose.resources.new_chat
+import ist.civil.compose.ui.composable.widgets.ErrorState
 import androidx.compose.material3.SnackbarHost
-import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
+import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
 import androidx.compose.ui.Alignment
-import mobi.giza.compose.repository.DkgRepository
-import mobi.giza.compose.repository.FrostSigningRepository
-import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
-import mobi.giza.compose.ui.composable.widgets.Decorative
-import mobi.giza.compose.ui.composable.widgets.EmptyState
-import mobi.giza.compose.ui.theme.breakpoint
-import mobi.giza.compose.ui.theme.listPaneWidthFor
-import mobi.giza.compose.ui.theme.readableContent
-import mobi.giza.compose.resources.pick_a_conversation_to_read_it_here
-import mobi.giza.compose.resources.messages_need_the_secret_key_this_profile
-import mobi.giza.compose.resources.sign_in_with_the_nsec
-import mobi.giza.compose.ui.composable.widgets.LocalCanSign
-import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
-import mobi.giza.compose.ui.composable.widgets.buttons.ExtendedFab
-import mobi.giza.compose.ui.theme.ConformancePreviews
+import ist.civil.compose.repository.DkgRepository
+import ist.civil.compose.repository.FrostSigningRepository
+import ist.civil.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
+import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.ui.composable.widgets.EmptyState
+import ist.civil.compose.ui.theme.breakpoint
+import ist.civil.compose.ui.theme.listPaneWidthFor
+import ist.civil.compose.ui.theme.readableContent
+import ist.civil.compose.resources.pick_a_conversation_to_read_it_here
+import ist.civil.compose.resources.messages_need_the_secret_key_this_profile
+import ist.civil.compose.resources.sign_in_with_the_nsec
+import ist.civil.compose.ui.composable.widgets.LocalCanSign
+import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.buttons.ExtendedFab
+import ist.civil.compose.ui.theme.ConformancePreviews
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -172,7 +172,7 @@ fun HomeScreen(
                                 // the wire, as the `client` tag on a published relay list. The
                                 // brands before it are gone from live code too -- what was
                                 // `TorchTheme`, then `CuratedTheme`, `CurareTheme` and
-                                // `BennuTheme`, is `GizaTheme`, and no error string names any of
+                                // `BennuTheme`, is `CivilistTheme`, and no error string names any of
                                 // them. Bennu survives only where it is protocol: the `bennu/`
                                 // derivation tags, which a Bennu peer has to share.
                                 Text(stringResource(Res.string.giza))
@@ -238,7 +238,7 @@ fun HomeScreen(
                                         val chatRoomListViewModel: ChatRoomListViewModel = viewModel(
                                             key = homeScreenTypeType.name,
                                             factory = ChatRoomListViewModel.factory(
-                                                initialChatRoomListUIState = mobi.giza.compose.ui.view.state.ChatRoomListUIState.Loading,
+                                                initialChatRoomListUIState = ist.civil.compose.ui.view.state.ChatRoomListUIState.Loading,
                                                 publicKey = homeScreenUIState.profileWithFollowing.profile.publicKey,
                                                 nostrRepository = nostrRepository,
                                                 chatRepository = chatRepository
@@ -411,7 +411,7 @@ fun HomeScreen(
 @ConformancePreviews
 @Composable
 private fun HomeScreenPreview() {
-    GizaTheme {
+    CivilistTheme {
         Surface(
             modifier = Modifier.padding(MaterialTheme.spacing.space250)
         ) {
