@@ -23,7 +23,7 @@ class DisposableWokRelayJvmTest {
 
             preserved = assertNotNull(relay.preserveLog())
             assertEquals(preserved, relay.preserveLog())
-            assertTrue(preserved.parent.fileName.toString().startsWith("giza-compose-wok-preserved-"))
+            assertTrue(preserved.parent.fileName.toString().startsWith("civilist-compose-wok-preserved-"))
             assertEquals("wok diagnostic line\n", Files.readString(preserved))
 
             relay.close()
