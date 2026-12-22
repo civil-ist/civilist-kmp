@@ -90,6 +90,7 @@ class LinkPreviewFetcherJvmTest {
             hasDisallowedSystemProxy = { false },
             refreshNat64Prefixes = {},
             isAllowedContentType = RemoteMediaPolicy::isAllowedPageContentType,
+            truncateAtLimit = true,
         ),
         imageClient = SafeRemoteMediaHttpClient.createWithEngine(
             engine = site.engine,
@@ -310,5 +311,34 @@ class LinkPreviewFetcherJvmTest {
         assertNull(LinkPreviewFetcher.parsePublished("last Tuesday"))
         assertEquals("https://cdn.example.com/a.png", LinkPreviewFetcher.resolveImageUrl("https://example.com/x/y", "//cdn.example.com/a.png"))
         assertEquals("https://example.com/x/a.png", LinkPreviewFetcher.resolveImageUrl("https://example.com/x/y", "a.png"))
+    }
+
+    @Test
+    fun `oversized HTML with explicit Content-Length or unclosed head truncates deterministically at page limit`() = runBlocking<Unit> {
+        val declaredOversize = ("<head><title>With length</title>" + "<meta a='b'>".repeat(60_000)).encodeToByteArray()
+        val site = Site().apply {
+            html("/unclosed", "<head><title>Never closes</title>" + "<meta a='b'>".repeat(60_000))
+            routes["/declared-oversize"] = {
+                Triple(
+                    HttpStatusCode.OK,
+                    headersOf(
+                        HttpHeaders.ContentType to listOf("text/html; charset=utf-8"),
+                        HttpHeaders.ContentLength to listOf(declaredOversize.size.toString()),
+                    ),
+                    ByteReadChannel(declaredOversize),
+                )
+            }
+        }
+        repeat(5) { attempt ->
+            val freshFetcher = fetcher(site, thumbnails = { null })
+            assertEquals("Never closes", freshFetcher.fetch("https://example.com/unclosed")?.title, "unclosed attempt $attempt")
+            assertEquals("With length", freshFetcher.fetch("https://example.com/declared-oversize")?.title, "content-length attempt $attempt")
+        }
+
+        val capped = LinkPreviewFetcher.readHead(
+            channel = ByteReadChannel("<head><title>Exact</title>" + "x".repeat(512)),
+            maxBytes = 64,
+        )
+        assertEquals(64, capped.size)
     }
 }

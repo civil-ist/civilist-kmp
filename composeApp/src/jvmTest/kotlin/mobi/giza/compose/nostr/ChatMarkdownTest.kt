@@ -217,6 +217,10 @@ class ChatMarkdownTest {
             "http://".repeat(9_000),
             "http:///".repeat(8_000),
             "http:///".repeat(250),
+            "https://?".repeat(200),
+            "http://:".repeat(250),
+            "https://#".repeat(200),
+            "https://@".repeat(200),
             "https://a.b" + ")".repeat(60_000),
             " https://x.y/(".repeat(4_000),
         )

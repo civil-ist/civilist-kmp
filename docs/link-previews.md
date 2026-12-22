@@ -746,9 +746,10 @@ Do this on Android, desktop and iOS (receive only), against real relays:
 ./gradlew :composeApp:compileDebugKotlinAndroid :composeApp:jvmTest
 ```
 
-The new tests are `LinkPreviewsTest`, `LinkPreviewFetcherJvmTest`, the page-client cases in
-`RemoteMediaSecurityJvmTest`, the preview cases in `MarmotPayloadBoundsTest`, the schema-69/70
-migration tests (`ChatLinkPreviewMigrationJvmTest` and `ChatPreferencesMigrationJvmTest`),
-`LinkPreviewComposerTest`, `LinkPreviewSendJvmTest`, `LinkPreviewIngestJvmTest`, and
-`LinkPreviewCardJvmTest`. Phase 9 covers what they cannot: real sites, real relays, peers that are
-not Giza, and iOS.
+The new tests are `LinkPreviewsTest`, `LinkPreviewFetcherJvmTest` (which also exercises
+`SafeRemoteMediaHttpClient.createPageClient` and `createPreviewImageClient`), `ChatMarkdownTest`
+(including bare-URL and linear-time parsing cases), the preview cases in `MarmotPayloadBoundsTest`,
+the schema-69/70 migration tests (`ChatLinkPreviewMigrationJvmTest` and
+`ChatPreferencesMigrationJvmTest`), `LinkPreviewComposerTest`, `LinkPreviewSendJvmTest`,
+`LinkPreviewIngestJvmTest`, and `LinkPreviewCardJvmTest`. Phase 9 covers what they cannot: real sites,
+real relays, peers that are not Giza, and iOS.

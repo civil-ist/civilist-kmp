@@ -52,6 +52,7 @@ internal object SafeRemoteMediaHttpClient {
         hasDisallowedSystemProxy: (String) -> Boolean = ::hasDisallowedSystemProxyForUrl,
         refreshNat64Prefixes: suspend () -> Unit = { refreshPlatformNat64PrefixesIfStale() },
         isAllowedContentType: (String?) -> Boolean = RemoteMediaPolicy::isAllowedMediaContentType,
+        truncateAtLimit: Boolean = false,
     ): HttpClient {
         val client = createPlatformSafeRemoteMediaClient(resolvePublicIps)
         installGuards(
@@ -62,6 +63,7 @@ internal object SafeRemoteMediaHttpClient {
             hasDisallowedSystemProxy = hasDisallowedSystemProxy,
             refreshNat64Prefixes = refreshNat64Prefixes,
             isAllowedContentType = isAllowedContentType,
+            truncateAtLimit = truncateAtLimit,
         )
         return client
     }
@@ -77,6 +79,7 @@ internal object SafeRemoteMediaHttpClient {
         resolvePublicIps = resolvePublicIps,
         maxResponseBytes = RemoteMediaPolicy.MAX_PAGE_RESPONSE_BYTES,
         isAllowedContentType = RemoteMediaPolicy::isAllowedPageContentType,
+        truncateAtLimit = true,
     )
 
     /** The client a link preview fetches its image with: images only, and at most 2 MiB. D6. */
@@ -94,6 +97,7 @@ internal object SafeRemoteMediaHttpClient {
         hasDisallowedSystemProxy: (String) -> Boolean = ::hasDisallowedSystemProxyForUrl,
         refreshNat64Prefixes: suspend () -> Unit = { refreshPlatformNat64PrefixesIfStale() },
         isAllowedContentType: (String?) -> Boolean = RemoteMediaPolicy::isAllowedMediaContentType,
+        truncateAtLimit: Boolean = false,
     ): HttpClient {
         val client = HttpClient(engine) {
             followRedirects = false
@@ -111,6 +115,7 @@ internal object SafeRemoteMediaHttpClient {
             hasDisallowedSystemProxy = hasDisallowedSystemProxy,
             refreshNat64Prefixes = refreshNat64Prefixes,
             isAllowedContentType = isAllowedContentType,
+            truncateAtLimit = truncateAtLimit,
         )
         return client
     }
@@ -151,6 +156,7 @@ internal object SafeRemoteMediaHttpClient {
     private fun wrapWithStreamingLimit(
         call: HttpClientCall,
         maxResponseBytes: Long,
+        truncateAtLimit: Boolean,
     ): HttpClientCall {
         val upstream: ByteReadChannel = call.response.rawContent
         val boundedChannel: ByteReadChannel = CoroutineScope(call.coroutineContext).writer(autoFlush = true) {
@@ -164,14 +170,25 @@ internal object SafeRemoteMediaHttpClient {
                         yield()
                         continue
                     }
-                    totalBytes += read
-                    if (totalBytes > maxResponseBytes) {
+                    if (totalBytes + read > maxResponseBytes) {
+                        if (truncateAtLimit) {
+                            val remaining = (maxResponseBytes - totalBytes).toInt()
+                            if (remaining > 0) {
+                                channel.writeFully(buffer, 0, remaining)
+                                channel.flush()
+                            }
+                            upstream.cancel(
+                                CancellationException("Remote media response reached $maxResponseBytes byte limit"),
+                            )
+                            break
+                        }
                         val err = IllegalArgumentException(
                             "Remote media response exceeded $maxResponseBytes byte streaming limit",
                         )
                         upstream.cancel(err)
                         throw err
                     }
+                    totalBytes += read
                     channel.writeFully(buffer, 0, read)
                     channel.flush()
                 }
@@ -195,6 +212,7 @@ internal object SafeRemoteMediaHttpClient {
         hasDisallowedSystemProxy: (String) -> Boolean,
         refreshNat64Prefixes: suspend () -> Unit,
         isAllowedContentType: (String?) -> Boolean,
+        truncateAtLimit: Boolean,
     ) {
         // Intercept BEFORE HttpReceivePipeline.Before so Ktor's default SaveBody plugin can never
         // eagerly buffer a redirect, disallowed Content-Type, or unbounded chunked response body
@@ -210,7 +228,7 @@ internal object SafeRemoteMediaHttpClient {
             }
 
             val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-            if (contentLength != null && (contentLength < 0L || contentLength > maxResponseBytes)) {
+            if (contentLength != null && (contentLength < 0L || (!truncateAtLimit && contentLength > maxResponseBytes))) {
                 cancelCall(response.call, "Oversized Content-Length header")
                 throw IllegalArgumentException(
                     "Remote media response exceeds $maxResponseBytes byte limit",
@@ -221,7 +239,7 @@ internal object SafeRemoteMediaHttpClient {
                 cancelCall(response.call, "Blocked remote media Content-Type")
                 throw IllegalArgumentException("Blocked remote media Content-Type: ${contentType ?: "none"}")
             }
-            proceedWith(wrapWithStreamingLimit(response.call, maxResponseBytes).response)
+            proceedWith(wrapWithStreamingLimit(response.call, maxResponseBytes, truncateAtLimit).response)
         }
 
         client.plugin(HttpSend).intercept { request ->

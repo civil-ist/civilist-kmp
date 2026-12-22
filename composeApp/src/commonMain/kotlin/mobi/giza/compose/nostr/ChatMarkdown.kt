@@ -607,7 +607,7 @@ object ChatMarkdown {
         val schemeLen = httpSchemeLengthAt(text, start)
         if (schemeLen < 0) return -1
         val afterScheme = start + schemeLen
-        if (afterScheme >= runEnd || text[afterScheme] == '/') return -1
+        if (afterScheme >= runEnd || text[afterScheme] in "/?:@#") return -1
         if (runEnd - start > MAX_LINK_URL_CHARS + 16) return -1
         val opens = IntArray(3)
         val closes = IntArray(3)

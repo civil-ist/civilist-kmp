@@ -4,14 +4,8 @@ import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
-import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
-import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
-import com.vitorpamplona.quartz.nip01Core.tags.people.PTag
-import com.vitorpamplona.quartz.nip59Giftwrap.rumors.RumorAssembler
-import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
-import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -138,6 +132,29 @@ class LinkPreviewSendJvmTest {
         }
     }
 
+    private suspend fun sealAndMeasureWraps(chatMessageId: Long, payloadId: String, senderKeys: KeyPair): List<Int> {
+        val payload = assertNotNull(db.giftWrapPayloadDao().getById(payloadId))
+        repository.sealGiftWrapPayload(payload, NostrSignerSync(senderKeys))
+        val wrapIds = db.broadcastNostrEventRequestDao()
+            .getByChatMessageId(chatMessageId)
+            .map { it.nostrEventId }
+            .distinct()
+        assertTrue(wrapIds.isNotEmpty(), "expected persisted gift wrap broadcast requests")
+        val wrapEvents = db.nostrEventDao().getNostrEventsByIds(wrapIds)
+        assertEquals(wrapIds.size, wrapEvents.size, "expected persisted GiftWrapEvent rows")
+        return wrapEvents.map { ev ->
+            GiftWrapEvent(
+                id = ev.id,
+                pubKey = ev.pubKey,
+                createdAt = ev.createdAt.epochSeconds,
+                kind = ev.kind,
+                tags = ev.tags,
+                content = ev.content,
+                sig = ev.sig,
+            ).toJson().encodeToByteArray().size
+        }
+    }
+
     @Test
     fun `NIP-17 send with long relay hint and disappearing messages stays within 64 KiB wrap budget`() = runBlocking<Unit> {
         val senderKeys = KeyPair()
@@ -174,37 +191,61 @@ class LinkPreviewSendJvmTest {
         )
 
         val line = db.chatMessageDao().getChatMessagesByChatRoomId(longRoomId).single()
+        val wrapSizes = sealAndMeasureWraps(
+            chatMessageId = line.chatMessage.id,
+            payloadId = line.chatMessage.giftWrapPayloadId!!,
+            senderKeys = senderKeys,
+        )
+        wrapSizes.forEach { wrapBytes ->
+            assertTrue(wrapBytes <= LinkPreviews.NIP17_WRAP_BUDGET_BYTES, "wrap was $wrapBytes bytes")
+        }
+    }
+
+    @Test
+    fun `NIP-17 self-only send with long relay hint and disappearing messages stays within 64 KiB wrap budget`() = runBlocking<Unit> {
+        val senderKeys = KeyPair()
+        val senderHex = senderKeys.pubKey.toHexKey()
+        val longHint = "wss://relay.example/" + "a".repeat(11_000)
+
+        db.nostrEventDao().upsert(NostrEvent(id = "a".repeat(64), pubKey = senderHex, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)))
+        db.profileDao().upsert(Profile(publicKey = senderHex, userName = "sender", nostrEventId = "a".repeat(64)))
+        val selfRoomId = "0".repeat(64)
+        val chatRoom = ChatRoom(id = selfRoomId, userPublicKey = senderHex, subject = null, description = null, mlsGroupState = null)
+        db.chatRoomDao().upsert(chatRoom)
+        val selfParticipant = Participant(
+            participantPublicKey = senderHex,
+            chatRoomId = selfRoomId,
+            relayHint = longHint,
+        )
+        db.participantDao().upsert(listOf(selfParticipant))
+        DisappearingSettingsStore(db).saveOverride(selfRoomId, DisappearingMessages.HOUR)
+
+        val localRoom = LocalChatRoom(
+            chatRoom = chatRoom,
+            localParticipants = listOf(LocalParticipant(participant = selfParticipant, profile = null)),
+        )
+        val text = "$url " + "x".repeat(9_100)
+        repository.sendChatMessage(
+            text = text,
+            localChatRoom = localRoom,
+            replyToEventId = null,
+            replyToMessageId = null,
+            linkPreview = LinkPreviews.LinkPreview(url = url, title = "The title", description = "About it"),
+        )
+
+        val line = db.chatMessageDao().getChatMessagesByChatRoomId(selfRoomId).single()
         val payload = assertNotNull(db.giftWrapPayloadDao().getById(line.chatMessage.giftWrapPayloadId!!))
-        val senderSigner = NostrSignerSync(senderKeys)
-        val rumor = RumorAssembler.assembleRumor<com.vitorpamplona.quartz.nip01Core.core.Event>(
-            pubKey = senderHex,
-            ev = EventTemplate(
-                createdAt = payload.createdAt.epochSeconds,
-                kind = payload.kind,
-                tags = payload.tags,
-                content = payload.content,
-            ),
+        assertFalse(
+            payload.tags.any { it.firstOrNull() == "p" && it.getOrNull(1)?.equals(senderHex, ignoreCase = true) == true },
+            "rumor p tags must still exclude self",
         )
-        val seal = senderSigner.sign<SealEvent>(
-            createdAt = TimeUtils.randomWithTwoDays(),
-            kind = SealEvent.KIND,
-            tags = emptyArray(),
-            content = senderSigner.nip44Encrypt(rumor.toJson(), bobHex),
+        val wrapSizes = sealAndMeasureWraps(
+            chatMessageId = line.chatMessage.id,
+            payloadId = payload.id,
+            senderKeys = senderKeys,
         )
-        val wrapCreatedAt = TimeUtils.randomWithTwoDays()
-        val rumorExpiry = DisappearingMessages.expirationOf(payload.tags, payload.createdAt.epochSeconds)
-        val wrapExpiry = DisappearingMessages.wrapExpiration(rumorExpiry, payload.createdAt.epochSeconds, wrapCreatedAt)
-        val wrapper = NostrSignerSync(KeyPair())
-        val wrap = wrapper.signNormal<GiftWrapEvent>(
-            createdAt = wrapCreatedAt,
-            kind = GiftWrapEvent.KIND,
-            tags = listOfNotNull(
-                PTag.assemble(bobHex, NormalizedRelayUrl(longHint)),
-                wrapExpiry?.let { arrayOf(DisappearingMessages.TAG, it.toString()) },
-            ).toTypedArray(),
-            content = wrapper.nip44Encrypt(seal.toJson(), bobHex),
-        )
-        val wrapBytes = wrap.toJson().encodeToByteArray().size
-        assertTrue(wrapBytes <= LinkPreviews.NIP17_WRAP_BUDGET_BYTES, "wrap was $wrapBytes bytes")
+        wrapSizes.forEach { wrapBytes ->
+            assertTrue(wrapBytes <= LinkPreviews.NIP17_WRAP_BUDGET_BYTES, "self wrap was $wrapBytes bytes")
+        }
     }
 }

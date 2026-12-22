@@ -1292,12 +1292,14 @@ class DatabaseChatRepository(
             } else {
                 0
             }
-            val maxOuterPTagBytes = localChatRoom.localParticipants
-                .filter { !it.participant.participantPublicKey.equals(localChatRoom.chatRoom.userPublicKey, ignoreCase = true) }
+            val wrapParticipants =
+                localChatRoom.localParticipants.map { it.participant } +
+                    database.participantDao().findParticipantsByChatRoomId(localChatRoom.chatRoom.id)
+            val maxOuterPTagBytes = wrapParticipants
                 .maxOfOrNull { p ->
                     val pTag = PTag.assemble(
-                        p.participant.participantPublicKey,
-                        p.participant.relayHint?.let { runCatching { NormalizedRelayUrl(it) }.getOrNull() },
+                        p.participantPublicKey,
+                        p.relayHint?.let { runCatching { NormalizedRelayUrl(it) }.getOrNull() },
                     )
                     mobi.giza.compose.nostr.LinkPreviews.serializedTagBytes(pTag) + 1
                 } ?: 0

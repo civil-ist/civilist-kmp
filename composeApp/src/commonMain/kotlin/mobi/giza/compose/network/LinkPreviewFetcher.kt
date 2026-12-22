@@ -163,13 +163,17 @@ class LinkPreviewFetcher(
          * The page up to and including `</head`, or as much as the client allows. Reading stops
          * there: nothing after the head is used, and most of a page's bytes come after it.
          */
-        internal suspend fun readHead(channel: io.ktor.utils.io.ByteReadChannel): ByteArray {
+        internal suspend fun readHead(
+            channel: io.ktor.utils.io.ByteReadChannel,
+            maxBytes: Int = RemoteMediaPolicy.MAX_PAGE_RESPONSE_BYTES.toInt(),
+        ): ByteArray {
             val out = ArrayList<ByteArray>()
             var total = 0
             val buffer = ByteArray(READ_BUFFER_BYTES)
             var tail = ByteArray(0)
-            while (!channel.isClosedForRead) {
-                val read = channel.readAvailable(buffer, 0, buffer.size)
+            while (total < maxBytes && !channel.isClosedForRead) {
+                val toRead = minOf(buffer.size, maxBytes - total)
+                val read = channel.readAvailable(buffer, 0, toRead)
                 if (read < 0) break
                 if (read == 0) {
                     yield()
