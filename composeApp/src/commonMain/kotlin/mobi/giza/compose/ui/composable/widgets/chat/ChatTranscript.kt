@@ -105,6 +105,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import mobi.giza.compose.resources.quoted_message_has_link_preview
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -1036,6 +1039,7 @@ fun ChatTranscript(
                                                             previewText = quoteSnippet,
                                                             accentColor = quoteAccentColor,
                                                             onClick = onJumpToQuote,
+                                                            hasLinkPreview = quotedMessage?.linkPreview != null,
                                                         )
                                                     }
 
@@ -1044,6 +1048,11 @@ fun ChatTranscript(
                                                             content = localChatMessage.chatMessage.content,
                                                             resolveName = viewModel::nameFor,
                                                         )
+                                                    }
+                                                    // docs/link-previews.md, Phase 4: the preview its sender carried, never fetched here.
+                                                    localChatMessage.linkPreview?.let { preview ->
+                                                        val uriHandler = LocalUriHandler.current
+                                                        LinkPreviewCard(preview = preview, onOpen = { uriHandler.openUri(preview.url) })
                                                     }
 
                                                     Row(
@@ -1856,6 +1865,7 @@ private fun QuotedReplyCard(
     previewText: String,
     accentColor: androidx.compose.ui.graphics.Color,
     onClick: (() -> Unit)?,
+    hasLinkPreview: Boolean = false,
 ) {
     val shape = RoundedCornerShape(MaterialTheme.spacing.space75)
     val containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
@@ -1883,13 +1893,28 @@ private fun QuotedReplyCard(
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
-                Text(
-                    text = previewText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // The quoted message carries a link preview, which the quote does not
+                    // repeat, so the icon says so out loud (docs/link-previews.md, Phase 6).
+                    if (hasLinkPreview) {
+                        Icon(
+                            Icons.Default.Link,
+                            contentDescription = stringResource(Res.string.quoted_message_has_link_preview),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Text(
+                        text = previewText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         }
     }

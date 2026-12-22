@@ -12,6 +12,9 @@ import mobi.giza.compose.ui.composable.navigation.routes.DeliveryReceiptsRoute
 import mobi.giza.compose.ui.composable.DeliveryReceiptsScreen
 import mobi.giza.compose.database.repository.DeliveryReceiptSettingsStore
 import mobi.giza.compose.ui.composable.DisappearingMessagesScreen
+import mobi.giza.compose.database.repository.LinkPreviewSettingsStore
+import mobi.giza.compose.ui.composable.navigation.routes.LinkPreviewSettingsRoute
+import mobi.giza.compose.ui.composable.LinkPreviewSettingsScreen
 import mobi.giza.compose.ui.composable.navigation.routes.HermesProfilesRoute
 import mobi.giza.compose.ui.composable.HermesProfilesScreen
 import mobi.giza.compose.ui.view.model.HermesProfilesViewModel
@@ -1063,6 +1066,14 @@ fun GizaNavHost(
                 DeliveryReceiptsScreen(
                     activeUserPublicKey = route.activeUserPublicKey,
                     store = remember(runtime) { DeliveryReceiptSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<LinkPreviewSettingsRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<LinkPreviewSettingsRoute>()
+                LinkPreviewSettingsScreen(
+                    activeUserPublicKey = route.activeUserPublicKey,
+                    store = remember(runtime) { LinkPreviewSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
                     onNavigateBack = { navController.popBackStack() },
                 )
             }

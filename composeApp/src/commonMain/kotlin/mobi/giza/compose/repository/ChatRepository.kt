@@ -448,6 +448,33 @@ interface ChatRepository {
         threadRootEventId = threadRootEventId,
     )
 
+    /** As above, with the link preview made while it was written. docs/link-previews.md, Phase 5. */
+    suspend fun sendChatMessage(
+        text: String,
+        localChatRoom: LocalChatRoom,
+        messageType: Kind = ChatMessageEvent.KIND,
+        directMessageRecipientPublicKey: HexKey? = null,
+        threadRootEventId: HexKey? = null,
+        replyToEventId: HexKey?,
+        replyToMessageId: Long?,
+        linkPreview: mobi.giza.compose.nostr.LinkPreviews.LinkPreview?,
+    ) = sendChatMessage(
+        text = text,
+        localChatRoom = localChatRoom,
+        messageType = messageType,
+        directMessageRecipientPublicKey = directMessageRecipientPublicKey,
+        threadRootEventId = threadRootEventId,
+        replyToEventId = replyToEventId,
+        replyToMessageId = replyToMessageId,
+    )
+
+    /** An identity's link preview setting. docs/link-previews.md, D7. */
+    fun observeChatPreferences(userPublicKey: HexKey): Flow<mobi.giza.compose.database.model.ChatPreferences> =
+        kotlinx.coroutines.flow.flowOf(mobi.giza.compose.database.model.ChatPreferences(userPublicKey))
+
+    /** Answers the one-time link preview notice; [turnOff] turns previews off as it does. */
+    suspend fun answerLinkPreviewNotice(userPublicKey: HexKey, turnOff: Boolean) = Unit
+
     /** Maps canonical NIP-59 rumor IDs -> local stored `GiftWrapPayload.id` for inbound NIP-17 chat lines. */
     fun observeNip17RumorAliasesByChatRoomId(chatRoomId: String): Flow<Map<HexKey, HexKey>> =
         kotlinx.coroutines.flow.flowOf(emptyMap())

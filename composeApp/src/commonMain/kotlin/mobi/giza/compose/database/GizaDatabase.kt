@@ -101,7 +101,9 @@ import mobi.giza.compose.database.dao.UnsignedNostrEventDao
 import mobi.giza.compose.database.dao.ZapDao
 import mobi.giza.compose.database.model.BroadcastNostrEventReceipt
 import mobi.giza.compose.database.model.BroadcastNostrEventRequest
+import mobi.giza.compose.database.model.ChatLinkPreview
 import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.ChatPreferences
 import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation
 import mobi.giza.compose.database.model.ChatMessageRecipient
 import mobi.giza.compose.database.migrations.DeliveryRecipientsMigrationSpec
@@ -247,7 +249,9 @@ internal class DeliveryReceiptDispatchRegistry {
         BroadcastNostrEventReceipt::class,
         BroadcastNostrEventRequest::class,
         Connection::class,
+        ChatLinkPreview::class,
         ChatMessage::class,
+        ChatPreferences::class,
         ChatMessageBroadcastNostrEventRequestRelation::class,
         ChatMessageBroadcastNostrEventReceiptRelation::class,
         ChatMessageRecipient::class,
@@ -342,7 +346,7 @@ internal class DeliveryReceiptDispatchRegistry {
         UnsignedNostrEvent::class,
         Zap::class
     ],
-    version = 68,
+    version = 70,
     autoMigrations = [
         // v2 only adds the DkgSession/DkgParticipantMessage tables, so Room can
         // generate the migration itself — nothing existing changes shape.
@@ -715,6 +719,12 @@ internal class DeliveryReceiptDispatchRegistry {
         // receipts between Giza devices in Marmot groups (docs/delivery-receipts.md, Phase 7). New
         // tables only; no setting row reads as off, and no ask row as not asking.
         AutoMigration(from = 67, to = 68),
+        // v69 adds `ChatLinkPreview`: a link preview its sender carried in a chat message's
+        // rumor, keyed by the rumor and cascading with it (docs/link-previews.md, Phase 3).
+        AutoMigration(from = 68, to = 69),
+        // v70 adds `ChatPreferences`: whether an identity generates link previews, and whether it
+        // has answered the notice that says what that costs (docs/link-previews.md, Phase 5).
+        AutoMigration(from = 69, to = 70),
     ]
 )
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -1022,6 +1032,7 @@ abstract class GizaDatabase: RoomDatabase() {
     abstract fun broadcastNostrEventRequestDao(): BroadcastNostrEventRequestDao
 
     abstract fun chatMessageDao(): ChatMessageDao
+    abstract fun chatPreferencesDao(): mobi.giza.compose.database.dao.ChatPreferencesDao
 
     abstract fun chatMessageBroadcastNostrEventRequestRelationDao(): ChatMessageBroadcastNostrEventRequestRelationDao
 
