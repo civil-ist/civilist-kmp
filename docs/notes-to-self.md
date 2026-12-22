@@ -398,6 +398,13 @@ and the restore are not run here. They move to the Phase 7 device run.
 - `persistInboundChatMessage` files our own kind 14 unless a line already exists under its rumor
   id, for **every** NIP-17 room. Such a line is filed with `isUserMessage = true` and a
   `ChatMessageNostrEventRelation` to the wrap it came in.
+- **Since merging `giza` (`5ef1a96c`):** `giza` had independently begun filing own-account
+  messages from another device. Its version of `persistInboundChatMessage` is the one kept,
+  because its checks are stronger: per-room lookups, the canonical rumor id, and a duplicate-wrap
+  check, all pinned by `Nip17SelfHistoryReconciliationJvmTest`. What this plan adds on top is the
+  optional `wrapEventId` and the link to the wrap. `LinkPreviewSendJvmTest` had asserted that a
+  self-only rumor leaves its author out of the `p` tags. It now asserts the D2 rule, and the
+  64 KiB wrap budget still holds with the tag included.
 - `DeliveryStatus.of(…, arrivedFromRelay)` gives such a line `Sent`, because a relay held it. It
   applies only to NIP-17 lines. A Marmot line is also linked to its kind 445, and the migration
   test for delivery recipients caught that.
