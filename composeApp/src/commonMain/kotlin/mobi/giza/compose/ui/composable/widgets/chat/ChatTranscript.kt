@@ -2,6 +2,14 @@ package mobi.giza.compose.ui.composable.widgets.chat
 
 import mobi.giza.compose.ui.composable.widgets.EmptyState
 import mobi.giza.compose.resources.notes_to_self_empty
+import mobi.giza.compose.resources.cancel
+import mobi.giza.compose.resources.notes_to_self_delete
+import mobi.giza.compose.resources.notes_to_self_delete_body
+import mobi.giza.compose.resources.notes_to_self_delete_title
+import mobi.giza.compose.resources.notes_to_self_could_not_delete
+import mobi.giza.compose.resources.notes_to_self_deleted
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import mobi.giza.compose.ui.composable.DisappearsIcon
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.foundation.BorderStroke
@@ -227,6 +235,30 @@ fun ChatTranscript(
     val nothingToSendAgainNotice = stringResource(Res.string.nothing_to_send_again)
     val couldNotSendAgainNotice = stringResource(Res.string.could_not_send_again)
     val reactionErrorNotice = stringResource(Res.string.could_not_update_reaction)
+    val noteDeletedNotice = stringResource(Res.string.notes_to_self_deleted)
+    val couldNotDeleteNoteNotice = stringResource(Res.string.notes_to_self_could_not_delete)
+
+    // A deleted note is gone from every device; the ciphertext on the relays is not, and the
+    // dialog says so rather than promise more (docs/notes-to-self.md, D8).
+    if (viewModel.confirmingDeletionOf != null) {
+        AlertDialog(
+            onDismissRequest = { viewModel.askToDelete(null) },
+            title = { Text(stringResource(Res.string.notes_to_self_delete_title)) },
+            text = { Text(stringResource(Res.string.notes_to_self_delete_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteConfirmedNote { result ->
+                            notify(if (result.getOrDefault(false)) noteDeletedNotice else couldNotDeleteNoteNotice)
+                        }
+                    }
+                ) { Text(stringResource(Res.string.notes_to_self_delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.askToDelete(null) }) { Text(stringResource(Res.string.cancel)) }
+            },
+        )
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1128,6 +1160,17 @@ fun ChatTranscript(
                                                             Icon(Icons.Default.Info, contentDescription = Decorative)
                                                         },
                                                         onClick = { viewModel.openDeliveryInfo(localChatMessage.chatMessage.id) },
+                                                    )
+                                                }
+                                                if (viewModel.localChatRoom.isNotesToSelf && localChatMessage.chatMessage.isUserMessage) {
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(stringResource(Res.string.notes_to_self_delete))
+                                                        },
+                                                        leadingIcon = {
+                                                            Icon(Icons.Default.Delete, contentDescription = Decorative)
+                                                        },
+                                                        onClick = { viewModel.askToDelete(localChatMessage.chatMessage) },
                                                     )
                                                 }
                                                 if (canReplyPrivately) {

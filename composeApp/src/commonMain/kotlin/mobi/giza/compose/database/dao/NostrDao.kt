@@ -119,6 +119,8 @@ import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
 import mobi.giza.compose.managers.GroupEcdhManager
 import mobi.giza.compose.managers.GroupDmReceiver
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import mobi.giza.compose.nostr.NotesToSelf
+import mobi.giza.compose.managers.NotesToSelfDeletion
 
 data class StoreNostrEventOutcome(
     val pendingDirectMessage: PendingMarmotDirectMessage? = null,
@@ -864,6 +866,18 @@ abstract class NostrDao(
                                 return@let
                             }
 
+                            // A note to self whose deletion reached this device first, as a restore
+                            // or a slow relay can arrange: never filed, and its wrap remembered so
+                            // no later sync opens it either (docs/notes-to-self.md, D8).
+                            if (isDeletedNoteToSelf(decryptedGiftWrapPayload, activeKeyPair)) {
+                                database.disappearingDao().dropOnArrival(
+                                    nostrEvent.id,
+                                    dropAfter = NotesToSelfDeletion.REMEMBERED_UNTIL,
+                                    tombstoneUntil = NotesToSelfDeletion.REMEMBERED_UNTIL,
+                                )
+                                return@let
+                            }
+
                             database.giftWrapPayloadDao().upsert(
                                 decryptedGiftWrapPayload
                             )
@@ -1333,6 +1347,18 @@ abstract class NostrDao(
                                     senderPublicKey = decryptedGiftWrapPayload.publicKey,
                                     tags = decryptedGiftWrapPayload.tags,
                                 )
+                                // The user deleting a note to self on another device (D8). Only
+                                // the owner's own kind 5, in their own notes room, deletes a note.
+                                val me = activeKeyPair.pubKey.toHex()
+                                if (decryptedGiftWrapPayload.publicKey.equals(me, ignoreCase = true) &&
+                                    NotesToSelf.isNotesRoomOf(decryptedGiftWrapPayload.chatRoomId, me)
+                                ) {
+                                    NotesToSelfDeletion.forget(
+                                        database = database,
+                                        chatRoomId = decryptedGiftWrapPayload.chatRoomId,
+                                        rumorIds = NotesToSelf.deletedIds(decryptedGiftWrapPayload.tags),
+                                    )
+                                }
                                 logger.d("Deletion: id=${decryptedGiftWrapPayload.id.take(8)}… applied")
                             } else {
                                 logger.w("Unsupported event: id=${decryptedGiftWrapPayload.id.take(8)}… kind=${decryptedGiftWrapPayload.kind}")
@@ -3074,6 +3100,15 @@ abstract class NostrDao(
                 ChatMessageNostrEventRelation(chatMessageId = chatMessageId, nostrEventId = wrapEventId)
             )
         }
+    }
+
+    /** Whether [payload] is a note to self of the active user's that they have since deleted (D8). */
+    private suspend fun isDeletedNoteToSelf(payload: GiftWrapPayload, activeKeyPair: KeyPair): Boolean {
+        if (payload.kind != ChatMessageEvent.KIND) return false
+        val me = activeKeyPair.pubKey.toHex()
+        if (!payload.publicKey.equals(me, ignoreCase = true)) return false
+        if (!NotesToSelf.isNotesRoomOf(payload.chatRoomId, me)) return false
+        return payload.rumorEventId() in NotesToSelfDeletion.deletedRumorIds(database, payload.chatRoomId, me)
     }
 
     /**

@@ -955,6 +955,11 @@
     <string name="notes_to_self_info_explanation">A note to self is encrypted to your key. It's saved once a relay has accepted it, and your other devices read it from there.</string>
     <string name="notes_to_self_storage">Where notes are kept</string>
     <string name="notes_to_self_storage_supporting">On this device and on your relays</string>
+    <string name="notes_to_self_delete">Delete</string>
+    <string name="notes_to_self_delete_title">Delete this note?</string>
+    <string name="notes_to_self_delete_body">It will be deleted from your devices. An encrypted copy may stay on your relays, but Giza won't show it again.</string>
+    <string name="notes_to_self_deleted">Note deleted</string>
+    <string name="notes_to_self_could_not_delete">Couldn't delete the note</string>
     <string name="notification_someone">Someone</string>
     <string name="notification_you">You</string>
     <string name="notification_more">%1$d more</string>

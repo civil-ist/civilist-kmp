@@ -8,10 +8,13 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
 import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
 import mobi.giza.compose.nostr.DeliveryStatus
 import mobi.giza.compose.nostr.DisappearingMessages
@@ -48,6 +51,7 @@ class NotesToSelfJvmTest {
     fun close() {
         deviceA.close()
         deviceB.close()
+        runCatching { deviceC.close() }
     }
 
     private fun repository(db: GizaDatabase) = DatabaseChatRepository(database = db, scope = CoroutineScope(Dispatchers.Unconfined))
@@ -208,5 +212,102 @@ class NotesToSelfJvmTest {
 
         val targets = deviceA.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestsByNostrEventId(wrap.id).map { it.relayURL }.toSet()
         assertEquals((Relays.DefaultDMRelayList.map { it.url } + "wss://mine.example/").toSet(), targets)
+    }
+
+    // -- Phase 4: deleting a note (D8) --
+
+    private val deviceC: GizaDatabase = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())
+
+    /** Seals [payload] on [db] and returns the wraps that sealing made. */
+    private suspend fun seal(db: GizaDatabase, payload: GiftWrapPayload): List<NostrEvent> {
+        fun wrapIds(seals: List<mobi.giza.compose.database.model.GiftWrapSeal>) = seals.mapNotNull { it.giftWrapMessageId }.toSet()
+        val before = wrapIds(db.giftWrapSealDao().getAllGiftWrapSeals())
+        repository(db).sealGiftWrapPayload(payload, NostrSignerSync(keys))
+        return (wrapIds(db.giftWrapSealDao().getAllGiftWrapSeals()) - before)
+            .map { assertNotNull(db.nostrEventDao().getNostrEventById(it)) }
+    }
+
+    /** Deletes [db]'s only note and returns the deletion's wrap, as a relay would hold it. */
+    private suspend fun deleteOnlyNote(db: GizaDatabase): NostrEvent {
+        val room = notesRoom(db)
+        val line = db.chatMessageDao().getChatMessagesByChatRoomId(room.chatRoom.id).single()
+        assertTrue(repository(db).deleteNoteToSelf(room, line.chatMessage))
+        val deletion = db.giftWrapPayloadDao().getByChatRoomAndKinds(room.chatRoom.id, listOf(DeletionRequestEvent.KIND)).single()
+        return seal(db, deletion).single()
+    }
+
+    /** Whether any table [db] has still holds [words]: the line, the payload, or a wrap's plaintext. */
+    private suspend fun holdsWords(db: GizaDatabase, words: String): Boolean {
+        val roomId = NotesToSelf.roomIdFor(user)
+        val lines = db.chatMessageDao().getChatMessagesByChatRoomId(roomId).any { it.chatMessage.content.contains(words) }
+        val payloads = db.giftWrapPayloadDao().getByChatRoomAndKinds(roomId, listOf(14)).any { it.content.contains(words) }
+        return lines || payloads
+    }
+
+    @Test
+    fun `deleting a note removes it here and, by its kind 5, on another device`() = runBlocking {
+        val note = writeNote(deviceA, "milk").single()
+        seedProfile(deviceB)
+        receive(deviceB, note)
+        assertTrue(holdsWords(deviceB, "milk"))
+
+        val deletion = deleteOnlyNote(deviceA)
+        assertFalse(holdsWords(deviceA, "milk"))
+        assertTrue(deviceA.disappearingDao().isTombstoned(note.id), "the note's wrap would be opened again on a sync")
+        // The deletion names the note's rumor, and is addressed to the author like every note.
+        val deletionPayload = deviceA.giftWrapPayloadDao().getByChatRoomAndKinds(NotesToSelf.roomIdFor(user), listOf(DeletionRequestEvent.KIND)).single()
+        assertEquals(listOf(user), deletionPayload.tags.filter { it[0] == "p" }.map { it[1] })
+        assertNull(deletionPayload.expiresAt, "the record of a deletion must last as long as the notes do")
+
+        receive(deviceB, deletion)
+        assertFalse(holdsWords(deviceB, "milk"))
+        assertTrue(deviceB.disappearingDao().isTombstoned(note.id))
+
+        // The note's own wrap, served again, files nothing.
+        receive(deviceB, note)
+        assertFalse(holdsWords(deviceB, "milk"))
+    }
+
+    @Test
+    fun `a deletion that arrives before its note means the note is never filed`() = runBlocking {
+        val note = writeNote(deviceA, "milk").single()
+        val deletion = deleteOnlyNote(deviceA)
+
+        seedProfile(deviceB)
+        receive(deviceB, deletion)
+        receive(deviceB, note)
+
+        assertFalse(holdsWords(deviceB, "milk"))
+        assertTrue(deviceB.chatMessageDao().getChatMessagesByChatRoomId(NotesToSelf.roomIdFor(user)).isEmpty())
+        assertTrue(deviceB.disappearingDao().isTombstoned(note.id))
+    }
+
+    @Test
+    fun `a restore that syncs a deleted note and its deletion shows nothing, in either order`() = runBlocking {
+        val note = writeNote(deviceA, "milk").single()
+        val deletion = deleteOnlyNote(deviceA)
+
+        seedProfile(deviceC)
+        receive(deviceC, note)
+        receive(deviceC, deletion)
+        receive(deviceC, note)
+        assertFalse(holdsWords(deviceC, "milk"))
+        assertTrue(deviceC.chatMessageDao().getChatMessagesByChatRoomId(NotesToSelf.roomIdFor(user)).isEmpty())
+        deviceC.close()
+    }
+
+    @Test
+    fun `only a note to self is deleted this way, and only the owner's kind 5 deletes one`() = runBlocking {
+        val alice = KeyPair()
+        val aliceHex = alice.pubKey.toHexKey()
+        seedProfile(deviceA)
+        deviceA.nostrEventDao().upsert(NostrEvent(id = aliceHex.take(63) + "f", pubKey = aliceHex, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)))
+        deviceA.profileDao().upsert(Profile(publicKey = aliceHex, userName = "alice", nostrEventId = aliceHex.take(63) + "f"))
+        val conversation = assertNotNull(deviceA.nostrNip17Dao().createNip17ChatRoom(user, listOf(aliceHex)))
+        repository(deviceA).sendChatMessage(text = "hi alice", localChatRoom = conversation)
+        val line = deviceA.chatMessageDao().getChatMessagesByChatRoomId(conversation.chatRoom.id).single()
+
+        assertFailsWith<IllegalArgumentException> { repository(deviceA).deleteNoteToSelf(conversation, line.chatMessage) }
+        assertEquals(1, deviceA.chatMessageDao().getChatMessagesByChatRoomId(conversation.chatRoom.id).size)
     }
 }

@@ -4,6 +4,7 @@ import androidx.room3.withWriteTransaction
 import mobi.giza.compose.repository.GroupMadeHere
 import mobi.giza.compose.repository.AdminRoom
 import mobi.giza.compose.nostr.NotesToSelf
+import mobi.giza.compose.managers.NotesToSelfDeletion
 import mobi.giza.compose.nostr.DisappearingMessages
 import mobi.giza.compose.nostr.GroupPost
 import mobi.giza.compose.nostr.GroupNostrProfile
@@ -1289,6 +1290,39 @@ class DatabaseChatRepository(
     override suspend fun observeUnsealedGiftWrapPayloads(publicKey: HexKey): Flow<List<GiftWrapPayload>> {
         return database.giftWrapPayloadDao().observeUnsealedGiftWrapPayloads(publicKey)
     }
+
+    override suspend fun deleteNoteToSelf(localChatRoom: LocalChatRoom, chatMessage: ChatMessage): Boolean =
+        database.withWriteTransaction {
+            val chatRoomId = localChatRoom.chatRoom.id
+            val userPublicKey = localChatRoom.chatRoom.userPublicKey
+            require(localChatRoom.isNotesToSelf) { "Only a note to self is deleted this way" }
+            require(chatMessage.chatRoomId == chatRoomId && chatMessage.isUserMessage) { "Not a note in $chatRoomId" }
+            val payloadId = chatMessage.giftWrapPayloadId ?: return@withWriteTransaction false
+            val note = database.giftWrapPayloadDao().getById(payloadId) ?: return@withWriteTransaction false
+            val rumorId = note.rumorEventId()
+
+            // The deletion first, so that a crash between the two leaves a note the other devices
+            // will still delete rather than one this device forgot and they keep.
+            val (createdAt, stampedTags, deletionId) = nextUniqueNip17Event(
+                chatRoomId = chatRoomId,
+                pubKey = userPublicKey,
+                kind = DeletionRequestEvent.KIND,
+                baseTags = NotesToSelf.deletionTags(userPublicKey, rumorId),
+                content = "",
+            )
+            database.giftWrapPayloadDao().upsert(
+                GiftWrapPayload(
+                    id = deletionId,
+                    kind = DeletionRequestEvent.KIND,
+                    tags = stampedTags,
+                    createdAt = Instant.fromEpochSeconds(createdAt),
+                    content = "",
+                    chatRoomId = chatRoomId,
+                    publicKey = userPublicKey,
+                )
+            )
+            NotesToSelfDeletion.forget(database, chatRoomId, setOf(rumorId)).isNotEmpty()
+        }
 
     override suspend fun sendAgain(chatMessageId: Long): Int = database.withWriteTransaction {
         val now = Clock.System.now()

@@ -81,6 +81,10 @@ class ChatMessageListViewModel(
     var deliveryInfoFor: Long? by mutableStateOf(null)
         private set
 
+    /** The note to self waiting on the person to confirm its deletion (docs/notes-to-self.md, D8). */
+    var confirmingDeletionOf: ChatMessage? by mutableStateOf(null)
+        private set
+
     /** The root `marmotInnerEventId` of the currently open Slack-style thread pane, or null. */
     var activeThreadRootEventId: HexKey? by mutableStateOf(null)
         private set
@@ -289,6 +293,22 @@ class ChatMessageListViewModel(
      * Sends a message's refused copies again, the same signed event (docs/delivery-receipts.md,
      * D7), and tells [onDone] how many attempts were queued or any failure.
      */
+    fun askToDelete(chatMessage: ChatMessage?) {
+        confirmingDeletionOf = chatMessage
+        openMessageActionsFor = null
+    }
+
+    /** Deletes the note being confirmed, on this device and, by a kind 5, on the user's others. */
+    fun deleteConfirmedNote(onDone: (Result<Boolean>) -> Unit) {
+        val note = confirmingDeletionOf ?: return
+        confirmingDeletionOf = null
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching { chatRepository.deleteNoteToSelf(localChatRoom, note) }
+                .onFailure { logger.e("Could not delete note ${note.id}", it) }
+            onDone(result)
+        }
+    }
+
     fun sendAgain(chatMessageId: Long, onDone: (Result<Int>) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             val result = runCatching { chatRepository.sendAgain(chatMessageId) }

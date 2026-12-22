@@ -72,7 +72,7 @@ class DisappearingSettingsStore(private val database: GizaDatabase) {
      * message's row exists, so there may be no room row worth reading yet.
      */
     fun isNotesToSelf(chatRoomId: String, userPublicKey: HexKey): Boolean =
-        chatRoomId.equals(NotesToSelf.roomIdOrNull(userPublicKey), ignoreCase = true)
+        NotesToSelf.isNotesRoomOf(chatRoomId, userPublicKey)
 
     /**
      * [tags] with the rumor's expiry under the room's policy: what every producer of a NIP-17

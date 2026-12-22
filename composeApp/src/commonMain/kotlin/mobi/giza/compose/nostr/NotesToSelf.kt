@@ -40,6 +40,10 @@ object NotesToSelf {
      */
     fun roomIdOrNull(userPublicKey: HexKey): HexKey? = runCatching { roomIdFor(userPublicKey) }.getOrNull()
 
+    /** Whether [chatRoomId] is [userPublicKey]'s notes room, for code holding only the two ids. */
+    fun isNotesRoomOf(chatRoomId: String, userPublicKey: HexKey): Boolean =
+        chatRoomId.equals(roomIdOrNull(userPublicKey), ignoreCase = true)
+
     /**
      * Whether [chatRoom] is its owner's notes to self (Phase 0, check 2).
      *
@@ -68,4 +72,19 @@ object NotesToSelf {
      * the chat list's own order -- newest activity first -- is untouched below it.
      */
     fun pinnedFirst(rooms: List<LocalChatRoom>): List<LocalChatRoom> = rooms.sortedBy { if (it.isNotesToSelf) 0 else 1 }
+
+    /**
+     * The tags of the kind 5 that deletes the note whose rumor id is [rumorId] (D8): addressed to
+     * the author like every note, naming the rumor, and saying it was a chat message. The same
+     * shape as quartz's `createDeletionNIP17` (Phase 0, check 8).
+     */
+    fun deletionTags(userPublicKey: HexKey, rumorId: HexKey): Array<Array<String>> = arrayOf(
+        arrayOf("p", userPublicKey),
+        arrayOf("e", rumorId.lowercase()),
+        arrayOf("k", "14"),
+    )
+
+    /** The rumor ids a kind 5's [tags] name. */
+    fun deletedIds(tags: Array<Array<String>>): Set<HexKey> =
+        tags.filter { it.size >= 2 && it[0] == "e" }.mapTo(HashSet()) { it[1].lowercase() }
 }

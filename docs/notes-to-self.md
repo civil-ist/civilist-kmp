@@ -479,6 +479,35 @@ reached from a fixture, and the room works in the two-pane layout.
 **Done when:** the four tests pass, and no table still holds the text after a delete (a jvmTest
 per table, as disappearing-messages did for the sweeper).
 
+**Built.**
+
+- **Different from the plan: no tombstone keyed on the rumor id.** The kind 5 is kept like any
+  note, because its policy is the notes room's, Off by default. Its row is the record that the note
+  was deleted. `NotesToSelfDeletion.deletedRumorIds` reads it back, and a device restored from the
+  recovery code fetches it with the notes. There is no new table and no migration.
+- A deleted note's wraps are added to the existing `ExpiredGiftWrap` until 9999-12-31
+  (`REMEMBERED_UNTIL`), so a re-sync never opens them. Every device holds the same single wrap
+  for a note, because a note is sealed only to its author.
+- `DatabaseChatRepository.deleteNoteToSelf` queues the kind 5 first, and then forgets the note
+  through `DisappearingDao.sweepPayload`. That is the sweeper's own hard delete: the payload, its
+  wraps and seals, the line, and the reactions. The order means a crash in between leaves a note
+  that the other devices still delete. It refuses any room that is not a note to self.
+- Inbound, a kind 5 deletes a note only when it is the owner's own, in the owner's own notes
+  room. A note whose deletion is already on file is dropped on arrival (`dropOnArrival`, until
+  `REMEMBERED_UNTIL`) before its payload is stored.
+- The message menu has **Delete** for notes only. An `AlertDialog` shows D8's sentence, and
+  `rememberNotifier` reports "Note deleted" or "Couldn't delete the note".
+- A reply quoting a deleted note shows the existing "Original message unavailable". Quotes are
+  resolved from the live transcript, so the text has nowhere to come from. No new string was
+  added.
+- Tests in `NotesToSelfJvmTest`:
+  - deleting on one device deletes on the other, and the tombstones hold;
+  - a deletion that arrives first means the note is never filed;
+  - a restore shows nothing, in either order;
+  - the call refuses a conversation.
+  
+  After a delete, each test checks the chat line and the payload for the words.
+
 ### Phase 5: the lock and screen privacy
 
 - The "Lock notes to self" setting, and re-authentication on opening the room (D9). This means
