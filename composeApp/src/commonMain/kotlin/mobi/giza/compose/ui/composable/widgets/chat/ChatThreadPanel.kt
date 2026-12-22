@@ -49,6 +49,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -524,6 +525,11 @@ private fun ThreadMessageCard(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
+                        // docs/link-previews.md, Phase 4: the preview its sender carried, never fetched here.
+                        localChatMessage.linkPreview?.let { preview ->
+                            val uriHandler = LocalUriHandler.current
+                            LinkPreviewCard(preview = preview, onOpen = { uriHandler.openUri(preview.url) })
+                        }
                     }
                 }
             } else {
@@ -566,6 +572,11 @@ private fun ThreadMessageCard(
                                     content = localChatMessage.chatMessage.content,
                                     resolveName = viewModel::nameFor,
                                 )
+                            }
+                            // docs/link-previews.md, Phase 4: the preview its sender carried, never fetched here.
+                            localChatMessage.linkPreview?.let { preview ->
+                                val uriHandler = LocalUriHandler.current
+                                LinkPreviewCard(preview = preview, onOpen = { uriHandler.openUri(preview.url) })
                             }
 
                             Text(

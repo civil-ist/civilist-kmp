@@ -32,6 +32,19 @@ fun Instant.toFormattedTimeAndDateString(): String {
     )
 }
 
+/** A day, without the time: a link preview's publication date (docs/link-previews.md). */
+fun Instant.toFormattedDateString(): String {
+    return toLocalDateTime(TimeZone.currentSystemDefault()).date.format(
+        LocalDate.Format {
+            day()
+            char(' ')
+            monthName(MonthNames.ENGLISH_ABBREVIATED)
+            char(' ')
+            year()
+        }
+    )
+}
+
 /**
  * A chat list's clock: the least that still says which line is newer.
  *

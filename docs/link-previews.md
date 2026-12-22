@@ -551,6 +551,25 @@ filed as before. Where it differs from the plan:
 **Done when:** a stored preview shows as a card on Android, desktop and iOS, in both themes and all
 three contrast levels.
 
+**Built.** `widgets/chat/LinkPreviewCard.kt` draws the card under the text in the transcript's
+bubble and in both of the thread panel's layouts. It also takes an optional `onDismiss`, which
+draws the ✕ the composer needs in Phase 5. Where it differs from the plan:
+
+- **The card is `surface` with an `outlineVariant` hairline**, not a tonal container matched to
+  each bubble. The bubbles are `surfaceContainerHighest` in the transcript and
+  `surfaceContainerLow` or `surfaceContainerHigh` in the thread panel, and `surface` stands apart
+  from all three. `ColorSchemeContrastTest` gains "onSurfaceVariant on surface" for the
+  description and the domain, and it passes in all six schemes. `onSurface` on `surface` was
+  already checked.
+- **The thumbnail is decoded with Compose's own `decodeToImageBitmap`**, not Coil. The bytes are
+  already in memory, so there is nothing to fetch, and Coil's disk cache can never be involved.
+- **Long-press is unchanged.** The card is its own target, so a tap opens the link, and the
+  bubble's menu is reached from the text as before.
+
+`LinkPreviewCardJvmTest` has 2 cases: the three layouts with their label and tap target, and the
+composer's ✕. `m3Audit` shows no new counts. iOS was compiled for this phase only as far as common
+code goes, since this machine is not a Mac.
+
 ### Phase 5: sending
 
 - **Settings.**
