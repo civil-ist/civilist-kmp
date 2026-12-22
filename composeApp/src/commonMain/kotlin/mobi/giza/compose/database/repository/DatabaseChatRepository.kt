@@ -24,6 +24,7 @@ import mobi.giza.compose.nostr.DeliveryReceipt
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import mobi.giza.compose.ui.view.model.matchesSigningRequest
+import mobi.giza.compose.managers.AccountDevicesActivationResult
 import mobi.giza.compose.managers.AdminGovernance
 import mobi.giza.compose.managers.GovernanceGate
 import mobi.giza.compose.managers.PromotionManager
@@ -1882,6 +1883,9 @@ class DatabaseChatRepository(
     override suspend fun disbandChatRoom(localChatRoom: LocalChatRoom) {
         database.marmotOutboundDao().disband(localChatRoom)
     }
+
+    override suspend fun activateAccountDevices(localChatRoom: LocalChatRoom): AccountDevicesActivationResult =
+        database.marmotOutboundDao().activateAccountDevices(localChatRoom)
 
     override suspend fun softDeleteChatRoom(
         chatRoom: ChatRoom,

@@ -181,10 +181,33 @@ sealed interface ChatRoomDetailUIState {
          * two is not news. docs/remove-convenient-groups.md, Phase 5.
          */
         val soleAdminName: String? = null,
+        /**
+         * Whether this room requires `marmot.group.account-devices.v1` (`0x800d`), is eligible
+         * to turn it on, or why it cannot synchronize across linked devices.
+         */
+        val multiDeviceStatus: MultiDeviceRoomStatus = MultiDeviceRoomStatus.NotApplicable,
     ): ChatRoomDetailUIState
 
     data class Error(
         val message: String
     ): ChatRoomDetailUIState
     data object Loading: ChatRoomDetailUIState
+}
+
+sealed interface MultiDeviceRoomStatus {
+    data object NotApplicable : MultiDeviceRoomStatus
+
+    data object LegacyUnsynchronized : MultiDeviceRoomStatus
+
+    data object Active : MultiDeviceRoomStatus
+
+    data class EligibleForAdmin(val governed: Boolean) : MultiDeviceRoomStatus
+
+    data class Unavailable(val reason: Reason) : MultiDeviceRoomStatus {
+        enum class Reason {
+            NOT_ADMIN,
+            MEMBERS_NOT_READY,
+            DEVICE_LIMIT_EXCEEDED,
+        }
+    }
 }

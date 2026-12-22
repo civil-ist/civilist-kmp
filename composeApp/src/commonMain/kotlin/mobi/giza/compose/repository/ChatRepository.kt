@@ -23,6 +23,7 @@ import mobi.giza.compose.database.model.Participant
 import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.MarmotReindexReport
+import mobi.giza.compose.managers.AccountDevicesActivationResult
 import mobi.giza.compose.managers.MarmotGroupCreation
 import mobi.giza.compose.managers.SubgroupManager
 import mobi.giza.compose.nostr.GroupNostrProfile
@@ -656,6 +657,12 @@ interface ChatRepository {
      */
     suspend fun disbandChatRoom(localChatRoom: LocalChatRoom)
 
+    /**
+     * Enables `marmot.group.account-devices.v1` (`0x800d`) for an eligible current-profile room,
+     * either directly by commit or via a governance quorum proposal when governed.
+     */
+    suspend fun activateAccountDevices(localChatRoom: LocalChatRoom): AccountDevicesActivationResult
+
     suspend fun softDeleteChatRoom(
         chatRoom: ChatRoom,
         onCompletion: () -> Unit
@@ -895,6 +902,9 @@ interface ChatRepository {
             override suspend fun askToBeRepaired(localChatRoom: LocalChatRoom): String? = null
 
             override suspend fun disbandChatRoom(localChatRoom: LocalChatRoom) = Unit
+
+            override suspend fun activateAccountDevices(localChatRoom: LocalChatRoom): AccountDevicesActivationResult =
+                AccountDevicesActivationResult.ACTIVATED
 
             override suspend fun softDeleteChatRoom(
                 chatRoom: ChatRoom,
