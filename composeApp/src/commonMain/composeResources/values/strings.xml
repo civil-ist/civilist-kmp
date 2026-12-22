@@ -1445,4 +1445,20 @@
     <string name="device_auth_context_changed">Account or app state changed during authorization; action stopped for safety.</string>
     <string name="device_auth_failed">Local authorization failed.</string>
     <string name="device_action_failed">Couldn't complete device action. Please retry.</string>
+    <string name="multi_device_support">Multi-device support</string>
+    <string name="multi_device_support_active">Enabled for this chat</string>
+    <string name="multi_device_support_legacy">Not available for legacy chats. This chat cannot sync across linked devices.</string>
+    <string name="multi_device_support_eligible">Off. Turn on so linked devices can join this chat.</string>
+    <string name="multi_device_support_eligible_governed">Off. Propose turning on multi-device support for the group to sign.</string>
+    <string name="multi_device_support_not_admin">Off. Only an admin can turn this on.</string>
+    <string name="multi_device_support_members_not_ready">Off. Waiting for all members to update before this can be turned on.</string>
+    <string name="multi_device_support_device_limit">Off. An account in this chat exceeds the linked-device limit.</string>
+    <string name="multi_device_enable_confirm_title">Enable multi-device support?</string>
+    <string name="multi_device_enable_confirm_body">Once enabled, multi-device support cannot be turned off for this chat. Members will be able to add their own linked devices to this chat.</string>
+    <string name="multi_device_enable_confirm_body_governed">Once enabled, multi-device support cannot be turned off for this chat. This will ask the group's quorum to sign the change.</string>
+    <string name="multi_device_enable_action">Enable</string>
+    <string name="multi_device_propose_action">Propose</string>
+    <string name="multi_device_enabled_snackbar">Multi-device support enabled for this chat</string>
+    <string name="multi_device_proposed_snackbar">Proposed multi-device support to the group</string>
+    <string name="multi_device_enable_failed">Couldn't enable multi-device support</string>
 </resources>

@@ -27,7 +27,10 @@ import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.MarmotReindexReport
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.types.ShareStanding
+import mobi.giza.compose.managers.AccountDevicesActivationResult
 import mobi.giza.compose.managers.AdminGovernance
+import mobi.giza.compose.managers.GovernanceGate
+import mobi.giza.compose.managers.MarmotGroupFactory
 import mobi.giza.compose.managers.WalletRefusal
 import mobi.giza.compose.nostr.MarmotProfile
 import mobi.giza.compose.repository.ChatRepository
@@ -36,6 +39,7 @@ import mobi.giza.compose.ui.composable.navigation.routes.HomeRoute
 import mobi.giza.compose.ui.composable.navigation.routes.Route
 import mobi.giza.compose.ui.view.state.ChatRoomDetailUIState
 import mobi.giza.compose.ui.view.state.GovernanceStatus
+import mobi.giza.compose.ui.view.state.MultiDeviceRoomStatus
 import mobi.giza.compose.ui.view.state.SharesSummary
 import mobi.giza.compose.ui.view.state.RotationPreview
 
@@ -123,6 +127,33 @@ class ChatRoomDetailViewModel(
                 // docs/robust-group-admins.md, Phase 4.
                 val uninvitedFounders = chatRepository.uninvitedFounders(localChatRoom)
 
+                val multiDeviceStatus = when {
+                    localChatRoom.chatRoom.mlsGroupState == null || !roomIsOpen -> MultiDeviceRoomStatus.NotApplicable
+                    localChatRoom.chatRoom.marmotProfile() == MarmotProfile.LEGACY ->
+                        MultiDeviceRoomStatus.LegacyUnsynchronized
+                    group == null -> MultiDeviceRoomStatus.NotApplicable
+                    else -> when (MarmotGroupFactory.accountDevicesActivationBlocker(group)) {
+                        MarmotGroupFactory.AccountDevicesBlocker.ALREADY_ACTIVE -> MultiDeviceRoomStatus.Active
+                        MarmotGroupFactory.AccountDevicesBlocker.LEGACY_PROFILE -> MultiDeviceRoomStatus.LegacyUnsynchronized
+                        null -> if (canGovern) {
+                            MultiDeviceRoomStatus.EligibleForAdmin(governed = GovernanceGate.isGoverned(group))
+                        } else {
+                            MultiDeviceRoomStatus.Unavailable(MultiDeviceRoomStatus.Unavailable.Reason.NOT_ADMIN)
+                        }
+                        MarmotGroupFactory.AccountDevicesBlocker.MEMBER_NOT_ADVERTISING,
+                        MarmotGroupFactory.AccountDevicesBlocker.LEAF_CARRIES_DATA -> if (!canGovern) {
+                            MultiDeviceRoomStatus.Unavailable(MultiDeviceRoomStatus.Unavailable.Reason.NOT_ADMIN)
+                        } else {
+                            MultiDeviceRoomStatus.Unavailable(MultiDeviceRoomStatus.Unavailable.Reason.MEMBERS_NOT_READY)
+                        }
+                        MarmotGroupFactory.AccountDevicesBlocker.ACCOUNT_DEVICE_LIMIT -> if (!canGovern) {
+                            MultiDeviceRoomStatus.Unavailable(MultiDeviceRoomStatus.Unavailable.Reason.NOT_ADMIN)
+                        } else {
+                            MultiDeviceRoomStatus.Unavailable(MultiDeviceRoomStatus.Unavailable.Reason.DEVICE_LIMIT_EXCEEDED)
+                        }
+                    }
+                }
+
                 ChatRoomDetailUIState.Loaded(
                     localChatRoom = localChatRoom,
                     groupKeyState = groupKeyState,
@@ -178,6 +209,7 @@ class ChatRoomDetailViewModel(
                         nostrRepository.getProfileWithPublicKey(publicKey)?.humanReadableNameOrPubkey()
                             ?: publicKey.take(SHORTENED_PUBLIC_KEY_LENGTH)
                     },
+                    multiDeviceStatus = multiDeviceStatus,
                 )
             }
             localChatRoom?.let { observeShares(it.chatRoom.id) }
@@ -409,6 +441,26 @@ class ChatRoomDetailViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val failure = chatRepository.rotateSharesWithout(offer.localChatRoom, offer.memberPublicKey)
             viewModelScope.launch(Dispatchers.Main) { onDone(failure) }
+        }
+    }
+
+    /** Enables `0x800d` account-devices requirement for [localChatRoom], or proposes it to the group quorum. */
+    fun activateAccountDevices(
+        localChatRoom: LocalChatRoom,
+        onDone: (AccountDevicesActivationResult) -> Unit,
+        onFailed: (String?) -> Unit = {},
+    ) {
+        if (isActionPending.value) return
+        isActionPending.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val outcome = runCatching { chatRepository.activateAccountDevices(localChatRoom) }
+            val failure = outcome.exceptionOrNull()
+            if (failure is CancellationException) throw failure
+            initiateChatRoomDetail()
+            viewModelScope.launch(Dispatchers.Main) {
+                isActionPending.value = false
+                outcome.onSuccess(onDone).onFailure { onFailed(it.message) }
+            }
         }
     }
 
