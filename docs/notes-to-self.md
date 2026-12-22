@@ -7,8 +7,11 @@ message addressed to its own author, so it needs no new protocol. Most of the pl
 that this case exposes in today's NIP-17 path. The rest covers keeping notes off the screen
 when they should not be on it. Notes are stored on the device like every other chat.
 
-Written against `c38186f6` on 2026-12-22. **Not built.** Nothing here is behind a flag yet.
-Phase 0 decides whether one is needed.
+Written against `c38186f6` on 2026-12-22. **Built, Phases 0 to 6**, on
+`claude/secure-notes-to-self-321386`, one commit per phase, with each phase's record below it.
+Phase 5 is partly built: Giza has no app lock to ask for yet. The device run (Phase 7) has not
+been done. It is **not behind a flag.** One change reaches beyond notes: Phase 2 files your own
+messages from another device in every NIP-17 conversation (D3).
 
 Read [disappearing-messages.md](./disappearing-messages.md) and
 [delivery-receipts.md](./delivery-receipts.md) first. This plan changes how both of them treat a
@@ -593,6 +596,31 @@ A device run, written up under this phase as previous plans have done:
 
 **Done when:** each step's result is written down, and any failure has an issue or a follow-up
 phase.
+
+**Not done.** The run needs two phones and a desktop, and it was not available where Phases 0 to 6
+were built. What stands in for it until then:
+
+- Two-database tests in jvmTest (`NotesToSelfJvmTest`) cover what steps 1 to 4 exercise. Each
+  database seals real wraps, which are handed to the other through `NostrDao.storeNostrEvent`.
+  The tests cover both directions, a redelivery, deleting in either order, and a third device
+  standing in for a restore. What they cannot cover is a relay: whether
+  `ephemeral.mantra.press` keeps a note across its own restarts (Phase 0, check 5), and whether
+  `Nip17Filters.history` reaches old notes on a real relay.
+- At `6083d095`: `./gradlew :composeApp:compileDebugKotlinAndroid :composeApp:jvmTest
+  :composeApp:m3Audit` is green, with 366 test classes and 2,728 tests. `brand-audit` and
+  `wallet-audit` pass.
+- Not compiled anywhere: the iOS target. The only iOS source added is a one-line no-op actual
+  (`KeepOffScreenCaptures.ios.kt`).
+
+Still to do on devices, in the order above:
+
+- Steps 1 to 4 against the real relay.
+- Step 5. The notes override is local to each device, so a one-hour expiry set on the phone does
+  not reach the desktop. Each device follows its own setting, as disappearing-messages D4 does
+  for every room.
+- Step 6, with a remote signer.
+- Step 7, in Bennu. Phase 0 predicts an empty notes room there.
+- Step 8 on Android.
 
 ## What this does not do
 
