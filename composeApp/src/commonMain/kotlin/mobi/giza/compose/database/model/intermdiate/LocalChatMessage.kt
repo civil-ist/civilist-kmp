@@ -89,6 +89,14 @@ data class LocalChatMessage(
             sharedEventId = chatMessage.marmotGroupEventId,
             acceptedEventIds = acceptedEventIds,
             attempts = attempts,
+            // An own NIP-17 line linked to a wrap with no send attempt here came in from a relay:
+            // another device of the user's wrote it. A line this device sent gets its attempts in
+            // the same step that links it. A Marmot line's link is to its kind 445, and says
+            // nothing of the kind.
+            arrivedFromRelay = chatMessage.isUserMessage &&
+                chatMessage.giftWrapPayloadId != null &&
+                chatMessage.marmotGroupEventId == null &&
+                chatMessageNostrEventRelation != null,
         )
 
     /** Where each recipient's copy has got to, for the message info sheet. */

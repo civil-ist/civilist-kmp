@@ -347,6 +347,23 @@ changes them.
 **Done when:** jvmTest is green, and the pinning tests fail in exactly the places Phases 2 and 3
 will change.
 
+**Built**, in `58aa19c5`.
+
+- `NotesToSelf` (`nostr/NotesToSelf.kt`) has `roomIdFor`, `roomIdOrNull`, `isNotesToSelf` and
+  `receiverKeys`. `roomIdFor` caches the last answer, because the chat list asks once per row.
+- **Different from the plan:** `isNotesToSelf` tests the room's id, not its member rows: a
+  NIP-17 room with `id == deriveChatRoomId({user})`. That id already means the members are
+  `{user}`, no participant rows are needed, and every device gets the same answer, including
+  one that has not loaded the rows yet. A subject does not stop a room being notes, because a
+  subject cannot add a member. A key that is not on the curve (seen in migration fixtures)
+  answers no rather than throwing.
+- `DisappearingMessages.policyFor` takes `isNotesToSelf`.
+- `LocalChatRoom` draws the room as `Res.string.notes_to_self`. `notification_note_to_self` says
+  the same.
+- `NotesToSelfTest` (commonTest) covers the rules. `NotesToSelfJvmTest` uses two in-memory
+  databases with one key and pins today's behaviour: no `p` tag, and nothing filed on the
+  second device.
+
 ### Phase 2: send to yourself, and file what your other devices sent
 
 - `sendChatMessage` uses `NotesToSelf.receiverTags` (D2).
@@ -368,6 +385,35 @@ will change.
 **Done when:** two installs of one profile see each other's notes, in both directions, on the
 e2e harness ([e2e-harness.md](./e2e-harness.md)), and a fresh install from the recovery code sees
 notes written before it existed.
+
+**Built.** What was checked is two in-memory databases holding one key, exchanging the real wraps
+each sealed through `NostrDao.storeNostrEvent`. That is everything but the relay. The e2e harness
+and the restore are not run here. They move to the Phase 7 device run.
+
+- `nip17ReceiverTags` is the one builder of a NIP-17 rumor's `p` tags. `sendChatMessage`'s copy of
+  the loop and its TODO are gone, and reactions go through it too.
+- `persistInboundChatMessage` files our own kind 14 unless a line already exists under its rumor
+  id, for **every** NIP-17 room. Such a line is filed with `isUserMessage = true` and a
+  `ChatMessageNostrEventRelation` to the wrap it came in.
+- `DeliveryStatus.of(…, arrivedFromRelay)` gives such a line `Sent`, because a relay held it. It
+  applies only to NIP-17 lines. A Marmot line is also linked to its kind 445, and the migration
+  test for delivery recipients caught that.
+- `GiftWrapPayload.participantPTags` keeps one tag per person.
+- `DisappearingSettingsStore` decides notes by room id in `policyFor`, and adds `observePolicy`
+  (the hourglass and the notice) and `observeRoomDefault` (the setting's "Use default" row, which
+  reads Off in notes). The two screens no longer combine the flows themselves.
+- `Nip17Filters.history` (limit 1,000) is queued as a negentropy request on the user's DM relays
+  whenever the notes room is opened (`ChatMessageListViewModel.scheduleSynchronization`).
+- Tests in `NotesToSelfJvmTest`:
+  - the author is in the rumor's `p` tag, and the room id is unchanged;
+  - a second device files the note as the user's own, and its tick says sent;
+  - notes travel in both directions;
+  - nothing is filed twice when a wrap comes back or is delivered again;
+  - a conversation's own half reaches a second device;
+  - notes are Off under an Hour identity default, and an override still applies;
+  - a note's wrap goes to the defaults plus the user's own 10050.
+  
+  `DeliveryStatusTest` covers the arrived rule.
 
 ### Phase 3: the screens
 

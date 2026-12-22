@@ -8,7 +8,14 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
+import mobi.giza.compose.nostr.DeliveryStatus
+import mobi.giza.compose.nostr.DisappearingMessages
+import mobi.giza.compose.nostr.Relays
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -95,22 +102,111 @@ class NotesToSelfJvmTest {
         assertEquals(listOf(user), wraps.single().tags.filter { it[0] == "p" }.map { it[1] })
     }
 
-    // -- Pinned at Phase 1: today's behaviour, which Phase 2 changes. --
-
     @Test
-    fun `today a note's rumor names nobody`() = runBlocking {
+    fun `a note's rumor names its author`() = runBlocking {
         writeNote(deviceA, "milk")
         val payload = onlyNote(deviceA, notesRoom(deviceA))
-        assertTrue(payload.tags.none { it[0] == "p" }, "the rumor carries a p tag: ${payload.tags.map { it.toList() }}")
+        assertEquals(listOf(user), payload.tags.filter { it[0] == "p" }.map { it[1] })
+        // The room id is derived from author and p tags together, so naming the author moves nothing.
+        assertEquals(NotesToSelf.roomIdFor(user), payload.aggregatedParticipantsPublicKey())
     }
 
     @Test
-    fun `today a second device files nothing of what the first wrote`() = runBlocking {
+    fun `a second device files what the first wrote, as the user's own and saved`() = runBlocking {
         val wrap = writeNote(deviceA, "milk").single()
         seedProfile(deviceB)
         receive(deviceB, wrap)
 
         val room = assertNotNull(deviceB.chatRoomDao().findChatRoomById(NotesToSelf.roomIdFor(user)))
-        assertTrue(deviceB.chatMessageDao().getChatMessagesByChatRoomId(room.chatRoom.id).isEmpty())
+        assertTrue(room.isNotesToSelf)
+        assertEquals(listOf(user), room.localParticipants.map { it.participant.participantPublicKey })
+        val line = deviceB.chatMessageDao().getChatMessagesByChatRoomId(room.chatRoom.id).single()
+        assertEquals("milk", line.chatMessage.content)
+        assertTrue(line.chatMessage.isUserMessage)
+        assertEquals(DeliveryStatus.Sent(0, 0), line.deliveryStatus)
+    }
+
+    @Test
+    fun `notes travel both ways`() = runBlocking {
+        val fromA = writeNote(deviceA, "from a").single()
+        val fromB = writeNote(deviceB, "from b").single()
+        receive(deviceA, fromB)
+        receive(deviceB, fromA)
+
+        for (db in listOf(deviceA, deviceB)) {
+            val lines = db.chatMessageDao().getChatMessagesByChatRoomId(NotesToSelf.roomIdFor(user))
+            assertEquals(setOf("from a", "from b"), lines.map { it.chatMessage.content }.toSet())
+            assertTrue(lines.all { it.chatMessage.isUserMessage })
+        }
+    }
+
+    @Test
+    fun `a note coming back to the device that wrote it, or arriving twice, files nothing more`() = runBlocking {
+        val wrap = writeNote(deviceA, "milk").single()
+        receive(deviceA, wrap)
+        assertEquals(1, deviceA.chatMessageDao().getChatMessagesByChatRoomId(NotesToSelf.roomIdFor(user)).size)
+
+        seedProfile(deviceB)
+        receive(deviceB, wrap)
+        receive(deviceB, wrap)
+        assertEquals(1, deviceB.chatMessageDao().getChatMessagesByChatRoomId(NotesToSelf.roomIdFor(user)).size)
+    }
+
+    @Test
+    fun `in a conversation too, a second device files the user's own half`() = runBlocking {
+        val alice = KeyPair().pubKey.toHexKey()
+        seedProfile(deviceA)
+        deviceA.nostrEventDao().upsert(NostrEvent(id = alice.take(63) + "f", pubKey = alice, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)))
+        deviceA.profileDao().upsert(Profile(publicKey = alice, userName = "alice", nostrEventId = alice.take(63) + "f"))
+        val room = assertNotNull(deviceA.nostrNip17Dao().createNip17ChatRoom(user, listOf(alice)))
+        val repository = repository(deviceA)
+        repository.sendChatMessage(text = "hi alice", localChatRoom = room)
+        repository.sealGiftWrapPayload(onlyNote(deviceA, room), NostrSignerSync(keys))
+        val ownCopy = deviceA.giftWrapSealDao().getAllGiftWrapSeals()
+            .map { assertNotNull(deviceA.nostrEventDao().getNostrEventById(assertNotNull(it.giftWrapMessageId))) }
+            .single { wrap -> wrap.tags.any { it[0] == "p" && it[1] == user } }
+
+        seedProfile(deviceB)
+        receive(deviceB, ownCopy)
+
+        val line = deviceB.chatMessageDao().getChatMessagesByChatRoomId(room.chatRoom.id).single()
+        assertEquals("hi alice", line.chatMessage.content)
+        assertTrue(line.chatMessage.isUserMessage)
+    }
+
+    @Test
+    fun `notes are kept by default on every device, and a chosen expiry still applies`() = runBlocking {
+        val store = DisappearingSettingsStore(deviceA)
+        store.saveDefault(user, DisappearingMessages.HOUR)
+        val room = notesRoom(deviceA)
+        assertEquals(DisappearingMessages.OFF, store.policyFor(room.chatRoom.id, user))
+
+        repository(deviceA).sendChatMessage(text = "kept", localChatRoom = room)
+        assertNull(onlyNote(deviceA, room).expiresAt)
+
+        store.saveOverride(room.chatRoom.id, DisappearingMessages.HOUR)
+        assertEquals(DisappearingMessages.HOUR, store.policyFor(room.chatRoom.id, user))
+    }
+
+    @Test
+    fun `a note goes to the defaults and to the user's own DM relays`() = runBlocking {
+        seedProfile(deviceA)
+        val relayList = NostrSignerSync(keys).signNormal<Event>(
+            createdAt = 1_000L,
+            kind = DmRelayListEvent.KIND,
+            tags = arrayOf(arrayOf("relay", "wss://mine.example")),
+            content = "",
+        )
+        deviceA.nostrEventDao().upsert(
+            NostrEvent(
+                id = relayList.id, pubKey = relayList.pubKey, kind = relayList.kind, tags = relayList.tags,
+                content = relayList.content, sig = relayList.sig, createdAt = Instant.fromEpochSeconds(relayList.createdAt),
+            )
+        )
+
+        val wrap = writeNote(deviceA, "milk").single()
+
+        val targets = deviceA.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestsByNostrEventId(wrap.id).map { it.relayURL }.toSet()
+        assertEquals((Relays.DefaultDMRelayList.map { it.url } + "wss://mine.example/").toSet(), targets)
     }
 }

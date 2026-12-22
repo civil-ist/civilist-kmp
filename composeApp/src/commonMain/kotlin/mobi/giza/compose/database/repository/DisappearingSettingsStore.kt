@@ -5,10 +5,13 @@ import com.vitorpamplona.quartz.nip01Core.core.Kind
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.DisappearingSetting
 import mobi.giza.compose.nostr.DisappearingMessages
+import mobi.giza.compose.nostr.NotesToSelf
 
 /**
  * How long what a person writes lasts: their default, and a conversation's override.
@@ -47,7 +50,29 @@ class DisappearingSettingsStore(private val database: GizaDatabase) {
 
     /** The policy a message queued now in [chatRoomId] by [userPublicKey] is stamped with. */
     suspend fun policyFor(chatRoomId: String, userPublicKey: HexKey): Long =
-        DisappearingMessages.policyFor(database.disappearingDao().getRoomOverride(chatRoomId), defaultFor(userPublicKey))
+        DisappearingMessages.policyFor(
+            roomOverride = database.disappearingDao().getRoomOverride(chatRoomId),
+            identityDefault = defaultFor(userPublicKey),
+            isNotesToSelf = isNotesToSelf(chatRoomId, userPublicKey),
+        )
+
+    /** [policyFor] as it changes, for the screens: the hourglass, the notice, the setting. */
+    fun observePolicy(chatRoomId: String, userPublicKey: HexKey): Flow<Long> =
+        combine(observeOverride(chatRoomId), observeDefault(userPublicKey)) { override, default ->
+            DisappearingMessages.policyFor(override, default, isNotesToSelf(chatRoomId, userPublicKey))
+        }
+
+    /** What "follow the default" means in [chatRoomId]: Off in a note to self, else the identity's. */
+    fun observeRoomDefault(chatRoomId: String, userPublicKey: HexKey): Flow<Long> =
+        if (isNotesToSelf(chatRoomId, userPublicKey)) flowOf(DisappearingMessages.OFF) else observeDefault(userPublicKey)
+
+    /**
+     * Whether [chatRoomId] is [userPublicKey]'s notes to self (docs/notes-to-self.md, D4). By id:
+     * a Marmot room's id is its group's and never this derivation, and this is asked before a
+     * message's row exists, so there may be no room row worth reading yet.
+     */
+    fun isNotesToSelf(chatRoomId: String, userPublicKey: HexKey): Boolean =
+        chatRoomId.equals(NotesToSelf.roomIdOrNull(userPublicKey), ignoreCase = true)
 
     /**
      * [tags] with the rumor's expiry under the room's policy: what every producer of a NIP-17

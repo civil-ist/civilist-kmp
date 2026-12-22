@@ -668,6 +668,27 @@ class ChatMessageListViewModel(
                 )
             }
 
+            if (localChatRoom.isNotesToSelf) {
+                // A note to self is kept, so it can be older than anything the inbox's bound
+                // reaches on a new device (docs/notes-to-self.md, Phase 0, check 6).
+                val userPublicKey = localChatRoom.chatRoom.userPublicKey
+                val historyFilter = Nip17Filters.history(userPublicKey)
+                nostrRepository.queueNegentropySynchronizeRequest(
+                    chatRepository.getDmRelaysForPublicKey(userPublicKey).map { relay ->
+                        NegentropySynchronizeRequest(
+                            id = NegentropySynchronizeRequest.computeId(
+                                relayURL = relay.url,
+                                synchronizationFilter = historyFilter,
+                            ),
+                            purpose = "notes-history",
+                            synchronizationFilter = historyFilter,
+                            relayURL = relay.url,
+                            level = 0,
+                        )
+                    }
+                )
+            }
+
             if (localChatRoom.chatRoom.mlsGroupState == null) {
                 localChatRoom.localParticipants.filter { it.participant.participantPublicKey != localChatRoom.chatRoom.userPublicKey }.forEach { recipients ->
 

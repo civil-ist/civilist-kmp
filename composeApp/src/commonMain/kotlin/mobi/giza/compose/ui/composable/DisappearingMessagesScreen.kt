@@ -155,7 +155,7 @@ fun DisappearingMessagesScreen(
         if (chatRoomId == null) {
             store.observeDefault(activeUserPublicKey).map { default -> DisappearingUIState.Loaded(default, default) }
         } else {
-            combine(store.observeOverride(chatRoomId), store.observeDefault(activeUserPublicKey)) { override, default ->
+            combine(store.observeOverride(chatRoomId), store.observeRoomDefault(chatRoomId, activeUserPublicKey)) { override, default ->
                 DisappearingUIState.Loaded(override, default)
             }
         }
@@ -327,9 +327,7 @@ fun DisappearsIcon(expiresAt: Instant) {
 @Composable
 fun DisappearingTimerAction(chatRoomId: String, userPublicKey: String, store: DisappearingSettingsStore, onOpen: () -> Unit) {
     val policy by remember(chatRoomId, userPublicKey) {
-        combine(store.observeOverride(chatRoomId), store.observeDefault(userPublicKey)) { override, default ->
-            DisappearingMessages.policyFor(override, default)
-        }
+        store.observePolicy(chatRoomId, userPublicKey)
     }.collectAsState(initial = DisappearingMessages.OFF)
     if (policy == DisappearingMessages.OFF) return
     IconButton(onClick = onOpen) {
@@ -349,9 +347,7 @@ fun DisappearingNotice(chatRoomId: String, userPublicKey: String, store: Disappe
     val scope = rememberCoroutineScope()
     val shown by remember(chatRoomId) { store.observeNoticeShown(chatRoomId) }.collectAsState(initial = true)
     val policy by remember(chatRoomId, userPublicKey) {
-        combine(store.observeOverride(chatRoomId), store.observeDefault(userPublicKey)) { override, default ->
-            DisappearingMessages.policyFor(override, default)
-        }
+        store.observePolicy(chatRoomId, userPublicKey)
     }.collectAsState(initial = DisappearingMessages.OFF)
     if (shown || policy == DisappearingMessages.OFF) return
 

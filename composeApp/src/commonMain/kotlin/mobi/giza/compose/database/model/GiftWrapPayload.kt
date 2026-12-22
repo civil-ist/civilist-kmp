@@ -121,7 +121,10 @@ data class GiftWrapPayload(
             }
         )
 
-        return pTags
+        // One per person. A PTag's equality includes its relay hint, so a note to self -- whose
+        // `p` tag names its author with whatever hint the sender had -- would otherwise yield the
+        // author twice, and two Participant rows for one person (docs/notes-to-self.md, Phase 0).
+        return pTags.distinctBy { it.pubKey.lowercase() }.toSet()
     } catch (e: Throwable) {
         logger.e("Failed to get pTags", e)
         return emptySet()
