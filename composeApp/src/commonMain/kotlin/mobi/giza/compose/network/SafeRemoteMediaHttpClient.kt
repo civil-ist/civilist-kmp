@@ -37,7 +37,8 @@ import kotlinx.coroutines.yield
  * - No automatic engine redirects; up to [RemoteMediaPolicy.MAX_REDIRECTS] manually validated
  *   redirects with immediate cancellation of intermediate redirect responses
  * - Strict connect/socket/request timeouts
- * - Strict Content-Type allowlist (rejecting missing/blank or non-image types)
+ * - Strict Content-Type allowlist (rejecting missing/blank or non-image types by default; the
+ *   link-preview page client of [createPageClient] admits HTML instead)
  * - Both `Content-Length` header check AND streaming byte ceiling ([RemoteMediaPolicy.MAX_IMAGE_RESPONSE_BYTES])
  *   so chunked or length-less responses cannot exhaust memory or disk cache
  */
@@ -50,6 +51,7 @@ internal object SafeRemoteMediaHttpClient {
         maxResponseBytes: Long = RemoteMediaPolicy.MAX_IMAGE_RESPONSE_BYTES,
         hasDisallowedSystemProxy: (String) -> Boolean = ::hasDisallowedSystemProxyForUrl,
         refreshNat64Prefixes: suspend () -> Unit = { refreshPlatformNat64PrefixesIfStale() },
+        isAllowedContentType: (String?) -> Boolean = RemoteMediaPolicy::isAllowedMediaContentType,
     ): HttpClient {
         val client = createPlatformSafeRemoteMediaClient(resolvePublicIps)
         installGuards(
@@ -59,9 +61,31 @@ internal object SafeRemoteMediaHttpClient {
             maxResponseBytes = maxResponseBytes,
             hasDisallowedSystemProxy = hasDisallowedSystemProxy,
             refreshNat64Prefixes = refreshNat64Prefixes,
+            isAllowedContentType = isAllowedContentType,
         )
         return client
     }
+
+    /**
+     * The client a link preview reads a page with: every guard above, but HTML in place of
+     * images and a smaller ceiling, since only the page's `<head>` is wanted.
+     * docs/link-previews.md, D6.
+     */
+    fun createPageClient(
+        resolvePublicIps: suspend (String) -> List<String> = ::resolvePublicRemoteMediaIps,
+    ): HttpClient = create(
+        resolvePublicIps = resolvePublicIps,
+        maxResponseBytes = RemoteMediaPolicy.MAX_PAGE_RESPONSE_BYTES,
+        isAllowedContentType = RemoteMediaPolicy::isAllowedPageContentType,
+    )
+
+    /** The client a link preview fetches its image with: images only, and at most 2 MiB. D6. */
+    fun createPreviewImageClient(
+        resolvePublicIps: suspend (String) -> List<String> = ::resolvePublicRemoteMediaIps,
+    ): HttpClient = create(
+        resolvePublicIps = resolvePublicIps,
+        maxResponseBytes = RemoteMediaPolicy.MAX_PREVIEW_IMAGE_RESPONSE_BYTES,
+    )
 
     internal fun createWithEngine(
         engine: HttpClientEngine,
@@ -69,6 +93,7 @@ internal object SafeRemoteMediaHttpClient {
         maxResponseBytes: Long = RemoteMediaPolicy.MAX_IMAGE_RESPONSE_BYTES,
         hasDisallowedSystemProxy: (String) -> Boolean = ::hasDisallowedSystemProxyForUrl,
         refreshNat64Prefixes: suspend () -> Unit = { refreshPlatformNat64PrefixesIfStale() },
+        isAllowedContentType: (String?) -> Boolean = RemoteMediaPolicy::isAllowedMediaContentType,
     ): HttpClient {
         val client = HttpClient(engine) {
             followRedirects = false
@@ -85,6 +110,7 @@ internal object SafeRemoteMediaHttpClient {
             maxResponseBytes = maxResponseBytes,
             hasDisallowedSystemProxy = hasDisallowedSystemProxy,
             refreshNat64Prefixes = refreshNat64Prefixes,
+            isAllowedContentType = isAllowedContentType,
         )
         return client
     }
@@ -168,6 +194,7 @@ internal object SafeRemoteMediaHttpClient {
         maxResponseBytes: Long,
         hasDisallowedSystemProxy: (String) -> Boolean,
         refreshNat64Prefixes: suspend () -> Unit,
+        isAllowedContentType: (String?) -> Boolean,
     ) {
         // Intercept BEFORE HttpReceivePipeline.Before so Ktor's default SaveBody plugin can never
         // eagerly buffer a redirect, disallowed Content-Type, or unbounded chunked response body
@@ -190,9 +217,9 @@ internal object SafeRemoteMediaHttpClient {
                 )
             }
             val contentType = response.headers[HttpHeaders.ContentType]
-            if (!RemoteMediaPolicy.isAllowedMediaContentType(contentType)) {
+            if (!isAllowedContentType(contentType)) {
                 cancelCall(response.call, "Blocked remote media Content-Type")
-                throw IllegalArgumentException("Blocked non-image remote media Content-Type")
+                throw IllegalArgumentException("Blocked remote media Content-Type: ${contentType ?: "none"}")
             }
             proceedWith(wrapWithStreamingLimit(response.call, maxResponseBytes).response)
         }

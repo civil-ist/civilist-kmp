@@ -449,6 +449,32 @@ or WebP size from its header. Where it differs from the plan:
 **Done when:** the fetcher returns a `LinkPreview` inside the budgets for the fixtures, and `null`
 for every adversarial case, on desktop and Android.
 
+**Built.** `SafeRemoteMediaHttpClient` takes its content-type check as a parameter and gains
+`createPageClient()` (HTML, 512 KiB) and `createPreviewImageClient()` (images, 2 MiB). Every other
+guard is unchanged, and `RemoteMediaSecurityJvmTest` passes as it was. `network/PageHead.kt` is
+the head scanner, `network/LinkPreviewFetcher.kt` the fetcher with its cache and
+`availability()`, and `network/Thumbnails.kt` the encoder: Skia on desktop, `BitmapFactory` on
+Android, a stub on iOS. Where it differs from the plan:
+
+- **The fixtures are inline** in `LinkPreviewFetcherJvmTest`, as short heads written for the test
+  rather than copies of real pages, which would have brought other people's markup into the repo.
+  They cover the same cases: Open Graph, Twitter only, `<title>` only, a relative image, Latin-1
+  declared both in the header and in a `<meta charset>`, and an undecodable charset.
+- **A head that runs past 512 KiB still gives a preview** from what was read. The ceiling bounds
+  what is read, and refusing the page as well would buy nothing.
+- **The encoder shrinks further than planned.** At 600 px a busy image rarely fits 12 KiB, even at
+  low quality. The encoder tries qualities 80 down to 30 at each size, and the edge shrinks by a
+  quarter up to five times, to about 140 px, before the image is given up. A page's typical cover
+  image fits at around 300 to 450 px.
+- **Images are fetched with an `Accept` of JPEG, PNG, WebP and GIF.** An SVG that a server sends
+  anyway fails to decode and leaves the preview without an image.
+
+`LinkPreviewFetcherJvmTest` has 11 cases, and uses the real hardened clients over a scripted
+engine and real Skia encoding. They include: a redirect to `127.0.0.1` that is never contacted; an
+`og:image` pointing at a private host, a `data:` URI or `javascript:`; a PNG declaring
+100,000 x 100,000; an SVG; EXIF with GPS that does not survive re-encoding; the request headers;
+1 MiB after `</head>` that is never read; 10,000 `<meta>` tags; and the two cache lifetimes.
+
 ### Phase 3: storage, and receiving
 
 - **A new `ChatLinkPreview` entity**, keyed by the rumor's id (Phase 0, check 3). It has two
