@@ -65,4 +65,19 @@ class NotesToSelfTest {
         assertEquals(listOf(notes, a, b), NotesToSelf.pinnedFirst(listOf(a, b, notes)).toList())
         assertEquals(listOf(a, b), NotesToSelf.pinnedFirst(listOf(a, b)))
     }
+
+    @Test
+    fun `a message is saved to notes only where that keeps faith with its sender`() {
+        fun can(isOwn: Boolean, expires: Boolean, inNotes: Boolean = false, type: String = "message", content: String = "milk") =
+            NotesToSelf.canSaveToNotes(inNotes, type, content, isOwn, expires)
+
+        // The three cases D11 names.
+        assertTrue(can(isOwn = true, expires = true), "the user's own words are theirs to keep")
+        assertTrue(can(isOwn = false, expires = false), "a message never meant to disappear may be kept")
+        assertFalse(can(isOwn = false, expires = true), "keeping it would undo the sender's choice")
+        // And what is not a message to save at all.
+        assertFalse(can(isOwn = true, expires = false, inNotes = true), "it is a note already")
+        assertFalse(can(isOwn = false, expires = false, type = "dkg"), "a ceremony's line is nobody's words")
+        assertFalse(can(isOwn = true, expires = false, content = " "))
+    }
 }

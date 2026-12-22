@@ -2,6 +2,11 @@ package mobi.giza.compose.ui.composable.widgets.chat
 
 import mobi.giza.compose.ui.composable.widgets.EmptyState
 import mobi.giza.compose.resources.notes_to_self_empty
+import mobi.giza.compose.resources.could_not_save_to_notes_to_self
+import mobi.giza.compose.resources.saved_to_notes_to_self
+import mobi.giza.compose.resources.save_to_notes_to_self
+import mobi.giza.compose.nostr.NotesToSelf
+import androidx.compose.material.icons.filled.EditNote
 import mobi.giza.compose.ui.composable.ClipboardExpiry
 import mobi.giza.compose.resources.cancel
 import mobi.giza.compose.resources.notes_to_self_delete
@@ -236,6 +241,8 @@ fun ChatTranscript(
     val nothingToSendAgainNotice = stringResource(Res.string.nothing_to_send_again)
     val couldNotSendAgainNotice = stringResource(Res.string.could_not_send_again)
     val reactionErrorNotice = stringResource(Res.string.could_not_update_reaction)
+    val savedToNotesNotice = stringResource(Res.string.saved_to_notes_to_self)
+    val couldNotSaveToNotesNotice = stringResource(Res.string.could_not_save_to_notes_to_self)
     val noteDeletedNotice = stringResource(Res.string.notes_to_self_deleted)
     val couldNotDeleteNoteNotice = stringResource(Res.string.notes_to_self_could_not_delete)
 
@@ -1164,6 +1171,32 @@ fun ChatTranscript(
                                                             Icon(Icons.Default.Info, contentDescription = Decorative)
                                                         },
                                                         onClick = { viewModel.openDeliveryInfo(localChatMessage.chatMessage.id) },
+                                                    )
+                                                }
+                                                if (NotesToSelf.canSaveToNotes(
+                                                        isInNotesRoom = viewModel.localChatRoom.isNotesToSelf,
+                                                        messageType = localChatMessage.chatMessage.messageType,
+                                                        content = localChatMessage.chatMessage.content,
+                                                        isOwn = localChatMessage.chatMessage.isUserMessage,
+                                                        expires = localChatMessage.chatMessage.expiresAt != null,
+                                                    )
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(stringResource(Res.string.save_to_notes_to_self))
+                                                        },
+                                                        leadingIcon = {
+                                                            Icon(Icons.Default.EditNote, contentDescription = Decorative)
+                                                        },
+                                                        onClick = {
+                                                            val plain = formatChatMessageForClipboard(
+                                                                content = localChatMessage.chatMessage.content,
+                                                                resolveName = viewModel::nameFor,
+                                                            )
+                                                            viewModel.saveToNotes(plain) { result ->
+                                                                notify(if (result.isSuccess) savedToNotesNotice else couldNotSaveToNotesNotice)
+                                                            }
+                                                        },
                                                     )
                                                 }
                                                 if (viewModel.localChatRoom.isNotesToSelf && localChatMessage.chatMessage.isUserMessage) {

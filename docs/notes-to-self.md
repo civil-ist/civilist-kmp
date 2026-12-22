@@ -560,6 +560,23 @@ What is built:
 **Done when:** the rule in D11 is pinned for each of the three cases: your own message, a
 non-expiring message, and an expiring one.
 
+**Built.**
+
+- `NotesToSelf.canSaveToNotes` is the D11 rule. It also requires a plain message
+  (`ChatMessage.TYPE_MESSAGE`) with words, outside the notes room, so a ceremony's line is never
+  offered. In a Marmot room, `expiresAt` is the group's retention, so the group's choice is kept
+  the same way.
+- **Different from the plan: the words only, with no reply tag to the original.** A reply tag
+  would point at a message in another room. The notes room can never resolve it, so it would
+  always show "Original message unavailable", which is noise and hides the note's own text.
+  `ChatMessageListViewModel.saveToNotes` writes `formatChatMessageForClipboard`'s text as a new
+  note, the same text Copy would give.
+- The outcome is reported as "Saved to notes to self" or "Couldn't save to notes to self". The
+  notifier has no action slot, so the snackbar does not open the room. The pinned row is one tap
+  away.
+- Tests: `NotesToSelfTest` covers the three cases and the lines that are never offered.
+  `compileDebugKotlinAndroid` is clean and `m3-audit` passes.
+
 ### Phase 7: the record, and devices
 
 A device run, written up under this phase as previous plans have done:

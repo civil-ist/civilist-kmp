@@ -2,6 +2,7 @@ package mobi.giza.compose.nostr
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.concurrent.Volatile
+import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 
@@ -87,4 +88,21 @@ object NotesToSelf {
     /** The rumor ids a kind 5's [tags] name. */
     fun deletedIds(tags: Array<Array<String>>): Set<HexKey> =
         tags.filter { it.size >= 2 && it[0] == "e" }.mapTo(HashSet()) { it[1].lowercase() }
+
+    /**
+     * Whether a message may be saved into notes to self (D11): words someone wrote, in a room that
+     * is not the notes room, and either the user's own or one that was never meant to disappear.
+     * Keeping a message its sender set to disappear would undo the sender's choice
+     * (docs/disappearing-messages.md, D1), so the offer is absent rather than disabled.
+     */
+    fun canSaveToNotes(
+        isInNotesRoom: Boolean,
+        messageType: String,
+        content: String,
+        isOwn: Boolean,
+        expires: Boolean,
+    ): Boolean = !isInNotesRoom &&
+        messageType == ChatMessage.TYPE_MESSAGE &&
+        content.isNotBlank() &&
+        (isOwn || !expires)
 }

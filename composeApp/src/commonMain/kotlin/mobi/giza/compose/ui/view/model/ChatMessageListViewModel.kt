@@ -293,6 +293,23 @@ class ChatMessageListViewModel(
      * Sends a message's refused copies again, the same signed event (docs/delivery-receipts.md,
      * D7), and tells [onDone] how many attempts were queued or any failure.
      */
+    /**
+     * Writes [text] as a new note to self (docs/notes-to-self.md, D11). The words only: a reply tag
+     * would point at a message in another room, which the notes room can never resolve.
+     */
+    fun saveToNotes(text: String, onDone: (Result<Unit>) -> Unit) {
+        openMessageActionsFor = null
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val notes = checkNotNull(chatRepository.createNip17ChatRoom(localChatRoom.chatRoom.userPublicKey, emptyList())) {
+                    "No notes room"
+                }
+                chatRepository.sendChatMessage(text = text, localChatRoom = notes)
+            }.onFailure { logger.e("Could not save to notes to self", it) }
+            onDone(result)
+        }
+    }
+
     fun askToDelete(chatMessage: ChatMessage?) {
         confirmingDeletionOf = chatMessage
         openMessageActionsFor = null

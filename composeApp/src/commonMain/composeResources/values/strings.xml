@@ -960,6 +960,9 @@
     <string name="notes_to_self_delete_body">It will be deleted from your devices. An encrypted copy may stay on your relays, but Giza won't show it again.</string>
     <string name="notes_to_self_deleted">Note deleted</string>
     <string name="notes_to_self_could_not_delete">Couldn't delete the note</string>
+    <string name="save_to_notes_to_self">Save to notes to self</string>
+    <string name="saved_to_notes_to_self">Saved to notes to self</string>
+    <string name="could_not_save_to_notes_to_self">Couldn't save to notes to self</string>
     <string name="notification_someone">Someone</string>
     <string name="notification_you">You</string>
     <string name="notification_more">%1$d more</string>
