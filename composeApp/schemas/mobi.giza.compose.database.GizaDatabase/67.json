@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 67,
-    "identityHash": "ad3c2e4506d04e7a778fa9c68b77c7d7",
+    "identityHash": "42b3f099f4f9b9a8915cc231674fe8b3",
     "entities": [
       {
         "tableName": "BroadcastNostrEventReceipt",
@@ -281,120 +281,6 @@
         ]
       },
       {
-        "tableName": "ChatLinkPreview",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `marmotInnerEventId` TEXT, `giftWrapPayloadId` TEXT, `url` TEXT NOT NULL, `title` TEXT NOT NULL, `description` TEXT, `publishedAt` INTEGER, `imageMime` TEXT, `imageBytes` BLOB, `imageWidth` INTEGER, `imageHeight` INTEGER, PRIMARY KEY(`id`), FOREIGN KEY(`marmotInnerEventId`) REFERENCES `MarmotInnerEvent`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`giftWrapPayloadId`) REFERENCES `GiftWrapPayload`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
-        "fields": [
-          {
-            "fieldPath": "id",
-            "columnName": "id",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "marmotInnerEventId",
-            "columnName": "marmotInnerEventId",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "giftWrapPayloadId",
-            "columnName": "giftWrapPayloadId",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "url",
-            "columnName": "url",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "title",
-            "columnName": "title",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "description",
-            "columnName": "description",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "publishedAt",
-            "columnName": "publishedAt",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "imageMime",
-            "columnName": "imageMime",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "imageBytes",
-            "columnName": "imageBytes",
-            "affinity": "BLOB"
-          },
-          {
-            "fieldPath": "imageWidth",
-            "columnName": "imageWidth",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "imageHeight",
-            "columnName": "imageHeight",
-            "affinity": "INTEGER"
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "id"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_ChatLinkPreview_marmotInnerEventId",
-            "unique": false,
-            "columnNames": [
-              "marmotInnerEventId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_ChatLinkPreview_marmotInnerEventId` ON `${TABLE_NAME}` (`marmotInnerEventId`)"
-          },
-          {
-            "name": "index_ChatLinkPreview_giftWrapPayloadId",
-            "unique": false,
-            "columnNames": [
-              "giftWrapPayloadId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_ChatLinkPreview_giftWrapPayloadId` ON `${TABLE_NAME}` (`giftWrapPayloadId`)"
-          }
-        ],
-        "foreignKeys": [
-          {
-            "table": "MarmotInnerEvent",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "marmotInnerEventId"
-            ],
-            "referencedColumns": [
-              "id"
-            ]
-          },
-          {
-            "table": "GiftWrapPayload",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "giftWrapPayloadId"
-            ],
-            "referencedColumns": [
-              "id"
-            ]
-          }
-        ]
-      },
-      {
         "tableName": "ChatMessage",
         "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `senderPublicKey` TEXT NOT NULL, `isUserMessage` INTEGER NOT NULL, `giftWrapPayloadId` TEXT, `marmotGroupEventId` TEXT, `marmotInnerEventId` TEXT, `chatRoomId` TEXT NOT NULL, `replyToMessageId` INTEGER, `replyToEventId` TEXT, `quotedMessageId` INTEGER, `threadRootEventId` TEXT, `content` TEXT NOT NULL, `messageType` TEXT NOT NULL, `directMessageRecipientPublicKey` TEXT, `expiresAt` INTEGER, `frostSigningSessionId` TEXT, `dkgSessionId` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `savedAt` INTEGER NOT NULL, `viewedAt` INTEGER, `deletedAt` INTEGER, FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`giftWrapPayloadId`) REFERENCES `GiftWrapPayload`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`marmotGroupEventId`) REFERENCES `MarmotGroupEvent`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`marmotInnerEventId`) REFERENCES `MarmotInnerEvent`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
@@ -599,36 +485,6 @@
             ]
           }
         ]
-      },
-      {
-        "tableName": "ChatPreferences",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`userPublicKey` TEXT NOT NULL, `generateLinkPreviews` INTEGER NOT NULL, `linkPreviewNoticeAnswered` INTEGER NOT NULL, PRIMARY KEY(`userPublicKey`))",
-        "fields": [
-          {
-            "fieldPath": "userPublicKey",
-            "columnName": "userPublicKey",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "generateLinkPreviews",
-            "columnName": "generateLinkPreviews",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "linkPreviewNoticeAnswered",
-            "columnName": "linkPreviewNoticeAnswered",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "userPublicKey"
-          ]
-        }
       },
       {
         "tableName": "ChatMessageBroadcastNostrEventRequestRelation",
@@ -3181,7 +3037,7 @@
       },
       {
         "tableName": "GroupDmMessage",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`rumorId` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `conversationId` TEXT NOT NULL, `senderPublicKey` TEXT NOT NULL, `rumorJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `outgoing` INTEGER NOT NULL, `wrapId` TEXT, `signingSessionId` TEXT, `readAt` INTEGER, `filedAt` INTEGER NOT NULL, `expiresAt` INTEGER, PRIMARY KEY(`rumorId`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`rumorId` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `conversationId` TEXT NOT NULL, `senderPublicKey` TEXT NOT NULL, `rumorJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `outgoing` INTEGER NOT NULL, `wrapId` TEXT, `signingSessionId` TEXT, `readAt` INTEGER, `filedAt` INTEGER NOT NULL, `expiresAt` INTEGER, PRIMARY KEY(`chatRoomId`, `rumorId`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "rumorId",
@@ -3255,6 +3111,7 @@
         "primaryKey": {
           "autoGenerate": false,
           "columnNames": [
+            "chatRoomId",
             "rumorId"
           ]
         },
@@ -3390,8 +3247,103 @@
         ]
       },
       {
+        "tableName": "GroupDmScrubJob",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`chatRoomId` TEXT NOT NULL, `rumorId` TEXT NOT NULL, `wrapId` TEXT, `signingSessionId` TEXT, `expiresAt` INTEGER, `reason` TEXT NOT NULL, `generation` INTEGER NOT NULL, `artifactsDeletedAt` INTEGER, `storageScrubbedAt` INTEGER, PRIMARY KEY(`chatRoomId`, `rumorId`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "chatRoomId",
+            "columnName": "chatRoomId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rumorId",
+            "columnName": "rumorId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wrapId",
+            "columnName": "wrapId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "signingSessionId",
+            "columnName": "signingSessionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "expiresAt",
+            "columnName": "expiresAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "reason",
+            "columnName": "reason",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "generation",
+            "columnName": "generation",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "artifactsDeletedAt",
+            "columnName": "artifactsDeletedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "storageScrubbedAt",
+            "columnName": "storageScrubbedAt",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "chatRoomId",
+            "rumorId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_GroupDmScrubJob_signingSessionId",
+            "unique": false,
+            "columnNames": [
+              "signingSessionId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_GroupDmScrubJob_signingSessionId` ON `${TABLE_NAME}` (`signingSessionId`)"
+          },
+          {
+            "name": "index_GroupDmScrubJob_storageScrubbedAt",
+            "unique": false,
+            "columnNames": [
+              "storageScrubbedAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_GroupDmScrubJob_storageScrubbedAt` ON `${TABLE_NAME}` (`storageScrubbedAt`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "ChatRoom",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "chatRoomId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
         "tableName": "GroupDmWrap",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `wrapJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `state` TEXT NOT NULL, `sealJson` TEXT, `receivedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `wrapJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `state` TEXT NOT NULL, `sealJson` TEXT, `rumorId` TEXT, `receivedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -3426,6 +3378,11 @@
           {
             "fieldPath": "sealJson",
             "columnName": "sealJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "rumorId",
+            "columnName": "rumorId",
             "affinity": "TEXT"
           },
           {
@@ -6492,6 +6449,115 @@
         ]
       },
       {
+        "tableName": "MarmotDeviceGroupBlob",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`ownerPublicKey` TEXT NOT NULL, `name` TEXT NOT NULL, `bytes` BLOB NOT NULL, PRIMARY KEY(`ownerPublicKey`, `name`))",
+        "fields": [
+          {
+            "fieldPath": "ownerPublicKey",
+            "columnName": "ownerPublicKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bytes",
+            "columnName": "bytes",
+            "affinity": "BLOB",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "ownerPublicKey",
+            "name"
+          ]
+        }
+      },
+      {
+        "tableName": "MarmotDeviceGroupRetainedEpoch",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`ownerPublicKey` TEXT NOT NULL, `nostrGroupId` TEXT NOT NULL, `epoch` INTEGER NOT NULL, `record` BLOB NOT NULL, PRIMARY KEY(`ownerPublicKey`, `nostrGroupId`, `epoch`))",
+        "fields": [
+          {
+            "fieldPath": "ownerPublicKey",
+            "columnName": "ownerPublicKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nostrGroupId",
+            "columnName": "nostrGroupId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "epoch",
+            "columnName": "epoch",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "record",
+            "columnName": "record",
+            "affinity": "BLOB",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "ownerPublicKey",
+            "nostrGroupId",
+            "epoch"
+          ]
+        }
+      },
+      {
+        "tableName": "MarmotDeviceGroupState",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`ownerPublicKey` TEXT NOT NULL, `nostrGroupId` TEXT NOT NULL, `state` BLOB, `senderRatchet` BLOB, `convergenceWindow` BLOB, PRIMARY KEY(`ownerPublicKey`, `nostrGroupId`))",
+        "fields": [
+          {
+            "fieldPath": "ownerPublicKey",
+            "columnName": "ownerPublicKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nostrGroupId",
+            "columnName": "nostrGroupId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "BLOB"
+          },
+          {
+            "fieldPath": "senderRatchet",
+            "columnName": "senderRatchet",
+            "affinity": "BLOB"
+          },
+          {
+            "fieldPath": "convergenceWindow",
+            "columnName": "convergenceWindow",
+            "affinity": "BLOB"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "ownerPublicKey",
+            "nostrGroupId"
+          ]
+        }
+      },
+      {
         "tableName": "MarmotPublishObligation",
         "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`obligationId` TEXT NOT NULL, `bytes` BLOB NOT NULL, PRIMARY KEY(`obligationId`))",
         "fields": [
@@ -8533,7 +8599,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'ad3c2e4506d04e7a778fa9c68b77c7d7')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '42b3f099f4f9b9a8915cc231674fe8b3')"
     ]
   }
 }

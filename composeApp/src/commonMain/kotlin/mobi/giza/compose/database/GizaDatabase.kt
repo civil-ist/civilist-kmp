@@ -10,6 +10,7 @@ import androidx.room3.Database
 import androidx.room3.RoomDatabase
 import androidx.room3.immediateTransaction
 import androidx.room3.useWriterConnection
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import mobi.giza.compose.database.converters.GizaConverters
 import mobi.giza.compose.database.crypto.DatabaseSecretCipherHolder
 import mobi.giza.compose.database.crypto.EncryptedChatRoomDao
@@ -21,6 +22,9 @@ import mobi.giza.compose.database.crypto.EncryptedGroupDmDao
 import mobi.giza.compose.database.crypto.EncryptedInboxKeyDao
 import mobi.giza.compose.database.crypto.EncryptedKeyShareDao
 import mobi.giza.compose.database.crypto.EncryptedMarmotCommitResultDao
+import mobi.giza.compose.database.crypto.EncryptedMarmotDeviceGroupBlobDao
+import mobi.giza.compose.database.crypto.EncryptedMarmotDeviceGroupRetainedEpochDao
+import mobi.giza.compose.database.crypto.EncryptedMarmotDeviceGroupStateDao
 import mobi.giza.compose.database.crypto.EncryptedMarmotKeyPackageBundleDao
 import mobi.giza.compose.database.crypto.EncryptedMarmotPublishObligationDao
 import mobi.giza.compose.database.crypto.EncryptedMarmotRetainedEpochSecretDao
@@ -30,6 +34,7 @@ import mobi.giza.compose.database.crypto.EncryptedShareRepairDao
 import mobi.giza.compose.database.dao.BroadcastNostrEventReceiptDao
 import mobi.giza.compose.database.dao.ConfederationCeremonyDao
 import mobi.giza.compose.database.dao.ConfederationDao
+import mobi.giza.compose.database.dao.DeliveryReceiptDao
 import mobi.giza.compose.database.dao.DisappearingDao
 import mobi.giza.compose.database.dao.BroadcastNostrEventRequestDao
 import mobi.giza.compose.database.dao.ChatMessageBroadcastNostrEventReceiptRelationDao
@@ -48,6 +53,7 @@ import mobi.giza.compose.database.dao.GiftWrapMessageDao
 import mobi.giza.compose.database.dao.GiftWrapPayloadDao
 import mobi.giza.compose.database.dao.GiftWrapSealDao
 import mobi.giza.compose.database.dao.GroupDmDao
+import mobi.giza.compose.database.dao.GroupDmScrubJobDao
 import mobi.giza.compose.database.dao.GroupKeyStateDao
 import mobi.giza.compose.database.dao.GroupSignedEventDao
 import mobi.giza.compose.database.dao.GroupInboxDao
@@ -70,6 +76,9 @@ import mobi.giza.compose.database.dao.MarmotRoutingDao
 import mobi.giza.compose.database.dao.MarmotPublishObligationDao
 import mobi.giza.compose.database.dao.MarmotKeyPackageDao
 import mobi.giza.compose.database.dao.MarmotRetainedEpochSecretDao
+import mobi.giza.compose.database.dao.MarmotDeviceGroupBlobDao
+import mobi.giza.compose.database.dao.MarmotDeviceGroupRetainedEpochDao
+import mobi.giza.compose.database.dao.MarmotDeviceGroupStateDao
 import mobi.giza.compose.database.dao.MarmotSenderRatchetDao
 import mobi.giza.compose.database.dao.MentionDao
 import mobi.giza.compose.database.dao.NegentropySynchronizeRequestDao
@@ -103,11 +112,15 @@ import mobi.giza.compose.database.model.ChatMessageNostrEventRelation
 import mobi.giza.compose.database.model.ChatReaction
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.Confederation
+import mobi.giza.compose.database.model.DeliveryReceiptAsk
+import mobi.giza.compose.database.model.DeliveryReceiptOwed
+import mobi.giza.compose.database.model.DeliveryReceiptSetting
 import mobi.giza.compose.database.model.DisappearingSetting
 import mobi.giza.compose.database.model.ExpiredGiftWrap
 import mobi.giza.compose.database.model.GroupConversationKey
 import mobi.giza.compose.database.model.GroupDmMessage
 import mobi.giza.compose.database.model.GroupDmOutbound
+import mobi.giza.compose.database.model.GroupDmScrubJob
 import mobi.giza.compose.database.model.GroupDmWrap
 import mobi.giza.compose.database.model.GroupEcdhPartial
 import mobi.giza.compose.database.model.GroupEcdhRound
@@ -149,6 +162,9 @@ import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.MarmotKeyPackage
 import mobi.giza.compose.database.model.MarmotKeyPackageBundle
 import mobi.giza.compose.database.model.MarmotRouting
+import mobi.giza.compose.database.model.MarmotDeviceGroupBlob
+import mobi.giza.compose.database.model.MarmotDeviceGroupRetainedEpoch
+import mobi.giza.compose.database.model.MarmotDeviceGroupState
 import mobi.giza.compose.database.model.MarmotPublishObligation
 import mobi.giza.compose.database.model.MarmotOutboundGate
 import mobi.giza.compose.managers.MarmotEngine
@@ -184,10 +200,49 @@ import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
 import mobi.giza.compose.database.model.SynchronizeNostrEventResult
 import mobi.giza.compose.database.model.UnsignedNostrEvent
 import mobi.giza.compose.database.model.Zap
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Instant
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.database.migrations.MarmotGroupBareNameMigrationSpec
 
 val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
+
+/** In-flight receipt publishers whose author can still revoke them before the relay handoff. */
+internal class DeliveryReceiptDispatchRegistry {
+    private data class Dispatch(val sender: HexKey, val job: Job)
+
+    private val mutex = Mutex()
+    private val dispatches = mutableMapOf<HexKey, MutableSet<Dispatch>>()
+
+    suspend fun register(
+        eventId: HexKey,
+        sender: HexKey,
+        job: Job,
+        isEnabled: suspend () -> Boolean,
+    ): Boolean = mutex.withLock {
+        if (!isEnabled()) return@withLock false
+        dispatches.getOrPut(eventId) { mutableSetOf() }.add(Dispatch(sender, job))
+        true
+    }
+
+    suspend fun unregister(eventId: HexKey, job: Job) {
+        mutex.withLock {
+            dispatches[eventId]?.removeAll { it.job == job }
+            if (dispatches[eventId]?.isEmpty() == true) dispatches.remove(eventId)
+        }
+    }
+
+    suspend fun cancelForSender(sender: HexKey) {
+        mutex.withLock {
+            val cancelled = dispatches.values.flatMap { rows -> rows.filter { it.sender == sender } }
+            dispatches.values.forEach { rows -> rows.removeAll { it.sender == sender } }
+            dispatches.entries.removeAll { it.value.isEmpty() }
+            cancelled.forEach { it.job.cancel() }
+        }
+    }
+}
 
 @Database(
     entities = [
@@ -204,6 +259,9 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         ChatReaction::class,
         ChatRoom::class,
         Confederation::class,
+        DeliveryReceiptAsk::class,
+        DeliveryReceiptOwed::class,
+        DeliveryReceiptSetting::class,
         DisappearingSetting::class,
         ExpiredGiftWrap::class,
         ConfederationCeremony::class,
@@ -230,6 +288,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         GroupConversationKey::class,
         GroupDmMessage::class,
         GroupDmOutbound::class,
+        GroupDmScrubJob::class,
         GroupDmWrap::class,
         GroupEcdhPartial::class,
         GroupEcdhRound::class,
@@ -261,6 +320,9 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         MarmotKeyPackage::class,
         MarmotKeyPackageBundle::class,
         MarmotRouting::class,
+        MarmotDeviceGroupBlob::class,
+        MarmotDeviceGroupRetainedEpoch::class,
+        MarmotDeviceGroupState::class,
         MarmotPublishObligation::class,
         MarmotOutboundGate::class,
         MarmotRetainedEpochSecret::class,
@@ -284,7 +346,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         UnsignedNostrEvent::class,
         Zap::class
     ],
-    version = 67,
+    version = 70,
     autoMigrations = [
         // v2 only adds the DkgSession/DkgParticipantMessage tables, so Room can
         // generate the migration itself — nothing existing changes shape.
@@ -649,19 +711,180 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         AutoMigration(from = 63, to = 64),
         // v65 adds nullable `ChatMessage.replyToEventId` for inline quoted replies across Marmot and NIP-17 rooms.
         AutoMigration(from = 64, to = 65),
-        // v66 adds `ChatLinkPreview`: a link preview its sender carried in a chat message's
-        // rumor, keyed by the rumor and cascading with it (docs/link-previews.md, Phase 3).
+        // v66 adds the durable group-DM expiry ledger. Existing messages are enrolled by the sweeper.
         AutoMigration(from = 65, to = 66),
-        // v67 adds `ChatPreferences`: whether an identity generates link previews, and whether it
-        // has answered the notice that says what that costs (docs/link-previews.md, Phase 5).
+        // v67 adds encrypted, room-independent device-group state and upstream snapshots.
         AutoMigration(from = 66, to = 67),
+        // v68 adds `DeliveryReceiptSetting`, `DeliveryReceiptAsk` and `DeliveryReceiptOwed` for
+        // receipts between Giza devices in Marmot groups (docs/delivery-receipts.md, Phase 7). New
+        // tables only; no setting row reads as off, and no ask row as not asking.
+        AutoMigration(from = 67, to = 68),
+        // v69 adds `ChatLinkPreview`: a link preview its sender carried in a chat message's
+        // rumor, keyed by the rumor and cascading with it (docs/link-previews.md, Phase 3).
+        AutoMigration(from = 68, to = 69),
+        // v70 adds `ChatPreferences`: whether an identity generates link previews, and whether it
+        // has answered the notice that says what that costs (docs/link-previews.md, Phase 5).
+        AutoMigration(from = 69, to = 70),
     ]
 )
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
 @ConstructedBy(GizaDatabaseConstructor::class)
 @ColumnTypeConverters(GizaConverters::class)
 abstract class GizaDatabase: RoomDatabase() {
-    private val marmotEngineRef = kotlin.concurrent.atomics.AtomicReference<MarmotEngine?>(null)
+    private class MarmotEngineSlot(
+        val deviceGroupOwner: String? = null,
+        val identityToken: Any? = null,
+        val factory: ((GizaDatabase) -> MarmotEngine)? = null,
+        val engine: MarmotEngine? = null,
+        val retiredEngines: List<MarmotEngine> = emptyList(),
+        val wipeDepth: Int = 0,
+    )
+
+    private val marmotEngineRef = kotlin.concurrent.atomics.AtomicReference(MarmotEngineSlot())
+    private val retiredDrainMutex = Mutex()
+    internal val deliveryReceiptDispatchRegistry = DeliveryReceiptDispatchRegistry()
+    internal var beforeWipeFinalizeForTest: (suspend () -> Unit)? = null
+
+    internal val deviceGroupOwner: String?
+        get() = marmotEngineRef.load().deviceGroupOwner
+
+    private fun beginEngineWipe() {
+        while (true) {
+            val current = marmotEngineRef.load()
+            val nextRetired = if (current.engine != null) current.retiredEngines + current.engine else current.retiredEngines
+            if (
+                marmotEngineRef.compareAndSet(
+                    current,
+                    MarmotEngineSlot(
+                        retiredEngines = nextRetired,
+                        wipeDepth = current.wipeDepth + 1,
+                    ),
+                )
+            ) {
+                current.engine?.cancelForWipe()
+                return
+            }
+        }
+    }
+
+    private fun endEngineWipe() {
+        while (true) {
+            val current = marmotEngineRef.load()
+            val nextRetired = if (current.engine != null) current.retiredEngines + current.engine else current.retiredEngines
+            val nextDepth = (current.wipeDepth - 1).coerceAtLeast(0)
+            if (
+                marmotEngineRef.compareAndSet(
+                    current,
+                    MarmotEngineSlot(
+                        deviceGroupOwner = if (nextDepth == 0) current.deviceGroupOwner else null,
+                        identityToken = if (nextDepth == 0) current.identityToken else null,
+                        factory = if (nextDepth == 0) current.factory else null,
+                        engine = null,
+                        retiredEngines = nextRetired,
+                        wipeDepth = nextDepth,
+                    ),
+                )
+            ) {
+                current.engine?.cancelForWipe()
+                return
+            }
+        }
+    }
+
+    private fun takeRetiredEngines(excluding: MarmotEngine? = null): List<MarmotEngine> {
+        while (true) {
+            val current = marmotEngineRef.load()
+            if (current.retiredEngines.isEmpty()) return emptyList()
+            val (kept, popped) = if (excluding == null) {
+                emptyList<MarmotEngine>() to current.retiredEngines
+            } else {
+                current.retiredEngines.partition { it === excluding }
+            }
+            if (popped.isEmpty()) return emptyList()
+            if (
+                marmotEngineRef.compareAndSet(
+                    current,
+                    MarmotEngineSlot(
+                        current.deviceGroupOwner,
+                        current.identityToken,
+                        current.factory,
+                        current.engine,
+                        kept,
+                        current.wipeDepth,
+                    ),
+                )
+            ) {
+                return popped
+            }
+        }
+    }
+
+    private fun prependRetiredEngines(engines: List<MarmotEngine>) {
+        if (engines.isEmpty()) return
+        while (true) {
+            val current = marmotEngineRef.load()
+            if (
+                marmotEngineRef.compareAndSet(
+                    current,
+                    MarmotEngineSlot(
+                        current.deviceGroupOwner,
+                        current.identityToken,
+                        current.factory,
+                        current.engine,
+                        engines + current.retiredEngines,
+                        current.wipeDepth,
+                    ),
+                )
+            ) {
+                return
+            }
+        }
+    }
+
+    internal suspend fun drainRetiredEngines(excluding: MarmotEngine? = null) {
+        retiredDrainMutex.withLock {
+            while (true) {
+                val retired = takeRetiredEngines(excluding)
+                if (retired.isEmpty()) return
+                for (i in retired.indices) {
+                    try {
+                        retired[i].awaitDrained()
+                    } catch (e: Throwable) {
+                        prependRetiredEngines(retired.subList(i, retired.size))
+                        throw e
+                    }
+                }
+            }
+        }
+    }
+
+    /** Retires an opted-in engine before its identity changes; the default-to-default path is untouched. */
+    internal fun prepareMarmotEngineForIdentity(
+        deviceGroupOwner: String? = null,
+        identityToken: Any? = null,
+        factory: ((GizaDatabase) -> MarmotEngine)? = null,
+    ) {
+        while (true) {
+            val current = marmotEngineRef.load()
+            if (current.deviceGroupOwner == deviceGroupOwner && current.identityToken === identityToken) return
+            val nextRetired = if (current.engine != null) current.retiredEngines + current.engine else current.retiredEngines
+            if (
+                marmotEngineRef.compareAndSet(
+                    current,
+                    MarmotEngineSlot(
+                        deviceGroupOwner = deviceGroupOwner,
+                        identityToken = identityToken,
+                        factory = factory,
+                        retiredEngines = nextRetired,
+                        wipeDepth = current.wipeDepth,
+                    ),
+                )
+            ) {
+                current.engine?.cancelForWipe()
+                return
+            }
+        }
+    }
 
     /**
      * The Marmot engine for this database's current-profile rooms, made on first use
@@ -670,13 +893,28 @@ abstract class GizaDatabase: RoomDatabase() {
      * can be handed nothing else. See [MarmotEngine].
      */
     val marmotEngine: MarmotEngine
-        get() = marmotEngineRef.load() ?: run {
-            val created = MarmotEngine(this)
-            if (marmotEngineRef.compareAndSet(null, created)) {
-                created
-            } else {
+        get() {
+            while (true) {
+                val current = marmotEngineRef.load()
+                check(current.wipeDepth == 0) { "Database wipe is in progress" }
+                current.engine?.let { return it }
+                val created = current.factory?.invoke(this) ?: MarmotEngine(this)
+                if (
+                    marmotEngineRef.compareAndSet(
+                        current,
+                        MarmotEngineSlot(
+                            current.deviceGroupOwner,
+                            current.identityToken,
+                            current.factory,
+                            created,
+                            current.retiredEngines,
+                            current.wipeDepth,
+                        ),
+                    )
+                ) {
+                    return created
+                }
                 created.cancelForWipe()
-                marmotEngineRef.load()!!
             }
         }
 
@@ -703,11 +941,13 @@ abstract class GizaDatabase: RoomDatabase() {
     internal suspend fun <T> withMonotonicStateAdvance(
         shouldAdvance: (T) -> Boolean = { true },
         requireVerifiedScrubBeforeFinalize: Boolean = false,
+        allowDeferredScrubInOuterTx: Boolean = false,
         block: suspend () -> T,
     ): T = secretCipherHolder.withMonotonicStateAdvance(
         database = this,
         shouldAdvance = shouldAdvance,
         requireVerifiedScrubBeforeFinalize = requireVerifiedScrubBeforeFinalize,
+        allowDeferredScrubInOuterTx = allowDeferredScrubInOuterTx,
         block = block,
     )
 
@@ -772,6 +1012,15 @@ abstract class GizaDatabase: RoomDatabase() {
     private val encryptedGovernanceProposalDao: GovernanceProposalDao by lazy {
         EncryptedGovernanceProposalDao(this, rawGovernanceProposalDao(), secretCipherHolder)
     }
+    private val encryptedMarmotDeviceGroupBlobDao: MarmotDeviceGroupBlobDao by lazy {
+        EncryptedMarmotDeviceGroupBlobDao(this, rawMarmotDeviceGroupBlobDao(), secretCipherHolder)
+    }
+    private val encryptedMarmotDeviceGroupStateDao: MarmotDeviceGroupStateDao by lazy {
+        EncryptedMarmotDeviceGroupStateDao(this, rawMarmotDeviceGroupStateDao(), secretCipherHolder)
+    }
+    private val encryptedMarmotDeviceGroupRetainedEpochDao: MarmotDeviceGroupRetainedEpochDao by lazy {
+        EncryptedMarmotDeviceGroupRetainedEpochDao(this, rawMarmotDeviceGroupRetainedEpochDao(), secretCipherHolder)
+    }
     private val encryptedMarmotPublishObligationDao: MarmotPublishObligationDao by lazy {
         EncryptedMarmotPublishObligationDao(this, rawMarmotPublishObligationDao(), secretCipherHolder)
     }
@@ -810,6 +1059,8 @@ abstract class GizaDatabase: RoomDatabase() {
 
     internal abstract fun rawGroupDmDao(): GroupDmDao
     fun groupDmDao(): GroupDmDao = encryptedGroupDmDao
+
+    abstract fun groupDmScrubJobDao(): GroupDmScrubJobDao
 
     abstract fun groupKeyStateDao(): GroupKeyStateDao
 
@@ -865,6 +1116,12 @@ abstract class GizaDatabase: RoomDatabase() {
     internal abstract fun rawMarmotKeyPackageBundleDao(): MarmotKeyPackageBundleDao
     fun marmotKeyPackageBundleDao(): MarmotKeyPackageBundleDao = encryptedMarmotKeyPackageBundleDao
     abstract fun marmotRoutingDao(): MarmotRoutingDao
+    internal abstract fun rawMarmotDeviceGroupBlobDao(): MarmotDeviceGroupBlobDao
+    fun marmotDeviceGroupBlobDao(): MarmotDeviceGroupBlobDao = encryptedMarmotDeviceGroupBlobDao
+    internal abstract fun rawMarmotDeviceGroupStateDao(): MarmotDeviceGroupStateDao
+    fun marmotDeviceGroupStateDao(): MarmotDeviceGroupStateDao = encryptedMarmotDeviceGroupStateDao
+    internal abstract fun rawMarmotDeviceGroupRetainedEpochDao(): MarmotDeviceGroupRetainedEpochDao
+    fun marmotDeviceGroupRetainedEpochDao(): MarmotDeviceGroupRetainedEpochDao = encryptedMarmotDeviceGroupRetainedEpochDao
     internal abstract fun rawMarmotPublishObligationDao(): MarmotPublishObligationDao
     fun marmotPublishObligationDao(): MarmotPublishObligationDao = encryptedMarmotPublishObligationDao
 
@@ -903,6 +1160,8 @@ abstract class GizaDatabase: RoomDatabase() {
     abstract fun reactionDao(): ReactionDao
 
     abstract fun chatReactionDao(): ChatReactionDao
+
+    abstract fun deliveryReceiptDao(): DeliveryReceiptDao
 
     abstract fun recentSearchDao(): RecentSearchDao
 
@@ -991,6 +1250,45 @@ abstract class GizaDatabase: RoomDatabase() {
     }
 
     /**
+     * Compacts pages released by an expiry scrub as well as truncating their WAL frames. The job
+     * ledger stays pending until both checkpoints and the VACUUM between them have succeeded.
+     */
+    suspend fun scrubFreedPagesAndVacuumVerified(maxAttempts: Int = 5): Boolean {
+        val attempts = maxAttempts.coerceAtLeast(1)
+        for (attempt in 1..attempts) {
+            try {
+                if (scrubFreedPagesVerified(maxAttempts = 1)) {
+                    val deferred = useWriterConnection { transactor ->
+                        if (transactor.inTransaction()) {
+                            true
+                        } else {
+                            transactor.usePrepared("VACUUM") { it.step() }
+                            false
+                        }
+                    }
+                    if (deferred) {
+                        pendingWalScrub = true
+                    } else if (scrubFreedPagesVerified(maxAttempts = 1)) {
+                        return true
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                co.touchlab.kermit.Logger.withTag("GizaDatabase").w(e) {
+                    "WAL/VACUUM expiry scrub failed on attempt $attempt"
+                }
+            }
+            if (attempt < attempts) kotlinx.coroutines.delay(25L * attempt)
+        }
+        pendingWalScrub = true
+        co.touchlab.kermit.Logger.withTag("GizaDatabase").w(
+            "WAL/VACUUM expiry scrub did not complete after $attempts attempt(s)",
+        )
+        return false
+    }
+
+    /**
      * Atomically deletes all user/protocol rows across every application table while advancing
      * `DatabaseStateEpoch` monotonically, clears in-memory MLS group/engine caches, and keeps the
      * platform monotonic epoch in pending `[C, C+1]` (refusing to retire `C`) until
@@ -999,32 +1297,38 @@ abstract class GizaDatabase: RoomDatabase() {
      * mid-wipe crash can skip cold-open WAL+VACUUM scrubbing (M13).
      */
     suspend fun wipeData() {
-        marmotEngineRef.exchange(null)?.cancelForWipe()
-        mobi.giza.compose.managers.MlsGroupCache.clear()
-        withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
-            useWriterConnection { transactor ->
-                transactor.usePrepared("PRAGMA defer_foreign_keys = ON") { it.step() }
-                val tables = buildList {
-                    transactor.usePrepared(
-                        "SELECT `name` FROM `sqlite_master` " +
-                            "WHERE `type` = 'table' " +
-                            "AND `name` NOT LIKE 'sqlite_%' " +
-                            "AND `name` NOT LIKE 'room_%' " +
-                            "AND `name` != 'DatabaseStateEpoch'",
-                    ) { stmt ->
-                        while (stmt.step()) {
-                            add(stmt.getText(0))
+        beginEngineWipe()
+        try {
+            drainRetiredEngines()
+            mobi.giza.compose.managers.MlsGroupCache.clear()
+            withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+                useWriterConnection { transactor ->
+                    transactor.usePrepared("PRAGMA defer_foreign_keys = ON") { it.step() }
+                    val tables = buildList {
+                        transactor.usePrepared(
+                            "SELECT `name` FROM `sqlite_master` " +
+                                "WHERE `type` = 'table' " +
+                                "AND `name` NOT LIKE 'sqlite_%' " +
+                                "AND `name` NOT LIKE 'room_%' " +
+                                "AND `name` != 'DatabaseStateEpoch'",
+                        ) { stmt ->
+                            while (stmt.step()) {
+                                add(stmt.getText(0))
+                            }
                         }
                     }
-                }
-                for (table in tables) {
-                    val escaped = table.replace("`", "``")
-                    transactor.usePrepared("DELETE FROM `$escaped`") { it.step() }
+                    for (table in tables) {
+                        val escaped = table.replace("`", "``")
+                        transactor.usePrepared("DELETE FROM `$escaped`") { it.step() }
+                    }
                 }
             }
+            pendingWalScrub = false
+            drainRetiredEngines()
+            mobi.giza.compose.managers.MlsGroupCache.clear()
+            beforeWipeFinalizeForTest?.invoke()
+        } finally {
+            endEngineWipe()
         }
-        pendingWalScrub = false
-        marmotEngineRef.exchange(null)?.cancelForWipe()
-        mobi.giza.compose.managers.MlsGroupCache.clear()
     }
 }

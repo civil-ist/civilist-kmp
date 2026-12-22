@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.first
 import kotlin.test.assertNotNull
 
 /**
- * Verifies AutoMigration(66 -> 67) adds `ChatPreferences` on an existing v66 database, and that an
+ * Verifies AutoMigration(69 -> 70) adds `ChatPreferences` on an existing v69 database, and that an
  * identity with no row there generates link previews. docs/link-previews.md, Phase 5.
  */
 class ChatPreferencesMigrationJvmTest {
@@ -50,17 +50,17 @@ class ChatPreferencesMigrationJvmTest {
     private val user = "f".repeat(64)
     private val roomId = "c".repeat(64)
 
-    private fun writeV66() {
+    private fun writeV69() {
         BundledSQLiteDriver().open(file.absolutePath).use { connection ->
-            entities(66).forEach { entity ->
+            entities(69).forEach { entity ->
                 val table = entity["tableName"]!!.jsonPrimitive.content
                 connection.execSQL(entity["createSql"]!!.jsonPrimitive.content.replace("\${TABLE_NAME}", table))
                 entity["indices"]?.jsonArray.orEmpty().forEach { index ->
                     connection.execSQL(index.jsonObject["createSql"]!!.jsonPrimitive.content.replace("\${TABLE_NAME}", table))
                 }
             }
-            schema(66)["setupQueries"]!!.jsonArray.forEach { connection.execSQL(it.jsonPrimitive.content) }
-            connection.execSQL("PRAGMA user_version = 66")
+            schema(69)["setupQueries"]!!.jsonArray.forEach { connection.execSQL(it.jsonPrimitive.content) }
+            connection.execSQL("PRAGMA user_version = 69")
 
             insert(connection, "NostrEvent", mapOf("id" to "e".repeat(64), "pubKey" to user, "tags" to "[]"))
             insert(connection, "Profile", mapOf("publicKey" to user, "nostrEventId" to "e".repeat(64)))
@@ -69,7 +69,7 @@ class ChatPreferencesMigrationJvmTest {
     }
 
     private fun insert(connection: SQLiteConnection, table: String, values: Map<String, Any?>) {
-        val entity = entities(66).single { it["tableName"]!!.jsonPrimitive.content == table }
+        val entity = entities(69).single { it["tableName"]!!.jsonPrimitive.content == table }
         val filled = LinkedHashMap<String, Any?>()
         entity["fields"]!!.jsonArray.map { it.jsonObject }.forEach { field ->
             val column = field["columnName"]!!.jsonPrimitive.content
@@ -104,8 +104,8 @@ class ChatPreferencesMigrationJvmTest {
     }
 
     @Test
-    fun `migrating v66 to v67 creates ChatPreferences, and no row reads as previews on`(): Unit = runBlocking {
-        writeV66()
+    fun `migrating v69 to v70 creates ChatPreferences, and no row reads as previews on`(): Unit = runBlocking {
+        writeV69()
 
         val database = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
         try {

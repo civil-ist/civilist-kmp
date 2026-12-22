@@ -371,7 +371,7 @@ class ChatMessageListViewModel(
     }
 
     /** Live room membership and profiles, updated while this conversation stays open. */
-    var participants: List<LocalParticipant> by mutableStateOf(localChatRoom.localParticipants)
+    var participants: List<LocalParticipant> by mutableStateOf(localChatRoom.accountParticipants)
         private set
 
     private var initiated: Boolean = false
@@ -427,7 +427,7 @@ class ChatMessageListViewModel(
         participantsObserver = viewModelScope.launch(Dispatchers.IO) {
             chatRepository.observeChatRoomListByPublicKey(localChatRoom.chatRoom.userPublicKey)
                 .mapNotNull { rooms ->
-                    rooms.firstOrNull { it.chatRoom.id == localChatRoom.chatRoom.id }?.localParticipants
+                    rooms.firstOrNull { it.chatRoom.id == localChatRoom.chatRoom.id }?.accountParticipants
                 }
                 .distinctUntilChanged()
                 .collect { updated ->

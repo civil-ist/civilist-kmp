@@ -1,6 +1,13 @@
 package mobi.giza.bridge
 
+import com.vitorpamplona.marmot.appComponents.AppComponentIds
+import com.vitorpamplona.marmot.appComponents.NostrWelcomeWrapKeyV1
+import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
+import com.vitorpamplona.mls.components.AppDataDictionary
+import com.vitorpamplona.mls.components.ComponentsList
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
@@ -2790,6 +2797,36 @@ class BridgeValidationRemediationTest {
         } finally {
             BridgeMessageHistoryStore.listOrphanTempFilesImplForTest = previousListImpl
             BridgeDurableFiles.onDirectoryFsyncedForTest = previousDirHook
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @OptIn(ExperimentalEncodingApi::class)
+    @Test
+    fun bridgePublishedKeyPackageExcludes0x8014WrapKeyAdvertisement() = runBlocking {
+        val dir = Files.createTempDirectory("giza-bridge-kp-no-0x8014")
+        val agentKey = KeyPair()
+        val senderHex = KeyPair().pubKey.toHexKey()
+        val engine = BridgeProfileEngine(
+            config = BridgeProfileConfig(
+                name = "agent-kp",
+                privateKeyHex = agentKey.privKey!!.toHexKey(),
+                relays = listOf("wss://relay.example.com"),
+                allowedUsersHex = setOf(senderHex),
+                allowedGroupsHex = emptySet(),
+                stateDir = dir,
+            ),
+            transport = NoopTransport(),
+            onInboundMessage = { true },
+        )
+        try {
+            val kpEvent = assertNotNull(engine.ensureActiveKeyPackage(forceRotate = true))
+            val kp = KeyPackageUtils.decodeKeyPackage(Base64.decode(kpEvent.content))
+            assertEquals(NostrWelcomeWrapKeyV1.Presence.Absent, NostrWelcomeWrapKeyV1.presenceIn(kp))
+            val dict = assertNotNull(AppDataDictionary.fromExtensions(kp.leafNode.extensions))
+            assertFalse(AppComponentIds.NOSTR_WELCOME_WRAP_KEY_V1 in ComponentsList.supportedOrRequired(dict))
+        } finally {
+            engine.stop()
             dir.toFile().deleteRecursively()
         }
     }

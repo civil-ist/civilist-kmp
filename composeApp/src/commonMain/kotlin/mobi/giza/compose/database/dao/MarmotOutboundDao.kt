@@ -1,5 +1,6 @@
 package mobi.giza.compose.database.dao
 
+import mobi.giza.compose.database.repository.DeliveryReceiptSettingsStore
 import mobi.giza.compose.database.repository.DisappearingSettingsStore
 import androidx.room3.Dao
 import androidx.room3.Transaction
@@ -82,11 +83,15 @@ import mobi.giza.compose.managers.MarmotGroupFactory
 import mobi.giza.compose.managers.MarmotInboundManager
 import mobi.giza.compose.managers.MarmotInboundManager.EPOCH_RETENTION_WINDOW
 import mobi.giza.compose.managers.roomRelays
+import mobi.giza.compose.nostr.DeliveryReceipt
 import mobi.giza.compose.nostr.DmRelayRouting
 import mobi.giza.compose.nostr.MarmotDelivery
 import mobi.giza.compose.nostr.MarmotDirectMessage
 import mobi.giza.compose.nostr.MarmotProfile
 import mobi.giza.compose.nostr.Relays
+
+/** A queued delivery receipt lost its consent or queue row before outbound creation committed. */
+internal class DeliveryReceiptSendCancelledException : RuntimeException()
 
 @Dao
 abstract class MarmotOutboundDao(
@@ -121,6 +126,9 @@ abstract class MarmotOutboundDao(
             profile = profile,
             signer = signer,
         )
+        if (profile == MarmotProfile.CURRENT) {
+            database.marmotEngine.ensureRestored()
+        }
         return runWithGateRollbackOnFailure {
             persistCreatedMlsDirectMessageChatRoom(
                 nostrGroupId = nostrGroupId,
@@ -295,16 +303,21 @@ abstract class MarmotOutboundDao(
         // The invitee needs a Participant row before the Welcome is sealed: sealGiftWrapPayload
         // walks the participants of the room to decide who to wrap for, so without this the
         // Welcome produced no gift wraps at all and sat unsealed forever.
-        database.participantDao().upsert(
-            listOf(
-                Participant(
-                    participantPublicKey = peerPublicKey,
-                    chatRoomId = localChatRoom.chatRoom.id,
-                    relayHint = relays.first(),
-                    joinedEpoch = mlsGroup.epoch + 1L,
+        if (localChatRoom.localParticipants.none {
+                it.participant.deletedAt == null && it.participant.participantPublicKey.equals(peerPublicKey, ignoreCase = true)
+            }
+        ) {
+            database.participantDao().upsert(
+                listOf(
+                    Participant(
+                        participantPublicKey = peerPublicKey,
+                        chatRoomId = localChatRoom.chatRoom.id,
+                        relayHint = relays.first(),
+                        joinedEpoch = mlsGroup.epoch + 1L,
+                    )
                 )
             )
-        )
+        }
 
         inviteMember(
             chatRoomId = localChatRoom.chatRoom.id,
@@ -409,8 +422,12 @@ abstract class MarmotOutboundDao(
         // Participant rows must exist before any Welcome is sealed:
         // sealGiftWrapPayload walks the room's participants to decide who to wrap
         // for, so without these the Welcomes produce no gift wraps and sit unsealed.
+        val existingAccounts = localChatRoom.localParticipants
+            .filter { it.participant.deletedAt == null }
+            .map { it.participant.participantPublicKey.lowercase() }
+            .toSet()
         database.participantDao().upsert(
-            peers.map { (peerPublicKey, _) ->
+            peers.map { it.first }.distinctBy { it.lowercase() }.filterNot { it.lowercase() in existingAccounts }.map { peerPublicKey ->
                 Participant(
                     participantPublicKey = peerPublicKey,
                     chatRoomId = localChatRoom.chatRoom.id,
@@ -1021,10 +1038,10 @@ abstract class MarmotOutboundDao(
         val engine = database.marmotEngine
         val group = engine.groupFor(localChatRoom.routingId)
             ?: throw MarmotMissingChatGroupException("No live group for ${localChatRoom.chatRoom.id}")
-        val leafIndex = group.members()
-            .firstOrNull { (_, leaf) -> (leaf.credential as? Credential.Basic)?.identity?.toHexKey() == memberPublicKey }
-            ?.first
-            ?: throw IllegalArgumentException("$memberPublicKey is not in the group")
+        val leafIndices = group.members()
+            .filter { (_, leaf) -> (leaf.credential as? Credential.Basic)?.identity?.toHexKey() == memberPublicKey }
+            .map { it.first }
+        if (leafIndices.isEmpty()) throw IllegalArgumentException("$memberPublicKey is not in the group")
 
         // A robust group keeps at least two admins, and never fewer than its
         // quorum: they are its share holders. docs/member-admin-promotion.md, R3.
@@ -1042,7 +1059,7 @@ abstract class MarmotOutboundDao(
             GovernanceManager.propose(
                 database, localChatRoom, localChatRoom.chatRoom.userPublicKey,
                 thenRotateWithout = memberPublicKey.takeIf { holdsLiveShare(localChatRoom, it) },
-                propose = GovernanceManager.removal(leafIndex, memberPublicKey, admins),
+                propose = GovernanceManager.removal(leafIndices, memberPublicKey, admins),
             )
             return
         }
@@ -1058,7 +1075,7 @@ abstract class MarmotOutboundDao(
             return
         }
 
-        publishGatedCommit(localChatRoom) { manager, id -> manager.stageRemoveMember(id, leafIndex) }
+        publishGatedCommit(localChatRoom) { manager, id -> manager.stageRemoveMembers(id, leafIndices) }
     }
 
     /**
@@ -1563,7 +1580,27 @@ abstract class MarmotOutboundDao(
         marmotInnerEvent: MarmotInnerEvent,
         senderPublicKey: HexKey,
         preWrappedDirectMessage: GiftWrapEvent? = null,
+        beforeDeliveryReceiptCreation: suspend () -> Unit = {},
     ): GroupEvent {
+        if (marmotInnerEvent.kind == DeliveryReceipt.KIND) {
+            // This check shares the write transaction with outbound event creation. An opt-out
+            // therefore commits either before this guard (cancel) or after the send (too late to
+            // recall), never between a pre-check and event creation. A stale queue emission whose
+            // row was already deleted or sent is cancelled too.
+            val queued = database.marmotInnerEventDao().getById(marmotInnerEvent.id)
+            val enabled = DeliveryReceiptSettingsStore(database).isEnabled(senderPublicKey)
+            if (
+                !enabled ||
+                queued == null ||
+                queued.publicKey != senderPublicKey ||
+                queued.marmotGroupEventId != null ||
+                queued.deletedAt != null
+            ) {
+                throw DeliveryReceiptSendCancelledException()
+            }
+            beforeDeliveryReceiptCreation()
+        }
+
         // The room's profile decides the shape of what goes into MLS and which
         // pipeline encrypts it. See docs/marmot-v2.md, Phase 2: it is the feature
         // flag for every wire change an old build cannot read, because a
@@ -1676,44 +1713,53 @@ abstract class MarmotOutboundDao(
         }
         logger.d("groupEvent: id=${groupEvent.id.take(8)}… kind=${groupEvent.kind}")
 
-        database.nostrEventDao().upsert(
-            NostrEvent(
-                id = groupEvent.id,
-                tags = groupEvent.tags,
-                createdAt = Instant.fromEpochSeconds(groupEvent.createdAt),
-                content = groupEvent.content,
-                sig = groupEvent.sig,
-                kind = groupEvent.kind,
-                pubKey = groupEvent.pubKey
-            )
+        val outerEvent = NostrEvent(
+            id = groupEvent.id,
+            tags = groupEvent.tags,
+            createdAt = Instant.fromEpochSeconds(groupEvent.createdAt),
+            content = groupEvent.content,
+            sig = groupEvent.sig,
+            kind = groupEvent.kind,
+            pubKey = groupEvent.pubKey
         )
 
-        database.marmotGroupEventDao().upsert(
-            MarmotGroupEvent(
-                id = groupEvent.id,
-                createdAt = Instant.fromEpochSeconds(groupEvent.createdAt),
-                expiresAt = groupEvent.expiration()?.let { Instant.fromEpochSeconds(it) },
-                encryptedContent = groupEvent.encryptedContent(),
-                chatRoomId = localChatRoom.chatRoom.id,
-                userPublicKey = groupEvent.pubKey,
-                publicKey = groupEvent.pubKey,
-                signature = groupEvent.sig,
-            )
+        val outerGroupEvent = MarmotGroupEvent(
+            id = groupEvent.id,
+            createdAt = Instant.fromEpochSeconds(groupEvent.createdAt),
+            expiresAt = groupEvent.expiration()?.let { Instant.fromEpochSeconds(it) },
+            encryptedContent = groupEvent.encryptedContent(),
+            chatRoomId = localChatRoom.chatRoom.id,
+            userPublicKey = groupEvent.pubKey,
+            publicKey = groupEvent.pubKey,
+            signature = groupEvent.sig,
         )
 
-        database.marmotInnerEventDao().upsert(
-            marmotInnerEvent.copy(
-                marmotGroupEventId = groupEvent.id,
-                // A direct message's plaintext is already on its ChatMessage row, which is
-                // the sender's only copy of it. A second one here would be cleartext left
-                // in a table that otherwise holds nothing but wire events.
-                content = if (marmotInnerEvent.directMessageRecipientPublicKey != null) {
-                    ""
-                } else {
-                    marmotInnerEvent.content
-                }
+        if (marmotInnerEvent.kind == mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.DEAL) {
+            val shouldBroadcast = mobi.giza.compose.managers.StoredSecretManager.fileDealTransport(
+                database = database,
+                innerEvent = marmotInnerEvent,
+                outerEvent = outerEvent,
+                outerGroupEvent = outerGroupEvent,
+                outerGroupEventId = groupEvent.id,
             )
-        )
+            if (!shouldBroadcast) return groupEvent
+        } else {
+            database.nostrEventDao().upsert(outerEvent)
+            database.marmotGroupEventDao().upsert(outerGroupEvent)
+            database.marmotInnerEventDao().upsert(
+                marmotInnerEvent.copy(
+                    marmotGroupEventId = groupEvent.id,
+                    // A direct message's plaintext is already on its ChatMessage row, which is
+                    // the sender's only copy of it. A second one here would be cleartext left
+                    // in a table that otherwise holds nothing but wire events.
+                    content = if (marmotInnerEvent.directMessageRecipientPublicKey != null) {
+                        ""
+                    } else {
+                        marmotInnerEvent.content
+                    }
+                )
+            )
+        }
 
         // Keyed on the queued row, not on `innerEvent.id`. For a direct message those
         // differ -- the row is the rumor, the wire event is the wrap built around it --

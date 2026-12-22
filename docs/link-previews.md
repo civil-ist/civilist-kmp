@@ -488,7 +488,7 @@ engine and real Skia encoding. They include: a redirect to `127.0.0.1` that is n
     as the chat list and notifications.
   - The cascades mean a disappearing message takes its preview with it, with no new sweeper code.
   - The thumbnail is protected at rest exactly as well as the message text beside it.
-  - This needs schema 66 and a migration test, the same as every earlier schema bump.
+  - This needs a schema bump and a migration test, the same as every earlier schema bump.
 - **Writing it.** `ChatMessageDao` becomes an abstract class. Its `upsert` becomes a
   `@Transaction` that writes the line, and then, for a `message` or `directMessage` line, reads its
   source row's tags and content and files whatever `LinkPreviews.parseTag` → `acceptForMessage`
@@ -505,7 +505,7 @@ engine and real Skia encoding. They include: a redirect to `127.0.0.1` that is n
 
 **Done when:** previews sent by a test peer are stored, and bad ones are dropped, with no UI yet.
 
-**Built.** `database/model/ChatLinkPreview.kt` is the table, schema 66 is an auto-migration, and
+**Built.** `database/model/ChatLinkPreview.kt` is the table, schema 69 is an auto-migration, and
 `ChatMessageDao` is an abstract class whose `upsert` is a `@Transaction` that writes the line
 (`upsertRow`) and then files its preview. It files only for a `message` or `directMessage` line
 whose rumor is a kind 9 or kind 14 carrying a `link_preview` tag, and only once per rumor. A
@@ -520,7 +520,10 @@ filed as before. Where it differs from the plan:
   on: deleting the rumor deletes the preview. "A reindex rebuilds the row" is tested as a second
   `upsert` of the same line, which is what reconciliation and a reindex do. It keeps the one
   preview.
-- `ShippedProfileUpgradeJvmTest` pins the current schema version, and moves to 66.
+- `ShippedProfileUpgradeJvmTest` pins the current schema version, and moves with it.
+- **Built as 66 and renumbered 69.** While this branch was open, `giza` took 66 to 68 for the
+  group-DM expiry ledger, device groups and delivery receipts. The merge renumbered this phase's
+  table to 69 and Phase 5's to 70, both still auto-migrations, before either had been released.
 
 `LinkPreviewIngestJvmTest` has 3 cases and `ChatLinkPreviewMigrationJvmTest` has 1.
 
@@ -615,7 +618,7 @@ code goes, since this machine is not a Mac.
 **Done when:** two desktop Gizas exchange previews in a NIP-17 room, a Marmot group, and a direct
 message inside a group.
 
-**Built.** The setting is `ChatPreferences` (schema 67), read and written through
+**Built.** The setting is `ChatPreferences` (schema 70), read and written through
 `LinkPreviewSettingsStore`, and shown on a *Link previews* screen reached from the profile
 screen, under *Disappearing messages*. The composer's state is
 `ui/view/state/LinkPreviewComposer.kt`, owned by `ChatMessageListViewModel`. The composer section,
@@ -625,7 +628,7 @@ through `LinkPreviews.withPreview` before the stamp and the hash. The sender's o
 filed by Phase 3's funnel when their line is written, with no code of its own. Where it differs
 from the plan:
 
-- **Schema 67 is its own migration**, not folded into 66, because Phase 3 had already been
+- **Schema 70 is its own migration**, not folded into 69, because Phase 3 had already been
   committed.
 - **The settings row is never hidden.** On iOS, and behind a system proxy, it shows the switch
   turned off and disabled, with the reason as its supporting text. A row that is there and says
@@ -650,7 +653,7 @@ from the plan:
   overload, so the app is unaffected.
 
 `LinkPreviewComposerTest` has 6 cases, `LinkPreviewSendJvmTest` 3, `ChatPreferencesMigrationJvmTest`
-1, and `LinkPreviewsTest` gained 1. `ShippedProfileUpgradeJvmTest` moves to 67.
+1, and `LinkPreviewsTest` gained 1. `ShippedProfileUpgradeJvmTest` moves to 70.
 
 ### Phase 6: the edges
 

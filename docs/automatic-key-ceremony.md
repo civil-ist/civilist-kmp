@@ -158,10 +158,7 @@ something else has to do that job.
 **A day. Do this before changing anything, so every later phase has something
 to change.**
 
-No test today runs ChillDKG from proposal to COMPLETE. `GroupFixtures` gets its
-key material from `Frost.trustedDealerKeygen`, and the ceremony tests stop after
-the host key. The rounds this plan automates have never been exercised end to end
-off a device.
+End-to-end ChillDKG tests now run across devices in `ChillDkgAdversarialJvmTest`. Historically, when this plan was written, no test ran ChillDKG from proposal to COMPLETE: `GroupFixtures` got its key material from `Frost.trustedDealerKeygen`, and the ceremony tests stopped after the host key, so the rounds this plan automates had not been exercised end to end off a device.
 
 A `CeremonyNetwork` fixture in `jvmTest/.../managers/`:
 

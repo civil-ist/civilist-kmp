@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.SmartToy
@@ -263,19 +265,30 @@ import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
 import mobi.giza.compose.ui.composable.widgets.LocalCanSign
 import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
 import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
+import mobi.giza.compose.ui.composable.widgets.QrCodeScannerSheet
 import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
 import mobi.giza.compose.ui.composable.widgets.dialogs.ModalBottomSheet
+import mobi.giza.compose.ui.composable.widgets.dialogs.NostrConnectApprovalDialog
+import mobi.giza.compose.ui.composable.widgets.dialogs.PasteNostrConnectDialog
+import mobi.giza.compose.ui.composable.widgets.isQrCodeScannerAvailable
 import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
 import mobi.giza.compose.ui.composable.widgets.rememberNotifier
 import mobi.giza.compose.ui.theme.Breakpoint
 import mobi.giza.compose.ui.theme.ConformancePreviews
 import mobi.giza.compose.bunker.GroupBunkerManager
+import mobi.giza.compose.bunker.GroupBunkerNostrConnectUri
+import mobi.giza.compose.resources.group_bunker_connect_success
 import mobi.giza.compose.resources.group_bunker_connected_apps
 import mobi.giza.compose.resources.group_bunker_copy_uri
 import mobi.giza.compose.resources.group_bunker_description
+import mobi.giza.compose.resources.group_bunker_paste_connect
+import mobi.giza.compose.resources.group_bunker_paste_invalid
+import mobi.giza.compose.resources.group_bunker_revoke_app
+import mobi.giza.compose.resources.group_bunker_scan_qr
 import mobi.giza.compose.resources.group_bunker_start
 import mobi.giza.compose.resources.group_bunker_stop
 import mobi.giza.compose.resources.group_bunker_title
+import mobi.giza.compose.resources.group_bunker_unnamed_app
 import mobi.giza.compose.resources.group_bunker_uri_copied
 import mobi.giza.compose.ui.theme.GizaTheme
 import mobi.giza.compose.ui.theme.breakpoint
@@ -461,7 +474,7 @@ fun ChatRoomDetailScreen(
                 chatRoomDetailUIState.adminLeave?.takeIf { isLeavingAsAdmin }?.let { adminLeave ->
                     LeaveAsAdminDialog(
                         adminLeave = adminLeave,
-                        candidates = chatRoomDetailUIState.localChatRoom.localParticipants
+                        candidates = chatRoomDetailUIState.localChatRoom.accountParticipants
                             .map { it.participant.participantPublicKey }
                             .filter { it != chatRoomDetailUIState.localChatRoom.chatRoom.userPublicKey }
                             .map { it to nameOf(it) },
@@ -1115,6 +1128,7 @@ private fun LazyListScope.hubSections(
             item(key = "group-nip46-bunker") {
                 GroupBunkerCard(
                     chatRoomId = chatRoomId,
+                    groupName = room.subject?.let(MarmotGroupName::display),
                     groupBunkerManager = groupBunkerManager,
                 )
             }
@@ -1534,7 +1548,7 @@ private fun LazyListScope.membersSection(
     onMemberClick: (LocalParticipant) -> Unit,
     onMemberAction: (HexKey, MemberAction) -> Unit,
 ) {
-    val participants = uiState.localChatRoom.localParticipants
+    val participants = uiState.localChatRoom.accountParticipants
     item(key = "members-header") {
         DetailSectionHeader(
             title = stringResource(Res.string.members_count, participants.size),
@@ -2155,89 +2169,14 @@ internal fun GroupsMadeHere(
 @Composable
 private fun GroupBunkerCard(
     chatRoomId: String,
+    groupName: String?,
     groupBunkerManager: GroupBunkerManager,
 ) {
-    val bunkers by groupBunkerManager.activeBunkers.collectAsState()
-    val activeBunker = bunkers[chatRoomId]
-    val bunkerScope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
-    val bunkerNotifier = rememberNotifier(bunkerScope)
-    val copiedMsg = stringResource(Res.string.group_bunker_uri_copied)
-    var bunkerError by remember { mutableStateOf<String?>(null) }
-
-    DetailSectionCard {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(MaterialTheme.spacing.space200),
-            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space125),
-        ) {
-            Text(
-                text = stringResource(Res.string.group_bunker_title),
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Text(
-                text = stringResource(Res.string.group_bunker_description),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (activeBunker == null) {
-                bunkerError?.let { err ->
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                OutlinedButton(
-                    onClick = {
-                        bunkerError = null
-                        bunkerScope.launch {
-                            groupBunkerManager.startBunker(chatRoomId)
-                                .onFailure { bunkerError = it.message }
-                        }
-                    },
-                ) {
-                    Text(text = stringResource(Res.string.group_bunker_start))
-                }
-            } else {
-                Text(
-                    text = activeBunker.bunkerUri,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = listOfNotNull(
-                        stringResource(Res.string.group_bunker_connected_apps, activeBunker.pairedClientCount),
-                        activeBunker.lastStatus,
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space125),
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            clipboard.setText(AnnotatedString(activeBunker.bunkerUri))
-                            bunkerNotifier(copiedMsg)
-                        },
-                    ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = Decorative)
-                        Spacer(Modifier.width(MaterialTheme.spacing.space100))
-                        Text(text = stringResource(Res.string.group_bunker_copy_uri))
-                    }
-                    TextButton(
-                        onClick = { groupBunkerManager.stopBunker(chatRoomId) },
-                    ) {
-                        Text(text = stringResource(Res.string.group_bunker_stop))
-                    }
-                }
-            }
-        }
-    }
+    mobi.giza.compose.ui.composable.widgets.RemoteSignerBunkerCard(
+        chatRoomId = chatRoomId,
+        groupName = groupName,
+        groupBunkerManager = groupBunkerManager,
+    )
 }
 
 @ConformancePreviews

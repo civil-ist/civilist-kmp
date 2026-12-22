@@ -37,6 +37,8 @@ object GroupBunkerPolicy {
     const val MAX_CONTENT_BYTES = 64 * 1024
     const val MAX_TAGS = 256
     const val MAX_TAG_ELEMENTS = 32
+    const val MAX_TAG_ELEMENT_BYTES = 1024
+    const val MAX_TOTAL_TAG_BYTES = 16 * 1024
 
     /**
      * Bounds on client-requested `created_at` timestamps relative to wall-clock time.
@@ -90,7 +92,7 @@ object GroupBunkerPolicy {
     }
 
     fun isBlockedKind(kind: Kind): Boolean =
-        kind < 0 ||
+        kind !in 0..65535 ||
             kind in BLOCKED_EXPLICIT_KINDS ||
             kind in INTERNAL_PROTOCOL_RANGE ||
             kind in RetiredKinds.WALLET ||
@@ -114,6 +116,9 @@ object GroupBunkerPolicy {
         createdAt: Long? = null,
         nowEpochSeconds: Long = Clock.System.now().epochSeconds,
     ): Decision {
+        if (kind !in 0..65535) {
+            return Decision.Refused("Event kind must be in the NIP-01 range 0..65535")
+        }
         if (isBlockedKind(kind)) {
             return Decision.Refused("Event kind $kind is reserved for internal Giza protocol use")
         }
@@ -140,6 +145,19 @@ object GroupBunkerPolicy {
         }
         if (tags.any { it.size > MAX_TAG_ELEMENTS }) {
             return Decision.Refused("Event tag exceeds $MAX_TAG_ELEMENTS element bunker limit")
+        }
+        var totalTagBytes = 0L
+        for (tag in tags) {
+            for (element in tag) {
+                val elementBytes = element.encodeToByteArray().size
+                if (elementBytes > MAX_TAG_ELEMENT_BYTES) {
+                    return Decision.Refused("Event tag element exceeds $MAX_TAG_ELEMENT_BYTES byte bunker limit")
+                }
+                totalTagBytes += elementBytes
+                if (totalTagBytes > MAX_TOTAL_TAG_BYTES) {
+                    return Decision.Refused("Event tags exceed $MAX_TOTAL_TAG_BYTES total byte bunker limit")
+                }
+            }
         }
         val probe = Event(
             id = "",

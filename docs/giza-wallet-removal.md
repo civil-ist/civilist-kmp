@@ -40,7 +40,7 @@ Read these first:
 - [giza-rebrand.md](./giza-rebrand.md). Its D1 (Giza keeps merging from Bennu) and D2 (one network)
   are the two decisions this plan leans on hardest. Its constraint 2 changes meaning once the
   node is gone.
-- [ceremony-creation.md](./ceremony-creation.md), Phases 7 and 8. This app has removed a feature
+- [ceremony-creation.md](./retired/ceremony-creation.md), Phases 7 and 8. This app has removed a feature
   before: the nip30303 documents, 103 files and twelve tables. That removal is the template for
   the deletion phases here, including its manual migration and its "names only" rows.
 - [nsec-sign-in.md](./nsec-sign-in.md) and [multiple-profiles.md](./multiple-profiles.md). They
@@ -165,7 +165,7 @@ that is:
 ### 4. A removed kind's number is not free
 
 The nip30303 removal happened because two features shared kind numbers
-([ceremony-creation.md](./ceremony-creation.md), F13). The wallet's kinds are 30331–30337 and
+([ceremony-creation.md](./retired/ceremony-creation.md), F13). The wallet's kinds are 30331–30337 and
 30350–30366. Bennu goes on using them. If Giza ever puts anything else on those numbers, it
 collides with every Bennu peer. They are retired, not freed (Phase 1).
 

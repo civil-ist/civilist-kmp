@@ -25,7 +25,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -180,7 +182,8 @@ internal fun DkgApprovalScaffold(
                         // the ritual screen, where the consequence can be spelled out.
                         TextButton(
                             onClick = onDone,
-                            enabled = !isActionPending
+                            enabled = !isActionPending,
+                            modifier = Modifier.testTag(UiTestTags.DKG_NOT_NOW_BUTTON),
                         ) {
                             Text(text = stringResource(Res.string.not_now))
                         }
@@ -191,7 +194,7 @@ internal fun DkgApprovalScaffold(
                             // the publish with it. The button spins meanwhile.
                             onClick = { dkgRitualViewModel.approve(step, onApproved = onDone) },
                             enabled = !isActionPending && canApprove(state),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).testTag(UiTestTags.DKG_APPROVE_BUTTON)
                         ) {
                             if (isActionPending) {
                                 CircularProgressIndicator(modifier = Modifier.size(20.dp))

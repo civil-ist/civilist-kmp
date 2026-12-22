@@ -6,6 +6,7 @@ import androidx.room3.Query
 import androidx.room3.Upsert
 import mobi.giza.compose.database.model.GiftWrapPayload
 import com.vitorpamplona.quartz.nip01Core.core.Kind
+import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -50,8 +51,13 @@ interface GiftWrapPayloadDao {
     )
     suspend fun getByChatRoomAndKinds(chatRoomId: String, kinds: List<Kind>): List<GiftWrapPayload>
 
-    @Query("SELECT * FROM GiftWrapPayload WHERE chatRoomId = :chatRoomId AND kind = :kind")
-    fun observeByChatRoomAndKind(chatRoomId: String, kind: Kind): Flow<List<GiftWrapPayload>>
+    @Query(
+        "SELECT p.* FROM GiftWrapPayload p " +
+            "INNER JOIN ChatMessage m ON m.giftWrapPayloadId = p.id " +
+            "WHERE m.chatRoomId = :chatRoomId AND p.chatRoomId = :chatRoomId AND p.kind = :kind " +
+            "ORDER BY m.id ASC, p.id ASC"
+    )
+    fun observeFiledByChatRoomAndKind(chatRoomId: String, kind: Kind): Flow<List<GiftWrapPayload>>
 
     /**
      * Every payload of [kinds], in whichever room it was filed: a confederation's ceremony looks
@@ -61,6 +67,23 @@ interface GiftWrapPayloadDao {
      */
     @Query("SELECT * FROM GiftWrapPayload WHERE kind IN (:kinds) ORDER BY createdAt ASC")
     suspend fun getByKinds(kinds: List<Kind>): List<GiftWrapPayload>
+
+    @Query(
+        "SELECT p.* FROM GiftWrapPayload p " +
+            "INNER JOIN ChatMessage m ON m.giftWrapPayloadId = p.id " +
+            "WHERE m.chatRoomId = :chatRoomId AND p.chatRoomId = :chatRoomId " +
+            "AND p.kind = :kind AND LOWER(p.publicKey) = LOWER(:publicKey) " +
+            "AND p.createdAt = :createdAt AND p.content = :content AND p.id != :excludeId " +
+            "ORDER BY p.id ASC"
+    )
+    suspend fun getFiledSameRumorCandidates(
+        chatRoomId: String,
+        kind: Kind,
+        publicKey: String,
+        createdAt: Instant,
+        content: String,
+        excludeId: String,
+    ): List<GiftWrapPayload>
 
     @Upsert
     suspend fun upsert(giftWrapPayload: GiftWrapPayload)

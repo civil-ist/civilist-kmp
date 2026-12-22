@@ -135,6 +135,16 @@ object GroupDmRefusal {
         if (tagged.toSet() != recipients.toSet() || tagged.size != recipients.size) {
             return Verdict.Declined(REASON, "the message names other recipients than the manifest")
         }
+        val replies = rumor.tags.filter { it.isNotEmpty() && it[0] == "e" }
+        val expectedReply = manifest.replyingTo
+        if (replies.size != (if (expectedReply == null) 0 else 1) ||
+            replies.any { it.size < 4 || it[1] != expectedReply || it[3] != "reply" }
+        ) {
+            return Verdict.Declined(REASON, "the message answers a different event than the manifest")
+        }
+        if (rumor.createdAt > now + SKEW || rumor.createdAt < now - TWO_DAYS - SKEW) {
+            return Verdict.Declined(REASON, "the message's time is outside NIP-59's two days")
+        }
         // Its expiry, when it has one, is a length a person could have chosen: the quorum signs
         // how long the message lasts along with what it says (docs/disappearing-messages.md, D10).
         if (!DisappearingMessages.isAcceptableExpiry(rumor.tags, rumor.createdAt)) {

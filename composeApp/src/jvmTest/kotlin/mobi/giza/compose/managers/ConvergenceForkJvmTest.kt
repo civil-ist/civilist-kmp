@@ -22,7 +22,6 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -46,15 +45,9 @@ import mobi.giza.compose.nostr.MarmotProfile
  * members fork the group, the app and a second observer are handed both commits --
  * in opposite orders -- and settle on the same state, byte for byte.
  *
- * The second test pins what quartz 1.15.2 cannot yet do. A pass rebuilds the
- * incumbent branch by replaying its commits against the retained parent, and a
- * member cannot replay a commit it authored itself -- `processFramedCommit` fails
- * with "UpdatePath at common ancestor carries no ciphertext for us", because the
- * committer holds no key for its own copath. So a fork this device authored is
- * scored with its own branch stale, the challenger wins, and two committers swap
- * branches rather than agree. That is the library's to fix -- the resulting state
- * is retained already and needs no replay -- and this test is what flips the day
- * it does.
+ * The second covers the older failure where a member could not replay its own Commit:
+ * current marmot-kmp supplies that Commit's staged pending state to convergence instead,
+ * so the two committers score both branches identically rather than swapping them.
  */
 class ConvergenceForkJvmTest {
 
@@ -170,14 +163,13 @@ class ConvergenceForkJvmTest {
     }
 
     /**
-     * Pins quartz 1.15.2: a fork this device authored is scored with its own branch
-     * stale. Two committers therefore swap branches. When the library rebuilds the
-     * incumbent from its retained state instead of replaying it, the assertions on
-     * `rewound` and the members flip, and this test should be turned into the
-     * agreement it was written to prove.
+     * marmot-kmp 3.4.0+ rebuilds a device's own competing Commit from the pending state
+     * it staged, rather than replaying that Commit against a parent that refuses its own
+     * UpdatePath. Both committers must therefore score both branches identically and
+     * converge on the same winner.
      */
     @Test
-    fun `a fork this device authored is not yet rebuilt by the engine`() = runBlocking {
+    fun `a fork this device authored is rebuilt from its pending state and both sides agree`() = runBlocking {
         val other = MarmotStandIn()
         MarmotStandIn.seedProfile(db, userHex, "us")
         val routingId = other.createGroup("forked")
@@ -219,23 +211,25 @@ class ConvergenceForkJvmTest {
         val ourResolution = assertNotNull(db.marmotEngine.inbound.resolveConvergence(routingId))
         val theirResolution = assertNotNull(other.inbound.resolveConvergence(routingId))
 
-        // The defect, pinned: on each side the commit that side authored is stale, the
-        // other's is accepted, and both sides rewind -- onto each other's branch.
+        // Both Commits have a valid candidate edge, including our own rebuilt
+        // pending state. The selected branches are nevertheless identical.
         val ourId = sha256(ourBytes).toHexKey()
         val theirId = sha256(theirs.framedCommitBytes).toHexKey()
-        assertEquals(ConvergenceDisposition.STALE, ourResolution.outcomes.single { it.commitId == ourId }.disposition)
+        assertEquals(ConvergenceDisposition.ACCEPTED, ourResolution.outcomes.single { it.commitId == ourId }.disposition)
         assertEquals(ConvergenceDisposition.ACCEPTED, ourResolution.outcomes.single { it.commitId == theirId }.disposition)
-        assertEquals(ConvergenceDisposition.STALE, theirResolution.outcomes.single { it.commitId == theirId }.disposition)
         assertEquals(ConvergenceDisposition.ACCEPTED, theirResolution.outcomes.single { it.commitId == ourId }.disposition)
-        assertTrue(ourResolution.rewound && theirResolution.rewound)
+        assertEquals(ConvergenceDisposition.ACCEPTED, theirResolution.outcomes.single { it.commitId == theirId }.disposition)
+        // Exactly one observer had been sitting on the branch that lost selection.
+        assertTrue(ourResolution.rewound != theirResolution.rewound)
         assertEquals(ConvergenceStatus.SETTLED, db.marmotEngine.inbound.convergenceStatus(routingId))
         assertEquals(ConvergenceStatus.SETTLED, other.inbound.convergenceStatus(routingId))
 
         val ours = db.marmotEngine.groupManager.getGroup(routingId)!!
         val theirsAfter = other.manager.getGroup(routingId)!!
-        assertTrue(peerB.pubKey.toHexKey() in ours.currentMemberIdentities(), "the app did not take the other side's branch")
-        assertTrue(peerA.pubKey.toHexKey() in theirsAfter.currentMemberIdentities(), "the other side did not take the app's branch")
-        assertNotEquals(ours.contextBytes().toHexKey(), theirsAfter.contextBytes().toHexKey(), "the two sides agree -- the library has been fixed; rewrite this test as the agreement")
+        assertContentEquals(ours.contextBytes(), theirsAfter.contextBytes(), "the observers settled on different branches")
+        assertEquals(theirsAfter.currentMemberIdentities(), ours.currentMemberIdentities())
+        val members = ours.currentMemberIdentities()
+        assertTrue((peerA.pubKey.toHexKey() in members) xor (peerB.pubKey.toHexKey() in members))
         // What must hold regardless: the app's row carries what its engine holds.
         assertContentEquals(ours.contextBytes(), db.chatRoomDao().findChatRoomById(routingId)!!.chatRoom.toMlsGroup()!!.contextBytes())
     }

@@ -3,6 +3,8 @@ package mobi.giza.compose.network
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.darwin.Darwin
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.websocket.ChannelOverflow
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointerVar
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -66,6 +68,23 @@ internal actual fun createPlatformSafeRemoteMediaClient(
 }
 
 internal actual fun platformClientPinsValidatedDns(): Boolean = false
+
+internal actual fun createPlatformSafeWebSocketClient(
+    resolvePublicIps: suspend (String) -> List<String>,
+): HttpClient = HttpClient(Darwin) {
+    followRedirects = false
+    install(HttpTimeout) {
+        connectTimeoutMillis = RemoteMediaPolicy.CONNECT_TIMEOUT_MS
+    }
+    install(WebSockets) {
+        pingIntervalMillis = 20_000
+        maxFrameSize = 1_048_576
+        channels {
+            incoming = bounded(capacity = 64, onOverflow = ChannelOverflow.SUSPEND)
+            outgoing = bounded(capacity = 64, onOverflow = ChannelOverflow.SUSPEND)
+        }
+    }
+}
 
 internal actual fun hasDisallowedSystemProxyForUrl(url: String): Boolean = false
 

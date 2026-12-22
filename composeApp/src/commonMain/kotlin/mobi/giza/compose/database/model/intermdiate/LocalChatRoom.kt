@@ -49,6 +49,12 @@ data class LocalChatRoom(
     )
     val routings: List<MarmotRouting> = emptyList(),
 ) {
+    /** One active account per npub, regardless of how many MLS device leaves it holds. */
+    val accountParticipants: List<LocalParticipant>
+        get() = localParticipants
+            .filter { it.participant.deletedAt == null }
+            .distinctBy { it.participant.participantPublicKey.lowercase() }
+
     /**
      * The `h` tag to stamp on what this room sends now: its current routing id, or its
      * own id when it has none recorded. See [MarmotRouting].
@@ -74,15 +80,15 @@ data class LocalChatRoom(
                 overflow = TextOverflow.Ellipsis
             )
         } else {
-            if (localParticipants.size == 1) {
+            if (accountParticipants.size == 1) {
                 Text(
-                    text = "Note to Self (${localParticipants.first().profile?.humanReadableNameOrPubkey()})",
+                    text = "Note to Self (${accountParticipants.first().profile?.humanReadableNameOrPubkey()})",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             } else {
                 // Remove the active user publicKey from participants...
-                val participantNames = localParticipants.filter { it.participant.participantPublicKey != chatRoom.userPublicKey }.map { buildAnnotatedString {
+                val participantNames = accountParticipants.filter { it.participant.participantPublicKey != chatRoom.userPublicKey }.map { buildAnnotatedString {
                     withStyle(style = SpanStyle(color = ProfileColor.fromPublicKey(it.participant.participantPublicKey))) {
                         append(it.profile?.humanReadableNameOrPubkey() ?: "unknown participant")
                     }
@@ -182,7 +188,7 @@ data class LocalChatRoom(
                 nameFor(lastChatMessage.directMessageRecipientPublicKey)
         }
 
-        val isGroup = chatRoom.title != null || localParticipants.count {
+        val isGroup = chatRoom.title != null || accountParticipants.count {
             it.participant.participantPublicKey != chatRoom.userPublicKey
         } > 1
 
@@ -203,8 +209,8 @@ data class LocalChatRoom(
 
     /** "someone" for a message with no recipient -- which no direct message has. */
     private fun nameFor(publicKey: HexKey?): String =
-        publicKey?.memberName(localParticipants, chatRoom.userPublicKey) ?: "someone"
+        publicKey?.memberName(accountParticipants, chatRoom.userPublicKey) ?: "someone"
 
     override fun toString(): String =
-        "LocalChatRoom(chatRoom=$chatRoom, participants=${localParticipants.size}, routings=${routings.size})"
+        "LocalChatRoom(chatRoom=$chatRoom, participants=${accountParticipants.size}, routings=${routings.size})"
 }

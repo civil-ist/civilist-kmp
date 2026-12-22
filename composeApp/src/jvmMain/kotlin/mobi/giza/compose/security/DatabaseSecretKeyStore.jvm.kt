@@ -396,6 +396,48 @@ object DesktopKeyStoreBootstrap {
         }
     }
 
+    /**
+     * Verifies [passphrase] against the persisted `keystore.properties` in [appDir] without
+     * mutating disk state or calling [JvmKeyStore.unlock]. Fails closed (`false`) if the store is
+     * missing, malformed, has no wrapped key, or authentication fails.
+     */
+    fun verifyPassphrase(passphrase: CharArray, appDir: File): Boolean {
+        if (passphrase.isEmpty()) return false
+        val dir = appDir.absolutePath.toPath()
+        return try {
+            withJvmKeyStoreLock(dir) {
+                verifyJvmKeyStorePathsLocked(dir)
+                val storePath = dir.resolve(JVM_KEYSTORE_FILE_NAME)
+                val existingBytes = readDatabaseKeyFileNoFollow(storePath) ?: return@withJvmKeyStoreLock false
+                if (existingBytes.isEmpty()) return@withJvmKeyStoreLock false
+                val props = Properties()
+                ByteArrayInputStream(existingBytes).use { props.load(it) }
+                val saltEncoded = props.getProperty("salt")?.takeIf { it.isNotBlank() }
+                    ?: return@withJvmKeyStoreLock false
+                val saltBytes = Base64.getDecoder().decode(saltEncoded)
+                val existingKey = KEYSTORE_SUPPORTED_KEYS.firstOrNull { name ->
+                    !props.getProperty("key.$name.iv").isNullOrBlank() &&
+                        !props.getProperty("key.$name.wrapped").isNullOrBlank()
+                } ?: return@withJvmKeyStoreLock false
+                val existingIv = Base64.getDecoder().decode(props.getProperty("key.$existingKey.iv"))
+                val existingWrapped = Base64.getDecoder().decode(props.getProperty("key.$existingKey.wrapped"))
+                val kek = deriveJvmKek(passphrase, saltBytes, props)
+                var unwrapped: ByteArray? = null
+                try {
+                    unwrapped = aesGcmCipher(Cipher.DECRYPT_MODE, kek, existingIv).doFinal(existingWrapped)
+                    true
+                } catch (_: AEADBadTagException) {
+                    false
+                } finally {
+                    kek.fill(0)
+                    unwrapped?.fill(0)
+                }
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun deriveJvmKek(passphrase: CharArray, salt: ByteArray, props: Properties): ByteArray {
         val params = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id)
             .withVersion(Argon2Parameters.ARGON2_VERSION_13)

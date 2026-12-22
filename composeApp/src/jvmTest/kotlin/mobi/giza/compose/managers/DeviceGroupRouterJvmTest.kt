@@ -1,0 +1,1134 @@
+package mobi.giza.compose.managers
+
+import androidx.room3.Room
+import com.vitorpamplona.marmot.MarmotWelcomeSender
+import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
+import com.vitorpamplona.marmot.client.MarmotManager
+import com.vitorpamplona.marmot.client.MarmotPublisher
+import com.vitorpamplona.marmot.client.ingestWelcome
+import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupTrust
+import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
+import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
+import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
+import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import com.vitorpamplona.quartz.utils.TimeUtils
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import mobi.giza.compose.database.GizaDatabase
+import mobi.giza.compose.database.builder.getRoomDatabase
+import mobi.giza.compose.database.model.MarmotDeviceGroupBlob
+import mobi.giza.compose.database.model.MarmotKeyPackage
+import mobi.giza.compose.database.model.NostrEvent
+import mobi.giza.compose.database.model.Profile
+import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
+import mobi.giza.compose.database.repository.DatabaseNostrRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+
+@OptIn(ExperimentalEncodingApi::class)
+class DeviceGroupRouterJvmTest {
+    private val databases = mutableListOf<GizaDatabase>()
+
+    @AfterTest
+    fun closeDatabases() = databases.forEach { it.close() }
+
+    private inner class Device(
+        val keys: KeyPair,
+        var now: Long = 1_800_000_000L,
+        database: GizaDatabase? = null,
+        defaultLabel: () -> String = { "Desktop" },
+    ) {
+        val db = (database ?: getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>())).also { databases += it }
+        val owner = keys.pubKey.toHexKey()
+        var allowAck = true
+        var publishInterceptor: (suspend (Event) -> Boolean?)? = null
+        val acked = mutableListOf<Event>()
+        val attempts = mutableListOf<Event>()
+
+        lateinit var manager: MarmotManager
+            private set
+        private var isEngineActive: () -> Boolean = { true }
+        val stores = DeviceGroupStores(db, owner) { isEngineActive() }
+        val engine: MarmotEngine = MarmotEngine(
+            database = db,
+            deviceStores = stores,
+            managerFactory = { store, obligations ->
+                MarmotManager(
+                    signer = NostrSignerInternal(keys),
+                    store = store,
+                    messageStore = null,
+                    keyPackageStore = stores.keyPackageRotation,
+                    publisher = MarmotPublisher { event, _ ->
+                        attempts += event
+                        val decision = publishInterceptor?.invoke(event) ?: allowAck
+                        if (!decision) {
+                            false
+                        } else {
+                            acked += event
+                            true
+                        }
+                    },
+                    publishObligationStore = obligations,
+                    deviceGroupConfig = stores.config(listOf("wss://relay.invalid")),
+                ).also { manager = it }
+            },
+        ).also { created -> isEngineActive = { created.isActive } }
+        val router = DeviceGroupRouter(engine, db, engine.manager!!.publisher, stores, defaultLabel) { now }
+        val groups get() = manager.deviceGroups!!
+    }
+
+    private suspend fun recordPublishedKeyPackage(target: Device, event: KeyPackageEvent) {
+        val profileEventId = target.owner.take(32).padEnd(64, 'c')
+        target.db.nostrEventDao().upsert(
+            NostrEvent(id = profileEventId, pubKey = target.owner, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)),
+        )
+        target.db.profileDao().upsert(
+            Profile(publicKey = target.owner, userName = "dev", nostrEventId = profileEventId),
+        )
+        target.db.nostrEventDao().upsert(
+            NostrEvent(
+                id = event.id,
+                pubKey = event.pubKey,
+                kind = event.kind,
+                tags = event.tags,
+                content = event.content,
+                sig = event.sig,
+                createdAt = Instant.fromEpochSeconds(event.createdAt),
+            ),
+        )
+        val raw = Base64.decode(event.content)
+        target.db.marmotKeyPackageDao().upsert(
+            MarmotKeyPackage(
+                id = event.id,
+                publicKey = target.owner,
+                tlsEncodedMarmotKeyPackage = raw,
+            ),
+        )
+    }
+
+    @Test
+    fun pairingPublishFailuresFailClosedAndRetryExactSignedWrap() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account)
+        val b = Device(account)
+        a.engine.ensureRestored()
+        b.engine.ensureRestored()
+
+        // startPairing failure keeps newDevice unset and succeeds on retry
+        b.allowAck = false
+        assertFailsWith<IllegalStateException> { b.router.startPairing() }
+        assertFalse(b.router.confirmNewDevice())
+        val firstAttempt = b.attempts.last()
+        assertEquals(KeyPackageEvent.KIND, firstAttempt.kind)
+
+        b.allowAck = true
+        val sessionId = b.router.startPairing()
+        val kpEvent = b.acked.filterIsInstance<KeyPackageEvent>().last()
+        recordPublishedKeyPackage(a, kpEvent)
+        val requestWrap = b.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+
+        // Deliver Request to A while A refuses publish ACKs: must return false and retain exact Answer wrap
+        a.allowAck = false
+        assertTrue(a.router.onGiftWrap(requestWrap))
+        val failedAnswerWrap = a.attempts.last() as GiftWrapEvent
+        assertFalse(a.router.answerPairing(sessionId))
+        val retriedFailedAnswerWrap = a.attempts.last() as GiftWrapEvent
+        assertEquals(failedAnswerWrap.id, retriedFailedAnswerWrap.id)
+
+        a.allowAck = true
+        assertTrue(a.router.answerPairing(sessionId))
+        val ackedAnswerWrap = a.acked.last() as GiftWrapEvent
+        assertEquals(failedAnswerWrap.id, ackedAnswerWrap.id)
+
+        assertTrue(b.router.onGiftWrap(ackedAnswerWrap))
+        val revealWrap = b.acked.last() as GiftWrapEvent
+        assertTrue(a.router.onGiftWrap(revealWrap))
+
+        // Existing confirm failure preserves exact wrap and succeeds on retry
+        a.allowAck = false
+        assertFalse(a.router.confirmExistingDevice(sessionId))
+        val failedConfirmExisting = a.attempts.last() as GiftWrapEvent
+        a.allowAck = true
+        assertTrue(a.router.confirmExistingDevice(sessionId))
+        val ackedConfirmExisting = a.acked.last() as GiftWrapEvent
+        assertEquals(failedConfirmExisting.id, ackedConfirmExisting.id)
+
+        assertTrue(b.router.onGiftWrap(ackedConfirmExisting))
+
+        // New device confirm failure preserves exact wrap and succeeds on retry
+        b.allowAck = false
+        assertFalse(b.router.confirmNewDevice())
+        val failedConfirmNew = b.attempts.last() as GiftWrapEvent
+        b.allowAck = true
+        assertTrue(b.router.confirmNewDevice())
+        val ackedConfirmNew = b.acked.last() as GiftWrapEvent
+        assertEquals(failedConfirmNew.id, ackedConfirmNew.id)
+
+        assertTrue(a.router.onGiftWrap(ackedConfirmNew))
+        val groupId = assertNotNull(a.groups.deviceGroupNostrId())
+        val welcomeWrap = a.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        assertTrue(b.router.onGiftWrap(welcomeWrap))
+        assertEquals(groupId, b.groups.deviceGroupNostrId())
+        assertFalse(b.groups.firstCommitDue())
+        val firstCommit = b.acked.last { it is GroupEvent } as GroupEvent
+        assertTrue(a.router.onGroupEvent(firstCommit))
+        assertEquals(DeviceGroupTrust.Outcome.MADE, a.groups.trust().approvals.single().outcome)
+    }
+
+    @Test
+    fun pendingLinkWelcomeHonorsMinEpochGateAndCorruptBlobFailsPreflight() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account)
+        a.engine.ensureRestored()
+        val groupId = "a".repeat(64)
+        val welcome = DeviceGroupDelivery.wrapWelcome(
+            welcomeBytes = byteArrayOf(1, 2, 3),
+            recipientPubKey = a.owner,
+            keyPackageEventId = "b".repeat(64),
+            relays = emptyList(),
+            nostrGroupId = groupId,
+            signer = NostrSignerInternal(account),
+            createdAt = a.now,
+        ).giftWrapEvent
+
+        a.stores.savePendingLinkWelcome(
+            PendingLinkWelcome(
+                eventId = welcome.id,
+                nostrGroupId = groupId,
+                minEpoch = 1L,
+                relays = listOf("wss://relay.invalid"),
+                expiresAt = a.now + 3600L,
+                eventJson = welcome.toJson(),
+            ),
+        )
+        // Group is missing (not installed yet): must neither publish nor delete the persisted Welcome
+        a.router.flushPendingWelcomes()
+        assertEquals(0, a.acked.size)
+        assertEquals(1, a.stores.loadPendingLinkWelcomes().size)
+
+        // Corrupt persisted blob must fail closed in preflightRecovery()
+        a.db.marmotDeviceGroupBlobDao().upsert(
+            MarmotDeviceGroupBlob(a.owner, "pending_link_welcomes", byteArrayOf(0, 1, 99)),
+        )
+        assertFailsWith<IllegalArgumentException> { a.stores.preflightRecovery() }
+    }
+
+    @Test
+    fun firstCommitDueRecoversOnIdempotentReplayAndRestore() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account)
+        val b = Device(account)
+        a.engine.ensureRestored()
+        b.engine.ensureRestored()
+
+        val sessionId = b.router.startPairing()
+        recordPublishedKeyPackage(a, b.acked.filterIsInstance<KeyPackageEvent>().last())
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.confirmExistingDevice(sessionId))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.confirmNewDevice())
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        val welcomeWrap = a.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        val groupId = assertNotNull(a.groups.deviceGroupNostrId())
+
+        // Simulate crash right after Welcome ingestion, before stageFirstCommit() ran
+        val decodedWelcome = assertNotNull(DeviceGroupDelivery.unwrapWelcome(welcomeWrap, b.manager.signer))
+        b.manager.ingestWelcome(decodedWelcome)
+        assertTrue(b.groups.firstCommitDue())
+
+        // Idempotent replay completes the first commit
+        assertTrue(b.router.onGiftWrap(welcomeWrap))
+        assertFalse(b.groups.firstCommitDue())
+        val firstCommit = b.acked.last { it is GroupEvent } as GroupEvent
+        assertEquals(groupId, firstCommit.groupId())
+
+        // Also prove ensureRestored() recovers firstCommitDue() directly on a fresh manager
+        val preCommitB = Device(account)
+        preCommitB.engine.ensureRestored()
+        val sessionId2 = preCommitB.router.startPairing()
+        recordPublishedKeyPackage(a, preCommitB.acked.filterIsInstance<KeyPackageEvent>().last())
+        assertTrue(a.router.onGiftWrap(preCommitB.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(preCommitB.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.onGiftWrap(preCommitB.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.confirmExistingDevice(sessionId2))
+        assertTrue(preCommitB.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(preCommitB.router.confirmNewDevice())
+        // Reconcile A with B's first commit so A can approve device 3
+        assertTrue(a.router.onGroupEvent(firstCommit))
+        assertTrue(a.router.onGiftWrap(preCommitB.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        val welcome2 = a.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        val decoded2 = assertNotNull(DeviceGroupDelivery.unwrapWelcome(welcome2, preCommitB.manager.signer))
+        preCommitB.manager.ingestWelcome(decoded2)
+        assertTrue(preCommitB.groups.firstCommitDue())
+
+        // Fresh engine over preCommitB's persisted state recovers firstCommitDue during ensureRestored()
+        val recovered = Device(account, database = preCommitB.db)
+        preCommitB.engine.cancelForWipe()
+        recovered.engine.ensureRestored()
+        assertFalse(recovered.groups.firstCommitDue())
+        assertTrue(recovered.acked.any { it is GroupEvent })
+    }
+
+    @Test
+    fun unrestoredRouterEntriesDoNotDeadlockWithEnsureRestored() = runBlocking<Unit> {
+        val account = KeyPair()
+        val fresh = Device(account)
+        // Calling engine.deviceGroupRouter!!.startPairing() directly on an unrestored engine must not self-deadlock
+        val freshSessionId = withTimeout(10_000) { fresh.engine.deviceGroupRouter!!.startPairing() }
+        assertTrue(freshSessionId.isNotEmpty())
+
+        val a = Device(account)
+        val b = Device(account)
+        val sessionId = withTimeout(10_000) { b.router.startPairing() }
+        recordPublishedKeyPackage(a, b.acked.filterIsInstance<KeyPackageEvent>().last())
+        assertTrue(withTimeout(10_000) { a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent) })
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.confirmExistingDevice(sessionId))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.confirmNewDevice())
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+
+        val welcomeWrap = a.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        val groupId = assertNotNull(a.groups.deviceGroupNostrId())
+        val signer = NostrSignerInternal(account)
+        val pendingWelcome = DeviceGroupDelivery.wrapWelcome(
+            welcomeBytes = byteArrayOf(4, 5, 6),
+            recipientPubKey = account.pubKey.toHexKey(),
+            keyPackageEventId = "9".repeat(64),
+            relays = listOf(com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl("wss://relay.invalid")),
+            nostrGroupId = groupId,
+            signer = signer,
+            createdAt = TimeUtils.now(),
+        ).giftWrapEvent
+        a.stores.savePendingLinkWelcome(
+            PendingLinkWelcome(
+                eventId = pendingWelcome.id,
+                nostrGroupId = groupId,
+                minEpoch = 1L,
+                relays = listOf("wss://relay.invalid"),
+                expiresAt = TimeUtils.now() + 3600L,
+                eventJson = pendingWelcome.toJson(),
+            ),
+        )
+
+        // Fresh engine with persisted PendingLinkWelcome receiving engine.deviceGroupRouter!!.onGiftWrap() before ensureRestored()
+        val recoveredA = Device(account, database = a.db)
+        a.engine.cancelForWipe()
+        assertTrue(withTimeout(10_000) { recoveredA.engine.deviceGroupRouter!!.onGiftWrap(welcomeWrap) })
+        assertTrue(recoveredA.acked.any { it.id == pendingWelcome.id })
+        assertTrue(recoveredA.stores.loadPendingLinkWelcomes().isEmpty())
+    }
+
+    private suspend fun pairDevicesOverSas(a: Device, b: Device, label: String = "Second Phone"): Triple<String, GroupEvent, List<SasEmojiSymbol>> {
+        val sessionId = b.router.startPairing()
+        recordPublishedKeyPackage(a, b.acked.filterIsInstance<KeyPackageEvent>().last())
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        val revealWrap = b.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        assertTrue(a.router.onGiftWrap(revealWrap))
+
+        val bComparing = b.router.state.value.newDevicePairing as NewDevicePairingPhase.Comparing
+        val aComparing = a.router.state.value.incomingRequests.single().state as IncomingLinkRequestState.Comparing
+        assertEquals(7, bComparing.emojis.size)
+        assertEquals(bComparing.emojis, aComparing.emojis)
+
+        // Duplicate tap before commit stays idempotent and not Linked yet
+        assertTrue(a.router.confirmExistingDevice(sessionId, label))
+        assertTrue(a.router.confirmExistingDevice(sessionId, label))
+        assertFalse(a.router.state.value.isLinked)
+        assertTrue(a.router.state.value.incomingRequests.single().state is IncomingLinkRequestState.WaitingForNewDeviceConfirm)
+
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.confirmNewDevice())
+        assertTrue(b.router.confirmNewDevice())
+        assertFalse(b.router.state.value.isLinked)
+        assertTrue(b.router.state.value.newDevicePairing is NewDevicePairingPhase.WaitingForWelcome)
+
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        // New device B is still NOT marked linked until its first Commit completes
+        assertTrue(a.router.state.value.incomingRequests.single().state is IncomingLinkRequestState.WaitingForFirstCommit)
+        assertEquals(DeviceRosterStatus.FINISHING_LINK, a.router.state.value.otherDevices.single().status)
+        assertFalse(a.router.state.value.otherDevices.single().canRemove)
+
+        val welcomeWrap = a.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        val decodedWelcome = assertNotNull(DeviceGroupDelivery.unwrapWelcome(welcomeWrap, b.manager.signer))
+        b.manager.ingestWelcome(decodedWelcome)
+        assertTrue(b.router.refresh())
+        // Welcome ingested but first commit not yet sent: still NOT Linked
+        assertFalse(b.router.state.value.isLinked)
+        assertTrue(b.router.state.value.newDevicePairing is NewDevicePairingPhase.FinishingFirstCommit)
+
+        b.router.completePendingFirstCommit()
+        val firstCommit = b.acked.last { it is GroupEvent } as GroupEvent
+        assertTrue(b.router.state.value.isLinked)
+        assertTrue(b.router.state.value.newDevicePairing is NewDevicePairingPhase.Linked)
+
+        assertTrue(a.router.onGroupEvent(firstCommit))
+        assertTrue(a.router.state.value.isLinked)
+        assertEquals(IncomingLinkRequestState.Linked, a.router.state.value.incomingRequests.single().state)
+        assertEquals(DeviceRosterStatus.ACTIVE, a.router.state.value.otherDevices.single().status)
+        assertTrue(a.router.state.value.otherDevices.single().canRemove)
+        return Triple(sessionId, firstCommit, bComparing.emojis)
+    }
+
+    @Test
+    fun sasHappyPathShowsLinkedOnlyAfterFirstCommitAndUpdatesGroupedRoster() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account)
+        val b = Device(account)
+        a.engine.ensureRestored()
+        b.engine.ensureRestored()
+
+        val (_, _, emojis) = pairDevicesOverSas(a, b, label = "Work Phone")
+        assertEquals(7, emojis.size)
+
+        val aSnapshot = a.router.state.value
+        assertNotNull(aSnapshot.thisDevice)
+        assertEquals(1, aSnapshot.otherDevices.size)
+        assertEquals("Work Phone", aSnapshot.otherDevices.single().label)
+        assertTrue(aSnapshot.otherDevices.single().canRemove)
+
+        val bSnapshot = b.router.state.value
+        assertNotNull(bSnapshot.thisDevice)
+        assertEquals("Work Phone", bSnapshot.thisDevice?.label)
+        assertEquals(1, bSnapshot.otherDevices.size)
+    }
+
+    @Test
+    fun declineMismatchTimeoutCompetingRequestsAndPostRestartCancelBehaveSafely() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account)
+        val b1 = Device(account)
+        val b2 = Device(account)
+        a.engine.ensureRestored()
+        b1.engine.ensureRestored()
+        b2.engine.ensureRestored()
+
+        // 1. Mismatch on new device
+        val sMismatch = b1.router.startPairing()
+        recordPublishedKeyPackage(a, b1.acked.filterIsInstance<KeyPackageEvent>().last())
+        assertTrue(a.router.onGiftWrap(b1.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b1.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b1.router.rejectNewDeviceSas())
+        val endedMismatch = b1.router.state.value.newDevicePairing as NewDevicePairingPhase.Ended
+        assertEquals(DeviceLinkEndReason.CODES_DIFFER, endedMismatch.reason)
+        assertTrue(a.router.onGiftWrap(b1.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertEquals(DeviceLinkEndReason.CODES_DIFFER, (a.router.state.value.incomingRequests.single().state as IncomingLinkRequestState.Ended).reason)
+        a.router.dismissIncomingPrompt(sMismatch)
+        assertTrue(a.router.state.value.incomingRequests.isEmpty())
+
+        // 2. Competing requests lock approval until second request is declined, plus timeout
+        a.now += 10L
+        b1.now = a.now
+        b2.now = a.now
+        val s1 = b1.router.startPairing()
+        recordPublishedKeyPackage(a, b1.acked.filterIsInstance<KeyPackageEvent>().last())
+        assertTrue(a.router.onGiftWrap(b1.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b1.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.onGiftWrap(b1.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+
+        val s2 = b2.router.startPairing()
+        recordPublishedKeyPackage(a, b2.acked.filterIsInstance<KeyPackageEvent>().last())
+        assertTrue(a.router.onGiftWrap(b2.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.state.value.competingRequests)
+        assertFalse(a.router.confirmExistingDevice(s1))
+
+        assertTrue(a.router.declineIncomingPairing(s2))
+        val declinedItem = a.router.state.value.incomingRequests.first { it.sessionId == s2 }
+        assertEquals(DeviceLinkEndReason.DECLINED, (declinedItem.state as IncomingLinkRequestState.Ended).reason)
+        assertFalse(a.router.state.value.competingRequests)
+        assertTrue(a.router.rejectIncomingPairing(s1))
+        assertEquals(DeviceLinkEndReason.CODES_DIFFER, (a.router.state.value.incomingRequests.first { it.sessionId == s1 }.state as IncomingLinkRequestState.Ended).reason)
+        a.router.dismissIncomingPrompt(s1)
+        a.router.dismissIncomingPrompt(s2)
+
+        // 3. Timeout via tick()
+        a.now += 100L
+        b1.now = a.now
+        b1.router.startPairing()
+        b1.now += 3600L
+        b1.router.tick()
+        assertEquals(DeviceLinkEndReason.TIMED_OUT, (b1.router.state.value.newDevicePairing as NewDevicePairingPhase.Ended).reason)
+
+        // 4. Cancel after restart over persisted pending link
+        val bPersist = Device(account)
+        bPersist.engine.ensureRestored()
+        bPersist.now = a.now
+        val sCancel = bPersist.router.startPairing()
+        recordPublishedKeyPackage(a, bPersist.acked.filterIsInstance<KeyPackageEvent>().last())
+        assertTrue(a.router.onGiftWrap(bPersist.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(bPersist.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.onGiftWrap(bPersist.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.confirmExistingDevice(sCancel))
+        assertTrue(bPersist.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(bPersist.router.confirmNewDevice())
+        assertNotNull(bPersist.groups.trust().pendingLink)
+
+        val restarted = Device(account, now = a.now, database = bPersist.db)
+        bPersist.engine.cancelForWipe()
+        restarted.engine.ensureRestored()
+        assertTrue(restarted.router.refresh())
+        assertTrue(restarted.router.state.value.newDevicePairing is NewDevicePairingPhase.WaitingForWelcome)
+        assertTrue(restarted.router.cancelNewDevicePairing())
+        assertEquals(DeviceLinkEndReason.CANCELLED, (restarted.router.state.value.newDevicePairing as NewDevicePairingPhase.Ended).reason)
+        assertEquals(null, restarted.groups.trust().pendingLink)
+    }
+
+    @Test
+    fun renameKeepWhileInactiveRemoveAndLocalUnlinkPreserveUnrelatedProfile() = runBlocking<Unit> {
+        val accountA = KeyPair()
+        val accountB = KeyPair()
+        val sharedDb = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>()).also { databases += it }
+
+        val a1 = Device(accountA, database = sharedDb)
+        val a2 = Device(accountA)
+        a1.engine.ensureRestored()
+        a2.engine.ensureRestored()
+        pairDevicesOverSas(a1, a2, label = "Laptop")
+        val a1CommitsAfterPair = a1.acked.count { it is GroupEvent }
+
+        val laptopSlot = a1.router.state.value.otherDevices.single().slot
+        assertTrue(a1.router.renameDevice(laptopSlot, "Renamed Laptop"))
+        assertEquals("Renamed Laptop", a1.router.state.value.otherDevices.single().label)
+
+        assertTrue(a1.router.setKeepWhileInactive(laptopSlot, true))
+        assertTrue(a1.router.state.value.otherDevices.single().keepWhileInactive)
+        assertTrue(a1.router.setKeepWhileInactive(laptopSlot, false))
+        assertFalse(a1.router.state.value.otherDevices.single().keepWhileInactive)
+
+        // When removal ACK fails, device surfaces under beingRemovedDevices without disappearing silently;
+        // once ACK resumes, tick() retries the pending publish obligation cleanly.
+        a1.allowAck = false
+        assertFalse(a1.router.removeDevice(laptopSlot))
+        assertEquals(1, a1.router.state.value.beingRemovedDevices.size)
+        a1.allowAck = true
+        a1.router.tick()
+        assertTrue(a1.router.state.value.otherDevices.isEmpty())
+        assertTrue(a1.router.state.value.beingRemovedDevices.isEmpty())
+
+        // Unrelated account B has its own trusted group; local unlink of A leaves B intact
+        val bDevice = Device(accountB, database = sharedDb)
+        val bPeer = Device(accountB)
+        bDevice.engine.ensureRestored()
+        bPeer.engine.ensureRestored()
+        pairDevicesOverSas(bDevice, bPeer, label = "B Peer")
+
+        // Deliver a1's post-pair commits (rename, settings updates, removal) in epoch order to a2
+        a1.acked.filterIsInstance<GroupEvent>().drop(a1CommitsAfterPair).forEach { commit ->
+            assertTrue(a2.router.onGroupEvent(commit))
+        }
+        assertTrue(a2.router.state.value.isUnlinked)
+        assertTrue(a2.router.completeLocalUnlink())
+        assertFalse(a2.router.state.value.isUnlinked)
+        assertFalse(a2.router.state.value.isLinked)
+
+        assertTrue(bDevice.router.refresh())
+        assertTrue(bDevice.router.state.value.isLinked)
+        assertEquals(1, bDevice.router.state.value.otherDevices.size)
+    }
+
+    @Test
+    fun unknownIsNotEmptyRetainsPriorRosterOnReadErrorAndRecoversOnRetry() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account)
+        val b = Device(account)
+        a.engine.ensureRestored()
+        b.engine.ensureRestored()
+        pairDevicesOverSas(a, b, label = "Tablet")
+
+        val priorThis = assertNotNull(a.router.state.value.thisDevice)
+        val priorOthers = a.router.state.value.otherDevices
+        assertEquals(1, priorOthers.size)
+
+        a.router.readStateHookForTest = { error("transient sqlite read failure") }
+        assertFalse(a.router.refresh())
+        val degraded = a.router.state.value
+        assertEquals(DeviceGroupReadError.STATE_READ_FAILED, degraded.readError)
+        assertEquals(priorThis, degraded.thisDevice)
+        assertEquals(priorOthers, degraded.otherDevices)
+
+        a.router.readStateHookForTest = null
+        assertTrue(a.router.refresh())
+        assertEquals(null, a.router.state.value.readError)
+        assertEquals(priorOthers, a.router.state.value.otherDevices)
+    }
+
+    @Test
+    fun requestPublishTimeoutRetainsSessionAndWrapAndAllowsCancelOrAnswer() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account)
+        val b1 = Device(account)
+        a.engine.ensureRestored()
+        b1.engine.ensureRestored()
+
+        // Relay acks KeyPackage, then OK times out on REQUEST (sendEVENT already left the client).
+        b1.publishInterceptor = { event -> event is KeyPackageEvent }
+        val sessionId = b1.router.startPairing()
+        val kpEvent = b1.acked.filterIsInstance<KeyPackageEvent>().single()
+        val firstRequestWrap = b1.attempts.last() as GiftWrapEvent
+        assertEquals(
+            NewDevicePairingPhase.WaitingForAnswer(sessionId, requestPendingAck = true),
+            b1.router.state.value.newDevicePairing,
+        )
+
+        // tick() retries the exact same wrap id and clears requestPendingAck once acked.
+        b1.publishInterceptor = null
+        b1.allowAck = true
+        b1.router.tick()
+        val retriedRequestWrap = b1.acked.last() as GiftWrapEvent
+        assertEquals(firstRequestWrap.id, retriedRequestWrap.id)
+        assertEquals(
+            NewDevicePairingPhase.WaitingForAnswer(sessionId, requestPendingAck = false),
+            b1.router.state.value.newDevicePairing,
+        )
+
+        // Existing device answers the recovered request -> new device advances to Comparing (SAS).
+        recordPublishedKeyPackage(a, kpEvent)
+        assertTrue(a.router.onGiftWrap(firstRequestWrap))
+        assertTrue(a.router.answerPairing(sessionId))
+        val answerWrap = a.acked.last() as GiftWrapEvent
+        assertTrue(b1.router.onGiftWrap(answerWrap))
+        assertTrue(b1.router.state.value.newDevicePairing is NewDevicePairingPhase.Comparing)
+
+        // Companion check: cancelling while REQUEST ACK is still pending cleans up wrap + session.
+        val b2 = Device(account)
+        b2.engine.ensureRestored()
+        b2.publishInterceptor = { event -> event is KeyPackageEvent }
+        val sCancel = b2.router.startPairing()
+        assertEquals(
+            NewDevicePairingPhase.WaitingForAnswer(sCancel, requestPendingAck = true),
+            b2.router.state.value.newDevicePairing,
+        )
+        b2.publishInterceptor = null
+        b2.allowAck = true
+        assertTrue(b2.router.cancelNewDevicePairing())
+        assertEquals(
+            NewDevicePairingPhase.Ended(sCancel, DeviceLinkEndReason.CANCELLED),
+            b2.router.state.value.newDevicePairing,
+        )
+        assertFalse(b2.router.confirmNewDevice())
+    }
+
+    @Test
+    fun callerCancellationDuringRequestPublishDoesNotOrphanSession() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account)
+        val b = Device(account)
+        a.engine.ensureRestored()
+        b.engine.ensureRestored()
+
+        val requestStarted = CompletableDeferred<Unit>()
+        val releaseRequestPublish = CompletableDeferred<Boolean>()
+        b.publishInterceptor = { event ->
+            if (event is KeyPackageEvent) {
+                true
+            } else {
+                requestStarted.complete(Unit)
+                releaseRequestPublish.await()
+            }
+        }
+
+        val job = launch { b.router.startPairing() }
+        requestStarted.await()
+        // Simulate Back navigation cancelling the caller's coroutine while REQUEST publish is in flight.
+        job.cancel()
+        yield()
+        releaseRequestPublish.complete(true)
+        job.join()
+
+        val waiting = b.router.state.value.newDevicePairing as? NewDevicePairingPhase.WaitingForAnswer
+        assertNotNull(waiting, "Session must stay installed despite caller cancellation during REQUEST publish")
+        assertFalse(waiting.requestPendingAck)
+
+        val kpEvent = b.acked.filterIsInstance<KeyPackageEvent>().single()
+        val requestWrap = b.acked.last() as GiftWrapEvent
+        recordPublishedKeyPackage(a, kpEvent)
+        assertTrue(a.router.onGiftWrap(requestWrap))
+        assertTrue(a.router.answerPairing(waiting.sessionId))
+        val answerWrap = a.acked.last() as GiftWrapEvent
+        assertTrue(b.router.onGiftWrap(answerWrap))
+        assertTrue(b.router.state.value.newDevicePairing is NewDevicePairingPhase.Comparing)
+        assertTrue(b.router.cancelNewDevicePairing())
+        assertEquals(
+            NewDevicePairingPhase.Ended(waiting.sessionId, DeviceLinkEndReason.CANCELLED),
+            b.router.state.value.newDevicePairing,
+        )
+    }
+
+    @Test
+    fun failedKeyPackageFetchEnqueueDoesNotLatchAndRetriesLater() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account)
+        val b = Device(account)
+        a.engine.ensureRestored()
+        b.engine.ensureRestored()
+
+        val sessionId = b.router.startPairing()
+        val requestWrap = b.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+
+        // First attempt throws during KeyPackage fetch enqueue: must not insert sync rows or latch ID.
+        var attempts = 0
+        a.router.keyPackageFetchHookForTest = {
+            attempts += 1
+            error("transient enqueue failure")
+        }
+        assertTrue(a.router.onGiftWrap(requestWrap))
+        assertEquals(1, attempts)
+        assertTrue(a.db.synchronizeNostrEventRequestDao().getAll().isEmpty())
+
+        // Clearing the hook allows tick() to retry and insert the KeyPackage fetch request.
+        a.router.keyPackageFetchHookForTest = null
+        a.router.tick()
+        val syncRows = a.db.synchronizeNostrEventRequestDao().getAll()
+        assertTrue(syncRows.isNotEmpty(), "Retry after enqueue failure must queue KeyPackage sync rows")
+        assertTrue(a.router.state.value.incomingRequests.any { it.sessionId == sessionId })
+    }
+
+    @Test
+    fun engineRetirementDuringKeyPackagePublishBlocksRequestSend() = runBlocking<Unit> {
+        val account = KeyPair()
+        val b = Device(account)
+        b.engine.ensureRestored()
+        val productionRouter = assertNotNull(b.engine.deviceGroupRouter)
+
+        val kpStarted = CompletableDeferred<Unit>()
+        val releaseKp = CompletableDeferred<Boolean>()
+        b.publishInterceptor = { event ->
+            if (event is KeyPackageEvent) {
+                kpStarted.complete(Unit)
+                releaseKp.await()
+            } else {
+                true
+            }
+        }
+
+        val startJob = launch {
+            assertFailsWith<IllegalStateException> {
+                productionRouter.startPairing()
+            }
+        }
+        kpStarted.await()
+
+        // Retire engine concurrently while startPairing() is suspended in KeyPackage publish.
+        val drainJob = launch { b.engine.awaitDrained() }
+        while (b.engine.isActive) {
+            yield()
+        }
+        releaseKp.complete(true)
+
+        startJob.join()
+        drainJob.join()
+        assertTrue(b.attempts.none { it is GiftWrapEvent }, "Retired router must never publish a REQUEST GiftWrap")
+        assertEquals(NewDevicePairingPhase.Idle, productionRouter.state.value.newDevicePairing)
+    }
+
+    @Test
+    fun crossThreadRetirementAtFinalRequestAdmissionBoundaryIsLinearizable() = runBlocking<Unit> {
+        // 1. cancelForWipe() wins on another dispatcher at the final REQUEST admission boundary.
+        run {
+            val b = Device(KeyPair())
+            b.engine.ensureRestored()
+            val productionRouter = assertNotNull(b.engine.deviceGroupRouter)
+            val atBoundary = CompletableDeferred<Unit>()
+            val proceed = CompletableDeferred<Unit>()
+            productionRouter.beforeRequestAdmissionHookForTest = {
+                atBoundary.complete(Unit)
+                proceed.await()
+            }
+            val startJob = launch(Dispatchers.Default) {
+                assertFailsWith<IllegalStateException> {
+                    productionRouter.startPairing()
+                }
+            }
+            atBoundary.await()
+            val retireJob = launch(Dispatchers.Default) {
+                b.engine.cancelForWipe()
+            }
+            retireJob.join()
+            proceed.complete(Unit)
+            startJob.join()
+            assertTrue(b.attempts.none { it is GiftWrapEvent }, "cancelForWipe at boundary must block REQUEST send")
+            assertEquals(NewDevicePairingPhase.Idle, productionRouter.state.value.newDevicePairing)
+        }
+
+        // 2. awaitDrained() wins on another dispatcher at the final REQUEST admission boundary.
+        run {
+            val b = Device(KeyPair())
+            b.engine.ensureRestored()
+            val productionRouter = assertNotNull(b.engine.deviceGroupRouter)
+            val atBoundary = CompletableDeferred<Unit>()
+            val proceed = CompletableDeferred<Unit>()
+            productionRouter.beforeRequestAdmissionHookForTest = {
+                atBoundary.complete(Unit)
+                proceed.await()
+            }
+            val startJob = launch(Dispatchers.Default) {
+                assertFailsWith<IllegalStateException> {
+                    productionRouter.startPairing()
+                }
+            }
+            atBoundary.await()
+            val drainJob = launch(Dispatchers.Default) {
+                b.engine.awaitDrained()
+            }
+            while (b.engine.isActive) {
+                yield()
+            }
+            proceed.complete(Unit)
+            startJob.join()
+            drainJob.join()
+            assertTrue(b.attempts.none { it is GiftWrapEvent }, "awaitDrained at boundary must block REQUEST send")
+            assertEquals(NewDevicePairingPhase.Idle, productionRouter.state.value.newDevicePairing)
+        }
+
+        // 3. Admission wins before awaitDrained(): awaitDrained() waits until in-flight REQUEST publish finishes.
+        run {
+            val b = Device(KeyPair())
+            b.engine.ensureRestored()
+            val productionRouter = assertNotNull(b.engine.deviceGroupRouter)
+            val requestInFlight = CompletableDeferred<Unit>()
+            val releaseRequest = CompletableDeferred<Boolean>()
+            b.publishInterceptor = { event ->
+                if (event is GiftWrapEvent) {
+                    requestInFlight.complete(Unit)
+                    releaseRequest.await()
+                } else {
+                    true
+                }
+            }
+            val startJob = launch(Dispatchers.Default) {
+                productionRouter.startPairing()
+            }
+            requestInFlight.await()
+            val drainJob = launch(Dispatchers.Default) {
+                b.engine.awaitDrained()
+            }
+            while (b.engine.isActive) {
+                yield()
+            }
+            delay(50)
+            assertTrue(drainJob.isActive, "awaitDrained must wait for admitted in-flight REQUEST publication")
+            releaseRequest.complete(true)
+            startJob.join()
+            drainJob.join()
+            assertEquals(DeviceGroupReadError.ENGINE_RETIRED, productionRouter.state.value.readError)
+        }
+    }
+
+    @Test
+    fun kind442DeviceLinkWelcomeRejectsSpoofJoinsAndHandlesRedeliveryAcrossRestart() = runBlocking<Unit> {
+        val account = KeyPair()
+        val accountSigner = NostrSignerInternal(account)
+        val a = Device(account)
+        val b = Device(account)
+        a.engine.ensureRestored()
+        b.engine.ensureRestored()
+
+        val sessionId = b.router.startPairing()
+        val linkKpEvent = b.acked.filterIsInstance<KeyPackageEvent>().last()
+        val linkKpBytes = Base64.decode(linkKpEvent.content)
+        val linkKeyPackage = KeyPackageUtils.decodeKeyPackage(linkKpBytes)
+        val linkKpRef = linkKeyPackage.reference()
+        recordPublishedKeyPackage(a, linkKpEvent)
+
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.confirmExistingDevice(sessionId))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.confirmNewDevice())
+        val pendingBeforeJoin = assertNotNull(b.groups.trust().pendingLink)
+
+        // Existing device stages/applies link Add and emits a Welcome; re-seal those Welcome bytes via 3.6.0 kind-442 MarmotWelcomeSender.
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        val a444Wrap = a.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        val inner444 = assertNotNull(DeviceGroupDelivery.unwrapWelcome(a444Wrap, accountSigner))
+        val groupId = assertNotNull(a.groups.deviceGroupNostrId())
+        val relay = NormalizedRelayUrl("wss://relay.invalid")
+        val genuinePqWrap = MarmotWelcomeSender(accountSigner).wrapWelcomeBytes(
+            welcomeBytes = Base64.decode(inner444.welcomeBase64()),
+            recipientPubKey = account.pubKey.toHexKey(),
+            keyPackageEventId = linkKpEvent.id,
+            relays = listOf(relay),
+            nostrGroupId = groupId,
+            keyPackage = linkKeyPackage,
+        ).giftWrapEvent
+
+        // Spoofed kind-442 Welcome for an unrelated room sealed to the same 0x8014 wrap key must fail closed without clearing pendingLink or consuming the KeyPackage.
+        val spoofedGroup = CurrentProfileGroupFactory.createGroup(
+            signer = accountSigner,
+            nostrGroupId = ByteArray(32) { 0x42 },
+            relays = listOf(relay.url),
+            supportedComponents = GIZA_ORDINARY_SUPPORTED_COMPONENTS,
+        )
+        val spoofedWelcomeBytes = checkNotNull(spoofedGroup.addMember(linkKeyPackage.toTlsBytes()).welcomeBytes)
+        val spoofedPqWrap = MarmotWelcomeSender(accountSigner).wrapWelcomeBytes(
+            welcomeBytes = spoofedWelcomeBytes,
+            recipientPubKey = account.pubKey.toHexKey(),
+            keyPackageEventId = linkKpEvent.id,
+            relays = listOf(relay),
+            nostrGroupId = "42".repeat(32),
+            keyPackage = linkKeyPackage,
+        ).giftWrapEvent
+
+        assertTrue(b.router.onGiftWrap(spoofedPqWrap))
+        assertEquals(pendingBeforeJoin, b.groups.trust().pendingLink)
+        assertFalse(b.router.state.value.isLinked)
+        assertNotNull(b.manager.keyPackageRotationManager.findBundleByRef(linkKpRef))
+
+        // Genuine kind-442 Welcome joins cleanly and completes first commit.
+        assertTrue(b.router.onGiftWrap(genuinePqWrap))
+        assertTrue(b.router.state.value.isLinked)
+        assertFalse(b.groups.firstCommitDue())
+        assertEquals(null, b.groups.trust().pendingLink)
+        assertEquals(emptyList(), b.db.chatRoomDao().getChatRoomListByUserPublicKey(b.owner))
+
+        // Immediate redelivery returns true without disturbing state or creating ordinary rooms.
+        assertTrue(b.router.onGiftWrap(genuinePqWrap))
+        assertTrue(b.router.state.value.isLinked)
+        assertEquals(emptyList(), b.db.chatRoomDao().getChatRoomListByUserPublicKey(b.owner))
+
+        // Cold restart redelivery of the kind-442 Welcome stays routed as a device-group wrap and does not fail or create a room.
+        val restartedB = Device(account, now = b.now, database = b.db)
+        b.engine.cancelForWipe()
+        restartedB.engine.ensureRestored()
+        assertTrue(restartedB.router.onGiftWrap(genuinePqWrap))
+        assertTrue(restartedB.router.state.value.isLinked)
+        assertEquals(emptyList(), restartedB.db.chatRoomDao().getChatRoomListByUserPublicKey(restartedB.owner))
+    }
+
+    @Test
+    fun kind442RetryableFailureRetainsWelcomeForTickReplayAndLeavesSyncUnprocessedOnStoreFailure() = runBlocking<Unit> {
+        val account = KeyPair()
+        val accountSigner = NostrSignerInternal(account)
+        val owner = account.pubKey.toHexKey()
+        val testNow = TimeUtils.now()
+        val a = Device(account, now = testNow)
+        val b = Device(account, now = testNow)
+        a.engine.ensureRestored()
+        b.engine.ensureRestored()
+
+        val sessionId = b.router.startPairing()
+        val linkKpEvent = b.acked.filterIsInstance<KeyPackageEvent>().last()
+        val linkKeyPackage = KeyPackageUtils.decodeKeyPackage(Base64.decode(linkKpEvent.content))
+        recordPublishedKeyPackage(a, linkKpEvent)
+
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.confirmExistingDevice(sessionId))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.confirmNewDevice())
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+
+        val a444Wrap = a.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        val inner444 = assertNotNull(DeviceGroupDelivery.unwrapWelcome(a444Wrap, accountSigner))
+        val groupId = assertNotNull(a.groups.deviceGroupNostrId())
+        val relay = NormalizedRelayUrl("wss://relay.invalid")
+        val genuinePqWrap = MarmotWelcomeSender(accountSigner).wrapWelcomeBytes(
+            welcomeBytes = Base64.decode(inner444.welcomeBase64()),
+            recipientPubKey = owner,
+            keyPackageEventId = linkKpEvent.id,
+            relays = listOf(relay),
+            nostrGroupId = groupId,
+            keyPackage = linkKeyPackage,
+        ).giftWrapEvent
+
+        // Transient ingestion failure retains the validated kind-442 wrap for automatic tick() replay.
+        b.stores.beforeTrustSaveHookForTest = {
+            b.stores.beforeTrustSaveHookForTest = null
+            error("transient sqlite write error")
+        }
+        assertEquals(DeviceGroupRouteOutcome.CONSUMED, b.router.onGiftWrapOutcome(genuinePqWrap))
+        assertFalse(b.router.state.value.isLinked)
+        assertNotNull(b.groups.trust().pendingLink)
+        assertEquals(listOf(genuinePqWrap.id), b.stores.loadPendingInboundLinkWelcomes().map { it.eventId })
+
+        b.router.tick()
+        assertTrue(b.router.state.value.isLinked)
+        assertFalse(b.groups.firstCommitDue())
+        assertEquals(null, b.groups.trust().pendingLink)
+        assertTrue(b.stores.loadPendingInboundLinkWelcomes().isEmpty())
+
+        // If retaining the failed Welcome also fails, DEFER_RETRY keeps the sync request unprocessed.
+        val dbC = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>()).also { databases += it }
+        var storesC: DeviceGroupStores? = null
+        val cAcked = mutableListOf<Event>()
+        dbC.prepareMarmotEngineForIdentity(
+            deviceGroupOwner = owner,
+            identityToken = Any(),
+            factory = { database ->
+                var isActive: () -> Boolean = { true }
+                val s = DeviceGroupStores(database, owner) { isActive() }.also { storesC = it }
+                MarmotEngine(
+                    database = database,
+                    deviceStores = s,
+                    managerFactory = { store, obligations ->
+                        MarmotManager(
+                            signer = accountSigner,
+                            store = store,
+                            messageStore = null,
+                            keyPackageStore = s.keyPackageRotation,
+                            publisher = MarmotPublisher { event, _ ->
+                                cAcked += event
+                                true
+                            },
+                            publishObligationStore = obligations,
+                            deviceGroupConfig = s.config(listOf(relay.url)),
+                        )
+                    },
+                ).also { created -> isActive = { created.isActive } }
+            },
+        )
+        dbC.marmotEngine.ensureRestored()
+        val routerC = assertNotNull(dbC.marmotEngine.deviceGroupRouter)
+        // Pair C with A reusing A's existing group.
+        val sessionIdC = routerC.startPairing()
+        val linkKpEventC = cAcked.filterIsInstance<KeyPackageEvent>().last()
+        val linkKeyPackageC = KeyPackageUtils.decodeKeyPackage(Base64.decode(linkKpEventC.content))
+        recordPublishedKeyPackage(a, linkKpEventC)
+        assertTrue(a.router.onGiftWrap(cAcked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(routerC.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.onGiftWrap(cAcked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.confirmExistingDevice(sessionIdC))
+        assertTrue(routerC.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(routerC.confirmNewDevice())
+        val aAcksBeforeCWelcome = a.acked.size
+        assertTrue(a.router.onGiftWrap(cAcked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        val c444Wrap = a.acked.drop(aAcksBeforeCWelcome).last { it is GiftWrapEvent } as GiftWrapEvent
+        val inner444C = assertNotNull(DeviceGroupDelivery.unwrapWelcome(c444Wrap, accountSigner))
+        val pqWrapC = MarmotWelcomeSender(accountSigner).wrapWelcomeBytes(
+            welcomeBytes = Base64.decode(inner444C.welcomeBase64()),
+            recipientPubKey = owner,
+            keyPackageEventId = linkKpEventC.id,
+            relays = listOf(relay),
+            nostrGroupId = groupId,
+            keyPackage = linkKeyPackageC,
+        ).giftWrapEvent
+
+        val activeStoresC = assertNotNull(storesC)
+        activeStoresC.beforeTrustSaveHookForTest = {
+            activeStoresC.beforeTrustSaveHookForTest = null
+            error("transient sqlite write error")
+        }
+        activeStoresC.beforeInboundWelcomeSaveHookForTest = {
+            activeStoresC.beforeInboundWelcomeSaveHookForTest = null
+            error("disk full retaining inbound welcome")
+        }
+        val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val syncReq = SynchronizeNostrEventRequest(
+                id = "defer-retry-on-retain-failure",
+                relayURL = relay.url,
+                synchronizationFilters = emptyArray(),
+                purpose = "test-defer-retry",
+                level = 0,
+            )
+            dbC.synchronizeNostrEventRequestDao().insert(listOf(syncReq))
+            val repo = DatabaseNostrRepository(dbC, repoScope, MutableStateFlow(null))
+            val nostrEventC = NostrEvent(
+                id = pqWrapC.id,
+                pubKey = pqWrapC.pubKey,
+                kind = pqWrapC.kind,
+                tags = pqWrapC.tags,
+                content = pqWrapC.content,
+                sig = pqWrapC.sig,
+                createdAt = Instant.fromEpochSeconds(pqWrapC.createdAt),
+            )
+            // Production sync moves the row to `sent` before dispatching EventMessage/EOSE.
+            repo.synchronizeNostrEventRequestProcessed(syncReq)
+            val sentReq = dbC.synchronizeNostrEventRequestDao().getAll().single { it.id == syncReq.id }
+            assertEquals("sent", sentReq.status)
+
+            repo.saveNostrEvent(
+                nostrEvent = nostrEventC,
+                synchronizeNostrEventRequest = sentReq,
+                synchronizationRelayURLs = listOf(relay.url),
+                activeKeyPair = account,
+            )
+            // EOSE arrival marks the original sent request complete, while DEFER_RETRY durably
+            // preserves a targeted pending retry request that markCompleteIfSent cannot clobber.
+            repo.synchronizeNostrEventRequestCompleted(sentReq)
+
+            val afterFailure = dbC.synchronizeNostrEventRequestDao().getAll()
+            assertEquals("complete", afterFailure.single { it.id == syncReq.id }.status)
+            val retryReq = afterFailure.single { it.id.startsWith("dg-retry:1:") }
+            assertEquals("pending", retryReq.status)
+            assertEquals(listOf(pqWrapC.id), retryReq.synchronizationFilters.flatMap { it.ids?.toList().orEmpty() })
+            assertEquals(null, dbC.nostrEventDao().getNostrEventById(pqWrapC.id))
+            assertTrue(activeStoresC.loadPendingInboundLinkWelcomes().isEmpty())
+
+            // Re-syncing the queued targeted retry request joins cleanly once storage clears.
+            repo.synchronizeNostrEventRequestProcessed(retryReq)
+            val sentRetry = dbC.synchronizeNostrEventRequestDao().getAll().single { it.id == retryReq.id }
+            repo.saveNostrEvent(
+                nostrEvent = nostrEventC,
+                synchronizeNostrEventRequest = sentRetry,
+                synchronizationRelayURLs = listOf(relay.url),
+                activeKeyPair = account,
+            )
+            repo.synchronizeNostrEventRequestCompleted(sentRetry)
+            assertEquals("processed", dbC.synchronizeNostrEventRequestDao().getAll().single { it.id == retryReq.id }.status)
+            assertTrue(routerC.state.value.isLinked)
+            assertEquals(null, dbC.nostrEventDao().getNostrEventById(pqWrapC.id))
+        } finally {
+            repoScope.cancel()
+        }
+    }
+
+    @Test
+    fun confirmExistingDeviceWithBlankLabelUsesNeutralFallbackInsteadOfApproverLabel() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account, defaultLabel = { "Approver Desktop" })
+        val b = Device(account, defaultLabel = { "Joining Desktop" })
+        a.engine.ensureRestored()
+        b.engine.ensureRestored()
+
+        val sessionId = b.router.startPairing()
+        recordPublishedKeyPackage(a, b.acked.filterIsInstance<KeyPackageEvent>().last())
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+
+        assertTrue(a.router.confirmExistingDevice(sessionId, "   "))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.confirmNewDevice())
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+
+        val welcomeWrap = a.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        assertTrue(b.router.onGiftWrap(welcomeWrap))
+        val firstCommit = b.acked.last { it is GroupEvent } as GroupEvent
+        assertTrue(a.router.onGroupEvent(firstCommit))
+
+        val roster = assertNotNull(a.groups.roster())
+        val ownEntry = assertNotNull(roster.device(a.groups.trust().ownSlot))
+        val siblingEntry = assertNotNull(roster.device(b.groups.trust().ownSlot))
+        assertEquals("Approver Desktop", ownEntry.label)
+        assertEquals("Linked device", siblingEntry.label)
+    }
+}

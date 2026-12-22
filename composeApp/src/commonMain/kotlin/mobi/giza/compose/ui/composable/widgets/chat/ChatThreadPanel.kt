@@ -81,6 +81,7 @@ import mobi.giza.compose.resources.thread_title
 import mobi.giza.compose.resources.view_reactions
 import mobi.giza.compose.resources.you
 import mobi.giza.compose.ui.composable.ChatMessageComposer
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
 import mobi.giza.compose.ui.composable.dismissKeyboardOnTap
 import mobi.giza.compose.ui.composable.rememberDismissKeyboard
 import mobi.giza.compose.ui.composable.widgets.Decorative
@@ -409,6 +410,9 @@ fun ChatThreadPanel(
                             textFieldState = threadTextFieldState,
                         )
                     },
+                    inputTestTag = UiTestTags.THREAD_COMPOSER_INPUT,
+                    sendTestTag = UiTestTags.THREAD_SEND_BUTTON,
+                    emojiTestTag = UiTestTags.THREAD_EMOJI_BUTTON,
                 )
             }
         }

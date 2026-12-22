@@ -4,22 +4,29 @@ import mobi.giza.compose.managers.WalletRefusal
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -27,8 +34,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
@@ -36,22 +45,33 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
+import mobi.giza.compose.bunker.BunkerSanitizer
+import mobi.giza.compose.bunker.Nip34RepositoryState
 import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.ask_again
 import mobi.giza.compose.resources.asked_again
 import mobi.giza.compose.resources.asked_again_recently
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import mobi.giza.compose.resources.asked_again_to_sign
 import mobi.giza.compose.resources.declined_to_sign
 import mobi.giza.compose.resources.don_t_sign
@@ -61,6 +81,32 @@ import mobi.giza.compose.resources.everyone_has_signed_this_session
 import mobi.giza.compose.resources.has_not_taken_part_yet
 import mobi.giza.compose.resources.members
 import mobi.giza.compose.resources.members_have_not_answered
+import mobi.giza.compose.resources.nip34_advisory_notice
+import mobi.giza.compose.resources.nip34_checking_relays
+import mobi.giza.compose.resources.nip34_copy_sha
+import mobi.giza.compose.resources.nip34_direct_push_warning
+import mobi.giza.compose.resources.nip34_hide_raw_event
+import mobi.giza.compose.resources.nip34_inspect_raw_event
+import mobi.giza.compose.resources.nip34_known_group_attestation
+import mobi.giza.compose.resources.nip34_known_group_notice
+import mobi.giza.compose.resources.nip34_matched_attestations
+import mobi.giza.compose.resources.nip34_matched_patches
+import mobi.giza.compose.resources.nip34_matched_prs
+import mobi.giza.compose.resources.nip34_no_previous_state
+import mobi.giza.compose.resources.nip34_open_commit
+import mobi.giza.compose.resources.nip34_open_repo
+import mobi.giza.compose.resources.nip34_partial_direct_push_warning
+import mobi.giza.compose.resources.nip34_ref_added
+import mobi.giza.compose.resources.nip34_ref_changes
+import mobi.giza.compose.resources.nip34_ref_deleted
+import mobi.giza.compose.resources.nip34_ref_force_push
+import mobi.giza.compose.resources.nip34_ref_unchanged
+import mobi.giza.compose.resources.nip34_ref_updated
+import mobi.giza.compose.resources.nip34_ref_updated_unverified_ancestry
+import mobi.giza.compose.resources.nip34_retry_lookup
+import mobi.giza.compose.resources.nip34_sha_copied
+import mobi.giza.compose.resources.nip34_unexpected_content_warning
+import mobi.giza.compose.resources.nip34_unsafe_identifier_warning
 import mobi.giza.compose.resources.one_member_has_not_answered
 import mobi.giza.compose.resources.one_signer_has_not_signed
 import mobi.giza.compose.resources.read_to_the_end_of_the_list_to_sign
@@ -79,6 +125,7 @@ import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.database.model.types.FrostSigningSubject
 import mobi.giza.compose.managers.FrostSigningManager
 import mobi.giza.compose.repository.ChatRepository
+import mobi.giza.compose.repository.ConfederationRepository
 import mobi.giza.compose.repository.FrostSigningRepository
 import mobi.giza.compose.text.ProposedEvent
 import mobi.giza.compose.ui.composable.widgets.Decorative
@@ -117,6 +164,7 @@ fun FrostSigningScreen(
     initialFrostSigningUIState: FrostSigningUIState = FrostSigningUIState.Loading,
     chatRepository: ChatRepository,
     frostSigningRepository: FrostSigningRepository,
+    confederationRepository: ConfederationRepository,
     onNavigateBack: () -> Unit,
 ) {
     val frostSigningViewModel: FrostSigningViewModel = viewModel(
@@ -126,7 +174,8 @@ fun FrostSigningScreen(
             activeUserPublicKey = activeUserPublicKey,
             initialFrostSigningUIState = initialFrostSigningUIState,
             chatRepository = chatRepository,
-            frostSigningRepository = frostSigningRepository
+            frostSigningRepository = frostSigningRepository,
+            confederationRepository = confederationRepository,
         )
     )
 
@@ -201,6 +250,7 @@ fun FrostSigningScreen(
                 val listed = if (isWallet) 1 else proposed.size
 
                 val scrollState = rememberScrollState()
+                val visibleRawInspectionIds = remember { mutableStateMapOf<HexKey, Boolean>() }
 
                 Column(
                     modifier = Modifier
@@ -213,13 +263,25 @@ fun FrostSigningScreen(
                 ) {
                     when {
                         isWallet -> Text(text = WalletRefusal.REASON, color = MaterialTheme.colorScheme.error)
-                        else -> WhatIsBeingSigned(proposed, state.items.size, signsAs = state.signsAs, signsAsPubKey = state.signsAsPubKey)
+                        else -> WhatIsBeingSigned(
+                            events = proposed,
+                            expected = state.items.size,
+                            signsAs = state.signsAs,
+                            signsAsPubKey = state.signsAsPubKey,
+                            nip34Previews = state.nip34Previews,
+                            onRefreshNip34 = { frostSigningViewModel.refreshNip34Context() },
+                            onRawInspectionVisibilityChanged = { eventId, visible ->
+                                if (visible) visibleRawInspectionIds[eventId] = true
+                                else visibleRawInspectionIds.remove(eventId)
+                            },
+                            onNotify = notify,
+                        )
                     }
 
                     // A confederation event's terms and what this device could not check
                     // about it, for the member to weigh. docs/confederation.md, D6.
                     state.proposalNotes.forEach { note ->
-                        Text(text = note, style = MaterialTheme.typography.bodySmall)
+                        Text(text = BunkerSanitizer.clean(note), style = MaterialTheme.typography.bodySmall)
                     }
 
                     HorizontalDivider()
@@ -403,13 +465,24 @@ fun FrostSigningScreen(
 
                         // A batch (or an event whose summary truncates or omits fields)
                         // can hide content below the fold: the Sign button waits until
-                        // the full event inspection has been scrolled to the end.
+                        // any required raw inspection is visible and scrolled to the end.
+                        val requiredRawEvents = proposed.filter { ev ->
+                            if (ev.kind == Nip34RepositoryState.KIND_REPO_STATE) {
+                                val preview = state.nip34Previews[ev.id]
+                                preview == null || Nip34RepositoryState.requiresMandatoryRawInspection(ev, preview.state)
+                            } else {
+                                ProposedEvent.hasHiddenDetails(ev)
+                            }
+                        }
+                        val allRequiredRawVisible = requiredRawEvents.all { ev ->
+                            visibleRawInspectionIds[ev.id] == true
+                        }
                         val requiresScrollInspection =
-                            listed > 1 || proposed.any(ProposedEvent::hasHiddenDetails)
+                            listed > 1 || requiredRawEvents.isNotEmpty()
                         val seenEverything = !requiresScrollInspection ||
                             (scrollState.maxValue != Int.MAX_VALUE && scrollState.value >= scrollState.maxValue)
 
-                        if (readable && !seenEverything) {
+                        if (readable && (!seenEverything || !allRequiredRawVisible)) {
                             Text(
                                 text = stringResource(Res.string.read_to_the_end_of_the_list_to_sign),
                                 style = MaterialTheme.typography.bodySmall,
@@ -423,9 +496,10 @@ fun FrostSigningScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Button(
-                                enabled = readable && seenEverything &&
+                                enabled = readable && seenEverything && allRequiredRawVisible &&
                                     !frostSigningViewModel.isActionPending.value,
-                                onClick = { frostSigningViewModel.approve(onNavigateBack) }
+                                onClick = { frostSigningViewModel.approve(onNavigateBack) },
+                                modifier = Modifier.testTag(UiTestTags.FROST_APPROVE_BUTTON),
                             ) {
                                 Icon(Icons.Default.Draw, contentDescription = Decorative)
                                 Spacer(modifier = Modifier.width(MaterialTheme.spacing.space125))
@@ -442,7 +516,8 @@ fun FrostSigningScreen(
                                     contentColor = MaterialTheme.colorScheme.error
                                 ),
                                 enabled = !frostSigningViewModel.isActionPending.value,
-                                onClick = { frostSigningViewModel.decline(onNavigateBack) }
+                                onClick = { frostSigningViewModel.decline(onNavigateBack) },
+                                modifier = Modifier.testTag(UiTestTags.FROST_DECLINE_BUTTON),
                             ) {
                                 Text(stringResource(Res.string.don_t_sign))
                             }
@@ -480,6 +555,10 @@ private fun WhatIsBeingSigned(
     expected: Int,
     signsAs: String? = null,
     signsAsPubKey: HexKey? = null,
+    nip34Previews: Map<HexKey, Nip34RepositoryState.Nip34SigningPreview> = emptyMap(),
+    onRefreshNip34: () -> Unit = {},
+    onRawInspectionVisibilityChanged: (HexKey, Boolean) -> Unit = { _, _ -> },
+    onNotify: (String) -> Unit = {},
 ) {
     if (expected == 0 || events.size != expected) {
         Text(
@@ -506,7 +585,7 @@ private fun WhatIsBeingSigned(
                 val signerKey = signsAsPubKey ?: events.map { it.pubKey }.distinct().singleOrNull()
                 if (!signerKey.isNullOrEmpty()) {
                     Text(
-                        text = signerKey,
+                        text = formatStoredSecretNpub(signerKey),
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -523,7 +602,13 @@ private fun WhatIsBeingSigned(
         events.forEachIndexed { index, event ->
             if (index > 0) HorizontalDivider()
 
-            OneThingBeingSigned(event)
+            OneThingBeingSigned(
+                event = event,
+                nip34Preview = nip34Previews[event.id],
+                onRefreshNip34 = onRefreshNip34,
+                onRawInspectionVisibilityChanged = onRawInspectionVisibilityChanged,
+                onNotify = onNotify,
+            )
         }
 
         Text(
@@ -544,26 +629,64 @@ private fun WhatIsBeingSigned(
     }
 }
 
+/** Full signed tag text: summaries are bounded separately, but inspection never drops a suffix. */
+internal fun fullTagText(tag: List<String>): String = JsonArray(tag.map(::JsonPrimitive)).toString()
+
 /** One event of the batch, described as the thing it is plus full sanitized event inspection. */
 @Composable
-private fun OneThingBeingSigned(event: Event) {
+private fun OneThingBeingSigned(
+    event: Event,
+    nip34Preview: Nip34RepositoryState.Nip34SigningPreview? = null,
+    onRefreshNip34: () -> Unit = {},
+    onRawInspectionVisibilityChanged: (HexKey, Boolean) -> Unit = { _, _ -> },
+    onNotify: (String) -> Unit = {},
+) {
     val summary = ProposedEvent.summarize(event)
     val inspection = remember(event.id) { ProposedEvent.inspect(event) }
-    val autoExpand = remember(event.id) { ProposedEvent.hasHiddenDetails(event) }
-    var showFullEvent by remember(event.id) { mutableStateOf(autoExpand) }
+    val hasStructuredNip34 = nip34Preview != null
+    val mandatoryRaw = if (event.kind == Nip34RepositoryState.KIND_REPO_STATE) {
+        nip34Preview == null || Nip34RepositoryState.requiresMandatoryRawInspection(event, nip34Preview.state)
+    } else {
+        ProposedEvent.hasHiddenDetails(event)
+    }
+    var showFullEvent by remember(event.id) { mutableStateOf(mandatoryRaw) }
+    val rawVisible = mandatoryRaw || showFullEvent
+    DisposableEffect(event.id, rawVisible) {
+        onRawInspectionVisibilityChanged(event.id, rawVisible)
+        onDispose {
+            onRawInspectionVisibilityChanged(event.id, false)
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space50)) {
         Text(text = summary.label, style = MaterialTheme.typography.labelMedium)
 
         Text(text = summary.detail, style = MaterialTheme.typography.titleMedium)
 
-        if (!autoExpand) {
+        if (nip34Preview != null) {
+            Nip34RepoStateSection(
+                preview = nip34Preview,
+                onRefresh = onRefreshNip34,
+                onNotify = onNotify,
+            )
+        }
+
+        if (!mandatoryRaw) {
             TextButton(onClick = { showFullEvent = !showFullEvent }) {
-                Text(if (showFullEvent) "Hide full event" else "Inspect full event")
+                Text(
+                    if (hasStructuredNip34) {
+                        stringResource(
+                            if (showFullEvent) Res.string.nip34_hide_raw_event
+                            else Res.string.nip34_inspect_raw_event,
+                        )
+                    } else {
+                        if (showFullEvent) "Hide full event" else "Inspect full event"
+                    },
+                )
             }
         }
 
-        if (autoExpand || showFullEvent) {
+        if (rawVisible) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.surfaceVariant,
@@ -593,20 +716,392 @@ private fun OneThingBeingSigned(event: Event) {
                         )
                         inspection.sanitizedTags.forEach { tag ->
                             Text(
-                                text = tag.joinToString(", ", prefix = "[", postfix = "]"),
+                                text = fullTagText(tag),
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
                     }
+                    val hideEmptyContent = event.kind in Nip34RepositoryState.EMPTY_CONTENT_KINDS &&
+                        event.content.isEmpty()
+                    if (!hideEmptyContent) {
+                        Text(
+                            text = "Content:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = inspection.sanitizedContent.ifEmpty { "(empty)" },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Nip34RepoStateSection(
+    preview: Nip34RepositoryState.Nip34SigningPreview,
+    onRefresh: () -> Unit,
+    onNotify: (String) -> Unit,
+) {
+    val clipboard = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
+    val shaCopiedMsg = stringResource(Res.string.nip34_sha_copied)
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space125),
+    ) {
+        if (preview.state.hasNonEmptyContent) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Row(
+                    modifier = Modifier.padding(MaterialTheme.spacing.space125),
+                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space100),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = Decorative,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                    )
                     Text(
-                        text = "Content:",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = stringResource(Res.string.nip34_unexpected_content_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+        }
+
+        if (preview.state.hasUnsafeIdentifiers) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Row(
+                    modifier = Modifier.padding(MaterialTheme.spacing.space125),
+                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space100),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = Decorative,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Text(
+                        text = stringResource(Res.string.nip34_unsafe_identifier_warning),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+            }
+        }
+
+        // Layer 1: Repository metadata & ref diff card
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = MaterialTheme.shapes.small,
+        ) {
+            Column(
+                modifier = Modifier.padding(MaterialTheme.spacing.space150),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space100),
+            ) {
+                preview.repoMetadata?.let { meta ->
+                    val title = meta.name?.takeIf { it != preview.state.displayRepoId && it != preview.state.repoId }
+                    if (title != null) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                    }
+                    meta.description?.let { desc ->
+                        Text(
+                            text = desc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Text(
+                    text = stringResource(Res.string.nip34_ref_changes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                if (!preview.previousStateFound) {
+                    Text(
+                        text = stringResource(Res.string.nip34_no_previous_state),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        text = inspection.sanitizedContent.ifEmpty { "(empty)" },
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                }
+
+                val primarySha = preview.refDiffs.firstOrNull { it.isHead }?.newSha
+                    ?: preview.refDiffs.firstOrNull { it.newSha != null }?.newSha
+
+                preview.refDiffs.forEach { diff ->
+                    val changeLabel = when (diff.changeType) {
+                        Nip34RepositoryState.RefChangeType.ADDED ->
+                            if (preview.previousStateFound) stringResource(Res.string.nip34_ref_added) else null
+                        Nip34RepositoryState.RefChangeType.UPDATED ->
+                            if (diff.hasUnverifiedAncestry) {
+                                stringResource(Res.string.nip34_ref_updated_unverified_ancestry)
+                            } else {
+                                stringResource(Res.string.nip34_ref_updated)
+                            }
+                        Nip34RepositoryState.RefChangeType.DELETED -> stringResource(Res.string.nip34_ref_deleted)
+                        Nip34RepositoryState.RefChangeType.POSSIBLE_FORCE_PUSH -> stringResource(Res.string.nip34_ref_force_push)
+                        Nip34RepositoryState.RefChangeType.UNCHANGED -> stringResource(Res.string.nip34_ref_unchanged)
+                    }
+                    val headSuffix = if (diff.isHead) " (HEAD)" else ""
+                    val shaSummary = when {
+                        diff.previousSha != null && diff.newSha != null && diff.previousSha != diff.newSha ->
+                            "${diff.previousSha} → ${diff.newSha}"
+                        diff.newSha != null -> diff.newSha
+                        diff.previousSha != null -> "${diff.previousSha} → deleted"
+                        else -> ""
+                    }
+                    val badgeColor = when (diff.changeType) {
+                        Nip34RepositoryState.RefChangeType.POSSIBLE_FORCE_PUSH,
+                        Nip34RepositoryState.RefChangeType.DELETED,
+                        -> MaterialTheme.colorScheme.error
+                        Nip34RepositoryState.RefChangeType.UPDATED,
+                        Nip34RepositoryState.RefChangeType.ADDED,
+                        -> MaterialTheme.colorScheme.primary
+                        Nip34RepositoryState.RefChangeType.UNCHANGED,
+                        -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space25)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${diff.shortRef}$headSuffix",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                            )
+                            if (changeLabel != null) {
+                                Text(
+                                    text = changeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = badgeColor,
+                                )
+                            }
+                        }
+                        if (shaSummary.isNotEmpty()) {
+                            Text(
+                                text = shaSummary,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                if (primarySha != null || preview.repoWebUrl != null) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space100),
+                        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space50),
+                    ) {
+                        if (primarySha != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(primarySha))
+                                    onNotify(shaCopiedMsg)
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = Decorative,
+                                    modifier = Modifier.size(MaterialTheme.spacing.space200),
+                                )
+                                Spacer(modifier = Modifier.width(MaterialTheme.spacing.space75))
+                                Text(stringResource(Res.string.nip34_copy_sha))
+                            }
+                        }
+                        val commitUrl = primarySha?.let { preview.commitWebUrl(it) }
+                        if (commitUrl != null) {
+                            OutlinedButton(
+                                onClick = { runCatching { uriHandler.openUri(commitUrl) } },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = Decorative,
+                                    modifier = Modifier.size(MaterialTheme.spacing.space200),
+                                )
+                                Spacer(modifier = Modifier.width(MaterialTheme.spacing.space75))
+                                Text(stringResource(Res.string.nip34_open_commit))
+                            }
+                        }
+                        val repoUrl = preview.repoWebUrl
+                        if (repoUrl != null && repoUrl != commitUrl) {
+                            OutlinedButton(
+                                onClick = { runCatching { uriHandler.openUri(repoUrl) } },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = Decorative,
+                                    modifier = Modifier.size(MaterialTheme.spacing.space200),
+                                )
+                                Spacer(modifier = Modifier.width(MaterialTheme.spacing.space75))
+                                Text(stringResource(Res.string.nip34_open_repo))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Layer 2: Advisory relay lookup (matching PRs, patches, quorum attestations)
+        val lookup = preview.lookup
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = MaterialTheme.shapes.small,
+        ) {
+            Column(
+                modifier = Modifier.padding(MaterialTheme.spacing.space150),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space100),
+            ) {
+                when {
+                    lookup.isLoading -> {
+                        Text(
+                            text = stringResource(Res.string.nip34_checking_relays),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+
+                    lookup.hasAnyMatch -> {
+                        if (preview.hasUnmatchedChangedRefs) {
+                            val unmatchedSummary = preview.unmatchedChangedRefs.joinToString(", ") { diff ->
+                                val shaPrefix = diff.newSha?.take(7).orEmpty()
+                                if (shaPrefix.isNotEmpty()) "${diff.shortRef} ($shaPrefix)" else diff.shortRef
+                            }
+                            Text(
+                                text = stringResource(Res.string.nip34_partial_direct_push_warning, unmatchedSummary),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+
+                        if (lookup.matchedPrs.isNotEmpty()) {
+                            Text(
+                                text = stringResource(Res.string.nip34_matched_prs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            lookup.matchedPrs.forEach { pr ->
+                                val prTitle = pr.subject ?: "PR ${pr.eventId.take(8)}"
+                                val metaLine = listOfNotNull(
+                                    pr.branchName,
+                                    pr.commitSha.take(7),
+                                    "by ${pr.authorPubKey.take(8)}",
+                                ).joinToString(" · ")
+                                Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space25)) {
+                                    Text(text = prTitle, style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        text = metaLine,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (lookup.matchedPatches.isNotEmpty()) {
+                            Text(
+                                text = stringResource(Res.string.nip34_matched_patches),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            lookup.matchedPatches.forEach { patch ->
+                                val patchTitle = patch.subject ?: "Patch ${patch.eventId.take(8)}"
+                                Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space25)) {
+                                    Text(text = patchTitle, style = MaterialTheme.typography.bodyMedium)
+                                    patch.previewSnippet?.let { snippet ->
+                                        Text(
+                                            text = snippet,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (lookup.matchedAttestations.isNotEmpty()) {
+                            Text(
+                                text = stringResource(Res.string.nip34_matched_attestations),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            lookup.matchedAttestations.forEach { att ->
+                                val targetLabel = listOfNotNull(
+                                    att.repo,
+                                    att.pr?.let { "#$it" },
+                                    att.commitSha.take(7),
+                                ).joinToString(" ")
+                                Text(
+                                    text = stringResource(
+                                        Res.string.nip34_known_group_attestation,
+                                        targetLabel,
+                                        att.signerPubKey.take(8),
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Text(
+                                text = stringResource(Res.string.nip34_known_group_notice),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        Text(
+                            text = stringResource(Res.string.nip34_advisory_notice),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    else -> {
+                        Text(
+                            text = stringResource(Res.string.nip34_direct_push_warning),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (lookup.errorMessage != null) {
+                            Text(
+                                text = lookup.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        TextButton(onClick = onRefresh) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = Decorative,
+                                modifier = Modifier.size(MaterialTheme.spacing.space200),
+                            )
+                            Spacer(modifier = Modifier.width(MaterialTheme.spacing.space75))
+                            Text(stringResource(Res.string.nip34_retry_lookup))
+                        }
+                    }
                 }
             }
         }
@@ -672,6 +1167,7 @@ private fun FrostSigningScreenPreview() {
                 ),
                 chatRepository = ChatRepository.NO_OP_CHAT_REPOSITORY,
                 frostSigningRepository = FrostSigningRepository.NO_OP_FROST_SIGNING_REPOSITORY,
+                confederationRepository = ConfederationRepository.NO_OP_CONFEDERATION_REPOSITORY,
                 onNavigateBack = {}
             )
         }
