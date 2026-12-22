@@ -141,9 +141,10 @@ previews. So v1 carries a **thumbnail** in the tag:
   re-encoded even when the original is already small, which strips EXIF and any other metadata the
   site embedded.
 - 12 KiB is about 16 KiB of base64. With the title and description capped (D5), the whole tag stays
-  under **20 KiB**. A long message plus its preview then stays inside both the 64 KiB Marmot bound
-  and the roughly 48 KB NIP-17 bound. If the composed rumor would go over a budget anyway, the image
-  is dropped first, then the description, and only then the preview. The message is always sent.
+  under **20 KiB**. The rumor as a whole, preview included, is held to **28 KiB**
+  (`LinkPreviews.RUMOR_BUDGET_BYTES`), a number measured in Phase 1 rather than chosen. If the
+  composed rumor would go over it, the image is dropped first, then the description, and only then
+  the preview. The message is always sent.
 - The cost: in a NIP-17 room the rumor is wrapped once per recipient, so a thumbnail is sent once
   per member. In a 10-person room that is about 160 KiB of thumbnails. Marmot sends one group event
   however many members there are.
@@ -326,10 +327,17 @@ Each phase is one commit, and each one leaves `./gradlew check` green: `m3Audit`
    code before the fork and sends none. `link_preview` stays. Whether White Noise and MDK file a
    kind 9 carrying an unknown tag was reasoned from MIP-03, which carries the rumor's tags through
    unchanged, and not tested against their code. Phase 9's device run covers it.
-2. **Size: measured in Phase 1's tests rather than here.** NIP-44 v2 refuses plaintext over
-   65,535 bytes, and `MarmotJson` refuses an app payload over 64 KiB. Phase 1 adds the largest
-   preview D4 allows to `MarmotPayloadBoundsTest`, and seals and wraps a rumor carrying it through
-   quartz, so the budget is asserted against the code that enforces it.
+2. **Size: the rumor budget is 28 KiB, not the 48 KB the plan assumed.** NIP-44 v2 refuses
+   plaintext over 65,535 bytes, and `MarmotJson` refuses an app payload over 64 KiB. The tightest
+   path is a direct message inside a group: the rumor is NIP-44-encrypted into a seal, that is
+   encrypted again into a wrap, and the wrap is carried as `MarmotJson` content. Each layer is
+   base64 and NIP-44 pads to a power-of-two step, so a 40 KiB rumor makes a wrap of about 66 KB and
+   does not fit, while a 28 KiB rumor makes one of about 56 KB. The same 28 KiB keeps a NIP-17 wrap
+   under the 64 KiB that many relays cap an event at. `MarmotPayloadBoundsTest` now builds the
+   largest preview D4 allows, with escaped text filling the rest of the budget, and asserts both
+   the group message and the direct message envelope against `MarmotJson`, and the wrap against
+   64 KiB. A message of up to about 8 KiB of text carries a full preview, and a longer one loses
+   the image first.
 3. **Write sites: one funnel, not thirty.** About thirty places construct a `ChatMessage`, between
    them `NostrDao` (nine), `DatabaseChatRepository`, `MarmotInboundManager`, the reindex sweep and
    every protocol manager. Patching each would miss the next one. Every one of them writes through
@@ -395,6 +403,23 @@ No network, no storage, no UI beyond links becoming tappable.
 
 **Done when:** a bare link in chat is tappable on every target, and `LinkPreviews` is fully covered
 by tests, with no caller yet.
+
+**Built.** `ChatMarkdown` links bare URLs (`bareUrlEnd`) and lists every link it renders
+(`linkedUrls`), which is the one list both the bubble and `LinkPreviews` read. `nostr/LinkPreviews.kt`
+holds the tag, the receiver's checks and the budget, and `nostr/ImageHeaders.kt` reads a JPEG, PNG
+or WebP size from its header. Where it differs from the plan:
+
+- A preview is refused for any host that is not a plain ASCII domain name with an alphabetic
+  top-level label. That excludes IP literals as well as internationalised names. A page addressed
+  by IP has no name to show, and refusing them keeps the check independent of the device's NAT64
+  state, which `RemoteMediaPolicy` consults for IPv6 literals.
+- A run of more than 2048 characters with no space that starts with `http://` is taken whole as
+  text, so a hostile message cannot make the parser rescan it once per prefix.
+- `LinkPreviews.otherRumorBytes` estimates the rumor without its preview, escapes included, for
+  Phase 5's send path to pass to `fitToBudget`.
+
+`LinkPreviewsTest` has 11 cases, `ChatMarkdownTest` gained 2, and `MarmotPayloadBoundsTest` gained
+2.
 
 ### Phase 2: fetching
 
