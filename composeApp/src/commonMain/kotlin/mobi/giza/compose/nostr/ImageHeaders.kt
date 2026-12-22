@@ -50,7 +50,7 @@ object ImageHeaders {
             if (length < 2) return null
             val isFrame = marker in 0xC0..0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC
             if (isFrame) {
-                if (i + 8 >= bytes.size) return null
+                if (length < 7 || i + 2 + length > bytes.size) return null
                 return Size(width = be16(bytes, i + 7), height = be16(bytes, i + 5))
             }
             i += 2 + length

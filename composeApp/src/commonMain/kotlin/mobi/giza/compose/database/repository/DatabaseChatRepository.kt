@@ -1275,15 +1275,49 @@ class DatabaseChatRepository(
                 ).toTypedArray()
 
             val createdAt = Clock.System.now().epochSeconds
+            val disappearingStore = DisappearingSettingsStore(database)
+            val expiryProbe = disappearingStore.stamp(
+                chatRoomId = localChatRoom.chatRoom.id,
+                userPublicKey = localChatRoom.chatRoom.userPublicKey,
+                kind = messageType,
+                createdAt = createdAt,
+                tags = emptyArray(),
+            )
+            val rumorExpiryBytes = expiryProbe.sumOf { mobi.giza.compose.nostr.LinkPreviews.serializedTagBytes(it) + 1 }
+            val hasExpiry = expiryProbe.isNotEmpty()
+            val maxWrapExpiryBytes = if (hasExpiry) {
+                mobi.giza.compose.nostr.LinkPreviews.serializedTagBytes(
+                    arrayOf(DisappearingMessages.TAG, (createdAt + 1_000_000_000L).toString())
+                ) + 1
+            } else {
+                0
+            }
+            val maxOuterPTagBytes = localChatRoom.localParticipants
+                .filter { !it.participant.participantPublicKey.equals(localChatRoom.chatRoom.userPublicKey, ignoreCase = true) }
+                .maxOfOrNull { p ->
+                    val pTag = PTag.assemble(
+                        p.participant.participantPublicKey,
+                        p.participant.relayHint?.let { runCatching { NormalizedRelayUrl(it) }.getOrNull() },
+                    )
+                    mobi.giza.compose.nostr.LinkPreviews.serializedTagBytes(pTag) + 1
+                } ?: 0
+            val maxOuterWrapTagsBytes = maxOuterPTagBytes + maxWrapExpiryBytes
             // The expiry is one of the rumor's tags, so it goes on before the id is hashed: the
             // payload id is the id the recipient arrives at. docs/disappearing-messages.md, D4.
-            val tags = DisappearingSettingsStore(database).stamp(
+            val tags = disappearingStore.stamp(
                 chatRoomId = localChatRoom.chatRoom.id,
                 userPublicKey = localChatRoom.chatRoom.userPublicKey,
                 kind = messageType,
                 createdAt = createdAt,
                 // The preview before the expiry, both before the hash. docs/link-previews.md, D2.
-                tags = mobi.giza.compose.nostr.LinkPreviews.withPreview(baseTags, text, linkPreview, createdAt),
+                tags = mobi.giza.compose.nostr.LinkPreviews.withPreview(
+                    baseTags = baseTags,
+                    content = text,
+                    preview = linkPreview,
+                    createdAt = createdAt,
+                    extraReservedRumorBytes = rumorExpiryBytes,
+                    budgetBytes = mobi.giza.compose.nostr.LinkPreviews.nip17RumorBudgetBytes(maxOuterWrapTagsBytes),
+                ),
             )
             val giftWrapPayloadId = EventHasher.hashId(
                 pubKey = localChatRoom.chatRoom.userPublicKey,

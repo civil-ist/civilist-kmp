@@ -54,7 +54,7 @@ class LinkPreviewsTest {
     // -- headers ----------------------------------------------------------------------------
 
     @Test
-    fun `reads the size from JPEG, PNG and WebP headers without decoding`() {
+    fun `reads the size from JPEG PNG and WebP headers without decoding`() {
         assertEquals(ImageHeaders.Size(400, 210), ImageHeaders.sizeOf(jpeg(400, 210), ImageHeaders.JPEG))
         assertEquals(ImageHeaders.Size(64, 48), ImageHeaders.sizeOf(png(64, 48), ImageHeaders.PNG))
         assertEquals(ImageHeaders.Size(1000, 700), ImageHeaders.sizeOf(webpExtended(1000, 700), ImageHeaders.WEBP))
@@ -62,6 +62,17 @@ class LinkPreviewsTest {
         assertNull(ImageHeaders.sizeOf(byteArrayOf(0xFF.toByte(), 0xD8.toByte()), ImageHeaders.JPEG))
         assertNull(ImageHeaders.sizeOf(ByteArray(0), ImageHeaders.PNG))
         assertNull(ImageHeaders.sizeOf(jpeg(0, 10), ImageHeaders.JPEG), "a zero edge")
+        // SOF length must be at least 7 and fit inside the available bytes.
+        val shortSof = byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(),
+            0xFF.toByte(), 0xC0.toByte(), 0x00, 0x06, 0x08, 0x00, 0x0A, 0x00, 0x0A,
+        )
+        assertNull(ImageHeaders.sizeOf(shortSof, ImageHeaders.JPEG), "SOF segment shorter than 7 bytes")
+        val truncatedSof = byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(),
+            0xFF.toByte(), 0xC0.toByte(), 0x00, 0x20, 0x08, 0x00, 0x0A, 0x00, 0x0A,
+        )
+        assertNull(ImageHeaders.sizeOf(truncatedSof, ImageHeaders.JPEG), "SOF segment exceeds byte buffer")
     }
 
     // -- which links ------------------------------------------------------------------------
@@ -103,7 +114,7 @@ class LinkPreviewsTest {
     }
 
     @Test
-    fun `unknown keys are ignored, the first of a repeated key counts, and url and title are required`() {
+    fun `unknown keys are ignored while the first of a repeated key counts and url and title are required`() {
         val parsed = LinkPreviews.parseTag(
             arrayOf(arrayOf(LinkPreviews.TAG, "url $url", "colour blue", "title First", "title Second", "nokey"))
         )
@@ -156,7 +167,7 @@ class LinkPreviewsTest {
     }
 
     @Test
-    fun `text is plain, single-line and bounded`() {
+    fun `text is plain single-line and bounded`() {
         val accepted = LinkPreviews.acceptForMessage(
             preview(
                 title = "Invoice‮gpj.exe\n\n  for   you",
@@ -187,7 +198,7 @@ class LinkPreviewsTest {
     // -- the budget -------------------------------------------------------------------------
 
     @Test
-    fun `a preview gives up its image, then its description, then itself, and never the message`() {
+    fun `a preview drops its image then its description then itself before dropping the message`() {
         val full = preview(image = image(ByteArray(LinkPreviews.MAX_IMAGE_BYTES).also { jpeg(400, 210).copyInto(it) }))
         val fullBytes = LinkPreviews.serializedTagBytes(LinkPreviews.assembleTag(full))
         assertTrue(fullBytes <= LinkPreviews.MAX_TAG_BYTES, "a maximal preview fits its own cap: $fullBytes")

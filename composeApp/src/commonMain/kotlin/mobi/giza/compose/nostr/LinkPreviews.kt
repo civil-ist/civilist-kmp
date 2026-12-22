@@ -28,6 +28,12 @@ object LinkPreviews {
     /** The whole tag, serialized. D4. */
     const val MAX_TAG_BYTES = 20 * 1024
 
+    /** Relay event cap a NIP-17 gift wrap must stay under. */
+    const val NIP17_WRAP_BUDGET_BYTES = 64 * 1024
+    private const val NIP44_MAX_PLAINTEXT_BYTES = 65_535
+    private const val SEAL_FIXED_BYTES = 384
+    private const val WRAP_FIXED_BYTES = 384
+
     /**
      * The serialized rumor a preview may bring a message up to. The tightest path sets it: a
      * direct message inside a group is a rumor, NIP-44-encrypted into a seal, encrypted again
@@ -269,6 +275,50 @@ object LinkPreviews {
     fun otherRumorBytes(content: String, otherTags: Array<Array<String>>): Int =
         RUMOR_FIXED_BYTES + jsonStringBytes(content) + otherTags.sumOf { serializedTagBytes(it) + 1 }
 
+    /** Base64 length of a NIP-44 v2 payload for [plaintextBytes], or [Int.MAX_VALUE] past 65,535 B. */
+    internal fun nip44Base64Bytes(plaintextBytes: Int): Int {
+        if (plaintextBytes !in 1..NIP44_MAX_PLAINTEXT_BYTES) return Int.MAX_VALUE
+        val padded = if (plaintextBytes <= 32) {
+            32
+        } else {
+            val nextPower = 1 shl (32 - (plaintextBytes - 1).countLeadingZeroBits())
+            val chunk = if (nextPower <= 256) 32 else nextPower / 8
+            chunk * (((plaintextBytes - 1) / chunk) + 1)
+        }
+        val raw = padded + 67
+        return ((raw + 2) / 3) * 4
+    }
+
+    /** Conservative serialized byte size of a NIP-17 gift wrap carrying [rumorBytes] and [outerWrapTagsBytes]. */
+    fun estimatedNip17WrapBytes(rumorBytes: Int, outerWrapTagsBytes: Int): Int {
+        val sealedContent = nip44Base64Bytes(rumorBytes)
+        if (sealedContent == Int.MAX_VALUE || sealedContent > NIP44_MAX_PLAINTEXT_BYTES - SEAL_FIXED_BYTES) {
+            return Int.MAX_VALUE
+        }
+        val wrappedContent = nip44Base64Bytes(SEAL_FIXED_BYTES + sealedContent)
+        if (wrappedContent == Int.MAX_VALUE) return Int.MAX_VALUE
+        val overhead = WRAP_FIXED_BYTES.toLong() + outerWrapTagsBytes.coerceAtLeast(0).toLong() + wrappedContent.toLong()
+        return overhead.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    /** Largest rumor budget inside [RUMOR_BUDGET_BYTES] whose NIP-17 wrap stays within [wrapBudgetBytes]. */
+    fun nip17RumorBudgetBytes(
+        outerWrapTagsBytes: Int,
+        wrapBudgetBytes: Int = NIP17_WRAP_BUDGET_BYTES,
+    ): Int {
+        var lo = 0
+        var hi = RUMOR_BUDGET_BYTES
+        while (lo < hi) {
+            val mid = (lo + hi + 1) ushr 1
+            if (estimatedNip17WrapBytes(mid, outerWrapTagsBytes) <= wrapBudgetBytes) {
+                lo = mid
+            } else {
+                hi = mid - 1
+            }
+        }
+        return lo
+    }
+
     /**
      * [baseTags] with [preview]'s tag added, if the preview still belongs to [content] and fits
      * the budget beside it, or [baseTags] unchanged. The send path calls this on every branch
@@ -280,9 +330,15 @@ object LinkPreviews {
         content: String,
         preview: LinkPreview?,
         createdAt: Long,
+        extraReservedRumorBytes: Int = 0,
+        budgetBytes: Int = RUMOR_BUDGET_BYTES,
     ): Array<Array<String>> {
         val accepted = preview?.let { acceptForMessage(it, content, createdAt) } ?: return baseTags
-        val fitted = fitToBudget(accepted, otherRumorBytes(content, baseTags)) ?: return baseTags
+        val fitted = fitToBudget(
+            preview = accepted,
+            otherRumorBytes = otherRumorBytes(content, baseTags) + extraReservedRumorBytes.coerceAtLeast(0),
+            budgetBytes = budgetBytes,
+        ) ?: return baseTags
         return baseTags + arrayOf(assembleTag(fitted))
     }
 

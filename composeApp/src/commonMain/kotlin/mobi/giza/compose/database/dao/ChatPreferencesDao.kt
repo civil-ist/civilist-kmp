@@ -17,4 +17,24 @@ interface ChatPreferencesDao {
 
     @Upsert
     suspend fun upsert(preferences: ChatPreferences)
+
+    @Query(
+        """
+        INSERT INTO ChatPreferences (userPublicKey, generateLinkPreviews, linkPreviewNoticeAnswered)
+        VALUES (:userPublicKey, :on, 0)
+        ON CONFLICT(userPublicKey) DO UPDATE SET generateLinkPreviews = :on
+        """
+    )
+    suspend fun setGenerate(userPublicKey: HexKey, on: Boolean)
+
+    @Query(
+        """
+        INSERT INTO ChatPreferences (userPublicKey, generateLinkPreviews, linkPreviewNoticeAnswered)
+        VALUES (:userPublicKey, CASE WHEN :turnOff THEN 0 ELSE 1 END, 1)
+        ON CONFLICT(userPublicKey) DO UPDATE SET
+            linkPreviewNoticeAnswered = 1,
+            generateLinkPreviews = CASE WHEN :turnOff THEN 0 ELSE generateLinkPreviews END
+        """
+    )
+    suspend fun answerNotice(userPublicKey: HexKey, turnOff: Boolean)
 }

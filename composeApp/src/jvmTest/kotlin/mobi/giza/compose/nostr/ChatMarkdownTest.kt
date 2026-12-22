@@ -215,6 +215,8 @@ class ChatMarkdownTest {
     fun `adversarial bare URL runs stay linear`() {
         val payloads = listOf(
             "http://".repeat(9_000),
+            "http:///".repeat(8_000),
+            "http:///".repeat(250),
             "https://a.b" + ")".repeat(60_000),
             " https://x.y/(".repeat(4_000),
         )
@@ -222,5 +224,6 @@ class ChatMarkdownTest {
             for (payload in payloads) assertTrue(ChatMarkdown.parse(payload).isNotEmpty())
         }
         assertTrue(elapsed.inWholeMilliseconds < 1_000L, "took ${elapsed.inWholeMilliseconds}ms")
+        assertEquals(listOf("https://example.com"), ChatMarkdown.linkedUrls("http:///https://example.com"))
     }
 }

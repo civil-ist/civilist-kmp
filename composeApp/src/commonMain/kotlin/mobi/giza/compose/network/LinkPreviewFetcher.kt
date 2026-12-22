@@ -12,7 +12,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.URLBuilder
 import io.ktor.http.isSuccess
 import io.ktor.http.takeFrom
-import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readAvailable
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -62,7 +61,7 @@ class LinkPreviewFetcher(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (t: Throwable) {
-            log.d { "No preview for ${hostOf(url)}: ${t.message}" }
+            log.d { "No preview for ${hostOf(url)}: ${t::class.simpleName}" }
             null
         }
         cacheMutex.withLock { cache.put(url, Entry(preview, now())) }
@@ -122,7 +121,7 @@ class LinkPreviewFetcher(
         throw cancelled
     } catch (t: Throwable) {
         // A preview without its image is still a preview.
-        log.d { "No preview image from ${hostOf(imageUrl)}: ${t.message}" }
+        log.d { "No preview image from ${hostOf(imageUrl)}: ${t::class.simpleName}" }
         null
     }
 

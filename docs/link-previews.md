@@ -747,6 +747,8 @@ Do this on Android, desktop and iOS (receive only), against real relays:
 ```
 
 The new tests are `LinkPreviewsTest`, `LinkPreviewFetcherJvmTest`, the page-client cases in
-`RemoteMediaSecurityJvmTest`, the preview case in `MarmotPayloadBoundsTest`, the schema-66
-migration test, the composer state-machine test, and the round-trip test. Phase 9 covers what they
-cannot: real sites, real relays, peers that are not Giza, and iOS.
+`RemoteMediaSecurityJvmTest`, the preview cases in `MarmotPayloadBoundsTest`, the schema-69/70
+migration tests (`ChatLinkPreviewMigrationJvmTest` and `ChatPreferencesMigrationJvmTest`),
+`LinkPreviewComposerTest`, `LinkPreviewSendJvmTest`, `LinkPreviewIngestJvmTest`, and
+`LinkPreviewCardJvmTest`. Phase 9 covers what they cannot: real sites, real relays, peers that are
+not Giza, and iOS.

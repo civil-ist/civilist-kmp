@@ -21,17 +21,11 @@ class LinkPreviewSettingsStore(private val database: GizaDatabase) {
         database.chatPreferencesDao().get(userPublicKey) ?: ChatPreferences(userPublicKey)
 
     suspend fun setGenerate(userPublicKey: HexKey, on: Boolean) {
-        database.chatPreferencesDao().upsert(get(userPublicKey).copy(generateLinkPreviews = on))
+        database.chatPreferencesDao().setGenerate(userPublicKey, on)
     }
 
     /** The notice was answered: with *Turn off* ([turnOff]) or with *OK*. Either way it is not shown again. */
     suspend fun answerNotice(userPublicKey: HexKey, turnOff: Boolean) {
-        val current = get(userPublicKey)
-        database.chatPreferencesDao().upsert(
-            current.copy(
-                linkPreviewNoticeAnswered = true,
-                generateLinkPreviews = current.generateLinkPreviews && !turnOff,
-            )
-        )
+        database.chatPreferencesDao().answerNotice(userPublicKey, turnOff)
     }
 }

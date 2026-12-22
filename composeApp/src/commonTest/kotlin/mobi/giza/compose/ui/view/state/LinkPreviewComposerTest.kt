@@ -35,7 +35,7 @@ class LinkPreviewComposerTest {
     }
 
     @Test
-    fun `typing waits for a pause, pasting does not`() = runTest {
+    fun `typing waits for a pause and pasting does not`() = runTest {
         val fake = FakeFetch()
         val typed = composer(fake)
         typed.type("see $a")
@@ -59,7 +59,7 @@ class LinkPreviewComposerTest {
     }
 
     @Test
-    fun `turned off, nothing is fetched at all`() = runTest {
+    fun `when turned off nothing is fetched at all`() = runTest {
         val fake = FakeFetch()
         val composer = composer(fake, enabled = false)
         composer.onTextChanged("see $a")
@@ -71,7 +71,7 @@ class LinkPreviewComposerTest {
     }
 
     @Test
-    fun `a new first link replaces the old one, and its fetch`() = runTest {
+    fun `a new first link replaces the old one and its fetch`() = runTest {
         val fake = FakeFetch(latencyMs = 1_000)
         val composer = composer(fake)
         composer.onTextChanged("see $a")
@@ -109,7 +109,7 @@ class LinkPreviewComposerTest {
     }
 
     @Test
-    fun `sending never waits, and never sends a stale preview`() = runTest {
+    fun `sending never waits and never sends a stale preview`() = runTest {
         val fake = FakeFetch(latencyMs = 1_000)
         val composer = composer(fake)
         composer.onTextChanged("see $a")
@@ -124,7 +124,7 @@ class LinkPreviewComposerTest {
     }
 
     @Test
-    fun `turning previews off drops what is showing, and on again picks the draft up`() = runTest {
+    fun `turning previews off drops what is showing and on again picks the draft up`() = runTest {
         val fake = FakeFetch()
         val composer = composer(fake)
         composer.onTextChanged("see $a")

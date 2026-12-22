@@ -12,6 +12,8 @@ import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import com.vitorpamplona.quartz.nip17Dm.messages.ChatMessageEvent
 import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.rumors.RumorAssembler
+import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -182,7 +184,7 @@ class MarmotPayloadBoundsTest {
     }
 
     @Test
-    fun `a direct message with the largest preview at the rumor budget fits its envelope, and its wrap a relay`() {
+    fun `a direct message with the largest preview at the rumor budget fits its envelope and wrap`() {
         val sender = NostrSignerSync(KeyPair())
         val bob = KeyPair()
         val (tags, content) = maximalPreviewTags(
@@ -203,5 +205,54 @@ class MarmotPayloadBoundsTest {
 
         val envelope = MarmotDirectMessage.envelope(sender.pubKey, bob.pubKey.toHexKey(), wrap, at)
         assertConformant(envelope)
+    }
+
+    @Test
+    fun `a NIP-17 message with an 11 KiB relay hint and expiry stays within the 64 KiB wrap budget`() {
+        val sender = NostrSignerSync(KeyPair())
+        val bob = KeyPair()
+        val longHint = "wss://relay.example/" + "a".repeat(11_000)
+        val relay = NormalizedRelayUrl(longHint)
+        val pTag = PTag.assemble(bob.pubKey.toHexKey(), relay)
+        val expiryTag = arrayOf("expiration", "${at + 86_400}")
+        val content = "https://example.com/article " + "x".repeat(9_100)
+        val preview = LinkPreviews.LinkPreview(
+            url = "https://example.com/article",
+            title = "Short title",
+            description = "Desc",
+            publishedAt = at - 60,
+        )
+        val outerTagsBytes = LinkPreviews.serializedTagBytes(pTag) + 1 + LinkPreviews.serializedTagBytes(expiryTag) + 1
+        val expiryRumorBytes = LinkPreviews.serializedTagBytes(expiryTag) + 1
+        val budget = LinkPreviews.nip17RumorBudgetBytes(outerTagsBytes)
+        val baseTags = arrayOf(pTag)
+        val withPreview = LinkPreviews.withPreview(
+            baseTags = baseTags,
+            content = content,
+            preview = preview,
+            createdAt = at,
+            extraReservedRumorBytes = expiryRumorBytes,
+            budgetBytes = budget,
+        ) + arrayOf(expiryTag)
+
+        val rumor = RumorAssembler.assembleRumor<Event>(
+            pubKey = sender.pubKey,
+            ev = EventTemplate(createdAt = at, kind = ChatMessageEvent.KIND, tags = withPreview, content = content),
+        )
+        val sealed = sender.sign<com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent>(
+            createdAt = at,
+            kind = com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent.KIND,
+            tags = emptyArray(),
+            content = sender.nip44Encrypt(rumor.toJson(), bob.pubKey.toHexKey()),
+        )
+        val wrapper = NostrSignerSync(KeyPair())
+        val wrap = wrapper.signNormal<GiftWrapEvent>(
+            createdAt = at,
+            kind = GiftWrapEvent.KIND,
+            tags = arrayOf(pTag, expiryTag),
+            content = wrapper.nip44Encrypt(sealed.toJson(), bob.pubKey.toHexKey()),
+        )
+        val wrapBytes = wrap.toJson().encodeToByteArray().size
+        assertTrue(wrapBytes <= LinkPreviews.NIP17_WRAP_BUDGET_BYTES, "wrap was $wrapBytes bytes")
     }
 }

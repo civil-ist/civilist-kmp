@@ -412,6 +412,7 @@ object ChatMarkdown {
         }
 
         var i = 0
+        var cachedUrlRunEnd = -1
         val n = text.length
         while (i < n) {
             val ch = text[i]
@@ -444,7 +445,11 @@ object ChatMarkdown {
             // Phase 1. A run too long to be a link is taken whole as text, so a long run of
             // `http://http://…` is scanned once rather than once per prefix.
             if ((ch == 'h' || ch == 'H') && isWordBoundaryBefore(text, i) && hasHttpPrefixAt(text, i)) {
-                val runEnd = urlRunEnd(text, i)
+                val runEnd = if (i < cachedUrlRunEnd) {
+                    cachedUrlRunEnd
+                } else {
+                    urlRunEnd(text, i).also { cachedUrlRunEnd = it }
+                }
                 val urlEnd = bareUrlEnd(text, i, runEnd)
                 if (urlEnd > i) {
                     flushBuf()
@@ -571,9 +576,14 @@ object ChatMarkdown {
         return ParsedLink(label = label, url = url, nextIndex = k + 1)
     }
 
+    private fun httpSchemeLengthAt(text: String, start: Int): Int = when {
+        text.regionMatches(start, "https://", 0, 8, ignoreCase = true) -> 8
+        text.regionMatches(start, "http://", 0, 7, ignoreCase = true) -> 7
+        else -> -1
+    }
+
     private fun hasHttpPrefixAt(text: String, start: Int): Boolean =
-        text.regionMatches(start, "https://", 0, 8, ignoreCase = true) ||
-            text.regionMatches(start, "http://", 0, 7, ignoreCase = true)
+        httpSchemeLengthAt(text, start) > 0
 
     /** Characters that end a bare URL as surely as whitespace does. */
     private fun endsUrlRun(c: Char): Boolean =
@@ -594,7 +604,10 @@ object ChatMarkdown {
      * taken once and decremented as characters are trimmed, so this is linear in the run.
      */
     internal fun bareUrlEnd(text: String, start: Int, runEnd: Int = urlRunEnd(text, start)): Int {
-        if (!hasHttpPrefixAt(text, start)) return -1
+        val schemeLen = httpSchemeLengthAt(text, start)
+        if (schemeLen < 0) return -1
+        val afterScheme = start + schemeLen
+        if (afterScheme >= runEnd || text[afterScheme] == '/') return -1
         if (runEnd - start > MAX_LINK_URL_CHARS + 16) return -1
         val opens = IntArray(3)
         val closes = IntArray(3)

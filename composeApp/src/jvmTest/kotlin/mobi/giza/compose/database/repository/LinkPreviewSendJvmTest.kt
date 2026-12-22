@@ -4,6 +4,14 @@ import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
+import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import com.vitorpamplona.quartz.nip01Core.tags.people.PTag
+import com.vitorpamplona.quartz.nip59Giftwrap.rumors.RumorAssembler
+import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
+import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -13,14 +21,20 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.NostrEvent
+import mobi.giza.compose.database.model.Participant
 import mobi.giza.compose.database.model.Profile
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
+import mobi.giza.compose.database.model.intermdiate.LocalParticipant
+import mobi.giza.compose.nostr.DisappearingMessages
 import mobi.giza.compose.nostr.LinkPreviews
 
 /**
@@ -104,5 +118,93 @@ class LinkPreviewSendJvmTest {
         store.setGenerate(user, true)
         assertTrue(store.observe(user).first().generateLinkPreviews)
         assertTrue(store.get(user).linkPreviewNoticeAnswered, "turning it back on does not bring the notice back")
+    }
+
+    @Test
+    fun `concurrent answerNotice and setGenerate false never restore generateLinkPreviews`() = runBlocking<Unit> {
+        val store = LinkPreviewSettingsStore(db)
+        repeat(20) { trial ->
+            val identity = KeyPair().pubKey.toHexKey()
+            coroutineScope {
+                val jobs = listOf(
+                    async(Dispatchers.IO) { store.setGenerate(identity, false) },
+                    async(Dispatchers.IO) { store.answerNotice(identity, turnOff = false) },
+                )
+                jobs.awaitAll()
+            }
+            val prefs = store.get(identity)
+            assertFalse(prefs.generateLinkPreviews, "trial $trial lost opt-out")
+            assertTrue(prefs.linkPreviewNoticeAnswered, "trial $trial lost notice answer")
+        }
+    }
+
+    @Test
+    fun `NIP-17 send with long relay hint and disappearing messages stays within 64 KiB wrap budget`() = runBlocking<Unit> {
+        val senderKeys = KeyPair()
+        val senderHex = senderKeys.pubKey.toHexKey()
+        val bobHex = KeyPair().pubKey.toHexKey()
+        val longHint = "wss://relay.example/" + "a".repeat(11_000)
+
+        db.nostrEventDao().upsert(NostrEvent(id = "d".repeat(64), pubKey = senderHex, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)))
+        db.profileDao().upsert(Profile(publicKey = senderHex, userName = "sender", nostrEventId = "d".repeat(64)))
+        db.nostrEventDao().upsert(NostrEvent(id = "e".repeat(64), pubKey = bobHex, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)))
+        db.profileDao().upsert(Profile(publicKey = bobHex, userName = "bob", nostrEventId = "e".repeat(64)))
+        val longRoomId = "f".repeat(64)
+        val chatRoom = ChatRoom(id = longRoomId, userPublicKey = senderHex, subject = null, description = null, mlsGroupState = null)
+        db.chatRoomDao().upsert(chatRoom)
+        val bobParticipant = Participant(
+            participantPublicKey = bobHex,
+            chatRoomId = longRoomId,
+            relayHint = longHint,
+        )
+        db.participantDao().upsert(listOf(bobParticipant))
+        DisappearingSettingsStore(db).saveOverride(longRoomId, DisappearingMessages.HOUR)
+
+        val localRoom = LocalChatRoom(
+            chatRoom = chatRoom,
+            localParticipants = listOf(LocalParticipant(participant = bobParticipant, profile = null)),
+        )
+        val text = "$url " + "x".repeat(9_100)
+        repository.sendChatMessage(
+            text = text,
+            localChatRoom = localRoom,
+            replyToEventId = null,
+            replyToMessageId = null,
+            linkPreview = LinkPreviews.LinkPreview(url = url, title = "The title", description = "About it"),
+        )
+
+        val line = db.chatMessageDao().getChatMessagesByChatRoomId(longRoomId).single()
+        val payload = assertNotNull(db.giftWrapPayloadDao().getById(line.chatMessage.giftWrapPayloadId!!))
+        val senderSigner = NostrSignerSync(senderKeys)
+        val rumor = RumorAssembler.assembleRumor<com.vitorpamplona.quartz.nip01Core.core.Event>(
+            pubKey = senderHex,
+            ev = EventTemplate(
+                createdAt = payload.createdAt.epochSeconds,
+                kind = payload.kind,
+                tags = payload.tags,
+                content = payload.content,
+            ),
+        )
+        val seal = senderSigner.sign<SealEvent>(
+            createdAt = TimeUtils.randomWithTwoDays(),
+            kind = SealEvent.KIND,
+            tags = emptyArray(),
+            content = senderSigner.nip44Encrypt(rumor.toJson(), bobHex),
+        )
+        val wrapCreatedAt = TimeUtils.randomWithTwoDays()
+        val rumorExpiry = DisappearingMessages.expirationOf(payload.tags, payload.createdAt.epochSeconds)
+        val wrapExpiry = DisappearingMessages.wrapExpiration(rumorExpiry, payload.createdAt.epochSeconds, wrapCreatedAt)
+        val wrapper = NostrSignerSync(KeyPair())
+        val wrap = wrapper.signNormal<GiftWrapEvent>(
+            createdAt = wrapCreatedAt,
+            kind = GiftWrapEvent.KIND,
+            tags = listOfNotNull(
+                PTag.assemble(bobHex, NormalizedRelayUrl(longHint)),
+                wrapExpiry?.let { arrayOf(DisappearingMessages.TAG, it.toString()) },
+            ).toTypedArray(),
+            content = wrapper.nip44Encrypt(seal.toJson(), bobHex),
+        )
+        val wrapBytes = wrap.toJson().encodeToByteArray().size
+        assertTrue(wrapBytes <= LinkPreviews.NIP17_WRAP_BUDGET_BYTES, "wrap was $wrapBytes bytes")
     }
 }
