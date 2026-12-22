@@ -84,6 +84,9 @@ import mobi.giza.compose.notifications.MarkReadWhileVisible
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import mobi.giza.compose.ui.composable.widgets.chat.LinkPreviewComposerSection
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
@@ -454,6 +457,7 @@ fun ChatRoomMessagingScreen(
                                 viewModel = chatMessageListViewModel,
                                 activeUserPublicKey = activeUserPublicKey,
                                 textFieldState = textFieldState,
+                                withLinkPreview = true,
                                 directMessageRecipient = directMessageRecipient,
                                 placeholderText = if (directMessageRecipient != null) {
                                     stringResource(
@@ -645,6 +649,7 @@ internal fun ChatMessageComposer(
     directMessageRecipient: Participant?,
     placeholderText: String,
     onSend: () -> Unit,
+    withLinkPreview: Boolean = false,
 ) {
     Column(
         modifier = Modifier
@@ -742,6 +747,22 @@ internal fun ChatMessageComposer(
                     )
                 }
             }
+        }
+
+        // The preview of the first link in the draft (docs/link-previews.md, D9): under the
+        // reply banner, above the field.
+        if (withLinkPreview) {
+            val linkPreviews = viewModel.linkPreviewComposer
+            LaunchedEffect(textFieldState, linkPreviews) {
+                snapshotFlow { textFieldState.text.toString() }.collect { linkPreviews.onTextChanged(it) }
+            }
+            val draft by linkPreviews.draft.collectAsState()
+            LinkPreviewComposerSection(
+                draft = draft,
+                noticeDue = viewModel.linkPreviewNoticeDue,
+                onDismiss = linkPreviews::dismiss,
+                onAnswerNotice = viewModel::answerLinkPreviewNotice,
+            )
         }
 
         val activeMention = if (directMessageRecipient == null && textFieldState.selection.collapsed) {

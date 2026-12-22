@@ -259,6 +259,23 @@ object LinkPreviews {
         RUMOR_FIXED_BYTES + jsonStringBytes(content) + otherTags.sumOf { serializedTagBytes(it) + 1 }
 
     /**
+     * [baseTags] with [preview]'s tag added, if the preview still belongs to [content] and fits
+     * the budget beside it, or [baseTags] unchanged. The send path calls this on every branch
+     * before the expiry stamp and before the id is hashed (D2), so the preview is signed with
+     * the message and a stale one is never sent.
+     */
+    fun withPreview(
+        baseTags: Array<Array<String>>,
+        content: String,
+        preview: LinkPreview?,
+        createdAt: Long,
+    ): Array<Array<String>> {
+        val accepted = preview?.let { acceptForMessage(it, content, createdAt) } ?: return baseTags
+        val fitted = fitToBudget(accepted, otherRumorBytes(content, baseTags)) ?: return baseTags
+        return baseTags + arrayOf(assembleTag(fitted))
+    }
+
+    /**
      * [preview] cut down until its tag fits beside [otherRumorBytes] of the rumor's other
      * fields: the image goes first, then the description, then the preview. The message itself
      * is always sent, with or without. D4.

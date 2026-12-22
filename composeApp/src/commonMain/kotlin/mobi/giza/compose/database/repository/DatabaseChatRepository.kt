@@ -511,6 +511,12 @@ class DatabaseChatRepository(
         return database.chatMessageDao().observeChatMessagesByChatRoomId(chatRoomId)
     }
 
+    override fun observeChatPreferences(userPublicKey: HexKey): Flow<mobi.giza.compose.database.model.ChatPreferences> =
+        LinkPreviewSettingsStore(database).observe(userPublicKey)
+
+    override suspend fun answerLinkPreviewNotice(userPublicKey: HexKey, turnOff: Boolean) =
+        LinkPreviewSettingsStore(database).answerNotice(userPublicKey, turnOff)
+
     override fun observeNip17RumorAliasesByChatRoomId(chatRoomId: String): Flow<Map<HexKey, HexKey>> =
         database.giftWrapPayloadDao()
             .observeByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND)
@@ -1096,6 +1102,26 @@ class DatabaseChatRepository(
         threadRootEventId: HexKey?,
         replyToEventId: HexKey?,
         replyToMessageId: Long?,
+    ) = sendChatMessage(
+        text = text,
+        localChatRoom = localChatRoom,
+        messageType = messageType,
+        directMessageRecipientPublicKey = directMessageRecipientPublicKey,
+        threadRootEventId = threadRootEventId,
+        replyToEventId = replyToEventId,
+        replyToMessageId = replyToMessageId,
+        linkPreview = null,
+    )
+
+    override suspend fun sendChatMessage(
+        text: String,
+        localChatRoom: LocalChatRoom,
+        messageType: Kind,
+        directMessageRecipientPublicKey: HexKey?,
+        threadRootEventId: HexKey?,
+        replyToEventId: HexKey?,
+        replyToMessageId: Long?,
+        linkPreview: mobi.giza.compose.nostr.LinkPreviews.LinkPreview?,
     ) {
         logger.d("sendChatMessage: room=${localChatRoom.chatRoom.id.take(8)}… kind=$messageType dm=${directMessageRecipientPublicKey != null}")
         val mlsGroup = localChatRoom.chatRoom.toMlsGroup()
@@ -1141,7 +1167,7 @@ class DatabaseChatRepository(
             }
             val effectiveReplyToMessageId = if (directMessageRecipient == null) replyToMessageId else null
 
-            val marmotInnerEventTags = directMessageRecipient?.let { recipient ->
+            val marmotInnerEventBaseTags = directMessageRecipient?.let { recipient ->
                 arrayOf(
                     PTag.assemble(
                         recipient.participantPublicKey,
@@ -1161,6 +1187,16 @@ class DatabaseChatRepository(
                         }
                     )
                 )
+
+            // The preview goes on before the id is hashed, so it is signed with the message,
+            // and only if it is still for the text's first link. docs/link-previews.md, D2.
+            // Its own row is filed from these tags when the line is upserted (Phase 3).
+            val marmotInnerEventTags = mobi.giza.compose.nostr.LinkPreviews.withPreview(
+                baseTags = marmotInnerEventBaseTags,
+                content = text,
+                preview = linkPreview,
+                createdAt = createdAt,
+            )
 
             // For a direct message the queued row IS the rumor the wrap will carry, so
             // this id is the one the recipient arrives at after unwrapping -- and, on the
@@ -1236,7 +1272,8 @@ class DatabaseChatRepository(
                 userPublicKey = localChatRoom.chatRoom.userPublicKey,
                 kind = messageType,
                 createdAt = createdAt,
-                tags = baseTags,
+                // The preview before the expiry, both before the hash. docs/link-previews.md, D2.
+                tags = mobi.giza.compose.nostr.LinkPreviews.withPreview(baseTags, text, linkPreview, createdAt),
             )
             val giftWrapPayloadId = EventHasher.hashId(
                 pubKey = localChatRoom.chatRoom.userPublicKey,

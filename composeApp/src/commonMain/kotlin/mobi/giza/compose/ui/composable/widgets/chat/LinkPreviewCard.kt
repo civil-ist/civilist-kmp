@@ -1,5 +1,10 @@
 package mobi.giza.compose.ui.composable.widgets.chat
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -14,30 +19,42 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.link_preview_description
+import mobi.giza.compose.resources.link_preview_ip_notice
+import mobi.giza.compose.resources.link_preview_ok
+import mobi.giza.compose.resources.link_preview_turn_off
+import mobi.giza.compose.resources.loading_link_preview
 import mobi.giza.compose.resources.remove_link_preview
 import kotlin.time.Instant
 import mobi.giza.compose.database.model.ChatLinkPreview
 import mobi.giza.compose.extensions.toFormattedDateString
 import mobi.giza.compose.nostr.LinkPreviews
 import mobi.giza.compose.ui.composable.widgets.Decorative
+import mobi.giza.compose.ui.theme.reducedMotion
 import mobi.giza.compose.ui.theme.spacing
+import mobi.giza.compose.ui.view.state.LinkPreviewDraft
 import org.jetbrains.compose.resources.decodeToImageBitmap
 import org.jetbrains.compose.resources.stringResource
 
@@ -169,3 +186,104 @@ private const val WIDE_MIN_ASPECT = 1.6f
 
 /** The compact layout's square, a dimension and not spacing. */
 private val COMPACT_IMAGE_SIZE = 56.dp
+
+/**
+ * The composer's link preview: a progress line while the page is read, then the card with its
+ * ✕, and under the first card an identity ever sees, the one-time notice of what a preview
+ * costs. docs/link-previews.md, D7 and D9. Shows nothing when there is nothing to show.
+ */
+@Composable
+internal fun LinkPreviewComposerSection(
+    draft: LinkPreviewDraft,
+    noticeDue: Boolean,
+    onDismiss: () -> Unit,
+    onAnswerNotice: (turnOff: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    // Kept so the card can fade out as itself rather than as nothing.
+    var shown by remember { mutableStateOf<LinkPreviewDraft>(LinkPreviewDraft.None) }
+    if (draft !is LinkPreviewDraft.None) shown = draft
+    val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val uriHandler = LocalUriHandler.current
+
+    AnimatedVisibility(
+        visible = draft !is LinkPreviewDraft.None,
+        enter = if (MaterialTheme.reducedMotion) fadeIn(effects) else fadeIn(effects) + expandVertically(),
+        exit = if (MaterialTheme.reducedMotion) fadeOut(effects) else fadeOut(effects) + shrinkVertically(),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = MaterialTheme.spacing.containerPadding,
+                    vertical = MaterialTheme.spacing.space75,
+                ),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap),
+        ) {
+            when (val current = shown) {
+                is LinkPreviewDraft.Loading -> {
+                    val host = LinkPreviews.displayHost(current.url).orEmpty()
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap),
+                        ) {
+                            Text(
+                                text = host,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val loading = stringResource(Res.string.loading_link_preview, host)
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics { contentDescription = loading },
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Default.Close, contentDescription = stringResource(Res.string.remove_link_preview))
+                        }
+                    }
+                }
+                is LinkPreviewDraft.Ready -> {
+                    val preview = current.preview
+                    LinkPreviewCard(
+                        url = preview.url,
+                        title = preview.title,
+                        description = preview.description,
+                        publishedAt = preview.publishedAt,
+                        image = preview.image,
+                        onOpen = { uriHandler.openUri(preview.url) },
+                        onDismiss = onDismiss,
+                    )
+                    if (noticeDue) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap),
+                        ) {
+                            Text(
+                                text = stringResource(Res.string.link_preview_ip_notice),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { onAnswerNotice(true) }) {
+                                Text(stringResource(Res.string.link_preview_turn_off))
+                            }
+                            TextButton(onClick = { onAnswerNotice(false) }) {
+                                Text(stringResource(Res.string.link_preview_ok))
+                            }
+                        }
+                    }
+                }
+                LinkPreviewDraft.None -> Unit
+            }
+        }
+    }
+}

@@ -1046,6 +1046,15 @@
     <string name="copy_message">Copy message</string>
     <string name="link_preview_description">Link preview: %1$s, %2$s</string>
     <string name="remove_link_preview">Remove link preview</string>
+    <string name="link_preview_ip_notice">The site can see your IP address when a preview is made.</string>
+    <string name="link_preview_turn_off">Turn off</string>
+    <string name="link_preview_ok">OK</string>
+    <string name="loading_link_preview">Loading a preview of %1$s</string>
+    <string name="link_previews">Link previews</string>
+    <string name="generate_link_previews">Generate link previews</string>
+    <string name="generate_link_previews_supporting">Show a preview of the first link in what you write. The people you write to get the preview with your message and never open the link. The site sees your IP address when the preview is made.</string>
+    <string name="link_previews_unavailable_proxy">Not available while this device uses a proxy</string>
+    <string name="link_previews_unavailable_platform">Not available on this device yet</string>
     <string name="message_copied">Message copied</string>
     <string name="remove_mention">Remove mention of %1$s</string>
     <string name="search_name_nip05_or_npub">Search name, NIP-05, or paste npub…</string>

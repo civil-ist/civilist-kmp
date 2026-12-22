@@ -215,4 +215,23 @@ class LinkPreviewsTest {
         assertEquals(4, LinkPreviews.jsonStringBytes("é"))
         assertEquals(6, LinkPreviews.jsonStringBytes("😀"))
     }
+
+    @Test
+    fun `the send path adds a preview only while it belongs to the text`() {
+        val base = arrayOf(arrayOf("p", "a".repeat(64)))
+        val withIt = LinkPreviews.withPreview(base, content, preview(), at)
+        assertEquals(2, withIt.size)
+        assertEquals(LinkPreviews.TAG, withIt.last()[0])
+        assertEquals(base.toList().map { it.toList() }, withIt.dropLast(1).map { it.toList() })
+
+        assertEquals(base, LinkPreviews.withPreview(base, content, null, at))
+        assertEquals(base, LinkPreviews.withPreview(base, "the link was deleted", preview(), at))
+
+        // A long message keeps its preview without the image.
+        val long = "$content " + "x".repeat(LinkPreviews.RUMOR_BUDGET_BYTES - 4_000)
+        val fullImage = image(ByteArray(LinkPreviews.MAX_IMAGE_BYTES).also { jpeg(400, 210).copyInto(it) })
+        val fitted = LinkPreviews.parseTag(LinkPreviews.withPreview(base, long, preview(image = fullImage), at))
+        assertNotNull(fitted)
+        assertNull(fitted.image)
+    }
 }

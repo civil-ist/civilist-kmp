@@ -612,6 +612,43 @@ code goes, since this machine is not a Mac.
 **Done when:** two desktop Gizas exchange previews in a NIP-17 room, a Marmot group, and a direct
 message inside a group.
 
+**Built.** The setting is `ChatPreferences` (schema 67), read and written through
+`LinkPreviewSettingsStore`, and shown on a *Link previews* screen reached from the profile
+screen, under *Disappearing messages*. The composer's state is
+`ui/view/state/LinkPreviewComposer.kt`, owned by `ChatMessageListViewModel`. The composer section,
+with its loading line, card, ✕ and the one-time notice, is `LinkPreviewComposerSection`. The send
+path gains a `sendChatMessage` overload that carries the preview, and both branches add it
+through `LinkPreviews.withPreview` before the stamp and the hash. The sender's own preview row is
+filed by Phase 3's funnel when their line is written, with no code of its own. Where it differs
+from the plan:
+
+- **Schema 67 is its own migration**, not folded into 66, because Phase 3 had already been
+  committed.
+- **The settings row is never hidden.** On iOS, and behind a system proxy, it shows the switch
+  turned off and disabled, with the reason as its supporting text. A row that is there and says
+  why is easier to understand than one that appears on some devices only.
+- **The state machine is a plain class** (`LinkPreviewComposer`) rather than view model fields,
+  so `LinkPreviewComposerTest` can run it on virtual time with a fake fetch. A paste is recognised
+  as the text growing by more than one character at once.
+- **The main composer only.** The thread panel passes `withLinkPreview = false` until Phase 6.
+- **The round trip was not run between two desktop apps.** It is covered in two halves instead:
+  `LinkPreviewSendJvmTest` sends through the real `DatabaseChatRepository` in a NIP-17 room and
+  checks the tag, its place before `expiration`, the id and the sender's own card, and Phase 3's
+  `LinkPreviewIngestJvmTest` files the same tag on the receiving side for all three families of
+  line. The Marmot branch's tags are covered by `LinkPreviews.withPreview`'s tests, because
+  sending into a group needs a live MLS group that a JVM test does not have. Two devices talking
+  over relays is Phase 9.
+
+- **`sendMessage` now always calls the overload that carries the preview**, with or without a reply
+  target, rather than choosing between two. A test double built as
+  `ChatRepository by NO_OP_CHAT_REPOSITORY` that overrides only the shortest overload no longer
+  sees sends, because the delegated default goes to the no-op. `ChatThreadsJvmTest` had the one
+  such double and now overrides the new overload as well. The real repository overrides every
+  overload, so the app is unaffected.
+
+`LinkPreviewComposerTest` has 6 cases, `LinkPreviewSendJvmTest` 3, `ChatPreferencesMigrationJvmTest`
+1, and `LinkPreviewsTest` gained 1. `ShippedProfileUpgradeJvmTest` moves to 67.
+
 ### Phase 6: the edges
 
 - Thread replies in `ChatThreadPanel` get the composer card too, using the same state holder.

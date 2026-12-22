@@ -101,6 +101,40 @@ class ChatMessageListViewModel(
     var replyingToMessage: LocalChatMessage? by mutableStateOf(null)
         private set
 
+    /**
+     * The preview of the first link in the draft, made by this device and sent inside the
+     * message. docs/link-previews.md, D9. Nothing is fetched unless the identity generates
+     * previews and the platform can fetch them safely (D7, D8).
+     */
+    val linkPreviewComposer = mobi.giza.compose.ui.view.state.LinkPreviewComposer(
+        scope = viewModelScope,
+        fetch = { url -> mobi.giza.compose.network.LinkPreviewFetcher.shared.fetch(url) },
+    )
+
+    /** Whether the one-time notice that the site sees this device's IP address is still due (D7). */
+    var linkPreviewNoticeDue: Boolean by mutableStateOf(false)
+        private set
+
+    init {
+        viewModelScope.launch {
+            chatRepository.observeChatPreferences(localChatRoom.chatRoom.userPublicKey).collect { preferences ->
+                val canFetch = mobi.giza.compose.network.LinkPreviewFetcher.availability() ==
+                    mobi.giza.compose.network.LinkPreviewFetcher.Availability.Available
+                linkPreviewComposer.setEnabled(preferences.generateLinkPreviews && canFetch)
+                linkPreviewNoticeDue = !preferences.linkPreviewNoticeAnswered
+            }
+        }
+    }
+
+    /** The notice's two buttons: *Turn off* ([turnOff]) or *OK*. Either way it is not shown again. */
+    fun answerLinkPreviewNotice(turnOff: Boolean) {
+        linkPreviewNoticeDue = false
+        if (turnOff) linkPreviewComposer.setEnabled(false)
+        viewModelScope.launch(Dispatchers.IO) {
+            chatRepository.answerLinkPreviewNotice(localChatRoom.chatRoom.userPublicKey, turnOff)
+        }
+    }
+
     /** Session-recent emojis picked in this conversation, newest first. */
     var recentEmojis: List<String> by mutableStateOf(emptyList())
         private set
@@ -724,26 +758,23 @@ class ChatMessageListViewModel(
             // second message cannot inherit the first one's audience or quoted reply.
             val recipient = directMessageRecipient
             val replyTarget = if (recipient == null) replyingToMessage else null
+            // Only a preview that is ready, and still for the text's first link. Sending
+            // never waits for one (docs/link-previews.md, D9).
+            val linkPreview = linkPreviewComposer.previewFor(text)
             textFieldState.clearText()
             directMessageRecipient = null
             replyingToMessage = null
+            linkPreviewComposer.clear()
 
             viewModelScope.launch(Dispatchers.IO) {
-                if (replyTarget != null) {
-                    chatRepository.sendChatMessage(
-                        text = text,
-                        localChatRoom = localChatRoom,
-                        directMessageRecipientPublicKey = recipient?.participantPublicKey,
-                        replyToEventId = ChatReactions.targetEventIdFor(replyTarget.chatMessage),
-                        replyToMessageId = replyTarget.chatMessage.id,
-                    )
-                } else {
-                    chatRepository.sendChatMessage(
-                        text = text,
-                        localChatRoom = localChatRoom,
-                        directMessageRecipientPublicKey = recipient?.participantPublicKey,
-                    )
-                }
+                chatRepository.sendChatMessage(
+                    text = text,
+                    localChatRoom = localChatRoom,
+                    directMessageRecipientPublicKey = recipient?.participantPublicKey,
+                    replyToEventId = replyTarget?.let { ChatReactions.targetEventIdFor(it.chatMessage) },
+                    replyToMessageId = replyTarget?.chatMessage?.id,
+                    linkPreview = linkPreview,
+                )
             }
         }
     }

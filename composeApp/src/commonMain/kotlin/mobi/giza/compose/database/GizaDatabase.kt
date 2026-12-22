@@ -94,6 +94,7 @@ import mobi.giza.compose.database.model.BroadcastNostrEventReceipt
 import mobi.giza.compose.database.model.BroadcastNostrEventRequest
 import mobi.giza.compose.database.model.ChatLinkPreview
 import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.ChatPreferences
 import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation
 import mobi.giza.compose.database.model.ChatMessageRecipient
 import mobi.giza.compose.database.migrations.DeliveryRecipientsMigrationSpec
@@ -195,6 +196,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         Connection::class,
         ChatLinkPreview::class,
         ChatMessage::class,
+        ChatPreferences::class,
         ChatMessageBroadcastNostrEventRequestRelation::class,
         ChatMessageBroadcastNostrEventReceiptRelation::class,
         ChatMessageRecipient::class,
@@ -282,7 +284,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         UnsignedNostrEvent::class,
         Zap::class
     ],
-    version = 66,
+    version = 67,
     autoMigrations = [
         // v2 only adds the DkgSession/DkgParticipantMessage tables, so Room can
         // generate the migration itself — nothing existing changes shape.
@@ -650,6 +652,9 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         // v66 adds `ChatLinkPreview`: a link preview its sender carried in a chat message's
         // rumor, keyed by the rumor and cascading with it (docs/link-previews.md, Phase 3).
         AutoMigration(from = 65, to = 66),
+        // v67 adds `ChatPreferences`: whether an identity generates link previews, and whether it
+        // has answered the notice that says what that costs (docs/link-previews.md, Phase 5).
+        AutoMigration(from = 66, to = 67),
     ]
 )
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -778,6 +783,7 @@ abstract class GizaDatabase: RoomDatabase() {
     abstract fun broadcastNostrEventRequestDao(): BroadcastNostrEventRequestDao
 
     abstract fun chatMessageDao(): ChatMessageDao
+    abstract fun chatPreferencesDao(): mobi.giza.compose.database.dao.ChatPreferencesDao
 
     abstract fun chatMessageBroadcastNostrEventRequestRelationDao(): ChatMessageBroadcastNostrEventRequestRelationDao
 

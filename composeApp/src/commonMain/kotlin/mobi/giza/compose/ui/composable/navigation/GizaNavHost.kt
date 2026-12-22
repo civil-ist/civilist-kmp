@@ -3,6 +3,9 @@ package mobi.giza.compose.ui.composable.navigation
 import com.vitorpamplona.quartz.nip46RemoteSigner.signer.NostrSignerRemote
 import mobi.giza.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
 import mobi.giza.compose.ui.composable.DisappearingMessagesScreen
+import mobi.giza.compose.ui.composable.LinkPreviewSettingsScreen
+import mobi.giza.compose.ui.composable.navigation.routes.LinkPreviewSettingsRoute
+import mobi.giza.compose.database.repository.LinkPreviewSettingsStore
 import mobi.giza.compose.ui.composable.navigation.routes.HermesProfilesRoute
 import mobi.giza.compose.ui.composable.HermesProfilesScreen
 import mobi.giza.compose.ui.view.model.HermesProfilesViewModel
@@ -960,6 +963,14 @@ fun GizaNavHost(
                 NotificationSettingsScreen(
                     activeUserPublicKey = route.activeUserPublicKey,
                     store = remember(runtime) { NotificationSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<LinkPreviewSettingsRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<LinkPreviewSettingsRoute>()
+                LinkPreviewSettingsScreen(
+                    activeUserPublicKey = route.activeUserPublicKey,
+                    store = remember(runtime) { LinkPreviewSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
                     onNavigateBack = { navController.popBackStack() },
                 )
             }

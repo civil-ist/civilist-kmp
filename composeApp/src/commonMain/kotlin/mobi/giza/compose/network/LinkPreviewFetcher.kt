@@ -124,6 +124,9 @@ class LinkPreviewFetcher(
         private const val READ_BUFFER_BYTES = 8 * 1024
         private val HEAD_END = "</head".encodeToByteArray()
 
+        /** The one the composer uses, so its cache is shared across rooms. */
+        val shared: LinkPreviewFetcher by lazy { create() }
+
         /** The hardened clients the app fetches with. iOS gets them too, and they refuse (D8). */
         fun create(): LinkPreviewFetcher = LinkPreviewFetcher(
             pageClient = SafeRemoteMediaHttpClient.createPageClient(),
