@@ -114,8 +114,14 @@ object DisappearingMessages {
     /** Whether [seconds] is a policy a person may choose: Off, or within the bounds. */
     fun isValidPolicy(seconds: Long): Boolean = seconds == OFF || seconds in MIN_SECONDS..MAX_SECONDS
 
-    /** The policy in force: the conversation's override when it has one, else the identity's default (D4). */
-    fun policyFor(roomOverride: Long?, identityDefault: Long): Long = roomOverride ?: identityDefault
+    /**
+     * The policy in force: the conversation's override when it has one, else the identity's default
+     * (D4) -- except in a note to self, whose default is Off (docs/notes-to-self.md, D4). That
+     * default is worked out rather than stored, because an override is a column on this device's
+     * row and a second device standing the room up from a wrap would not have it.
+     */
+    fun policyFor(roomOverride: Long?, identityDefault: Long, isNotesToSelf: Boolean = false): Long =
+        roomOverride ?: if (isNotesToSelf) OFF else identityDefault
 
     /**
      * The rumor's expiry, or null when it has none: a written kind under the policy Off, and

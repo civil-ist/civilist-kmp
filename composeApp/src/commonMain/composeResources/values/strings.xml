@@ -945,7 +945,8 @@
     <string name="unread_count">Unread: %1$d</string>
     <string name="unread_conversations">Conversations with unread messages: %1$d</string>
     <string name="notification_new_message">New message</string>
-    <string name="notification_note_to_self">Note to self</string>
+    <string name="notification_note_to_self">Notes to self</string>
+    <string name="notes_to_self">Notes to self</string>
     <string name="notification_someone">Someone</string>
     <string name="notification_you">You</string>
     <string name="notification_more">%1$d more</string>

@@ -1,0 +1,58 @@
+package mobi.giza.compose.nostr
+
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import kotlin.concurrent.Volatile
+import mobi.giza.compose.database.model.ChatRoom
+
+/**
+ * A profile's notes to self: the NIP-17 room whose only member is the profile itself.
+ * docs/notes-to-self.md.
+ *
+ * Nothing here is a new protocol. The room is the one [ChatRoom.deriveChatRoomId] already gives
+ * the member set `{user}`, so every device holding the key arrives at the same room, and a note
+ * written in Bennu or Amethyst lands in it too.
+ *
+ * Pure functions of their arguments, with no database, so the rules are testable without Room.
+ */
+object NotesToSelf {
+
+    /**
+     * The last answer [roomIdFor] gave. One profile is active at a time, and the derivation is
+     * secp256k1 point work that the chat list would otherwise repeat for every row it draws.
+     * An immutable pair behind a volatile reference: a race can only compute it twice.
+     */
+    @Volatile
+    private var lastRoomId: Pair<HexKey, HexKey>? = null
+
+    /** The id of [userPublicKey]'s notes room, whether or not this device has stood it up yet. */
+    fun roomIdFor(userPublicKey: HexKey): HexKey {
+        val key = userPublicKey.lowercase()
+        lastRoomId?.let { (user, roomId) -> if (user == key) return roomId }
+        val roomId = ChatRoom.deriveChatRoomId(setOf(key))
+        lastRoomId = key to roomId
+        return roomId
+    }
+
+    /**
+     * Whether [chatRoom] is its owner's notes to self (Phase 0, check 2).
+     *
+     * A NIP-17 room's id is derived from its member set, so the id alone says the members are
+     * `{user}` -- no participant rows needed, and the same answer on every device. A Marmot room
+     * can shrink to one member, but its id is the group's and never this derivation, and the
+     * `mlsGroupState` clause says so outright rather than leaning on that.
+     */
+    fun isNotesToSelf(chatRoom: ChatRoom): Boolean =
+        chatRoom.mlsGroupState == null && chatRoom.id.equals(roomIdFor(chatRoom.userPublicKey), ignoreCase = true)
+
+    /**
+     * Whom a rumor in a room of [memberPublicKeys] is addressed to (D2): everyone but the sender,
+     * or the sender alone when nobody else is in the room. NIP-17 names the receivers in `p` tags,
+     * and in a note to self the receiver is the author -- which is also what quartz, and so
+     * Amethyst, writes (Phase 0, check 8). The room id does not move, because the author is
+     * already in the set it is derived from.
+     */
+    fun receiverKeys(memberPublicKeys: Collection<HexKey>, userPublicKey: HexKey): List<HexKey> {
+        val others = memberPublicKeys.filterNot { it.equals(userPublicKey, ignoreCase = true) }.distinct()
+        return others.ifEmpty { listOf(userPublicKey) }
+    }
+}

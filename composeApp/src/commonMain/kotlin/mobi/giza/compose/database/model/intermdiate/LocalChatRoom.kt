@@ -17,6 +17,10 @@ import mobi.giza.compose.extensions.memberName
 import mobi.giza.compose.ui.composable.widgets.profile.ProfileColor
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import mobi.giza.compose.database.model.title
+import mobi.giza.compose.nostr.NotesToSelf
+import mobi.giza.compose.resources.Res
+import mobi.giza.compose.resources.notes_to_self
+import org.jetbrains.compose.resources.stringResource
 
 data class LocalChatRoom(
     @Embedded val chatRoom: ChatRoom,
@@ -63,6 +67,10 @@ data class LocalChatRoom(
     val routingIds: List<HexKey>
         get() = routings.sortedByDescending { it.activeFromEpoch }.map { it.routingId }.ifEmpty { listOf(chatRoom.id) }
 
+    /** Whether this is its owner's notes to self (docs/notes-to-self.md). */
+    val isNotesToSelf: Boolean
+        get() = NotesToSelf.isNotesToSelf(chatRoom)
+
     @Composable
     fun RenderChatRoomTitleText() {
         val title = chatRoom.title
@@ -74,9 +82,9 @@ data class LocalChatRoom(
                 overflow = TextOverflow.Ellipsis
             )
         } else {
-            if (localParticipants.size == 1) {
+            if (isNotesToSelf) {
                 Text(
-                    text = "Note to Self (${localParticipants.first().profile?.humanReadableNameOrPubkey()})",
+                    text = stringResource(Res.string.notes_to_self),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
