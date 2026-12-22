@@ -92,6 +92,7 @@ import mobi.giza.compose.database.dao.UnsignedNostrEventDao
 import mobi.giza.compose.database.dao.ZapDao
 import mobi.giza.compose.database.model.BroadcastNostrEventReceipt
 import mobi.giza.compose.database.model.BroadcastNostrEventRequest
+import mobi.giza.compose.database.model.ChatLinkPreview
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventReceiptRelation
 import mobi.giza.compose.database.model.ChatMessageRecipient
@@ -192,6 +193,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         BroadcastNostrEventReceipt::class,
         BroadcastNostrEventRequest::class,
         Connection::class,
+        ChatLinkPreview::class,
         ChatMessage::class,
         ChatMessageBroadcastNostrEventRequestRelation::class,
         ChatMessageBroadcastNostrEventReceiptRelation::class,
@@ -280,7 +282,7 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         UnsignedNostrEvent::class,
         Zap::class
     ],
-    version = 65,
+    version = 66,
     autoMigrations = [
         // v2 only adds the DkgSession/DkgParticipantMessage tables, so Room can
         // generate the migration itself — nothing existing changes shape.
@@ -645,6 +647,9 @@ val GENESIS_AT = Instant.fromEpochMilliseconds(1231006505000L)
         AutoMigration(from = 63, to = 64),
         // v65 adds nullable `ChatMessage.replyToEventId` for inline quoted replies across Marmot and NIP-17 rooms.
         AutoMigration(from = 64, to = 65),
+        // v66 adds `ChatLinkPreview`: a link preview its sender carried in a chat message's
+        // rumor, keyed by the rumor and cascading with it (docs/link-previews.md, Phase 3).
+        AutoMigration(from = 65, to = 66),
     ]
 )
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)

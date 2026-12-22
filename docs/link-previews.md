@@ -502,6 +502,25 @@ engine and real Skia encoding. They include: a redirect to `127.0.0.1` that is n
 
 **Done when:** previews sent by a test peer are stored, and bad ones are dropped, with no UI yet.
 
+**Built.** `database/model/ChatLinkPreview.kt` is the table, schema 66 is an auto-migration, and
+`ChatMessageDao` is an abstract class whose `upsert` is a `@Transaction` that writes the line
+(`upsertRow`) and then files its preview. It files only for a `message` or `directMessage` line
+whose rumor is a kind 9 or kind 14 carrying a `link_preview` tag, and only once per rumor. A
+preview that `acceptForMessage` refuses is logged at info level and not stored, and the line is
+filed as before. Where it differs from the plan:
+
+- The tests drive the funnel rather than each ingest path. A line written by any path goes through
+  `upsert`, so testing `upsert` with a line from each family (a group message, a NIP-17 message
+  and a direct message in a group) covers them all. That would not be true if the filing were
+  spread across the write sites.
+- "An expired message's preview is gone after the sweep" is tested as the cascade the sweep relies
+  on: deleting the rumor deletes the preview. "A reindex rebuilds the row" is tested as a second
+  `upsert` of the same line, which is what reconciliation and a reindex do. It keeps the one
+  preview.
+- `ShippedProfileUpgradeJvmTest` pins the current schema version, and moves to 66.
+
+`LinkPreviewIngestJvmTest` has 3 cases and `ChatLinkPreviewMigrationJvmTest` has 1.
+
 ### Phase 4: the card in the bubble
 
 - **`widgets/chat/LinkPreviewCard.kt`** renders a `ChatLinkPreview`, under the message text and
