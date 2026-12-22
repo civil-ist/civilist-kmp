@@ -175,21 +175,8 @@ object MarmotGroupFactory {
         if (group.epoch != 0L || group.members().size != 1) return false
         if (AccountDevicesV1.isRequired(group.extensions)) return false
         if (keyPackages.isEmpty()) return false
-        if (keyPackages.any { AppDataDictionary.fromExtensionsOrEmpty(it.extensions).contains(AccountDevicesV1.COMPONENT_ID) }) {
-            return false
-        }
-
-        val perAccount = mutableMapOf<HexKey, Int>()
         val leaves = group.members().map { it.second } + keyPackages.map { it.leafNode }
-        for (leaf in leaves) {
-            if (!AccountDevicesV1.isAdvertisedBy(leaf)) return false
-            if (AppDataDictionary.fromExtensionsOrEmpty(leaf.extensions).contains(AccountDevicesV1.COMPONENT_ID)) return false
-            val account = AccountDevicesV1.accountOf(leaf) ?: continue
-            val count = (perAccount[account] ?: 0) + 1
-            if (count > AccountDevicesV1.MAX_LEAVES_PER_ACCOUNT) return false
-            perAccount[account] = count
-        }
-        return true
+        return leaves.all { AccountDevicesV1.isAdvertisedBy(it) }
     }
 
     /**

@@ -7,9 +7,10 @@ import com.vitorpamplona.marmot.appComponents.AppComponentIds
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
 import com.vitorpamplona.marmot.groups.currentGroupState
 import com.vitorpamplona.marmot.groups.isLocalAdmin
-import com.vitorpamplona.mls.components.AppDataDictionary
+import com.vitorpamplona.marmot.mip01Groups.MlsCiphersuite
+import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
+import com.vitorpamplona.mls.components.ComponentData
 import com.vitorpamplona.mls.components.ComponentsList
-import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -271,6 +272,93 @@ class AccountDevicesActivationJvmTest {
         val appGroup = assertNotNull(db.marmotEngine.groupFor(routingId))
         assertEquals(1L, appGroup.epoch)
         assertTrue(AccountDevicesV1.isRequired(appGroup.extensions))
+
+        val welcomeBytes = Base64.decode(db.giftWrapPayloadDao().getAllGiftWrapUnsigned().single().content)
+        val (joinedGroup, _) = peer.manager.processWelcome(welcomeBytes, peer.bundle)
+        assertTrue(AccountDevicesV1.isRequired(joinedGroup.extensions))
+    }
+
+    @Test
+    fun `founding with data-bearing 0x800d key package fails closed instead of omitting 0x800d`(): Unit = runBlocking {
+        seedProfile(userHex, "Us")
+        seedProfile(peer.hex, "Dana")
+        val bundleWithData = CurrentProfileGroupFactory.createKeyPackage(
+            signer = peer.signer,
+            lastResort = true,
+            ciphersuite = MlsCiphersuite.DEFAULT,
+            supportedComponents = CurrentProfileGroupFactory.SUPPORTED_COMPONENTS,
+        ) {
+            listOf(ComponentData(AccountDevicesV1.COMPONENT_ID, byteArrayOf(1)))
+        }
+        val kpWithDataRow = MarmotKeyPackage(
+            id = "${peer.hex}-kp-data",
+            publicKey = peer.hex,
+            tlsEncodedMarmotKeyPackage = bundleWithData.keyPackage.toTlsBytes(),
+            profile = MarmotProfile.CURRENT.wireName,
+        )
+        val emptyCurrentGroup = MarmotGroupFactory.create(
+            creator = userKeyPair,
+            roomId = KeyPair().pubKey.toHexKey(),
+            name = "Probe",
+            description = null,
+            adminPublicKeys = listOf(userHex),
+            relays = Relays.DefaultDMRelayList.map { it.url },
+            profile = MarmotProfile.CURRENT,
+        ).group
+        assertTrue(MarmotGroupFactory.foundingRequiresAccountDevices(emptyCurrentGroup, listOf(bundleWithData.keyPackage)))
+
+        assertFailsWith<IllegalStateException> {
+            db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+                name = "Bad Founding DM",
+                creator = userKeyPair,
+                peerPublicKey = peer.hex,
+                peerKeyPackage = kpWithDataRow,
+            )
+        }
+        assertTrue(db.chatRoomDao().getChatRoomListByUserPublicKey(userHex).isEmpty())
+    }
+
+    @Test
+    fun `founding addMembersToChatRoom exceeding MAX_LEAVES_PER_ACCOUNT fails closed`(): Unit = runBlocking {
+        seedProfile(userHex, "Us")
+        seedProfile(peer.hex, "Dana")
+        val roomId = KeyPair().pubKey.toHexKey()
+        val created = MarmotGroupFactory.create(
+            creator = userKeyPair,
+            roomId = roomId,
+            name = "TooManyDevices",
+            description = null,
+            adminPublicKeys = listOf(userHex),
+            relays = Relays.DefaultDMRelayList.map { it.url },
+            profile = MarmotProfile.CURRENT,
+        )
+        assertNotNull(
+            chatRepository.getOrCreateChatRoom(
+                chatRoomId = roomId,
+                activeUserPublicKey = userHex,
+                relayHint = null,
+                defaultSubject = "TooManyDevices",
+                description = null,
+                mlsGroupState = created.group.saveState().encodeTls().toHex(),
+            )
+        )
+        chatRepository.recordMarmotRouting(chatRoomId = roomId, routingId = created.routingId)
+
+        val tooManyCount = AccountDevicesV1.MAX_LEAVES_PER_ACCOUNT + 1
+        val peers = (1..tooManyCount).map { idx ->
+            peer.hex to keyPackageRow(peer, CurrentProfileGroupFactory.SUPPORTED_COMPONENTS, "kp-$idx")
+        }
+        val decoded = peers.map {
+            com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils.decodeKeyPackage(it.second.tlsEncodedMarmotKeyPackage)
+        }
+        assertTrue(MarmotGroupFactory.foundingRequiresAccountDevices(created.group, decoded))
+
+        assertFailsWith<IllegalStateException> {
+            chatRepository.addMembers(db.chatRoomDao().findChatRoomById(roomId)!!, peers)
+        }
+        val appGroup = assertNotNull(db.marmotEngine.groupFor(created.routingId))
+        assertEquals(0L, appGroup.epoch)
+        assertFalse(AccountDevicesV1.isRequired(appGroup.extensions))
     }
 
     @Test
@@ -440,6 +528,21 @@ class AccountDevicesActivationJvmTest {
         val room = db.chatRoomDao().findChatRoomById(roomId)!!
         assertTrue(GovernanceGate.isGoverned(db.marmotEngine.groupFor(routingId)!!))
 
+        // Seed a pooled SelfRemove proposal in the room before activation to confirm sweepPool = false
+        val peerCopy = com.vitorpamplona.mls.group.MlsGroup.restore(
+            peer.manager.getGroup(routingId)!!.saveState(),
+            com.vitorpamplona.marmot.groups.MarmotGroupPolicy,
+        )
+        val (selfRemoveBytes, exporterSecret) = peerCopy.buildSelfRemoveProposalMessage()
+        val selfRemoveEvent = NostrSignerInternal(KeyPair()).sign(
+            GroupEvent.build(
+                encryptedContentBase64 = GroupEventEncryption.encrypt(selfRemoveBytes, exporterSecret),
+                nostrGroupId = routingId,
+            )
+        )
+        assertIs<GroupEventResult.ProposalStaged>(db.marmotEngine.inbound.processGroupEvent(selfRemoveEvent))
+        assertTrue(db.marmotEngine.groupFor(routingId)!!.saveState().pendingProposals.isNotEmpty())
+
         val outcome = chatRepository.activateAccountDevices(room)
         assertEquals(AccountDevicesActivationResult.PROPOSED_FOR_QUORUM, outcome)
 
@@ -447,6 +550,17 @@ class AccountDevicesActivationJvmTest {
         val sessionItem = db.frostSigningSessionDao().getItems(proposal.frostSigningSessionId).single()
         val unsignedStatement = assertNotNull(Event.fromJsonOrNull(sessionItem.unsignedEventJson))
         assertEquals(GovernanceStatementEvent.KIND, unsignedStatement.kind)
+        val parsedStatement = assertNotNull(GovernanceStatementEvent.parse(unsignedStatement))
+        assertTrue(parsedStatement.change.adds.isEmpty())
+        assertTrue(parsedStatement.change.removes.isEmpty(), "sweepPool = false must not pull pooled SelfRemove into activation")
+        assertNull(parsedStatement.change.admins)
+        assertEquals(setOf(ComponentsList.APP_COMPONENTS_ID), parsedStatement.change.components.keys)
+
+        // Second governed activation attempt at the same epoch must fail without creating a duplicate proposal
+        assertFailsWith<IllegalStateException> {
+            chatRepository.activateAccountDevices(room)
+        }
+        assertEquals(1, db.governanceProposalDao().getForRoom(roomId).size)
         // Verify statement authorizer sees a valid governance statement (pre-signature check)
         assertNull(
             GovernanceGate.check(

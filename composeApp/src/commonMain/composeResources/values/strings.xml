@@ -1458,7 +1458,7 @@
     <string name="multi_device_enable_confirm_body_governed">Once enabled, multi-device support cannot be turned off for this chat. This will ask the group's quorum to sign the change.</string>
     <string name="multi_device_enable_action">Enable</string>
     <string name="multi_device_propose_action">Propose</string>
-    <string name="multi_device_enabled_snackbar">Multi-device support enabled for this chat</string>
+    <string name="multi_device_enabled_snackbar">Enabling multi-device support; waiting for relay confirmation</string>
     <string name="multi_device_proposed_snackbar">Proposed multi-device support to the group</string>
     <string name="multi_device_enable_failed">Couldn't enable multi-device support</string>
 </resources>

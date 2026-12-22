@@ -6,12 +6,14 @@ import androidx.room3.Dao
 import androidx.room3.Transaction
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
+import com.vitorpamplona.marmot.appComponents.AccountDevicesV1
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
 import com.vitorpamplona.marmot.appComponents.AppComponentIds
 import com.vitorpamplona.marmot.appComponents.GroupProfileV1
 import com.vitorpamplona.marmot.appComponents.GroupLifecycleV1
 import com.vitorpamplona.mls.components.ComponentsList
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
+import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.MlsGroupManager
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
 import com.vitorpamplona.marmot.groups.currentGroupState
@@ -21,6 +23,7 @@ import com.vitorpamplona.marmot.mip01Groups.MarmotGroupData
 import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
 import com.vitorpamplona.marmot.protocolCore.LocalOutboundGate
 import com.vitorpamplona.mls.group.MlsGroup
+import com.vitorpamplona.mls.group.MlsGroupState
 import com.vitorpamplona.mls.messages.CommitResult
 import com.vitorpamplona.mls.messages.MlsKeyPackage
 import com.vitorpamplona.mls.tree.Credential
@@ -28,6 +31,7 @@ import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -55,6 +59,7 @@ import mobi.giza.compose.database.model.ChatMessageNostrEventRelation
 import mobi.giza.compose.database.model.ChatMessageRecipient
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.GiftWrapPayload
+import mobi.giza.compose.database.model.GovernanceProposalStage
 import mobi.giza.compose.database.model.MarmotCommitResult
 import mobi.giza.compose.database.model.MarmotGroupEvent
 import mobi.giza.compose.database.model.MarmotInnerEvent
@@ -65,6 +70,7 @@ import mobi.giza.compose.database.model.MarmotRouting
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Participant
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
+import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.exceptions.MarmotCommitPendingException
 import mobi.giza.compose.exceptions.MarmotKeyPackageProfileException
 import mobi.giza.compose.exceptions.MarmotMissingChatGroupException
@@ -91,6 +97,7 @@ import mobi.giza.compose.nostr.MarmotDelivery
 import mobi.giza.compose.nostr.MarmotDirectMessage
 import mobi.giza.compose.nostr.MarmotProfile
 import mobi.giza.compose.nostr.Relays
+import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
 
 /** A queued delivery receipt lost its consent or queue row before outbound creation committed. */
 internal class DeliveryReceiptSendCancelledException : RuntimeException()
@@ -1295,6 +1302,34 @@ abstract class MarmotOutboundDao(
         }
 
         if (GovernanceGate.isGoverned(group)) {
+            val pendingActivation = database.governanceProposalDao().getForRoom(localChatRoom.chatRoom.id).any { proposal ->
+                if (proposal.epoch != group.epoch || proposal.stage != GovernanceProposalStage.SIGNING) {
+                    return@any false
+                }
+                val session = database.frostSigningSessionDao().getSessionById(proposal.frostSigningSessionId)
+                if (session?.stage == FrostSigningStage.FAILED) {
+                    return@any false
+                }
+                val isActivationStatement = database.frostSigningSessionDao().getItems(proposal.frostSigningSessionId).any { item ->
+                    val parsed = Event.fromJsonOrNull(item.unsignedEventJson)?.let { GovernanceStatementEvent.parse(it) }
+                    parsed != null &&
+                        parsed.change.adds.isEmpty() &&
+                        parsed.change.removes.isEmpty() &&
+                        parsed.change.admins == null &&
+                        parsed.change.components.keys == setOf(ComponentsList.APP_COMPONENTS_ID)
+                }
+                if (!isActivationStatement) return@any false
+                val pendingGroup = runCatching {
+                    MlsGroup.restore(
+                        MlsGroupState.decodeTls(proposal.pendingStateHex.hexToByteArray()),
+                        MarmotGroupPolicy,
+                    )
+                }.getOrNull() ?: return@any false
+                AccountDevicesV1.isRequired(pendingGroup.extensions)
+            }
+            check(!pendingActivation) {
+                "A multi-device support proposal is already waiting for the group to sign"
+            }
             GovernanceManager.propose(
                 database = database,
                 localChatRoom = localChatRoom,
