@@ -12,6 +12,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.URLBuilder
 import io.ktor.http.isSuccess
 import io.ktor.http.takeFrom
+import io.ktor.utils.io.cancel
 import io.ktor.utils.io.readAvailable
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -22,6 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import mobi.giza.compose.nostr.LinkPreviews
@@ -67,16 +70,28 @@ class LinkPreviewFetcher(
     }
 
     private suspend fun fetchUncached(url: String): LinkPreview? {
-        val page = pageClient.prepareGet(url) {
-            header(HttpHeaders.UserAgent, USER_AGENT)
-            header(HttpHeaders.Accept, "text/html,application/xhtml+xml")
-        }.execute { response ->
-            if (!response.status.isSuccess()) return@execute null
-            val bytes = readHead(response.bodyAsChannel())
-            val html = decode(bytes, response.headers[HttpHeaders.ContentType]) ?: return@execute null
-            response.call.request.url.toString() to html
-        } ?: return null
-        val (finalUrl, html) = page
+        // Set as soon as the head is in hand. The client's streaming guard reads the body on
+        // its own and can still fail the call after that -- the rest of a long page passing the
+        // ceiling -- and a failure that arrives once the head is read is no reason to lose it.
+        var page: Pair<String, String>? = null
+        try {
+            pageClient.prepareGet(url) {
+                header(HttpHeaders.UserAgent, USER_AGENT)
+                header(HttpHeaders.Accept, "text/html,application/xhtml+xml")
+            }.execute { response ->
+                if (!response.status.isSuccess()) return@execute
+                val channel = response.bodyAsChannel()
+                val bytes = readHead(channel)
+                // Nothing after the head is used: stop the rest of the page coming in.
+                channel.cancel(CancellationException("The head has been read"))
+                val html = decode(bytes, response.headers[HttpHeaders.ContentType]) ?: return@execute
+                page = response.call.request.url.toString() to html
+            }
+        } catch (t: Throwable) {
+            if (t is CancellationException && !currentCoroutineContext().isActive) throw t
+            if (page == null) throw t
+        }
+        val (finalUrl, html) = page ?: return null
 
         val fields = PageHead.read(html)
         val title = fields.title?.let { LinkPreviews.sanitizeText(it, LinkPreviews.MAX_TITLE_CHARS) } ?: return null

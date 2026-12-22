@@ -469,6 +469,10 @@ Android, a stub on iOS. Where it differs from the plan:
   low quality. The encoder tries qualities 80 down to 30 at each size, and the edge shrinks by a
   quarter up to five times, to about 140 px, before the image is given up. A page's typical cover
   image fits at around 300 to 450 px.
+- **The fetcher cancels the body once it has the head, and keeps a head it has read.** The client's
+  streaming guard reads the body on its own, and on a long page it could pass the 512 KiB ceiling
+  after the head was in hand and fail the whole call. That depended on timing, and it surfaced
+  after merging `giza`.
 - **Images are fetched with an `Accept` of JPEG, PNG, WebP and GIF.** An SVG that a server sends
   anyway fails to decode and leaves the preview without an image.
 
