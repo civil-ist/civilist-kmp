@@ -55,11 +55,14 @@ class ConfederationTestGroups(
 
     init {
         ExperimentalFeatures.confederationOverride = true
+        val previous = RoomMembers.override
+        RoomMembers.override = { id -> groups.firstOrNull { it.roomId == id }?.harness?.everyone?.toSet() ?: previous?.invoke(id) }
     }
 
     fun close() {
         groups.forEach { it.harness.close() }
         RoomAdmins.override = null
+        RoomMembers.override = null
         ExperimentalFeatures.confederationOverride = null
     }
 

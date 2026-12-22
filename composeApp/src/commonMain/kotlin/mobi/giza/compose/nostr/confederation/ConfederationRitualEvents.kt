@@ -2,8 +2,11 @@ package mobi.giza.compose.nostr.confederation
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
+import fr.acinq.bitcoin.ByteVector
+import fr.acinq.bitcoin.PublicKey
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -93,6 +96,20 @@ object ConfederationRitualEvents {
 
     private val json = Json { ignoreUnknownKeys = false }
 
+    private fun string(value: JsonElement?): String? =
+        (value as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private fun stringMap(value: JsonElement?): Map<String, String>? =
+        (value as? JsonObject)?.entries?.associate { (key, element) ->
+            key to (string(element) ?: return null)
+        }
+
+    internal fun isHex(value: String, bytes: Int? = null): Boolean =
+        (bytes == null || value.length == bytes * 2) && value.length % 2 == 0 && value.all { it in '0'..'9' || it in 'a'..'f' }
+
+    private fun isHostKey(value: String): Boolean =
+        isHex(value, 33) && runCatching { PublicKey(ByteVector(value)).isValid() }.getOrDefault(false)
+
     /**
      * What a ceremony is built from, on one device: the proposal and every other group's acceptance,
      * as the statements this device's inboxes opened (D8). Kept on the ceremony, since every step
@@ -139,11 +156,13 @@ object ConfederationRitualEvents {
             fun decode(content: String): HostKeys? = runCatching {
                 val obj = json.parseToJsonElement(content) as JsonObject
                 require(obj.keys == setOf("keys", "seed", "attestation", "statements"))
+                val keys = stringMap(obj["keys"])?.takeIf { values -> values.values.all(::isHostKey) } ?: return null
+                val statements = stringMap(obj["statements"])?.takeIf { values -> values.values.all(ConfederationKinds::isHex32) } ?: return null
                 HostKeys(
-                    keys = (obj["keys"] as JsonObject).mapValues { (it.value as JsonPrimitive).content },
-                    seed = (obj["seed"] as JsonPrimitive).content.also { require(ConfederationKinds.isHex32(it)) },
-                    attestation = (obj["attestation"] as JsonPrimitive).content.also { require(ConfederationKinds.isHex32(it)) },
-                    statements = (obj["statements"] as JsonObject).mapValues { (it.value as JsonPrimitive).content },
+                    keys = keys,
+                    seed = string(obj["seed"])?.takeIf(ConfederationKinds::isHex32) ?: return null,
+                    attestation = string(obj["attestation"])?.takeIf(ConfederationKinds::isHex32) ?: return null,
+                    statements = statements,
                 )
             }.getOrNull()
         }
@@ -163,9 +182,10 @@ object ConfederationRitualEvents {
             fun decode(content: String): Authorizations? = runCatching {
                 val obj = json.parseToJsonElement(content) as JsonObject
                 require(obj.keys == setOf("authorizations", "broadcast"))
+                val values = stringMap(obj["authorizations"])?.takeIf { map -> map.values.all { isHex(it, 64) } } ?: return null
                 Authorizations(
-                    values = (obj["authorizations"] as JsonObject).mapValues { (it.value as JsonPrimitive).content },
-                    broadcast = (obj["broadcast"] as JsonPrimitive).content.also { require(ConfederationKinds.isHex32(it)) },
+                    values = values,
+                    broadcast = string(obj["broadcast"])?.takeIf(ConfederationKinds::isHex32) ?: return null,
                 )
             }.getOrNull()
         }
@@ -176,8 +196,11 @@ object ConfederationRitualEvents {
         JsonObject(values.entries.sortedBy { it.key }.associate { (k, v) -> k to JsonPrimitive(v) }).toString()
 
     fun decodeByGroup(content: String): Map<HexKey, String>? = runCatching {
-        (json.parseToJsonElement(content) as JsonObject).mapValues { (it.value as JsonPrimitive).content }
+        stringMap(json.parseToJsonElement(content))
     }.getOrNull()
+
+    internal fun decodeAcknowledgments(content: String): Map<HexKey, String>? =
+        decodeByGroup(content)?.takeIf { values -> values.values.all { isHex(it, 64) } }
 
     /** A dealing per role, keyed by the role's group. */
     data class Dealing(val record: String, val ciphertexts: String)
@@ -193,8 +216,11 @@ object ConfederationRitualEvents {
 
     fun decodeDealings(content: String): Map<HexKey, Dealing>? = runCatching {
         (json.parseToJsonElement(content) as JsonObject).mapValues { (_, value) ->
-            val obj = value as JsonObject
-            Dealing((obj["record"] as JsonPrimitive).content, (obj["ciphertexts"] as JsonPrimitive).content)
+            val obj = value as? JsonObject ?: return null
+            require(obj.keys == setOf("record", "ciphertexts"))
+            val record = string(obj["record"])?.takeIf { isHex(it) } ?: return null
+            val ciphertexts = string(obj["ciphertexts"])?.takeIf { isHex(it) } ?: return null
+            Dealing(record, ciphertexts)
         }
     }.getOrNull()
 }

@@ -2,12 +2,14 @@ package mobi.giza.compose.managers
 
 import com.vitorpamplona.crypto.curve25519.Ed25519
 import com.vitorpamplona.crypto.random.RandomInstance
+import com.vitorpamplona.marmot.appComponents.AccountDevicesV1
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
 import com.vitorpamplona.marmot.appComponents.GroupProfileV1
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.currentGroupState
 import com.vitorpamplona.marmot.mip01Groups.MarmotGroupData
 import com.vitorpamplona.mls.components.AppDataDictionary
+import com.vitorpamplona.mls.components.ComponentsList
 import com.vitorpamplona.mls.group.MlsGroup
 import com.vitorpamplona.mls.messages.MlsKeyPackage
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -17,6 +19,11 @@ import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import mobi.giza.compose.nostr.MarmotProfile
+
+enum class AccountDevicesActivationResult {
+    ACTIVATED,
+    PROPOSED_FOR_QUORUM,
+}
 
 /**
  * The one place a Marmot group is minted, on whichever profile new rooms are on.
@@ -136,6 +143,7 @@ object MarmotGroupFactory {
                         description = describedRoom.truncatedToBytesKeepingTail(GroupProfileV1.DESCRIPTION_MAX_BYTES),
                     ),
                     additionalAdmins = admins.filterNot { it == creatorHex }.map { it.hexToByteArray() },
+                    supportedComponents = GIZA_ORDINARY_SUPPORTED_COMPONENTS,
                 )
                 Created(group = group, routingId = routingId.toHexKey(), profile = profile)
             }
@@ -143,21 +151,89 @@ object MarmotGroupFactory {
     }
 
     /**
+     * Why an existing group cannot require `marmot.group.account-devices.v1` (`0x800d`) yet,
+     * matching `MlsGroupManager.accountDevicesActivationBlocker` without naming specific members.
+     */
+    enum class AccountDevicesBlocker {
+        ALREADY_ACTIVE,
+        LEGACY_PROFILE,
+        MEMBER_NOT_ADVERTISING,
+        LEAF_CARRIES_DATA,
+        ACCOUNT_DEVICE_LIMIT,
+    }
+
+    /**
+     * Whether founding [group] (epoch 0, creator alone) with [keyPackages] should require
+     * `marmot.group.account-devices.v1` (`0x800d`) in the founding Add Commit.
+     */
+    fun foundingRequiresAccountDevices(
+        group: MlsGroup,
+        keyPackages: List<MlsKeyPackage>,
+    ): Boolean {
+        if (AccountDevicesV1.COMPONENT_ID !in GIZA_ORDINARY_SUPPORTED_COMPONENTS) return false
+        if (!group.currentGroupState().isCurrentProfile) return false
+        if (group.epoch != 0L || group.members().size != 1) return false
+        if (AccountDevicesV1.isRequired(group.extensions)) return false
+        if (keyPackages.isEmpty()) return false
+        val leaves = group.members().map { it.second } + keyPackages.map { it.leafNode }
+        return leaves.all { AccountDevicesV1.isAdvertisedBy(it) }
+    }
+
+    /**
+     * Pure read-only check of whether [group] can be activated to require `0x800d`
+     * (`AccountDevicesV1`), or the group-level blocker why it cannot.
+     */
+    fun accountDevicesActivationBlocker(group: MlsGroup): AccountDevicesBlocker? {
+        val view = group.view()
+        if (AccountDevicesV1.isRequired(view.extensions)) return AccountDevicesBlocker.ALREADY_ACTIVE
+        if (!group.currentGroupState().isCurrentProfile) return AccountDevicesBlocker.LEGACY_PROFILE
+        val perAccount = mutableMapOf<HexKey, Int>()
+        for ((_, leaf) in group.members()) {
+            if (!AccountDevicesV1.isAdvertisedBy(leaf)) return AccountDevicesBlocker.MEMBER_NOT_ADVERTISING
+            if (AppDataDictionary.fromExtensionsOrEmpty(leaf.extensions).contains(AccountDevicesV1.COMPONENT_ID)) {
+                return AccountDevicesBlocker.LEAF_CARRIES_DATA
+            }
+            val account = AccountDevicesV1.accountOf(leaf) ?: continue
+            val count = (perAccount[account] ?: 0) + 1
+            if (count > AccountDevicesV1.MAX_LEAVES_PER_ACCOUNT) return AccountDevicesBlocker.ACCOUNT_DEVICE_LIMIT
+            perAccount[account] = count
+        }
+        return null
+    }
+
+    /**
      * Whether [keyPackage]'s leaf can be added to [group]: it advertises what the
-     * group's `required_capabilities` names.
+     * group's `required_capabilities` and required app components name, matches the
+     * group's ciphersuite, and respects `0x800d` non-data rules when required.
      *
      * A current-profile group requires the `app_data_dictionary` extension and the
-     * `app_data_update` proposal; a legacy group the `0xF2EE` extension and the
+     * `app_data_update` proposal (plus every component listed as required in its
+     * `GroupContext`); a legacy group requires the `0xF2EE` extension and the
      * `self_remove` proposal. A current-profile leaf advertises all four, so it fits
      * either; a legacy leaf fits only a legacy group. The library checks the same
      * thing at `addMember` and refuses with the missing numbers; this is the same
-     * answer a step earlier, so the refusal can name the profile instead.
+     * answer a step earlier, so the refusal can name an actionable reason instead.
      */
     fun leafFits(group: MlsGroup, keyPackage: MlsKeyPackage): Boolean {
         val capabilities = keyPackage.leafNode.capabilities
         return if (group.currentGroupState().isCurrentProfile) {
-            capabilities.extensions.contains(AppDataDictionary.EXTENSION_TYPE) &&
-                capabilities.proposals.contains(APP_DATA_UPDATE_PROPOSAL_TYPE)
+            if (!capabilities.extensions.contains(AppDataDictionary.EXTENSION_TYPE) ||
+                !capabilities.proposals.contains(APP_DATA_UPDATE_PROPOSAL_TYPE)
+            ) {
+                return false
+            }
+            if (keyPackage.cipherSuite != group.cipherSuite.id) return false
+            val required = ComponentsList.supportedOrRequired(AppDataDictionary.fromExtensionsOrEmpty(group.extensions)).toSet()
+            if (required.isNotEmpty() && !AccountDevicesV1.advertised(keyPackage.leafNode.extensions).containsAll(required)) {
+                return false
+            }
+            if (AccountDevicesV1.isRequired(group.extensions) &&
+                (AppDataDictionary.fromExtensionsOrEmpty(keyPackage.leafNode.extensions).contains(AccountDevicesV1.COMPONENT_ID) ||
+                    AppDataDictionary.fromExtensionsOrEmpty(keyPackage.extensions).contains(AccountDevicesV1.COMPONENT_ID))
+            ) {
+                return false
+            }
+            true
         } else {
             capabilities.extensions.contains(MarmotGroupData.EXTENSION_ID_INT) &&
                 capabilities.proposals.contains(SELF_REMOVE_PROPOSAL_TYPE)

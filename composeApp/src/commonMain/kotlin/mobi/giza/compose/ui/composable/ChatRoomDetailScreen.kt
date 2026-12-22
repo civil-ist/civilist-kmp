@@ -29,9 +29,11 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.HourglassBottom
 import mobi.giza.compose.resources.notes_to_self_empty
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.SmartToy
@@ -103,6 +106,7 @@ import mobi.giza.compose.database.model.intermdiate.LocalParticipant
 import mobi.giza.compose.database.model.types.ShareStanding
 import mobi.giza.compose.extensions.inComparableGroups
 import mobi.giza.compose.extensions.toFormattedTimeAndDateString
+import mobi.giza.compose.managers.AccountDevicesActivationResult
 import mobi.giza.compose.managers.MarmotGroupCreation
 import mobi.giza.compose.managers.MarmotGroupName
 import mobi.giza.compose.managers.SubgroupManager
@@ -164,6 +168,22 @@ import mobi.giza.compose.resources.let_anyone_on_nostr_write_to_the_group_privat
 import mobi.giza.compose.resources.member_of_confederation
 import mobi.giza.compose.resources.member_removal_requested
 import mobi.giza.compose.resources.members_count
+import mobi.giza.compose.resources.multi_device_enable_action
+import mobi.giza.compose.resources.multi_device_enable_confirm_body
+import mobi.giza.compose.resources.multi_device_enable_confirm_body_governed
+import mobi.giza.compose.resources.multi_device_enable_confirm_title
+import mobi.giza.compose.resources.multi_device_enable_failed
+import mobi.giza.compose.resources.multi_device_enabled_snackbar
+import mobi.giza.compose.resources.multi_device_propose_action
+import mobi.giza.compose.resources.multi_device_proposed_snackbar
+import mobi.giza.compose.resources.multi_device_support
+import mobi.giza.compose.resources.multi_device_support_active
+import mobi.giza.compose.resources.multi_device_support_device_limit
+import mobi.giza.compose.resources.multi_device_support_eligible
+import mobi.giza.compose.resources.multi_device_support_eligible_governed
+import mobi.giza.compose.resources.multi_device_support_legacy
+import mobi.giza.compose.resources.multi_device_support_members_not_ready
+import mobi.giza.compose.resources.multi_device_support_not_admin
 import mobi.giza.compose.resources.mute_notifications
 import mobi.giza.compose.resources.mute_notifications_supporting
 import mobi.giza.compose.resources.n_confederation_proposals
@@ -266,19 +286,32 @@ import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
 import mobi.giza.compose.ui.composable.widgets.LocalCanSign
 import mobi.giza.compose.ui.composable.widgets.LocalSnackbarHostState
 import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
+import mobi.giza.compose.ui.composable.widgets.QrCodeScannerSheet
 import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
+import mobi.giza.compose.ui.view.state.MultiDeviceRoomStatus
 import mobi.giza.compose.ui.composable.widgets.dialogs.ModalBottomSheet
+import mobi.giza.compose.ui.composable.widgets.dialogs.NostrConnectApprovalDialog
+import mobi.giza.compose.ui.composable.widgets.dialogs.PasteNostrConnectDialog
+import mobi.giza.compose.ui.composable.widgets.isQrCodeScannerAvailable
 import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
 import mobi.giza.compose.ui.composable.widgets.rememberNotifier
 import mobi.giza.compose.ui.theme.Breakpoint
 import mobi.giza.compose.ui.theme.ConformancePreviews
 import mobi.giza.compose.bunker.GroupBunkerManager
+import mobi.giza.compose.bunker.GroupBunkerNostrConnectUri
+import mobi.giza.compose.resources.group_bunker_connect_success
 import mobi.giza.compose.resources.group_bunker_connected_apps
 import mobi.giza.compose.resources.group_bunker_copy_uri
 import mobi.giza.compose.resources.group_bunker_description
+import mobi.giza.compose.resources.group_bunker_paste_connect
+import mobi.giza.compose.resources.group_bunker_paste_invalid
+import mobi.giza.compose.resources.group_bunker_revoke_app
+import mobi.giza.compose.resources.group_bunker_scan_qr
 import mobi.giza.compose.resources.group_bunker_start
 import mobi.giza.compose.resources.group_bunker_stop
 import mobi.giza.compose.resources.group_bunker_title
+import mobi.giza.compose.resources.group_bunker_unnamed_app
 import mobi.giza.compose.resources.group_bunker_uri_copied
 import mobi.giza.compose.ui.theme.GizaTheme
 import mobi.giza.compose.ui.theme.breakpoint
@@ -344,6 +377,10 @@ fun ChatRoomDetailScreen(
     val rotationHeldAfterRemoval = stringResource(Res.string.rotation_held_after_removal)
     val foundersInvited = stringResource(Res.string.founding_members_invited)
     val foundersHaveNoKeyPackage = stringResource(Res.string.founding_members_have_no_key_package)
+    val multiDeviceEnabledSnackbar = stringResource(Res.string.multi_device_enabled_snackbar)
+    val multiDeviceProposedSnackbar = stringResource(Res.string.multi_device_proposed_snackbar)
+    val multiDeviceEnableFailed = stringResource(Res.string.multi_device_enable_failed)
+    var confirmingMultiDeviceEnable by remember { mutableStateOf<MultiDeviceRoomStatus.EligibleForAdmin?>(null) }
 
     chatRoomDetailViewModel.rotationOffer?.let { offer ->
         AlertDialog(
@@ -476,7 +513,7 @@ fun ChatRoomDetailScreen(
                 chatRoomDetailUIState.adminLeave?.takeIf { isLeavingAsAdmin }?.let { adminLeave ->
                     LeaveAsAdminDialog(
                         adminLeave = adminLeave,
-                        candidates = chatRoomDetailUIState.localChatRoom.localParticipants
+                        candidates = chatRoomDetailUIState.localChatRoom.accountParticipants
                             .map { it.participant.participantPublicKey }
                             .filter { it != chatRoomDetailUIState.localChatRoom.chatRoom.userPublicKey }
                             .map { it to nameOf(it) },
@@ -534,6 +571,58 @@ fun ChatRoomDetailScreen(
                 val isMarmot = chatRoomDetailUIState.localChatRoom.chatRoom.mlsGroupState != null
                 val room = chatRoomDetailUIState.localChatRoom.chatRoom
                 val actionPending = chatRoomDetailViewModel.isActionPending.value
+                confirmingMultiDeviceEnable?.let { eligible ->
+                    AlertDialog(
+                        onDismissRequest = { confirmingMultiDeviceEnable = null },
+                        title = { Text(stringResource(Res.string.multi_device_enable_confirm_title)) },
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (eligible.governed) {
+                                        Res.string.multi_device_enable_confirm_body_governed
+                                    } else {
+                                        Res.string.multi_device_enable_confirm_body
+                                    }
+                                )
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(
+                                enabled = !actionPending,
+                                onClick = {
+                                    confirmingMultiDeviceEnable = null
+                                    chatRoomDetailViewModel.activateAccountDevices(
+                                        localChatRoom = chatRoomDetailUIState.localChatRoom,
+                                        onDone = { outcome ->
+                                            notify(
+                                                when (outcome) {
+                                                    AccountDevicesActivationResult.ACTIVATED -> multiDeviceEnabledSnackbar
+                                                    AccountDevicesActivationResult.PROPOSED_FOR_QUORUM -> multiDeviceProposedSnackbar
+                                                }
+                                            )
+                                        },
+                                        onFailed = { failure -> notify(failure ?: multiDeviceEnableFailed) },
+                                    )
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (eligible.governed) {
+                                            Res.string.multi_device_propose_action
+                                        } else {
+                                            Res.string.multi_device_enable_action
+                                        }
+                                    )
+                                )
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmingMultiDeviceEnable = null }) {
+                                Text(stringResource(Res.string.not_now))
+                            }
+                        },
+                    )
+                }
                 val shareStandingByKey = remember(chatRoomDetailUIState.shares) {
                     chatRoomDetailUIState.shares?.members?.associate { it.publicKey to it.standing }.orEmpty()
                 }
@@ -670,6 +759,8 @@ fun ChatRoomDetailScreen(
                                     groupBunkerManager = groupBunkerManager,
                                     reindexState = chatRoomDetailViewModel.reindexState,
                                     onReindex = chatRoomDetailViewModel::reindexMarmotGroupEvents,
+                                    canEnableMultiDevice = identityCanSign && !actionPending,
+                                    onEnableMultiDevice = { confirmingMultiDeviceEnable = it },
                                     onShowSigningKey = { isShowingGroupKeyState = true },
                                     onNavigateToRoute = onNavigateToRoute,
                                     onLeaveClicked = onLeaveClicked,
@@ -754,6 +845,8 @@ fun ChatRoomDetailScreen(
                                     groupBunkerManager = groupBunkerManager,
                                     reindexState = chatRoomDetailViewModel.reindexState,
                                     onReindex = chatRoomDetailViewModel::reindexMarmotGroupEvents,
+                                    canEnableMultiDevice = identityCanSign && !actionPending,
+                                    onEnableMultiDevice = { confirmingMultiDeviceEnable = it },
                                     onShowSigningKey = { isShowingGroupKeyState = true },
                                     onNavigateToRoute = onNavigateToRoute,
                                     onLeaveClicked = onLeaveClicked,
@@ -1000,6 +1093,8 @@ private fun LazyListScope.hubSections(
     groupBunkerManager: GroupBunkerManager?,
     reindexState: ChatRoomDetailViewModel.ReindexState,
     onReindex: () -> Unit,
+    canEnableMultiDevice: Boolean,
+    onEnableMultiDevice: (MultiDeviceRoomStatus.EligibleForAdmin) -> Unit,
     onShowSigningKey: () -> Unit,
     onNavigateToRoute: (Route) -> Unit,
     onLeaveClicked: () -> Unit,
@@ -1130,6 +1225,7 @@ private fun LazyListScope.hubSections(
             item(key = "group-nip46-bunker") {
                 GroupBunkerCard(
                     chatRoomId = chatRoomId,
+                    groupName = room.subject?.let(MarmotGroupName::display),
                     groupBunkerManager = groupBunkerManager,
                 )
             }
@@ -1487,6 +1583,17 @@ private fun LazyListScope.hubSections(
                     )
                 }
 
+                if (ExperimentalFeatures.deviceGroupsDogfoodUi &&
+                    uiState.multiDeviceStatus !is MultiDeviceRoomStatus.NotApplicable
+                ) {
+                    SectionDivider()
+                    MultiDeviceSupportRow(
+                        status = uiState.multiDeviceStatus,
+                        canAct = canEnableMultiDevice,
+                        onEnableClicked = onEnableMultiDevice,
+                    )
+                }
+
                 if (isMarmot) {
                     SectionDivider()
                     ReindexMarmotGroupEventsRow(
@@ -1549,7 +1656,7 @@ private fun LazyListScope.membersSection(
     onMemberClick: (LocalParticipant) -> Unit,
     onMemberAction: (HexKey, MemberAction) -> Unit,
 ) {
-    val participants = uiState.localChatRoom.localParticipants
+    val participants = uiState.localChatRoom.accountParticipants
     item(key = "members-header") {
         DetailSectionHeader(
             title = stringResource(Res.string.members_count, participants.size),
@@ -1864,6 +1971,61 @@ private fun DetailDangerRow(
         },
         headlineContent = {
             Text(text = headline)
+        },
+    )
+}
+
+@Composable
+private fun MultiDeviceSupportRow(
+    status: MultiDeviceRoomStatus,
+    canAct: Boolean,
+    onEnableClicked: (MultiDeviceRoomStatus.EligibleForAdmin) -> Unit,
+) {
+    val eligible = status as? MultiDeviceRoomStatus.EligibleForAdmin
+    val clickable = eligible != null && canAct
+    val supporting = when (status) {
+        MultiDeviceRoomStatus.NotApplicable -> null
+        MultiDeviceRoomStatus.Active -> stringResource(Res.string.multi_device_support_active)
+        MultiDeviceRoomStatus.LegacyUnsynchronized -> stringResource(Res.string.multi_device_support_legacy)
+        is MultiDeviceRoomStatus.EligibleForAdmin -> if (status.governed) {
+            stringResource(Res.string.multi_device_support_eligible_governed)
+        } else {
+            stringResource(Res.string.multi_device_support_eligible)
+        }
+        is MultiDeviceRoomStatus.Unavailable -> when (status.reason) {
+            MultiDeviceRoomStatus.Unavailable.Reason.NOT_ADMIN ->
+                stringResource(Res.string.multi_device_support_not_admin)
+            MultiDeviceRoomStatus.Unavailable.Reason.MEMBERS_NOT_READY ->
+                stringResource(Res.string.multi_device_support_members_not_ready)
+            MultiDeviceRoomStatus.Unavailable.Reason.DEVICE_LIMIT_EXCEEDED ->
+                stringResource(Res.string.multi_device_support_device_limit)
+        }
+    }
+
+    ListItem(
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier
+            .testTag(UiTestTags.CHAT_ROOM_MULTI_DEVICE_ROW)
+            .let { base ->
+                if (clickable && eligible != null) {
+                    base.minimumInteractiveComponentSize().clickable { onEnableClicked(eligible) }
+                } else {
+                    base
+                }
+            },
+        leadingContent = {
+            Icon(Icons.Default.Devices, contentDescription = Decorative)
+        },
+        trailingContent = if (clickable) {
+            { Icon(Icons.Default.ChevronRight, contentDescription = Decorative) }
+        } else {
+            null
+        },
+        headlineContent = {
+            Text(stringResource(Res.string.multi_device_support))
+        },
+        supportingContent = supporting?.let { text ->
+            { Text(text) }
         },
     )
 }
@@ -2223,89 +2385,14 @@ internal fun GroupsMadeHere(
 @Composable
 private fun GroupBunkerCard(
     chatRoomId: String,
+    groupName: String?,
     groupBunkerManager: GroupBunkerManager,
 ) {
-    val bunkers by groupBunkerManager.activeBunkers.collectAsState()
-    val activeBunker = bunkers[chatRoomId]
-    val bunkerScope = rememberCoroutineScope()
-    val clipboard = LocalClipboardManager.current
-    val bunkerNotifier = rememberNotifier(bunkerScope)
-    val copiedMsg = stringResource(Res.string.group_bunker_uri_copied)
-    var bunkerError by remember { mutableStateOf<String?>(null) }
-
-    DetailSectionCard {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(MaterialTheme.spacing.space200),
-            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space125),
-        ) {
-            Text(
-                text = stringResource(Res.string.group_bunker_title),
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Text(
-                text = stringResource(Res.string.group_bunker_description),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (activeBunker == null) {
-                bunkerError?.let { err ->
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                OutlinedButton(
-                    onClick = {
-                        bunkerError = null
-                        bunkerScope.launch {
-                            groupBunkerManager.startBunker(chatRoomId)
-                                .onFailure { bunkerError = it.message }
-                        }
-                    },
-                ) {
-                    Text(text = stringResource(Res.string.group_bunker_start))
-                }
-            } else {
-                Text(
-                    text = activeBunker.bunkerUri,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = listOfNotNull(
-                        stringResource(Res.string.group_bunker_connected_apps, activeBunker.pairedClientCount),
-                        activeBunker.lastStatus,
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space125),
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            clipboard.setText(AnnotatedString(activeBunker.bunkerUri))
-                            bunkerNotifier(copiedMsg)
-                        },
-                    ) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = Decorative)
-                        Spacer(Modifier.width(MaterialTheme.spacing.space100))
-                        Text(text = stringResource(Res.string.group_bunker_copy_uri))
-                    }
-                    TextButton(
-                        onClick = { groupBunkerManager.stopBunker(chatRoomId) },
-                    ) {
-                        Text(text = stringResource(Res.string.group_bunker_stop))
-                    }
-                }
-            }
-        }
-    }
+    mobi.giza.compose.ui.composable.widgets.RemoteSignerBunkerCard(
+        chatRoomId = chatRoomId,
+        groupName = groupName,
+        groupBunkerManager = groupBunkerManager,
+    )
 }
 
 @ConformancePreviews

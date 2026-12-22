@@ -1,5 +1,6 @@
 package mobi.giza.compose.managers
 
+import androidx.room3.withWriteTransaction
 import mobi.giza.compose.nostr.DisappearingMessages
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -11,6 +12,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.GizaDatabase
+import mobi.giza.compose.database.dao.GroupDmDao
 import mobi.giza.compose.database.model.GroupDmMessage
 import mobi.giza.compose.database.model.GroupDmWrap
 import mobi.giza.compose.database.model.GroupDmWrapState
@@ -50,6 +52,8 @@ object GroupDmReceiver {
      * Two batches' worth at Phase 0's size. A `var` so a test can see the cap without sixty wraps.
      */
     internal var maxNewWrapRoundsPerHour = 60
+    internal var maxQueuedWrapsPerRoom = GroupDmDao.PENDING_WRAP_LIMIT
+    internal var maxWrapWorkPerPass = GroupDmDao.PENDING_WRAP_LIMIT
 
     /**
      * Whether this device reads [chatRoomId]'s mail: the feature on, its member a current
@@ -95,9 +99,11 @@ object GroupDmReceiver {
         }
         // The wrap is its own evidence (D5): signed by its pubkey and addressed to the group.
         if (!Evidence.allows(EcdhPurpose.WRAP, wrap.pubKey, wrap, roomId)) return true
-        database.groupDmDao().insertWrap(
-            GroupDmWrap(id = wrap.id, chatRoomId = roomId, wrapJson = wrap.toJson(), createdAt = Instant.fromEpochSeconds(wrap.createdAt))
+        val inserted = database.groupDmDao().insertWrapIfQueueHasRoom(
+            GroupDmWrap(id = wrap.id, chatRoomId = roomId, wrapJson = wrap.toJson(), createdAt = Instant.fromEpochSeconds(wrap.createdAt)),
+            maxQueuedWrapsPerRoom,
         )
+        if (inserted <= 0) return true
         val room = database.chatRoomDao().findChatRoomById(roomId) ?: return true
         GroupEcdhManager.contextFor(database, room, userPublicKey, nostrPrivateKey)?.let { GroupEcdhManager.advance(database, it) }
         return true
@@ -113,32 +119,43 @@ object GroupDmReceiver {
         var changed = false
 
         // Wraps whose round this device has not opened, queued ones included, newest first.
+        val workLimit = maxWrapWorkPerPass.coerceIn(0, GroupDmDao.PENDING_WRAP_LIMIT)
+        if (workLimit == 0) return false
         val pending = (dao.getWrapsInState(context.roomId, GroupDmWrapState.WAITING.name) +
             dao.getWrapsInState(context.roomId, GroupDmWrapState.QUEUED.name))
             .filter { it.sealJson == null }
-            .sortedByDescending { it.createdAt }
+            .sortedWith(compareByDescending<GroupDmWrap> { it.receivedAt }.thenByDescending { it.id })
         val since = Clock.System.now() - 1.hours
         var budget = maxNewWrapRoundsPerHour - dao.countWrapRoundsSince(context.roomId, since)
+        var workDone = 0
         pending.forEach { ledger ->
             val wrap = runCatching { Event.fromJson(ledger.wrapJson) }.getOrNull() ?: return@forEach
-            val roundId = GroupEcdhPayload.roundId(context.roomId, context.generation, wrap.pubKey)
+            val roundId = GroupEcdhPayload.roundId(context.roomId, context.generation, wrap.pubKey, EcdhPurpose.WRAP, ledger.id)
             if (dao.getRound(roundId) != null) {
-                if (ledger.state == GroupDmWrapState.QUEUED) { dao.upsertWrap(ledger.copy(state = GroupDmWrapState.WAITING)); changed = true }
+                if (ledger.state == GroupDmWrapState.QUEUED && workDone < workLimit) {
+                    dao.upsertWrap(ledger.copy(state = GroupDmWrapState.WAITING))
+                    workDone += 1
+                    changed = true
+                }
                 return@forEach
             }
+            if (workDone >= workLimit) return@forEach
             if (budget > 0) {
                 GroupEcdhManager.ensureRound(database, context, wrap.pubKey, EcdhPurpose.WRAP, ref = ledger.id)
                 if (ledger.state == GroupDmWrapState.QUEUED) dao.upsertWrap(ledger.copy(state = GroupDmWrapState.WAITING))
                 budget -= 1
+                workDone += 1
                 changed = true
             } else if (ledger.state != GroupDmWrapState.QUEUED) {
                 dao.upsertWrap(ledger.copy(state = GroupDmWrapState.QUEUED))
+                workDone += 1
                 changed = true
             }
         }
 
         // Wraps opened to a seal: the seal's key kept, or a round for it.
-        dao.getWrapsInState(context.roomId, GroupDmWrapState.WAITING.name).filter { it.sealJson != null }.forEach { ledger ->
+        dao.getWrapsInState(context.roomId, GroupDmWrapState.WAITING.name).asSequence()
+            .filter { it.sealJson != null }.take(workLimit).forEach { ledger ->
             val seal = runCatching { Event.fromJson(ledger.sealJson!!) }.getOrNull()
             if (seal == null || !Evidence.allows(EcdhPurpose.SEAL, seal.pubKey, seal, context.roomId)) {
                 dao.upsertWrap(ledger.copy(state = GroupDmWrapState.UNREADABLE))
@@ -147,7 +164,7 @@ object GroupDmReceiver {
             }
             val kept = dao.getConversationKey(context.roomId, seal.pubKey.lowercase())
             if (kept == null) {
-                val roundId = GroupEcdhPayload.roundId(context.roomId, context.generation, seal.pubKey)
+                val roundId = GroupEcdhPayload.roundId(context.roomId, context.generation, seal.pubKey, EcdhPurpose.SEAL, ledger.id)
                 if (dao.getRound(roundId) == null) {
                     GroupEcdhManager.ensureRound(database, context, seal.pubKey, EcdhPurpose.SEAL, ref = ledger.id)
                     changed = true
@@ -160,10 +177,12 @@ object GroupDmReceiver {
             } else if (DisappearingMessages.expirationOf(rumor.tags, rumor.createdAt)?.let { DisappearingMessages.isExpired(it, Clock.System.now().epochSeconds) } == true) {
                 // NIP-40: already gone. Not filed, and the ledger keeps the wrap's id but not its
                 // words, so a re-sync does not open it again (docs/disappearing-messages.md, D6).
-                dao.upsertWrap(ledger.copy(state = GroupDmWrapState.OPENED, wrapJson = "", sealJson = null))
+                dao.upsertWrap(ledger.copy(state = GroupDmWrapState.OPENED, wrapJson = "", sealJson = null, rumorId = rumor.id))
             } else {
-                file(database, context.roomId, rumor, wrapId = ledger.id)
-                dao.upsertWrap(ledger.copy(state = GroupDmWrapState.OPENED))
+                database.withWriteTransaction {
+                    file(database, context.roomId, rumor, wrapId = ledger.id)
+                    dao.upsertWrap(ledger.copy(state = GroupDmWrapState.OPENED, rumorId = rumor.id))
+                }
             }
             changed = true
         }
@@ -201,11 +220,16 @@ object GroupDmReceiver {
         val admins = RoomAdmins.of(database, chatRoomId)?.admins ?: return false
         if (userPublicKey in admins) return false
         val dao = database.groupDmDao()
-        val holds = dao.getConversationKeys(chatRoomId).isNotEmpty() || dao.getMessages(chatRoomId).isNotEmpty() ||
-            dao.getAllOpenRounds().any { it.chatRoomId == chatRoomId } || dao.newestWrapCreatedAt(chatRoomId) != null
-        if (!holds) return false
-        dao.wipeRoom(chatRoomId)
-        database.scrubFreedPages()
+        val jobs = database.groupDmScrubJobDao()
+        if (!jobs.hasPendingAdminRemoval(chatRoomId)) {
+            val holds = dao.getConversationKeys(chatRoomId).isNotEmpty() || dao.getMessages(chatRoomId).isNotEmpty() ||
+                dao.getAllOpenRounds().any { it.chatRoomId == chatRoomId } || dao.newestWrapCreatedAt(chatRoomId) != null ||
+                jobs.hasUnscrubbedGroupDmSigningSession(chatRoomId)
+            if (!holds) return false
+            jobs.enqueueAdminRemoval(chatRoomId)
+        }
+        DisappearingMessageSweeper.scrubAdminRemoval(database, chatRoomId)
+        if (jobs.hasPendingAdminRemoval(chatRoomId)) return false
         database.chatMessageDao().upsert(
             mobi.giza.compose.database.model.ChatMessage(
                 senderPublicKey = userPublicKey,
@@ -233,7 +257,8 @@ object GroupDmReceiver {
         val admins = shares.signerIds.filterKeys { it in roomAdmins }
         val wrap = runCatching { Event.fromJson(ledger.wrapJson) }.getOrNull() ?: return 0 to emptyList()
         val point = ledger.sealJson?.let { runCatching { Event.fromJson(it).pubKey }.getOrNull() } ?: wrap.pubKey
-        val round = database.groupDmDao().getRound(GroupEcdhPayload.roundId(roomId, shares.generation, point))
+        val purpose = if (ledger.sealJson == null) EcdhPurpose.WRAP else EcdhPurpose.SEAL
+        val round = database.groupDmDao().getRound(GroupEcdhPayload.roundId(roomId, shares.generation, point, purpose, ledger.id))
             ?.takeIf { it.state == GroupEcdhRoundState.OPEN }
         val answered = round?.let { r -> database.groupDmDao().getPartials(r.id).filter { it.verified }.map { it.participantId }.toSet() }.orEmpty()
         val needed = (key.threshold - answered.size).coerceAtLeast(0)

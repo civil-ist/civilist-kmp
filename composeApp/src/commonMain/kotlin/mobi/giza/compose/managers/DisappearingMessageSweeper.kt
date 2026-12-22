@@ -1,16 +1,35 @@
 package mobi.giza.compose.managers
 
 import co.touchlab.kermit.Logger
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import mobi.giza.compose.database.GizaDatabase
+import mobi.giza.compose.database.dao.GroupInboxWrapLimits
 import mobi.giza.compose.database.model.GiftWrapPayload
+import mobi.giza.compose.database.model.GroupDmScrubJob
+import mobi.giza.compose.database.model.GroupDmScrubReason
+import mobi.giza.compose.database.model.GroupDmWrap
+import mobi.giza.compose.database.model.types.FrostSigningStage
 import mobi.giza.compose.nostr.DisappearingMessages
+import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import mobi.giza.compose.nostr.groupdm.GroupDmSeal
+import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
 
 /**
  * Whether an expired payload may be deleted yet. What a person wrote may go the moment it expires;
@@ -19,6 +38,10 @@ import mobi.giza.compose.nostr.DisappearingMessages
  */
 fun interface PayloadRetention {
     suspend fun isReleased(database: GizaDatabase, payload: GiftWrapPayload): Boolean
+}
+
+internal object GroupDmScrubStorage {
+    internal var verifyScrub: suspend (GizaDatabase) -> Boolean = { it.scrubFreedPagesAndVacuumVerified() }
 }
 
 /**
@@ -60,17 +83,24 @@ object DisappearingMessageSweeper {
             // Never sealed, so never sent: sealGiftWrapPayload refused it as too late.
             if (payload.giftWrapSealId == null && DisappearingMessages.classOf(payload.kind) == DisappearingMessages.ExpiryClass.Written) unsent += 1
         }
-        val groupMessages = dao.sweepGroupMessages(now)
+        val groupMessages = sweepGroupDmJobs(database, now) + dao.sweepGroupInboxMessages(now)
+        val expiredInboxWraps = database.groupInboxDao().deleteExpiredWraps(now - GroupInboxWrapLimits().recoveryWindow)
+        if (expiredInboxWraps > 0) database.scrubFreedPages()
         val expiredReactions = dao.deleteExpiredChatReactions(now)
         // A confederation's signing rounds, kept while their attempt runs and for the signing floor
         // when this device holds none for them (docs/confederation-room-removal.md, Phase 1).
         val heard = database.confederationCeremonyDao().sweepHeard(now - DisappearingMessages.SIGNING_FLOOR.seconds)
         if (heard > 0) logger.i { "Forgot $heard confederation signing message(s)" }
-        database.confederationCeremonyDao().sweepCarries(now - DisappearingMessages.SIGNING_FLOOR.seconds)
+        database.confederationCeremonyDao().sweepCarries(
+            now - DisappearingMessages.SIGNING_FLOOR.seconds,
+            now - DisappearingMessages.CEREMONY_FLOOR.seconds,
+        )
         // A confederation's key ceremony rounds, kept while their ceremony runs and for the ceremony
         // floor when this device holds none for them (docs/confederation-dkg-inboxes.md, Phase 2).
         val ceremonyHeard = database.confederationCeremonyDao().sweepCeremonyHeard(now - DisappearingMessages.CEREMONY_FLOOR.seconds)
+        val pruned = database.confederationCeremonyDao().pruneCeremonyHeard() + database.confederationCeremonyDao().pruneCarries()
         if (ceremonyHeard > 0) logger.i { "Forgot $ceremonyHeard confederation key ceremony message(s)" }
+        if (pruned > 0) logger.i { "Evicted $pruned confederation key ceremony row(s) over the storage budget" }
         val swept = Swept(
             payloads = payloads + groupMessages + expiredReactions,
             wraps = dao.deleteDueUnlinkedWraps(now),
@@ -80,6 +110,169 @@ object DisappearingMessageSweeper {
         )
         if (!swept.isEmpty) logger.i { "Swept ${swept.payloads} payload(s), ${swept.wraps} wrap(s), ${swept.tombstones} tombstone(s)" }
         return swept
+    }
+
+    private suspend fun sweepGroupDmJobs(database: GizaDatabase, now: Instant): Int {
+        val standaloneLegacy = reconcileGlobalLegacyWraps(database, now)
+        val deleted = scrubJobs(database, now, adminRemovalRoom = null, standaloneScrubbed = standaloneLegacy > 0)
+        return deleted
+    }
+
+    internal suspend fun scrubAdminRemoval(database: GizaDatabase, chatRoomId: String, now: Instant = Clock.System.now()) {
+        scrubJobs(database, now, adminRemovalRoom = chatRoomId, standaloneScrubbed = false)
+    }
+
+    private suspend fun reconcileGlobalLegacyWraps(database: GizaDatabase, now: Instant): Int {
+        val jobs = database.groupDmScrubJobDao()
+        var scrubbed = 0
+        reconcileLegacyWraps(database, now, jobs.allLegacyUnattributedWraps(), targetRumorId = null) {
+            scrubbed += 1
+        }
+        return scrubbed
+    }
+
+    private suspend fun reconcileLegacyWraps(
+        database: GizaDatabase,
+        now: Instant,
+        wraps: List<GroupDmWrap>,
+        targetRumorId: HexKey?,
+        excludeWrapId: HexKey? = null,
+        onScrubbed: () -> Unit = {},
+    ): Boolean {
+        if (wraps.isEmpty()) return true
+        val jobs = database.groupDmScrubJobDao()
+        val dmDao = database.groupDmDao()
+        var allResolved = true
+        wraps.forEach { wrap ->
+            if (wrap.id == excludeWrapId) return@forEach
+            val seal = wrap.sealJson?.let { runCatching { Event.fromJson(it) }.getOrNull() }
+            val kept = seal?.let { dmDao.getConversationKey(wrap.chatRoomId, it.pubKey.lowercase()) }
+            val rumor = if (seal != null && kept != null) {
+                GroupDmSeal.open(seal, kept.conversationKey.hexToByteArray())
+            } else {
+                null
+            }
+            if (rumor == null) {
+                allResolved = false
+                return@forEach
+            }
+            val alreadyDeleted = jobs.get(wrap.chatRoomId, rumor.id)?.artifactsDeletedAt != null
+            val expired = DisappearingMessages.expirationOf(rumor.tags, rumor.createdAt)
+                ?.let { DisappearingMessages.isExpired(it, now.epochSeconds) } == true
+            if (rumor.id == targetRumorId || alreadyDeleted || expired) {
+                jobs.blankLegacyWrapAndRounds(wrap.chatRoomId, wrap.id, rumor.id)
+                onScrubbed()
+            } else {
+                jobs.attributeLegacyWrap(wrap.id, rumor.id)
+            }
+        }
+        return allResolved
+    }
+
+    private suspend fun scrubJobs(
+        database: GizaDatabase,
+        now: Instant,
+        adminRemovalRoom: String?,
+        standaloneScrubbed: Boolean,
+    ): Int {
+        val jobs = database.groupDmScrubJobDao()
+        if (adminRemovalRoom == null) jobs.enqueueDue(now)
+        val pending = adminRemovalRoom?.let { jobs.pendingAdminRemoval(it) } ?: jobs.pending()
+        val readyForStorage = mutableListOf<GroupDmScrubJob>()
+        var deleted = 0
+
+        pending.forEach { job ->
+            if (jobs.claim(job.chatRoomId, job.rumorId, job.generation) != 1) return@forEach
+            val claimed = job.copy(generation = job.generation + 1)
+            try {
+                if (claimed.reason == GroupDmScrubReason.ADMIN_REMOVAL && claimed.signingSessionId == null) {
+                    if (claimed.artifactsDeletedAt == null) {
+                        database.marmotInnerEventDao().sanitizeTransport(
+                            chatRoomId = claimed.chatRoomId,
+                            kinds = listOf(GroupEcdhEvents.PARTIALS, GroupEcdhEvents.FAILURE),
+                            at = now,
+                        )
+                        if (!jobs.purgeRoom(claimed, now)) return@forEach
+                    }
+                    readyForStorage += claimed
+                    return@forEach
+                }
+                if (claimed.artifactsDeletedAt == null) {
+                    val failureReason = if (claimed.reason == GroupDmScrubReason.ADMIN_REMOVAL) {
+                        "Removed from group admins"
+                    } else {
+                        "Expired before signing finished"
+                    }
+                    val contentClean = claimed.signingSessionId?.let { sessionId ->
+                        val terminal = redactTerminalSeals(database, sessionId, failureReason)
+                        if (terminal) {
+                            database.marmotInnerEventDao().sanitizeGroupDmProposals(
+                                sessionId = sessionId,
+                                proposalKind = FrostSigningEvents.PROPOSAL,
+                                at = now,
+                            )
+                            database.groupSignedEventDao().deleteGroupDmSeals(sessionId, SealEvent.KIND)
+                        }
+                        terminal
+                    } ?: true
+                    val legacyClean = if (claimed.reason == GroupDmScrubReason.ADMIN_REMOVAL) {
+                        true
+                    } else {
+                        reconcileLegacyWraps(
+                            database = database,
+                            now = now,
+                            wraps = jobs.legacyUnattributedWraps(claimed.chatRoomId),
+                            targetRumorId = claimed.rumorId,
+                            excludeWrapId = claimed.wrapId,
+                        )
+                    }
+                    val allClean = contentClean && legacyClean
+                    if (!jobs.deleteVisibleArtifacts(claimed, now, allClean)) return@forEach
+                    if (!allClean) return@forEach
+                    deleted += 1
+                }
+                readyForStorage += claimed
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logger.e("Group DM scrub ${claimed.chatRoomId}/${claimed.rumorId} remains pending", e)
+            }
+        }
+
+        if ((readyForStorage.isNotEmpty() || standaloneScrubbed) && GroupDmScrubStorage.verifyScrub(database)) {
+            readyForStorage.forEach { job ->
+                jobs.markStorageScrubbed(job.chatRoomId, job.rumorId, job.generation, now)
+            }
+        }
+        return deleted
+    }
+
+    private suspend fun redactTerminalSeals(database: GizaDatabase, sessionId: String, failureReason: String): Boolean {
+        val dao = database.frostSigningSessionDao()
+        val existing = dao.getSessionById(sessionId) ?: return true
+        if (existing.stage != FrostSigningStage.COMPLETE && existing.stage != FrostSigningStage.FAILED) {
+            if (!FrostSigningManager.failForGroupDmScrub(database, sessionId, failureReason)) return false
+        }
+        val session = dao.getSessionById(sessionId) ?: return true
+        if (session.stage != FrostSigningStage.COMPLETE && session.stage != FrostSigningStage.FAILED) return false
+        val items = dao.getItems(sessionId)
+        val redacted = items.map { item ->
+            val root = Json.parseToJsonElement(item.unsignedEventJson) as? JsonObject
+                ?: throw IllegalStateException("A signing item is not an event")
+            val kind = root["kind"]?.jsonPrimitive?.intOrNull
+            if (kind != SealEvent.KIND) return@map item
+            val content = root["content"]?.jsonPrimitive?.contentOrNull
+                ?: throw IllegalStateException("A seal has no ciphertext field")
+            if (content.isEmpty()) return@map item
+            item.copy(
+                unsignedEventJson = Json.encodeToString(
+                    JsonObject.serializer(),
+                    JsonObject(root.toMutableMap().apply { put("content", JsonPrimitive("")) }),
+                )
+            )
+        }
+        if (redacted != items) dao.upsertItems(redacted)
+        return true
     }
 
     /**

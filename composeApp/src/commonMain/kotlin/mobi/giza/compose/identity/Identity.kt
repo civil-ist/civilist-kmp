@@ -129,6 +129,9 @@ data class Identity(
     /** Whether the device holds the personal secret key locally (as opposed to delegating to a remote signer). */
     val hasLocalSecret: Boolean get() = nostrPrivateKey != null
 
+    /** Device-group linking is limited to local recovery-phrase/nsec identities, never external signers or read-only keys. */
+    val supportsDeviceGroups: Boolean get() = hasLocalSecret && signer != null
+
     /**
      * What the notary, the pumps and every write entrance ask.
      *

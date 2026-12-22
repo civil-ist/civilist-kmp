@@ -22,9 +22,11 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
+import mobi.giza.compose.nostr.DeliveryReceipt
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import mobi.giza.compose.ui.view.model.matchesSigningRequest
+import mobi.giza.compose.managers.AccountDevicesActivationResult
 import mobi.giza.compose.managers.AdminGovernance
 import mobi.giza.compose.managers.GovernanceGate
 import mobi.giza.compose.managers.PromotionManager
@@ -513,47 +515,45 @@ class DatabaseChatRepository(
         return database.chatMessageDao().observeChatMessagesByChatRoomId(chatRoomId)
     }
 
+    override fun observeChatPreferences(userPublicKey: HexKey): Flow<mobi.giza.compose.database.model.ChatPreferences> =
+        LinkPreviewSettingsStore(database).observe(userPublicKey)
+
+    override suspend fun answerLinkPreviewNotice(userPublicKey: HexKey, turnOff: Boolean) =
+        LinkPreviewSettingsStore(database).answerNotice(userPublicKey, turnOff)
+
     override fun observeNip17RumorAliasesByChatRoomId(chatRoomId: String): Flow<Map<HexKey, HexKey>> =
         database.giftWrapPayloadDao()
-            .observeByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND)
-            .map { payloads ->
-                buildMap {
-                    for (payload in payloads) {
-                        val localId = payload.id.lowercase()
-                        val rumorId = payload.rumorEventId()
-                        if (rumorId != localId) {
-                            put(rumorId, localId)
-                        }
-                    }
-                }
-            }
+            .observeFiledByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND)
+            .map { it.toRumorAliasMap() }
 
     override fun observeChatReactionsByChatRoomId(chatRoomId: String): Flow<List<ChatReaction>> =
         combine(
             database.chatReactionDao().observeByChatRoomId(chatRoomId),
-            database.giftWrapPayloadDao().observeByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND),
+            database.giftWrapPayloadDao().observeFiledByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND),
         ) { reactions, nip17MessagePayloads ->
             // Inbound NIP-17 messages store `ChatMessage.giftWrapPayloadId = seal.id`, while
             // NIP-25 reactions reference the canonical NIP-59 rumor hash. Map rumor -> local row id
             // for UI attachment without mutating stored protocol IDs.
-            val payloadIdByRumorId = buildMap {
-                for (payload in nip17MessagePayloads) {
-                    val localId = payload.id.lowercase()
-                    val rumorId = payload.rumorEventId()
-                    if (rumorId != localId) {
-                        put(rumorId, localId)
-                    }
-                }
-            }
+            val payloadIdByRumorId = nip17MessagePayloads.toRumorAliasMap()
             if (payloadIdByRumorId.isEmpty()) {
                 reactions
             } else {
                 reactions.map { reaction ->
-                    val mappedTarget = payloadIdByRumorId[reaction.targetEventId]
+                    val mappedTarget = payloadIdByRumorId[reaction.targetEventId.lowercase()]
                     if (mappedTarget != null) reaction.copy(targetEventId = mappedTarget) else reaction
                 }
             }
         }
+
+    private fun List<GiftWrapPayload>.toRumorAliasMap(): Map<HexKey, HexKey> = buildMap {
+        for (payload in this@toRumorAliasMap) {
+            val localId = payload.id.lowercase()
+            val rumorId = payload.rumorEventId()
+            if (rumorId != localId) {
+                put(rumorId, localId)
+            }
+        }
+    }
 
     override suspend fun toggleReaction(
         localChatRoom: LocalChatRoom,
@@ -1108,9 +1108,36 @@ class DatabaseChatRepository(
         threadRootEventId: HexKey?,
         replyToEventId: HexKey?,
         replyToMessageId: Long?,
+    ) = sendChatMessage(
+        text = text,
+        localChatRoom = localChatRoom,
+        messageType = messageType,
+        directMessageRecipientPublicKey = directMessageRecipientPublicKey,
+        threadRootEventId = threadRootEventId,
+        replyToEventId = replyToEventId,
+        replyToMessageId = replyToMessageId,
+        linkPreview = null,
+    )
+
+    override suspend fun sendChatMessage(
+        text: String,
+        localChatRoom: LocalChatRoom,
+        messageType: Kind,
+        directMessageRecipientPublicKey: HexKey?,
+        threadRootEventId: HexKey?,
+        replyToEventId: HexKey?,
+        replyToMessageId: Long?,
+        linkPreview: mobi.giza.compose.nostr.LinkPreviews.LinkPreview?,
     ) {
         logger.d("sendChatMessage: room=${localChatRoom.chatRoom.id.take(8)}… kind=$messageType dm=${directMessageRecipientPublicKey != null}")
         val mlsGroup = localChatRoom.chatRoom.toMlsGroup()
+        // In a Marmot group, a sender with receipts on asks for them on each message. That is also
+        // how the other members know this device understands one, and a receipt goes into a group
+        // only once every member asks (docs/delivery-receipts.md, R2). A NIP-17 chat does not ask,
+        // for now (R8). The tag is hashed into the id like any other.
+        val asksForReceipts = mlsGroup != null &&
+            DeliveryReceiptSettingsStore(database).isEnabled(localChatRoom.chatRoom.userPublicKey)
+        fun Array<Array<String>>.withReceiptRequest() = if (asksForReceipts) DeliveryReceipt.withRequest(this) else this
 
         if (mlsGroup != null) {
             // Resolved before anything is written. A recipient outside the room cannot be
@@ -1153,7 +1180,7 @@ class DatabaseChatRepository(
             }
             val effectiveReplyToMessageId = if (directMessageRecipient == null) replyToMessageId else null
 
-            val marmotInnerEventTags = directMessageRecipient?.let { recipient ->
+            val marmotInnerEventBaseTags = (directMessageRecipient?.let { recipient ->
                 arrayOf(
                     PTag.assemble(
                         recipient.participantPublicKey,
@@ -1172,7 +1199,17 @@ class DatabaseChatRepository(
                                 ?.relayHint
                         }
                     )
-                )
+                )).withReceiptRequest()
+
+            // The preview goes on before the id is hashed, so it is signed with the message,
+            // and only if it is still for the text's first link. docs/link-previews.md, D2.
+            // Its own row is filed from these tags when the line is upserted (Phase 3).
+            val marmotInnerEventTags = mobi.giza.compose.nostr.LinkPreviews.withPreview(
+                baseTags = marmotInnerEventBaseTags,
+                content = text,
+                preview = linkPreview,
+                createdAt = createdAt,
+            )
 
             // For a direct message the queued row IS the rumor the wrap will carry, so
             // this id is the one the recipient arrives at after unwrapping -- and, on the
@@ -1224,24 +1261,72 @@ class DatabaseChatRepository(
             )
         } else {
             // Send GiftWrapMessage
+            // Everyone but the sender, or the sender alone in a note to self
+            // (docs/notes-to-self.md, D2).
             val receiverTags = nip17ReceiverTags(localChatRoom)
-            val canonicalReplyToEventId = replyToEventId?.let { id ->
-                database.giftWrapPayloadDao().getById(id)?.rumorEventId()
-                    ?: mobi.giza.compose.nostr.ChatReplies.normalizeEventIdOrNull(id)
+            val canonicalReplyToEventId = if (directMessageRecipientPublicKey == null) {
+                replyToEventId?.let { id ->
+                    database.giftWrapPayloadDao().getById(id)?.rumorEventId()
+                        ?: mobi.giza.compose.nostr.ChatReplies.normalizeEventIdOrNull(id)
+                }
+            } else {
+                null
+            }
+            val effectiveReplyToMessageId = if (directMessageRecipientPublicKey == null) {
+                replyToMessageId
+            } else {
+                null
             }
             val baseTags = (
                 receiverTags + mobi.giza.compose.nostr.ChatReplies.assembleReplyTags(canonicalReplyToEventId)
                 ).toTypedArray()
 
             val createdAt = Clock.System.now().epochSeconds
-            // The expiry is one of the rumor's tags, so it goes on before the id is hashed: the
-            // payload id is the id the recipient arrives at. docs/disappearing-messages.md, D4.
-            val tags = DisappearingSettingsStore(database).stamp(
+            val disappearingStore = DisappearingSettingsStore(database)
+            val expiryProbe = disappearingStore.stamp(
                 chatRoomId = localChatRoom.chatRoom.id,
                 userPublicKey = localChatRoom.chatRoom.userPublicKey,
                 kind = messageType,
                 createdAt = createdAt,
-                tags = baseTags,
+                tags = emptyArray(),
+            )
+            val rumorExpiryBytes = expiryProbe.sumOf { mobi.giza.compose.nostr.LinkPreviews.serializedTagBytes(it) + 1 }
+            val hasExpiry = expiryProbe.isNotEmpty()
+            val maxWrapExpiryBytes = if (hasExpiry) {
+                mobi.giza.compose.nostr.LinkPreviews.serializedTagBytes(
+                    arrayOf(DisappearingMessages.TAG, (createdAt + 1_000_000_000L).toString())
+                ) + 1
+            } else {
+                0
+            }
+            val wrapParticipants =
+                localChatRoom.localParticipants.map { it.participant } +
+                    database.participantDao().findParticipantsByChatRoomId(localChatRoom.chatRoom.id)
+            val maxOuterPTagBytes = wrapParticipants
+                .maxOfOrNull { p ->
+                    val pTag = PTag.assemble(
+                        p.participantPublicKey,
+                        p.relayHint?.let { runCatching { NormalizedRelayUrl(it) }.getOrNull() },
+                    )
+                    mobi.giza.compose.nostr.LinkPreviews.serializedTagBytes(pTag) + 1
+                } ?: 0
+            val maxOuterWrapTagsBytes = maxOuterPTagBytes + maxWrapExpiryBytes
+            // The expiry is one of the rumor's tags, so it goes on before the id is hashed: the
+            // payload id is the id the recipient arrives at. docs/disappearing-messages.md, D4.
+            val tags = disappearingStore.stamp(
+                chatRoomId = localChatRoom.chatRoom.id,
+                userPublicKey = localChatRoom.chatRoom.userPublicKey,
+                kind = messageType,
+                createdAt = createdAt,
+                // The preview before the expiry, both before the hash. docs/link-previews.md, D2.
+                tags = mobi.giza.compose.nostr.LinkPreviews.withPreview(
+                    baseTags = baseTags,
+                    content = text,
+                    preview = linkPreview,
+                    createdAt = createdAt,
+                    extraReservedRumorBytes = rumorExpiryBytes,
+                    budgetBytes = mobi.giza.compose.nostr.LinkPreviews.nip17RumorBudgetBytes(maxOuterWrapTagsBytes),
+                ),
             )
             val giftWrapPayloadId = EventHasher.hashId(
                 pubKey = localChatRoom.chatRoom.userPublicKey,
@@ -1260,22 +1345,24 @@ class DatabaseChatRepository(
                 chatRoomId = localChatRoom.chatRoom.id,
                 publicKey = localChatRoom.chatRoom.userPublicKey
             )
-            database.giftWrapPayloadDao().upsert(payload)
+            database.withWriteTransaction {
+                database.giftWrapPayloadDao().upsert(payload)
 
-            database.chatMessageDao().upsert(
-                ChatMessage(
-                    content = text,
-                    chatRoomId = localChatRoom.chatRoom.id,
-                    senderPublicKey = localChatRoom.chatRoom.userPublicKey,
-                    isUserMessage = true,
-                    giftWrapPayloadId = giftWrapPayloadId,
-                    marmotGroupEventId = null,
-                    marmotInnerEventId = null,
-                    replyToMessageId = replyToMessageId,
-                    replyToEventId = canonicalReplyToEventId,
-                    expiresAt = payload.expiresAt,
+                database.chatMessageDao().upsert(
+                    ChatMessage(
+                        content = text,
+                        chatRoomId = localChatRoom.chatRoom.id,
+                        senderPublicKey = localChatRoom.chatRoom.userPublicKey,
+                        isUserMessage = true,
+                        giftWrapPayloadId = giftWrapPayloadId,
+                        marmotGroupEventId = null,
+                        marmotInnerEventId = null,
+                        replyToMessageId = effectiveReplyToMessageId,
+                        replyToEventId = canonicalReplyToEventId,
+                        expiresAt = payload.expiresAt,
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -1362,6 +1449,13 @@ class DatabaseChatRepository(
         nostrSignerSync: NostrSignerSync
     ) {
         sealGiftWrapPayload(giftWrapPayload, NostrSignerInternal(nostrSignerSync.keyPair))
+    }
+
+    override fun observeOldestOwedDeliveryReceipt(publicKey: HexKey): Flow<kotlin.time.Instant?> =
+        database.deliveryReceiptDao().observeOldestUnsent(publicKey)
+
+    override suspend fun flushDeliveryReceipts(publicKey: HexKey): Int = database.withWriteTransaction {
+        mobi.giza.compose.managers.DeliveryReceipts.flush(database, publicKey).size
     }
 
     override suspend fun sealGiftWrapPayload(
@@ -1865,6 +1959,9 @@ class DatabaseChatRepository(
     override suspend fun disbandChatRoom(localChatRoom: LocalChatRoom) {
         database.marmotOutboundDao().disband(localChatRoom)
     }
+
+    override suspend fun activateAccountDevices(localChatRoom: LocalChatRoom): AccountDevicesActivationResult =
+        database.marmotOutboundDao().activateAccountDevices(localChatRoom)
 
     override suspend fun softDeleteChatRoom(
         chatRoom: ChatRoom,

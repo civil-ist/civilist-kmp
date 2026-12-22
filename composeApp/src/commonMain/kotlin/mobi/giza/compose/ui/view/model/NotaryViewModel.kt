@@ -130,6 +130,7 @@ class NotaryViewModel(
                     coroutineScope {
                         launch { observeUnsignedNostrEvents(signer, keyPair) }
                         launch { observeUnsealedGiftWrapPayloads(signer) }
+                        launch { observeOwedDeliveryReceipts(signer.pubKey) }
                         launch { observeUnprocessedMarmotInnerEvents(signer) }
                         launch { observeActiveMarmotKeyPackageBundles(signer) }
                         launch { backfillActiveKeyPackageBroadcasts(signer.pubKey) }
@@ -429,6 +430,38 @@ class NotaryViewModel(
                 } else {
                     NotarizationOutcome.DEFERRED
                 }
+            }
+        }
+    }
+
+    /**
+     * Sends the delivery receipts this identity owes, in batches (docs/delivery-receipts.md, R4).
+     * The window counts from the oldest one owed and its length is random, so a receipt says less
+     * about the moment a message arrived. Flushing changes the oldest, which starts the next wait;
+     * a newer debt arriving during the wait does not restart it.
+     */
+    private suspend fun observeOwedDeliveryReceipts(publicKey: String) {
+        collectQueueWithRetry(
+            source = chatRepository.observeOldestOwedDeliveryReceipt(publicKey).map { listOfNotNull(it) },
+            rowKey = { publicKey },
+        ) { oldest ->
+            val randomSeconds = kotlin.random.Random.nextLong(
+                mobi.giza.compose.nostr.DeliveryReceipt.MIN_DELAY_SECONDS,
+                mobi.giza.compose.nostr.DeliveryReceipt.MAX_DELAY_SECONDS + 1,
+            )
+            val dueAt = mobi.giza.compose.managers.DeliveryReceipts.dueAt(oldest, randomSeconds)
+            val wait = dueAt - kotlin.time.Clock.System.now()
+            if (wait.isPositive()) delay(wait)
+            try {
+                chatRepository.flushDeliveryReceipts(publicKey)
+                // A flush completes a database snapshot, not an individual row. Leave completion
+                // unmarked so a debt that arrived during this flush is evaluated on its own wakeup.
+                NotarizationOutcome.DEFERRED
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger.e("Could not send owed delivery receipts", e)
+                NotarizationOutcome.TRANSIENT_FAILURE
             }
         }
     }

@@ -6,6 +6,7 @@ import com.vitorpamplona.crypto.curve25519.Ed25519
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.mip01Groups.MarmotGroupData
 import com.vitorpamplona.mls.group.MlsGroup
+import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -275,5 +276,121 @@ class ChatReplyFlowJvmTest {
         assertEquals("Target", vm.searchQuery)
         vm.closeSearch()
         assertEquals("", vm.searchQuery)
+    }
+
+    @Test
+    fun `inbound Marmot applyInnerEvent and NIP17 persistInboundChatMessage extract replyToEventId`() = runBlocking {
+        val room = marmotRoom()
+        val roomId = room.chatRoom.id
+        val targetInnerId = "a".repeat(64)
+        val rootThreadId = "b".repeat(64)
+
+        val inlineReplyInnerId = "c".repeat(64)
+        db.marmotInnerEventDao().upsert(
+            MarmotInnerEvent(
+                id = inlineReplyInnerId,
+                publicKey = bob,
+                chatRoomId = roomId,
+                kind = ChatEvent.KIND,
+                tags = arrayOf(arrayOf("e", targetInnerId, "", "reply")),
+                content = "Inbound Marmot quote",
+            )
+        )
+        val marmotReplyRow = assertNotNull(
+            ChatMessage.applyInnerEvent(
+                database = db,
+                groupId = roomId,
+                event = Event(
+                    id = inlineReplyInnerId,
+                    pubKey = bob,
+                    createdAt = 1_700_000_200L,
+                    kind = ChatEvent.KIND,
+                    tags = arrayOf(arrayOf("e", targetInnerId, "", "reply")),
+                    content = "Inbound Marmot quote",
+                    sig = "",
+                ),
+                marmotGroupEventId = null,
+                marmotInnerEventId = inlineReplyInnerId,
+                senderPublicKey = bob,
+                isUserMessage = false,
+                createdAt = Instant.fromEpochSeconds(1_700_000_200L),
+            )
+        )
+        assertEquals(targetInnerId, marmotReplyRow.replyToEventId)
+        assertNull(marmotReplyRow.threadRootEventId)
+
+        val rootOnlyInnerId = "d".repeat(64)
+        db.marmotInnerEventDao().upsert(
+            MarmotInnerEvent(
+                id = rootOnlyInnerId,
+                publicKey = bob,
+                chatRoomId = roomId,
+                kind = ChatEvent.KIND,
+                tags = arrayOf(arrayOf("e", rootThreadId, "", "root")),
+                content = "Inbound thread reply",
+            )
+        )
+        val threadReplyRow = assertNotNull(
+            ChatMessage.applyInnerEvent(
+                database = db,
+                groupId = roomId,
+                event = Event(
+                    id = rootOnlyInnerId,
+                    pubKey = bob,
+                    createdAt = 1_700_000_210L,
+                    kind = ChatEvent.KIND,
+                    tags = arrayOf(arrayOf("e", rootThreadId, "", "root")),
+                    content = "Inbound thread reply",
+                    sig = "",
+                ),
+                marmotGroupEventId = null,
+                marmotInnerEventId = rootOnlyInnerId,
+                senderPublicKey = bob,
+                isUserMessage = false,
+                createdAt = Instant.fromEpochSeconds(1_700_000_210L),
+            )
+        )
+        assertNull(threadReplyRow.replyToEventId)
+        assertEquals(rootThreadId, threadReplyRow.threadRootEventId)
+
+        // Inbound NIP-17 unmarked e-tag + explicit reply via db.nostrDao().persistInboundChatMessage.
+        val meKeyPair = KeyPair()
+        val meHex = meKeyPair.pubKey.toHexKey()
+        seedProfile(meHex, "Reader")
+        val nip17 = assertNotNull(db.nostrNip17Dao().createNip17ChatRoom(meHex, listOf(bob)))
+        val nostrDao = db.nostrDao()
+
+        val unmarkedSealId = "e".repeat(64)
+        val unmarkedPayload = GiftWrapPayload(
+            id = unmarkedSealId,
+            kind = ChatMessageEvent.KIND,
+            tags = arrayOf(arrayOf("p", meHex), arrayOf("e", targetInnerId)),
+            createdAt = Instant.fromEpochSeconds(1_700_000_220L),
+            content = "NIP-17 unmarked reply",
+            chatRoomId = nip17.chatRoom.id,
+            publicKey = bob,
+        )
+        db.giftWrapPayloadDao().upsert(unmarkedPayload)
+        nostrDao.persistInboundChatMessage(unmarkedPayload, meKeyPair)
+        val unmarkedRow = db.chatMessageDao().getChatMessagesByGiftWrapPayloadId(unmarkedSealId)
+        assertNotNull(unmarkedRow)
+        assertEquals(targetInnerId, unmarkedRow.replyToEventId)
+
+        // Explicit NIP-10 "reply" tag on NIP-17 inbound message overrides any other unmarked e tags.
+        val explicitSealId = "f".repeat(64)
+        val explicitPayload = GiftWrapPayload(
+            id = explicitSealId,
+            kind = ChatMessageEvent.KIND,
+            tags = arrayOf(arrayOf("p", meHex), arrayOf("e", rootThreadId), arrayOf("e", targetInnerId, "", "reply")),
+            createdAt = Instant.fromEpochSeconds(1_700_000_230L),
+            content = "NIP-17 explicit reply",
+            chatRoomId = nip17.chatRoom.id,
+            publicKey = bob,
+        )
+        db.giftWrapPayloadDao().upsert(explicitPayload)
+        nostrDao.persistInboundChatMessage(explicitPayload, meKeyPair)
+        val explicitRow = db.chatMessageDao().getChatMessagesByGiftWrapPayloadId(explicitSealId)
+        assertNotNull(explicitRow)
+        assertEquals(targetInnerId, explicitRow.replyToEventId)
     }
 }

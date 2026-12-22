@@ -1,11 +1,21 @@
 package mobi.giza.compose.managers
 
+import com.vitorpamplona.marmot.appComponents.AppComponentIds
+import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
 import com.vitorpamplona.marmot.groups.currentGroupState
 import com.vitorpamplona.marmot.groups.currentMarmotData
 import com.vitorpamplona.marmot.groups.currentNostrGroupId
 import com.vitorpamplona.mls.group.MlsGroup
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+
+/**
+ * Component IDs advertised on ordinary (non-device-group) rooms, KeyPackages, and the bridge:
+ * excludes `0x8014` (`NOSTR_WELCOME_WRAP_KEY_V1`) so ordinary leaves/KeyPackages do not advertise
+ * kind-442 Welcome wrap keys before full ordinary-room kind-442 intake is wired.
+ */
+val GIZA_ORDINARY_SUPPORTED_COMPONENTS: List<Int> =
+    CurrentProfileGroupFactory.SUPPORTED_COMPONENTS - AppComponentIds.NOSTR_WELCOME_WRAP_KEY_V1
 
 /**
  * The fields of a group's Marmot state, read from whichever profile the group is on.

@@ -1,6 +1,7 @@
 package mobi.giza.compose.managers
 
 import mobi.giza.compose.database.repository.DisappearingSettingsStore
+import androidx.room3.withWriteTransaction
 import mobi.giza.compose.nostr.DisappearingMessages
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -10,6 +11,7 @@ import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip59Giftwrap.rumors.RumorAssembler
+import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlin.time.Clock
 import mobi.giza.compose.database.GizaDatabase
@@ -39,6 +41,10 @@ import mobi.giza.compose.nostr.inbox.InboxWrap
  */
 object InboxReplies {
     private val logger = Logger.withTag("InboxReplies")
+
+    internal var nowSecondsForTest: (() -> Long)? = null
+
+    private fun nowSeconds(): Long = nowSecondsForTest?.invoke() ?: Clock.System.now().epochSeconds
 
     /** Who a seal is to and the key it is sealed with, and the 10044 that says so. */
     data class Recipient(val publicKey: HexKey, val encryptionKey: HexKey, val announcement: Event?)
@@ -114,17 +120,15 @@ object InboxReplies {
         kind: Int,
         valid: (Event) -> Boolean,
     ): Event? {
-        val newestFirst = compareBy<Event>({ it.createdAt }, { it.id })
         val fromRelays = database.nostrEventDao().getNostrEventsByPublicKeyAndKind(publicKey, kind)
             .mapNotNull { runCatching { it.toEvent() }.getOrNull() }
-            .filter { it.verify() && valid(it) }
-            .maxWithOrNull(newestFirst)
         val fromOwnGroup = database.groupSignedEventDao().getByChatRoomIdAndKind(publicKey, kind)
             .filter { it.publicKey.equals(publicKey, ignoreCase = true) }
             .mapNotNull { runCatching { it.toEvent() }.getOrNull() }
-            .filter { it.verify() && valid(it) }
-            .maxWithOrNull(newestFirst)
-        return listOfNotNull(fromRelays, fromOwnGroup).maxWithOrNull(newestFirst)
+        return InboxAnnouncement.newest(
+            (fromRelays + fromOwnGroup).filter { it.verify() && valid(it) },
+            createdAt = { it.createdAt }, id = { it.id },
+        )
     }
 
     /** Whether [publicKey] has said, with a 10044, which key reads their mail (D13's warning when not). */
@@ -183,7 +187,7 @@ object InboxReplies {
             it.kind == InboxSeal.KIND && it.pubKey.equals(session.chatRoomId, ignoreCase = true) && InboxSeal.encryptionKeyOf(it.tags) != null
         }
         if (seals.isEmpty() || !session.isCoordinator()) return
-        wrapAndOwe(database, session, seals)
+        wrapAndOwe(database, session, seals, reuseExisting = true)
     }
 
     /**
@@ -197,22 +201,24 @@ object InboxReplies {
             .filter { it.frostSigningSessionId == sessionId }
             .map { it.toEvent() }
         if (seals.isEmpty()) return false
-        wrapAndOwe(database, session, seals)
-        return true
+        return wrapAndOwe(database, session, seals, reuseExisting = false)
     }
 
-    private suspend fun wrapAndOwe(database: GizaDatabase, session: FrostSigningSession, seals: List<Event>) {
+    private suspend fun wrapAndOwe(database: GizaDatabase, session: FrostSigningSession, seals: List<Event>, reuseExisting: Boolean): Boolean =
+        database.withWriteTransaction { wrapAndOweLocked(database, session, seals, reuseExisting) }
+
+    private suspend fun wrapAndOweLocked(database: GizaDatabase, session: FrostSigningSession, seals: List<Event>, reuseExisting: Boolean): Boolean {
         val roomId = session.chatRoomId
         val signing = database.groupInboxDao().getSigning(session.id) ?: run {
             logger.w("Signed reply ${session.id.take(8)} has no manifest here; not sending it")
-            return
+            return false
         }
         val keys = database.inboxKeyDao().getKeys(roomId, session.userPublicKey).filter { it.secretKey != null }
         val opened = keys.firstNotNullOfOrNull { key ->
             signing.manifest?.let { InboxReplyManifest.open(it, key.secretKey!!.hexToByteArray()) }?.let { key to it }
         } ?: run {
             logger.w("Signed reply ${session.id.take(8)}: no key here opens its manifest; not sending it")
-            return
+            return false
         }
         val (key, manifest) = opened
         // In the order the proposal fixed, which is the manifest's. Only the seals: a confederation's
@@ -222,14 +228,30 @@ object InboxReplies {
         val ordered = database.frostSigningSessionDao().getItems(session.id).sortedBy { it.itemIndex }
             .filter { Event.fromJsonOrNull(it.unsignedEventJson)?.kind == InboxSeal.KIND }
             .map { signedById[it.eventId] }
-        if (ordered.size != manifest.seals.size) return
+        if (ordered.size != manifest.seals.size) return false
 
         // The rumor's lifetime, read from the group's own copy: each wrap asks relays to drop it a
         // random up-to-two-days after the rumor goes, by quartz's formula (docs/disappearing-messages.md, D5).
         val selfKey = InboxReplyManifest.selfConversationKey(key.secretKey!!.hexToByteArray())
         val written = ordered[manifest.groupCopy]?.let { InboxSeal.rumorInside(it.content, selfKey, roomId) }
         val rumorExpiry = written?.let { DisappearingMessages.expirationOf(it.tags, it.createdAt) }
+        if (rumorExpiry != null && DisappearingMessages.isExpired(rumorExpiry, nowSeconds())) {
+            logger.i("Signed reply ${session.id.take(8)} has already expired; skipping wrap and filing")
+            return false
+        }
+        val unmatched: Map<HexKey?, MutableList<GroupInboxPublication>> = if (reuseExisting) {
+            database.groupInboxDao().getPublicationsFor(session.id)
+                .filter { it.kind == GiftWrapEvent.KIND }
+                .groupBy { it.recipientPublicKey }
+                .mapValues { (_, rows) -> rows.toMutableList() }
+        } else {
+            emptyMap()
+        }
         manifest.seals.forEachIndexed { index, entry ->
+            if (unmatched[entry.recipient]?.isNotEmpty() == true) {
+                unmatched.getValue(entry.recipient).removeAt(0)
+                return@forEachIndexed
+            }
             val seal = ordered[index] ?: return@forEachIndexed
             val wrapCreatedAt = TimeUtils.randomWithTwoDays()
             val wrapExpiry = written?.let { DisappearingMessages.wrapExpiration(rumorExpiry, it.createdAt, wrapCreatedAt) }
@@ -239,7 +261,7 @@ object InboxReplies {
                 relaysOf(database, entry.recipient)
             }
             val wrap = InboxWrap.wrap(seal, entry.recipient, entry.key, relays.firstOrNull(), createdAt = wrapCreatedAt, expiration = wrapExpiry)
-            database.groupInboxDao().upsertPublication(
+            database.groupInboxDao().insertPublication(
                 GroupInboxPublication(
                     eventId = wrap.id,
                     chatRoomId = roomId,
@@ -253,11 +275,11 @@ object InboxReplies {
         }
 
         // The group's copy, filed now so the reply is in the conversation before it comes back.
-        val copy = ordered[manifest.groupCopy] ?: return
-        val rumor = InboxSeal.rumorInside(copy.content, InboxReplyManifest.selfConversationKey(key.secretKey!!.hexToByteArray()), roomId) ?: return
+        val copy = ordered[manifest.groupCopy] ?: return true
+        val rumor = InboxSeal.rumorInside(copy.content, InboxReplyManifest.selfConversationKey(key.secretKey!!.hexToByteArray()), roomId) ?: return true
         // A confederation's statement is the confederation's to file, not a conversation in the
         // inbox (docs/confederation-without-coordinator.md, D7).
-        if (ConfederationStatements.isStatementKind(rumor.kind) || rumor.kind in ConfederationKinds.CHANGE_KINDS) return
+        if (ConfederationStatements.isStatementKind(rumor.kind) || rumor.kind in ConfederationKinds.CHANGE_KINDS) return true
         val participants = InboxConversation.participantsOf(rumor, roomId)
         database.groupInboxDao().insertMessage(
             GroupInboxMessage(
@@ -276,6 +298,7 @@ object InboxReplies {
                 readAt = Clock.System.now(),
             )
         )
+        return true
     }
 
     /** Where [publicKey] reads private mail: their 10050, as this device last heard it. */

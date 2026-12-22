@@ -1,5 +1,11 @@
 # Recovery codes
 
+## Current-read-behavior addendum (2026-12-18)
+
+The keystore-backed code is read both when it is revealed and again by `checkBackup` when the
+written-down blocks are checked. Exported words still derive from the code already revealed,
+without another read. “On reveal and nowhere else” below is therefore too narrow.
+
 How a new Giza profile comes to be backed by a nine-block recovery code instead of twelve
 words, what the code derives, where it is kept, and why every phrase already on a device
 keeps working exactly as it does.

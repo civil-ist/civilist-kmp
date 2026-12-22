@@ -26,6 +26,12 @@ data class RemoteMediaPreferences(
 object RemoteMediaPolicy {
     const val MAX_URL_LENGTH = 2048
     const val MAX_IMAGE_RESPONSE_BYTES = 10L * 1024L * 1024L
+
+    /** A link preview reads at most this much of a page, and stops at `</head>` before it. */
+    const val MAX_PAGE_RESPONSE_BYTES = 512L * 1024L
+
+    /** A link preview's image is not fetched past this; the preview goes without one. */
+    const val MAX_PREVIEW_IMAGE_RESPONSE_BYTES = 2L * 1024L * 1024L
     const val MAX_REDIRECTS = 3
     const val CONNECT_TIMEOUT_MS = 10_000L
     const val REQUEST_TIMEOUT_MS = 15_000L
@@ -377,6 +383,13 @@ object RemoteMediaPolicy {
         return mime.startsWith("image/") ||
             mime == "application/octet-stream" ||
             mime == "binary/octet-stream"
+    }
+
+    /** HTML, the only thing a link preview reads a page as. docs/link-previews.md, D6. */
+    fun isAllowedPageContentType(contentType: String?): Boolean {
+        val raw = contentType?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val mime = raw.substringBefore(';').trim().lowercase()
+        return mime == "text/html" || mime == "application/xhtml+xml"
     }
 
     fun isResponseContentLengthWithinLimit(contentLength: Long?): Boolean =

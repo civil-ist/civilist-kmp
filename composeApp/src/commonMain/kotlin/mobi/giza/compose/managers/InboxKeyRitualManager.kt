@@ -1,5 +1,6 @@
 package mobi.giza.compose.managers
 
+import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -25,6 +26,7 @@ import mobi.giza.compose.database.model.InboxKey
 import mobi.giza.compose.database.model.InboxKeyCeremony
 import mobi.giza.compose.database.model.InboxKeyCeremonyMessage
 import mobi.giza.compose.database.model.InboxKeyCeremonyStage
+import mobi.giza.compose.database.model.InboxKeyState
 import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.extensions.toHex
@@ -55,6 +57,9 @@ import mobi.giza.compose.nostr.inbox.InboxWire
  */
 object InboxKeyRitualManager {
     private val logger = Logger.withTag("InboxKeyRitualManager")
+    internal var beforeCompletionCommitForTest: (suspend (InboxKeyCeremony) -> Unit)? = null
+    internal var beforePublishOwnForTest: (suspend (InboxKeyCeremony, Kind) -> Unit)? = null
+    internal var afterCompletionForTest: (() -> Unit)? = null
 
     /**
      * A hash input, spelled the house way. Bound to the room so the host key an admin uses for
@@ -88,7 +93,9 @@ object InboxKeyRitualManager {
             ?: return "The group has no key to announce an inbox with"
         val admins = RoomAdmins.of(database, room.id)?.admins ?: return "This device cannot read who the group's admins are"
         if (userPublicKey !in admins) return "Only an admin can set up the group's inbox"
-        if (admins.size < MINIMUM_ADMINS) return "The group needs at least $MINIMUM_ADMINS admins for an inbox"
+        val hasLiveInbox = database.inboxKeyDao().getKeys(room.id, userPublicKey)
+            .any { it.state != InboxKeyState.WIPED && it.secretKey != null }
+        if (admins.size < MINIMUM_ADMINS && !hasLiveInbox) return "The group needs at least $MINIMUM_ADMINS admins for an inbox"
         when (val hold = ShareRefreshManager.rotationHold(database, localChatRoom, key)) {
             is RotationHold.Running, is RotationHold.AdminChangeInFlight, is RotationHold.Enrolling -> return hold.reason.replaceFirstChar { it.uppercase() }
             else -> Unit
@@ -136,14 +143,15 @@ object InboxKeyRitualManager {
             round1Random = RandomInstance.bytes(32).toHex(),
             round2AuxRandom = RandomInstance.bytes(32).toHex(),
         )
-        database.inboxKeyDao().upsertCeremony(ceremony)
-        announceStarted(database, ceremony)
+        database.withWriteTransaction {
+            database.inboxKeyDao().upsertCeremony(ceremony)
+            announceStarted(database, ceremony)
+            broadcast(
+                database, localChatRoom, ceremony, InboxKeyRitualEvents.PROPOSAL, "",
+                proposal = true,
+            )
+        }
         logger.i("Proposing inbox key ceremony ${ceremony.id.take(8)} at generation ${ceremony.generation} over ${admins.size} admins")
-
-        broadcast(
-            database, localChatRoom, ceremony, InboxKeyRitualEvents.PROPOSAL, "",
-            proposal = true,
-        )
         advance(database, localChatRoom, ceremony.id, nostrPrivateKey)
         return database.inboxKeyDao().getCeremony(ceremony.id)!!
     }
@@ -198,9 +206,7 @@ object InboxKeyRitualManager {
     suspend fun abandon(database: GizaDatabase, localChatRoom: LocalChatRoom, sessionId: String): Boolean {
         val ceremony = database.inboxKeyDao().getCeremony(sessionId) ?: return false
         if (!ceremony.isRunning || !ceremony.isParticipant()) return false
-        fail(database, ceremony, ABANDONED, ceremony.userPublicKey)
-        broadcast(database, localChatRoom, ceremony, InboxKeyRitualEvents.FAILURE, ABANDONED)
-        return true
+        return fail(database, ceremony, ABANDONED, ceremony.userPublicKey, broadcastTo = localChatRoom)
     }
 
     // ---- arrival -------------------------------------------------------------------------------
@@ -235,6 +241,11 @@ object InboxKeyRitualManager {
             return null
         }
 
+        val admins = RoomAdmins.of(database, roomId)?.admins ?: run {
+            logger.w("Inbox key proposal ${sessionId.take(8)} arrived without a readable admin policy; waiting")
+            return null
+        }
+
         val base = InboxKeyCeremony(
             id = sessionId,
             chatRoomId = roomId,
@@ -261,16 +272,10 @@ object InboxKeyRitualManager {
         // ceremony over anyone else would hand the group's mail to whoever the coordinator
         // put in it, or leave an admin without it. An admin the proposal left out says so as
         // loudly as a named one does.
-        val admins = RoomAdmins.of(database, roomId)?.admins
-        val mismatch = when {
-            admins == null -> null // nothing to compare with; the others will
-            admins.toSet() != participants.toSet() -> describeMismatch(admins, participants)
-            else -> null
-        }
-        if (mismatch != null && (userPublicKey in participants || userPublicKey in admins.orEmpty())) {
+        val mismatch = if (admins != participants.toSet()) describeMismatch(admins, participants) else null
+        if (mismatch != null && (userPublicKey in participants || userPublicKey in admins)) {
             logger.w("Inbox key ceremony ${sessionId.take(8)}: $mismatch")
-            fail(database, mine, mismatch, userPublicKey)
-            broadcast(database, localChatRoom, mine, InboxKeyRitualEvents.FAILURE, mismatch)
+            fail(database, mine, mismatch, userPublicKey, broadcastTo = localChatRoom)
             return database.inboxKeyDao().getCeremony(sessionId)
         }
 
@@ -282,8 +287,13 @@ object InboxKeyRitualManager {
         crossing.forEach { other ->
             val loser = if (other.id < sessionId) mine else other
             val reason = CROSSED
-            fail(database, loser, reason, loser.coordinatorPublicKey)
-            if (loser.isParticipant()) broadcast(database, localChatRoom, loser, InboxKeyRitualEvents.FAILURE, reason)
+            fail(
+                database,
+                loser,
+                reason,
+                loser.coordinatorPublicKey,
+                broadcastTo = if (loser.isParticipant()) localChatRoom else null,
+            )
         }
         if (database.inboxKeyDao().getCeremony(sessionId)?.isRunning != true) return database.inboxKeyDao().getCeremony(sessionId)
 
@@ -337,13 +347,20 @@ object InboxKeyRitualManager {
                 // and learn the key the admins made -- which is what lets it check the
                 // group's announcement of that key before signing it (D5).
                 if (!ceremony.isParticipant()) {
-                    val current = database.inboxKeyDao().getCeremony(ceremony.id) ?: ceremony
-                    if (current.isRunning) {
+                    var completedWatcher: InboxKeyCeremony? = null
+                    database.withWriteTransaction {
+                        val current = database.inboxKeyDao().getCeremony(ceremony.id) ?: return@withWriteTransaction
+                        if (!current.isRunning) return@withWriteTransaction
                         val watched = runCatching { watchedKey(database, current) }.getOrNull()
-                        database.inboxKeyDao().upsertCeremony(
-                            current.copy(stage = InboxKeyCeremonyStage.COMPLETE, inboxPublicKey = watched, updatedAt = Clock.System.now())
-                        )
-                        announce(database, current, ChatMessage.TYPE_INBOX_KEY_COMPLETE, "The group's admins finished making its inbox key.", current.coordinatorPublicKey)
+                        val done = current.copy(stage = InboxKeyCeremonyStage.COMPLETE, inboxPublicKey = watched, updatedAt = Clock.System.now())
+                        database.inboxKeyDao().upsertCeremony(done)
+                        announce(database, done, ChatMessage.TYPE_INBOX_KEY_COMPLETE, "The group's admins finished making its inbox key.", done.coordinatorPublicKey)
+                        completedWatcher = done
+                    }
+                    completedWatcher?.let { done ->
+                        database.chatRoomDao().findChatRoomById(done.chatRoomId)?.let { room ->
+                            FrostSigningManager.resumeInboxAnnouncements(database, room, done.userPublicKey)
+                        }
                     }
                 }
             }
@@ -357,10 +374,14 @@ object InboxKeyRitualManager {
     }
 
     private suspend fun store(database: GizaDatabase, ceremony: InboxKeyCeremony, sender: HexKey, kind: Kind, payload: String) {
-        val inserted = database.inboxKeyDao().insertMessage(InboxKeyCeremonyMessage(ceremony.id, sender, kind, payload))
-        if (inserted > 0) {
-            database.inboxKeyDao().getCeremony(ceremony.id)?.let {
-                database.inboxKeyDao().upsertCeremony(it.copy(lastMessageAt = Clock.System.now(), updatedAt = Clock.System.now()))
+        database.withWriteTransaction {
+            // A wipe terminalises the ceremony and deletes these messages in one transaction. If it
+            // won the race, this replay must not recreate the recovery material it just removed.
+            val current = database.inboxKeyDao().getCeremony(ceremony.id) ?: return@withWriteTransaction
+            if (!current.isRunning) return@withWriteTransaction
+            val inserted = database.inboxKeyDao().insertMessage(InboxKeyCeremonyMessage(ceremony.id, sender, kind, payload))
+            if (inserted > 0) {
+                database.inboxKeyDao().upsertCeremony(current.copy(lastMessageAt = Clock.System.now(), updatedAt = Clock.System.now()))
             }
         }
     }
@@ -381,20 +402,20 @@ object InboxKeyRitualManager {
 
         try {
             if (own(database, start, InboxKeyRitualEvents.HOST_KEY) == null) {
-                publishOwn(database, localChatRoom, start, InboxKeyRitualEvents.HOST_KEY, requireNotNull(start.hostPublicKey))
+                if (!publishOwn(database, localChatRoom, start, InboxKeyRitualEvents.HOST_KEY, requireNotNull(start.hostPublicKey))) return
             }
             val hostPublicKeys = hostPublicKeys(database, start) ?: return
 
             val step1 = ChillDKG.participantStep1(hostSecret, hostPublicKeys, threshold, ByteVector32(requireNotNull(start.round1Random)))
             if (own(database, start, InboxKeyRitualEvents.ROUND_1) == null) {
-                publishOwn(database, localChatRoom, start, InboxKeyRitualEvents.ROUND_1, step1.message.toHex())
+                if (!publishOwn(database, localChatRoom, start, InboxKeyRitualEvents.ROUND_1, step1.message.toHex())) return
             }
             moveTo(database, start, InboxKeyCeremonyStage.ROUND_1)
 
             if (start.isCoordinator() && coordinatorMessage(database, start, InboxKeyRitualEvents.COORDINATOR_ROUND_1) == null) {
                 val pmsgs1 = ordered(database, start, InboxKeyRitualEvents.ROUND_1) ?: return
                 val cmsg1 = coordinatorStep1(pmsgs1, hostPublicKeys).message.toHex()
-                publishOwn(database, localChatRoom, start, InboxKeyRitualEvents.COORDINATOR_ROUND_1, cmsg1)
+                if (!publishOwn(database, localChatRoom, start, InboxKeyRitualEvents.COORDINATOR_ROUND_1, cmsg1)) return
             }
             val cmsg1 = coordinatorMessage(database, start, InboxKeyRitualEvents.COORDINATOR_ROUND_1) ?: return
 
@@ -404,7 +425,7 @@ object InboxKeyRitualManager {
             val step2 = ChillDKG.participantStep2(hostSecret, step1.state, ByteVector(cmsg1.hexToByteArray()), ByteVector32(requireNotNull(start.round2AuxRandom)))
             step2.fault.raiseIfFaulty("round 2")
             if (own(database, start, InboxKeyRitualEvents.ROUND_2) == null) {
-                publishOwn(database, localChatRoom, start, InboxKeyRitualEvents.ROUND_2, step2.certEqSignature.toHex())
+                if (!publishOwn(database, localChatRoom, start, InboxKeyRitualEvents.ROUND_2, step2.certEqSignature.toHex())) return
             }
             moveTo(database, start, InboxKeyCeremonyStage.ROUND_2)
 
@@ -413,7 +434,7 @@ object InboxKeyRitualManager {
                 val pmsgs1 = ordered(database, start, InboxKeyRitualEvents.ROUND_1) ?: return
                 val certified = ChillDKG.coordinatorFinalize(coordinatorStep1(pmsgs1, hostPublicKeys).state, pmsgs2.map { ByteVector64(it) }, threshold)
                 certified.fault.raiseIfFaulty("certificate")
-                publishOwn(database, localChatRoom, start, InboxKeyRitualEvents.CERTIFICATE, certified.certificate.toHex())
+                if (!publishOwn(database, localChatRoom, start, InboxKeyRitualEvents.CERTIFICATE, certified.certificate.toHex())) return
             }
             val certificate = coordinatorMessage(database, start, InboxKeyRitualEvents.CERTIFICATE) ?: return
 
@@ -428,25 +449,30 @@ object InboxKeyRitualManager {
             val secretBytes = secret.value.toByteArray()
             val inboxKey = InboxWire.publicKeyOf(secretBytes)
 
-            database.inboxKeyDao().upsertKey(
-                InboxKey(
-                    chatRoomId = roomId,
-                    userPublicKey = start.userPublicKey,
-                    generation = start.generation,
-                    publicKey = inboxKey,
-                    secretKey = secretBytes.toHex(),
-                    recoveryData = output.recovery?.toHex(),
-                    ceremonyId = start.id,
+            val made = InboxKey(
+                chatRoomId = roomId,
+                userPublicKey = start.userPublicKey,
+                generation = start.generation,
+                publicKey = inboxKey,
+                secretKey = secretBytes.toHex(),
+                recoveryData = output.recovery?.toHex(),
+                ceremonyId = start.id,
+            )
+            beforeCompletionCommitForTest?.invoke(start)
+            val done = database.withWriteTransaction<InboxKeyCeremony?> {
+                val current = database.inboxKeyDao().getCeremony(sessionId) ?: return@withWriteTransaction null
+                if (!current.isRunning) return@withWriteTransaction null
+                val completed = current.copy(stage = InboxKeyCeremonyStage.COMPLETE, inboxPublicKey = inboxKey, updatedAt = Clock.System.now())
+                database.inboxKeyDao().upsertKey(made)
+                database.inboxKeyDao().upsertCeremony(completed)
+                announce(
+                    database, completed, ChatMessage.TYPE_INBOX_KEY_COMPLETE,
+                    "The group's admins made its inbox key. It reaches nobody until the group announces it.",
+                    completed.coordinatorPublicKey,
                 )
-            )
-            val done = (database.inboxKeyDao().getCeremony(sessionId) ?: start)
-                .copy(stage = InboxKeyCeremonyStage.COMPLETE, inboxPublicKey = inboxKey, updatedAt = Clock.System.now())
-            database.inboxKeyDao().upsertCeremony(done)
-            announce(
-                database, done, ChatMessage.TYPE_INBOX_KEY_COMPLETE,
-                "The group's admins made its inbox key. It reaches nobody until the group announces it.",
-                done.coordinatorPublicKey,
-            )
+                completed
+            } ?: return
+            afterCompletionForTest?.invoke()
             logger.i("Inbox key ceremony ${sessionId.take(8)} complete: generation ${done.generation}")
             InboxFollowThrough.onKeyMade(database, localChatRoom, done)
             FrostSigningManager.resumeInboxAnnouncements(database, localChatRoom, done.userPublicKey)
@@ -457,8 +483,8 @@ object InboxKeyRitualManager {
             logger.e("Inbox key ceremony ${sessionId.take(8)} failed", e)
             val reason = e.message ?: "The inbox key ceremony failed"
             val current = database.inboxKeyDao().getCeremony(sessionId) ?: start
-            fail(database, current, reason, current.userPublicKey)
-            broadcast(database, localChatRoom, current, InboxKeyRitualEvents.FAILURE, reason)
+            if (!current.isRunning) return
+            fail(database, current, reason, current.userPublicKey, broadcastTo = localChatRoom)
         }
     }
 
@@ -530,26 +556,57 @@ object InboxKeyRitualManager {
         database.inboxKeyDao().getMessage(ceremony.id, ceremony.coordinatorPublicKey, kind)?.payload
 
     private suspend fun moveTo(database: GizaDatabase, ceremony: InboxKeyCeremony, stage: InboxKeyCeremonyStage) {
-        val current = database.inboxKeyDao().getCeremony(ceremony.id) ?: return
-        if (!current.isRunning || current.stage.ordinal >= stage.ordinal) return
-        database.inboxKeyDao().upsertCeremony(current.copy(stage = stage, updatedAt = Clock.System.now()))
+        database.withWriteTransaction {
+            val current = database.inboxKeyDao().getCeremony(ceremony.id) ?: return@withWriteTransaction
+            if (!current.isRunning || current.stage.ordinal >= stage.ordinal) return@withWriteTransaction
+            database.inboxKeyDao().upsertCeremony(current.copy(stage = stage, updatedAt = Clock.System.now()))
+        }
     }
 
-    private suspend fun fail(database: GizaDatabase, ceremony: InboxKeyCeremony, reason: String, culprit: HexKey) {
-        val current = database.inboxKeyDao().getCeremony(ceremony.id) ?: ceremony
-        if (current.stage == InboxKeyCeremonyStage.FAILED) return
+    private suspend fun fail(
+        database: GizaDatabase,
+        ceremony: InboxKeyCeremony,
+        reason: String,
+        culprit: HexKey,
+        broadcastTo: LocalChatRoom? = null,
+    ): Boolean = database.withWriteTransaction {
+        val current = database.inboxKeyDao().getCeremony(ceremony.id) ?: return@withWriteTransaction false
+        if (!current.isRunning) return@withWriteTransaction false
         database.inboxKeyDao().upsertCeremony(
             current.copy(stage = InboxKeyCeremonyStage.FAILED, failureReason = reason, culprit = culprit, updatedAt = Clock.System.now())
         )
         announce(database, current, ChatMessage.TYPE_INBOX_KEY_FAILED, "ended the inbox key ceremony: $reason. No key was made, and it is safe to run it again.", culprit)
+        if (broadcastTo != null) {
+            broadcast(database, broadcastTo, current, InboxKeyRitualEvents.FAILURE, reason)
+        }
+        true
     }
 
     // ---- the wire ------------------------------------------------------------------------------
 
-    /** Sends one of this device's messages and records it, so its own is in every aggregation. */
-    private suspend fun publishOwn(database: GizaDatabase, localChatRoom: LocalChatRoom, ceremony: InboxKeyCeremony, kind: Kind, content: String) {
-        broadcast(database, localChatRoom, ceremony, kind, content)
-        store(database, ceremony, ceremony.userPublicKey, kind, content)
+    /** Sends one of this device's messages and records it atomically only if the ceremony is still running. */
+    private suspend fun publishOwn(
+        database: GizaDatabase,
+        localChatRoom: LocalChatRoom,
+        ceremony: InboxKeyCeremony,
+        kind: Kind,
+        content: String,
+    ): Boolean {
+        beforePublishOwnForTest?.invoke(ceremony, kind)
+        return database.withWriteTransaction {
+            val current = database.inboxKeyDao().getCeremony(ceremony.id) ?: return@withWriteTransaction false
+            if (!current.isRunning) return@withWriteTransaction false
+            val inserted = database.inboxKeyDao().insertMessage(
+                InboxKeyCeremonyMessage(ceremony.id, ceremony.userPublicKey, kind, content)
+            )
+            if (inserted > 0) {
+                database.inboxKeyDao().upsertCeremony(
+                    current.copy(lastMessageAt = Clock.System.now(), updatedAt = Clock.System.now())
+                )
+                broadcast(database, localChatRoom, current, kind, content)
+            }
+            true
+        }
     }
 
     /**
@@ -598,6 +655,10 @@ object InboxKeyRitualManager {
     }
 
     private suspend fun announce(database: GizaDatabase, ceremony: InboxKeyCeremony, type: String, content: String, actor: HexKey) {
+        val alreadyWritten = database.chatMessageDao().getChatMessagesByChatRoomId(ceremony.chatRoomId).any {
+            it.chatMessage.messageType == type && it.chatMessage.dkgSessionId == ceremony.id
+        }
+        if (alreadyWritten) return
         database.chatMessageDao().upsert(
             ChatMessage(
                 senderPublicKey = actor,
@@ -608,6 +669,7 @@ object InboxKeyRitualManager {
                 chatRoomId = ceremony.chatRoomId,
                 content = content,
                 messageType = type,
+                dkgSessionId = ceremony.id,
             )
         )
     }

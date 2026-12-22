@@ -1,5 +1,11 @@
 # The sphinx icon on iOS, desktop and in the app
 
+## Current-measurement addendum (2026-12-18)
+
+Android's launcher groups now use scale **0.58092177** and translation **214.56804, 213.11574**, so
+the 850-unit path renders at approximately **494 px** high rather than 492 px. The older scale and
+translation below are retained as the original asset-generation record.
+
 Giza's icon is the desert sphinx: one path in sand, `#D2AB5E`, whose cutouts show
 whatever is behind it. Android has it already (`a4f54ad4`, *Update icon.*, on `giza`). This plan
 puts the same artwork on the three places that still show something else:

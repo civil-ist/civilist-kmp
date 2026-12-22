@@ -16,19 +16,27 @@ import kotlin.time.Instant
  * Nothing is inferred along a chain: having one message says nothing about the one before it.
  */
 object DeliveryEvidence {
-    /** NIP-17 chat (14), NIP-17 file (15), Marmot chat (9), and reactions (7): what a person writes. */
-    val EVIDENCE_KINDS: Set<Int> = setOf(14, 15, 9, 7)
+    /**
+     * NIP-17 chat (14), NIP-17 file (15), Marmot chat (9), and reactions (7): what a person writes.
+     * And a Giza delivery receipt in a Marmot group, which says so outright (docs/delivery-receipts.md, R7).
+     */
+    val EVIDENCE_KINDS: Set<Int> = setOf(14, 15, 9, 7, mobi.giza.compose.nostr.DeliveryReceipt.KIND)
+
+    const val MAX_REFERENCED_IDS = mobi.giza.compose.nostr.DeliveryReceipt.MAX_CITED
+    private const val SQLITE_PROTOCOL_ID_BATCH_SIZE = 400
 
     private val HEX_64 = Regex("^[0-9a-fA-F]{64}$")
 
-    /** The event ids [tags] cite: every `e` and `q` tag's id, lowercased. Anything malformed is skipped. */
+    /** The event ids [tags] cite: every `e` and `q` tag's id, lowercased, capped at [MAX_REFERENCED_IDS]. Anything malformed is skipped. */
     fun referencedIds(tags: Array<Array<String>>): Set<HexKey> =
         tags.asSequence()
             .filter { it.size >= 2 && (it[0] == "e" || it[0] == "q") }
             .map { it[1].trim() }
             .filter { HEX_64.matches(it) }
             .map { it.lowercase() }
-            .toSet()
+            .distinct()
+            .take(MAX_REFERENCED_IDS)
+            .toCollection(linkedSetOf())
 
     /**
      * Confirms [senderPublicKey] has every message this device sent in [chatRoomId] that an event
@@ -51,7 +59,11 @@ object DeliveryEvidence {
         val sender = senderPublicKey.lowercase()
         val cited = referencedIds(tags) - evidenceEventId.lowercase()
         if (cited.isEmpty()) return 0
-        val messages = database.chatMessageDao().getOwnMessagesByProtocolIds(chatRoomId, cited.toList())
+        val messages = cited.toList()
+            .chunked(SQLITE_PROTOCOL_ID_BATCH_SIZE)
+            .flatMap { batch ->
+                database.chatMessageDao().getOwnMessagesByProtocolIds(chatRoomId, batch)
+            }
         return messages
             .filter { it.senderPublicKey.lowercase() != sender }
             .sumOf { message ->

@@ -1,8 +1,20 @@
 package mobi.giza.compose.ui.composable.navigation
 
 import com.vitorpamplona.quartz.nip46RemoteSigner.signer.NostrSignerRemote
+import mobi.giza.compose.security.rememberPlatformLocalAuthorizer
+import mobi.giza.compose.ui.composable.DevicesScreen
+import mobi.giza.compose.ui.composable.LinkDeviceScreen
+import mobi.giza.compose.ui.composable.navigation.routes.DevicesRoute
+import mobi.giza.compose.ui.composable.navigation.routes.LinkDeviceRoute
+import mobi.giza.compose.ui.view.model.DevicesViewModel
 import mobi.giza.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
+import mobi.giza.compose.ui.composable.navigation.routes.DeliveryReceiptsRoute
+import mobi.giza.compose.ui.composable.DeliveryReceiptsScreen
+import mobi.giza.compose.database.repository.DeliveryReceiptSettingsStore
 import mobi.giza.compose.ui.composable.DisappearingMessagesScreen
+import mobi.giza.compose.database.repository.LinkPreviewSettingsStore
+import mobi.giza.compose.ui.composable.navigation.routes.LinkPreviewSettingsRoute
+import mobi.giza.compose.ui.composable.LinkPreviewSettingsScreen
 import mobi.giza.compose.ui.composable.navigation.routes.HermesProfilesRoute
 import mobi.giza.compose.ui.composable.HermesProfilesScreen
 import mobi.giza.compose.ui.view.model.HermesProfilesViewModel
@@ -71,7 +83,15 @@ import mobi.giza.compose.database.repository.DatabaseMarmotRepository
 import mobi.giza.compose.database.repository.DatabaseNostrRepository
 import mobi.giza.compose.database.repository.DatabaseSearchRepository
 import mobi.giza.compose.GizaRuntime
+import mobi.giza.compose.bunker.GroupBunkerNostrConnectUri
+import mobi.giza.compose.bunker.NostrConnectDeepLinks
+import mobi.giza.compose.bunker.PendingNostrConnectLink
 import mobi.giza.compose.notifications.NotificationTaps
+import mobi.giza.compose.resources.Res
+import mobi.giza.compose.resources.group_bunker_paste_invalid
+import mobi.giza.compose.ui.composable.widgets.dialogs.InvalidNostrConnectDialog
+import mobi.giza.compose.ui.composable.widgets.dialogs.NostrConnectApprovalDialog
+import org.jetbrains.compose.resources.stringResource
 import mobi.giza.compose.notifications.NotificationSettingsStore
 import mobi.giza.compose.ui.composable.NotificationSettingsScreen
 import mobi.giza.compose.ui.composable.navigation.routes.NotificationSettingsRoute
@@ -216,6 +236,7 @@ fun GizaNavHost(
             phoenixGlobal = phoenixGlobal,
             activeIdentityState = runtime.activeIdentity,
             remoteSignerPool = runtime.remoteSignerPool,
+            identityTransition = runtime::transitionActiveIdentity,
         )
     )
 
@@ -429,6 +450,12 @@ fun GizaNavHost(
             ?: flowOf(0)
     }.collectAsState(0)
 
+    val pendingDeviceLinks by remember(activeUserPublicKey) {
+        activeUserPublicKey
+            ?.let { publicKey -> runtime.observePendingDeviceLinkCount(publicKey) }
+            ?: flowOf(0)
+    }.collectAsState(0)
+
     // A tapped notification's room, opened once the identity it is for is the one running.
     // One for another profile waits for that profile. docs/notifications-and-background-sync.md, Phase 6.
     LaunchedEffect(activeUserPublicKey) {
@@ -442,6 +469,73 @@ fun GizaNavHost(
         }
     }
 
+    // Incoming `nostrconnect://` deep links from Android/iOS OS intent handling wait until an
+    // active signing identity is unlocked, then prompt for explicit group selection and approval.
+    val activeIdentity by sovereignWalletViewModel.activeIdentity.collectAsState()
+    val invalidNostrConnectFallback = stringResource(Res.string.group_bunker_paste_invalid)
+    var activeDeepLink by remember { mutableStateOf<PendingNostrConnectLink?>(null) }
+    var parsedDeepLinkUri by remember { mutableStateOf<GroupBunkerNostrConnectUri?>(null) }
+    var deepLinkError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(activeIdentity) {
+        val signedIn = activeIdentity?.takeIf { it.canSign } ?: return@LaunchedEffect
+        NostrConnectDeepLinks.pending.collect { link ->
+            if (link == null || activeDeepLink?.id == link.id) return@collect
+            activeDeepLink = link
+            GroupBunkerNostrConnectUri.parse(link.rawUri)
+                .onSuccess { parsed ->
+                    deepLinkError = null
+                    parsedDeepLinkUri = parsed
+                }
+                .onFailure { err ->
+                    parsedDeepLinkUri = null
+                    deepLinkError = err.message ?: invalidNostrConnectFallback
+                }
+        }
+    }
+
+    val currentDeepLink = activeDeepLink
+    val currentDeepLinkUser = activeIdentity?.takeIf { it.canSign }?.nostrPublicKey
+    if (currentDeepLink != null && currentDeepLinkUser != null) {
+        val parsed = parsedDeepLinkUri
+        val error = deepLinkError
+        when {
+            parsed != null -> {
+                NostrConnectApprovalDialog(
+                    parsedUri = parsed,
+                    groupBunkerManager = runtime.groupBunkerManager,
+                    fixedChatRoomId = null,
+                    activeUserPublicKey = currentDeepLinkUser,
+                    chatRepository = databaseChatRepository,
+                    frostSigningRepository = databaseFrostSigningRepository,
+                    onConnected = {
+                        NostrConnectDeepLinks.consumed(currentDeepLink)
+                        activeDeepLink = null
+                        parsedDeepLinkUri = null
+                        deepLinkError = null
+                    },
+                    onDismiss = {
+                        NostrConnectDeepLinks.consumed(currentDeepLink)
+                        activeDeepLink = null
+                        parsedDeepLinkUri = null
+                        deepLinkError = null
+                    },
+                )
+            }
+            error != null -> {
+                InvalidNostrConnectDialog(
+                    reason = error,
+                    onDismiss = {
+                        NostrConnectDeepLinks.consumed(currentDeepLink)
+                        activeDeepLink = null
+                        parsedDeepLinkUri = null
+                        deepLinkError = null
+                    },
+                )
+            }
+        }
+    }
+
     ProvideSigningCapability(sovereignWalletViewModel.activeIdentity) {
     GizaNavigationSuite(
         navController = navController,
@@ -449,6 +543,7 @@ fun GizaNavHost(
         activeUserPublicKey = activeUserPublicKey,
         activeProfileNostrEventId = activeProfileNostrEventId,
         unreadConversations = unreadConversations,
+        pendingDeviceLinks = pendingDeviceLinks,
     ) {
         NavHost(
             navController = navController,
@@ -874,10 +969,13 @@ fun GizaNavHost(
             composable<ActiveProfileRoute> { backStackEntry ->
                 val route = backStackEntry.toRoute<ActiveProfileRoute>()
 
+                val activeIdentityState by sovereignWalletViewModel.activeIdentity.collectAsState()
                 ActiveProfileScreen(
                     activeUserPublicKey = route.activeUserPublicKey,
                     nostrEventId = route.nostrEventId,
                     nostrRepository = databaseNostrRepository,
+                    hasLocalSecret = activeIdentityState?.supportsDeviceGroups == true,
+                    pendingDeviceLinks = pendingDeviceLinks,
                     onNavigateBack = {
                         navController.popBackStack()
                     },
@@ -960,6 +1058,22 @@ fun GizaNavHost(
                 NotificationSettingsScreen(
                     activeUserPublicKey = route.activeUserPublicKey,
                     store = remember(runtime) { NotificationSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<DeliveryReceiptsRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<DeliveryReceiptsRoute>()
+                DeliveryReceiptsScreen(
+                    activeUserPublicKey = route.activeUserPublicKey,
+                    store = remember(runtime) { DeliveryReceiptSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<LinkPreviewSettingsRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<LinkPreviewSettingsRoute>()
+                LinkPreviewSettingsScreen(
+                    activeUserPublicKey = route.activeUserPublicKey,
+                    store = remember(runtime) { LinkPreviewSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
                     onNavigateBack = { navController.popBackStack() },
                 )
             }
@@ -1101,6 +1215,7 @@ fun GizaNavHost(
                     chatRepository = databaseChatRepository,
                     frostSigningRepository = databaseFrostSigningRepository,
                     storedSecretRepository = runtime.storedSecretRepository,
+                    groupBunkerManager = runtime.groupBunkerManager,
                     onNavigateToRoute = { next -> navController.navigate(route = next) },
                     onNavigateBack = { navController.popBackStack() },
                 )
@@ -1135,6 +1250,7 @@ fun GizaNavHost(
                     nostrRepository = databaseNostrRepository,
                     frostSigningRepository = databaseFrostSigningRepository,
                     storedSecretRepository = runtime.storedSecretRepository,
+                    groupBunkerManager = runtime.groupBunkerManager,
                     onNavigateToRoute = { next -> navController.navigate(route = next) },
                     onNavigateBack = { navController.popBackStack() },
                 )
@@ -1213,6 +1329,7 @@ fun GizaNavHost(
                     sessionId = route.sessionId,
                     chatRepository = databaseChatRepository,
                     frostSigningRepository = databaseFrostSigningRepository,
+                    confederationRepository = databaseConfederationRepository,
                     onNavigateBack = {
                         navController.popBackStack()
                     }
@@ -1715,6 +1832,69 @@ fun GizaNavHost(
                     onNavigateBack = {
                         navController.popBackStack()
                     },
+                )
+            }
+            composable<DevicesRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<DevicesRoute>()
+                val devicesViewModel: DevicesViewModel = viewModel(
+                    factory = DevicesViewModel.factory(route.activeUserPublicKey, runtime),
+                )
+                val authorizer = rememberPlatformLocalAuthorizer(
+                    platformContext = runtime.gizaGlobal.platformContext,
+                    currentAccountPublicKey = { runtime.activeIdentity.value?.nostrPublicKey },
+                )
+
+                DevicesScreen(
+                    viewModel = devicesViewModel,
+                    authorizer = authorizer,
+                    onOpenLinkDevice = {
+                        navController.navigate(
+                            LinkDeviceRoute(
+                                activeUserPublicKey = route.activeUserPublicKey,
+                                incomingSessionId = null,
+                            ),
+                        )
+                    },
+                    onOpenIncomingRequest = { sessionId ->
+                        navController.navigate(
+                            LinkDeviceRoute(
+                                activeUserPublicKey = route.activeUserPublicKey,
+                                incomingSessionId = sessionId,
+                            ),
+                        )
+                    },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<LinkDeviceRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<LinkDeviceRoute>()
+                val parentDevicesEntry = remember(backStackEntry, route.activeUserPublicKey) {
+                    runCatching { navController.getBackStackEntry<DevicesRoute>() }
+                        .getOrNull()
+                        ?.takeIf {
+                            it.toRoute<DevicesRoute>().activeUserPublicKey.equals(route.activeUserPublicKey, ignoreCase = true)
+                        }
+                }
+                val devicesViewModel: DevicesViewModel = if (parentDevicesEntry != null) {
+                    viewModel(
+                        viewModelStoreOwner = parentDevicesEntry,
+                        factory = DevicesViewModel.factory(route.activeUserPublicKey, runtime),
+                    )
+                } else {
+                    viewModel(
+                        factory = DevicesViewModel.factory(route.activeUserPublicKey, runtime),
+                    )
+                }
+                val authorizer = rememberPlatformLocalAuthorizer(
+                    platformContext = runtime.gizaGlobal.platformContext,
+                    currentAccountPublicKey = { runtime.activeIdentity.value?.nostrPublicKey },
+                )
+
+                LinkDeviceScreen(
+                    viewModel = devicesViewModel,
+                    authorizer = authorizer,
+                    incomingSessionId = route.incomingSessionId,
+                    onNavigateBack = { navController.popBackStack() },
                 )
             }
             composable<ImplementationPendingRoute> { backStackEntry ->

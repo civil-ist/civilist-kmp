@@ -52,6 +52,7 @@ import mobi.giza.compose.repository.NostrRepository
 import mobi.giza.compose.ui.composable.navigation.routes.Route
 import mobi.giza.compose.ui.composable.navigation.routes.SignInRoute
 import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
 import mobi.giza.compose.ui.composable.widgets.dialogs.NewChatBottomSheetDialog
 import mobi.giza.compose.ui.composable.widgets.dialogs.StartDirectMessageToNpubOrNip05Dialog
 import mobi.giza.compose.ui.theme.GizaTheme
@@ -211,6 +212,7 @@ fun HomeScreen(
                         ) {
                             HomeScreenType.entries.forEachIndexed { index, destination ->
                                 Tab(
+                                    modifier = Modifier.testTag(UiTestTags.homeTab(destination.name)),
                                     selected = homeScreenViewModel.pagerState.currentPage == index,
                                     onClick = {
                                         scope.launch {
@@ -506,6 +508,7 @@ private fun NewChatButton(onClick: () -> Unit) {
             )
         },
         onClick = onClick,
+        modifier = Modifier.testTag(UiTestTags.HOME_NEW_CHAT),
     )
 }
 

@@ -1,10 +1,12 @@
 package mobi.giza.compose.database.repository
 
+import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +28,7 @@ import mobi.giza.compose.managers.InboxAnnouncements
 import mobi.giza.compose.managers.InboxKeyRitualManager
 import mobi.giza.compose.managers.InboxReplies
 import mobi.giza.compose.managers.InboxRotation
+import mobi.giza.compose.nostr.inbox.InboxAnnouncement
 import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
 import mobi.giza.compose.repository.GroupInboxRepository
 
@@ -35,6 +38,8 @@ class DatabaseGroupInboxRepository(
     /** The identity the app runs as: its key takes part in the ceremonies it starts. */
     private val activeIdentity: StateFlow<Identity?> = MutableStateFlow(null),
 ) : GroupInboxRepository {
+    private val logger = Logger.withTag("DatabaseGroupInboxRepository")
+
     override fun observeUnpublished(): Flow<List<GroupInboxPublication>> =
         database.groupInboxDao().observeUnpublished()
 
@@ -42,10 +47,27 @@ class DatabaseGroupInboxRepository(
         database.groupInboxDao().markPublished(eventId, at)
 
     override fun observeRoutes(userPublicKey: HexKey): Flow<List<GroupInboxRepository.Route>> =
-        database.inboxKeyDao().observeHeldKeys(userPublicKey)
+        combine(
+            database.inboxKeyDao().observeHeldKeys(userPublicKey),
+            database.groupSignedEventDao().observeByKind(InboxAnnouncement.RELAYS_KIND),
+            database.groupSignedEventDao().observeByKind(InboxAnnouncement.KEY_KIND),
+            database.nostrEventDao().observeNostrEvents(arrayOf(InboxAnnouncement.KEY_KIND)),
+        ) { keys, _, _, _ -> keys }
             .map { keys -> keys.groupBy({ it.chatRoomId }, { it.publicKey }).entries.sortedBy { it.key }.associate { it.key to it.value } }
-            .distinctUntilChanged()
+            // A sender's newly stored 10044 is what can open mail previously pending on that key.
+            .map { byRoom ->
+                byRoom.keys.forEach { roomId ->
+                    runCatching {
+                        GroupInboxManager.reopen(database, roomId, userPublicKey)
+                    }.onFailure {
+                        if (it is CancellationException) throw it
+                        logger.w(throwable = it) { "Could not reopen pending inbox mail for ${roomId.take(8)}" }
+                    }
+                }
+                byRoom
+            }
             .map { byRoom -> byRoom.map { (room, keys) -> GroupInboxRepository.Route(room, keys, InboxAnnouncements.relaysOf(database, room)) } }
+            .distinctUntilChanged()
 
     override suspend fun receive(wrap: Event, userPublicKey: HexKey, nostrPrivateKey: ByteArray?): GroupInboxMessage? {
         val matchingIdentity = activeIdentity.value

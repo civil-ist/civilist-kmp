@@ -1,5 +1,30 @@
 # The long-running chat sync
 
+## Current behavior addendum (2026-12-18)
+
+The current live path differs from the original foreground-only/two-filter account:
+
+- `AppLifecycle.holdConnections` is `isVisible || keepers.isNotEmpty()`. Desktop, background grace,
+  Android Stay connected, and `BackgroundSyncPass` can therefore keep sockets open off screen.
+- Kind:1059 personal wraps and kind:445 Marmot events are the two core families, joined by the
+  feature-gated `live-group-dm`, `live-confederation`, and `live-group-inbox` subscriptions.
+- Inbound messages use an ordered `pendingInbound` dispatcher feeding a rendezvous flow, not a
+  256-message inline `SharedFlow`. Backpressure is bounded at 32 messages/2 MiB per relay and 16 MiB
+  globally.
+- Group filters contain every retained routing id, not just the room's current id. Relay targets
+  are the DM union plus up to ten validated room relays, while tag chunks remain at 100 addresses.
+- `reconnectAll` closes all sockets but asynchronously reopens only relays with retained requests.
+  Background cleanup closes old subscriptions, and foregrounding creates new collectors rather than
+  resuming the cancelled ones.
+- NIP-42 AUTH is implemented: kind:22242 challenges are signed, successful OK replays retained
+  subscriptions, and auth-specific reopen delays are 500 ms then 2 seconds before ordinary backoff.
+
+JVM coverage now includes real `NostrSocketClientImpl` reconnect/teardown/emission tests and
+in-memory Room through `BundledSQLiteDriver`; the old arithmetic-only/no-JVM-driver statements are
+obsolete. `Relays.DefaultDMRelayList` defaults to one relay, but `GIZA_DM_RELAYS` can add relays or
+provide an all-loopback replacement, so a single-socket/total-outage conclusion is configuration
+dependent.
+
 Chat messages arrive because a subscription is open, not because a screen asked.
 This note is what that means, what it replaced, and the handful of decisions
 inside it that look arbitrary and are not.
@@ -11,7 +36,7 @@ app is in the foreground:
   events that make us a member of a new group.
 - **kind 445**, Marmot group events h-tagged with every group id we belong to.
 
-The code is [`LiveSubscriptionManager`](composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/LiveSubscriptionManager.kt),
+The code is [`LiveSubscriptionManager`](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/LiveSubscriptionManager.kt),
 built and scoped by `SynchronizationViewModel`.
 
 ## What this replaced
@@ -99,14 +124,14 @@ reconcile against a conversation the relay is no longer having.
 The two kinds need opposite treatment, and it is visible in our own outbound code.
 
 Gift wraps are stamped with `TimeUtils.randomWithTwoDays()`
-([`DatabaseChatRepository.kt:344`](composeApp/src/commonMain/kotlin/mobi/giza/compose/database/repository/DatabaseChatRepository.kt:344)),
+([`DatabaseChatRepository.kt:1419-1440`](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/repository/DatabaseChatRepository.kt#L1419)),
 so a wrap published *now* can carry a `created_at` two days old. **A `since`
 anywhere near the present would silently drop a large fraction of genuinely new
 messages** — and "some DMs just don't arrive" is the worst failure mode to debug.
 There is none.
 
-Group events use `TimeUtils.now()`
-([`MarmotOutboundDao.kt:578`](composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/MarmotOutboundDao.kt:578)),
+Legacy group events use `TimeUtils.now()`
+([`MarmotOutboundDao.kt:1649`](../composeApp/src/commonMain/kotlin/mobi/giza/compose/database/dao/MarmotOutboundDao.kt#L1649)),
 so a watermark would be safe there. It still is not used: `limit` already bounds
 the initial burst, and a watermark would have to be recomputed every time a
 chunk's membership changed.

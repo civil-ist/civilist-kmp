@@ -3,6 +3,8 @@ package mobi.giza.compose.network
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.websocket.ChannelOverflow
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.ProxySelector
@@ -98,6 +100,36 @@ internal actual fun createPlatformSafeRemoteMediaClient(
 }
 
 internal actual fun platformClientPinsValidatedDns(): Boolean = true
+
+internal actual fun createPlatformSafeWebSocketClient(
+    resolvePublicIps: suspend (String) -> List<String>,
+): HttpClient = HttpClient(CIO) {
+    followRedirects = false
+    install(HttpTimeout) {
+        connectTimeoutMillis = RemoteMediaPolicy.CONNECT_TIMEOUT_MS
+    }
+    install(WebSockets) {
+        pingIntervalMillis = 20_000
+        maxFrameSize = 1_048_576
+        channels {
+            incoming = bounded(capacity = 64, onOverflow = ChannelOverflow.SUSPEND)
+            outgoing = bounded(capacity = 64, onOverflow = ChannelOverflow.SUSPEND)
+        }
+    }
+    engine {
+        proxy = null
+        dnsResolver = { host ->
+            if (RemoteMediaPolicy.isDisallowedOrUnverifiedRemoteMediaHost(host)) {
+                throw IllegalArgumentException("Blocked bunker relay host: disallowed local or private address")
+            }
+            val ips = resolvePublicIps(host)
+            if (ips.isEmpty() || ips.any { RemoteMediaPolicy.isDisallowedOrUnverifiedRemoteMediaHost(it) }) {
+                throw IllegalArgumentException("Blocked bunker relay host resolving to private or local address")
+            }
+            ips
+        }
+    }
+}
 
 internal actual fun hasDisallowedSystemProxyForUrl(url: String): Boolean {
     val uri = try {

@@ -21,8 +21,8 @@ import mobi.giza.compose.nostr.groupdm.EcdhPurpose
 enum class GroupEcdhRoundState { OPEN, COMBINED, FAILED }
 
 /**
- * One point the admins are multiplying their shares by: `(room, generation, P)`, its id a hash
- * of the three, so two devices that open a round for the same wrap open the same round (D11).
+ * One point the admins are multiplying their shares by: `(room, generation, point, purpose, ref)`,
+ * so two devices that open a round for the same purpose and reference open the same round (D11).
  */
 @Entity(
     foreignKeys = [
@@ -121,18 +121,20 @@ data class GroupDmWrap(
     val state: GroupDmWrapState = GroupDmWrapState.WAITING,
     /** The seal, once the wrap round combined: it is the seal round's evidence. */
     val sealJson: String? = null,
+    /** The opened rumor, including duplicate wraps of one rumor, for complete expiry erasure. */
+    val rumorId: HexKey? = null,
     val receivedAt: Instant = Clock.System.now(),
 )
 
 /** A message in one of the group's conversations, in or out, keyed by rumor id. */
 @Entity(
+    primaryKeys = ["chatRoomId", "rumorId"],
     foreignKeys = [
         ForeignKey(entity = ChatRoom::class, parentColumns = ["id"], childColumns = ["chatRoomId"], onDelete = ForeignKey.CASCADE)
     ],
     indices = [Index("chatRoomId"), Index("conversationId"), Index("expiresAt")],
 )
 data class GroupDmMessage(
-    @PrimaryKey
     val rumorId: HexKey,
     val chatRoomId: HexKey,
     val conversationId: HexKey,

@@ -19,6 +19,7 @@ import mobi.giza.compose.database.model.types.SynchronizationFilter
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
@@ -145,6 +146,15 @@ interface NostrRepository {
         reason: String? = null,
     )
 
+    /** Non-receipt events return true; a receipt returns its author's current opt-in state. */
+    suspend fun isDeliveryReceiptBroadcastEnabled(nostrEventId: HexKey): Boolean = true
+
+    /** Atomically checks receipt consent and registers the worker for cancellation on opt-out. */
+    suspend fun registerDeliveryReceiptPublish(nostrEventId: HexKey, job: Job): Boolean =
+        isDeliveryReceiptBroadcastEnabled(nostrEventId)
+
+    suspend fun unregisterDeliveryReceiptPublish(nostrEventId: HexKey, job: Job) = Unit
+
     /**
      * Move broadcasts a previous process left in "processing"/"failed" back to "pending" so an
      * interrupted or rejected publish is retried instead of stranded. Returns the row count.
@@ -176,6 +186,15 @@ interface NostrRepository {
      * this existed "still searching" and "searched, found nothing" were the same row.
      */
     suspend fun synchronizeNostrEventRequestCompleted(synchronizeNostrEventRequest: SynchronizeNostrEventRequest)
+
+    /** Marks a sync request as actively streaming so multi-event handlers defer `processed` acknowledgement until all handlers settle. */
+    suspend fun beginSynchronizeRequestTracking(synchronizeNostrEventRequest: SynchronizeNostrEventRequest) = Unit
+
+    /** Resets stale `sent` sync requests (from process death or dual-write failure) back to `pending`. */
+    suspend fun requeueStaleSentSynchronizeNostrEventRequests(): Int = 0
+
+    /** Resets a single `sent` sync request back to `pending` (e.g., on backoff/permit cancellation or handler interruption). */
+    suspend fun resetSentSynchronizeNostrEventRequestToPending(synchronizeNostrEventRequest: SynchronizeNostrEventRequest) = Unit
 
     suspend fun negentropySynchronizeRequestProcessed(negentropySynchronizeRequest: NegentropySynchronizeRequest)
 

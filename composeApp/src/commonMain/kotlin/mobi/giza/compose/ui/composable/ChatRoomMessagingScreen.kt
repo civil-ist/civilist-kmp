@@ -84,10 +84,15 @@ import mobi.giza.compose.notifications.MarkReadWhileVisible
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import mobi.giza.compose.ui.composable.widgets.chat.LinkPreviewComposerSection
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -105,6 +110,7 @@ import mobi.giza.compose.ui.composable.widgets.profile.ProfileColor
 import androidx.lifecycle.viewmodel.compose.viewModel
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.Participant
+import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.intermdiate.LocalParticipant
 import mobi.giza.compose.ui.view.model.ChatMessageListViewModel
@@ -459,7 +465,10 @@ fun ChatRoomMessagingScreen(
                                 viewModel = chatMessageListViewModel,
                                 activeUserPublicKey = activeUserPublicKey,
                                 textFieldState = textFieldState,
+                                linkPreviews = chatMessageListViewModel.linkPreviewComposer,
                                 directMessageRecipient = directMessageRecipient,
+                                replyingToMessage = chatMessageListViewModel.replyingToMessage,
+                                onCancelReply = chatMessageListViewModel::cancelReply,
                                 placeholderText = if (directMessageRecipient != null) {
                                     stringResource(
                                         Res.string.private_message_to,
@@ -650,6 +659,12 @@ internal fun ChatMessageComposer(
     directMessageRecipient: Participant?,
     placeholderText: String,
     onSend: () -> Unit,
+    replyingToMessage: LocalChatMessage? = null,
+    onCancelReply: () -> Unit = {},
+    inputTestTag: String = UiTestTags.CHAT_COMPOSER_INPUT,
+    sendTestTag: String = UiTestTags.CHAT_SEND_BUTTON,
+    emojiTestTag: String = UiTestTags.CHAT_EMOJI_BUTTON,
+    linkPreviews: mobi.giza.compose.ui.view.state.LinkPreviewComposer? = null,
 ) {
     Column(
         modifier = Modifier
@@ -698,12 +713,11 @@ internal fun ChatMessageComposer(
             }
         }
 
-        val replyingTo = viewModel.replyingToMessage
-        if (directMessageRecipient == null && replyingTo != null) {
-            val replyAuthor = replyingTo.profile?.humanReadableNameOrPubkey()
-                ?: viewModel.nameFor(replyingTo.chatMessage.senderPublicKey)
+        if (directMessageRecipient == null && replyingToMessage != null) {
+            val replyAuthor = replyingToMessage.profile?.humanReadableNameOrPubkey()
+                ?: viewModel.nameFor(replyingToMessage.chatMessage.senderPublicKey)
             val replySnippet = ChatReplies.formatQuotePreview(
-                content = replyingTo.chatMessage.content,
+                content = replyingToMessage.chatMessage.content,
                 resolveName = viewModel::nameFor,
             )
             Row(
@@ -739,7 +753,7 @@ internal fun ChatMessageComposer(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = { viewModel.cancelReply() }) {
+                IconButton(onClick = onCancelReply) {
                     Icon(
                         Icons.Default.Close,
                         contentDescription = stringResource(Res.string.cancel_reply),
@@ -747,6 +761,21 @@ internal fun ChatMessageComposer(
                     )
                 }
             }
+        }
+
+        // The preview of the first link in the draft (docs/link-previews.md, D9): under the
+        // reply banner, above the field.
+        if (linkPreviews != null) {
+            LaunchedEffect(textFieldState, linkPreviews) {
+                snapshotFlow { textFieldState.text.toString() }.collect { linkPreviews.onTextChanged(it) }
+            }
+            val draft by linkPreviews.draft.collectAsState()
+            LinkPreviewComposerSection(
+                draft = draft,
+                noticeDue = viewModel.linkPreviewNoticeDue,
+                onDismiss = linkPreviews::dismiss,
+                onAnswerNotice = viewModel::answerLinkPreviewNotice,
+            )
         }
 
         val activeMention = if (directMessageRecipient == null && textFieldState.selection.collapsed) {
@@ -991,6 +1020,7 @@ internal fun ChatMessageComposer(
             OutlinedTextField(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .testTag(inputTestTag)
                     .onPreviewKeyEvent { keyEvent ->
                         if (activeMention != null && mentionCandidates.isNotEmpty()) {
                             val handledByMentionPicker = handleMentionPickerKeyEvent(
@@ -1039,8 +1069,8 @@ internal fun ChatMessageComposer(
                                 onSend = onSend,
                                 onCancelComposerMode = {
                                     when {
-                                        viewModel.replyingToMessage != null -> {
-                                            viewModel.cancelReply()
+                                        directMessageRecipient == null && replyingToMessage != null -> {
+                                            onCancelReply()
                                             true
                                         }
                                         directMessageRecipient != null -> {
@@ -1099,7 +1129,10 @@ internal fun ChatMessageComposer(
                     Text(text = placeholderText)
                 },
                 leadingIcon = {
-                    IconButton(onClick = { showComposerEmojiPicker = true }) {
+                    IconButton(
+                        onClick = { showComposerEmojiPicker = true },
+                        modifier = Modifier.testTag(emojiTestTag),
+                    ) {
                         Icon(
                             imageVector = Icons.Outlined.SentimentSatisfied,
                             contentDescription = stringResource(Res.string.insert_emoji),
@@ -1115,7 +1148,10 @@ internal fun ChatMessageComposer(
                             )
                         }
                     } else {
-                        IconButton(onClick = onSend) {
+                        IconButton(
+                            onClick = onSend,
+                            modifier = Modifier.testTag(sendTestTag),
+                        ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.Send,
                                 contentDescription = "Send",
@@ -1252,10 +1288,12 @@ internal fun insertEmojiShortcodeIntoComposer(
     emoji: String,
 ) {
     if (emoji.isEmpty()) return
-    val insertion = "$emoji "
     textFieldState.edit {
+        val hasTrailingSpace = originalText.getOrNull(query.endIndexExclusive) == ' '
+        val insertion = if (hasTrailingSpace) emoji else "$emoji "
         replace(query.startIndex, query.endIndexExclusive, insertion)
-        selection = TextRange(query.startIndex + insertion.length)
+        val nextCursor = query.startIndex + insertion.length + if (hasTrailingSpace) 1 else 0
+        selection = TextRange(nextCursor.coerceAtMost(length))
     }
 }
 

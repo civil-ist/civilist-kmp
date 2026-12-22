@@ -265,4 +265,71 @@ class BackgroundSyncPassJvmTest {
         assertEquals(false, ran)
         assertSame(identity, active.value, "the open profile was touched")
     }
+
+    @Test
+    fun `run aborts without overwriting when another identity becomes active before activation`() = runBlocking {
+        seed()
+        val otherKey = PrivateKey(ByteVector32("03".repeat(32)))
+        val otherIdentity = Identity.signing(
+            id = otherKey.publicKey().xOnly().toWalletId(),
+            kind = IdentityKind.NostrSecret,
+            nostrPrivateKey = otherKey,
+            userPrefs = UserPrefs(prefsStore("other-user")),
+            internalPrefs = InternalPrefs(prefsStore("other-internal")),
+        )
+        val racingPass = BackgroundSyncPass(
+            activeIdentity = active,
+            loadDefaultIdentity = {
+                active.value = otherIdentity
+                identity
+            },
+            startEngines = { enginesStarted++ },
+            syncPending = { syncPending },
+            outboundQueued = { outbound },
+            dispatcher = dispatcher,
+            ledger = db.notificationDao(),
+            isVisible = visible,
+            keepConnected = { kept += it },
+            release = { kept -= it },
+            quietFor = 200.milliseconds,
+        )
+
+        assertEquals(BackgroundSyncPass.Outcome.AlreadyRunning, racingPass.run(BackgroundSyncPass.Kind.Quick, 5.seconds))
+        assertSame(otherIdentity, active.value)
+        assertTrue(kept.isEmpty())
+    }
+
+    @Test
+    fun `withProfile aborts without running work when another identity becomes active before activation`() = runBlocking {
+        seed()
+        val otherKey = PrivateKey(ByteVector32("04".repeat(32)))
+        val otherIdentity = Identity.signing(
+            id = otherKey.publicKey().xOnly().toWalletId(),
+            kind = IdentityKind.NostrSecret,
+            nostrPrivateKey = otherKey,
+            userPrefs = UserPrefs(prefsStore("other-user-2")),
+            internalPrefs = InternalPrefs(prefsStore("other-internal-2")),
+        )
+        val racingPass = BackgroundSyncPass(
+            activeIdentity = active,
+            loadDefaultIdentity = {
+                active.value = otherIdentity
+                identity
+            },
+            startEngines = { enginesStarted++ },
+            syncPending = { syncPending },
+            outboundQueued = { outbound },
+            dispatcher = dispatcher,
+            ledger = db.notificationDao(),
+            isVisible = visible,
+            keepConnected = { kept += it },
+            release = { kept -= it },
+            quietFor = 200.milliseconds,
+        )
+
+        var workRan = false
+        assertEquals(false, racingPass.withProfile(user, 5.seconds) { workRan = true; true })
+        assertEquals(false, workRan)
+        assertSame(otherIdentity, active.value)
+    }
 }

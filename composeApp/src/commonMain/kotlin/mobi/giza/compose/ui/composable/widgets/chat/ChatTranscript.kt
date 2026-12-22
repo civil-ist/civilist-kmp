@@ -121,6 +121,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import mobi.giza.compose.resources.quoted_message_has_link_preview
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -150,6 +153,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.coroutines.delay
 import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.agent_notice_hide_earlier_updates
@@ -303,7 +307,8 @@ fun ChatTranscript(
 
                 val listState = rememberLazyListState()
                 var highlightedMessageId by remember { mutableStateOf<Long?>(null) }
-                LaunchedEffect(highlightedMessageId) {
+                var highlightNonce by remember { mutableIntStateOf(0) }
+                LaunchedEffect(highlightedMessageId, highlightNonce) {
                     if (highlightedMessageId != null) {
                         delay(1500)
                         highlightedMessageId = null
@@ -336,6 +341,7 @@ fun ChatTranscript(
                         newestFirst = true,
                     )
                 }
+                val expandedNoticeRuns = remember { mutableStateMapOf<Long, Boolean>() }
                 val entryIndexByMessageId = remember(collapsedMainEntries) {
                     buildMap {
                         collapsedMainEntries.forEachIndexed { entryIndex, entry ->
@@ -356,33 +362,32 @@ fun ChatTranscript(
                     viewModel.searchQuery,
                     viewModel.participants,
                 ) {
-                    val query = viewModel.searchQuery.trim()
-                    if (!viewModel.isSearchOpen || query.isEmpty()) {
+                    if (!viewModel.isSearchOpen) {
                         emptyList()
                     } else {
-                        collapsedMainEntries.mapIndexedNotNull { entryIndex, entry ->
-                            val single = entry as? AgentNotices.TranscriptDisplayEntry.Single
-                                ?: return@mapIndexedNotNull null
-                            if (ChatReplies.matchesSearchQuery(single.message, query, viewModel::nameFor)) {
-                                entryIndex to single.message.chatMessage.id
-                            } else {
-                                null
-                            }
-                        }
+                        ChatReplies.findSearchMatches(
+                            entries = collapsedMainEntries,
+                            query = viewModel.searchQuery,
+                            resolveName = viewModel::nameFor,
+                        )
                     }
                 }
-                var activeMatchCursor by remember(viewModel.searchQuery, viewModel.isSearchOpen) {
-                    mutableIntStateOf(0)
+                var anchoredSearchMessageId by remember(viewModel.searchQuery, viewModel.isSearchOpen) {
+                    mutableStateOf<Long?>(null)
                 }
-                val safeMatchCursor = if (searchMatches.isEmpty()) {
-                    0
-                } else {
-                    activeMatchCursor.coerceIn(searchMatches.indices)
-                }
-                val activeSearchMatchMessageId = searchMatches.getOrNull(safeMatchCursor)?.second
-                LaunchedEffect(viewModel.isSearchOpen, searchMatches, safeMatchCursor) {
-                    val target = searchMatches.getOrNull(safeMatchCursor) ?: return@LaunchedEffect
-                    listState.animateScrollToItem(leadingHeaderCount + target.first)
+                val safeMatchCursor = ChatReplies.resolveSearchMatchIndex(
+                    matches = searchMatches,
+                    anchoredMessageId = anchoredSearchMessageId,
+                )
+                val activeSearchMatch = searchMatches.getOrNull(safeMatchCursor)
+                val activeSearchMatchMessageId = activeSearchMatch?.messageId
+                LaunchedEffect(viewModel.isSearchOpen, activeSearchMatch, leadingHeaderCount) {
+                    val target = activeSearchMatch ?: return@LaunchedEffect
+                    anchoredSearchMessageId = target.messageId
+                    if (target.insideEarlierNoticeRun) {
+                        expandedNoticeRuns[target.entryStableKey] = true
+                    }
+                    listState.animateScrollToItem(leadingHeaderCount + target.entryIndex)
                 }
 
                 val isScrolledUp by remember {
@@ -390,24 +395,33 @@ fun ChatTranscript(
                         listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
                     }
                 }
-                val newestStableKey = collapsedMainEntries.firstOrNull()?.stableKey
-                var baselineKeyWhileAtBottom by remember { mutableStateOf(newestStableKey) }
-                val unreadWhileScrolledUp by remember(collapsedMainEntries, isScrolledUp, baselineKeyWhileAtBottom) {
+                var baselineInitialized by remember { mutableStateOf(false) }
+                var baselineMessageIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+                var baselineNewestCreatedAt by remember { mutableStateOf<Instant?>(null) }
+                val unreadWhileScrolledUp by remember(
+                    visibleMainMessages,
+                    isScrolledUp,
+                    baselineInitialized,
+                    baselineMessageIds,
+                    baselineNewestCreatedAt,
+                ) {
                     derivedStateOf {
-                        if (!isScrolledUp) {
+                        if (!isScrolledUp || !baselineInitialized) {
                             0
                         } else {
-                            val baseline = baselineKeyWhileAtBottom ?: return@derivedStateOf 0
-                            val idx = collapsedMainEntries.indexOfFirst { it.stableKey == baseline }
-                            if (idx > 0) idx else if (idx == 0 || collapsedMainEntries.isEmpty()) 0 else 1
+                            ChatReplies.countUnreadSinceBaseline(
+                                visibleMessages = visibleMainMessages,
+                                baselineMessageIds = baselineMessageIds,
+                                baselineNewestCreatedAt = baselineNewestCreatedAt,
+                            )
                         }
                     }
                 }
-                LaunchedEffect(isScrolledUp, newestStableKey) {
-                    if (!isScrolledUp) {
-                        baselineKeyWhileAtBottom = newestStableKey
-                    } else if (baselineKeyWhileAtBottom == null) {
-                        baselineKeyWhileAtBottom = newestStableKey
+                LaunchedEffect(isScrolledUp, visibleMainMessages) {
+                    if (!isScrolledUp || !baselineInitialized) {
+                        baselineMessageIds = visibleMainMessages.mapTo(mutableSetOf()) { it.chatMessage.id }
+                        baselineNewestCreatedAt = visibleMainMessages.maxOfOrNull { it.chatMessage.createdAt }
+                        baselineInitialized = true
                     }
                 }
 
@@ -419,12 +433,14 @@ fun ChatTranscript(
                         activeMatchIndex = safeMatchCursor,
                         onPreviousMatch = {
                             if (searchMatches.isNotEmpty()) {
-                                activeMatchCursor = (safeMatchCursor + 1) % searchMatches.size
+                                val prevIdx = ChatReplies.stepSearchMatch(searchMatches, safeMatchCursor, delta = -1)
+                                anchoredSearchMessageId = searchMatches[prevIdx].messageId
                             }
                         },
                         onNextMatch = {
                             if (searchMatches.isNotEmpty()) {
-                                activeMatchCursor = (safeMatchCursor - 1 + searchMatches.size) % searchMatches.size
+                                val nextIdx = ChatReplies.stepSearchMatch(searchMatches, safeMatchCursor, delta = +1)
+                                anchoredSearchMessageId = searchMatches[nextIdx].messageId
                             }
                         },
                         onClose = viewModel::closeSearch,
@@ -495,7 +511,6 @@ fun ChatTranscript(
                             delay(waitMs)
                             nowEpochSec = Clock.System.now().epochSeconds
                         }
-                        val expandedNoticeRuns = remember { mutableStateMapOf<Long, Boolean>() }
 
                         Box(modifier = Modifier.fillMaxWidth()) {
                         LazyColumn(
@@ -579,7 +594,19 @@ fun ChatTranscript(
                             ) { entryIndex, entry ->
                                 if (entry is AgentNotices.TranscriptDisplayEntry.AgentNoticeRun) {
                                     val expanded = expandedNoticeRuns[entry.stableKey] == true
-                                    Column(modifier = Modifier.padding(top = MaterialTheme.spacing.space100)) {
+                                    val isNoticeRunSearchMatch = activeSearchMatch?.entryStableKey == entry.stableKey
+                                    Surface(
+                                        modifier = Modifier.padding(top = MaterialTheme.spacing.space100),
+                                        shape = RoundedCornerShape(MaterialTheme.spacing.space75),
+                                        border = if (isNoticeRunSearchMatch) {
+                                            BorderStroke(
+                                                MaterialTheme.spacing.space25,
+                                                MaterialTheme.colorScheme.primary,
+                                            )
+                                        } else {
+                                            null
+                                        },
+                                    ) {
                                         AgentNoticeRunRow(
                                             run = entry,
                                             expanded = expanded,
@@ -1053,6 +1080,7 @@ fun ChatTranscript(
                                                             entryIndexByMessageId[target.chatMessage.id]?.let { targetEntryIndex ->
                                                                 {
                                                                     highlightedMessageId = target.chatMessage.id
+                                                                    highlightNonce++
                                                                     coroutineScope.launch {
                                                                         listState.animateScrollToItem(leadingHeaderCount + targetEntryIndex)
                                                                     }
@@ -1065,6 +1093,7 @@ fun ChatTranscript(
                                                             previewText = quoteSnippet,
                                                             accentColor = quoteAccentColor,
                                                             onClick = onJumpToQuote,
+                                                            hasLinkPreview = quotedMessage?.linkPreview != null,
                                                         )
                                                     }
 
@@ -1073,6 +1102,11 @@ fun ChatTranscript(
                                                             content = localChatMessage.chatMessage.content,
                                                             resolveName = viewModel::nameFor,
                                                         )
+                                                    }
+                                                    // docs/link-previews.md, Phase 4: the preview its sender carried, never fetched here.
+                                                    localChatMessage.linkPreview?.let { preview ->
+                                                        val uriHandler = LocalUriHandler.current
+                                                        LinkPreviewCard(preview = preview, onOpen = { uriHandler.openUri(preview.url) })
                                                     }
 
                                                     Row(
@@ -1925,6 +1959,7 @@ private fun QuotedReplyCard(
     previewText: String,
     accentColor: androidx.compose.ui.graphics.Color,
     onClick: (() -> Unit)?,
+    hasLinkPreview: Boolean = false,
 ) {
     val shape = RoundedCornerShape(MaterialTheme.spacing.space75)
     val containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
@@ -1952,13 +1987,28 @@ private fun QuotedReplyCard(
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
-                Text(
-                    text = previewText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // The quoted message carries a link preview, which the quote does not
+                    // repeat, so the icon says so out loud (docs/link-previews.md, Phase 6).
+                    if (hasLinkPreview) {
+                        Icon(
+                            Icons.Default.Link,
+                            contentDescription = stringResource(Res.string.quoted_message_has_link_preview),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Text(
+                        text = previewText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         }
     }

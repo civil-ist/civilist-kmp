@@ -23,6 +23,7 @@ import mobi.giza.compose.database.model.Participant
 import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.MarmotReindexReport
+import mobi.giza.compose.managers.AccountDevicesActivationResult
 import mobi.giza.compose.managers.MarmotGroupCreation
 import mobi.giza.compose.managers.SubgroupManager
 import mobi.giza.compose.nostr.GroupNostrProfile
@@ -457,6 +458,33 @@ interface ChatRepository {
         threadRootEventId = threadRootEventId,
     )
 
+    /** As above, with the link preview made while it was written. docs/link-previews.md, Phase 5. */
+    suspend fun sendChatMessage(
+        text: String,
+        localChatRoom: LocalChatRoom,
+        messageType: Kind = ChatMessageEvent.KIND,
+        directMessageRecipientPublicKey: HexKey? = null,
+        threadRootEventId: HexKey? = null,
+        replyToEventId: HexKey?,
+        replyToMessageId: Long?,
+        linkPreview: mobi.giza.compose.nostr.LinkPreviews.LinkPreview?,
+    ) = sendChatMessage(
+        text = text,
+        localChatRoom = localChatRoom,
+        messageType = messageType,
+        directMessageRecipientPublicKey = directMessageRecipientPublicKey,
+        threadRootEventId = threadRootEventId,
+        replyToEventId = replyToEventId,
+        replyToMessageId = replyToMessageId,
+    )
+
+    /** An identity's link preview setting. docs/link-previews.md, D7. */
+    fun observeChatPreferences(userPublicKey: HexKey): Flow<mobi.giza.compose.database.model.ChatPreferences> =
+        kotlinx.coroutines.flow.flowOf(mobi.giza.compose.database.model.ChatPreferences(userPublicKey))
+
+    /** Answers the one-time link preview notice; [turnOff] turns previews off as it does. */
+    suspend fun answerLinkPreviewNotice(userPublicKey: HexKey, turnOff: Boolean) = Unit
+
     /** Maps canonical NIP-59 rumor IDs -> local stored `GiftWrapPayload.id` for inbound NIP-17 chat lines. */
     fun observeNip17RumorAliasesByChatRoomId(chatRoomId: String): Flow<Map<HexKey, HexKey>> =
         kotlinx.coroutines.flow.flowOf(emptyMap())
@@ -495,6 +523,15 @@ interface ChatRepository {
      */
     suspend fun sealGiftWrapPayload(giftWrapPayload: GiftWrapPayload, signer: NostrSigner): Boolean =
         throw UnsupportedOperationException("sealGiftWrapPayload(NostrSigner) not implemented")
+
+    /**
+     * When the oldest delivery receipt [publicKey] still owes was written, or null when none is
+     * owed: what the batching window counts from (docs/delivery-receipts.md, R4).
+     */
+    fun observeOldestOwedDeliveryReceipt(publicKey: HexKey): Flow<kotlin.time.Instant?> = emptyFlow()
+
+    /** Queues everything [publicKey] owes as receipts for the sealer. Returns how many were queued. */
+    suspend fun flushDeliveryReceipts(publicKey: HexKey): Int = 0
 
     suspend fun leaveChatRoom(
         localChatRoom: LocalChatRoom,
@@ -629,6 +666,12 @@ interface ChatRepository {
      * new group.
      */
     suspend fun disbandChatRoom(localChatRoom: LocalChatRoom)
+
+    /**
+     * Enables `marmot.group.account-devices.v1` (`0x800d`) for an eligible current-profile room,
+     * either directly by commit or via a governance quorum proposal when governed.
+     */
+    suspend fun activateAccountDevices(localChatRoom: LocalChatRoom): AccountDevicesActivationResult
 
     suspend fun softDeleteChatRoom(
         chatRoom: ChatRoom,
@@ -869,6 +912,9 @@ interface ChatRepository {
             override suspend fun askToBeRepaired(localChatRoom: LocalChatRoom): String? = null
 
             override suspend fun disbandChatRoom(localChatRoom: LocalChatRoom) = Unit
+
+            override suspend fun activateAccountDevices(localChatRoom: LocalChatRoom): AccountDevicesActivationResult =
+                AccountDevicesActivationResult.ACTIVATED
 
             override suspend fun softDeleteChatRoom(
                 chatRoom: ChatRoom,

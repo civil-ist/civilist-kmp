@@ -1,5 +1,12 @@
 # The confederation's key ceremony joins itself
 
+## Current-UI addendum (2026-12-18)
+
+A refused automatic join does not reliably expose its reason. `joinablePlan` keeps only the
+`Either.Right` plan and discards the `Either.Left` explanation, after which the ritual UI shows a
+generic no-ceremony state. “The screen still says why” below is therefore too strong unless that
+reason is propagated in a later change.
+
 Until this change every admin of every group was shown **Join the key ceremony** once every group
 had accepted, and the ceremony could not start its rounds until each of them had pressed it
 ([confederation-without-coordinator.md](./confederation-without-coordinator.md) D8, "Joining is still
@@ -17,7 +24,7 @@ A confederation is different in two ways:
 - **Someone has already agreed, by signature.** Each group's acceptance (9431) is signed by the
   group's own quorum and names the admins it puts forward. The admin is in the roster because their
   group said so, and the proposer's own admin list is in the 9430 its quorum signed.
-- **Every admin must join** ([confederation.md](./confederation.md) D11). An admin who does not tap
+- **Every admin must join** ([confederation.md](./retired/confederation.md) D11). An admin who does not tap
   does not leave the roster. They stall the ceremony for every group until somebody abandons it.
   So the tap had two outcomes: yes, or everyone waits.
 

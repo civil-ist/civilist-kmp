@@ -36,22 +36,23 @@ class ConfederationRoomlessStorageJvmTest {
 
     private val key = KeyPair(ByteArray(32).also { it[0] = 0x5a; it[31] = 1 })
     private val confederation = key.pubKey.toHexKey()
+    private val otherConfederation = KeyPair(ByteArray(32).also { it[0] = 0x5a; it[31] = 2 }).pubKey.toHexKey()
     private val person = "a".repeat(64)
 
-    private suspend fun recorded() = db.confederationCeremonyDao().upsertConfederation(
+    private suspend fun recorded(id: String = confederation) = db.confederationCeremonyDao().upsertConfederation(
         Confederation(
-            id = confederation, publicKey = confederation, proposalId = "b".repeat(64), ceremonyId = "c".repeat(64), name = "Atlas",
+            id = id, publicKey = id, proposalId = "b".repeat(64), ceremonyId = "c".repeat(64), name = "Atlas",
             roster = "", keyState = "", genesis = "", configSeq = 0, rosterHash = "", keyStateHash = "", recoveryPackages = "",
         )
     )
 
-    private fun attempt(id: Char, stage: ConfederationSigningStage) = ConfederationSigningAttempt(
-        id = id.toString().repeat(64), confederationId = confederation, proposerPublicKey = person, userPublicKey = person,
+    private fun attempt(id: Char, stage: ConfederationSigningStage, confederationId: String = confederation) = ConfederationSigningAttempt(
+        id = id.toString().repeat(64), confederationId = confederationId, proposerPublicKey = person, userPublicKey = person,
         eventJson = "{}", stage = stage,
     )
 
-    private fun heard(id: Char, session: Char?, at: Instant) = ConfederationSigningHeard(
-        id = id.toString().repeat(64), confederationId = confederation, sessionId = session?.toString()?.repeat(64),
+    private fun heard(id: Char, session: Char?, at: Instant, confederationId: String = confederation) = ConfederationSigningHeard(
+        id = id.toString().repeat(64), confederationId = confederationId, sessionId = session?.toString()?.repeat(64),
         kind = 30393, pubKey = person, eventJson = "{}", heardAt = at,
     )
 
@@ -83,6 +84,28 @@ class ConfederationRoomlessStorageJvmTest {
         assertEquals(emptyList(), dao.getHeardForSession("2".repeat(64)), "its attempt has ended")
         assertEquals(emptyList(), dao.getHeardForSession("3".repeat(64)), "no attempt here claimed it in a day")
         assertNotNull(dao.getHeardForSession("4".repeat(64)).singleOrNull(), "no attempt yet, but recent: its proposal may still come")
+    }
+
+    @Test
+    fun `attempt lookups heard replay discovery and retention are scoped by confederation`() = runBlocking {
+        recorded()
+        recorded(otherConfederation)
+        val dao = db.confederationCeremonyDao()
+        val session = '8'
+        val now = Instant.fromEpochSeconds(1_800_000_000)
+        dao.upsertAttempt(attempt(session, ConfederationSigningStage.NONCES))
+        dao.insertHeard(heard('a', session, now).copy(kind = 30390))
+        dao.insertHeard(heard('b', session, now, otherConfederation).copy(kind = 30390))
+
+        assertEquals(confederation, dao.getHeardForSession(confederation, session.toString().repeat(64)).single().confederationId)
+        assertEquals(otherConfederation, dao.getHeardForSession(otherConfederation, session.toString().repeat(64)).single().confederationId)
+        assertEquals(listOf(otherConfederation), dao.getUnopenedHeardProposals(30390).map { it.confederationId })
+        assertNull(dao.getAttempt(otherConfederation, session.toString().repeat(64)))
+
+        dao.upsertAttempt(attempt(session, ConfederationSigningStage.FAILED))
+        dao.sweepHeard(now - 1.days)
+        assertEquals(emptyList(), dao.getHeardForSession(confederation, session.toString().repeat(64)))
+        assertEquals(1, dao.getHeardForSession(otherConfederation, session.toString().repeat(64)).size)
     }
 
     @Test

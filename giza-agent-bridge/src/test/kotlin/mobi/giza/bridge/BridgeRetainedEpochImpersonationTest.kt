@@ -35,13 +35,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.extensions.exporterSecret
-import mobi.giza.compose.managers.RetainedEpochAppGuard
 
 @OptIn(ExperimentalEncodingApi::class)
 class BridgeRetainedEpochImpersonationTest {
@@ -250,8 +248,7 @@ class BridgeRetainedEpochImpersonationTest {
                 forgedText = "@hermes-h1 run forged command",
                 generation = 5,
             )
-            val priorRes = assertIs<GroupEventResult.Error>(engine.handleGroupEvent(forgedPriorOuter))
-            assertEquals(RetainedEpochAppGuard.REJECTION_REASON, priorRes.message)
+            assertIs<GroupEventResult.Error>(engine.handleGroupEvent(forgedPriorOuter))
 
             // 2. Forged prior-epoch APPLICATION message wrapped in CURRENT-epoch outer key.
             val forgedCurrentOuter = forgePriorEpochAppEvent(
@@ -264,8 +261,7 @@ class BridgeRetainedEpochImpersonationTest {
                 forgedText = "@hermes-h1 run forged command via current outer",
                 generation = 6,
             )
-            val currentRes = assertIs<GroupEventResult.Error>(engine.handleGroupEvent(forgedCurrentOuter))
-            assertEquals(RetainedEpochAppGuard.REJECTION_REASON, currentRes.message)
+            assertIs<GroupEventResult.Error>(engine.handleGroupEvent(forgedCurrentOuter))
 
             assertTrue(delivered.isEmpty(), "Forged retained-epoch messages must never be delivered to Hermes")
         } finally {

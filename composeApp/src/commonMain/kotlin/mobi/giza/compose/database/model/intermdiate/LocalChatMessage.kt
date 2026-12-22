@@ -63,7 +63,25 @@ data class LocalChatMessage(
         entityColumns = ["chatMessageId"]
     )
     val recipients: List<mobi.giza.compose.database.model.ChatMessageRecipient> = emptyList(),
+
+    /** A link preview carried in a Marmot rumor (docs/link-previews.md, Phase 3). */
+    @Relation(
+        parentColumns = ["marmotInnerEventId"],
+        entityColumns = ["marmotInnerEventId"]
+    )
+    val marmotLinkPreview: mobi.giza.compose.database.model.ChatLinkPreview? = null,
+
+    /** A link preview carried in a NIP-17 rumor. */
+    @Relation(
+        parentColumns = ["giftWrapPayloadId"],
+        entityColumns = ["giftWrapPayloadId"]
+    )
+    val giftWrapLinkPreview: mobi.giza.compose.database.model.ChatLinkPreview? = null,
 ) {
+    /** The preview to draw under this line, from whichever rumor it came in. */
+    val linkPreview: mobi.giza.compose.database.model.ChatLinkPreview?
+        get() = marmotLinkPreview ?: giftWrapLinkPreview
+
     /**
      * True when no relay accepted this message and every queued broadcast request ended in a
      * terminal [BroadcastStatus.REJECTED] refusal (e.g., `blocked:`, `invalid:`, `restricted:`).
