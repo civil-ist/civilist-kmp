@@ -1,5 +1,7 @@
 package mobi.giza.compose.ui.composable.widgets.chat
 
+import mobi.giza.compose.ui.composable.widgets.EmptyState
+import mobi.giza.compose.resources.notes_to_self_empty
 import mobi.giza.compose.ui.composable.DisappearsIcon
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.foundation.BorderStroke
@@ -242,6 +244,7 @@ fun ChatTranscript(
                         .firstOrNull { it.chatMessage.id == shownId }
                         ?.let { shown ->
                             MessageInfoSheet(
+                                isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
                                 message = shown,
                                 nameFor = { viewModel.nameFor(it) },
                                 onSendAgain = {
@@ -398,7 +401,15 @@ fun ChatTranscript(
                     verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space125)
                 ) {
 
-                    if (chatRoomDetailMessageListUIState.chatMessageList.isEmpty()) {
+                    if (chatRoomDetailMessageListUIState.chatMessageList.isEmpty() && viewModel.localChatRoom.isNotesToSelf) {
+                        // Says what notes to self are and where they live, before the first one
+                        // (docs/notes-to-self.md, D5). No more than that: it promises nothing a
+                        // relay that forgets would break.
+                        EmptyState(
+                            message = stringResource(Res.string.notes_to_self_empty),
+                            icon = Icons.Default.Lock,
+                        )
+                    } else if (chatRoomDetailMessageListUIState.chatMessageList.isEmpty()) {
                         Spacer(
                             modifier = Modifier.height(MaterialTheme.spacing.space250)
                         )
@@ -1034,7 +1045,10 @@ fun ChatTranscript(
                                                         )
                                                         localChatMessage.chatMessage.expiresAt?.let { DisappearsIcon(it) }
                                                         if (localChatMessage.chatMessage.isUserMessage) {
-                                                            DeliveryStatusIcon(localChatMessage.deliveryStatus)
+                                                            DeliveryStatusIcon(
+                                                                localChatMessage.deliveryStatus,
+                                                                isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
+                                                            )
                                                         }
 
                                                     }

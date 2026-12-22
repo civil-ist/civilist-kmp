@@ -75,6 +75,7 @@ import mobi.giza.compose.repository.DkgRepository
 import mobi.giza.compose.repository.FrostSigningRepository
 import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
 import mobi.giza.compose.ui.composable.widgets.Decorative
+import mobi.giza.compose.nostr.NotesToSelf
 import mobi.giza.compose.ui.composable.widgets.EmptyState
 import mobi.giza.compose.ui.theme.breakpoint
 import mobi.giza.compose.ui.theme.listPaneWidthFor
@@ -379,7 +380,19 @@ fun HomeScreen(
                             onNavigateToChatRoomCreation = onNavigateToChatRoomCreation,
                             onStartDirectMessageChatWithNpub = {
                                 openNpubDialog.value = true
-                            }
+                            },
+                            onOpenNotesToSelf = {
+                                // The chat list stood the room up when it opened.
+                                NotesToSelf.roomIdOrNull(activeUserPublicKey)?.let { notesRoomId ->
+                                    onOpenChatRoom(
+                                        ChatRoomMessagingRoute(
+                                            activeUserPublicKey = activeUserPublicKey,
+                                            chatRoomId = notesRoomId,
+                                            relayHint = null,
+                                        )
+                                    )
+                                }
+                            },
                         )
                     }
 

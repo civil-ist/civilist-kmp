@@ -55,4 +55,14 @@ class NotesToSelfTest {
         assertEquals(HOUR, DisappearingMessages.policyFor(HOUR, DAY, isNotesToSelf = true))
         assertEquals(DAY, DisappearingMessages.policyFor(null, DAY, isNotesToSelf = false))
     }
+
+    @Test
+    fun `the notes room is pinned first and the rest keep their order`() {
+        fun room(id: String) = mobi.giza.compose.database.model.intermdiate.LocalChatRoom(chatRoom = nip17Room(id))
+        val a = room(ChatRoom.deriveChatRoomId(setOf(user, alice)))
+        val b = room("b".repeat(64))
+        val notes = room(NotesToSelf.roomIdFor(user))
+        assertEquals(listOf(notes, a, b), NotesToSelf.pinnedFirst(listOf(a, b, notes)).toList())
+        assertEquals(listOf(a, b), NotesToSelf.pinnedFirst(listOf(a, b)))
+    }
 }

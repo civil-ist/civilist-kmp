@@ -434,6 +434,32 @@ and the restore are not run here. They move to the Phase 7 device run.
 **Done when:** `./gradlew :composeApp:m3Audit` passes with no new budget used, every state can be
 reached from a fixture, and the room works in the two-pane layout.
 
+**Built.**
+
+- **The list.** `ChatRoomListViewModel.initiate` stands the notes room up with
+  `createNip17ChatRoom(user, [])`, which is local and idempotent, so the room is always in the
+  list. `NotesToSelf.pinnedFirst` puts it on top with a stable sort. Its preview drops "You:",
+  and while it is empty it reads "Only you can read these". **Different from the plan:** the
+  row is a real room from the first launch, rather than a placeholder that creates the room on
+  tap. One code path draws it, and a room is all a placeholder would have made anyway.
+- **The sheet.** `NewChatBottomSheetDialog` has a "Notes to self" item. It opens the room
+  through the home screen's `onOpenChatRoom`, so on a wide window it opens in the detail pane.
+- **The room.** Its title comes from Phase 1. An empty notes room shows `EmptyState` with the D5
+  sentence and a lock icon, in place of the generic "no messages" line.
+- **Details.** `ChatRoomDetailScreen` returns early for a notes room into `NotesToSelfDetail`:
+  the disappearing setting, a "Where notes are kept" row, and the D5 sentence. Nothing of a
+  group is composed.
+- **Ticks.** `DeliveryStatusIcon(…, isNotesToSelf)` and `MessageInfoSheetContent(…,
+  isNotesToSelf)` say Saving, Saved and Not saved. The sheet leaves out the recipients section
+  and keeps the relays, which list every attempt, because a note has no recipients. **Send
+  again** is unchanged.
+- **Not built:** a view-model test for each of the room's four states. The notes room uses the
+  messaging screen's own states, which are already tested. Only the empty state is new, and
+  `NotesToSelfScreensJvmTest` does not reach it, because the transcript needs a live view model.
+- Tests: `NotesToSelfScreensJvmTest`, which checks that the details show the setting and storage
+  and no members or leave action, and that the info sheet says Saved with no recipients.
+  `NotesToSelfTest` covers the pinning. `m3-audit`, `brand-audit` and `wallet-audit` pass.
+
 ### Phase 4: delete a note
 
 - `NotesToSelf.deletionTags(rumorId)`, and the kind 5 send through the normal path. Its expiry

@@ -20,6 +20,7 @@ import mobi.giza.compose.database.model.title
 import mobi.giza.compose.nostr.NotesToSelf
 import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.notes_to_self
+import mobi.giza.compose.resources.notes_to_self_preview_empty
 import org.jetbrains.compose.resources.stringResource
 
 data class LocalChatRoom(
@@ -121,7 +122,8 @@ data class LocalChatRoom(
     @Composable
     fun RenderChatRoomLastMessageText() {
         Text(
-            text = lastChatMessagePreviewText() ?: "No messages yet",
+            text = lastChatMessagePreviewText()
+                ?: if (isNotesToSelf) stringResource(Res.string.notes_to_self_preview_empty) else "No messages yet",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -200,6 +202,8 @@ data class LocalChatRoom(
         )
 
         return when {
+            // Every note is the user's own, so "You:" would only be noise.
+            isNotesToSelf -> preview
             lastChatMessage.isUserMessage -> "You: $preview"
             isGroup -> "${nameFor(lastChatMessage.senderPublicKey)}: $preview"
             else -> preview

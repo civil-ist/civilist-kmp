@@ -3,6 +3,7 @@ package mobi.giza.compose.nostr
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.concurrent.Volatile
 import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 
 /**
  * A profile's notes to self: the NIP-17 room whose only member is the profile itself.
@@ -34,6 +35,12 @@ object NotesToSelf {
     }
 
     /**
+     * [roomIdFor], or null for a key that is not a point on the curve. Nothing that holds such a
+     * key can have written a note, so the question "is this its notes room" is simply no.
+     */
+    fun roomIdOrNull(userPublicKey: HexKey): HexKey? = runCatching { roomIdFor(userPublicKey) }.getOrNull()
+
+    /**
      * Whether [chatRoom] is its owner's notes to self (Phase 0, check 2).
      *
      * A NIP-17 room's id is derived from its member set, so the id alone says the members are
@@ -42,7 +49,7 @@ object NotesToSelf {
      * `mlsGroupState` clause says so outright rather than leaning on that.
      */
     fun isNotesToSelf(chatRoom: ChatRoom): Boolean =
-        chatRoom.mlsGroupState == null && chatRoom.id.equals(roomIdFor(chatRoom.userPublicKey), ignoreCase = true)
+        chatRoom.mlsGroupState == null && chatRoom.id.equals(roomIdOrNull(chatRoom.userPublicKey), ignoreCase = true)
 
     /**
      * Whom a rumor in a room of [memberPublicKeys] is addressed to (D2): everyone but the sender,
@@ -55,4 +62,10 @@ object NotesToSelf {
         val others = memberPublicKeys.filterNot { it.equals(userPublicKey, ignoreCase = true) }.distinct()
         return others.ifEmpty { listOf(userPublicKey) }
     }
+
+    /**
+     * [rooms] with the notes room first and the rest in the order given (D10). A stable sort, so
+     * the chat list's own order -- newest activity first -- is untouched below it.
+     */
+    fun pinnedFirst(rooms: List<LocalChatRoom>): List<LocalChatRoom> = rooms.sortedBy { if (it.isNotesToSelf) 0 else 1 }
 }
