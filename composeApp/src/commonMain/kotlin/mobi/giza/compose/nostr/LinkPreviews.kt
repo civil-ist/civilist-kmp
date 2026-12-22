@@ -101,6 +101,17 @@ object LinkPreviews {
     fun firstPreviewableUrl(content: String): String? =
         ChatMarkdown.linkedUrls(content).firstOrNull(::isPreviewable)
 
+    /**
+     * What the chat list shows for a line: its preview's title when the line is nothing but
+     * the one link, which is all a reader would otherwise see of it; the words otherwise.
+     * docs/link-previews.md, Phase 6.
+     */
+    fun chatListText(content: String, previewTitle: String?): String {
+        if (previewTitle.isNullOrBlank()) return content
+        val links = ChatMarkdown.linkedUrls(content)
+        return if (links.size == 1 && content.trim() == links.single()) previewTitle else content
+    }
+
     /** The domain a card shows: always the URL's own host, never anything the sender said. D5.4. */
     fun displayHost(url: String): String? =
         ChatMarkdown.extractUrlHostOrNull(url)?.removePrefix("www.")

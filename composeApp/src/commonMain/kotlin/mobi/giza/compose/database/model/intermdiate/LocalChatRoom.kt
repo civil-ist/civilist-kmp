@@ -187,7 +187,10 @@ data class LocalChatRoom(
         } > 1
 
         val preview = mobi.giza.compose.nostr.ChatMentions.replaceMentionsPlainText(
-            text = lastChatMessage.content,
+            text = mobi.giza.compose.nostr.LinkPreviews.chatListText(
+                lastChatMessage.content,
+                lastChatMessage.linkPreviewTitle,
+            ),
             resolveName = ::nameFor,
         )
 

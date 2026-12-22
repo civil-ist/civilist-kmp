@@ -400,6 +400,7 @@ fun ChatThreadPanel(
                     viewModel = viewModel,
                     activeUserPublicKey = activeUserPublicKey,
                     textFieldState = threadTextFieldState,
+                    linkPreviews = viewModel.threadLinkPreviewComposer,
                     directMessageRecipient = null,
                     placeholderText = stringResource(Res.string.thread_reply_placeholder),
                     onSend = {

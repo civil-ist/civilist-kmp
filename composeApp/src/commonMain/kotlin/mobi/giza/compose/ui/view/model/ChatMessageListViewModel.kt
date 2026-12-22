@@ -111,6 +111,12 @@ class ChatMessageListViewModel(
         fetch = { url -> mobi.giza.compose.network.LinkPreviewFetcher.shared.fetch(url) },
     )
 
+    /** The thread pane's own, so a draft in each keeps its own preview (Phase 6). */
+    val threadLinkPreviewComposer = mobi.giza.compose.ui.view.state.LinkPreviewComposer(
+        scope = viewModelScope,
+        fetch = { url -> mobi.giza.compose.network.LinkPreviewFetcher.shared.fetch(url) },
+    )
+
     /** Whether the one-time notice that the site sees this device's IP address is still due (D7). */
     var linkPreviewNoticeDue: Boolean by mutableStateOf(false)
         private set
@@ -121,6 +127,7 @@ class ChatMessageListViewModel(
                 val canFetch = mobi.giza.compose.network.LinkPreviewFetcher.availability() ==
                     mobi.giza.compose.network.LinkPreviewFetcher.Availability.Available
                 linkPreviewComposer.setEnabled(preferences.generateLinkPreviews && canFetch)
+                threadLinkPreviewComposer.setEnabled(preferences.generateLinkPreviews && canFetch)
                 linkPreviewNoticeDue = !preferences.linkPreviewNoticeAnswered
             }
         }
@@ -129,7 +136,10 @@ class ChatMessageListViewModel(
     /** The notice's two buttons: *Turn off* ([turnOff]) or *OK*. Either way it is not shown again. */
     fun answerLinkPreviewNotice(turnOff: Boolean) {
         linkPreviewNoticeDue = false
-        if (turnOff) linkPreviewComposer.setEnabled(false)
+        if (turnOff) {
+            linkPreviewComposer.setEnabled(false)
+            threadLinkPreviewComposer.setEnabled(false)
+        }
         viewModelScope.launch(Dispatchers.IO) {
             chatRepository.answerLinkPreviewNotice(localChatRoom.chatRoom.userPublicKey, turnOff)
         }
@@ -783,7 +793,9 @@ class ChatMessageListViewModel(
         val normalizedRoot = ChatThreads.normalizeEventIdOrNull(rootEventId) ?: return
         if (textFieldState.text.isNotBlank()) {
             val text = textFieldState.text.toString()
+            val linkPreview = threadLinkPreviewComposer.previewFor(text)
             textFieldState.clearText()
+            threadLinkPreviewComposer.clear()
 
             viewModelScope.launch(Dispatchers.IO) {
                 chatRepository.sendChatMessage(
@@ -791,6 +803,9 @@ class ChatMessageListViewModel(
                     localChatRoom = localChatRoom,
                     directMessageRecipientPublicKey = null,
                     threadRootEventId = normalizedRoot,
+                    replyToEventId = null,
+                    replyToMessageId = null,
+                    linkPreview = linkPreview,
                 )
             }
         }

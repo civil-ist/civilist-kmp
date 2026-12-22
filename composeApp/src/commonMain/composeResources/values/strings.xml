@@ -1046,6 +1046,7 @@
     <string name="copy_message">Copy message</string>
     <string name="link_preview_description">Link preview: %1$s, %2$s</string>
     <string name="remove_link_preview">Remove link preview</string>
+    <string name="quoted_message_has_link_preview">Has a link preview</string>
     <string name="link_preview_ip_notice">The site can see your IP address when a preview is made.</string>
     <string name="link_preview_turn_off">Turn off</string>
     <string name="link_preview_ok">OK</string>

@@ -8,6 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.GizaDatabase
@@ -147,5 +148,21 @@ class LinkPreviewIngestJvmTest {
 
         db.marmotInnerEventDao().deleteById(id)
         assertNull(db.chatMessageDao().getLinkPreview(id))
+    }
+
+    @Test
+    fun `the chat list names a link-only line by its preview, and search finds the title`() = runBlocking<Unit> {
+        seedRoom()
+        val id = "8".repeat(64)
+        marmotRumor(id, ChatEvent.KIND, arrayOf(previewTag), content = url)
+        db.chatMessageDao().upsert(line(marmotInnerEventId = id, content = url))
+
+        val room = assertNotNull(db.chatRoomDao().findChatRoomById(room))
+        assertEquals("The title", room.lastChatMessage?.linkPreviewTitle)
+        assertEquals("The title", room.lastChatMessagePreviewText())
+
+        val message = transcript().single()
+        assertTrue(mobi.giza.compose.nostr.ChatReplies.matchesSearchQuery(message, "the TITLE", resolveName = { it }))
+        kotlin.test.assertFalse(mobi.giza.compose.nostr.ChatReplies.matchesSearchQuery(message, "nowhere", resolveName = { it }))
     }
 }

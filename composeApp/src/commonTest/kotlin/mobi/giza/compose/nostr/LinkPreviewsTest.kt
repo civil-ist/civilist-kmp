@@ -234,4 +234,12 @@ class LinkPreviewsTest {
         assertNotNull(fitted)
         assertNull(fitted.image)
     }
+
+    @Test
+    fun `the chat list shows the title only for a line that is nothing but its link`() {
+        assertEquals("The title", LinkPreviews.chatListText("  $url ", "The title"))
+        assertEquals(content, LinkPreviews.chatListText(content, "The title"), "words beside the link are kept")
+        assertEquals(url, LinkPreviews.chatListText(url, null))
+        assertEquals("$url $url", LinkPreviews.chatListText("$url $url", "The title"))
+    }
 }

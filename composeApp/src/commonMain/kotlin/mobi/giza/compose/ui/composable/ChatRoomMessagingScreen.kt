@@ -457,7 +457,7 @@ fun ChatRoomMessagingScreen(
                                 viewModel = chatMessageListViewModel,
                                 activeUserPublicKey = activeUserPublicKey,
                                 textFieldState = textFieldState,
-                                withLinkPreview = true,
+                                linkPreviews = chatMessageListViewModel.linkPreviewComposer,
                                 directMessageRecipient = directMessageRecipient,
                                 placeholderText = if (directMessageRecipient != null) {
                                     stringResource(
@@ -649,7 +649,7 @@ internal fun ChatMessageComposer(
     directMessageRecipient: Participant?,
     placeholderText: String,
     onSend: () -> Unit,
-    withLinkPreview: Boolean = false,
+    linkPreviews: mobi.giza.compose.ui.view.state.LinkPreviewComposer? = null,
 ) {
     Column(
         modifier = Modifier
@@ -751,8 +751,7 @@ internal fun ChatMessageComposer(
 
         // The preview of the first link in the draft (docs/link-previews.md, D9): under the
         // reply banner, above the field.
-        if (withLinkPreview) {
-            val linkPreviews = viewModel.linkPreviewComposer
+        if (linkPreviews != null) {
             LaunchedEffect(textFieldState, linkPreviews) {
                 snapshotFlow { textFieldState.text.toString() }.collect { linkPreviews.onTextChanged(it) }
             }
