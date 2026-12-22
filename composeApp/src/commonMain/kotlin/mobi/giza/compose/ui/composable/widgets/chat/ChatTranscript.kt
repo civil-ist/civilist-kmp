@@ -2,6 +2,7 @@ package mobi.giza.compose.ui.composable.widgets.chat
 
 import mobi.giza.compose.ui.composable.widgets.EmptyState
 import mobi.giza.compose.resources.notes_to_self_empty
+import mobi.giza.compose.ui.composable.ClipboardExpiry
 import mobi.giza.compose.resources.cancel
 import mobi.giza.compose.resources.notes_to_self_delete
 import mobi.giza.compose.resources.notes_to_self_delete_body
@@ -876,6 +877,9 @@ fun ChatTranscript(
                                             resolveName = viewModel::nameFor,
                                         )
                                         clipboardManager.setText(AnnotatedString(plain))
+                                        // A note to self is where people keep what they would not
+                                        // leave lying on a clipboard (docs/notes-to-self.md, D9).
+                                        if (viewModel.localChatRoom.isNotesToSelf) ClipboardExpiry.clearLater(clipboardManager, plain)
                                         viewModel.openMessageActions(null)
                                         coroutineScope.launch {
                                             snackbarHostState.currentSnackbarData?.dismiss()

@@ -522,6 +522,32 @@ per table, as disappearing-messages did for the sweeper).
 **Done when:** with a lock on, opening notes after the app was backgrounded asks for it, a
 screenshot on Android is blocked, and the app switcher shows no note text on Android or iOS.
 
+**Partly built.** The lock is not built, because Giza has no lock to ask for:
+
+- `UserPrefs.getLockBiometricsEnabled` and `getLockPinEnabled` are read at startup and written
+  nowhere.
+- The startup screen's prompt is the placeholder "Lock prompt coming soon.", with the biometric
+  code commented out.
+
+A "Lock notes to self" setting that is hidden whenever no lock exists would never be seen, and
+re-authenticating against nothing would be dead code. The lock and the "Locked" chat-list preview
+wait on an app lock, which is a plan of its own. When that lands, this gate is a
+`DisposableEffect` on the notes room and one row in its details.
+
+What is built:
+
+- `KeepOffScreenCaptures()` (expect/actual, in `ui/composable/widgets`):
+  - Android sets `FLAG_SECURE` while the notes room is composed. It counts callers per activity,
+    so overlapping screens never clear the flag early.
+  - iOS is a no-op for now. The app-switcher cover needs a resign-active observer and a cover
+    view, and this was written on Linux, where the iOS target cannot be compiled. Shipping
+    untested iOS code would risk breaking the iOS build.
+  - Desktop has nothing to call.
+- Copying a note goes through `ClipboardExpiry.clearLater`, as `GroupSecretScreen` does.
+- Notes never notify (Phase 2), so no text reaches the notification shade.
+- Checked: `compileDebugKotlinAndroid` and `compileKotlinJvm`. Blocking an Android screenshot is a
+  device check and moves to Phase 7.
+
 ### Phase 6: save to notes to self
 
 - The menu item in `ChatTranscript`'s message `DropdownMenu`, offered per D11. Its absence on an
