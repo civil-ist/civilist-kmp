@@ -234,10 +234,30 @@ class GizaRuntime(
      */
     val disappearing: Job by lazy {
         ioScope.launch {
-            DisappearingMessageSweeper.run(auxDatabaseManager.auxDatabase, ProtocolRetention) { swept ->
-                notificationDispatcher.withdraw(swept.messageIds)
-            }
+            DisappearingMessageSweeper.run(
+                database = auxDatabaseManager.auxDatabase,
+                retention = ProtocolRetention,
+                onSwept = { swept -> notificationDispatcher.withdraw(swept.messageIds) },
+                alongside = { now -> attachmentSweeper.sweep(now) },
+            )
         }
+    }
+
+    /**
+     * What a file in chat leaves behind when its message expires or its seeding ends
+     * (docs/p2p-media-webtorrent.md, Phase 7), swept on the disappearing-messages clock. No engine
+     * is wired to the runtime yet, so there is no torrent to stop and no ciphertext directory; the
+     * decrypted files, this device's Blossom copies and the rows still go.
+     */
+    private val attachmentSweeper: mobi.giza.compose.nostr.media.AttachmentSweeper by lazy {
+        val uploader = mobi.giza.compose.nostr.media.BlossomUploader(io.ktor.client.HttpClient())
+        mobi.giza.compose.nostr.media.AttachmentSweeper(
+            attachments = auxDatabaseManager.auxDatabase.chatAttachmentDao(),
+            directory = null,
+            deleteFile = { path -> okio.FileSystem.SYSTEM.delete(with(okio.Path.Companion) { path.toPath() }, mustExist = false) },
+            deleteBlossom = uploader::delete,
+            stopTorrent = null,
+        )
     }
 
     /**

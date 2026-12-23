@@ -87,7 +87,13 @@ object DisappearingMessageSweeper {
      * expiry is observed, so a message stamped to go in five minutes is not left for an hour; a
      * sweep that deletes something changes that table and starts the wait again.
      */
-    suspend fun run(database: GizaDatabase, retention: PayloadRetention, onSwept: suspend (Swept) -> Unit) {
+    suspend fun run(
+        database: GizaDatabase,
+        retention: PayloadRetention,
+        onSwept: suspend (Swept) -> Unit,
+        /** Runs after every sweep, on the same clock: what files in chat leave behind (docs/p2p-media-webtorrent.md, Phase 7). */
+        alongside: suspend (Instant) -> Unit = {},
+    ) {
         database.disappearingDao().observeNextPayloadExpiry().collectLatest { next ->
             next?.let { due ->
                 val wait = due - Clock.System.now()
@@ -97,6 +103,8 @@ object DisappearingMessageSweeper {
                 runCatching { sweep(database, retention) }
                     .onSuccess { if (!it.isEmpty) onSwept(it) }
                     .onFailure { logger.e("Sweep failed", it) }
+                runCatching { alongside(Clock.System.now()) }
+                    .onFailure { logger.e("Attachment sweep failed", it) }
                 delay(PERIOD)
             }
         }

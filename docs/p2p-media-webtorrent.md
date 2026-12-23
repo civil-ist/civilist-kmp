@@ -703,7 +703,23 @@ Built on 2026-12-24, but for the worker that drains pending rows into the fetche
 - **An admin can turn on "Allow peer-to-peer files"** for a group, which proposes the policy
   component with `webtorrent-v1` added.
 
-### Phase 8: the screens
+Lifetimes built on 2026-12-24; the group-policy switch is not built.
+
+- **`ChatAttachment.messageExpiresAt`** keeps the carrying message's expiry: the rumor's in a
+  NIP-17 room, the kind-445 event's (the group's retention) in a Marmot room, and the sender's own
+  when it sends. Schema 66 is regenerated again, still unshipped.
+- **`AttachmentSweeper`** runs two passes. When the message has expired, everything goes: the
+  torrent stops and its ciphertext is deleted, the decrypted file is deleted, a Blossom copy this
+  device uploaded is deleted with its stored key on the server its URL names, and the row goes.
+  When only the seeding cap has passed, the torrent stops and its ciphertext goes, and the file
+  stays with its message. A copy someone else uploaded is theirs to delete.
+- **It runs on the disappearing-messages clock**, through `DisappearingMessageSweeper.run`'s new
+  `alongside`, so it wakes when a message falls due and every hour besides. Until the engine is
+  wired to the runtime there is no torrent to stop and no ciphertext directory, and the sweeper
+  is built without them.
+
+A message a person deletes by hand does not yet take its attachment with it: that wants a hook
+in the delete path, not a clock.
 
 - **The composer's attach button.**
 - **The attachment in a bubble,** with its states from D13.

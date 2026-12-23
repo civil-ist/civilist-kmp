@@ -1988,7 +1988,10 @@ abstract class NostrDao(
             var dispatchFailed = false
             mobi.giza.compose.extensions.parseEventQuietlyOrNull(groupEventResult.innerEventJson)
                 ?.let { innerEvent ->
-                    recordGroupAttachments(localChatRoom.chatRoom.id, innerEvent, groupEventResult.epoch)
+                    recordGroupAttachments(
+                        localChatRoom.chatRoom.id, innerEvent, groupEventResult.epoch,
+                        groupEvent.expiration()?.let { kotlin.time.Instant.fromEpochSeconds(it) },
+                    )
                     try {
                         beforeProtocolDispatchForTest?.invoke(innerEvent)
                         dispatchProtocolInnerEvent(
@@ -3194,7 +3197,12 @@ abstract class NostrDao(
      * message the sender's own device sent keeps the row it wrote, and a failure here never fails
      * the message.
      */
-    internal suspend fun recordGroupAttachments(chatRoomId: String, innerEvent: com.vitorpamplona.quartz.nip01Core.core.Event, epoch: Long) {
+    internal suspend fun recordGroupAttachments(
+        chatRoomId: String,
+        innerEvent: com.vitorpamplona.quartz.nip01Core.core.Event,
+        epoch: Long,
+        messageExpiresAt: kotlin.time.Instant? = null,
+    ) {
         if (innerEvent.kind != com.vitorpamplona.quartz.nipC7Chats.ChatEvent.KIND) return
         if (innerEvent.tags.none { it.isNotEmpty() && it[0] == "imeta" }) return
         try {
@@ -3204,6 +3212,7 @@ abstract class NostrDao(
                 tags = innerEvent.tags,
                 epoch = epoch,
                 sentAt = kotlin.time.Instant.fromEpochSeconds(innerEvent.createdAt),
+                messageExpiresAt = messageExpiresAt,
             ).forEach { database.chatAttachmentDao().insertIfAbsent(it) }
         } catch (e: CancellationException) {
             throw e
@@ -3227,6 +3236,7 @@ abstract class NostrDao(
                 content = payload.content,
                 tags = payload.tags,
                 sentAt = payload.createdAt,
+                messageExpiresAt = payload.expiresAt,
             )?.let { database.chatAttachmentDao().insertIfAbsent(it) }
         } catch (e: CancellationException) {
             throw e

@@ -32,6 +32,13 @@ interface ChatAttachmentDao {
     @Query("SELECT * FROM ChatAttachment WHERE seedingEndsAt IS NOT NULL AND seedingEndsAt <= :now")
     suspend fun getSeedingEnded(now: Instant): List<ChatAttachment>
 
+    /** Attachments whose message has expired: everything of theirs goes (D9). */
+    @Query("SELECT * FROM ChatAttachment WHERE messageExpiresAt IS NOT NULL AND messageExpiresAt <= :now")
+    suspend fun getMessageExpired(now: Instant): List<ChatAttachment>
+
+    @Query("DELETE FROM ChatAttachment WHERE messageEventId = :messageEventId AND position = :position")
+    suspend fun delete(messageEventId: HexKey, position: Int)
+
     @Upsert
     suspend fun upsert(attachment: ChatAttachment)
 

@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 66,
-    "identityHash": "abe3a514162fe4adde08da2bfdd63034",
+    "identityHash": "83b9efae8d2e2a2318e3053404f3a228",
     "entities": [
       {
         "tableName": "BroadcastNostrEventReceipt",
@@ -773,7 +773,7 @@
       },
       {
         "tableName": "ChatAttachment",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`messageEventId` TEXT NOT NULL, `position` INTEGER NOT NULL, `chatRoomId` TEXT NOT NULL, `isOwn` INTEGER NOT NULL, `scheme` TEXT NOT NULL, `mediaType` TEXT NOT NULL, `filename` TEXT NOT NULL, `plaintextSha256` TEXT NOT NULL, `ciphertextSha256` TEXT NOT NULL, `nonceHex` TEXT NOT NULL, `dim` TEXT, `thumbhash` TEXT, `epoch` INTEGER, `infoHash` TEXT, `torrentFile` BLOB, `blossomUrl` TEXT, `blossomUploadKeyHex` TEXT, `blossomFailed` INTEGER NOT NULL, `localPath` TEXT, `state` TEXT NOT NULL, `sentAt` INTEGER NOT NULL, `seedingEndsAt` INTEGER, PRIMARY KEY(`messageEventId`, `position`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`messageEventId` TEXT NOT NULL, `position` INTEGER NOT NULL, `chatRoomId` TEXT NOT NULL, `isOwn` INTEGER NOT NULL, `scheme` TEXT NOT NULL, `mediaType` TEXT NOT NULL, `filename` TEXT NOT NULL, `plaintextSha256` TEXT NOT NULL, `ciphertextSha256` TEXT NOT NULL, `nonceHex` TEXT NOT NULL, `dim` TEXT, `thumbhash` TEXT, `epoch` INTEGER, `infoHash` TEXT, `torrentFile` BLOB, `blossomUrl` TEXT, `blossomUploadKeyHex` TEXT, `blossomFailed` INTEGER NOT NULL, `localPath` TEXT, `state` TEXT NOT NULL, `sentAt` INTEGER NOT NULL, `seedingEndsAt` INTEGER, `messageExpiresAt` INTEGER, PRIMARY KEY(`messageEventId`, `position`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "messageEventId",
@@ -897,6 +897,11 @@
             "fieldPath": "seedingEndsAt",
             "columnName": "seedingEndsAt",
             "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "messageExpiresAt",
+            "columnName": "messageExpiresAt",
+            "affinity": "INTEGER"
           }
         ],
         "primaryKey": {
@@ -933,6 +938,15 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_ChatAttachment_seedingEndsAt` ON `${TABLE_NAME}` (`seedingEndsAt`)"
+          },
+          {
+            "name": "index_ChatAttachment_messageExpiresAt",
+            "unique": false,
+            "columnNames": [
+              "messageExpiresAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_ChatAttachment_messageExpiresAt` ON `${TABLE_NAME}` (`messageExpiresAt`)"
           }
         ],
         "foreignKeys": [
@@ -8572,7 +8586,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'abe3a514162fe4adde08da2bfdd63034')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '83b9efae8d2e2a2318e3053404f3a228')"
     ]
   }
 }

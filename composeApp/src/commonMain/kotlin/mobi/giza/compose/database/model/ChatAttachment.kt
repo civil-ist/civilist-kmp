@@ -32,6 +32,7 @@ import kotlin.time.Instant
         Index("chatRoomId"),
         Index("infoHash"),
         Index("seedingEndsAt"),
+        Index("messageExpiresAt"),
     ],
 )
 data class ChatAttachment(
@@ -75,6 +76,12 @@ data class ChatAttachment(
     val sentAt: Instant = Clock.System.now(),
     /** When this device stops seeding (D9), or null when it has nothing to seed. */
     val seedingEndsAt: Instant? = null,
+    /**
+     * When the carrying message expires, or null for one that does not: the rumor's `expiration`
+     * in a NIP-17 room, the kind-445 event's (the group's retention) in a Marmot room. Then the
+     * file, its torrent and any Blossom copy this device put there all go (D9).
+     */
+    val messageExpiresAt: Instant? = null,
 ) {
     enum class Scheme {
         /** A Marmot room: encrypted-media-v2, keyed by the message's epoch. */

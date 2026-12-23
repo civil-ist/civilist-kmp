@@ -22,6 +22,7 @@ object AttachmentRecords {
         tags: Array<Array<String>>,
         epoch: Long,
         sentAt: Instant,
+        messageExpiresAt: Instant? = null,
     ): List<ChatAttachment> =
         tags.filter { it.isNotEmpty() && it[0] == "imeta" }
             .mapNotNull { EncryptedMediaV2.parseImetaTagOrNull(it) }
@@ -43,6 +44,7 @@ object AttachmentRecords {
                     infoHash = MediaLocators.infoHashOf(reference)?.toHexKey(),
                     blossomUrl = reference.locators.firstOrNull { it.kind == MediaLocators.BLOSSOM_V1 }?.value,
                     sentAt = sentAt,
+                    messageExpiresAt = messageExpiresAt,
                 )
             }
 
@@ -57,6 +59,7 @@ object AttachmentRecords {
         content: String,
         tags: Array<Array<String>>,
         sentAt: Instant,
+        messageExpiresAt: Instant? = null,
     ): ChatAttachment? {
         fun tag(name: String) = tags.firstOrNull { it.size >= 2 && it[0] == name }?.get(1)
         val ciphertextSha256 = tag("x")?.lowercase()?.takeIf { it.length == 64 } ?: return null
@@ -86,6 +89,7 @@ object AttachmentRecords {
             infoHash = infoHash,
             blossomUrl = blossomUrl,
             sentAt = sentAt,
+            messageExpiresAt = messageExpiresAt,
         )
     }
 }

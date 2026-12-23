@@ -151,6 +151,7 @@ class AttachmentSender(
                 localPath = ownCopy,
                 state = ChatAttachment.State.AVAILABLE,
                 sentAt = sentAt,
+                messageExpiresAt = messageExpiresAt,
                 seedingEndsAt = infoHash?.let {
                     Instant.fromEpochSeconds(MediaLifetimes.seedingEndsAt(sentAt.epochSeconds, messageExpiresAt?.epochSeconds))
                 },
