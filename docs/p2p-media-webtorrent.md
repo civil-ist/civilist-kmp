@@ -279,8 +279,9 @@ stored for that file, on the server named in the message's locator.
 
 ### D11. The engine is libtorrent 2.1, through libtorrent-kmp
 
-`libtorrent-kmp` (absolute.cinema.ac) is Kotlin Multiplatform bindings for libtorrent. One
-hand-written C shim sits under a JNI bridge for JVM and Android and a cinterop bridge for iOS.
+[libtorrent-kmp](https://github.com/civil-ist/libtorrent-kmp) is Kotlin Multiplatform bindings for
+libtorrent. One hand-written C shim sits under a JNI bridge for JVM and Android and a cinterop
+bridge for iOS.
 The public API is written once, in `commonMain`. libtorrent, Boost's headers and OpenSSL are built
 from source for every target, and nothing is downloaded at run time. Giza would use the same
 library on every platform, in its own process, with no WebView and no second runtime.
@@ -300,6 +301,9 @@ that repository's own work:
    major findings. Its last commit fixed the release-blocking one, the OpenSSL version. Phase 0
    checks which of the rest are still open. Giza passes the library hex names and app-private
    paths, so the string-encoding finding (M1) matters less here than elsewhere.
+4. **Match Giza's Kotlin and Android Gradle plugin versions.** libtorrent-kmp is on Kotlin 2.4.10
+   and AGP 9.1.0; Giza is on 2.4.21 and 9.5.1. `lightning-kmp-app` stays on Giza's versions for
+   the same reason (D14).
 
 On top of that, Giza wraps the session in a small interface of its own:
 
@@ -355,6 +359,56 @@ which is what the Blossom setting already offers more plainly.
 - **The receiver** sees a thumbhash preview at once, then progress. With no peer reachable and no
   web seed, the attachment says "Waiting for the sender to come online", not an error.
 
+### D14. libtorrent-kmp is a submodule and an included build
+
+Giza takes libtorrent-kmp the way it already takes `lightning-kmp-app`: as a git submodule,
+included as a composite build. Its library is substituted for the coordinate the app declares:
+
+```
+[submodule "libtorrent-kmp"]
+	path = libtorrent-kmp
+	url = https://github.com/civil-ist/libtorrent-kmp.git
+	branch = libtorrent-openssl-kmp-wrapper
+```
+
+```kotlin
+includeBuild("libtorrent-kmp") {
+    dependencySubstitution {
+        substitute(module("ac.cinema.libtorrent:libtorrent-kmp")).using(project(":library"))
+    }
+}
+```
+
+Why a submodule and not a published artifact:
+
+- **The library needs work before Giza can use it** (D11). With the submodule, that work is built
+  against Giza as it is written, with no release in between.
+- **Nothing has to be published first.** No release of libtorrent-kmp, on Maven Central or Magpie,
+  has to exist before Giza can build against it.
+- **The pointer is a commit.** Giza builds against exactly the native code it was tested with.
+
+The library builds for every target Giza has: Android, JVM, `iosArm64` and `iosSimulatorArm64`.
+Its own `:library` project sits beside `lightning-kmp-app`'s `:library` without conflict, because
+each included build has its own project paths.
+
+What the submodule brings into Giza's build:
+
+- **Nested submodules.** libtorrent-kmp pins libtorrent as its own submodule, and libtorrent 2.1
+  pins libdatachannel, which pins its own. A checkout needs
+  `git submodule update --init --recursive`. That is one level deeper than the chain
+  submodule-refresh.md walks today.
+- **libtorrent's native build runs inside Giza's.** The JVM jar is filled by
+  `:native:buildHost`, and the Android AAR by `:native:buildAndroid`. Both run the library's shell
+  scripts, which build OpenSSL, Boost's headers and libtorrent from source.
+  - **Tools.** Every machine that builds Giza, developer or CI, needs CMake, a C++17 compiler,
+    Perl and Python, plus the NDK for Android.
+  - **Time.** The library's README puts the first build at about fifteen minutes. After that,
+    the native output is cached under the submodule's `native/` directory.
+- **The jar carries the host's natives only.** A desktop build on Linux has the Linux library and
+  one on macOS has the macOS library. That is how Giza's desktop packages are already built, one
+  per OS. Windows has no native build yet (D11, item 2).
+- **The iOS slices build only on macOS,** as Giza's own iOS build already does.
+
 ## Against the Holepunch plan
 
 | | WebTorrent (this plan) | Holepunch |
@@ -390,10 +444,15 @@ sent to can.
    listening switched off.
 4. **The review's open findings.** List which of `docs/REVIEW.md`'s major findings in
    libtorrent-kmp are still open, and which ones Giza's calls reach.
-5. **Reachability with STUN only.** Measure it for phone to phone on cellular, phone to desktop,
+5. **The submodule as it is (D14).** Add it on a branch, before any libtorrent work, and align its
+   Kotlin and AGP versions with Giza's. Then run `compileDebugKotlinAndroid`, `jvmTest` and
+   `check` against it. Time the cold native build on a developer machine and on CI, and confirm
+   that the Gradle inputs of `:native` rebuild when the submodule's pointer moves (the review's
+   M7).
+6. **Reachability with STUN only.** Measure it for phone to phone on cellular, phone to desktop,
    and behind carrier-grade NAT. This number decides how much the Blossom setting has to cover,
    and whether a TURN option is worth offering.
-6. **Ephemeral events on DM relays.** On the DM relays people actually list (kind 10050), check
+7. **Ephemeral events on DM relays.** On the DM relays people actually list (kind 10050), check
    three things:
    - whether they accept the ephemeral signalling kind from a throwaway key, `p`-tagged to one of
      their users;
@@ -402,14 +461,14 @@ sent to can.
 
    Then time the round trip of an offer and an answer, both ephemeral and through the stored
    fallback, and choose D4's wait before asking other members.
-7. **Blossom servers as web seeds.** Check range requests on the servers people are likely to
+8. **Blossom servers as web seeds.** Check range requests on the servers people are likely to
    pick.
-8. **Group policy.** Check that White Noise does not refuse a policy that lists `webtorrent-v1`.
-9. **The signalling kinds:** the ephemeral outer kind and the rumor's kind. Check that neither
+9. **Group policy.** Check that White Noise does not refuse a policy that lists `webtorrent-v1`.
+10. **The signalling kinds:** the ephemeral outer kind and the rumor's kind. Check that neither
    collides with a kind in use, including hashtree's 25050. Decide whether the stored fallback goes
    through `GiftWrapPayload`; if it does, its kind needs a class in `DisappearingMessages.classOf`
    with a floor of minutes.
-10. **The seeding cap and the auto-fetch limit:** confirm the proposed 30 days and 25 MB, or
+11. **The seeding cap and the auto-fetch limit:** confirm the proposed 30 days and 25 MB, or
     replace them.
 
 ### Phase 1: the pure core
@@ -444,9 +503,10 @@ it:
 - **The Windows build.**
 - **The review findings** that Phase 0 found Giza would reach.
 
-libtorrent-kmp then comes into Giza through the version catalogue. How it is published has to be
-decided then: Maven Central, or Magpie as quartz and marmot-kmp are. If it is Magpie, its version
-moves in `gradle/magpie.lock` as well as in the catalogue.
+libtorrent-kmp then comes into Giza as a submodule and an included build (D14). Its work can be
+done in the submodule, on a branch of civil-ist/libtorrent-kmp, and built against Giza
+immediately, without a release in between. The pointer moves when that branch reaches the tracked
+branch, the way [submodule-refresh.md](./submodule-refresh.md) moves `lightning-kmp-app`'s.
 
 In Giza:
 
@@ -537,6 +597,9 @@ Run each pair from Phase 0's reachability check:
   each libtorrent or OpenSSL advisory becomes a Giza release.
 - **Work in another repository first.** Nothing in Giza can be tried on a device until
   libtorrent-kmp builds libtorrent 2.1 everywhere, Windows included.
+- **A heavier build for everyone (D14).** Every Giza checkout gains a recursive submodule, a C++
+  toolchain requirement, and a cold native build of about fifteen minutes. A stale native cache
+  in the submodule could ship old native code; the review's M7 is about exactly that.
 - **The loopback tracker depends on libtorrent's tracker behaviour.** If a libtorrent upgrade
   changes how it announces WebRTC offers, the bridge has to follow. The fallback is exposing
   `rtc_signaling` through the shim (D4).
