@@ -40,11 +40,13 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
@@ -1784,6 +1786,60 @@ class DatabaseStateRollbackJvmTest {
                 db.secretCipherHolder.beforePlatformEpochCommitForTest = null
                 db.close()
             }
+        }
+    }
+
+    @Test
+    fun externalCancellationDuringMonotonicStateAdvanceDoesNotLeaveAmbiguousPendingEpoch() = runBlocking {
+        val appDir = newDir("giza-cancel-monotonic-advance")
+        JvmKeyStore.unlock("cancel-monotonic-passphrase".toCharArray(), appDir)
+        val owner = "b1".repeat(32)
+        val blobName = "cancel_regression_blob"
+        val blobBytes = byteArrayOf(1, 2, 3, 4)
+
+        val db = openPersistent(appDir)
+        try {
+            // Ensure schema and epoch anchor are initialized before racing cancellation.
+            db.marmotDeviceGroupBlobDao().get(owner, blobName)
+
+            val enteredBlock = CompletableDeferred<Unit>()
+            val proceed = CompletableDeferred<Unit>()
+            val job = launch(Dispatchers.IO) {
+                db.withMonotonicStateAdvance {
+                    enteredBlock.complete(Unit)
+                    proceed.await()
+                    db.marmotDeviceGroupBlobDao().upsert(
+                        mobi.giza.compose.database.model.MarmotDeviceGroupBlob(
+                            ownerPublicKey = owner,
+                            name = blobName,
+                            bytes = blobBytes,
+                        ),
+                    )
+                }
+            }
+
+            enteredBlock.await()
+            job.cancel()
+            proceed.complete(Unit)
+            job.join()
+            assertTrue(job.isCancelled, "Cancelled caller must still observe cancellation after atomic finalization")
+        } finally {
+            db.close()
+        }
+
+        val reopened = openPersistent(appDir)
+        try {
+            val saved = assertNotNull(
+                reopened.marmotDeviceGroupBlobDao().get(owner, blobName),
+                "Committed write completed under NonCancellable must survive reopen",
+            )
+            assertTrue(saved.bytes.contentEquals(blobBytes))
+            assertNull(
+                reopened.lastAmbiguousRecoveryReport(),
+                "External cancellation during withMonotonicStateAdvance must not leave an ambiguous pending state epoch",
+            )
+        } finally {
+            reopened.close()
         }
     }
 }

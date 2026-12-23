@@ -186,6 +186,16 @@ class MarmotEngine(
     private val stateTransitionMutex = Mutex()
 
     /**
+     * Serializes hidden device-group inbound processing ([processDeviceGroupEvent]) WITHOUT holding
+     * Room's single SQLite writer connection across `MlsGroupManager` calls. Upstream
+     * `MarmotDeviceGroupManager.applyStaged` acquires `MlsGroupManager`'s internal mutex before
+     * persisting via `RoutedMlsGroupStateStore` (`database.useWriterConnection`), so acquiring
+     * `database.useWriterConnection` before `MlsGroupManager` here causes an AB-BA deadlock when a
+     * relay echoes a commit while `applyStaged` is persisting.
+     */
+    private val deviceGroupProcessMutex = Mutex()
+
+    /**
      * Serializes post-commit side effects (`applyConfirmedCommitSideEffects` and follow-up step
      * execution) strictly BEFORE [withStateTransitionLock] (`broadcastStatusMutex ->
      * sideEffectsMutex -> Room writer -> stateTransitionMutex -> stateEpochMutex`) so direct
@@ -401,6 +411,7 @@ class MarmotEngine(
         postRestoreMutex.withLock {}
         sideEffectsMutex.withLock {}
         stateTransitionMutex.withLock {}
+        deviceGroupProcessMutex.withLock {}
         initializedRouter?.awaitIdle()
     }
 
@@ -607,7 +618,9 @@ class MarmotEngine(
     ): GroupEventResult {
         mobi.giza.compose.extensions.QuartzLogRedaction.install()
         ensureRestored()
-        return withStateTransitionLock {
+        check(active) { "The profile's Marmot engine has been retired" }
+        return deviceGroupProcessMutex.withLock {
+            check(active) { "The profile's Marmot engine has been retired" }
             val activeManager = manager
             val targetGroupId = groupEvent.groupId()
             val echoedObligation = if (activeManager != null && targetGroupId != null) {
@@ -624,7 +637,7 @@ class MarmotEngine(
                 null
             }
             if (echoedObligation != null) {
-                return@withStateTransitionLock checkNotNull(activeManager).processGroupEvent(groupEvent)
+                return@withLock checkNotNull(activeManager).processGroupEvent(groupEvent)
             }
             val result = RetainedEpochAppGuard.processGroupEventVerified(groupManager, inbound, groupEvent)
             if (result is GroupEventResult.ApplicationMessage) {
