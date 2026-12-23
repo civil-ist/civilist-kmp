@@ -1255,6 +1255,9 @@ class DeviceGroupRouter(
                     capturedAppEvent?.let { pending ->
                         inMemoryPendingAppEvents[pending.key] = pending
                     }
+                    if (capturedSiblingWelcome != null || capturedAppEvent != null) {
+                        engine.schedulePendingDeviceGroupContinuationDrain()
+                    }
                     throw e
                 } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
                     capturedSiblingWelcome?.let { pending ->
@@ -1270,6 +1273,9 @@ class DeviceGroupRouter(
                     }
                     capturedAppEvent?.let { pending ->
                         inMemoryPendingAppEvents[pending.key] = pending
+                    }
+                    if (capturedSiblingWelcome != null || capturedAppEvent != null) {
+                        engine.schedulePendingDeviceGroupContinuationDrain()
                     }
                     logger.w("Deferring hidden group event ${event.id.take(8)}…: ${t.message}", t)
                     refreshSnapshotLocked()
@@ -1291,6 +1297,7 @@ class DeviceGroupRouter(
                         manager.recordRetentionForCurrentEpoch(result.groupId)
                         manager.syncGroupSystemRows(result.groupId, leavers = result.departedBySelfRemove)
                         recordCurrentEpochLeafSlotsLocked(result.groupId)
+                        retryPendingAppEventsLocked(onlyGroupId = result.groupId)
                     }
                     is GroupEventResult.Duplicate -> {
                         retryPendingAppEventsLocked(onlyGroupId = result.groupId)
@@ -1494,6 +1501,7 @@ class DeviceGroupRouter(
                 stores.savePendingAppEvent(entry)
                 inMemoryPendingAppEvents.remove(entry.key)
             } catch (e: CancellationException) {
+                engine.schedulePendingDeviceGroupContinuationDrain()
                 throw e
             } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
                 throw e
@@ -1539,17 +1547,15 @@ class DeviceGroupRouter(
             val leaf = view.leafNode(idx) ?: return@firstOrNull false
             (DeviceTagV1.read(leaf, roster, suite) as? DeviceTagV1.Claim.Device)?.slot.equals(senderSlot, ignoreCase = true)
         }
-        val dispatchLeafIndex: Int
-        val dispatchEpoch: Long
-        if (currentLeafIndex != null) {
-            dispatchLeafIndex = currentLeafIndex
-            dispatchEpoch = group.epoch
-        } else if (entry.epoch == group.epoch) {
-            dropPending()
+        if (currentLeafIndex == null) {
+            if (entry.epoch == group.epoch) {
+                dropPending()
+            } else {
+                logger.w(
+                    "Retaining historical device-group app event ${entry.key}: sender ${senderSlot.take(8)}… has no live tagged leaf at epoch ${group.epoch}",
+                )
+            }
             return
-        } else {
-            dispatchLeafIndex = entry.senderLeafIndex
-            dispatchEpoch = entry.epoch
         }
 
         try {
@@ -1557,11 +1563,12 @@ class DeviceGroupRouter(
             groups.onAppEvent(
                 entry.groupId,
                 entry.innerEventJson,
-                dispatchLeafIndex,
-                dispatchEpoch,
+                currentLeafIndex,
+                group.epoch,
                 now = clock(),
             )
         } catch (e: CancellationException) {
+            engine.schedulePendingDeviceGroupContinuationDrain()
             throw e
         } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
             throw e
@@ -1577,6 +1584,7 @@ class DeviceGroupRouter(
         try {
             dropPending()
         } catch (e: CancellationException) {
+            engine.schedulePendingDeviceGroupContinuationDrain()
             throw e
         } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
             throw e
@@ -1618,6 +1626,7 @@ class DeviceGroupRouter(
                 stores.savePendingSiblingWelcome(entry)
                 inMemoryPendingSiblingWelcomes.remove(entry.key)
             } catch (e: CancellationException) {
+                engine.schedulePendingDeviceGroupContinuationDrain()
                 throw e
             } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
                 throw e
@@ -1686,6 +1695,7 @@ class DeviceGroupRouter(
             }
         } catch (e: CancellationException) {
             withContext(NonCancellable) { engine.evictRejectedMaterializations() }
+            engine.schedulePendingDeviceGroupContinuationDrain()
             throw e
         } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
             withContext(NonCancellable) { engine.evictRejectedMaterializations() }
@@ -1697,7 +1707,10 @@ class DeviceGroupRouter(
         }
         val evicted = withContext(NonCancellable) { engine.evictRejectedMaterializations() }
         if (joinResult is WelcomeResult.Error) {
-            joinResult.cause.findCausal<CancellationException>()?.let { throw it }
+            joinResult.cause.findCausal<CancellationException>()?.let {
+                engine.schedulePendingDeviceGroupContinuationDrain()
+                throw it
+            }
             joinResult.cause.findCausal<mobi.giza.compose.security.DatabaseStateRollbackException>()?.let { throw it }
         }
         if (welcomeCtx.permanentlyRefused) {

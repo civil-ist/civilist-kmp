@@ -948,7 +948,6 @@ class DeviceGroupStores(
             entries.forEach { entry ->
                 require(entry.key.isNotEmpty()) { "Pending device-group app event key is empty" }
                 require(entry.groupId.isNotEmpty()) { "Pending device-group app event groupId is empty" }
-                require(entry.senderSlot.isNotEmpty()) { "Pending device-group app event senderSlot is empty" }
                 require(entry.senderLeafIndex >= 0) {
                     "Invalid pending device-group app event senderLeafIndex: ${entry.senderLeafIndex}"
                 }
@@ -987,9 +986,7 @@ class DeviceGroupStores(
                 val key = reader.readOpaque2().decodeToString()
                 val groupId = reader.readOpaque2().decodeToString().lowercase()
                 val senderSlot = if (version == PENDING_APP_EVENTS_VERSION) {
-                    reader.readOpaque2().decodeToString().lowercase().also { slot ->
-                        require(slot.isNotEmpty()) { "Pending device-group app event senderSlot is empty" }
-                    }
+                    reader.readOpaque2().decodeToString().lowercase()
                 } else {
                     ""
                 }

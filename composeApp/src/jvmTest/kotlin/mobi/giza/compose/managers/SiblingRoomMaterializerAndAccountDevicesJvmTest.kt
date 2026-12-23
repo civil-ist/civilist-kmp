@@ -11,6 +11,9 @@ import com.vitorpamplona.marmot.client.MarmotIngestResult
 import com.vitorpamplona.marmot.client.MarmotManager
 import com.vitorpamplona.marmot.client.MarmotPublisher
 import com.vitorpamplona.marmot.client.ingestWelcome
+import com.vitorpamplona.marmot.features.deviceGroup.DeviceHeartbeat
+import com.vitorpamplona.marmot.features.deviceGroup.GapFillClaim
+import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupKinds
 import com.vitorpamplona.marmot.features.deviceGroup.SiblingWelcome
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
@@ -76,6 +79,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -2778,6 +2782,268 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             )
             assertNotNull(aRestarted.db.chatRoomDao().findChatRoomById(roomId))
             assertTrue(aRestarted.stores.loadPendingSiblingWelcomes().isEmpty())
+        } finally {
+            JvmKeyStore.lock()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun legacyV1PendingAppEventsCoexistAndDrainWithV2Writes() = runBlocking<Unit> {
+        val account = KeyPair()
+        val dev = Device(account).also { it.boot("Laptop") }
+        val innerJson = Event(
+            id = "51".repeat(32),
+            pubKey = dev.owner,
+            createdAt = dev.now,
+            kind = DeviceHeartbeat.KIND,
+            tags = emptyArray(),
+            content = DeviceHeartbeat.CONTENT,
+            sig = "00".repeat(64),
+        ).toJson()
+        val entry1 = PendingDeviceGroupAppEvent(
+            key = "v1-app-1",
+            groupId = "aa".repeat(32),
+            senderSlot = "",
+            innerEventJson = innerJson,
+            senderLeafIndex = 1,
+            epoch = 2L,
+            createdAt = dev.now,
+        )
+        val entry2 = entry1.copy(key = "v1-app-2", epoch = 3L)
+        val v1Bytes = TlsWriter().apply {
+            putUint16(1)
+            putUint32(2L)
+            listOf(entry1, entry2).forEach { entry ->
+                putOpaque2(entry.key.encodeToByteArray())
+                putOpaque2(entry.groupId.encodeToByteArray())
+                putOpaque4(entry.innerEventJson.encodeToByteArray())
+                putUint32(entry.senderLeafIndex.toLong())
+                putUint64(entry.epoch)
+                putUint64(entry.createdAt)
+            }
+        }.toByteArray()
+
+        dev.db.withMonotonicStateAdvance {
+            dev.db.marmotDeviceGroupBlobDao().upsert(
+                MarmotDeviceGroupBlob(dev.owner, "pending_app_events", v1Bytes),
+            )
+        }
+
+        dev.stores.preflightRecovery()
+        assertEquals(listOf(entry1, entry2), dev.stores.loadPendingAppEvents())
+
+        val v2Entry = entry1.copy(key = "v2-app-3", senderSlot = "bb".repeat(32), epoch = 4L)
+        dev.stores.savePendingAppEvent(v2Entry)
+        assertEquals(listOf(entry1, entry2, v2Entry), dev.stores.loadPendingAppEvents())
+
+        dev.stores.removePendingAppEvent(entry1.key)
+        assertEquals(listOf(entry2, v2Entry), dev.stores.loadPendingAppEvents())
+
+        dev.stores.removePendingAppEvent(entry2.key)
+        assertEquals(listOf(v2Entry), dev.stores.loadPendingAppEvents())
+    }
+
+    @Test
+    fun postCallbackCancellationArmsEngineDrainWithoutRedelivery() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account).also { it.boot("Laptop") }
+        val b = Device(account).also { it.boot("Desktop") }
+        pairDevicesOverSas(a, b, label = "Desktop")
+        a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+            assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+        }
+        val slotA = a.stores.trust.load()!!.ownSlot
+        val dgId = assertNotNull(a.manager.deviceGroups!!.deviceGroupNostrId())
+        val peer = KeyPair()
+        val roomId = b.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+            name = "Cancel Drain Room",
+            creator = account,
+            peerPublicKey = peer.pubKey.toHexKey(),
+            peerKeyPackage = seedPeerKeyPackage(b.db, peer),
+        )
+        val room = assertNotNull(b.db.chatRoomDao().findChatRoomById(roomId))
+        val carrier = assertNotNull(
+            b.manager.deviceGroups!!.addSiblingToChat(room.routingId, slotA, b.now + 20),
+        ).deviceGroupEvents.single().signedEvent
+
+        val engineRouter = assertNotNull(a.engine.deviceGroupRouter)
+        val routedStore = a.engine.store as RoutedMlsGroupStateStore
+        a.engine.deviceGroupContinuationRetryMsForTest = 25L
+        var cancelOnce = true
+        routedStore.afterSidecarBeforeMlsSaveForTest = { groupId ->
+            if (groupId.equals(dgId, ignoreCase = true) && cancelOnce) {
+                cancelOnce = false
+                throw CancellationException("simulated post-callback cancellation")
+            }
+        }
+
+        assertFailsWith<CancellationException> {
+            engineRouter.onGroupEventOutcome(carrier)
+        }
+        assertNull(a.db.chatRoomDao().findChatRoomById(roomId))
+
+        // Without redelivering carrier and without calling tick()/refresh(), the armed engine drain recovers it!
+        val recovered = withTimeoutOrNull(2_000L) {
+            while (a.db.chatRoomDao().findChatRoomById(roomId) == null || a.stores.loadPendingSiblingWelcomes().isNotEmpty()) {
+                delay(25L)
+            }
+            true
+        }
+        assertTrue(recovered == true)
+        assertNotNull(a.db.chatRoomDao().findChatRoomById(roomId))
+        assertTrue(a.stores.loadPendingSiblingWelcomes().isEmpty())
+        a.engine.awaitDrained()
+    }
+
+    @Test
+    fun backgroundDrainExitRearmRaceDoesNotStrandNewWork() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account).also { it.boot("Laptop") }
+        val b = Device(account).also { it.boot("Desktop") }
+        pairDevicesOverSas(a, b, label = "Desktop")
+        a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+            assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+        }
+        val slotB = b.stores.trust.load()!!.ownSlot
+        val dgId = assertNotNull(a.manager.deviceGroups!!.deviceGroupNostrId())
+        val currentEpoch = assertNotNull(a.engine.groupManager.getGroup(dgId)).epoch
+        val hb1Ts = TimeUtils.now() - 100L
+        val hb1 = assertNotNull(b.manager.deviceGroups!!.heartbeatDue(hb1Ts))
+
+        val engineRouter = assertNotNull(a.engine.deviceGroupRouter)
+        a.engine.deviceGroupContinuationRetryMsForTest = 25L
+        var failFirst = true
+        engineRouter.beforeAppEventDispatchForTest = {
+            if (failFirst) {
+                failFirst = false
+                throw IllegalStateException("fail once to arm drain")
+            }
+        }
+        val reachedExitCheck = CompletableDeferred<Unit>()
+        val allowExitCheck = CompletableDeferred<Unit>()
+        a.engine.beforeDrainExitCheckForTest = {
+            reachedExitCheck.complete(Unit)
+            allowExitCheck.await()
+        }
+
+        assertEquals(DeviceGroupRouteOutcome.CONSUMED, engineRouter.onGroupEventOutcome(hb1.signedEvent))
+        reachedExitCheck.await()
+
+        // While the drain job returned remaining=false and paused right before exiting, enqueue new work & schedule!
+        val hb2Ts = TimeUtils.now() - 50L
+        val hb2InnerJson = Event(
+            id = "52".repeat(32),
+            pubKey = b.owner,
+            createdAt = hb2Ts,
+            kind = DeviceHeartbeat.KIND,
+            tags = emptyArray(),
+            content = DeviceHeartbeat.CONTENT,
+            sig = "00".repeat(64),
+        ).toJson()
+        a.stores.savePendingAppEvent(
+            PendingDeviceGroupAppEvent(
+                key = "rearm-hb2",
+                groupId = dgId,
+                senderSlot = slotB,
+                innerEventJson = hb2InnerJson,
+                senderLeafIndex = 0,
+                epoch = currentEpoch,
+                createdAt = hb2Ts,
+            ),
+        )
+        a.engine.schedulePendingDeviceGroupContinuationDrain()
+        a.engine.beforeDrainExitCheckForTest = null
+        allowExitCheck.complete(Unit)
+
+        val drainedAll = withTimeoutOrNull(2_000L) {
+            while (
+                a.stores.loadPendingAppEvents().isNotEmpty() ||
+                (a.manager.deviceGroups!!.lastActivity(slotB) ?: 0L) < hb2Ts
+            ) {
+                delay(25L)
+            }
+            true
+        }
+        assertTrue(drainedAll == true)
+        assertEquals(hb2Ts, a.manager.deviceGroups!!.lastActivity(slotB))
+        assertTrue(a.stores.loadPendingAppEvents().isEmpty())
+        a.engine.awaitDrained()
+    }
+
+    @Test
+    fun noCurrentLeafHistoricalAppEventRetainedAcrossRestartUntilLeafTagged() = runBlocking<Unit> {
+        val account = KeyPair()
+        val testNow = TimeUtils.now()
+        val dir = Files.createTempDirectory("room-prep-no-leaf").toFile()
+        val dbDirA = File(dir, "a").apply { mkdirs() }
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock("room-prep-test".toCharArray(), dbDirA)
+        try {
+            val a = Device(account, now = testNow, dbDir = dbDirA).also { it.boot("Laptop") }
+            val b = Device(account, now = testNow).also { it.boot("Desktop") }
+            pairDevicesOverSas(a, b, label = "Desktop")
+            val dgId = assertNotNull(a.manager.deviceGroups!!.deviceGroupNostrId())
+            val epochBeforeC = assertNotNull(a.engine.groupManager.getGroup(dgId)).epoch
+
+            // Pair 3rd device C on A, stopping right BEFORE C publishes its first Commit (so C has a roster entry, no tagged leaf).
+            val c = Device(account, now = testNow).also { it.boot("Phone") }
+            val sessionId = c.router.startPairing()
+            recordDeviceKp(a, c.acked.filterIsInstance<KeyPackageEvent>().last())
+            assertTrue(a.router.onGiftWrap(c.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+            assertTrue(c.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+            assertTrue(a.router.onGiftWrap(c.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+            assertTrue(a.router.confirmExistingDevice(sessionId, "Phone"))
+            assertTrue(c.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+            assertTrue(c.router.confirmNewDevice())
+            assertTrue(a.router.onGiftWrap(c.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+            val welcomeWrapC = a.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+            val decodedWelcomeC = assertNotNull(DeviceGroupDelivery.unwrapWelcome(welcomeWrapC, c.manager.signer))
+            c.manager.ingestWelcome(decodedWelcomeC)
+            assertTrue(c.router.refresh())
+
+            val slotA = a.stores.trust.load()!!.ownSlot
+            val slotC = c.stores.trust.load()!!.ownSlot
+            assertNotNull(a.manager.deviceGroups!!.roster()!!.device(slotC))
+
+            val innerJson = Event(
+                id = "53".repeat(32),
+                pubKey = account.pubKey.toHexKey(),
+                createdAt = TimeUtils.now(),
+                kind = MarmotDeviceGroupKinds.GAP_FILL_CLAIM,
+                tags = emptyArray(),
+                content = GapFillClaim(slotC, slotA, "ab".repeat(32)).content(),
+                sig = "00".repeat(64),
+            ).toJson()
+            a.stores.savePendingAppEvent(
+                PendingDeviceGroupAppEvent(
+                    key = "hist-c-untagged",
+                    groupId = dgId,
+                    senderSlot = slotC,
+                    innerEventJson = innerJson,
+                    senderLeafIndex = 2,
+                    epoch = epochBeforeC,
+                    createdAt = TimeUtils.now(),
+                ),
+            )
+
+            // Cold restart A: C still has no live tagged leaf -> continuation MUST be retained, NOT silently dropped!
+            a.engine.cancelForWipe()
+            a.db.close()
+            databases.remove(a.db)
+            val aRestarted = Device(account, dbDir = dbDirA)
+            aRestarted.engine.ensureRestored()
+            assertEquals(1, aRestarted.stores.loadPendingAppEvents().size)
+
+            // Now C completes its first Commit (tagging C's leaf) and A ingests it -> historical event dispatches & clears!
+            c.router.completePendingFirstCommit()
+            val cFirstCommit = c.acked.last { it is GroupEvent } as GroupEvent
+            assertEquals(
+                DeviceGroupRouteOutcome.CONSUMED,
+                assertNotNull(aRestarted.engine.deviceGroupRouter).onGroupEventOutcome(cFirstCommit),
+            )
+            assertTrue(aRestarted.stores.loadPendingAppEvents().isEmpty())
+            aRestarted.engine.cancelForWipe()
         } finally {
             JvmKeyStore.lock()
             dir.deleteRecursively()

@@ -113,9 +113,12 @@ class MarmotEngine(
     private var admittedDeviceGroupPublishes = 0
     private var publishDrainSignal: CompletableDeferred<Unit>? = null
     private var pendingDeviceGroupContinuationJob: Job? = null
+    private var pendingDeviceGroupContinuationRearm = false
 
     @kotlin.concurrent.Volatile
     internal var deviceGroupContinuationRetryMsForTest: Long = DEVICE_GROUP_CONTINUATION_RETRY_MS
+    @kotlin.concurrent.Volatile
+    internal var beforeDrainExitCheckForTest: (suspend () -> Unit)? = null
 
     internal val isActive: Boolean
         get() = active
@@ -1822,23 +1825,51 @@ class MarmotEngine(
 
     internal fun schedulePendingDeviceGroupContinuationDrain() {
         lifecycleLock.withLock {
-            if (!active || pendingDeviceGroupContinuationJob?.isActive == true) return@withLock
+            if (!active) return@withLock
+            if (pendingDeviceGroupContinuationJob?.isActive == true) {
+                pendingDeviceGroupContinuationRearm = true
+                return@withLock
+            }
             val router = deviceGroupRouter ?: return@withLock
+            pendingDeviceGroupContinuationRearm = false
             pendingDeviceGroupContinuationJob = scope.launch {
-                while (active) {
-                    delay(deviceGroupContinuationRetryMsForTest.coerceAtLeast(1L))
-                    val remaining = try {
-                        router.drainPendingContinuations()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
-                        logger.e("Device-group continuation drain aborted on rollback detection", e)
-                        return@launch
-                    } catch (t: Throwable) {
-                        logger.w("Device-group continuation drain failed; retrying: ${t.message}", t)
-                        true
+                try {
+                    while (active) {
+                        delay(deviceGroupContinuationRetryMsForTest.coerceAtLeast(1L))
+                        lifecycleLock.withLock {
+                            pendingDeviceGroupContinuationRearm = false
+                        }
+                        val remaining = try {
+                            router.drainPendingContinuations()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                            logger.e("Device-group continuation drain aborted on rollback detection", e)
+                            return@launch
+                        } catch (t: Throwable) {
+                            logger.w("Device-group continuation drain failed; retrying: ${t.message}", t)
+                            true
+                        }
+                        if (!remaining) {
+                            beforeDrainExitCheckForTest?.invoke()
+                            val shouldExit = lifecycleLock.withLock {
+                                if (pendingDeviceGroupContinuationRearm && active) {
+                                    pendingDeviceGroupContinuationRearm = false
+                                    false
+                                } else {
+                                    pendingDeviceGroupContinuationJob = null
+                                    true
+                                }
+                            }
+                            if (shouldExit) return@launch
+                        }
                     }
-                    if (!remaining) return@launch
+                } finally {
+                    lifecycleLock.withLock {
+                        if (pendingDeviceGroupContinuationJob === coroutineContext[Job]) {
+                            pendingDeviceGroupContinuationJob = null
+                        }
+                    }
                 }
             }
         }
