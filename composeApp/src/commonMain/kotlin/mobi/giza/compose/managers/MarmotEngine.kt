@@ -112,6 +112,10 @@ class MarmotEngine(
     private var active = true
     private var admittedDeviceGroupPublishes = 0
     private var publishDrainSignal: CompletableDeferred<Unit>? = null
+    private var pendingDeviceGroupContinuationJob: Job? = null
+
+    @kotlin.concurrent.Volatile
+    internal var deviceGroupContinuationRetryMsForTest: Long = DEVICE_GROUP_CONTINUATION_RETRY_MS
 
     internal val isActive: Boolean
         get() = active
@@ -487,6 +491,7 @@ class MarmotEngine(
                     }
                     deviceGroupRouter?.flushPendingInboundLinkWelcomes()
                     deviceGroupRouter?.flushPendingWelcomes()
+                    deviceGroupRouter?.flushPendingAppEvents()
                     deviceGroupRouter?.flushPendingSiblingWelcomes()
                     deviceGroupRouter?.completePendingFirstCommit()
                     postRestoreComplete = true
@@ -1815,9 +1820,35 @@ class MarmotEngine(
         }
     }
 
+    internal fun schedulePendingDeviceGroupContinuationDrain() {
+        lifecycleLock.withLock {
+            if (!active || pendingDeviceGroupContinuationJob?.isActive == true) return@withLock
+            val router = deviceGroupRouter ?: return@withLock
+            pendingDeviceGroupContinuationJob = scope.launch {
+                while (active) {
+                    delay(deviceGroupContinuationRetryMsForTest.coerceAtLeast(1L))
+                    val remaining = try {
+                        router.drainPendingContinuations()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                        logger.e("Device-group continuation drain aborted on rollback detection", e)
+                        return@launch
+                    } catch (t: Throwable) {
+                        logger.w("Device-group continuation drain failed; retrying: ${t.message}", t)
+                        true
+                    }
+                    if (!remaining) return@launch
+                }
+            }
+        }
+    }
+
     companion object {
         /** The convergence policy's quiescence window: a pass may settle after one quiet second. */
         const val SETTLE_TICK_MS = 1_000L
+
+        private const val DEVICE_GROUP_CONTINUATION_RETRY_MS = 15_000L
 
         /** How many ticks [awaitSettled] gives a pass before handing the wait back to the queue. */
         const val MAX_SETTLE_WAIT_TICKS = 3

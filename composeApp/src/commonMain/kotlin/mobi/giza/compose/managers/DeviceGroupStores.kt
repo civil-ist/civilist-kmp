@@ -54,6 +54,7 @@ data class PendingSiblingWelcome(
 internal data class PendingDeviceGroupAppEvent(
     val key: String,
     val groupId: HexKey,
+    val senderSlot: HexKey,
     val innerEventJson: String,
     val senderLeafIndex: Int,
     val epoch: Long,
@@ -79,6 +80,8 @@ class DeviceGroupStores(
     internal var beforePendingSiblingWelcomeSaveForTest: ((PendingSiblingWelcome) -> Unit)? = null
     @kotlin.concurrent.Volatile
     internal var beforePendingAppEventSaveForTest: (suspend (PendingDeviceGroupAppEvent) -> Unit)? = null
+    @kotlin.concurrent.Volatile
+    internal var beforeLoadEpochLeafSlotsForTest: (() -> Unit)? = null
 
     private fun checkActive() = check(active()) { "The profile's Marmot engine has been retired" }
 
@@ -383,7 +386,10 @@ class DeviceGroupStores(
 
     internal suspend fun savePendingAppEvent(entry: PendingDeviceGroupAppEvent) {
         checkActive()
-        val normalized = entry.copy(groupId = entry.groupId.lowercase())
+        val normalized = entry.copy(
+            groupId = entry.groupId.lowercase(),
+            senderSlot = entry.senderSlot.lowercase(),
+        )
         database.withMonotonicStateAdvance {
             pendingAppEventMutex.withLock {
                 checkActive()
@@ -403,7 +409,6 @@ class DeviceGroupStores(
         checkActive()
         database.withMonotonicStateAdvance(
             shouldAdvance = { it },
-            requireVerifiedScrubBeforeFinalize = true,
         ) {
             pendingAppEventMutex.withLock {
                 checkActive()
@@ -438,8 +443,10 @@ class DeviceGroupStores(
         }
     }
 
-    suspend fun loadEpochLeafSlots(): Pair<HexKey, Map<Long, Map<Int, HexKey>>>? =
-        loadBlob(EPOCH_LEAF_SLOTS)?.let(::decodeEpochLeafSlots)
+    suspend fun loadEpochLeafSlots(): Pair<HexKey, Map<Long, Map<Int, HexKey>>>? {
+        beforeLoadEpochLeafSlotsForTest?.invoke()
+        return loadBlob(EPOCH_LEAF_SLOTS)?.let(::decodeEpochLeafSlots)
+    }
 
     suspend fun saveEpochLeafSlots(
         groupId: HexKey,
@@ -689,7 +696,7 @@ class DeviceGroupStores(
         private const val PENDING_WELCOMES_VERSION = 1
         private const val PENDING_INBOUND_LINK_WELCOMES_VERSION = 1
         private const val PENDING_SIBLING_WELCOMES_VERSION = 2
-        private const val PENDING_APP_EVENTS_VERSION = 1
+        private const val PENDING_APP_EVENTS_VERSION = 2
         private const val EPOCH_LEAF_SLOTS_VERSION = 1
         private const val MAX_PENDING_INBOUND_LINK_WELCOMES = 8
         private const val RETAINED_EPOCHS_VERSION = 1
@@ -941,6 +948,7 @@ class DeviceGroupStores(
             entries.forEach { entry ->
                 require(entry.key.isNotEmpty()) { "Pending device-group app event key is empty" }
                 require(entry.groupId.isNotEmpty()) { "Pending device-group app event groupId is empty" }
+                require(entry.senderSlot.isNotEmpty()) { "Pending device-group app event senderSlot is empty" }
                 require(entry.senderLeafIndex >= 0) {
                     "Invalid pending device-group app event senderLeafIndex: ${entry.senderLeafIndex}"
                 }
@@ -949,6 +957,7 @@ class DeviceGroupStores(
                 }
                 writer.putOpaque2(entry.key.encodeToByteArray())
                 writer.putOpaque2(entry.groupId.lowercase().encodeToByteArray())
+                writer.putOpaque2(entry.senderSlot.lowercase().encodeToByteArray())
                 writer.putOpaque4(entry.innerEventJson.encodeToByteArray())
                 writer.putUint32(entry.senderLeafIndex.toLong())
                 writer.putUint64(entry.epoch)
@@ -967,7 +976,7 @@ class DeviceGroupStores(
             }
             val reader = TlsReader(bytes)
             val version = reader.readUint16()
-            require(version == PENDING_APP_EVENTS_VERSION) {
+            require(version == 1 || version == PENDING_APP_EVENTS_VERSION) {
                 "Unsupported pending device-group app event snapshot: $version"
             }
             val count = reader.readUint32().toInt()
@@ -977,6 +986,13 @@ class DeviceGroupStores(
             val entries = List(count) {
                 val key = reader.readOpaque2().decodeToString()
                 val groupId = reader.readOpaque2().decodeToString().lowercase()
+                val senderSlot = if (version == PENDING_APP_EVENTS_VERSION) {
+                    reader.readOpaque2().decodeToString().lowercase().also { slot ->
+                        require(slot.isNotEmpty()) { "Pending device-group app event senderSlot is empty" }
+                    }
+                } else {
+                    ""
+                }
                 val innerEventJson = reader.readOpaque4().decodeToString()
                 val senderLeafIndex = reader.readUint32().toInt()
                 val epoch = reader.readUint64()
@@ -992,6 +1008,7 @@ class DeviceGroupStores(
                 PendingDeviceGroupAppEvent(
                     key = key,
                     groupId = groupId,
+                    senderSlot = senderSlot,
                     innerEventJson = innerEventJson,
                     senderLeafIndex = senderLeafIndex,
                     epoch = epoch,

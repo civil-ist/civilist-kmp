@@ -48,6 +48,7 @@ import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import com.vitorpamplona.quartz.utils.TimeUtils
 import fr.acinq.bitcoin.ByteVector32
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.crypto.frost.Frost
@@ -74,8 +75,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import mobi.giza.compose.database.GENESIS_AT
 import mobi.giza.compose.database.GizaDatabase
@@ -2452,12 +2455,13 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             assertEquals(1, a.stores.loadPendingAppEvents().size)
             assertNull(a.manager.deviceGroups!!.lastActivity(slotB))
 
-            // Cold restart A onto dbDirA with failure cleared; tick() replays continuation from PENDING_APP_EVENTS.
+            // Cold restart A onto dbDirA with failure cleared; ensureRestored() drains PENDING_APP_EVENTS without tick().
+            a.engine.cancelForWipe()
             a.db.close()
             databases.remove(a.db)
             failDispatch = false
-            val aRestarted = Device(account, dbDir = dbDirA).also { it.boot("Laptop") }
-            aRestarted.router.tick()
+            val aRestarted = Device(account, dbDir = dbDirA)
+            aRestarted.engine.ensureRestored()
             assertNotNull(aRestarted.manager.deviceGroups!!.lastActivity(slotB))
             assertTrue(aRestarted.stores.loadPendingAppEvents().isEmpty())
         } finally {
@@ -2610,5 +2614,173 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
         assertEquals(DeviceGroupRouteOutcome.CONSUMED, a.router.onGroupEventOutcome(carrier))
         assertTrue(a.stores.loadPendingSiblingWelcomes().isEmpty())
         assertNull(a.db.chatRoomDao().findChatRoomById(confRoomId))
+    }
+
+    @Test
+    fun delayedHistoricalNonSiblingAppEventSurvivesEpochAdvanceAndColdRestart() = runBlocking<Unit> {
+        val account = KeyPair()
+        val baseNow = TimeUtils.now()
+        val dir = Files.createTempDirectory("room-prep-hist-app-event").toFile()
+        val dbDirA = File(dir, "a").apply { mkdirs() }
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock("room-prep-test".toCharArray(), dbDirA)
+        try {
+            val a = Device(account, now = baseNow, dbDir = dbDirA).also { it.boot("Laptop") }
+            val b = Device(account, now = baseNow).also { it.boot("Desktop") }
+            pairDevicesOverSas(a, b, label = "Desktop")
+            val slotA = a.stores.trust.load()!!.ownSlot
+            val slotB = b.stores.trust.load()!!.ownSlot
+
+            // B emits PRIVATE_KEY_PACKAGE_HAND_OFF in epoch E (NOT delivered to A yet).
+            val delayedHandoffs = b.manager.deviceGroups!!.topUpSiblings(b.now)
+            assertTrue(delayedHandoffs.isNotEmpty())
+            assertEquals(0, a.manager.deviceGroups!!.heldFrom(slotB, TimeUtils.now()))
+
+            // Advance epoch E -> E + 1 via Commit and deliver ONLY the Commit to A.
+            b.acked.clear()
+            assertTrue(b.router.renameDevice(slotA, "Post-Commit Laptop"))
+            val commitEvent = b.acked.filterIsInstance<GroupEvent>().last()
+            assertEquals(DeviceGroupRouteOutcome.CONSUMED, a.router.onGroupEventOutcome(commitEvent))
+
+            // First cold restart of A onto dbDirA -> MarmotDeviceGroupManager.epochClaims is empty.
+            a.engine.cancelForWipe()
+            a.db.close()
+            databases.remove(a.db)
+            val aRestarted1 = Device(account, now = baseNow, dbDir = dbDirA).also { it.boot("Laptop") }
+
+            // Deliver the delayed epoch-E handoff while dispatch fails -> persisted with senderSlot == slotB!
+            aRestarted1.router.beforeAppEventDispatchForTest = {
+                throw IllegalStateException("simulated handoff dispatch failure")
+            }
+            delayedHandoffs.forEach { outbound ->
+                assertEquals(DeviceGroupRouteOutcome.CONSUMED, aRestarted1.router.onGroupEventOutcome(outbound.signedEvent))
+            }
+            val pending = aRestarted1.stores.loadPendingAppEvents()
+            assertEquals(delayedHandoffs.size, pending.size)
+            assertTrue(pending.all { it.senderSlot.equals(slotB, ignoreCase = true) })
+            assertEquals(0, aRestarted1.manager.deviceGroups!!.heldFrom(slotB, TimeUtils.now()))
+
+            // Second cold restart of A -> ensureRestored() ALONE (without tick()) remaps to live leaf and applies handoff!
+            aRestarted1.engine.cancelForWipe()
+            aRestarted1.db.close()
+            databases.remove(aRestarted1.db)
+            val aRestarted2 = Device(account, now = TimeUtils.now(), dbDir = dbDirA)
+            aRestarted2.engine.ensureRestored()
+            assertTrue(aRestarted2.manager.deviceGroups!!.heldFrom(slotB, TimeUtils.now()) > 0)
+            assertTrue(aRestarted2.stores.loadPendingAppEvents().isEmpty())
+        } finally {
+            JvmKeyStore.lock()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun engineOwnedBackgroundDrainRecoversRetainedAppEventWithoutUiTick() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account).also { it.boot("Laptop") }
+        val b = Device(account).also { it.boot("Desktop") }
+        pairDevicesOverSas(a, b, label = "Desktop")
+        a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+            assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+        }
+        val slotB = b.stores.trust.load()!!.ownSlot
+        val heartbeat = assertNotNull(b.manager.deviceGroups!!.heartbeatDue(b.now + 7_200L))
+
+        val engineRouter = assertNotNull(a.engine.deviceGroupRouter)
+        a.engine.deviceGroupContinuationRetryMsForTest = 25L
+        var failDispatch = true
+        engineRouter.beforeAppEventDispatchForTest = {
+            if (failDispatch) throw IllegalStateException("simulated transient dispatch failure")
+        }
+
+        assertEquals(DeviceGroupRouteOutcome.CONSUMED, engineRouter.onGroupEventOutcome(heartbeat.signedEvent))
+        assertEquals(1, a.stores.loadPendingAppEvents().size)
+        assertNull(a.manager.deviceGroups!!.lastActivity(slotB))
+
+        // Clear fault without calling tick() or refresh(); MarmotEngine's background drain recovers autonomously.
+        failDispatch = false
+        val drained = withTimeoutOrNull(2_000L) {
+            while (a.stores.loadPendingAppEvents().isNotEmpty()) {
+                delay(25L)
+            }
+            true
+        }
+        assertTrue(drained == true)
+        assertNotNull(a.manager.deviceGroups!!.lastActivity(slotB))
+        a.engine.awaitDrained()
+    }
+
+    @Test
+    fun epochLeafSlotsHydrationFailureDefersWithoutOverwritingHistory() = runBlocking<Unit> {
+        val account = KeyPair()
+        val dir = Files.createTempDirectory("room-prep-hydrate-fail").toFile()
+        val dbDirA = File(dir, "a").apply { mkdirs() }
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock("room-prep-test".toCharArray(), dbDirA)
+        try {
+            val a = Device(account, dbDir = dbDirA).also { it.boot("Laptop") }
+            val b = Device(account).also { it.boot("Desktop") }
+            pairDevicesOverSas(a, b, label = "Desktop")
+            a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+                assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+            }
+            val slotA = a.stores.trust.load()!!.ownSlot
+
+            // B emits sibling Welcome in epoch E before epoch advance E -> E + 1.
+            val peer = KeyPair()
+            val roomId = b.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+                name = "Hydration Deferred Room",
+                creator = account,
+                peerPublicKey = peer.pubKey.toHexKey(),
+                peerKeyPackage = seedPeerKeyPackage(b.db, peer),
+            )
+            val room = assertNotNull(b.db.chatRoomDao().findChatRoomById(roomId))
+            b.manager.deviceGroups!!.onChatAdmitted(room.routingId, founded = true)
+            val delayedCarrier = assertNotNull(
+                b.manager.deviceGroups!!.addSiblingToChat(room.routingId, slotA, b.now + 20),
+            ).deviceGroupEvents.single().signedEvent
+
+            val dgId = assertNotNull(a.manager.deviceGroups!!.deviceGroupNostrId())
+            val epochE = assertNotNull(a.engine.groupManager.getGroup(dgId)).epoch
+
+            b.acked.clear()
+            assertTrue(b.router.renameDevice(slotA, "Renamed Laptop"))
+            val commitEvent = b.acked.filterIsInstance<GroupEvent>().last()
+            assertEquals(DeviceGroupRouteOutcome.CONSUMED, a.router.onGroupEventOutcome(commitEvent))
+
+            // Cold restart A and inject a loadEpochLeafSlots failure BEFORE hydration occurs.
+            a.engine.cancelForWipe()
+            a.db.close()
+            databases.remove(a.db)
+            val aRestarted = Device(account, dbDir = dbDirA)
+            aRestarted.engine.ensureRestored()
+            var failLoad = true
+            aRestarted.stores.beforeLoadEpochLeafSlotsForTest = {
+                if (failLoad) throw IllegalStateException("simulated transient blob load error")
+            }
+
+            // refresh() and delayed event delivery MUST defer closed and MUST NOT overwrite epoch E in DB.
+            aRestarted.router.refresh()
+            assertEquals(
+                DeviceGroupRouteOutcome.DEFER_RETRY,
+                aRestarted.router.onGroupEventOutcome(delayedCarrier),
+            )
+            assertNull(aRestarted.db.chatRoomDao().findChatRoomById(roomId))
+
+            failLoad = false
+            val persistedSlots = assertNotNull(aRestarted.stores.loadEpochLeafSlots())
+            assertTrue(epochE in persistedSlots.second)
+
+            // Redelivering delayedCarrier now hydrates epoch E and joins cleanly!
+            assertEquals(
+                DeviceGroupRouteOutcome.CONSUMED,
+                aRestarted.router.onGroupEventOutcome(delayedCarrier),
+            )
+            assertNotNull(aRestarted.db.chatRoomDao().findChatRoomById(roomId))
+            assertTrue(aRestarted.stores.loadPendingSiblingWelcomes().isEmpty())
+        } finally {
+            JvmKeyStore.lock()
+            dir.deleteRecursively()
+        }
     }
 }
