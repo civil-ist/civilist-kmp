@@ -10,7 +10,7 @@ v3 by adding `MarmotDeviceGroupConfig.onOutboxUpdated`, raising `DeviceGroupOutb
 256, durably deferring full-outbox KeyPackage answers and rewind broadcasts in `DeviceGroupWork` v2
 without consuming KeyPackages, and fixing convergence/history-sync edge cases. In Giza,
 `DeviceGroupStores` wires encrypted `DeviceGroupWorkStore` and `DeviceGroupOutboxStore` (with
-atomically persisted per-entry target relays) and validates v1–v3 convergence windows, `MarmotEngine`
+atomically persisted per-entry target relays) and validates v1–v4 convergence windows, `MarmotEngine`
 wires `onOutboxUpdated` to `DeviceGroupRouter.scheduleOutboxRetry()`, and `DeviceGroupRouter`
 drains and acknowledges queued outbox events via `peekOutbox`/`ackOutbox` outside the router mutex
 with bounded coalesced flushes and engine-owned retry—removing all temporary `3.7.0` host-side

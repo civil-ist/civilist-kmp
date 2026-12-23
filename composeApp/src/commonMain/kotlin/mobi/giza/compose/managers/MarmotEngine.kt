@@ -165,6 +165,11 @@ class MarmotEngine(
 
     private val restoreMutex = Mutex()
     private val postRestoreMutex = Mutex()
+    private val settlerLock = PlatformLock()
+    private var settlerRunning = false
+    private var activeSettlerJob: Job? = null
+    private val handledRewoundResolutionsLock = PlatformLock()
+    private val lastHandledRewoundResolution = HashMap<HexKey, ConvergenceResolution>()
 
     /**
      * Serializes live MLS state transitions ([processGroupEvent], [prepareGatedCommit],
@@ -502,7 +507,7 @@ class MarmotEngine(
                     deviceGroupRouter?.completePendingFirstCommit(flushOutbox = false)
                     deviceGroupRouter?.flushDeviceGroupOutbox()
                     if (inbound.openConvergencePasses().isNotEmpty()) {
-                        launchEngineTask { manager.driveConvergenceToSettlement() }
+                        settleLater()
                     }
                     postRestoreComplete = true
                 }
@@ -1596,20 +1601,73 @@ class MarmotEngine(
      * and is tried again. The bound is short because most callers hold a Room
      * transaction while they wait.
      */
-    private suspend fun notifyRewoundDeviceGroups(resolutions: List<ConvergenceResolution>) {
-        val deviceGroups = manager?.deviceGroups ?: return
-        for (resolution in resolutions) {
-            if (!resolution.rewound) continue
-            try {
-                if (deviceGroups.isOwnDeviceGroup(resolution.groupId)) {
-                    deviceGroups.onDeviceGroupRewound(resolution.groupId)
+    internal suspend fun handleRewoundDeviceGroupIfNew(
+        groupId: HexKey,
+        resolution: ConvergenceResolution,
+        now: Long? = null,
+    ): Boolean {
+        if (!resolution.rewound) return false
+        val deviceGroups = manager?.deviceGroups ?: return false
+        if (!deviceGroups.isOwnDeviceGroup(groupId)) return false
+        val normalizedGroupId = groupId.lowercase()
+        val claimed = handledRewoundResolutionsLock.withLock {
+            if (lastHandledRewoundResolution[normalizedGroupId] === resolution) {
+                false
+            } else {
+                lastHandledRewoundResolution[normalizedGroupId] = resolution
+                true
+            }
+        }
+        if (!claimed) return false
+        try {
+            if (now != null) {
+                deviceGroups.onDeviceGroupRewound(groupId, now)
+            } else {
+                deviceGroups.onDeviceGroupRewound(groupId)
+            }
+            return true
+        } catch (t: Throwable) {
+            handledRewoundResolutionsLock.withLock {
+                if (lastHandledRewoundResolution[normalizedGroupId] === resolution) {
+                    lastHandledRewoundResolution.remove(normalizedGroupId)
                 }
+            }
+            throw t
+        }
+    }
+
+    private suspend fun handleSettledResolutions(resolutions: List<ConvergenceResolution>) {
+        val currentManager = manager ?: return
+        for (resolution in resolutions) {
+            try {
+                currentManager.syncGroupSystemRows(resolution.groupId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: DatabaseStateRollbackException) {
+                throw e
+            } catch (t: Throwable) {
+                logger.w("Could not derive settled state for ${resolution.groupId.take(8)}…: ${t.message}", t)
+            }
+            try {
+                handleRewoundDeviceGroupIfNew(resolution.groupId, resolution)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: DatabaseStateRollbackException) {
                 throw e
             } catch (t: Throwable) {
                 logger.w("Failed handling rewound device group ${resolution.groupId.take(8)}…: ${t.message}", t)
+            }
+            try {
+                val outcome = currentManager.resolveDisbandRequest(resolution.groupId)
+                if (outcome != MarmotManager.DisbandResolution.NOT_REQUESTED) {
+                    logger.d("Disband request for ${resolution.groupId.take(8)}… settled as $outcome")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: DatabaseStateRollbackException) {
+                throw e
+            } catch (t: Throwable) {
+                logger.w("Failed resolving disband request for ${resolution.groupId.take(8)}…: ${t.message}", t)
             }
         }
     }
@@ -1618,10 +1676,26 @@ class MarmotEngine(
         repeat(MAX_SETTLE_WAIT_TICKS) {
             if (inbound.convergenceStatus(routingId).allowsOutboundWork) return
             delay(SETTLE_TICK_MS)
-            val resolutions = runCatching { withStateTransitionLock { inbound.settleDueConvergence() } }
+            val (inOuterTx, resolutions) = runCatching {
+                withStateTransitionLockContext { outer -> outer to inbound.settleDueConvergence() }
+            }
                 .onFailure { logger.e("Convergence tick failed", it) }
-                .getOrDefault(emptyList())
-            notifyRewoundDeviceGroups(resolutions)
+                .getOrDefault(false to emptyList())
+            if (resolutions.isNotEmpty()) {
+                if (inOuterTx) {
+                    launchEngineTask {
+                        handleSettledResolutions(resolutions)
+                        if (active && inbound.openConvergencePasses().isNotEmpty()) {
+                            settleLater()
+                        }
+                    }
+                } else {
+                    handleSettledResolutions(resolutions)
+                    if (active && inbound.openConvergencePasses().isNotEmpty()) {
+                        settleLater()
+                    }
+                }
+            }
         }
         if (!inbound.convergenceStatus(routingId).allowsOutboundWork) {
             throw MarmotConvergencePendingException(
@@ -1639,20 +1713,72 @@ class MarmotEngine(
      * rewound canonical state is logged and nothing more for now -- see
      * docs/marmot-v2.md, Phase 5, on why the transcript is not yet corrected.
      */
-    fun settleLater(): Job = scope.launch {
-        while (true) {
-            delay(SETTLE_TICK_MS)
-            val resolutions = runCatching { withStateTransitionLock { inbound.settleDueConvergence() } }
-                .onFailure { logger.e("Convergence tick failed", it) }
-                .getOrDefault(emptyList())
-            notifyRewoundDeviceGroups(resolutions)
-            resolutions.forEach { resolution ->
-                logger.i(
-                    "Convergence for ${resolution.groupId.take(8)}…: ${resolution.status}, epoch ${resolution.canonicalEpoch}" +
-                        if (resolution.rewound) " -- REWOUND, the state that was canonical lost" else ""
-                )
+    fun settleLater(): Job = settlerLock.withLock {
+        val existing = activeSettlerJob
+        if (settlerRunning && existing != null && existing.isActive) {
+            return@withLock existing
+        }
+        if (!active) {
+            return@withLock Job().apply { complete() }
+        }
+        settlerRunning = true
+        val launched = launchEngineTask {
+            val myJob = kotlin.coroutines.coroutineContext[Job]
+            try {
+                while (active) {
+                    delay(SETTLE_TICK_MS)
+                    if (!active) break
+                    val resolutions = runCatching { withStateTransitionLock { inbound.settleDueConvergence() } }
+                        .onFailure { logger.e("Convergence tick failed", it) }
+                        .getOrDefault(emptyList())
+                    if (resolutions.isNotEmpty()) {
+                        handleSettledResolutions(resolutions)
+                        resolutions.forEach { resolution ->
+                            logger.i(
+                                "Convergence for ${resolution.groupId.take(8)}…: ${resolution.status}, epoch ${resolution.canonicalEpoch}" +
+                                    if (resolution.rewound) " -- REWOUND, the state that was canonical lost" else ""
+                            )
+                        }
+                    }
+                    if (!active) break
+                    if (inbound.openConvergencePasses().isEmpty()) {
+                        settlerLock.withLock {
+                            if (activeSettlerJob === myJob || activeSettlerJob == null) {
+                                settlerRunning = false
+                                activeSettlerJob = null
+                            }
+                        }
+                        if (active && inbound.openConvergencePasses().isNotEmpty()) {
+                            val reacquired = settlerLock.withLock {
+                                if (!settlerRunning && active) {
+                                    settlerRunning = true
+                                    activeSettlerJob = myJob
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            if (reacquired) continue
+                        }
+                        return@launchEngineTask
+                    }
+                }
+            } finally {
+                settlerLock.withLock {
+                    if (activeSettlerJob === myJob || activeSettlerJob == null) {
+                        settlerRunning = false
+                        activeSettlerJob = null
+                    }
+                }
             }
-            if (inbound.openConvergencePasses().isEmpty()) return@launch
+        }
+        if (launched == null) {
+            settlerRunning = false
+            activeSettlerJob = null
+            Job().apply { complete() }
+        } else {
+            activeSettlerJob = launched
+            launched
         }
     }
 

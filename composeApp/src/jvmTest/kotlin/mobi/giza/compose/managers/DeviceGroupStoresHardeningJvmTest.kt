@@ -316,13 +316,51 @@ class DeviceGroupStoresHardeningJvmTest {
                 assertTrue(dev.stores.mls.saveConvergenceWindow(groupId, validV3Window))
                 dev.stores.preflightRecovery()
 
+                val validV4Window = TlsWriter().apply {
+                    putUint8(4)
+                    putUint16(0)
+                    putUint16(0)
+                    putUint16(1)
+                    putOpaqueVarInt(ByteArray(32) { 0x22 })
+                    putUint16(1)
+                    putUint64(5L)
+                    putOpaqueVarInt(ByteArray(16) { 0x33 })
+                    putUint16(1)
+                    putOpaqueVarInt(ByteArray(32) { 0x44 })
+                    putOpaqueVarInt(assertNotNull(plainState.state))
+                }.toByteArray()
+                assertTrue(dev.stores.mls.saveConvergenceWindow(groupId, validV4Window))
+                dev.stores.preflightRecovery()
+                // Verify cold restore accepts persisted v4 window without setting restored on the malformed-check handle.
+                PersistentDevice(account, openPersistentDb(dir.resolve("a"))).let { coldDev ->
+                    coldDev.engine.ensureRestored()
+                    coldDev.db.close()
+                }
+
+                val malformedV4BadState = TlsWriter().apply {
+                    putUint8(4)
+                    putUint16(0)
+                    putUint16(0)
+                    putUint16(1)
+                    putOpaqueVarInt(ByteArray(32) { 0x22 })
+                    putUint16(1)
+                    putUint64(5L)
+                    putOpaqueVarInt(ByteArray(16) { 0x33 })
+                    putUint16(1)
+                    putOpaqueVarInt(ByteArray(32) { 0x44 })
+                    putOpaqueVarInt(byteArrayOf(0x01, 0x02))
+                }.toByteArray()
+
                 val malformedPayloads = listOf(
                     ByteArray(0),
                     byteArrayOf(99, 0, 0, 0, 0, 0, 0),
-                    byteArrayOf(4, 0, 0, 0, 0, 0, 0, 0, 0),
+                    byteArrayOf(5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
                     validV1Window + byteArrayOf(0, 0),
                     validV3Window.copyOf(validV3Window.size - 1),
                     validV3Window + byteArrayOf(0x01),
+                    validV4Window.copyOf(validV4Window.size - 1),
+                    validV4Window + byteArrayOf(0x01),
+                    malformedV4BadState,
                     validWindow.copyOf(validWindow.size - 1),
                     validWindow + byteArrayOf(0x7f),
                 )

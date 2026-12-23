@@ -1122,9 +1122,12 @@ class DeviceGroupRouter(
             }
             val nextResolution = manager.inboundProcessor.lastContestedResolution(groupId)
             if (nextResolution != null && nextResolution !== prevResolution && nextResolution.rewound) {
-                groups.onDeviceGroupRewound(groupId, clock())
+                engine.handleRewoundDeviceGroupIfNew(groupId, nextResolution, clock())
             }
             refreshSnapshotLocked()
+            if (manager.inboundProcessor.openConvergencePasses().isNotEmpty()) {
+                engine.settleLater()
+            }
             true to groups.peekOutbox().isNotEmpty()
         }
         if (shouldFlushOutbox) {
@@ -1743,6 +1746,9 @@ class DeviceGroupRouter(
                 hasLoadedSuccessfully = true,
                 readError = null,
             )
+            if (manager.inboundProcessor.openConvergencePasses().isNotEmpty()) {
+                engine.settleLater()
+            }
             true
         } catch (e: CancellationException) {
             throw e

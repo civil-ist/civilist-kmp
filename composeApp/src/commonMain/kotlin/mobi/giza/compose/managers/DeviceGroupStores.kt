@@ -477,7 +477,7 @@ class DeviceGroupStores(
             val reader = TlsReader(bytes)
             try {
                 val version = reader.readUint8()
-                require(version == 1 || version == 2 || version == 3) { "Unsupported convergence window version: $version" }
+                require(version in 1..4) { "Unsupported convergence window version: $version" }
                 val stateCount = reader.readUint16()
                 repeat(stateCount) {
                     MlsGroupState.decodeTls(reader.readOpaqueVarInt())
@@ -498,6 +498,13 @@ class DeviceGroupStores(
                     repeat(deferredCount) {
                         reader.readUint64()
                         reader.readOpaqueVarInt()
+                    }
+                }
+                if (version >= 4) {
+                    val ownCount = reader.readUint16()
+                    repeat(ownCount) {
+                        reader.readOpaqueVarInt()
+                        MlsGroupState.decodeTls(reader.readOpaqueVarInt())
                     }
                 }
             } catch (err: IllegalArgumentException) {
