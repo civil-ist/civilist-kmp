@@ -1,6 +1,8 @@
 package mobi.giza.compose.database.dao
 
 import androidx.room3.Dao
+import androidx.room3.Insert
+import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
 import androidx.room3.Upsert
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -32,6 +34,13 @@ interface ChatAttachmentDao {
 
     @Upsert
     suspend fun upsert(attachment: ChatAttachment)
+
+    /**
+     * Records an arriving attachment unless one is already there: the sender's own row, written
+     * when it sent the file, holds its torrent and must not be replaced by the echo of its message.
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(attachment: ChatAttachment)
 
     @Query("UPDATE ChatAttachment SET state = :state, localPath = :localPath WHERE messageEventId = :messageEventId AND position = :position")
     suspend fun setState(messageEventId: HexKey, position: Int, state: ChatAttachment.State, localPath: String?)

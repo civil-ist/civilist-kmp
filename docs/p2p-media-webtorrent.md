@@ -680,6 +680,21 @@ the source would pin the message to the epoch it was encrypted under.
   decrypt, store, and seed.
 - **A reference with no locator Giza can use** shows as unavailable, not broken.
 
+Built on 2026-12-24, but for the worker that drains pending rows into the fetcher:
+
+- **`AttachmentRecords`** turns a Marmot message's `imeta` tags and a NIP-17 kind-15 message into
+  pending `ChatAttachment` rows. A tag that does not parse is skipped, and the message still
+  shows.
+- **`NostrDao` records them as messages are filed**: a Marmot kind-9 message with its
+  `ApplicationMessage.epoch`, now kept on `ChatAttachment.epoch`; a kind-15 payload once its
+  room exists. Giza files no kind-15 room of its own yet, so until Phase 8 a kind-15 file in a
+  new conversation is not recorded. `insertIfAbsent` keeps the row the sender's own device wrote
+  when its message comes back.
+- **`AttachmentFetcher`** tries D10's sources in order, skipping kinds the group does not allow;
+  checks the ciphertext hash; decrypts, trying the message's epoch and then the one before, for
+  the send-side race; stores the file; and seeds it. A file that came from Blossom is rebuilt into
+  the same torrent and seeded when its infohash is the one the message named.
+
 ### Phase 7: lifetimes and group policy
 
 - **The disappearing-messages sweeper** stops torrents and deletes files.

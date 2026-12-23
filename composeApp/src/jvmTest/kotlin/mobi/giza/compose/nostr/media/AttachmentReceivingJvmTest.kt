@@ -45,6 +45,7 @@ class AttachmentReceivingJvmTest {
         override suspend fun getSeeding(now: Instant) = rows
         override suspend fun getSeedingEnded(now: Instant) = rows
         override suspend fun upsert(attachment: ChatAttachment) { rows += attachment }
+        override suspend fun insertIfAbsent(attachment: ChatAttachment) { if (rows.none { it.messageEventId == attachment.messageEventId && it.position == attachment.position }) rows += attachment }
         override suspend fun setState(messageEventId: HexKey, position: Int, state: ChatAttachment.State, localPath: String?) { states += state }
         override suspend fun stopSeeding(messageEventId: HexKey, position: Int) = Unit
         override suspend fun deleteByMessage(messageEventId: HexKey) = 0

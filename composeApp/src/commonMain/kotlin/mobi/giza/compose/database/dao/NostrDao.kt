@@ -885,6 +885,7 @@ abstract class NostrDao(
                             database.giftWrapPayloadDao().upsert(
                                 decryptedGiftWrapPayload
                             )
+                            recordFileMessageAttachment(decryptedGiftWrapPayload)
                             // The wrap is deleted with what it carried, and not before (Phase 4).
                             database.disappearingDao().linkWrap(giftWrapMessage.id, decryptedGiftWrapPayload.id, rumorExpiry)
 
@@ -1987,6 +1988,7 @@ abstract class NostrDao(
             var dispatchFailed = false
             mobi.giza.compose.extensions.parseEventQuietlyOrNull(groupEventResult.innerEventJson)
                 ?.let { innerEvent ->
+                    recordGroupAttachments(localChatRoom.chatRoom.id, innerEvent, groupEventResult.epoch)
                     try {
                         beforeProtocolDispatchForTest?.invoke(innerEvent)
                         dispatchProtocolInnerEvent(
@@ -3185,4 +3187,51 @@ abstract class NostrDao(
         private const val MAX_AUTO_REPLAY_EVENTS = 100
     }
 
+
+    /**
+     * The files a Marmot message carries, recorded to be fetched (docs/p2p-media-webtorrent.md,
+     * Phase 6). Only rows: the fetching is the transfer engine's, outside this transaction. A
+     * message the sender's own device sent keeps the row it wrote, and a failure here never fails
+     * the message.
+     */
+    internal suspend fun recordGroupAttachments(chatRoomId: String, innerEvent: com.vitorpamplona.quartz.nip01Core.core.Event, epoch: Long) {
+        if (innerEvent.kind != com.vitorpamplona.quartz.nipC7Chats.ChatEvent.KIND) return
+        if (innerEvent.tags.none { it.isNotEmpty() && it[0] == "imeta" }) return
+        try {
+            mobi.giza.compose.nostr.media.AttachmentRecords.fromGroupMessage(
+                messageEventId = innerEvent.id.lowercase(),
+                chatRoomId = chatRoomId,
+                tags = innerEvent.tags,
+                epoch = epoch,
+                sentAt = kotlin.time.Instant.fromEpochSeconds(innerEvent.createdAt),
+            ).forEach { database.chatAttachmentDao().insertIfAbsent(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.w("Could not record the attachments of ${innerEvent.id.take(8)}…: ${e.message}")
+        }
+    }
+
+    /**
+     * The file a NIP-17 kind-15 message carries, recorded to be fetched (Phase 6), when its room
+     * is already here: Giza files no kind-15 room of its own yet, and a row for a room that does
+     * not exist would fail the transaction.
+     */
+    internal suspend fun recordFileMessageAttachment(payload: mobi.giza.compose.database.model.GiftWrapPayload) {
+        if (payload.kind != com.vitorpamplona.quartz.nip17Dm.files.ChatMessageEncryptedFileHeaderEvent.KIND) return
+        try {
+            if (database.chatRoomDao().findChatRoomById(payload.chatRoomId) == null) return
+            mobi.giza.compose.nostr.media.AttachmentRecords.fromFileMessage(
+                messageEventId = payload.id,
+                chatRoomId = payload.chatRoomId,
+                content = payload.content,
+                tags = payload.tags,
+                sentAt = payload.createdAt,
+            )?.let { database.chatAttachmentDao().insertIfAbsent(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            logger.w("Could not record the attachment of ${payload.id.take(8)}…: ${e.message}")
+        }
+    }
 }
