@@ -14,8 +14,8 @@ trackers, so Giza runs one inside the app on loopback, and that tracker relays o
 
 Written against `c38186f6` on 2026-12-23. **Partly built**, on `claude/heuristic-bhaskara-f0f284`:
 Phase 0's desk checks and its three build checks, Phases 1 and 2, the engine and tracker of
-Phase 3, and Phase 4's signalling over Nostr short of the app's real relays. Phases 5 to 9 are not
-built. The libtorrent-kmp work is on its `webtorrent-libtorrent-2.1` branch, pushed to
+Phase 3, and Phase 4's signalling over Nostr, including the DM relay publisher and
+subscription. Phases 5 to 9 are not built. The libtorrent-kmp work is on its `webtorrent-libtorrent-2.1` branch, pushed to
 civil-ist/libtorrent-kmp, which `.gitmodules` tracks until it is merged.
 Phase 0 is a set of checks whose answers
 can change the plan.
@@ -597,11 +597,30 @@ In Giza:
 
 ### Phase 4: the loopback tracker and signalling
 
-Built on 2026-12-23, but for the last step: `LoopbackTracker`, `PeerSignalWraps`,
-`PeerSignalRouter` and `NostrPeerSignalRelay`, with `WebTorrentOverNostrJvmTest` moving a file
-between two devices whose signals are sealed, wrapped and carried by in-memory relays. Not built:
-the `WrapPublisher` over the identity's DM relays, and the subscription filter that feeds
-`NostrPeerSignalRelay.receive`.
+Built on 2026-12-23 and 24: `LoopbackTracker`, `PeerSignalWraps`, `PeerSignalRouter` and
+`NostrPeerSignalRelay`, with `WebTorrentOverNostrJvmTest` moving a file between two devices whose
+signals are sealed, wrapped and carried by in-memory relays. Then the app's side of it:
+
+- **`DmRelayWrapPublisher`** sends a wrap straight to the recipient's DM relays (Giza's defaults
+  with their verified 10050) through `EventPublishTransport`, never the
+  `BroadcastNostrEventRequest` queue, which would keep and retry a five-minute message. One
+  relay's OK delivers it; ten seconds without one, or every relay refusing, sends the caller to
+  the stored fallback.
+- **`live-peer-signal`** is a live subscription on every DM relay, beside `live-giftwrap` and
+  reconciled the same way, asking for kind 21059 `p`-tagged to the identity since the moment it
+  opened. It runs only while `ExperimentalFeatures.peerToPeerMedia` is on: in development builds,
+  off in release until the device run.
+- **A stored fallback wrap is diverted in `NostrDao`**, after the seal check and the expiry check:
+  a kind-25100 rumor is never filed as a message. Its signal goes to `PeerSignalInbox` and the
+  wrap is dropped as an expired one is, tombstoned so a re-sync does not open it again. That
+  filing applies whether the feature is on or not.
+- **`PeerSignalInbox`** sits between the two places that hear signals and the engine that answers
+  them: neither the subscription (which holds no signer for a remote identity) nor the database
+  transaction should do the engine's work. Its buffers drop the oldest signal.
+
+Not built: the engine that owns a session's `LibtorrentTransport`, `LoopbackTracker`,
+`NostrPeerSignalRelay` and router, starts with the identity, and drains `PeerSignalInbox`. It
+belongs with Phase 5, which is what first gives it torrents to register.
 
 - **The tracker:** a WebSocket server on `127.0.0.1` on a random port, speaking the WebTorrent
   tracker protocol (announce, offers, answer) to this device's libtorrent only. It accepts only

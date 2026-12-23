@@ -30,6 +30,18 @@ object PeerSignals {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    /**
+     * The live subscription for ephemeral wraps to [publicKey]. A `since` is safe here, unlike
+     * for stored gift wraps: an ephemeral wrap carries the true time, and a relay stores none to
+     * send from before it, so this only keeps a relay that does store them from replaying old
+     * offers on every reconnect.
+     */
+    fun liveFilter(publicKey: String, since: Long) = com.vitorpamplona.quartz.nip01Core.relay.filters.Filter(
+        kinds = listOf(WRAP_KIND),
+        tags = mapOf("p" to listOf(publicKey)),
+        since = since,
+    )
+
     /** The rumor's tags: its own expiry, which a later stamp keeps. */
     fun rumorTags(createdAt: Long): Array<Array<String>> =
         arrayOf(arrayOf(DisappearingMessages.TAG, (createdAt + LIFETIME_SECONDS).toString()))

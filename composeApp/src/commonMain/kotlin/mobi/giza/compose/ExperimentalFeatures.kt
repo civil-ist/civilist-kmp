@@ -87,6 +87,18 @@ object ExperimentalFeatures {
      */
     val hermesProfiles: Boolean
         get() = hermesProfilesOverride ?: isDevelopmentBuild()
+
+    /** Set by a test that has to see the build a release would be. */
+    var peerToPeerMediaOverride: Boolean? = null
+
+    /**
+     * Files in chat sent peer to peer over WebTorrent (docs/p2p-media-webtorrent.md). Off in a
+     * release until its device run: off, the app subscribes to no peer signals and answers none.
+     * A stored peer signal is still kept out of the chat when it arrives -- that is filing, not
+     * the feature.
+     */
+    val peerToPeerMedia: Boolean
+        get() = peerToPeerMediaOverride ?: isDevelopmentBuild()
 }
 
 /** Whether this is a debug or development build of the app, rather than a release. */

@@ -48,6 +48,7 @@ import com.vitorpamplona.quartz.nip40Expiration.expiration
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import kotlin.io.encoding.Base64
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.withLock
@@ -859,6 +860,24 @@ abstract class NostrDao(
                             if (rumorExpiry != null && rumorExpiry <= Clock.System.now()) {
                                 DisappearingMessageSweeper.dropOnArrival(
                                     database, nostrEvent.id, nostrEvent.tags, nostrEvent.createdAt.epochSeconds, rumorExpiry,
+                                )
+                                return@let
+                            }
+
+                            // A WebRTC offer or answer for a file's torrent, in the stored fallback
+                            // wrap: never filed as a message. The seal check above makes
+                            // `publicKey` its author; the transfer engine answers it outside this
+                            // transaction, and the wrap is dropped as an expired one is, so a
+                            // re-sync does not open it again (docs/p2p-media-webtorrent.md, D4).
+                            if (decryptedGiftWrapPayload.kind == mobi.giza.compose.nostr.media.PeerSignals.KIND) {
+                                mobi.giza.compose.nostr.media.PeerSignals.decode(decryptedGiftWrapPayload.content)?.let { signal ->
+                                    mobi.giza.compose.nostr.media.PeerSignalInbox.offerOpened(
+                                        mobi.giza.compose.nostr.media.PeerSignalWraps.Opened(decryptedGiftWrapPayload.publicKey.lowercase(), signal),
+                                    )
+                                }
+                                DisappearingMessageSweeper.dropOnArrival(
+                                    database, nostrEvent.id, nostrEvent.tags, nostrEvent.createdAt.epochSeconds,
+                                    rumorExpiry ?: (Clock.System.now() + mobi.giza.compose.nostr.media.PeerSignals.LIFETIME_SECONDS.seconds),
                                 )
                                 return@let
                             }

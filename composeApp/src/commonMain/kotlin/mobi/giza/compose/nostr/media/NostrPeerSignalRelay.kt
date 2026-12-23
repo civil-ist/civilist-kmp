@@ -71,6 +71,14 @@ class NostrPeerSignalRelay(
     /** A wrap from this identity's subscription. Returns whether its signal reached libtorrent. */
     suspend fun receive(wrap: Event): Boolean {
         val opened = PeerSignalWraps.open(wrap, signer) ?: return false
+        return receiveOpened(opened)
+    }
+
+    /**
+     * A signal already opened, whose seal was checked: the gift-wrap pipeline opens stored
+     * fallback wraps itself. Returns whether it reached libtorrent.
+     */
+    suspend fun receiveOpened(opened: PeerSignalWraps.Opened): Boolean {
         val signal = opened.signal
         val allowed = mutex.withLock {
             val may = router.mayTalkAbout(signal.infoHashHex, opened.senderPublicKey)
