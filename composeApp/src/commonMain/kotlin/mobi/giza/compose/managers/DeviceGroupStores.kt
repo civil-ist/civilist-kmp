@@ -51,6 +51,15 @@ data class PendingSiblingWelcome(
     val createdAt: Long,
 )
 
+internal data class PendingDeviceGroupAppEvent(
+    val key: String,
+    val groupId: HexKey,
+    val innerEventJson: String,
+    val senderLeafIndex: Int,
+    val epoch: Long,
+    val createdAt: Long,
+)
+
 /** Encrypted, room-independent stores for one account's hidden device group. */
 class DeviceGroupStores(
     private val database: GizaDatabase,
@@ -63,10 +72,13 @@ class DeviceGroupStores(
     private val pendingWelcomeMutex = Mutex()
     private val pendingInboundWelcomeMutex = Mutex()
     private val pendingSiblingWelcomeMutex = Mutex()
+    private val pendingAppEventMutex = Mutex()
     private val epochLeafSlotsMutex = Mutex()
     internal var beforeTrustSaveHookForTest: (() -> Unit)? = null
     internal var beforeInboundWelcomeSaveHookForTest: (() -> Unit)? = null
     internal var beforePendingSiblingWelcomeSaveForTest: ((PendingSiblingWelcome) -> Unit)? = null
+    @kotlin.concurrent.Volatile
+    internal var beforePendingAppEventSaveForTest: (suspend (PendingDeviceGroupAppEvent) -> Unit)? = null
 
     private fun checkActive() = check(active()) { "The profile's Marmot engine has been retired" }
 
@@ -357,6 +369,75 @@ class DeviceGroupStores(
         }
     }
 
+    internal suspend fun loadPendingAppEvents(): List<PendingDeviceGroupAppEvent> =
+        loadBlob(PENDING_APP_EVENTS)?.let(::decodePendingAppEvents).orEmpty()
+
+    internal suspend fun hasPendingAppEventCapacityFor(estimatedPayloadBytes: Int): Boolean {
+        val raw = loadBlob(PENDING_APP_EVENTS)
+        val needed = estimatedPayloadBytes.coerceAtLeast(0) + PENDING_APP_EVENT_OVERHEAD_BYTES
+        if (raw == null) return needed <= MAX_SNAPSHOT_BYTES
+        val current = decodePendingAppEvents(raw)
+        if (current.size >= MAX_SNAPSHOT_ITEMS) return false
+        return raw.size + needed <= MAX_SNAPSHOT_BYTES
+    }
+
+    internal suspend fun savePendingAppEvent(entry: PendingDeviceGroupAppEvent) {
+        checkActive()
+        val normalized = entry.copy(groupId = entry.groupId.lowercase())
+        database.withMonotonicStateAdvance {
+            pendingAppEventMutex.withLock {
+                checkActive()
+                beforePendingAppEventSaveForTest?.invoke(normalized)
+                val updated = loadPendingAppEvents().filterNot { it.key == normalized.key } + normalized
+                require(updated.size <= MAX_SNAPSHOT_ITEMS) {
+                    "Too many pending device-group app events: ${updated.size}"
+                }
+                database.marmotDeviceGroupBlobDao().upsert(
+                    MarmotDeviceGroupBlob(owner, PENDING_APP_EVENTS, encodePendingAppEvents(updated)),
+                )
+            }
+        }
+    }
+
+    internal suspend fun removePendingAppEvent(key: String) {
+        checkActive()
+        database.withMonotonicStateAdvance(
+            shouldAdvance = { it },
+            requireVerifiedScrubBeforeFinalize = true,
+        ) {
+            pendingAppEventMutex.withLock {
+                checkActive()
+                val current = loadPendingAppEvents()
+                val remaining = current.filterNot { it.key == key }
+                if (remaining.size == current.size) return@withLock false
+                val blobDao = database.marmotDeviceGroupBlobDao()
+                if (remaining.isEmpty()) {
+                    blobDao.deleteIgnoringOwnerCase(owner, PENDING_APP_EVENTS)
+                } else {
+                    blobDao.upsert(
+                        MarmotDeviceGroupBlob(owner, PENDING_APP_EVENTS, encodePendingAppEvents(remaining)),
+                    )
+                }
+                true
+            }
+        }
+    }
+
+    internal suspend fun clearPendingAppEvents() {
+        checkActive()
+        database.withMonotonicStateAdvance(
+            shouldAdvance = { it },
+            requireVerifiedScrubBeforeFinalize = true,
+        ) {
+            pendingAppEventMutex.withLock {
+                checkActive()
+                if (loadBlob(PENDING_APP_EVENTS) == null) return@withLock false
+                database.marmotDeviceGroupBlobDao().deleteIgnoringOwnerCase(owner, PENDING_APP_EVENTS)
+                true
+            }
+        }
+    }
+
     suspend fun loadEpochLeafSlots(): Pair<HexKey, Map<Long, Map<Int, HexKey>>>? =
         loadBlob(EPOCH_LEAF_SLOTS)?.let(::decodeEpochLeafSlots)
 
@@ -410,6 +491,7 @@ class DeviceGroupStores(
             PENDING_LINK_WELCOMES to { decodePendingLinkWelcomes(it) },
             PENDING_INBOUND_LINK_WELCOMES to { decodePendingInboundLinkWelcomes(it) },
             PENDING_SIBLING_WELCOMES to { decodePendingSiblingWelcomes(it) },
+            PENDING_APP_EVENTS to { decodePendingAppEvents(it) },
             EPOCH_LEAF_SLOTS to { decodeEpochLeafSlots(it) },
             TRUST to { DeviceGroupTrust.decode(it) },
             PRIVATE_KEY_PACKAGES to { PrivateKeyPackages.decode(it) },
@@ -599,6 +681,7 @@ class DeviceGroupStores(
         private const val PENDING_LINK_WELCOMES = "pending_link_welcomes"
         private const val PENDING_INBOUND_LINK_WELCOMES = "pending_inbound_link_welcomes"
         private const val PENDING_SIBLING_WELCOMES = "pending_sibling_welcomes"
+        private const val PENDING_APP_EVENTS = "pending_app_events"
         private const val EPOCH_LEAF_SLOTS = "epoch_leaf_slots"
         private const val RETAINED_EPOCHS_PREFIX = "retained_epochs:"
         private const val RETAINED_EPOCHS_PREFIX_END = "retained_epochs;"
@@ -606,12 +689,14 @@ class DeviceGroupStores(
         private const val PENDING_WELCOMES_VERSION = 1
         private const val PENDING_INBOUND_LINK_WELCOMES_VERSION = 1
         private const val PENDING_SIBLING_WELCOMES_VERSION = 2
+        private const val PENDING_APP_EVENTS_VERSION = 1
         private const val EPOCH_LEAF_SLOTS_VERSION = 1
         private const val MAX_PENDING_INBOUND_LINK_WELCOMES = 8
         private const val RETAINED_EPOCHS_VERSION = 1
         private const val MAX_SNAPSHOT_ITEMS = 4096
         private const val MAX_RETAINED_EPOCHS = 64
         private const val PENDING_SIBLING_WELCOME_OVERHEAD_BYTES = 512
+        private const val PENDING_APP_EVENT_OVERHEAD_BYTES = 256
         internal const val MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
 
         private fun retainedEpochsBlobName(groupId: String): String = "$RETAINED_EPOCHS_PREFIX${groupId.lowercase()}"
@@ -811,8 +896,9 @@ class DeviceGroupStores(
                 "Pending sibling Welcome snapshot exceeds maximum size: ${bytes.size}"
             }
             val reader = TlsReader(bytes)
-            require(reader.readUint16() == PENDING_SIBLING_WELCOMES_VERSION) {
-                "Unsupported pending sibling Welcome snapshot"
+            val version = reader.readUint16()
+            require(version == 1 || version == PENDING_SIBLING_WELCOMES_VERSION) {
+                "Unsupported pending sibling Welcome snapshot: $version"
             }
             val count = reader.readUint32().toInt()
             require(count in 0..MAX_SNAPSHOT_ITEMS) {
@@ -842,6 +928,77 @@ class DeviceGroupStores(
                 )
             }
             require(!reader.hasRemaining) { "Trailing data in pending sibling Welcome snapshot" }
+            return entries
+        }
+
+        private fun encodePendingAppEvents(entries: List<PendingDeviceGroupAppEvent>): ByteArray {
+            require(entries.size <= MAX_SNAPSHOT_ITEMS) {
+                "Too many pending device-group app events: ${entries.size}"
+            }
+            val writer = TlsWriter()
+            writer.putUint16(PENDING_APP_EVENTS_VERSION)
+            writer.putUint32(entries.size.toLong())
+            entries.forEach { entry ->
+                require(entry.key.isNotEmpty()) { "Pending device-group app event key is empty" }
+                require(entry.groupId.isNotEmpty()) { "Pending device-group app event groupId is empty" }
+                require(entry.senderLeafIndex >= 0) {
+                    "Invalid pending device-group app event senderLeafIndex: ${entry.senderLeafIndex}"
+                }
+                require(Event.fromJsonOrNull(entry.innerEventJson) != null) {
+                    "Pending device-group app event is not a valid Event JSON"
+                }
+                writer.putOpaque2(entry.key.encodeToByteArray())
+                writer.putOpaque2(entry.groupId.lowercase().encodeToByteArray())
+                writer.putOpaque4(entry.innerEventJson.encodeToByteArray())
+                writer.putUint32(entry.senderLeafIndex.toLong())
+                writer.putUint64(entry.epoch)
+                writer.putUint64(entry.createdAt)
+            }
+            return writer.toByteArray().also {
+                require(it.size <= MAX_SNAPSHOT_BYTES) {
+                    "Pending device-group app event snapshot exceeds maximum size: ${it.size}"
+                }
+            }
+        }
+
+        private fun decodePendingAppEvents(bytes: ByteArray): List<PendingDeviceGroupAppEvent> {
+            require(bytes.size <= MAX_SNAPSHOT_BYTES) {
+                "Pending device-group app event snapshot exceeds maximum size: ${bytes.size}"
+            }
+            val reader = TlsReader(bytes)
+            val version = reader.readUint16()
+            require(version == PENDING_APP_EVENTS_VERSION) {
+                "Unsupported pending device-group app event snapshot: $version"
+            }
+            val count = reader.readUint32().toInt()
+            require(count in 0..MAX_SNAPSHOT_ITEMS) {
+                "Invalid pending device-group app event count: $count"
+            }
+            val entries = List(count) {
+                val key = reader.readOpaque2().decodeToString()
+                val groupId = reader.readOpaque2().decodeToString().lowercase()
+                val innerEventJson = reader.readOpaque4().decodeToString()
+                val senderLeafIndex = reader.readUint32().toInt()
+                val epoch = reader.readUint64()
+                val createdAt = reader.readUint64()
+                require(key.isNotEmpty()) { "Pending device-group app event key is empty" }
+                require(groupId.isNotEmpty()) { "Pending device-group app event groupId is empty" }
+                require(senderLeafIndex >= 0) {
+                    "Invalid pending device-group app event senderLeafIndex: $senderLeafIndex"
+                }
+                require(Event.fromJsonOrNull(innerEventJson) != null) {
+                    "Pending device-group app event is not a valid Event JSON"
+                }
+                PendingDeviceGroupAppEvent(
+                    key = key,
+                    groupId = groupId,
+                    innerEventJson = innerEventJson,
+                    senderLeafIndex = senderLeafIndex,
+                    epoch = epoch,
+                    createdAt = createdAt,
+                )
+            }
+            require(!reader.hasRemaining) { "Trailing data in pending device-group app event snapshot" }
             return entries
         }
 

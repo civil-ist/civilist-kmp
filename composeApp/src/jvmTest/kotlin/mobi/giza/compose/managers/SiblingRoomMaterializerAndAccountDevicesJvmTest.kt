@@ -18,6 +18,7 @@ import com.vitorpamplona.marmot.mip00KeyPackages.buildCurrentProfileFrom
 import com.vitorpamplona.marmot.mip01Groups.MlsCiphersuite
 import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
 import com.vitorpamplona.marmot.protocolCore.LocalOutboundGate
+import com.vitorpamplona.mls.codec.TlsReader
 import com.vitorpamplona.mls.codec.TlsWriter
 import com.vitorpamplona.mls.components.AppDataDictionary
 import com.vitorpamplona.mls.components.ComponentData
@@ -68,6 +69,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -101,6 +103,7 @@ import mobi.giza.compose.nostr.MarmotProfile
 import mobi.giza.compose.nostr.Relays
 import mobi.giza.compose.nostr.dkg.DkgRitualEvents
 import mobi.giza.compose.security.DatabaseSecretKeySource
+import mobi.giza.compose.security.DatabaseStateRollbackException
 import okio.Path.Companion.toPath
 
 @OptIn(ExperimentalEncodingApi::class)
@@ -2368,5 +2371,244 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             JvmKeyStore.lock()
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun pendingSiblingWelcomesAcceptsV1BlobAndRewritesAsV2() = runBlocking<Unit> {
+        val account = KeyPair()
+        val dev = Device(account).also { it.boot("Laptop") }
+        val innerJson = Event(
+            id = "44".repeat(32),
+            pubKey = dev.owner,
+            createdAt = dev.now,
+            kind = 461,
+            tags = emptyArray(),
+            content = "v1-compat-stub",
+            sig = "00".repeat(64),
+        ).toJson()
+        val expected = PendingSiblingWelcome(
+            key = "compat-v1-key",
+            groupId = "aa".repeat(32),
+            senderSlot = "bb".repeat(32),
+            innerEventJson = innerJson,
+            senderLeafIndex = 2,
+            epoch = 7L,
+            createdAt = dev.now,
+        )
+        val v1Bytes = TlsWriter().apply {
+            putUint16(1)
+            putUint32(1L)
+            putOpaque2(expected.key.encodeToByteArray())
+            putOpaque2(expected.groupId.encodeToByteArray())
+            putOpaque2(expected.senderSlot.encodeToByteArray())
+            putOpaque4(expected.innerEventJson.encodeToByteArray())
+            putUint32(expected.senderLeafIndex.toLong())
+            putUint64(expected.epoch)
+            putUint64(expected.createdAt)
+        }.toByteArray()
+
+        dev.db.withMonotonicStateAdvance {
+            dev.db.marmotDeviceGroupBlobDao().upsert(
+                MarmotDeviceGroupBlob(dev.owner, "pending_sibling_welcomes", v1Bytes),
+            )
+        }
+
+        dev.stores.preflightRecovery()
+        assertEquals(listOf(expected), dev.stores.loadPendingSiblingWelcomes())
+
+        val second = expected.copy(key = "compat-v2-key")
+        dev.stores.savePendingSiblingWelcome(second)
+        val loaded = dev.stores.loadPendingSiblingWelcomes()
+        assertEquals(listOf(expected, second), loaded)
+        val persistedRaw = assertNotNull(
+            dev.db.marmotDeviceGroupBlobDao().get(dev.owner, "pending_sibling_welcomes"),
+        ).bytes
+        assertEquals(2, TlsReader(persistedRaw).readUint16())
+    }
+
+    @Test
+    fun nonSiblingAppEventSurvivesPostCommitFailureAndColdRestart() = runBlocking<Unit> {
+        val account = KeyPair()
+        val dir = Files.createTempDirectory("room-prep-app-event").toFile()
+        val dbDirA = File(dir, "a").apply { mkdirs() }
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock("room-prep-test".toCharArray(), dbDirA)
+        try {
+            val a = Device(account, dbDir = dbDirA).also { it.boot("Laptop") }
+            val b = Device(account).also { it.boot("Desktop") }
+            pairDevicesOverSas(a, b, label = "Desktop")
+            a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+                assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+            }
+            val slotB = b.stores.trust.load()!!.ownSlot
+            val heartbeat = assertNotNull(b.manager.deviceGroups!!.heartbeatDue(b.now + 7_200L))
+
+            var failDispatch = true
+            a.router.beforeAppEventDispatchForTest = {
+                if (failDispatch) throw IllegalStateException("simulated non-sibling dispatch failure")
+            }
+
+            assertEquals(DeviceGroupRouteOutcome.CONSUMED, a.router.onGroupEventOutcome(heartbeat.signedEvent))
+            assertEquals(1, a.stores.loadPendingAppEvents().size)
+            assertNull(a.manager.deviceGroups!!.lastActivity(slotB))
+
+            // Cold restart A onto dbDirA with failure cleared; tick() replays continuation from PENDING_APP_EVENTS.
+            a.db.close()
+            databases.remove(a.db)
+            failDispatch = false
+            val aRestarted = Device(account, dbDir = dbDirA).also { it.boot("Laptop") }
+            aRestarted.router.tick()
+            assertNotNull(aRestarted.manager.deviceGroups!!.lastActivity(slotB))
+            assertTrue(aRestarted.stores.loadPendingAppEvents().isEmpty())
+        } finally {
+            JvmKeyStore.lock()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun postCallbackCancellationAndRollbackPreserveCapturedContinuations() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account).also { it.boot("Laptop") }
+        val b = Device(account).also { it.boot("Desktop") }
+        pairDevicesOverSas(a, b, label = "Desktop")
+        a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+            assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+        }
+        val slotA = a.stores.trust.load()!!.ownSlot
+        val slotB = b.stores.trust.load()!!.ownSlot
+        val dgId = assertNotNull(a.manager.deviceGroups!!.deviceGroupNostrId())
+        val routedStore = a.engine.store as RoutedMlsGroupStateStore
+
+        // 1. CancellationException after sidecar write preserves captured sibling Welcome for Duplicate replay.
+        val peer1 = KeyPair()
+        val room1Id = b.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+            name = "Cancel Post-Callback Room",
+            creator = account,
+            peerPublicKey = peer1.pubKey.toHexKey(),
+            peerKeyPackage = seedPeerKeyPackage(b.db, peer1),
+        )
+        val room1 = assertNotNull(b.db.chatRoomDao().findChatRoomById(room1Id))
+        val carrier1 = assertNotNull(
+            b.manager.deviceGroups!!.addSiblingToChat(room1.routingId, slotA, b.now + 20),
+        ).deviceGroupEvents.single().signedEvent
+        val preCancelState = assertNotNull(a.stores.mls.load(dgId))
+        var cancelOnce = true
+        routedStore.afterSidecarBeforeMlsSaveForTest = { groupId ->
+            if (groupId.equals(dgId, ignoreCase = true) && cancelOnce) {
+                cancelOnce = false
+                throw CancellationException("simulated cancellation after sidecar save")
+            }
+        }
+        assertFailsWith<CancellationException> {
+            a.router.onGroupEventOutcome(carrier1)
+        }
+        assertContentEquals(preCancelState, assertNotNull(a.stores.mls.load(dgId)))
+        assertTrue(a.stores.loadPendingSiblingWelcomes().isEmpty())
+        assertEquals(DeviceGroupRouteOutcome.CONSUMED, a.router.onGroupEventOutcome(carrier1))
+        assertNotNull(a.db.chatRoomDao().findChatRoomById(room1Id))
+        assertTrue(a.stores.loadPendingSiblingWelcomes().isEmpty())
+
+        // 2. DatabaseStateRollbackException after sidecar write preserves captured non-sibling app event for Duplicate replay.
+        val heartbeat = assertNotNull(b.manager.deviceGroups!!.heartbeatDue(b.now + 7_200L))
+        var rollbackOnce = true
+        routedStore.afterSidecarBeforeMlsSaveForTest = { groupId ->
+            if (groupId.equals(dgId, ignoreCase = true) && rollbackOnce) {
+                rollbackOnce = false
+                throw DatabaseStateRollbackException("simulated rollback after app-event sidecar save")
+            }
+        }
+        assertFailsWith<DatabaseStateRollbackException> {
+            a.router.onGroupEventOutcome(heartbeat.signedEvent)
+        }
+        assertTrue(a.stores.loadPendingAppEvents().isEmpty())
+        assertNull(a.manager.deviceGroups!!.lastActivity(slotB))
+        assertEquals(DeviceGroupRouteOutcome.CONSUMED, a.router.onGroupEventOutcome(heartbeat.signedEvent))
+        assertNotNull(a.manager.deviceGroups!!.lastActivity(slotB))
+        assertTrue(a.stores.loadPendingAppEvents().isEmpty())
+    }
+
+    @Test
+    fun cancellationDuringJoinSiblingWelcomeRethrowsAndPreservesContinuation() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account).also { it.boot("Laptop") }
+        val b = Device(account).also { it.boot("Desktop") }
+        pairDevicesOverSas(a, b, label = "Desktop")
+        a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+            assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+        }
+        val slotA = a.stores.trust.load()!!.ownSlot
+        val peer = KeyPair()
+        val roomId = b.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+            name = "Join Cancel Room",
+            creator = account,
+            peerPublicKey = peer.pubKey.toHexKey(),
+            peerKeyPackage = seedPeerKeyPackage(b.db, peer),
+        )
+        val room = assertNotNull(b.db.chatRoomDao().findChatRoomById(roomId))
+        val carrier = assertNotNull(
+            b.manager.deviceGroups!!.addSiblingToChat(room.routingId, slotA, b.now + 20),
+        ).deviceGroupEvents.single().signedEvent
+
+        val routedStore = a.engine.store as RoutedMlsGroupStateStore
+        var cancelJoinOnce = true
+        routedStore.beforeEnterStorePersistForTest = { routingId ->
+            if (routingId.equals(room.routingId, ignoreCase = true) && cancelJoinOnce) {
+                cancelJoinOnce = false
+                throw CancellationException("simulated cancellation inside joinWithBundle")
+            }
+        }
+        assertFailsWith<CancellationException> {
+            a.router.onGroupEventOutcome(carrier)
+        }
+        assertEquals(1, a.stores.loadPendingSiblingWelcomes().size)
+        assertNull(a.db.chatRoomDao().findChatRoomById(roomId))
+
+        a.router.flushPendingSiblingWelcomes()
+        assertTrue(a.stores.loadPendingSiblingWelcomes().isEmpty())
+        assertNotNull(a.db.chatRoomDao().findChatRoomById(roomId))
+    }
+
+    @Test
+    fun permanentlyRefusedSiblingWelcomeIsQuarantined() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account).also { it.boot("Laptop") }
+        val b = Device(account).also { it.boot("Desktop") }
+        pairDevicesOverSas(a, b, label = "Desktop")
+        a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+            assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+        }
+        val slotA = a.stores.trust.load()!!.ownSlot
+        val peer = KeyPair()
+        val confRoomId = b.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+            name = "Confederation Refused Room",
+            creator = account,
+            peerPublicKey = peer.pubKey.toHexKey(),
+            peerKeyPackage = seedPeerKeyPackage(b.db, peer),
+        )
+        val confRoom = assertNotNull(b.db.chatRoomDao().findChatRoomById(confRoomId))
+        a.db.confederationCeremonyDao().upsertConfederation(
+            Confederation(
+                id = confRoomId,
+                publicKey = confRoomId,
+                proposalId = "1".repeat(64),
+                ceremonyId = "cer-refuse",
+                name = "Confederation",
+                roster = "{}",
+                keyState = "00",
+                genesis = "00",
+                configSeq = 0L,
+                rosterHash = "2".repeat(64),
+                keyStateHash = "3".repeat(64),
+                recoveryPackages = "{}",
+            ),
+        )
+        val carrier = assertNotNull(
+            b.manager.deviceGroups!!.addSiblingToChat(confRoom.routingId, slotA, b.now + 20),
+        ).deviceGroupEvents.single().signedEvent
+
+        assertEquals(DeviceGroupRouteOutcome.CONSUMED, a.router.onGroupEventOutcome(carrier))
+        assertTrue(a.stores.loadPendingSiblingWelcomes().isEmpty())
+        assertNull(a.db.chatRoomDao().findChatRoomById(confRoomId))
     }
 }

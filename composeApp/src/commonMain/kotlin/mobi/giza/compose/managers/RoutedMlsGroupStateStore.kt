@@ -29,6 +29,9 @@ class RoutedMlsGroupStateStore(
         @kotlin.concurrent.Volatile
         var enteredStorePersist: Boolean = false
 
+        @kotlin.concurrent.Volatile
+        var permanentlyRefused: Boolean = false
+
         internal data class PreWelcomeRoomSnapshot(
             val roomId: String,
             val priorRow: ChatRoom?,
@@ -76,6 +79,7 @@ class RoutedMlsGroupStateStore(
     internal var beforeMaterializeForTest: ((String) -> Unit)? = null
     internal var beforeAuxiliaryWriteForTest: ((String) -> Unit)? = null
     internal var afterSidecarBeforeMlsSaveForTest: ((String) -> Unit)? = null
+    internal var beforeEnterStorePersistForTest: ((String) -> Unit)? = null
 
     internal suspend fun <T> withStateMutationLock(block: suspend () -> T): T =
         database.useWriterConnection {
@@ -168,8 +172,16 @@ class RoutedMlsGroupStateStore(
     }
 
     override suspend fun save(nostrGroupId: String, state: ByteArray, advanceRollbackEpoch: Boolean) {
-        withStateMutationLock {
-            saveUnlocked(nostrGroupId, state, advanceRollbackEpoch)
+        try {
+            beforeEnterStorePersistForTest?.invoke(nostrGroupId)
+            withStateMutationLock {
+                saveUnlocked(nostrGroupId, state, advanceRollbackEpoch)
+            }
+        } catch (t: Throwable) {
+            if (!SiblingRoomMaterializer.isDeviceGroupMlsState(state)) {
+                recordRejectedMaterialization(nostrGroupId, forceEvict = false)
+            }
+            throw t
         }
     }
 
@@ -209,6 +221,7 @@ class RoutedMlsGroupStateStore(
                 throw t
             }
             if (!migrated) {
+                coroutineContext[WelcomeMaterializationContext]?.permanentlyRefused = true
                 recordRejectedMaterialization(nostrGroupId, forceEvict = true)
                 error("Refusing to leave ordinary room $nostrGroupId in hidden device storage")
             }
@@ -243,6 +256,7 @@ class RoutedMlsGroupStateStore(
                     throw t
                 }
                 if (!materialized) {
+                    coroutineContext[WelcomeMaterializationContext]?.permanentlyRefused = true
                     recordRejectedMaterialization(nostrGroupId, forceEvict = true)
                     error("Refusing to persist joined room $nostrGroupId without an ordinary ChatRoom row")
                 }
