@@ -43,7 +43,7 @@ A receiver downloads the file, decrypts it with the secret of the epoch the mess
 and checks that the plaintext hash matches.
 
 Giza speaks the current Marmot profile, where the format is `encrypted-media` as written in the
-Marmot spec (`features/encrypted-media.md`). marmot-kmp 2.3.0 implements it as
+Marmot spec (`features/encrypted-media.md` in marmot-protocol/marmot). marmot-kmp 2.3.0 implements it as
 `EncryptedMediaV2`, `EncryptedMediaReferenceV2` and `EncryptedMediaPolicyV2`. Two things in it
 make this plan possible:
 
@@ -97,7 +97,7 @@ things that plain TCP or uTP BitTorrent would not:
 - **The locator is a magnet URI with the v1 infohash and nothing else:**
 
 ```
-imeta  v encrypted-media-…
+imeta  v encrypted-media-v2
        locator webtorrent-v1 magnet:?xt=urn:btih:<40-hex infohash>
        [locator blossom-v1 https://<server>/<ciphertext sha256>]
        ciphertext_sha256 …  plaintext_sha256 …  nonce …  m …  filename …  [dim …] [thumbhash …]
@@ -471,6 +471,43 @@ sent to can.
 11. **The seeding cap and the auto-fetch limit:** confirm the proposed 30 days and 25 MB, or
     replace them.
 
+#### What Phase 0 found
+
+Done on 2026-12-23, at the desk. The checks that need devices, relays or a build follow from the
+phases that make them possible, and are marked as open here.
+
+1. **The version string is `encrypted-media-v2`.** The current spec is in marmot-protocol/marmot
+   (`features/encrypted-media.md`, last changed 2026-10-31). It names `encrypted-media-v2`, under
+   the policy component `marmot.group.encrypted-media.v2` at `0x800b`, and freezes v1 at `0x8008`.
+   marmot-kmp 2.3.0, marmot-ts and MDK all implement v2. The darkmatter repository and the clones
+   of marmot-ts from June still say v1; they are older, not a disagreement. The key derivation,
+   AAD and validation rules match what D1 and D3 assume, with `v2` as the label.
+2. **Open.** The libtorrent 2.1.1 build is its own step, after the submodule.
+3. **Open.** It needs check 2.
+4. **The review's findings.** libtorrent-kmp's `fcbb4d94` fixed B1, M6, M7 and M8. M1 to M5 are
+   open. Giza can stay clear of all five:
+   - M1, modified UTF-8 in JNI strings: Giza passes only hex names and ASCII app-private paths.
+   - M2, `announceInterval`: Giza never sets it.
+   - M3, misleading defaults: Giza sets every flag it relies on explicitly.
+   - M4, `createFromState`: Giza never restores session state.
+   - M5, `renameFile`: Giza never renames files.
+5. **Open.** It is the next step.
+6. **Open.** Reachability needs devices (Phase 9).
+7. **Open.** Relay behaviour needs events published to real DM relays, which waits for Phase 4's
+   code and a person's go-ahead.
+8. **Open.** Range requests need a Blossom server chosen for a test.
+9. **A `webtorrent-v1` kind passes marmot-ts.** Its v2 policy decoder checks a locator kind's
+   syntax only (`[a-z0-9-]`, at most 64 bytes), as marmot-kmp's does. MDK, which White Noise uses,
+   is not yet checked.
+10. **The kinds.** The outer event is kind **21059**, which the registry of kinds already lists as
+    "Ephemeral Gift Wrap": an ephemeral kind-1059 that relays do not store. The rumor is kind
+    **25100**, which the registry does not list. It sits apart from the call-signalling kinds
+    (25050 to 25055), whose content also carries SDP but whose meaning is a call. The stored
+    fallback is a kind-1059 wrap queued through `GiftWrapPayload`. So kind 25100 gets a class in
+    `DisappearingMessages.classOf`, with a floor of five minutes.
+11. **Open.** The seeding cap (30 days) and the auto-fetch limit (25 MB) wait for the owner's
+    decision.
+
 ### Phase 1: the pure core
 
 - **Locator types** for `webtorrent-v1`, on `EncryptedMediaReferenceV2`.
@@ -610,5 +647,5 @@ Run each pair from Phase 0's reachability check:
 - **IP exposure.** This is new for Giza. Some people will want peer to peer off; that would be a
   second per-chat setting.
 - **Cellular data and battery,** for receivers who fetch at once and then seed.
-- **The version string** (Phase 0, check 1). Sending the wrong one makes every file unreadable to
-  the other clients in the group.
+- **The spec moves.** Phase 0 found two generations of the media format in clients that were
+  months apart. A spec change after this is built means following it in marmot-kmp and here.
