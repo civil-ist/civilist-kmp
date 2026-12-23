@@ -63,6 +63,7 @@ class DeviceGroupStores(
     private val pendingWelcomeMutex = Mutex()
     private val pendingInboundWelcomeMutex = Mutex()
     private val pendingSiblingWelcomeMutex = Mutex()
+    private val epochLeafSlotsMutex = Mutex()
     internal var beforeTrustSaveHookForTest: (() -> Unit)? = null
     internal var beforeInboundWelcomeSaveHookForTest: (() -> Unit)? = null
     internal var beforePendingSiblingWelcomeSaveForTest: ((PendingSiblingWelcome) -> Unit)? = null
@@ -78,11 +79,21 @@ class DeviceGroupStores(
         }
     }
 
-    val mls = object : MlsGroupStateStore {
+    val mls: EngineMlsGroupStateStore = object : EngineMlsGroupStateStore {
         override suspend fun save(nostrGroupId: String, state: ByteArray) {
+            save(nostrGroupId, state, advanceRollbackEpoch = true)
+        }
+
+        override suspend fun save(nostrGroupId: String, state: ByteArray, advanceRollbackEpoch: Boolean) {
             checkActive()
             val groupId = nostrGroupId.lowercase()
-            database.withMonotonicStateAdvance {
+            if (advanceRollbackEpoch) {
+                database.withMonotonicStateAdvance {
+                    val dao = database.marmotDeviceGroupStateDao()
+                    dao.insertIfAbsent(MarmotDeviceGroupState(owner, groupId))
+                    dao.updateState(owner, groupId, state)
+                }
+            } else {
                 val dao = database.marmotDeviceGroupStateDao()
                 dao.insertIfAbsent(MarmotDeviceGroupState(owner, groupId))
                 dao.updateState(owner, groupId, state)
@@ -346,6 +357,50 @@ class DeviceGroupStores(
         }
     }
 
+    suspend fun loadEpochLeafSlots(): Pair<HexKey, Map<Long, Map<Int, HexKey>>>? =
+        loadBlob(EPOCH_LEAF_SLOTS)?.let(::decodeEpochLeafSlots)
+
+    suspend fun saveEpochLeafSlots(
+        groupId: HexKey,
+        slotsByEpoch: Map<Long, Map<Int, HexKey>>,
+    ) {
+        checkActive()
+        val normalizedGroupId = groupId.lowercase()
+        val trimmed = slotsByEpoch.entries
+            .sortedBy { it.key }
+            .takeLast(MAX_RETAINED_EPOCHS)
+            .associate { (epoch, leafMap) ->
+                epoch to leafMap.entries.associate { (leafIndex, slot) -> leafIndex to slot.lowercase() }
+            }
+        database.withMonotonicStateAdvance {
+            epochLeafSlotsMutex.withLock {
+                checkActive()
+                database.marmotDeviceGroupBlobDao().upsert(
+                    MarmotDeviceGroupBlob(
+                        owner,
+                        EPOCH_LEAF_SLOTS,
+                        encodeEpochLeafSlots(normalizedGroupId, trimmed),
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun clearEpochLeafSlots() {
+        checkActive()
+        database.withMonotonicStateAdvance(
+            shouldAdvance = { it },
+            requireVerifiedScrubBeforeFinalize = true,
+        ) {
+            epochLeafSlotsMutex.withLock {
+                checkActive()
+                if (loadBlob(EPOCH_LEAF_SLOTS) == null) return@withLock false
+                database.marmotDeviceGroupBlobDao().deleteIgnoringOwnerCase(owner, EPOCH_LEAF_SLOTS)
+                true
+            }
+        }
+    }
+
     /** Decode every recovery record before startup can replace it with fresh state. */
     suspend fun preflightRecovery(allowCanonicalizationWrite: Boolean = true) {
         val blobDao = database.marmotDeviceGroupBlobDao()
@@ -355,6 +410,7 @@ class DeviceGroupStores(
             PENDING_LINK_WELCOMES to { decodePendingLinkWelcomes(it) },
             PENDING_INBOUND_LINK_WELCOMES to { decodePendingInboundLinkWelcomes(it) },
             PENDING_SIBLING_WELCOMES to { decodePendingSiblingWelcomes(it) },
+            EPOCH_LEAF_SLOTS to { decodeEpochLeafSlots(it) },
             TRUST to { DeviceGroupTrust.decode(it) },
             PRIVATE_KEY_PACKAGES to { PrivateKeyPackages.decode(it) },
         )
@@ -543,12 +599,14 @@ class DeviceGroupStores(
         private const val PENDING_LINK_WELCOMES = "pending_link_welcomes"
         private const val PENDING_INBOUND_LINK_WELCOMES = "pending_inbound_link_welcomes"
         private const val PENDING_SIBLING_WELCOMES = "pending_sibling_welcomes"
+        private const val EPOCH_LEAF_SLOTS = "epoch_leaf_slots"
         private const val RETAINED_EPOCHS_PREFIX = "retained_epochs:"
         private const val RETAINED_EPOCHS_PREFIX_END = "retained_epochs;"
         private const val ROTATION_SNAPSHOT_VERSION = 5
         private const val PENDING_WELCOMES_VERSION = 1
         private const val PENDING_INBOUND_LINK_WELCOMES_VERSION = 1
-        private const val PENDING_SIBLING_WELCOMES_VERSION = 1
+        private const val PENDING_SIBLING_WELCOMES_VERSION = 2
+        private const val EPOCH_LEAF_SLOTS_VERSION = 1
         private const val MAX_PENDING_INBOUND_LINK_WELCOMES = 8
         private const val RETAINED_EPOCHS_VERSION = 1
         private const val MAX_SNAPSHOT_ITEMS = 4096
@@ -785,6 +843,69 @@ class DeviceGroupStores(
             }
             require(!reader.hasRemaining) { "Trailing data in pending sibling Welcome snapshot" }
             return entries
+        }
+
+        private fun encodeEpochLeafSlots(
+            groupId: HexKey,
+            slotsByEpoch: Map<Long, Map<Int, HexKey>>,
+        ): ByteArray {
+            val normalizedGroupId = groupId.lowercase()
+            require(normalizedGroupId.isNotEmpty()) { "Epoch leaf-slot groupId is empty" }
+            require(slotsByEpoch.size <= MAX_RETAINED_EPOCHS) {
+                "Too many epoch leaf-slot entries: ${slotsByEpoch.size}"
+            }
+            val writer = TlsWriter()
+            writer.putUint16(EPOCH_LEAF_SLOTS_VERSION)
+            writer.putOpaque2(normalizedGroupId.encodeToByteArray())
+            writer.putUint32(slotsByEpoch.size.toLong())
+            slotsByEpoch.entries.sortedBy { it.key }.forEach { (epoch, leafMap) ->
+                require(leafMap.size <= MAX_SNAPSHOT_ITEMS) { "Too many leaf slots in epoch $epoch: ${leafMap.size}" }
+                writer.putUint64(epoch)
+                writer.putUint32(leafMap.size.toLong())
+                leafMap.entries.sortedBy { it.key }.forEach { (leafIndex, slot) ->
+                    require(leafIndex >= 0) { "Invalid leaf index in epoch $epoch: $leafIndex" }
+                    val normalizedSlot = slot.lowercase()
+                    require(normalizedSlot.isNotEmpty()) { "Empty slot in epoch $epoch" }
+                    writer.putUint32(leafIndex.toLong())
+                    writer.putOpaque2(normalizedSlot.encodeToByteArray())
+                }
+            }
+            return writer.toByteArray().also {
+                require(it.size <= MAX_SNAPSHOT_BYTES) {
+                    "Epoch leaf-slot snapshot exceeds maximum size: ${it.size}"
+                }
+            }
+        }
+
+        private fun decodeEpochLeafSlots(bytes: ByteArray): Pair<HexKey, Map<Long, Map<Int, HexKey>>> {
+            require(bytes.size <= MAX_SNAPSHOT_BYTES) {
+                "Epoch leaf-slot snapshot exceeds maximum size: ${bytes.size}"
+            }
+            val reader = TlsReader(bytes)
+            require(reader.readUint16() == EPOCH_LEAF_SLOTS_VERSION) {
+                "Unsupported epoch leaf-slot snapshot"
+            }
+            val groupId = reader.readOpaque2().decodeToString().lowercase()
+            require(groupId.isNotEmpty()) { "Epoch leaf-slot groupId is empty" }
+            val epochCount = reader.readUint32().toInt()
+            require(epochCount in 0..MAX_RETAINED_EPOCHS) { "Invalid epoch leaf-slot count: $epochCount" }
+            val byEpoch = linkedMapOf<Long, Map<Int, HexKey>>()
+            repeat(epochCount) {
+                val epoch = reader.readUint64()
+                val leafCount = reader.readUint32().toInt()
+                require(leafCount in 0..MAX_SNAPSHOT_ITEMS) { "Invalid leaf count in epoch $epoch: $leafCount" }
+                val leafMap = hashMapOf<Int, HexKey>()
+                repeat(leafCount) {
+                    val leafIndex = reader.readUint32().toInt()
+                    require(leafIndex >= 0) { "Invalid leaf index in epoch $epoch: $leafIndex" }
+                    val slot = reader.readOpaque2().decodeToString().lowercase()
+                    require(slot.isNotEmpty()) { "Empty slot in epoch $epoch" }
+                    leafMap[leafIndex] = slot
+                }
+                byEpoch[epoch] = leafMap
+            }
+            require(!reader.hasRemaining) { "Trailing data in epoch leaf-slot snapshot" }
+            return groupId to byEpoch
         }
 
         internal fun validateRotationSnapshot(bytes: ByteArray) {

@@ -592,7 +592,7 @@ class MarmotEngine(
     /** Processes one hidden device-group event through the engine guard while atomically staging any application sidecar. */
     internal suspend fun processDeviceGroupEvent(
         groupEvent: GroupEvent,
-        beforeSaveApplicationMessage: (suspend (GroupEventResult.ApplicationMessage) -> Unit)? = null,
+        beforeSaveApplicationMessage: (suspend (GroupEventResult.ApplicationMessage) -> Boolean)? = null,
     ): GroupEventResult {
         mobi.giza.compose.extensions.QuartzLogRedaction.install()
         ensureRestored()
@@ -626,9 +626,10 @@ class MarmotEngine(
                                 beforeSaveApplicationMessage(result)
                             }
                         } else {
-                            database.withMonotonicStateAdvance {
-                                beforeSaveApplicationMessage(result)
+                            database.withMonotonicStateAdvance(shouldAdvance = { it }) {
+                                val didSidecar = beforeSaveApplicationMessage(result)
                                 store.save(result.groupId, encoded, advanceRollbackEpoch = false)
+                                didSidecar
                             }
                         }
                     } else {

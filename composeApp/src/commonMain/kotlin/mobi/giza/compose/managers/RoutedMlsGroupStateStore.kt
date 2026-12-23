@@ -26,6 +26,9 @@ class RoutedMlsGroupStateStore(
         private val lock = PlatformLock()
         private val snapshots = linkedMapOf<String, PreWelcomeRoomSnapshot>()
 
+        @kotlin.concurrent.Volatile
+        var enteredStorePersist: Boolean = false
+
         internal data class PreWelcomeRoomSnapshot(
             val roomId: String,
             val priorRow: ChatRoom?,
@@ -72,6 +75,7 @@ class RoutedMlsGroupStateStore(
     private val rejectedGenerations = linkedMapOf<String, RejectedMaterialization>()
     internal var beforeMaterializeForTest: ((String) -> Unit)? = null
     internal var beforeAuxiliaryWriteForTest: ((String) -> Unit)? = null
+    internal var afterSidecarBeforeMlsSaveForTest: ((String) -> Unit)? = null
 
     internal suspend fun <T> withStateMutationLock(block: suspend () -> T): T =
         database.useWriterConnection {
@@ -173,18 +177,21 @@ class RoutedMlsGroupStateStore(
         nostrGroupId: String,
         state: ByteArray,
         advanceRollbackEpoch: Boolean,
-        beforeSaveInTransaction: suspend () -> Unit,
-    ) {
-        withStateMutationLock {
-            database.withMonotonicStateAdvance {
-                beforeSaveInTransaction()
-                saveUnlocked(nostrGroupId, state, advanceRollbackEpoch)
-            }
+        beforeSaveInTransaction: suspend () -> Boolean,
+    ): Boolean = withStateMutationLock {
+        database.withMonotonicStateAdvance(
+            shouldAdvance = { didSidecar -> advanceRollbackEpoch || didSidecar },
+        ) {
+            val didSidecar = beforeSaveInTransaction()
+            afterSidecarBeforeMlsSaveForTest?.invoke(nostrGroupId)
+            saveUnlocked(nostrGroupId, state, advanceRollbackEpoch)
+            didSidecar
         }
     }
 
     private suspend fun saveUnlocked(nostrGroupId: String, state: ByteArray, advanceRollbackEpoch: Boolean) {
         checkActive()
+        coroutineContext[WelcomeMaterializationContext]?.enteredStorePersist = true
         val activeRoom = activeOwnRoomExists(nostrGroupId)
         val device = deviceExists(nostrGroupId)
         val isDeviceState = SiblingRoomMaterializer.isDeviceGroupMlsState(state)
@@ -211,7 +218,8 @@ class RoutedMlsGroupStateStore(
         check(!(activeRoom && device)) { "Group $nostrGroupId has both room and hidden device state" }
         when {
             device -> {
-                devices.save(nostrGroupId, state)
+                (devices as? EngineMlsGroupStateStore)?.save(nostrGroupId, state, advanceRollbackEpoch)
+                    ?: devices.save(nostrGroupId, state)
                 clearRejectedMaterialization(nostrGroupId)
             }
             activeRoom -> {
@@ -219,7 +227,8 @@ class RoutedMlsGroupStateStore(
                 clearRejectedMaterialization(nostrGroupId)
             }
             isDeviceState -> {
-                devices.save(nostrGroupId, state)
+                (devices as? EngineMlsGroupStateStore)?.save(nostrGroupId, state, advanceRollbackEpoch)
+                    ?: devices.save(nostrGroupId, state)
                 clearRejectedMaterialization(nostrGroupId)
             }
             else -> {
@@ -293,6 +302,7 @@ class RoutedMlsGroupStateStore(
         block: suspend (MlsGroupStateStore) -> T,
     ): T = withStateMutationLock {
         try {
+            coroutineContext[WelcomeMaterializationContext]?.enteredStorePersist = true
             beforeAuxiliaryWriteForTest?.invoke(nostrGroupId)
             block(writeRoute(nostrGroupId))
         } catch (t: Throwable) {
