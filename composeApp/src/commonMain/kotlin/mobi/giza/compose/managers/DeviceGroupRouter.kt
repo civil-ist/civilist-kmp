@@ -710,7 +710,7 @@ class DeviceGroupRouter(
                 }
             }
             groups.checkLinkDeadlines(now)?.let { staged ->
-                groups.applyStaged(staged)
+                engine.withStateTransition { groups.applyStaged(staged) }
             }
             groups.deviceGroupNostrId()?.let { groupId ->
                 manager.retryPendingPublishObligations(onlyGroupId = groupId)
@@ -741,7 +741,7 @@ class DeviceGroupRouter(
                 "Another device-group change is waiting for relay confirmation"
             }
             val staged = groups.stageRename(slot, trimmed) ?: return@withLock true.also { refreshSnapshotLocked() }
-            val applied = groups.applyStaged(staged)
+            val applied = engine.withStateTransition { groups.applyStaged(staged) }
             refreshSnapshotLocked()
             applied.event != null
         }
@@ -771,7 +771,7 @@ class DeviceGroupRouter(
             val updated = entry.copy(settings = nextSettings, renameId = renameId)
             val update = DeviceRosterUpdateV1.of(listOf(RosterOperationV1.SetDevice(updated))).encode()
             val staged = manager.groupManager.stageAppDataUpdate(nostrId, DeviceRosterV1.COMPONENT_ID, update)
-            val applied = groups.applyStaged(MarmotDeviceGroupManager.Staged(nostrId, staged))
+            val applied = engine.withStateTransition { groups.applyStaged(MarmotDeviceGroupManager.Staged(nostrId, staged)) }
             refreshSnapshotLocked()
             applied.event != null
         }
@@ -791,7 +791,7 @@ class DeviceGroupRouter(
             pendingRemovalSlots += slot
             try {
                 val staged = groups.stageRemoveDevice(slot, clock())
-                val applied = groups.applyStaged(staged)
+                val applied = engine.withStateTransition { groups.applyStaged(staged) }
                 if (applied.event != null) {
                     pendingRemovalSlots -= slot
                 }
@@ -2024,7 +2024,7 @@ class DeviceGroupRouter(
                 ),
             )
         }
-        val applied = groups.applyStaged(staged)
+        val applied = engine.withStateTransition { groups.applyStaged(staged) }
         if (deviceStores != null) {
             flushPendingWelcomesLocked()
         } else if (applied.welcome != null && wrappedWelcome != null) {
@@ -2060,7 +2060,7 @@ class DeviceGroupRouter(
         if (!groups.firstCommitDue()) return
         val groupId = groups.deviceGroupNostrId() ?: return
         if (!engine.gate.canPrepareLocalCommit(groupId)) return
-        groups.applyStaged(groups.stageFirstCommit())
+        engine.withStateTransition { groups.applyStaged(groups.stageFirstCommit()) }
     }
 
     private suspend fun refreshSnapshotLocked(): Boolean {

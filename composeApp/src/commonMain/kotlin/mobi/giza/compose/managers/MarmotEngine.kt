@@ -26,6 +26,9 @@ import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
@@ -172,45 +175,49 @@ class MarmotEngine(
     private val postRestoreMutex = Mutex()
     internal var beforeEvictRejectedForTest: (suspend (String) -> Unit)? = null
 
+    private class ActiveStateTransitionContext(
+        val engine: MarmotEngine,
+    ) : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<ActiveStateTransitionContext>
+    }
+
     /**
-     * Serializes live MLS state transitions ([processGroupEvent], [prepareGatedCommit],
-     * [prepareEnvelopeObligation], [confirmPublished], [discardRejected], [recoverRejectedCommit],
-     * and convergence settlement) under a strict global lock order:
-     * `Room writer connection -> stateTransitionMutex -> stateEpochMutex`.
+     * Serializes live MLS state transitions ([processGroupEvent], [processDeviceGroupEvent],
+     * [ingestWelcomeWithMaterializationRecovery], [prepareGatedCommit], [prepareEnvelopeObligation],
+     * [confirmPublished], [discardRejected], [recoverRejectedCommit], and convergence settlement)
+     * under a single unified global lock order:
+     * `postRestoreMutex -> DeviceGroupRouter.mutex -> sideEffectsMutex -> stateTransitionMutex ->
+     * {MarmotPublishGate -> MlsGroupManager -> Room writer (out-of-tx) |
+     *  Room writer -> MlsGroupManager (inside outer @Transaction)} -> stateMutationMutex -> stateEpochMutex`.
      *
-     * Always acquire via [withStateTransitionLock] so callers already inside a Room `@Transaction`
-     * (such as `NostrDao.storeNostrEvent` and `MarmotOutboundDao` commit staging) never ABBA-deadlock
-     * against out-of-transaction confirmations (`confirmPublished` / `recoverRejectedCommit`) that
-     * persist state through `RoomMlsGroupStateStore` / `RoomPublishObligationStore`.
+     * Out-of-transaction callers NEVER acquire Room's single SQLite writer connection before
+     * `stateTransitionMutex` / `MlsGroupManager`; outer Room `@Transaction` entry points
+     * (`NostrDao`, `MarmotOutboundDao`) acquire `stateTransitionMutex` via [withStateTransition]
+     * strictly BEFORE opening their SQLite transaction and re-enter via [ActiveStateTransitionContext].
      */
     private val stateTransitionMutex = Mutex()
 
     /**
-     * Serializes hidden device-group inbound processing ([processDeviceGroupEvent]) WITHOUT holding
-     * Room's single SQLite writer connection across `MlsGroupManager` calls. Upstream
-     * `MarmotDeviceGroupManager.applyStaged` acquires `MlsGroupManager`'s internal mutex before
-     * persisting via `RoutedMlsGroupStateStore` (`database.useWriterConnection`), so acquiring
-     * `database.useWriterConnection` before `MlsGroupManager` here causes an AB-BA deadlock when a
-     * relay echoes a commit while `applyStaged` is persisting.
-     */
-    private val deviceGroupProcessMutex = Mutex()
-
-    /**
      * Serializes post-commit side effects (`applyConfirmedCommitSideEffects` and follow-up step
      * execution) strictly BEFORE [withStateTransitionLock] (`broadcastStatusMutex ->
-     * sideEffectsMutex -> Room writer -> stateTransitionMutex -> stateEpochMutex`) so direct
-     * concurrent `replayConfirmedSideEffects` calls are single-flight.
+     * sideEffectsMutex -> stateTransitionMutex -> ...`) so direct concurrent
+     * `replayConfirmedSideEffects` calls are single-flight.
      */
     private val sideEffectsMutex = Mutex()
     internal var afterStateTransitionEntryCheckForTest: (() -> Unit)? = null
     internal var afterSideEffectsEntryCheckForTest: (() -> Unit)? = null
+    internal var beforeSaveHiddenApplicationMessageForTest: (suspend (String) -> Unit)? = null
 
     private suspend fun <T> withStateTransitionLock(block: suspend () -> T): T {
         check(active) { "The profile's Marmot engine has been retired" }
         afterStateTransitionEntryCheckForTest?.invoke()
-        return database.useWriterConnection {
-            stateTransitionMutex.withLock {
-                check(active) { "The profile's Marmot engine has been retired" }
+        val activeNested = coroutineContext[ActiveStateTransitionContext]
+        if (activeNested != null && activeNested.engine === this) {
+            return block()
+        }
+        return stateTransitionMutex.withLock {
+            check(active) { "The profile's Marmot engine has been retired" }
+            withContext(ActiveStateTransitionContext(this)) {
                 block()
             }
         }
@@ -218,10 +225,16 @@ class MarmotEngine(
 
     private suspend fun <T> withStateTransitionLockContext(block: suspend (inOuterTx: Boolean) -> T): T {
         check(active) { "The profile's Marmot engine has been retired" }
-        return database.useWriterConnection { transactor ->
-            stateTransitionMutex.withLock {
-                check(active) { "The profile's Marmot engine has been retired" }
-                block(transactor.inTransaction())
+        val activeNested = coroutineContext[ActiveStateTransitionContext]
+        if (activeNested != null && activeNested.engine === this) {
+            val inOuterTx = database.useWriterConnection { it.inTransaction() }
+            return block(inOuterTx)
+        }
+        return stateTransitionMutex.withLock {
+            check(active) { "The profile's Marmot engine has been retired" }
+            withContext(ActiveStateTransitionContext(this)) {
+                val inOuterTx = database.useWriterConnection { it.inTransaction() }
+                block(inOuterTx)
             }
         }
     }
@@ -376,12 +389,11 @@ class MarmotEngine(
 
     /**
      * Runs [block] serialized against live MLS state transitions ([processGroupEvent],
-     * [prepareGatedCommit], [confirmPublished], etc.) under the global lock order:
-     * `Room writer connection -> stateTransitionMutex -> stateEpochMutex`.
-     *
-     * Callers outside a Room transaction that may read live MLS state should call
-     * [ensureRestored] first (when no `RoomAdmins.override` is active) so `restoreMutex`
-     * is never acquired inside a writer connection.
+     * [processDeviceGroupEvent], [prepareGatedCommit], [confirmPublished], etc.) under the
+     * unified global lock order:
+     * `postRestoreMutex -> DeviceGroupRouter.mutex -> sideEffectsMutex -> stateTransitionMutex ->
+     * {MarmotPublishGate -> MlsGroupManager -> Room writer (out-of-tx) |
+     *  Room writer -> MlsGroupManager (inside outer @Transaction)} -> stateMutationMutex -> stateEpochMutex`.
      */
     internal suspend fun <T> withStateTransition(block: suspend () -> T): T =
         withStateTransitionLock { block() }
@@ -411,7 +423,6 @@ class MarmotEngine(
         postRestoreMutex.withLock {}
         sideEffectsMutex.withLock {}
         stateTransitionMutex.withLock {}
-        deviceGroupProcessMutex.withLock {}
         initializedRouter?.awaitIdle()
     }
 
@@ -618,9 +629,7 @@ class MarmotEngine(
     ): GroupEventResult {
         mobi.giza.compose.extensions.QuartzLogRedaction.install()
         ensureRestored()
-        check(active) { "The profile's Marmot engine has been retired" }
-        return deviceGroupProcessMutex.withLock {
-            check(active) { "The profile's Marmot engine has been retired" }
+        return withStateTransitionLock {
             val activeManager = manager
             val targetGroupId = groupEvent.groupId()
             val echoedObligation = if (activeManager != null && targetGroupId != null) {
@@ -637,12 +646,13 @@ class MarmotEngine(
                 null
             }
             if (echoedObligation != null) {
-                return@withLock checkNotNull(activeManager).processGroupEvent(groupEvent)
+                return@withStateTransitionLock checkNotNull(activeManager).processGroupEvent(groupEvent)
             }
             val result = RetainedEpochAppGuard.processGroupEventVerified(groupManager, inbound, groupEvent)
             if (result is GroupEventResult.ApplicationMessage) {
                 val encoded = groupManager.readGroup(result.groupId) { it.saveState().encodeTls() }
                 if (encoded != null) {
+                    beforeSaveHiddenApplicationMessageForTest?.invoke(result.groupId)
                     check(active) { "The profile's Marmot engine has been retired" }
                     if (beforeSaveApplicationMessage != null) {
                         if (store is RoutedMlsGroupStateStore) {
@@ -1770,18 +1780,21 @@ class MarmotEngine(
     }
 
     internal suspend fun ingestWelcomeWithMaterializationRecovery(welcome: WelcomeEvent): MarmotIngestResult {
-        val activeManager = checkNotNull(manager) { "MarmotManager is required to ingest a Welcome" }
-        evictRejectedMaterializations()
-        return try {
-            withContext(
-                SiblingRoomMaterializer.JoinTimestampContext(Instant.fromEpochSeconds(welcome.createdAt)) +
-                    RoutedMlsGroupStateStore.WelcomeMaterializationContext(),
-            ) {
-                activeManager.ingestWelcome(welcome)
-            }
-        } finally {
-            withContext(NonCancellable) {
-                evictRejectedMaterializations()
+        ensureRestored()
+        return withStateTransitionLock {
+            val activeManager = checkNotNull(manager) { "MarmotManager is required to ingest a Welcome" }
+            evictRejectedMaterializations()
+            try {
+                withContext(
+                    SiblingRoomMaterializer.JoinTimestampContext(Instant.fromEpochSeconds(welcome.createdAt)) +
+                        RoutedMlsGroupStateStore.WelcomeMaterializationContext(),
+                ) {
+                    activeManager.ingestWelcome(welcome)
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    evictRejectedMaterializations()
+                }
             }
         }
     }

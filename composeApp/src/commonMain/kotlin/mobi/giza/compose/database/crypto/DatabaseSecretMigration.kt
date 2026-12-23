@@ -675,11 +675,11 @@ class DatabaseSecretCipherHolder(
      *   invalidated, and the database is never left in an ambiguous `[N, N+1]` state on disk;
      *   returns `false` to indicate the outer transaction rolled back.
      */
-    suspend fun flushPendingStateEpochCommit(database: GizaDatabase): Boolean {
+    suspend fun flushPendingStateEpochCommit(database: GizaDatabase): Boolean = withContext(NonCancellable) {
         if (keySource !is DatabaseSecretKeySource.PlatformKeyStore) {
-            if (ephemeralStagedFrostDigestHex == null) return true
+            if (ephemeralStagedFrostDigestHex == null) return@withContext true
             ensureReady(database)
-            return database.useWriterConnection { transactor ->
+            return@withContext database.useWriterConnection { transactor ->
                 if (transactor.inTransaction()) return@useWriterConnection false
                 stateEpochMutex.withLock {
                     val stagedHex = ephemeralStagedFrostDigestHex ?: return@withLock true
@@ -703,10 +703,10 @@ class DatabaseSecretCipherHolder(
                 }
             }
         }
-        if (stagedStateEpoch == null) return true
+        if (stagedStateEpoch == null) return@withContext true
         val activeCipher = ensureReady(database)
-        val currentAnchorId = anchorId ?: return false
-        return database.useWriterConnection { transactor ->
+        val currentAnchorId = anchorId ?: return@withContext false
+        database.useWriterConnection { transactor ->
             if (transactor.inTransaction()) return@useWriterConnection false
             stateEpochMutex.withLock {
                 flushPendingStateEpochCommitUnderWriterLock(

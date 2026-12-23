@@ -313,9 +313,22 @@ abstract class NostrDao(
         return opened
     }
 
+    private suspend inline fun <T> runWithMarmotStateTransition(
+        eventKind: Int,
+        crossinline block: suspend () -> T,
+    ): T {
+        val engine = database.marmotEngine
+        if (!engine.isActive) return block()
+        val touchesMarmot = eventKind == GroupEvent.KIND ||
+            eventKind == GiftWrapEvent.KIND ||
+            eventKind == WelcomeEvent.KIND
+        if (!touchesMarmot) return block()
+        engine.ensureRestored()
+        return engine.withStateTransition { block() }
+    }
+
     /** One wrap, indexed again, in a transaction of its own; see [reopenInbox]. */
-    @Transaction
-    open suspend fun reopenGiftWrap(nostrEvent: NostrEvent, relayURL: String, activeKeyPair: KeyPair) {
+    suspend fun reopenGiftWrap(nostrEvent: NostrEvent, relayURL: String, activeKeyPair: KeyPair) {
         reopenGiftWrap(
             nostrEvent = nostrEvent,
             relayURL = relayURL,
@@ -327,8 +340,26 @@ abstract class NostrDao(
     }
 
     /** Remote-signer-safe overload of [reopenGiftWrap] accepting a wrap decrypted outside the transaction. */
+    suspend fun reopenGiftWrap(
+        nostrEvent: NostrEvent,
+        relayURL: String,
+        activeKeyPair: KeyPair,
+        preOpened: PreOpenedGiftWrap?,
+        hostKeySeed: ByteArray?,
+        signer: NostrSigner?,
+    ) = runWithMarmotStateTransition(GiftWrapEvent.KIND) {
+        reopenGiftWrapTx(
+            nostrEvent = nostrEvent,
+            relayURL = relayURL,
+            activeKeyPair = activeKeyPair,
+            preOpened = preOpened,
+            hostKeySeed = hostKeySeed,
+            signer = signer,
+        )
+    }
+
     @Transaction
-    open suspend fun reopenGiftWrap(
+    open suspend fun reopenGiftWrapTx(
         nostrEvent: NostrEvent,
         relayURL: String,
         activeKeyPair: KeyPair,
@@ -348,8 +379,7 @@ abstract class NostrDao(
         )
     }
 
-    @Transaction
-    open suspend fun storeNostrEvent(
+    suspend fun storeNostrEvent(
         nostrEvent: NostrEvent,
         relayURL: String,
         synchronizationRelayURLs: List<String>,
@@ -373,8 +403,30 @@ abstract class NostrDao(
      * gift wrap was already unsealed outside the SQLite transaction via NIP-46, so no network
      * or user-approval wait happens while holding the DB write lock.
      */
+    suspend fun storeNostrEvent(
+        nostrEvent: NostrEvent,
+        relayURL: String,
+        synchronizationRelayURLs: List<String>,
+        level: Int,
+        activeKeyPair: KeyPair,
+        preOpened: PreOpenedGiftWrap?,
+        hostKeySeed: ByteArray?,
+        signer: NostrSigner?,
+    ): PendingMarmotDirectMessage? = runWithMarmotStateTransition(nostrEvent.kind) {
+        storeNostrEventTx(
+            nostrEvent = nostrEvent,
+            relayURL = relayURL,
+            synchronizationRelayURLs = synchronizationRelayURLs,
+            level = level,
+            activeKeyPair = activeKeyPair,
+            preOpened = preOpened,
+            hostKeySeed = hostKeySeed,
+            signer = signer,
+        )
+    }
+
     @Transaction
-    open suspend fun storeNostrEvent(
+    open suspend fun storeNostrEventTx(
         nostrEvent: NostrEvent,
         relayURL: String,
         synchronizationRelayURLs: List<String>,
@@ -398,8 +450,30 @@ abstract class NostrDao(
      * Same transactional store as [storeNostrEvent], also returning any deferred remote
      * direct messages unlocked by auto-replaying out-of-order events after an epoch advance.
      */
+    suspend fun storeNostrEventWithOutcome(
+        nostrEvent: NostrEvent,
+        relayURL: String,
+        synchronizationRelayURLs: List<String>,
+        level: Int,
+        activeKeyPair: KeyPair,
+        preOpened: PreOpenedGiftWrap?,
+        hostKeySeed: ByteArray?,
+        signer: NostrSigner?,
+    ): StoreNostrEventOutcome = runWithMarmotStateTransition(nostrEvent.kind) {
+        storeNostrEventWithOutcomeTx(
+            nostrEvent = nostrEvent,
+            relayURL = relayURL,
+            synchronizationRelayURLs = synchronizationRelayURLs,
+            level = level,
+            activeKeyPair = activeKeyPair,
+            preOpened = preOpened,
+            hostKeySeed = hostKeySeed,
+            signer = signer,
+        )
+    }
+
     @Transaction
-    open suspend fun storeNostrEventWithOutcome(
+    open suspend fun storeNostrEventWithOutcomeTx(
         nostrEvent: NostrEvent,
         relayURL: String,
         synchronizationRelayURLs: List<String>,
@@ -2446,8 +2520,22 @@ abstract class NostrDao(
      * advance, returning any deferred remote direct messages unlocked by the sweep so callers
      * complete NIP-46 decryption outside SQLite transactions and locks.
      */
+    suspend fun autoReplayUnresolvedMarmotGroupEvents(
+        chatRoomId: String,
+        activeKeyPair: KeyPair,
+        hostKeySeed: ByteArray? = null,
+        signer: NostrSigner? = null,
+    ): List<PendingMarmotDirectMessage> = runWithMarmotStateTransition(GroupEvent.KIND) {
+        autoReplayUnresolvedMarmotGroupEventsTx(
+            chatRoomId = chatRoomId,
+            activeKeyPair = activeKeyPair,
+            hostKeySeed = hostKeySeed,
+            signer = signer,
+        )
+    }
+
     @Transaction
-    open suspend fun autoReplayUnresolvedMarmotGroupEvents(
+    open suspend fun autoReplayUnresolvedMarmotGroupEventsTx(
         chatRoomId: String,
         activeKeyPair: KeyPair,
         hostKeySeed: ByteArray? = null,

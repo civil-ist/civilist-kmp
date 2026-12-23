@@ -83,6 +83,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import mobi.giza.compose.database.GENESIS_AT
@@ -4196,5 +4197,171 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
         assertNotNull(dev.db.marmotDeviceGroupBlobDao().get(owner, mismatchName))
         dev.db.marmotDeviceGroupBlobDao().delete(owner, mismatchName)
         dev.stores.preflightRecovery()
+    }
+
+    @Test
+    fun concurrentOrdinaryIngressDeviceGroupCommitAndSettlementDoNotDeadlock() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account).also { it.boot("Laptop") }
+        val b = Device(account).also { it.boot("Desktop") }
+        pairDevicesOverSas(a, b, label = "Desktop")
+        a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+            assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+        }
+        val slotA = a.stores.trust.load()!!.ownSlot
+        val dgId = assertNotNull(a.manager.deviceGroups!!.deviceGroupNostrId())
+
+        val peer = KeyPair()
+        val roomId = a.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+            name = "Ordinary Lock Order Room",
+            creator = account,
+            peerPublicKey = peer.pubKey.toHexKey(),
+            peerKeyPackage = seedPeerKeyPackage(a.db, peer),
+        )
+        val room = assertNotNull(a.db.chatRoomDao().findChatRoomById(roomId))
+        val ordinaryEvent = a.engine.groupManager.encryptForSend(room.routingId, """{"kind":9,"content":"hello"}""".encodeToByteArray())
+        val wrappedOrdinary = NostrSignerInternal(KeyPair()).sign(
+            GroupEvent.build(
+                encryptedContentBase64 = GroupEventEncryption.encrypt(
+                    ordinaryEvent.mlsCiphertext,
+                    ordinaryEvent.groupEventKey,
+                ),
+                nostrGroupId = room.routingId,
+            ),
+        )
+        val ordinaryWire = NostrEvent(
+            id = wrappedOrdinary.id,
+            pubKey = wrappedOrdinary.pubKey,
+            kind = wrappedOrdinary.kind,
+            tags = wrappedOrdinary.tags,
+            content = wrappedOrdinary.content,
+            sig = wrappedOrdinary.sig,
+            createdAt = Instant.fromEpochSeconds(wrappedOrdinary.createdAt),
+        )
+
+        val routedStore = a.engine.store as RoutedMlsGroupStateStore
+        // (a) Latch device-group commit (renameDevice -> applyStaged) right before store persist while ordinary NostrDao.storeNostrEvent runs concurrently.
+        val renameHitPersist = CompletableDeferred<Unit>()
+        val releaseRenamePersist = CompletableDeferred<Unit>()
+        val latchedOnce = java.util.concurrent.atomic.AtomicBoolean(true)
+        routedStore.beforeEnterStorePersistForTest = { id ->
+            if (id.equals(dgId, ignoreCase = true) && latchedOnce.compareAndSet(true, false)) {
+                renameHitPersist.complete(Unit)
+                kotlinx.coroutines.runBlocking { releaseRenamePersist.await() }
+            }
+        }
+
+        val renameJob = launch(Dispatchers.IO) {
+            assertTrue(a.router.renameDevice(slotA, "Renamed Laptop"))
+        }
+        try {
+            withTimeout(10_000L) { renameHitPersist.await() }
+            val ordinaryJob = launch(Dispatchers.IO) {
+                a.db.nostrDao().storeNostrEvent(
+                    nostrEvent = ordinaryWire,
+                    relayURL = "wss://relay.invalid",
+                    synchronizationRelayURLs = listOf("wss://relay.invalid"),
+                    level = 0,
+                    activeKeyPair = account,
+                )
+            }
+            // Give ordinary ingress a chance to hit stateTransitionMutex while renameDevice holds MlsGroupManager -> writer.
+            delay(100L)
+            releaseRenamePersist.complete(Unit)
+            withTimeout(10_000L) {
+                renameJob.join()
+                ordinaryJob.join()
+            }
+        } finally {
+            releaseRenamePersist.complete(Unit)
+            routedStore.beforeEnterStorePersistForTest = null
+        }
+
+        // (b) Latch hidden processDeviceGroupEvent right before store persist while ordinary processGroupEvent and settleLater run concurrently.
+        val hb = assertNotNull(b.manager.deviceGroups!!.heartbeatDue(TimeUtils.now() + 10L))
+        val hiddenHitPersist = CompletableDeferred<Unit>()
+        val releaseHiddenPersist = CompletableDeferred<Unit>()
+        val hiddenLatchOnce = java.util.concurrent.atomic.AtomicBoolean(true)
+        routedStore.beforeEnterStorePersistForTest = { id ->
+            if (id.equals(dgId, ignoreCase = true) && hiddenLatchOnce.compareAndSet(true, false)) {
+                hiddenHitPersist.complete(Unit)
+                kotlinx.coroutines.runBlocking { releaseHiddenPersist.await() }
+            }
+        }
+
+        val hiddenJob = launch(Dispatchers.IO) {
+            a.engine.processDeviceGroupEvent(hb.signedEvent)
+        }
+        try {
+            withTimeout(10_000L) { hiddenHitPersist.await() }
+            val ordinaryProcessJob = launch(Dispatchers.IO) {
+                a.engine.processGroupEvent(wrappedOrdinary)
+            }
+            val settleJob = launch(Dispatchers.IO) {
+                a.engine.withStateTransition { a.engine.inbound.settleDueConvergence() }
+            }
+            delay(100L)
+            releaseHiddenPersist.complete(Unit)
+            withTimeout(10_000L) {
+                hiddenJob.join()
+                ordinaryProcessJob.join()
+                settleJob.join()
+            }
+        } finally {
+            releaseHiddenPersist.complete(Unit)
+            routedStore.beforeEnterStorePersistForTest = null
+        }
+        assertEquals("Renamed Laptop", a.stores.trust.load()?.let { a.manager.deviceGroups!!.roster()?.device(slotA)?.label })
+    }
+
+    @Test
+    fun hiddenApplicationEventSaveSerializesAgainstSettlementWithoutStaleOverwrite() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account).also { it.boot("Laptop") }
+        val b = Device(account).also { it.boot("Desktop") }
+        pairDevicesOverSas(a, b, label = "Desktop")
+        a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+            assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+        }
+        val dgId = assertNotNull(a.manager.deviceGroups!!.deviceGroupNostrId())
+        val hb = assertNotNull(b.manager.deviceGroups!!.heartbeatDue(TimeUtils.now() + 20L))
+
+        val enteredBetweenSnapshotAndSave = CompletableDeferred<Unit>()
+        val releaseSave = CompletableDeferred<Unit>()
+        val settlementEntered = java.util.concurrent.atomic.AtomicBoolean(false)
+        a.engine.beforeSaveHiddenApplicationMessageForTest = { groupId ->
+            if (groupId.equals(dgId, ignoreCase = true)) {
+                enteredBetweenSnapshotAndSave.complete(Unit)
+                releaseSave.await()
+            }
+        }
+
+        val hiddenJob = launch(Dispatchers.IO) {
+            a.engine.processDeviceGroupEvent(hb.signedEvent)
+        }
+        try {
+            withTimeout(10_000L) { enteredBetweenSnapshotAndSave.await() }
+            val settlementJob = launch(Dispatchers.IO) {
+                a.engine.withStateTransition {
+                    settlementEntered.set(true)
+                    a.engine.inbound.settleDueConvergence()
+                }
+            }
+            // Settlement MUST stay blocked until processDeviceGroupEvent finishes persisting its snapshot.
+            delay(150L)
+            assertFalse(
+                settlementEntered.get(),
+                "Settlement/stateTransition must not enter between hidden snapshot capture and store save",
+            )
+            releaseSave.complete(Unit)
+            withTimeout(10_000L) {
+                hiddenJob.join()
+                settlementJob.join()
+            }
+            assertTrue(settlementEntered.get())
+        } finally {
+            releaseSave.complete(Unit)
+            a.engine.beforeSaveHiddenApplicationMessageForTest = null
+        }
     }
 }

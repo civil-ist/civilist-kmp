@@ -275,20 +275,41 @@ abstract class MarmotOutboundDao(
             MarmotProfile.CURRENT -> database.marmotEngine.groupFor(localChatRoom.routingId)
         }
 
-    private suspend inline fun <T> runWithGateRollbackOnFailure(block: () -> T): T =
-        try {
-            block()
-        } catch (t: Throwable) {
-            withContext(NonCancellable) {
-                runCatching { database.marmotEngine.reconcileGateWithStore() }
+    private suspend inline fun <T> runWithGateRollbackOnFailure(crossinline block: suspend () -> T): T {
+        val engine = database.marmotEngine
+        return if (engine.isActive) {
+            engine.ensureRestored()
+            engine.withStateTransition {
+                try {
+                    block()
+                } catch (t: Throwable) {
+                    withContext(NonCancellable) {
+                        runCatching { engine.reconcileGateWithStore() }
+                    }
+                    throw t
+                } finally {
+                    withContext(NonCancellable) {
+                        database.flushPendingStateEpochCommit()
+                        database.flushPendingWalScrubIfNeeded()
+                    }
+                }
             }
-            throw t
-        } finally {
-            withContext(NonCancellable) {
-                database.flushPendingStateEpochCommit()
-                database.flushPendingWalScrubIfNeeded()
+        } else {
+            try {
+                block()
+            } catch (t: Throwable) {
+                withContext(NonCancellable) {
+                    runCatching { engine.reconcileGateWithStore() }
+                }
+                throw t
+            } finally {
+                withContext(NonCancellable) {
+                    database.flushPendingStateEpochCommit()
+                    database.flushPendingWalScrubIfNeeded()
+                }
             }
         }
+    }
 
     suspend fun inviteMemberToChatRoom(
         localChatRoom: LocalChatRoom,
