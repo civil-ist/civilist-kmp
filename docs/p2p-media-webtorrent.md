@@ -1,0 +1,551 @@
+# Files in chat, peer to peer over WebTorrent
+
+A plan to let people send pictures and files in Giza's chats. The file is encrypted the way
+Marmot's encrypted media already specifies, then shared as a torrent: the sender's device seeds
+it, and the other members download it over WebRTC data channels. That combination is WebTorrent.
+No public tracker and no DHT is used. Peers find each other through signalling messages that Giza
+sends over Nostr, to the people in the chat and nobody else. A copy on a Blossom server is
+optional, and each person chooses it for their own files, per chat, by choosing the server. When
+there is one, it is also the torrent's web seed.
+
+The engine is libtorrent 2.1, through the Kotlin Multiplatform bindings in `libtorrent-kmp`. It
+runs in the app's process on every platform. libtorrent finds WebRTC peers only through WebSocket
+trackers, so Giza runs one inside the app on loopback, and that tracker relays offers over Nostr.
+
+Written against `c38186f6` on 2026-12-23. **Not built.** Phase 0 is a set of checks whose answers
+can change the plan.
+
+This is an alternative to the Holepunch plan (`p2p-media.md`, written on another branch). The
+two plans make the same decisions about encryption, tags, lifetimes and the Blossom setting, and
+differ in how bytes move and how peers are found. [The comparison](#against-the-holepunch-plan)
+is at the end.
+
+Read [marmot-v2.md](./marmot-v2.md) first, for the group media format, its policy component and
+the group's retention. Read [disappearing-messages.md](./disappearing-messages.md), because a file
+lasts as long as its message, and because D4 explains why the signalling sits outside its rule.
+[long-running-sync.md](./long-running-sync.md) covers the subscriptions the signalling arrives on.
+[notifications-and-background-sync.md](./notifications-and-background-sync.md) covers how
+long a closed app can keep seeding.
+
+## How White Noise does it, and where Giza differs
+
+White Noise (`whitenoise-rs`, with MDK) sends media in three steps:
+
+1. **Encrypt.** EXIF data is stripped and the plaintext is hashed. The key is HKDF-SHA256 over
+   the group's exporter secret, with the scheme label, the hash, the media type and the filename
+   as info. The cipher is ChaCha20-Poly1305 with a random 12-byte nonce.
+2. **Upload** the ciphertext to a Blossom server (`PUT /upload`, BUD-02). The authorization is
+   signed by a keypair generated for that one upload, so the server cannot link the upload to the
+   person's npub. The hash the server returns must match the ciphertext's.
+3. **Send** a kind-9 chat message whose content is the caption, with one `imeta` tag per file.
+
+A receiver downloads the file, decrypts it with the secret of the epoch the message arrived in,
+and checks that the plaintext hash matches.
+
+Giza speaks the current Marmot profile, where the format is `encrypted-media` as written in the
+Marmot spec (`features/encrypted-media.md`). marmot-kmp 2.3.0 implements it as
+`EncryptedMediaV2`, `EncryptedMediaReferenceV2` and `EncryptedMediaPolicyV2`. Two things in it
+make this plan possible:
+
+- **A file's location is a list of locators.** Each is a `locator <kind> <value>` field.
+  `blossom-v1` is the first kind, and the spec says further kinds need "component policy
+  support and backend-specific upload/fetch rules".
+- **The group decides which locator kinds count.** The policy component (`0x800b` in
+  marmot-kmp) lists `allowed_locator_kinds`. A receiver skips a locator whose kind is not on that
+  list, without rejecting the message.
+
+The key comes from `MLS-Exporter("marmot", "encrypted-media", 32)` at the epoch the message was
+sent in.
+
+## Decisions
+
+### D1. Encryption does not change; only how the ciphertext travels does
+
+Every file is encrypted exactly as the group's media format says, by marmot-kmp's code. The
+torrent is a torrent of the *ciphertext*. A piece hash catches a corrupt piece, but integrity
+rests where it always has:
+
+- the ciphertext hash;
+- the AEAD tag;
+- the plaintext hash, checked after decrypting.
+
+The WebTorrent side is given ciphertext and returns ciphertext. It never sees a key that could
+decrypt a file.
+
+### D2. WebTorrent, and why WebRTC rather than plain BitTorrent
+
+WebTorrent is the BitTorrent wire protocol carried over WebRTC data channels. It brings three
+things that plain TCP or uTP BitTorrent would not:
+
+- **NAT traversal.** WebRTC's ICE, with a STUN server, punches through most home and mobile NATs.
+  Plain BitTorrent connects poorly between two phones that both sit behind NAT.
+- **Signalling that can travel anywhere.** A WebRTC peer is connected by exchanging an offer and
+  an answer, and nothing requires that exchange to go through a public server. Here, it goes over
+  Nostr (D4).
+- **Web seeds (BEP 19).** An HTTP URL can serve a torrent's bytes beside its peers, with range
+  requests. A Blossom URL is exactly that (D5).
+
+### D3. One torrent per file, named by its ciphertext
+
+- **One single-file torrent per attachment.** The file inside it is the ciphertext.
+- **The info dictionary's `name` is the ciphertext's SHA-256, in hex.** The real filename never
+  enters the torrent.
+- **`private` is set (BEP 27).** A client that respects it will not use the DHT or peer exchange
+  even if one is switched on by mistake.
+- **The piece length is chosen from the file's size,** so that a file has at most about a thousand
+  pieces.
+- **The locator is a magnet URI with the v1 infohash and nothing else:**
+
+```
+imeta  v encrypted-media-…
+       locator webtorrent-v1 magnet:?xt=urn:btih:<40-hex infohash>
+       [locator blossom-v1 https://<server>/<ciphertext sha256>]
+       ciphertext_sha256 …  plaintext_sha256 …  nonce …  m …  filename …  [dim …] [thumbhash …]
+```
+
+A magnet URI parses as a URL, which the spec requires of every locator value. It names no
+tracker. Each device adds its own loopback tracker (D4) locally, and that tracker never leaves the
+device. The receiver gets the info dictionary from the seeder over the wire (BEP 9).
+
+The sender's Kotlin code builds the `.torrent` itself: it hashes the pieces, bencodes the info
+dictionary, and hands the bytes to libtorrent with the ciphertext file. libtorrent-kmp does not
+wrap `create_torrent`, and does not need to. The WebTorrent locator comes first. White Noise, and any other client that does not
+know `webtorrent-v1`, skips it and fetches the Blossom locator, as the spec says it must.
+
+One torrent per file means one lifetime per file (D9). It also means a removed member learns
+nothing about files sent after they left.
+
+### D4. No public tracker, no DHT: a loopback tracker relays signalling over Nostr
+
+A WebTorrent client normally finds WebRTC peers through a public WebSocket tracker. That tracker
+sees the infohash and every IP address that asks for it, which would tell its operator which
+addresses are in the same chat.
+
+libtorrent 2.1 has no public call for handing it an offer or an answer: its WebRTC signalling
+(`aux_::rtc_signaling`) is internal, and only its WebSocket tracker client feeds it. So Giza gives
+it a tracker to talk to: a small server inside the app that speaks the WebTorrent tracker
+protocol, listening on `ws://127.0.0.1:<port>/announce`. The `/announce` path also satisfies
+libtorrent's `ssrf_mitigation` rule for trackers on loopback. libtorrent stays unmodified; it
+believes it is announcing to a tracker. This is how a receiver connects:
+
+1. **The receiver's libtorrent announces the infohash** to the loopback tracker, with WebRTC
+   offers it has generated (`max_webtorrent_offers` of them).
+2. **The tracker sends one offer to the sender** as an *ephemeral* gift wrap (below), through the
+   sender's DM relays (`DmRelayRouting`). It carries the infohash, the offer's id and the SDP.
+3. **The sender's own loopback tracker hands the offer to its libtorrent.** It does this as a
+   tracker would: as an offer from a peer, on the connection that libtorrent holds open for that
+   infohash, which it holds because it is seeding.
+4. **The sender's libtorrent answers.** Its tracker wraps the answer back to the receiver, and
+   the receiver's tracker hands it to its libtorrent. The data channel opens, and the BitTorrent
+   wire protocol runs over it.
+5. **If no answer comes within a short wait,** the receiver's tracker sends its remaining offers
+   to a few other members of the chat, chosen at random. A member who has the file answers, and
+   one who does not stays silent.
+
+So no tracker exists outside the two devices. The signalling is pairwise in both kinds of room.
+In a Marmot group it does not travel as a group message, which would reach every member, White
+Noise users included, with a kind they would not understand.
+
+A relay cannot be the tracker itself. libtorrent speaks the WebTorrent tracker protocol and a
+relay speaks NIP-01, so something on the device has to translate, and that is the loopback tracker.
+Announcing infohashes to a relay as public events would make the relay a public tracker, which is
+what this decision exists to avoid. Giza also does not need a tracker's other job, finding who has
+a file: the peers are the chat's members, and the message names the sender.
+
+The other way to do this is to expose `rtc_signaling` through libtorrent-kmp's C shim. That would
+put an offer-and-answer API on `TorrentHandle` and remove the bridge, but it reaches into
+libtorrent's internals, and every libtorrent upgrade would have to carry it. The bridge needs
+nothing from libtorrent beyond its documented tracker protocol, so the plan starts there.
+
+#### The signalling event: a gift wrap whose outer event is ephemeral
+
+An offer is useful for a few seconds, and only to a peer who is online to answer it. So signalling
+uses ephemeral events (kinds 20000–29999). Relays forward these to current subscribers and do not
+store them. A stored NIP-17 wrap, by contrast, would sit on the relay for the sender's
+disappearing-message policy, a day by default. Each one would carry, encrypted, the IP addresses in
+its ICE candidates.
+
+The layers follow NIP-59, with the outer kind changed:
+
+- **The rumor** is unsigned, of a signalling kind, and carries the infohash, the offer's id and the
+  SDP.
+- **The seal** (kind 13) is signed by the sender's real key, and its content is the rumor encrypted
+  with NIP-44. The recipient checks that the signer is a member of a chat the infohash was sent in,
+  and drops the offer otherwise. A stranger who learned an infohash cannot get a connection out of
+  it.
+- **The outer event** is the new ephemeral kind. It is signed by a key generated for that one
+  event, `p`-tagged to the recipient, with the seal encrypted with NIP-44 to the recipient as its
+  content. It also carries an `expiration` a few minutes ahead (NIP-40), in case a relay stores it
+  anyway.
+
+The relay sees who the event is for, when it was sent and how big it is: the same as a NIP-17
+wrap shows, and nothing it keeps.
+
+- **The recipient has to be subscribed when the event arrives.** That costs nothing, because a
+  device that is not online cannot answer an offer anyway. Giza's long-running subscriptions
+  ([long-running-sync.md](./long-running-sync.md)) add one filter on its DM relays: the ephemeral
+  kind, `#p` set to the identity, from the moment the subscription opens.
+- **No delivery confirmation is needed.** libtorrent announces again on its own schedule, and the
+  loopback tracker sends again with it.
+- **Other projects already signal WebRTC this way.** Trystero signals WebRTC through public Nostr
+  relays by default. hashtree uses ephemeral kind 25050, with addressed offers and answers
+  gift-wrapped. Phase 0 chooses Giza's kind. Reusing one only makes sense if the payload is the
+  same; otherwise two apps on one kind would misread each other.
+- **The fallback is a stored gift wrap.** Some DM relays require sign-in (NIP-42), or accept only
+  events addressed to their own users, and may refuse or rate-limit ephemeral kinds. When a
+  recipient's relay refuses the ephemeral event, the tracker sends the same seal in an ordinary
+  kind-1059 wrap. That wrap carries the same few-minutes `expiration`, and the recipient's existing
+  gift-wrap subscription picks it up.
+
+These events are not NIP-17 messages, so the rule that every NIP-17 wrap carries the sender's
+disappearing-message expiry does not reach them. Their own expiry is minutes, not a day, and the
+fallback wrap carries that short expiry too. The signalling kind is not a written kind, and nothing
+about it is saved: the tracker keeps an offer in memory until it is answered or abandoned. If the
+fallback is ever queued through `GiftWrapPayload`, it needs a class in `DisappearingMessages.classOf`
+whose floor is the few minutes a connection attempt lasts.
+
+### D5. A Blossom copy is also the torrent's web seed
+
+When the sender has chosen a server for the chat (D8), the file is uploaded there as well. The
+upload uses BUD-02, with an authorization signed by a throwaway key (quartz's
+`BlossomAuthorizationEvent`), as White Noise does. The Blossom URL then appears twice:
+
+- as the `blossom-v1` locator, for clients that do not speak WebTorrent;
+- as the torrent's web seed. A Giza receiver downloads from peers and the server at the same
+  time, and finishes even when no peer is online.
+
+libtorrent-kmp already wraps web seeds (`AddTorrentParams` and `TorrentHandle` both add a URL
+seed). A web seed needs the server to honour HTTP range requests. libtorrent is a native client,
+so the server does not need CORS headers. When a person chooses a server, Giza checks that it
+honours range requests, that the URL is `https`, and that the server accepts an upload.
+
+### D6. A Marmot group has to allow `webtorrent-v1`
+
+Receivers skip a locator kind that the group's policy does not list, so this only works in a group
+whose `allowed_locator_kinds` includes `webtorrent-v1`. Adding it is an `AppDataUpdate` to the
+policy component, committed by an admin, by the same path admin changes already take
+(`stageAppDataUpdate`). The policy's default endpoints stay Blossom ones.
+
+In a group that has not allowed it, Giza sends the file to Blossom: to the sender's server for
+that chat, and failing that, to the group's first default endpoint. The composer says so before
+sending.
+
+### D7. NIP-17 rooms use kind 15
+
+A NIP-17 room has no MLS exporter. Its own file message, kind 15 (quartz's
+`ChatMessageEncryptedFileHeaderEvent`), carries a random per-file key, the nonce and the hashes
+in tags inside the gift wrap.
+
+- **The content is the URL.** That is the Blossom URL when there is a copy there, and otherwise
+  the magnet URI.
+- **A `webtorrent` tag carries the magnet URI** whenever there is one, so a Giza receiver still
+  tries the torrent first when the content is a Blossom URL.
+- **Disappearing messages already cover it.** Kind 15 is already in
+  `DisappearingMessages.WRITTEN_KINDS`.
+
+### D8. The Blossom server is chosen per chat, by each person, for their own files
+
+- **The setting is a nullable `ChatRoom.blossomServerUrl`.** `null` means peer to peer only, and
+  that is where every chat starts.
+- **It is the sender's choice, kept on their device,** like the disappearing-messages override.
+  Each message's tag says where its file is, so receivers never need anyone's setting.
+- **It only affects files sent after the change.** Nothing is uploaded later.
+- **The picker suggests the person's kind-10063 server list (BUD-03),** and accepts any URL that
+  passes D5's checks.
+- **If the upload fails at send time,** the message goes out without the Blossom locator, and the
+  attachment shows that its backup copy failed. Nothing is retried.
+
+### D9. A file lasts as long as its message, and seeding has an end
+
+Each device seeds a torrent until the first of these:
+
+- **The message expires.** In a NIP-17 room, that is the rumor's `expiration`. In a Marmot room,
+  it is the group's retention (`MlsGroup.retentionSeconds()`).
+- **The message is deleted** on this device.
+- **A seeding cap is reached,** for messages that never expire. The proposed cap is 30 days.
+
+When seeding ends, Giza removes the torrent and its pieces. When the message itself goes, Giza
+also deletes the file. A Blossom copy is deleted when its message expires, with the upload key
+stored for that file, on the server named in the message's locator.
+
+### D10. Receivers fetch at once, and then seed
+
+- **Giza fetches as soon as the message arrives,** without waiting for a tap. This applies up to
+  a size limit, proposed at 25 MB; larger files wait for a tap.
+- **A receiver that has the file answers offers for it** until D9 ends that.
+- **The order of sources** is: peers through the torrent, with the web seed beside them when
+  there is one, then a Blossom locator, then the group's default endpoints with the ciphertext
+  hash.
+
+### D11. The engine is libtorrent 2.1, through libtorrent-kmp
+
+`libtorrent-kmp` (absolute.cinema.ac) is Kotlin Multiplatform bindings for libtorrent. One
+hand-written C shim sits under a JNI bridge for JVM and Android and a cinterop bridge for iOS.
+The public API is written once, in `commonMain`. libtorrent, Boost's headers and OpenSSL are built
+from source for every target, and nothing is downloaded at run time. Giza would use the same
+library on every platform, in its own process, with no WebView and no second runtime.
+
+It is not ready for this as it stands. Three things have to change in libtorrent-kmp first, as
+that repository's own work:
+
+1. **Move libtorrent from v2.0.12 to v2.1.1.** WebTorrent first shipped in 2.1, where it is on by
+   default (`webtorrent`, built on libdatachannel). The `v2.1.1` tag is already in the submodule.
+   The bump does three things:
+   - it adds libdatachannel, with its ICE and SCTP dependencies, to every target's native build;
+   - it moves the C shim to 2.1's API;
+   - it reruns the library's tests.
+2. **Build for Windows.** Giza ships an MSI, and libtorrent-kmp's JVM jar carries only Linux and
+   macOS binaries.
+3. **Close the review's findings that Giza would reach.** The library's `docs/REVIEW.md` records
+   major findings. Its last commit fixed the release-blocking one, the OpenSSL version. Phase 0
+   checks which of the rest are still open. Giza passes the library hex names and app-private
+   paths, so the string-encoding finding (M1) matters less here than elsewhere.
+
+On top of that, Giza wraps the session in a small interface of its own:
+
+| Kotlin asks | `TorrentTransport` does, through libtorrent-kmp |
+|---|---|
+| `seed(torrentBytes, ciphertextPath, webSeed?) → infohash` | adds the torrent Kotlin built (D3) with the loopback tracker, adds the web seed, and seeds |
+| `fetch(infohash, webSeed?) → progress…, path` | adds the magnet with the loopback tracker and the web seed, and waits for `TorrentFinished` |
+| `stop(infohash)` | removes the torrent and deletes its files |
+| `status() → [infohash, peers, bytes]` | a state update from the alert queue: the sender's peer count and the receiver's progress |
+
+The loopback tracker (D4) sits beside the session, and libtorrent reaches it like any tracker.
+
+The session is configured so that WebRTC through the loopback tracker is its only way to find
+peers:
+
+- the DHT, local peer discovery, UPnP and NAT-PMP are switched off;
+- `webtorrent_stun_server` is set to the STUN server Giza chooses (D12);
+- TCP and uTP listening are switched off, if Phase 0 shows WebRTC still connects without them.
+
+Everything else stays in Kotlin: encryption, tags, signalling, storage and lifetimes.
+
+Two engines were considered as alternatives, and are kept as fallbacks:
+
+- **WebTorrent's JavaScript library in an off-screen WebView** on phones, with a Node sidecar or
+  an embedded Chromium on desktop. It is less native work: WebTorrent accepts a WebRTC peer the
+  app connected itself, so no bridge is needed. But its background life on Android depends on a
+  WebView with no window. It is two engines, not one. And Giza has no WebView today.
+- **A Kotlin wire protocol over each platform's WebRTC** would give the most control. It is the
+  most work. The `TorrentTransport` interface is the shape it would have to fill, so it can
+  replace libtorrent later without touching the rest.
+
+### D12. The app is honest about what peer to peer costs
+
+The chat's settings and the composer's first use say this, from the catalogue and in sentence
+case:
+
+- **Your IP address is visible to the people you exchange files with,** and to the STUN server
+  that tells your device its public address.
+- **Files may not arrive while you are offline.** That changes if someone else in the chat
+  already has the file, or if you have chosen a server.
+
+No tracker or DHT ever sees the file.
+
+STUN is configurable, and no TURN relay is set by default. A TURN relay would connect the
+devices that ICE cannot, but it is a server that sees both addresses and carries the ciphertext,
+which is what the Blossom setting already offers more plainly.
+
+### D13. What the sender and the receiver see
+
+- **The sender** sees how many peers have downloaded the file. Peers are WebRTC connections, not
+  verified members, so this is a count, not a list. They also see whether a Blossom copy exists,
+  and whether it failed.
+- **The receiver** sees a thumbhash preview at once, then progress. With no peer reachable and no
+  web seed, the attachment says "Waiting for the sender to come online", not an error.
+
+## Against the Holepunch plan
+
+| | WebTorrent (this plan) | Holepunch |
+|---|---|---|
+| Finding peers | ephemeral gift-wrapped offers over Nostr, to members only, through a loopback tracker | the public HyperDHT, by the core's discovery key |
+| Who learns which addresses share a file | the members, and a STUN server learns your address | the members, and DHT nodes near the key |
+| NAT traversal | ICE with STUN; TURN possible, but it is a server | HyperDHT's hole punching |
+| Blossom | the same URL is a web seed, used alongside peers | a separate fallback, tried after peers |
+| What ships | libtorrent and libdatachannel, native, through libtorrent-kmp's Kotlin API | the Bare runtime and its JavaScript, on all three platforms |
+| Work before Giza can start | libtorrent-kmp moves to libtorrent 2.1 and gains a Windows build | none in another repository |
+| Cost per fetch | an offer and an answer through relays, so a connection takes relay round trips | a DHT lookup |
+| Seeding in the background | native code in the Android service; the same iOS limit | a worklet in the Android service; the same iOS limit |
+| Ecosystem | BitTorrent's, through BEP 9, 19 and 27 | Hypercore's, through blind peers |
+
+The availability problem is the same in both: a phone that is asleep serves nothing. The
+difference that matters most is who can see a file being shared. Here, only the people it was
+sent to can.
+
+## Phases
+
+### Phase 0: this document, and the checks
+
+1. **Which version string to send.** The spec calls the format `encrypted-media-v1`, and
+   marmot-kmp 2.3.0 writes `encrypted-media-v2`. Find what White Noise sends and accepts in a
+   current-profile group.
+2. **libtorrent 2.1.1 in libtorrent-kmp.** Build it with WebTorrent on, for every target the
+   library has (JVM on Linux and macOS, Android's four ABIs, iOS, linuxX64), and for Windows.
+   Measure what libdatachannel adds to each binary. This check gates the plan: if it fails, the
+   WebView engine in D11 becomes the engine.
+3. **The loopback tracker.** Show two sessions in one `jvmTest` connecting over WebRTC through two
+   loopback trackers that relay to each other in memory. Confirm that libtorrent accepts a
+   `ws://127.0.0.1` tracker under `ssrf_mitigation`, and that WebRTC connects with TCP and uTP
+   listening switched off.
+4. **The review's open findings.** List which of `docs/REVIEW.md`'s major findings in
+   libtorrent-kmp are still open, and which ones Giza's calls reach.
+5. **Reachability with STUN only.** Measure it for phone to phone on cellular, phone to desktop,
+   and behind carrier-grade NAT. This number decides how much the Blossom setting has to cover,
+   and whether a TURN option is worth offering.
+6. **Ephemeral events on DM relays.** On the DM relays people actually list (kind 10050), check
+   three things:
+   - whether they accept the ephemeral signalling kind from a throwaway key, `p`-tagged to one of
+     their users;
+   - whether they forward it to that user's live subscription, including after sign-in (NIP-42);
+   - how they rate-limit it.
+
+   Then time the round trip of an offer and an answer, both ephemeral and through the stored
+   fallback, and choose D4's wait before asking other members.
+7. **Blossom servers as web seeds.** Check range requests on the servers people are likely to
+   pick.
+8. **Group policy.** Check that White Noise does not refuse a policy that lists `webtorrent-v1`.
+9. **The signalling kinds:** the ephemeral outer kind and the rumor's kind. Check that neither
+   collides with a kind in use, including hashtree's 25050. Decide whether the stored fallback goes
+   through `GiftWrapPayload`; if it does, its kind needs a class in `DisappearingMessages.classOf`
+   with a floor of minutes.
+10. **The seeding cap and the auto-fetch limit:** confirm the proposed 30 days and 25 MB, or
+    replace them.
+
+### Phase 1: the pure core
+
+- **Locator types** for `webtorrent-v1`, on `EncryptedMediaReferenceV2`.
+- **The `.torrent` and the infohash** (D3), built in Kotlin. A test checks that libtorrent-kmp's
+  `TorrentInfo` reads it back with the same infohash, piece count and `private` flag.
+- **The kind-15 builder** with its `webtorrent` tag.
+- **The signalling rumor** and its parser.
+- **The fetch order** (D10) and **the lifetime rule** (D9).
+- **Tests:** round trips, and a White Noise-shaped tag with only `blossom-v1`.
+
+### Phase 2: storage
+
+Schema 66:
+
+- **`ChatRoom.blossomServerUrl`** (D8).
+- **An `Attachment` table,** keyed by message and position. It holds:
+  - the hashes, the nonce and the infohash;
+  - the Blossom URL and the upload key;
+  - the local path;
+  - the state;
+  - the time seeding ends.
+- **Per-epoch media secrets,** stored as each epoch is entered.
+
+### Phase 3: the engine
+
+This phase starts with work in libtorrent-kmp's own repository, released before Giza depends on
+it:
+
+- **The move to libtorrent 2.1.1,** with WebTorrent on.
+- **The Windows build.**
+- **The review findings** that Phase 0 found Giza would reach.
+
+libtorrent-kmp then comes into Giza through the version catalogue. How it is published has to be
+decided then: Maven Central, or Magpie as quartz and marmot-kmp are. If it is Magpie, its version
+moves in `gradle/magpie.lock` as well as in the catalogue.
+
+In Giza:
+
+- **A `TorrentTransport` interface** with D11's calls, over libtorrent-kmp's `Session`. Its alert
+  loop runs on one coroutine and turns alerts into state.
+- **A fake** in `jvmTest` that moves bytes between two in-process peers, for the phases above it.
+- **The real engine,** on JVM first, where libtorrent-kmp's tests already run. Then Android,
+  inside `StayConnectedService` when that is on. Then iOS.
+
+### Phase 4: the loopback tracker and signalling
+
+- **The tracker:** a WebSocket server on `127.0.0.1` on a random port, speaking the WebTorrent
+  tracker protocol (announce, offers, answer) to this device's libtorrent only. It accepts only
+  loopback connections and refuses any infohash this device has not added.
+- **The ephemeral gift wrap:** the rumor, the seal signed by the identity, and the ephemeral outer
+  event with a throwaway key and a few-minutes `expiration` (D4).
+- **The relay:** each offer from libtorrent goes out as an ephemeral gift wrap through
+  `DmRelayRouting`. If the recipient's relay refuses it, the same seal goes out in a stored
+  kind-1059 wrap with the same expiry. Each offer or answer that comes in is checked against the
+  chat's members, then handed to libtorrent on the connection it holds open for that infohash.
+- **The subscription:** the ephemeral kind, `#p` set to the identity, added to the long-running
+  subscription on the identity's DM relays, from the moment it opens.
+- **The wait before asking other members.**
+- **Dropping offers for a torrent this device does not have.**
+- **A `jvmTest`** with two sessions whose trackers relay through an in-memory Nostr, end to end.
+
+### Phase 5: sending
+
+1. Picking a file.
+2. Stripping EXIF.
+3. Encrypting: marmot-kmp for Marmot rooms, a random key for NIP-17 rooms.
+4. The optional Blossom upload.
+5. `seed`, with the web seed when there is one.
+6. The tags, through the existing `sendChatMessage` path.
+
+In a Marmot group, D6 decides the locators.
+
+### Phase 6: receiving
+
+- **On a message with attachments:** record each one, then fetch in D10's order, check the hash,
+  decrypt, store, and seed.
+- **A reference with no locator Giza can use** shows as unavailable, not broken.
+
+### Phase 7: lifetimes and group policy
+
+- **The disappearing-messages sweeper** stops torrents and deletes files.
+- **A pass for the seeding cap.**
+- **Blossom copies are deleted** with their stored upload key.
+- **An admin can turn on "Allow peer-to-peer files"** for a group, which proposes the policy
+  component with `webtorrent-v1` added.
+
+### Phase 8: the screens
+
+- **The composer's attach button.**
+- **The attachment in a bubble,** with its states from D13.
+- **The chat's settings:** the Blossom server picker, and the disclosure from D12.
+- **The group's settings:** the switch from Phase 7.
+- **The house rules:** strings from the catalogue in sentence case, 48dp targets, the four screen
+  states, and motion from the scheme.
+
+### Phase 9: devices
+
+Run each pair from Phase 0's reachability check:
+
+- Giza to Giza, peer to peer.
+- Giza to Giza, through the web seed alone.
+- Giza to White Noise, with and without a server.
+- A NIP-17 room.
+- A file that outlives its sender being online.
+- A message that expires.
+
+## What this does not do
+
+- **No public torrent swarm.** No tracker, DHT or peer exchange is used, so an ordinary torrent
+  client cannot join, even with the magnet URI.
+- **No retroactive Blossom upload.** A file is never uploaded after its message was sent.
+- **No streaming.** A video plays once it has fully downloaded.
+- **No TURN by default** (D12).
+- **Bennu peers are not covered.** They read a kind-15 message by its content URL, which they can
+  only fetch when it is a Blossom one.
+
+## Risks
+
+- **Availability is the product.** If reachability with STUN alone is poor, or senders are mostly
+  on iPhones, most files will need a server. The default in D8 is then the decision to revisit.
+- **A C++ engine with a wide surface.** libtorrent's own 2.1 release notes warn that WebTorrent
+  support "significantly widens the attack surface". Giza would ship it to every platform, and
+  each libtorrent or OpenSSL advisory becomes a Giza release.
+- **Work in another repository first.** Nothing in Giza can be tried on a device until
+  libtorrent-kmp builds libtorrent 2.1 everywhere, Windows included.
+- **The loopback tracker depends on libtorrent's tracker behaviour.** If a libtorrent upgrade
+  changes how it announces WebRTC offers, the bridge has to follow. The fallback is exposing
+  `rtc_signaling` through the shim (D4).
+- **Signalling through relays** makes the first connection slower than a DHT lookup. It also
+  depends on the sender's DM relays being reachable, and on their forwarding ephemeral events. If
+  most refuse them, signalling falls back to stored wraps, which relays keep for minutes rather
+  than not at all.
+- **IP exposure.** This is new for Giza. Some people will want peer to peer off; that would be a
+  second per-chat setting.
+- **Cellular data and battery,** for receivers who fetch at once and then seed.
+- **The version string** (Phase 0, check 1). Sending the wrong one makes every file unreadable to
+  the other clients in the group.
