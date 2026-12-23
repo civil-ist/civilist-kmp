@@ -1,0 +1,87 @@
+package mobi.giza.compose.nostr.media
+
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
+import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
+import mobi.giza.compose.nostr.DisappearingMessages
+
+/** docs/p2p-media-webtorrent.md, D4: the ephemeral gift wrap, and who offers go to. */
+class PeerSignalWrapsJvmTest {
+
+    private val alice = NostrSignerInternal(KeyPair())
+    private val bob = NostrSignerInternal(KeyPair())
+    private val mallory = NostrSignerInternal(KeyPair())
+    private val createdAt = 1_800_000_000L
+
+    private val offer = PeerSignal(
+        type = PeerSignal.Type.OFFER,
+        infoHashHex = "d54c6fd2d929b4b17310323aec5d2c149dfc4b6e",
+        offerIdHex = "11".repeat(20),
+        peerIdHex = "22".repeat(20),
+        sdp = "v=0\r\n",
+    )
+
+    @Test
+    fun `an ephemeral wrap hides the sender, expires in minutes, and opens to the signal`() = runBlocking {
+        val wrap = PeerSignalWraps.wrap(alice, bob.pubKey, offer, createdAt)
+
+        assertEquals(PeerSignals.WRAP_KIND, wrap.kind)
+        assertNotEquals(alice.pubKey, wrap.pubKey, "the outer event is signed by a throwaway key")
+        assertEquals(listOf(bob.pubKey), wrap.tags.filter { it[0] == "p" }.map { it[1] })
+        assertEquals(createdAt + PeerSignals.LIFETIME_SECONDS, DisappearingMessages.expirationOf(wrap.tags, createdAt))
+
+        val opened = PeerSignalWraps.open(wrap, bob)
+        assertEquals(PeerSignalWraps.Opened(alice.pubKey, offer), opened)
+    }
+
+    @Test
+    fun `the stored fallback is a kind-1059 wrap that opens the same way`() = runBlocking {
+        val wrap = PeerSignalWraps.wrap(alice, bob.pubKey, offer, createdAt, ephemeral = false)
+        assertEquals(GiftWrapEvent.KIND, wrap.kind)
+        assertEquals(PeerSignalWraps.Opened(alice.pubKey, offer), PeerSignalWraps.open(wrap, bob))
+    }
+
+    @Test
+    fun `a wrap for someone else does not open`() = runBlocking {
+        val wrap = PeerSignalWraps.wrap(alice, bob.pubKey, offer, createdAt)
+        assertNull(runCatching { PeerSignalWraps.open(wrap, mallory) }.getOrNull())
+    }
+
+    @Test
+    fun `offers go to the sender first, and to other members once a round has waited`() {
+        val router = PeerSignalRouter(askOthersAfterSeconds = 20, othersPerRound = 2)
+        val members = listOf(alice.pubKey, bob.pubKey, mallory.pubKey, "c".repeat(64))
+        router.register(offer.infoHashHex, sender = alice.pubKey, members = members, now = createdAt)
+
+        assertEquals(listOf(alice.pubKey), router.targetsFor(offer.infoHashHex, offerCount = 4, now = createdAt + 5))
+        assertEquals(
+            listOf(alice.pubKey, bob.pubKey, mallory.pubKey),
+            router.targetsFor(offer.infoHashHex, offerCount = 4, now = createdAt + 20),
+        )
+        assertEquals(
+            listOf(alice.pubKey, "c".repeat(64), bob.pubKey),
+            router.targetsFor(offer.infoHashHex, offerCount = 4, now = createdAt + 50),
+        )
+        assertEquals(emptyList(), router.targetsFor("ff".repeat(20), offerCount = 4, now = createdAt))
+    }
+
+    @Test
+    fun `only the chat's people may talk about a torrent, and an answer goes back to its offerer once`() {
+        val router = PeerSignalRouter()
+        router.register(offer.infoHashHex, sender = alice.pubKey, members = listOf(bob.pubKey), now = createdAt)
+        assertTrue(router.mayTalkAbout(offer.infoHashHex, alice.pubKey))
+        assertTrue(router.mayTalkAbout(offer.infoHashHex, bob.pubKey))
+        assertFalse(router.mayTalkAbout(offer.infoHashHex, mallory.pubKey))
+
+        router.rememberOffer(offer.offerIdHex, bob.pubKey)
+        assertEquals(bob.pubKey, router.answerTargetFor(offer.offerIdHex))
+        assertNull(router.answerTargetFor(offer.offerIdHex))
+    }
+}

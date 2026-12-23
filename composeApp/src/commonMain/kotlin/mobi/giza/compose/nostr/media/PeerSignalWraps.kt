@@ -1,0 +1,149 @@
+package mobi.giza.compose.nostr.media
+
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.crypto.verify
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import com.vitorpamplona.quartz.nip01Core.tags.people.PTag
+import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
+import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import mobi.giza.compose.nostr.DisappearingMessages
+import mobi.giza.compose.nostr.MarmotDirectMessage
+
+/**
+ * A [PeerSignal] in a gift wrap whose outer event is ephemeral. docs/p2p-media-webtorrent.md, D4.
+ *
+ * The layers are NIP-59's with the outer kind changed: an unsigned kind-[PeerSignals.KIND] rumor,
+ * sealed (kind 13) and signed by the sender's real key, and wrapped by a key made for that one
+ * event, as kind [PeerSignals.WRAP_KIND], which relays forward and do not store. The stored
+ * fallback is the same seal in an ordinary kind-1059 wrap. Both outer events carry an
+ * `expiration` minutes ahead.
+ *
+ * `created_at` is the true time on every layer. NIP-59 fuzzes it to hide when a message was
+ * written, but an offer is only ever sent while the device is online and waiting for an answer,
+ * so its timing is no secret, and a fuzzed time would only make relays drop it as stale.
+ */
+object PeerSignalWraps {
+
+    data class Opened(val senderPublicKey: HexKey, val signal: PeerSignal)
+
+    suspend fun wrap(
+        signer: NostrSigner,
+        recipientPublicKey: HexKey,
+        signal: PeerSignal,
+        createdAt: Long,
+        ephemeral: Boolean = true,
+    ): Event {
+        val rumor = MarmotDirectMessage.rumor(
+            senderPublicKey = signer.pubKey,
+            kind = PeerSignals.KIND,
+            createdAt = createdAt,
+            tags = PeerSignals.rumorTags(createdAt),
+            content = PeerSignals.encode(signal),
+        )
+        val encryptedRumor = signer.nip44Encrypt(rumor.toJson(), recipientPublicKey)
+        val seal: SealEvent = signer.sign(createdAt, SealEvent.KIND, emptyArray(), encryptedRumor)
+        require(seal.verify() && seal.pubKey == signer.pubKey) { "the signer returned a seal it was not asked for" }
+
+        if (!ephemeral) {
+            return GiftWrapEvent.create(
+                event = seal,
+                recipientPubKey = recipientPublicKey,
+                expirationDelta = PeerSignals.LIFETIME_SECONDS,
+                createdAt = createdAt,
+            )
+        }
+        val wrapSigner = NostrSignerSync(KeyPair())
+        val template = GiftWrapEvent.build(seal, PTag(recipientPublicKey), wrapSigner, createdAt = createdAt)
+        return wrapSigner.sign<Event>(
+            createdAt = createdAt,
+            kind = PeerSignals.WRAP_KIND,
+            tags = template.tags + arrayOf(arrayOf(DisappearingMessages.TAG, (createdAt + PeerSignals.LIFETIME_SECONDS).toString())),
+            content = template.content,
+        )
+    }
+
+    /**
+     * The signal in [wrap], and who sealed it, or null when it is not a well-formed peer signal.
+     * A decryption that fails for want of the signer (offline, refused) throws rather than reading
+     * as "not a signal", so a caller can tell the two apart.
+     */
+    suspend fun open(wrap: Event, signer: NostrSigner): Opened? {
+        if (wrap.kind != PeerSignals.WRAP_KIND && wrap.kind != GiftWrapEvent.KIND) return null
+        val sealJson = signer.nip44Decrypt(wrap.content, wrap.pubKey)
+        val seal = mobi.giza.compose.extensions.parseEventQuietlyOrNull(sealJson) ?: return null
+        if (seal.kind != SealEvent.KIND || !seal.verify()) return null
+
+        val rumorJson = signer.nip44Decrypt(seal.content, seal.pubKey)
+        val rumor = mobi.giza.compose.extensions.parseEventQuietlyOrNull(rumorJson) ?: return null
+        // The seal's signer is the author; a rumor claiming anyone else is not believed.
+        if (rumor.kind != PeerSignals.KIND || rumor.pubKey != seal.pubKey) return null
+        val signal = PeerSignals.decode(rumor.content) ?: return null
+        return Opened(seal.pubKey, signal)
+    }
+}
+
+/**
+ * Who an offer goes to, and where an answer goes back. docs/p2p-media-webtorrent.md, D4.
+ *
+ * An offer for a torrent goes to the person who sent the file first. Once [askOthersAfterSeconds]
+ * have passed with the torrent still wanted, each round also goes to up to [othersPerRound] other
+ * members of the chat, in turn, since any of them may have fetched it and be seeding. An answer
+ * goes back to whoever made the offer it answers, which the router remembers when the offer
+ * arrives. Only the people a torrent was registered with may offer or answer for it.
+ */
+class PeerSignalRouter(
+    private val askOthersAfterSeconds: Long = ASK_OTHERS_AFTER_SECONDS,
+    private val othersPerRound: Int = OTHERS_PER_ROUND,
+) {
+    private class Torrent(val sender: HexKey, val others: List<HexKey>, val registeredAt: Long) {
+        var nextOther = 0
+    }
+
+    private val torrents = mutableMapOf<String, Torrent>()
+    private val offerSenders = mutableMapOf<String, HexKey>()
+
+    /** Remembers that [infoHashHex] came from [sender] in a chat with [members] (the sender among them or not). */
+    fun register(infoHashHex: String, sender: HexKey, members: Collection<HexKey>, now: Long) {
+        torrents[infoHashHex] = Torrent(sender, members.filter { it != sender }.distinct(), now)
+    }
+
+    fun forget(infoHashHex: String) {
+        torrents.remove(infoHashHex)
+    }
+
+    /** Who this round of [offerCount] offers for [infoHashHex] goes to, one offer each. */
+    fun targetsFor(infoHashHex: String, offerCount: Int, now: Long): List<HexKey> {
+        val torrent = torrents[infoHashHex] ?: return emptyList()
+        if (offerCount <= 0) return emptyList()
+        val targets = mutableListOf(torrent.sender)
+        if (now - torrent.registeredAt >= askOthersAfterSeconds && torrent.others.isNotEmpty()) {
+            val count = minOf(othersPerRound, offerCount - 1, torrent.others.size)
+            repeat(count) {
+                targets += torrent.others[torrent.nextOther % torrent.others.size]
+                torrent.nextOther++
+            }
+        }
+        return targets
+    }
+
+    /** Whether [publicKey] may offer or answer for [infoHashHex]: the sender or a member. */
+    fun mayTalkAbout(infoHashHex: String, publicKey: HexKey): Boolean {
+        val torrent = torrents[infoHashHex] ?: return false
+        return publicKey == torrent.sender || publicKey in torrent.others
+    }
+
+    fun rememberOffer(offerIdHex: String, from: HexKey) {
+        offerSenders[offerIdHex] = from
+    }
+
+    /** Who to send the answer to [offerIdHex] to; forgotten once asked, since an offer has one answer. */
+    fun answerTargetFor(offerIdHex: String): HexKey? = offerSenders.remove(offerIdHex)
+
+    companion object {
+        const val ASK_OTHERS_AFTER_SECONDS = 20L
+        const val OTHERS_PER_ROUND = 3
+    }
+}
