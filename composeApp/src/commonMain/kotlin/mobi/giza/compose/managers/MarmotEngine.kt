@@ -5,7 +5,9 @@ import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.GroupEventResult
 import com.vitorpamplona.marmot.MarmotInboundProcessor
 import com.vitorpamplona.marmot.MarmotOutboundProcessor
+import com.vitorpamplona.marmot.client.MarmotIngestResult
 import com.vitorpamplona.marmot.client.MarmotManager
+import com.vitorpamplona.marmot.client.ingestWelcome
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.MlsGroupManager
 import com.vitorpamplona.marmot.groups.MlsGroupStateStore
@@ -19,6 +21,7 @@ import com.vitorpamplona.mls.group.MlsGroup
 import com.vitorpamplona.mls.group.MlsGroupState
 import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.mls.messages.CommitResult
+import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -115,7 +118,24 @@ class MarmotEngine(
 
     private val roomStore = RoomMlsGroupStateStore(database) { active }
     val store: EngineMlsGroupStateStore = deviceStores?.let {
-        RoutedMlsGroupStateStore(database, roomStore, it.mls) { active }
+        RoutedMlsGroupStateStore(
+            database = database,
+            ownerPublicKey = it.ownerPublicKey,
+            rooms = roomStore,
+            devices = it.mls,
+            active = { active },
+            onMaterializeJoinedRoom = { routingId, stateBytes ->
+                SiblingRoomMaterializer.materialize(
+                    database = database,
+                    ownerPublicKey = it.ownerPublicKey,
+                    routingId = routingId,
+                    stateBytes = stateBytes,
+                )
+            },
+            onMigrateMisfiledRoom = { routingId, stateBytes ->
+                it.migrateMisfiledOrdinaryGroup(routingId, stateBytes)
+            },
+        )
     } ?: roomStore
     private val obligationStore = RoomPublishObligationStore(database) { active }
     // The factory receives these exact stores, so an injected manager cannot write through another pair.
@@ -1542,6 +1562,116 @@ class MarmotEngine(
             cancelFollowUp(obligationId)
             logger.w("Commit ${obligationId.take(8)}… discarded; ${obligation.groupId.take(8)}… stays at epoch ${obligation.priorState.groupContext.epoch}")
             true
+        }
+    }
+
+    /** Evicts any in-memory group whose store materialization failed closed, preserving prior valid persisted state. */
+    suspend fun evictRejectedMaterializations(): Set<String> {
+        val routedStore = store as? RoutedMlsGroupStateStore ?: return emptySet()
+        val rejected = routedStore.snapshotRejectedMaterializations()
+        if (rejected.isEmpty()) return emptySet()
+        val evicted = linkedSetOf<String>()
+        val ownDeviceGroupId = manager?.deviceGroups?.deviceGroupNostrId()?.lowercase()
+        for ((routingId, rejection) in rejected) {
+            if (!rejection.forceEvict && ownDeviceGroupId != null && routingId.equals(ownDeviceGroupId, ignoreCase = true)) {
+                routedStore.clearRejectedMaterialization(routingId, expectedGeneration = rejection.generation)
+                continue
+            }
+            if (!rejection.forceEvict) {
+                val shouldSkip = try {
+                    routedStore.hasValidStoredDeviceGroupState(routingId) ||
+                        routedStore.activeOwnRoomExists(routingId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    logger.w("Failed to verify materialization status for $routingId: ${t.message}", t)
+                    continue
+                }
+                if (shouldSkip) {
+                    routedStore.clearRejectedMaterialization(routingId, expectedGeneration = rejection.generation)
+                    continue
+                }
+            }
+            rejection.preWelcomeSnapshot?.let { snap ->
+                val reverted = try {
+                    database.withMonotonicStateAdvance {
+                        val prior = snap.priorRow
+                        if (prior != null) {
+                            if (prior.userPublicKey.equals(routedStore.ownerPublicKey, ignoreCase = true)) {
+                                database.chatRoomDao().upsert(prior)
+                                if (prior.mlsGroupState == null) {
+                                    database.marmotSenderRatchetDao().deleteForChatRoomId(snap.roomId)
+                                    database.marmotRetainedEpochSecretDao().deleteForChatRoomId(snap.roomId)
+                                }
+                            }
+                        } else {
+                            val current = database.chatRoomDao().getChatRoomByIdIncludingDeleted(snap.roomId)
+                            if (current != null && current.userPublicKey.equals(routedStore.ownerPublicKey, ignoreCase = true)) {
+                                val revertAt = Clock.System.now()
+                                database.chatRoomDao().upsert(
+                                    current.copy(
+                                        mlsGroupState = null,
+                                        deletedAt = revertAt,
+                                        updatedAt = revertAt,
+                                    ),
+                                )
+                                database.marmotSenderRatchetDao().deleteForChatRoomId(snap.roomId)
+                                database.marmotRetainedEpochSecretDao().deleteForChatRoomId(snap.roomId)
+                            }
+                        }
+                    }
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    logger.w("Failed to revert half-materialized room ${snap.roomId.take(8)}…: ${t.message}", t)
+                    false
+                }
+                if (!reverted) continue
+            }
+            val evictionCtx = RoutedMlsGroupStateStore.RejectedEvictionContext(
+                routingId = routingId,
+                expectedGeneration = rejection.generation,
+                allowReAdopt = !rejection.forceEvict,
+            )
+            try {
+                withContext(evictionCtx) {
+                    groupManager.removeGroupState(routingId)
+                }
+                evicted += routingId
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                logger.w("Failed to evict unmaterialized group $routingId: ${t.message}", t)
+                continue
+            }
+            if (evictionCtx.foundPersistedRoom) {
+                try {
+                    groupFor(routingId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    logger.w("Failed to re-adopt rematerialized room $routingId: ${t.message}", t)
+                }
+            }
+        }
+        return evicted
+    }
+
+    internal suspend fun ingestWelcomeWithMaterializationRecovery(welcome: WelcomeEvent): MarmotIngestResult {
+        val activeManager = checkNotNull(manager) { "MarmotManager is required to ingest a Welcome" }
+        evictRejectedMaterializations()
+        return try {
+            withContext(
+                SiblingRoomMaterializer.JoinTimestampContext(Instant.fromEpochSeconds(welcome.createdAt)) +
+                    RoutedMlsGroupStateStore.WelcomeMaterializationContext(),
+            ) {
+                activeManager.ingestWelcome(welcome)
+            }
+        } finally {
+            withContext(NonCancellable) {
+                evictRejectedMaterializations()
+            }
         }
     }
 

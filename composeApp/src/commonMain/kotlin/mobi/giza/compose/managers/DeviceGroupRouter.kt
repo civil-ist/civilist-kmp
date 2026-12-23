@@ -8,13 +8,14 @@ import com.vitorpamplona.marmot.appComponents.DeviceRosterV1
 import com.vitorpamplona.marmot.appComponents.DeviceStatusV1
 import com.vitorpamplona.marmot.appComponents.DeviceTagV1
 import com.vitorpamplona.marmot.appComponents.RosterOperationV1
+import com.vitorpamplona.marmot.GroupEventResult
 import com.vitorpamplona.marmot.client.MarmotIngestResult
 import com.vitorpamplona.marmot.client.MarmotManager
 import com.vitorpamplona.marmot.client.MarmotPublisher
-import com.vitorpamplona.marmot.client.ingest
 import com.vitorpamplona.marmot.client.ingestPqWelcome
 import com.vitorpamplona.marmot.client.ingestWelcome
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupTrust
+import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupKinds
 import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupManager
 import com.vitorpamplona.marmot.features.devicePairing.CancelReason
 import com.vitorpamplona.marmot.features.devicePairing.ExistingDevicePairing
@@ -38,6 +39,7 @@ import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,6 +76,7 @@ class DeviceGroupRouter(
     private val incomingPrompts = linkedMapOf<HexKey, IncomingPrompt>()
     private val keyPackageFetchRequested = hashSetOf<HexKey>()
     private val pendingRemovalSlots = hashSetOf<HexKey>()
+    private val pendingSiblingWelcomes = linkedMapOf<String, PendingSiblingWelcome>()
     private var newDevicePhase: NewDevicePairingPhase = NewDevicePairingPhase.Idle
     private var linkedSessionId: HexKey? = null
     private val _state = MutableStateFlow(DeviceGroupSnapshot(ownerPublicKey = manager.signer.pubKey))
@@ -104,6 +107,16 @@ class DeviceGroupRouter(
         var slot: HexKey? = null,
         var approvedLabel: String? = null,
         var state: IncomingLinkRequestState = IncomingLinkRequestState.Preparing,
+    )
+
+    private data class PendingSiblingWelcome(
+        val key: String,
+        val groupId: HexKey,
+        val innerEventJson: String,
+        val senderLeafIndex: Int,
+        val epoch: Long,
+        val createdAt: Long,
+        var tickAttempts: Int = 0,
     )
 
     private suspend fun relays(): Set<NormalizedRelayUrl> {
@@ -608,6 +621,7 @@ class DeviceGroupRouter(
         engine.ensureRestored()
         return mutex.withLock {
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            engine.evictRejectedMaterializations()
             refreshSnapshotLocked()
         }
     }
@@ -617,6 +631,7 @@ class DeviceGroupRouter(
         engine.ensureRestored()
         mutex.withLock {
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            engine.evictRejectedMaterializations()
             val now = clock()
             // Retry retained outbound pairing wraps.
             pendingPairingWraps.keys.toList().forEach { (sessionId, phase) ->
@@ -684,6 +699,7 @@ class DeviceGroupRouter(
             }
             flushPendingInboundLinkWelcomesLocked()
             flushPendingWelcomesLocked()
+            retryPendingSiblingWelcomesLocked(fromReplay = false)
             completePendingFirstCommitLocked()
             refreshSnapshotLocked()
         }
@@ -787,6 +803,7 @@ class DeviceGroupRouter(
             pendingPairingWraps.clear()
             incomingPrompts.clear()
             pendingRemovalSlots.clear()
+            pendingSiblingWelcomes.clear()
             keyPackageFetchRequested.clear()
             linkedSessionId = null
             newDevicePhase = NewDevicePairingPhase.Idle
@@ -826,6 +843,7 @@ class DeviceGroupRouter(
         engine.ensureRestored()
         return mutex.withLock {
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            engine.evictRejectedMaterializations()
             processGiftWrapLocked(wrap, fromPendingReplay = false).also { outcome ->
                 if (outcome != DeviceGroupRouteOutcome.NOT_HIDDEN) {
                     refreshSnapshotLocked()
@@ -863,7 +881,7 @@ class DeviceGroupRouter(
                 }
                 if (pending != null) cleanupOrphanedPendingLinkGroupLocked(pending)
                 handleDeviceLinkWelcomeResultLocked(
-                    result = manager.ingestWelcome(welcome),
+                    result = engine.ingestWelcomeWithMaterializationRecovery(welcome),
                     activeSessionId = activeSessionId,
                     wrap = wrap,
                     pending = pending,
@@ -891,8 +909,21 @@ class DeviceGroupRouter(
                     val pending = trust.pendingLink
                     val activeSessionId = newDevice?.sessionId ?: pending?.link?.sessionId
                     if (pending != null) cleanupOrphanedPendingLinkGroupLocked(pending)
+                    val pqResult = try {
+                        withContext(
+                            SiblingRoomMaterializer.JoinTimestampContext(
+                                Instant.fromEpochSeconds(unwrapped.rumor.createdAt),
+                            ) + RoutedMlsGroupStateStore.WelcomeMaterializationContext(),
+                        ) {
+                            manager.ingestPqWelcome(unwrapped.rumor)
+                        }
+                    } finally {
+                        withContext(NonCancellable) {
+                            engine.evictRejectedMaterializations()
+                        }
+                    }
                     handleDeviceLinkWelcomeResultLocked(
-                        result = manager.ingestPqWelcome(unwrapped.rumor),
+                        result = pqResult,
                         activeSessionId = activeSessionId,
                         wrap = wrap,
                         pending = pending,
@@ -1039,14 +1070,112 @@ class DeviceGroupRouter(
         engine.ensureRestored()
         return mutex.withLock {
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            engine.evictRejectedMaterializations()
             val groupId = event.groupId() ?: return@withLock false
             if (!groups.isOwnDeviceGroup(groupId)) return@withLock false
-            when (val result = manager.ingest(event)) {
-                is MarmotIngestResult.Failure -> logger.w("Hidden group event failed closed: ${result.message}")
-                else -> Unit
+            if (!manager.isOwnEcho(event.id) && !manager.isTerminallyIngested(event.id)) {
+                when (val result = manager.processGroupEvent(event)) {
+                    is GroupEventResult.ApplicationMessage -> {
+                        if (groups.isTrustedDeviceGroup(result.groupId)) {
+                            val inner = result.innerEvent ?: Event.fromJsonOrNull(result.innerEventJson)
+                            if (inner?.kind == MarmotDeviceGroupKinds.SIBLING_WELCOME) {
+                                val key = "${result.groupId.lowercase()}:${inner.id.ifBlank { "${result.epoch}:${result.senderLeafIndex}:${event.id}" }}"
+                                dispatchSiblingWelcomeLocked(
+                                    PendingSiblingWelcome(
+                                        key = key,
+                                        groupId = result.groupId,
+                                        innerEventJson = result.innerEventJson,
+                                        senderLeafIndex = result.senderLeafIndex,
+                                        epoch = result.epoch,
+                                        createdAt = inner.createdAt,
+                                    ),
+                                )
+                            } else {
+                                try {
+                                    groups.onAppEvent(
+                                        result.groupId,
+                                        result.innerEventJson,
+                                        result.senderLeafIndex,
+                                        result.epoch,
+                                    )
+                                } finally {
+                                    withContext(NonCancellable) {
+                                        engine.evictRejectedMaterializations()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    is GroupEventResult.CommitProcessed -> {
+                        manager.recordRetentionForCurrentEpoch(result.groupId)
+                        manager.syncGroupSystemRows(result.groupId, leavers = result.departedBySelfRemove)
+                    }
+                    is GroupEventResult.Duplicate -> {
+                        retryPendingSiblingWelcomesLocked(onlyGroupId = result.groupId, fromReplay = true)
+                    }
+                    is GroupEventResult.Error -> {
+                        logger.w("Hidden group event failed closed: ${result.message}")
+                    }
+                    else -> Unit
+                }
+                groups.refresh()
             }
             refreshSnapshotLocked()
             true
+        }
+    }
+
+    private suspend fun dispatchSiblingWelcomeLocked(entry: PendingSiblingWelcome) {
+        if (entry.key !in pendingSiblingWelcomes && pendingSiblingWelcomes.size >= MAX_PENDING_SIBLING_WELCOMES) {
+            pendingSiblingWelcomes.keys.firstOrNull()?.let { pendingSiblingWelcomes.remove(it) }
+        }
+        pendingSiblingWelcomes[entry.key] = entry
+        var thrown: Throwable? = null
+        var evicted: Set<String> = emptySet()
+        try {
+            withContext(
+                SiblingRoomMaterializer.JoinTimestampContext(Instant.fromEpochSeconds(entry.createdAt)) +
+                    RoutedMlsGroupStateStore.WelcomeMaterializationContext(),
+            ) {
+                groups.onAppEvent(
+                    entry.groupId,
+                    entry.innerEventJson,
+                    entry.senderLeafIndex,
+                    entry.epoch,
+                )
+            }
+        } catch (e: CancellationException) {
+            thrown = e
+            throw e
+        } catch (t: Throwable) {
+            thrown = t
+            logger.w("Sibling Welcome failed closed: ${t.message}", t)
+        } finally {
+            evicted = withContext(NonCancellable) {
+                engine.evictRejectedMaterializations()
+            }
+            if (thrown == null && evicted.isEmpty()) {
+                pendingSiblingWelcomes.remove(entry.key)
+            }
+        }
+    }
+
+    private suspend fun retryPendingSiblingWelcomesLocked(
+        onlyGroupId: HexKey? = null,
+        fromReplay: Boolean,
+    ) {
+        if (pendingSiblingWelcomes.isEmpty()) return
+        for (entry in pendingSiblingWelcomes.values.toList()) {
+            if (onlyGroupId != null && !entry.groupId.equals(onlyGroupId, ignoreCase = true)) continue
+            if (!groups.isTrustedDeviceGroup(entry.groupId)) {
+                pendingSiblingWelcomes.remove(entry.key)
+                continue
+            }
+            if (!fromReplay) {
+                if (entry.tickAttempts >= MAX_SIBLING_WELCOME_TICK_RETRIES) continue
+                entry.tickAttempts += 1
+            }
+            dispatchSiblingWelcomeLocked(entry)
         }
     }
 
@@ -1503,5 +1632,10 @@ class DeviceGroupRouter(
             end = candidateEnd
         }
         return ""
+    }
+
+    private companion object {
+        const val MAX_PENDING_SIBLING_WELCOMES = 32
+        const val MAX_SIBLING_WELCOME_TICK_RETRIES = 8
     }
 }

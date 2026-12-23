@@ -15,8 +15,10 @@ import com.vitorpamplona.mls.group.RetainedEpochSecrets
 import com.vitorpamplona.mls.messages.MlsKeyPackage
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import mobi.giza.compose.database.GENESIS_AT
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.MarmotDeviceGroupBlob
 import mobi.giza.compose.database.model.MarmotDeviceGroupRetainedEpoch
@@ -45,6 +47,8 @@ class DeviceGroupStores(
     private val active: () -> Boolean = { true },
 ) {
     private val owner = ownerPublicKey.lowercase()
+    internal val ownerPublicKey: String
+        get() = owner
     private val pendingWelcomeMutex = Mutex()
     private val pendingInboundWelcomeMutex = Mutex()
     internal var beforeTrustSaveHookForTest: (() -> Unit)? = null
@@ -278,6 +282,7 @@ class DeviceGroupStores(
 
         val retainedBlobs = blobDao.getByNameRange(owner, RETAINED_EPOCHS_PREFIX, RETAINED_EPOCHS_PREFIX_END)
         val seenRetainedBlobGroups = hashSetOf<String>()
+        val retainedBlobBytesByGroup = hashMapOf<String, ByteArray>()
         val nonCanonicalRetainedBlobs = mutableListOf<MarmotDeviceGroupBlob>()
         for (blob in retainedBlobs) {
             val suffix = blob.name.removePrefix(RETAINED_EPOCHS_PREFIX)
@@ -287,6 +292,7 @@ class DeviceGroupStores(
                 "Duplicate case-variant retained epochs blobs for $normalizedGroupId"
             }
             decodeRetainedEpochs(blob.bytes)
+            retainedBlobBytesByGroup[normalizedGroupId] = blob.bytes
             if (blob.ownerPublicKey != owner || suffix != normalizedGroupId) {
                 nonCanonicalRetainedBlobs += blob
             }
@@ -295,19 +301,24 @@ class DeviceGroupStores(
         val stateDao = database.marmotDeviceGroupStateDao()
         val seenStateGroups = hashSetOf<String>()
         val nonCanonicalStates = mutableListOf<MarmotDeviceGroupState>()
+        val misfiledOrdinaryStates = mutableListOf<MarmotDeviceGroupState>()
         for (row in stateDao.getByOwner(owner)) {
             val normalizedGroupId = row.nostrGroupId.lowercase()
             check(seenStateGroups.add(normalizedGroupId)) {
                 "Duplicate case-variant device-group state rows for $normalizedGroupId"
             }
-            row.state?.let { MlsGroupState.decodeTls(it) }
+            val stateBytes = row.state
+            stateBytes?.let { MlsGroupState.decodeTls(it) }
             row.senderRatchet?.let {
                 requireNotNull(OwnSenderRatchet.decodeTlsOrNull(it)) {
                     "Invalid device-group sender ratchet for $normalizedGroupId"
                 }
             }
             row.convergenceWindow?.let { validateConvergenceWindow(it) }
-            if (row.ownerPublicKey != owner || row.nostrGroupId != normalizedGroupId) {
+            val isMisfiledOrdinary = stateBytes != null && !SiblingRoomMaterializer.isDeviceGroupMlsState(stateBytes)
+            if (isMisfiledOrdinary) {
+                misfiledOrdinaryStates += row
+            } else if (row.ownerPublicKey != owner || row.nostrGroupId != normalizedGroupId) {
                 nonCanonicalStates += row
             }
         }
@@ -343,11 +354,33 @@ class DeviceGroupStores(
                 legacyKnownBlobs.isNotEmpty() ||
                 nonCanonicalRetainedBlobs.isNotEmpty() ||
                 nonCanonicalStates.isNotEmpty() ||
+                misfiledOrdinaryStates.isNotEmpty() ||
                 groupsNeedingLegacyCanonicalization.isNotEmpty()
             )
         ) {
             checkActive()
             database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+                for (misfiled in misfiledOrdinaryStates) {
+                    val normalizedGroupId = misfiled.nostrGroupId.lowercase()
+                    val retainedEpochs = retainedBlobBytesByGroup[normalizedGroupId]?.let(::decodeRetainedEpochs)
+                        ?: allLegacyRetainedByGroup[normalizedGroupId]?.map { it.record }.orEmpty()
+                    val migrated = SiblingRoomMaterializer.migrateMisfiledOrdinaryRoomInCurrentTransaction(
+                        database = database,
+                        ownerPublicKey = owner,
+                        routingId = normalizedGroupId,
+                        stateBytes = checkNotNull(misfiled.state),
+                        senderRatchet = misfiled.senderRatchet,
+                        retainedEpochs = retainedEpochs,
+                    )
+                    check(migrated) { "Failed to migrate misfiled ordinary room $normalizedGroupId from device storage" }
+                    stateDao.deleteIgnoringCase(owner, normalizedGroupId)
+                    blobDao.deleteIgnoringOwnerCase(owner, retainedEpochsBlobName(normalizedGroupId))
+                    retainedDao.deleteIgnoringCase(owner, normalizedGroupId)
+                    nonCanonicalRetainedBlobs.removeAll {
+                        it.name.removePrefix(RETAINED_EPOCHS_PREFIX).lowercase() == normalizedGroupId
+                    }
+                    groupsNeedingLegacyCanonicalization.remove(normalizedGroupId)
+                }
                 legacyKnownBlobs.forEach { blob ->
                     blobDao.upsert(blob.copy(ownerPublicKey = owner))
                 }
@@ -368,6 +401,45 @@ class DeviceGroupStores(
                     }
                 }
             }
+        }
+    }
+
+    internal suspend fun migrateMisfiledOrdinaryGroup(
+        routingId: String,
+        stateBytes: ByteArray,
+    ): Boolean {
+        checkActive()
+        if (SiblingRoomMaterializer.isDeviceGroupMlsState(stateBytes)) return false
+        val normalizedGroupId = routingId.lowercase()
+        val blobDao = database.marmotDeviceGroupBlobDao()
+        val stateDao = database.marmotDeviceGroupStateDao()
+        val retainedDao = database.marmotDeviceGroupRetainedEpochDao()
+        val joinedAt = coroutineContext[SiblingRoomMaterializer.JoinTimestampContext]?.joinedAt ?: GENESIS_AT
+        return database.withMonotonicStateAdvance(
+            requireVerifiedScrubBeforeFinalize = true,
+            allowDeferredScrubInOuterTx = true,
+        ) {
+            val existingState = stateDao.getIgnoringCase(owner, normalizedGroupId).firstOrNull()
+                ?: return@withMonotonicStateAdvance false
+            val retainedBlob = blobDao.getIgnoringOwnerCase(owner, retainedEpochsBlobName(normalizedGroupId)).firstOrNull()
+            val retainedEpochs = when {
+                retainedBlob != null -> decodeRetainedEpochs(retainedBlob.bytes)
+                else -> retainedDao.getIgnoringCase(owner, normalizedGroupId).map { it.record }
+            }
+            val migrated = SiblingRoomMaterializer.migrateMisfiledOrdinaryRoomInCurrentTransaction(
+                database = database,
+                ownerPublicKey = owner,
+                routingId = normalizedGroupId,
+                stateBytes = stateBytes,
+                senderRatchet = existingState.senderRatchet,
+                retainedEpochs = retainedEpochs,
+                joinedAt = joinedAt,
+            )
+            if (!migrated) return@withMonotonicStateAdvance false
+            stateDao.deleteIgnoringCase(owner, normalizedGroupId)
+            blobDao.deleteIgnoringOwnerCase(owner, retainedEpochsBlobName(normalizedGroupId))
+            retainedDao.deleteIgnoringCase(owner, normalizedGroupId)
+            true
         }
     }
 
