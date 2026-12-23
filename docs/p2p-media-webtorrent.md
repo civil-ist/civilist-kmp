@@ -531,7 +531,15 @@ Schema 66:
   - the local path;
   - the state;
   - the time seeding ends.
-- **Per-epoch media secrets,** stored as each epoch is entered.
+- **No table for media secrets.** `MarmotRetainedEpochSecret` already keeps each epoch's
+  `exporterSecret`, encrypted at rest, and the media secret is
+  `MLS-Exporter("marmot", "encrypted-media", 32)` over it, derived when a file is encrypted or
+  decrypted. A file from an epoch whose secrets have been dropped can no longer be decrypted,
+  which is the spec's own rule; Phase 6 checks that retention outlasts the seeding cap.
+
+Built on 2026-12-23: schema 66, with `ChatAttachment` and `ChatAttachmentDao`, and
+`ChatAttachmentMigrationJvmTest`. A NIP-17 attachment's key is not stored here: it is in the
+kind-15 message it came in.
 
 ### Phase 3: the engine
 
