@@ -11,6 +11,7 @@ import com.vitorpamplona.marmot.groups.MlsGroupManager
 import com.vitorpamplona.marmot.groups.MlsGroupStateStore
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageRotationManager
 import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
+import com.vitorpamplona.marmot.protocolCore.ConvergenceResolution
 import com.vitorpamplona.marmot.protocolCore.LocalOutboundGate
 import com.vitorpamplona.marmot.protocolCore.MarmotPublishGate
 import com.vitorpamplona.marmot.protocolCore.MarmotPublishObligation
@@ -28,10 +29,12 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -47,6 +50,7 @@ import mobi.giza.compose.exceptions.MarmotCommitPendingException
 import mobi.giza.compose.exceptions.MarmotConvergencePendingException
 import mobi.giza.compose.exceptions.MarmotMissingChatGroupException
 import mobi.giza.compose.extensions.exporterSecret
+import mobi.giza.compose.security.DatabaseStateRollbackException
 
 /**
  * quartz's Marmot engine, over this database, for the rooms on the current profile.
@@ -138,6 +142,25 @@ class MarmotEngine(
     private var initializedRouter: DeviceGroupRouter? = null
     internal val deviceGroupRouter: DeviceGroupRouter? by lazy {
         manager?.let { DeviceGroupRouter(this, database, it.publisher, deviceStores).also { router -> initializedRouter = router } }
+    }
+
+    init {
+        if (deviceStores != null) {
+            deviceStores.resolveOutboxRelaysForGroup = { nostrGroupId ->
+                val liveRelays = groupManager.getGroup(nostrGroupId)?.roomRelays().orEmpty()
+                if (liveRelays.isNotEmpty()) {
+                    liveRelays
+                } else {
+                    val chatRoomId = database.marmotRoutingDao().chatRoomIdFor(nostrGroupId)
+                    database.chatRoomDao().findChatRoomById(chatRoomId)?.chatRoom?.announcedRoomRelays().orEmpty()
+                }
+            }
+        }
+        manager?.deviceGroups?.onOutboxUpdated = {
+            if (active && restored) {
+                deviceGroupRouter?.scheduleOutboxRetry()
+            }
+        }
     }
 
     private val restoreMutex = Mutex()
@@ -354,6 +377,16 @@ class MarmotEngine(
         scope.cancel()
     }
 
+    internal fun <T> asyncEngineTask(block: suspend CoroutineScope.() -> T): Deferred<T>? =
+        lifecycleLock.withLock {
+            if (!active) null else scope.async(block = block)
+        }
+
+    internal fun launchEngineTask(block: suspend CoroutineScope.() -> Unit): Job? =
+        lifecycleLock.withLock {
+            if (!active) null else scope.launch(block = block)
+        }
+
     /** Cancels engine work and waits for in-flight restore, transition, and router work to exit. */
     internal suspend fun awaitDrained() {
         val waitForPublishes = lifecycleLock.withLock {
@@ -464,9 +497,13 @@ class MarmotEngine(
                     deviceStores?.mls?.listGroups()?.forEach { groupId ->
                         manager.retryPendingPublishObligations(onlyGroupId = groupId)
                     }
-                    deviceGroupRouter?.flushPendingInboundLinkWelcomes()
+                    deviceGroupRouter?.flushPendingInboundLinkWelcomes(flushOutbox = false)
                     deviceGroupRouter?.flushPendingWelcomes()
-                    deviceGroupRouter?.completePendingFirstCommit()
+                    deviceGroupRouter?.completePendingFirstCommit(flushOutbox = false)
+                    deviceGroupRouter?.flushDeviceGroupOutbox()
+                    if (inbound.openConvergencePasses().isNotEmpty()) {
+                        launchEngineTask { manager.driveConvergenceToSettlement() }
+                    }
                     postRestoreComplete = true
                 }
             }
@@ -1559,12 +1596,32 @@ class MarmotEngine(
      * and is tried again. The bound is short because most callers hold a Room
      * transaction while they wait.
      */
+    private suspend fun notifyRewoundDeviceGroups(resolutions: List<ConvergenceResolution>) {
+        val deviceGroups = manager?.deviceGroups ?: return
+        for (resolution in resolutions) {
+            if (!resolution.rewound) continue
+            try {
+                if (deviceGroups.isOwnDeviceGroup(resolution.groupId)) {
+                    deviceGroups.onDeviceGroupRewound(resolution.groupId)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: DatabaseStateRollbackException) {
+                throw e
+            } catch (t: Throwable) {
+                logger.w("Failed handling rewound device group ${resolution.groupId.take(8)}…: ${t.message}", t)
+            }
+        }
+    }
+
     suspend fun awaitSettled(routingId: HexKey) {
         repeat(MAX_SETTLE_WAIT_TICKS) {
             if (inbound.convergenceStatus(routingId).allowsOutboundWork) return
             delay(SETTLE_TICK_MS)
-            runCatching { withStateTransitionLock { inbound.settleDueConvergence() } }
+            val resolutions = runCatching { withStateTransitionLock { inbound.settleDueConvergence() } }
                 .onFailure { logger.e("Convergence tick failed", it) }
+                .getOrDefault(emptyList())
+            notifyRewoundDeviceGroups(resolutions)
         }
         if (!inbound.convergenceStatus(routingId).allowsOutboundWork) {
             throw MarmotConvergencePendingException(
@@ -1588,6 +1645,7 @@ class MarmotEngine(
             val resolutions = runCatching { withStateTransitionLock { inbound.settleDueConvergence() } }
                 .onFailure { logger.e("Convergence tick failed", it) }
                 .getOrDefault(emptyList())
+            notifyRewoundDeviceGroups(resolutions)
             resolutions.forEach { resolution ->
                 logger.i(
                     "Convergence for ${resolution.groupId.take(8)}…: ${resolution.status}, epoch ${resolution.canonicalEpoch}" +

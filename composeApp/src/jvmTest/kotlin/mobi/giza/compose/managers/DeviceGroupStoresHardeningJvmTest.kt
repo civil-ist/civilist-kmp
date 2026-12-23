@@ -8,6 +8,7 @@ import com.vitorpamplona.marmot.client.MarmotIngestResult
 import com.vitorpamplona.marmot.client.MarmotManager
 import com.vitorpamplona.marmot.client.MarmotPublisher
 import com.vitorpamplona.marmot.client.ingest
+import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupWork
 import com.vitorpamplona.marmot.features.devicePairing.ExistingDevicePairing
 import com.vitorpamplona.marmot.features.devicePairing.NewDevicePairing
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageBundleStore
@@ -69,11 +70,13 @@ class DeviceGroupStoresHardeningJvmTest {
         val db: GizaDatabase,
         ownerArg: String = keys.pubKey.toHexKey(),
     ) {
+        private var isEngineActive: () -> Boolean = { true }
+
         init {
             databases += db
         }
 
-        val stores = DeviceGroupStores(db, ownerArg)
+        val stores = DeviceGroupStores(db, ownerArg) { isEngineActive() }
         lateinit var manager: MarmotManager
             private set
         val engine = MarmotEngine(
@@ -90,7 +93,7 @@ class DeviceGroupStoresHardeningJvmTest {
                     deviceGroupConfig = stores.config(listOf("wss://relay.invalid")),
                 ).also { manager = it }
             },
-        )
+        ).also { created -> isEngineActive = { created.isActive } }
         val groups get() = manager.deviceGroups!!
 
         suspend fun slot(): String = manager.keyPackageRotationManager.getOrCreateSlotDTag(KeyPackageUtils.PRIMARY_SLOT)
@@ -290,10 +293,36 @@ class DeviceGroupStoresHardeningJvmTest {
                 assertTrue(dev.stores.mls.saveConvergenceWindow(groupId, validV1Window))
                 dev.stores.preflightRecovery()
 
+                val validV2Window = TlsWriter().apply {
+                    putUint8(2)
+                    putUint16(0)
+                    putUint16(0)
+                    putUint16(1)
+                    putOpaqueVarInt(ByteArray(32) { 0x11 })
+                }.toByteArray()
+                assertTrue(dev.stores.mls.saveConvergenceWindow(groupId, validV2Window))
+                dev.stores.preflightRecovery()
+
+                val validV3Window = TlsWriter().apply {
+                    putUint8(3)
+                    putUint16(0)
+                    putUint16(0)
+                    putUint16(1)
+                    putOpaqueVarInt(ByteArray(32) { 0x22 })
+                    putUint16(1)
+                    putUint64(5L)
+                    putOpaqueVarInt(ByteArray(16) { 0x33 })
+                }.toByteArray()
+                assertTrue(dev.stores.mls.saveConvergenceWindow(groupId, validV3Window))
+                dev.stores.preflightRecovery()
+
                 val malformedPayloads = listOf(
                     ByteArray(0),
                     byteArrayOf(99, 0, 0, 0, 0, 0, 0),
+                    byteArrayOf(4, 0, 0, 0, 0, 0, 0, 0, 0),
                     validV1Window + byteArrayOf(0, 0),
+                    validV3Window.copyOf(validV3Window.size - 1),
+                    validV3Window + byteArrayOf(0x01),
                     validWindow.copyOf(validWindow.size - 1),
                     validWindow + byteArrayOf(0x7f),
                 )
@@ -1284,6 +1313,64 @@ class DeviceGroupStoresHardeningJvmTest {
             )
             assertNotNull(dbB.chatRoomDao().findChatRoomById(dmRoomId2))
             dbB.close()
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `encrypted DeviceGroupWorkStore persists v2 deferred work across restart and fails preflight on tamper`() = runBlocking {
+        val dir = Files.createTempDirectory("giza-dg-work-store").toFile()
+        JvmKeyStore.unlock("giza-dg-work-store".toCharArray(), dir)
+        keyStoreEncryption("PHOENIX_KEY_NO_AUTH", byteArrayOf(0))
+        try {
+            val account = KeyPair()
+            val owner = account.pubKey.toHexKey().lowercase()
+            val device = PersistentDevice(account, openPersistentDb(dir))
+            device.engine.ensureRestored()
+
+            val pendingKp = DeviceGroupWork.PendingKeyPackageRequest(
+                senderSlot = "11".repeat(32),
+                requestEventId = "22".repeat(32),
+                want = 3,
+                ciphersuite = 0x0001,
+                requestedAt = 1_800_000_000L,
+            )
+            val work = DeviceGroupWork(
+                owed = emptyList(),
+                kept = emptyList(),
+                edits = emptyList(),
+                attachmentKeys = emptyList(),
+                pendingKeyPackageRequests = listOf(pendingKp),
+                rewindBroadcastPending = true,
+                broadcastRequestPending = false,
+            )
+            device.stores.work.save(work)
+
+            val rawBlob = assertNotNull(device.db.rawMarmotDeviceGroupBlobDao().get(owner, "work"))
+            assertTrue(DatabaseSecretCipher.isEncryptedBytes(rawBlob.bytes))
+            device.engine.awaitDrained()
+            assertFailsWith<IllegalStateException> {
+                device.stores.work.save(work)
+            }
+            device.db.close()
+
+            // Reopen and verify v2 work survives intact in the encrypted store before startup reconciliation.
+            val reopenedDb = openPersistentDb(dir).also { databases += it }
+            val loaded = assertNotNull(DeviceGroupStores(reopenedDb, owner).work.load())
+            assertEquals(listOf(pendingKp), loaded.pendingKeyPackageRequests)
+            assertTrue(loaded.rewindBroadcastPending)
+            assertFalse(loaded.broadcastRequestPending)
+            reopenedDb.close()
+
+            // Tamper with work blob and confirm preflightRecovery fails closed.
+            val tamperedDb = openPersistentDb(dir)
+            val tamperedBytes = rawBlob.bytes.copyOf().also { it[it.lastIndex] = (it[it.lastIndex].toInt() xor 0x01).toByte() }
+            tamperedDb.rawMarmotDeviceGroupBlobDao().upsert(rawBlob.copy(bytes = tamperedBytes))
+            assertFailsWith<DatabaseSecretDecryptionException> {
+                DeviceGroupStores(tamperedDb, owner).preflightRecovery()
+            }
+            tamperedDb.close()
         } finally {
             dir.deleteRecursively()
         }

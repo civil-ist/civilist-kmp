@@ -1,7 +1,11 @@
 package mobi.giza.compose.managers
 
+import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupOutbox
+import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupOutboxStore
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupTrust
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupTrustStore
+import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupWork
+import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupWorkStore
 import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupConfig
 import com.vitorpamplona.marmot.features.deviceGroup.PrivateKeyPackageStore
 import com.vitorpamplona.marmot.features.deviceGroup.PrivateKeyPackages
@@ -14,6 +18,7 @@ import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.mls.group.RetainedEpochSecrets
 import com.vitorpamplona.mls.messages.MlsKeyPackage
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,8 +52,12 @@ class DeviceGroupStores(
     private val owner = ownerPublicKey.lowercase()
     private val pendingWelcomeMutex = Mutex()
     private val pendingInboundWelcomeMutex = Mutex()
+    private val outboxSaveMutex = Mutex()
+    internal var resolveOutboxRelaysForGroup: (suspend (String) -> List<String>)? = null
     internal var beforeTrustSaveHookForTest: (() -> Unit)? = null
+    internal var beforeWorkSaveHookForTest: (() -> Unit)? = null
     internal var beforeInboundWelcomeSaveHookForTest: (() -> Unit)? = null
+    internal var beforeOutboxSaveHookForTest: (() -> Unit)? = null
 
     private fun checkActive() = check(active()) { "The profile's Marmot engine has been retired" }
 
@@ -157,6 +166,61 @@ class DeviceGroupStores(
 
         override suspend fun save(keyPackages: PrivateKeyPackages) = saveBlob(PRIVATE_KEY_PACKAGES, keyPackages.encode())
     }
+
+    val work = object : DeviceGroupWorkStore {
+        override suspend fun load(): DeviceGroupWork? = loadBlob(WORK)?.let { DeviceGroupWork.decode(it) }
+
+        override suspend fun save(work: DeviceGroupWork) {
+            beforeWorkSaveHookForTest?.invoke()
+            saveBlob(WORK, work.encode())
+        }
+    }
+
+    val outbox = object : DeviceGroupOutboxStore {
+        override suspend fun load(): DeviceGroupOutbox? = loadBlob(OUTBOX)?.let { DeviceGroupOutbox.decode(it) }
+
+        override suspend fun save(outbox: DeviceGroupOutbox) {
+            outboxSaveMutex.withLock {
+                checkActive()
+                beforeOutboxSaveHookForTest?.invoke()
+                val encodedOutbox = outbox.encode()
+                val existingRelays = loadOutboxRelays()
+                val nextRelays = LinkedHashMap<String, List<String>>()
+                val resolvedByGroup = HashMap<String, List<String>>()
+                for (entry in outbox.events) {
+                    val eventId = entry.signedEvent.id.lowercase()
+                    val preserved = existingRelays[eventId].orEmpty()
+                    if (preserved.isNotEmpty()) {
+                        nextRelays[eventId] = preserved
+                    } else {
+                        val normalizedGroup = entry.nostrGroupId.lowercase()
+                        val resolved = resolvedByGroup.getOrPut(normalizedGroup) {
+                            resolveOutboxRelaysForGroup
+                                ?.invoke(entry.nostrGroupId)
+                                .orEmpty()
+                                .mapNotNull { RelayUrlNormalizer.normalizeOrNull(it)?.url }
+                                .distinct()
+                        }
+                        if (resolved.isNotEmpty()) {
+                            nextRelays[eventId] = resolved
+                        }
+                    }
+                }
+                database.withMonotonicStateAdvance {
+                    val blobDao = database.marmotDeviceGroupBlobDao()
+                    blobDao.upsert(MarmotDeviceGroupBlob(owner, OUTBOX, encodedOutbox))
+                    if (nextRelays.isEmpty()) {
+                        blobDao.deleteIgnoringOwnerCase(owner, OUTBOX_RELAYS)
+                    } else {
+                        blobDao.upsert(MarmotDeviceGroupBlob(owner, OUTBOX_RELAYS, encodeOutboxRelays(nextRelays)))
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun loadOutboxRelays(): Map<String, List<String>> =
+        loadBlob(OUTBOX_RELAYS)?.let(::decodeOutboxRelays).orEmpty()
 
     val keyPackageRotation = object : KeyPackageBundleStore {
         override suspend fun save(snapshot: ByteArray) = saveBlob(KEY_PACKAGE_ROTATION, snapshot)
@@ -267,6 +331,9 @@ class DeviceGroupStores(
             PENDING_INBOUND_LINK_WELCOMES to { decodePendingInboundLinkWelcomes(it) },
             TRUST to { DeviceGroupTrust.decode(it) },
             PRIVATE_KEY_PACKAGES to { PrivateKeyPackages.decode(it) },
+            WORK to { DeviceGroupWork.decode(it) },
+            OUTBOX to { DeviceGroupOutbox.decode(it) },
+            OUTBOX_RELAYS to { decodeOutboxRelays(it) },
         )
         for ((name, validator) in knownValidators) {
             val blob = blobDao.get(owner, name) ?: continue
@@ -376,20 +443,28 @@ class DeviceGroupStores(
         privateKeyPackageStore = privateKeyPackages,
         relays = relays,
         relayProvider = relayProvider,
+        workStore = work,
+        outboxStore = outbox,
     )
 
     companion object {
         private const val TRUST = "trust"
         private const val PRIVATE_KEY_PACKAGES = "private_key_packages"
+        private const val WORK = "work"
         private const val KEY_PACKAGE_ROTATION = "key_package_rotation"
         private const val PENDING_LINK_WELCOMES = "pending_link_welcomes"
         private const val PENDING_INBOUND_LINK_WELCOMES = "pending_inbound_link_welcomes"
+        private const val OUTBOX = "outbox"
+        private const val OUTBOX_RELAYS = "outbox_relays"
         private const val RETAINED_EPOCHS_PREFIX = "retained_epochs:"
         private const val RETAINED_EPOCHS_PREFIX_END = "retained_epochs;"
         private const val ROTATION_SNAPSHOT_VERSION = 5
         private const val PENDING_WELCOMES_VERSION = 1
         private const val PENDING_INBOUND_LINK_WELCOMES_VERSION = 1
+        private const val OUTBOX_RELAYS_VERSION = 1
         private const val MAX_PENDING_INBOUND_LINK_WELCOMES = 8
+        private const val MAX_OUTBOX_RELAY_ENTRIES = 512
+        private const val MAX_RELAYS_PER_OUTBOX_ENTRY = 64
         private const val RETAINED_EPOCHS_VERSION = 1
         private const val MAX_SNAPSHOT_ITEMS = 4096
         private const val MAX_RETAINED_EPOCHS = 64
@@ -402,7 +477,7 @@ class DeviceGroupStores(
             val reader = TlsReader(bytes)
             try {
                 val version = reader.readUint8()
-                require(version == 1 || version == 2) { "Unsupported convergence window version: $version" }
+                require(version == 1 || version == 2 || version == 3) { "Unsupported convergence window version: $version" }
                 val stateCount = reader.readUint16()
                 repeat(stateCount) {
                     MlsGroupState.decodeTls(reader.readOpaqueVarInt())
@@ -412,9 +487,16 @@ class DeviceGroupStores(
                     reader.readUint64()
                     reader.readOpaqueVarInt()
                 }
-                if (version == 2) {
+                if (version >= 2) {
                     val loserCount = reader.readUint16()
                     repeat(loserCount) {
+                        reader.readOpaqueVarInt()
+                    }
+                }
+                if (version >= 3) {
+                    val deferredCount = reader.readUint16()
+                    repeat(deferredCount) {
+                        reader.readUint64()
                         reader.readOpaqueVarInt()
                     }
                 }
@@ -557,6 +639,63 @@ class DeviceGroupStores(
             }
             require(!reader.hasRemaining) { "Trailing data in pending inbound Welcome snapshot" }
             return entries
+        }
+
+        private fun encodeOutboxRelays(relaysByEventId: Map<String, List<String>>): ByteArray {
+            require(relaysByEventId.size <= MAX_OUTBOX_RELAY_ENTRIES) {
+                "Too many outbox relay entries: ${relaysByEventId.size}"
+            }
+            val writer = TlsWriter()
+            writer.putUint16(OUTBOX_RELAYS_VERSION)
+            writer.putUint32(relaysByEventId.size.toLong())
+            for ((eventId, relays) in relaysByEventId) {
+                val normalized = relays.mapNotNull { RelayUrlNormalizer.normalizeOrNull(it)?.url }.distinct()
+                require(normalized.size <= MAX_RELAYS_PER_OUTBOX_ENTRY) {
+                    "Too many relays for outbox event ${eventId.take(8)}: ${normalized.size}"
+                }
+                writer.putOpaque2(eventId.lowercase().encodeToByteArray())
+                writer.putUint16(normalized.size)
+                for (relay in normalized) {
+                    writer.putOpaque2(relay.encodeToByteArray())
+                }
+            }
+            return writer.toByteArray().also {
+                require(it.size <= MAX_SNAPSHOT_BYTES) {
+                    "Outbox relays snapshot exceeds maximum size: ${it.size}"
+                }
+            }
+        }
+
+        internal fun decodeOutboxRelays(bytes: ByteArray): Map<String, List<String>> {
+            require(bytes.size <= MAX_SNAPSHOT_BYTES) {
+                "Outbox relays snapshot exceeds maximum size: ${bytes.size}"
+            }
+            val reader = TlsReader(bytes)
+            require(reader.readUint16() == OUTBOX_RELAYS_VERSION) {
+                "Unsupported outbox relays snapshot"
+            }
+            val entryCount = reader.readUint32().toInt()
+            require(entryCount in 0..MAX_OUTBOX_RELAY_ENTRIES) {
+                "Invalid outbox relay entry count: $entryCount"
+            }
+            val result = LinkedHashMap<String, List<String>>(entryCount)
+            repeat(entryCount) {
+                val eventId = reader.readOpaque2().decodeToString().lowercase()
+                require(eventId.isNotEmpty()) { "Empty event id in outbox relays snapshot" }
+                val relayCount = reader.readUint16()
+                require(relayCount in 0..MAX_RELAYS_PER_OUTBOX_ENTRY) {
+                    "Invalid relay count for outbox event ${eventId.take(8)}: $relayCount"
+                }
+                val relays = List(relayCount) {
+                    val url = reader.readOpaque2().decodeToString()
+                    requireNotNull(RelayUrlNormalizer.normalizeOrNull(url)?.url) {
+                        "Invalid relay URL in outbox relays snapshot: $url"
+                    }
+                }
+                result[eventId] = relays
+            }
+            require(!reader.hasRemaining) { "Trailing data in outbox relays snapshot" }
+            return result
         }
 
         internal fun validateRotationSnapshot(bytes: ByteArray) {
