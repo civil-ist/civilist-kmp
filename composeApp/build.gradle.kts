@@ -130,6 +130,10 @@ kotlin {
             // resolved via the lightning-kmp-app composite build (see settings.gradle.kts)
             implementation("fr.acinq.phoenix:lightning-kmp-app:1.0.0")
 
+            // resolved via the libtorrent-kmp composite build (see settings.gradle.kts):
+            // files in chat over WebTorrent, docs/p2p-media-webtorrent.md
+            implementation("ac.cinema.libtorrent:libtorrent-kmp:0.1.0")
+
             implementation(libs.navigation.compose)
 
             implementation(libs.okio)
