@@ -77,8 +77,11 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -126,6 +129,7 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
         val keys: KeyPair = KeyPair(),
         var now: Long = 1_800_000_000L,
         dbDir: File? = null,
+        engineScope: CoroutineScope? = null,
     ) {
         val db: GizaDatabase = if (dbDir != null) {
             getRoomDatabase(
@@ -148,8 +152,10 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
                 factory = { dbInstance ->
                     var selfEngine: MarmotEngine? = null
                     activeCheck = { selfEngine?.isActive ?: true }
+                    val constructorScope = engineScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Default)
                     MarmotEngine(
                         database = dbInstance,
+                        scope = constructorScope,
                         deviceStores = stores,
                         managerFactory = { store, obligations ->
                             MarmotManager(
@@ -162,6 +168,7 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
                                     true
                                 },
                                 publishObligationStore = obligations,
+                                scope = null,
                                 deviceGroupConfig = stores.config(listOf("wss://relay.invalid")),
                             ).also { manager = it }
                         },
@@ -4317,51 +4324,228 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
     @Test
     fun hiddenApplicationEventSaveSerializesAgainstSettlementWithoutStaleOverwrite() = runBlocking<Unit> {
         val account = KeyPair()
-        val a = Device(account).also { it.boot("Laptop") }
+        val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val a = Device(account, engineScope = engineScope).also { it.boot("Laptop") }
         val b = Device(account).also { it.boot("Desktop") }
-        pairDevicesOverSas(a, b, label = "Desktop")
-        a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
-            assertTrue(b.router.onGroupEvent(outbound.signedEvent))
-        }
-        val dgId = assertNotNull(a.manager.deviceGroups!!.deviceGroupNostrId())
-        val hb = assertNotNull(b.manager.deviceGroups!!.heartbeatDue(TimeUtils.now() + 20L))
-
-        val enteredBetweenSnapshotAndSave = CompletableDeferred<Unit>()
         val releaseSave = CompletableDeferred<Unit>()
-        val settlementEntered = java.util.concurrent.atomic.AtomicBoolean(false)
-        a.engine.beforeSaveHiddenApplicationMessageForTest = { groupId ->
-            if (groupId.equals(dgId, ignoreCase = true)) {
-                enteredBetweenSnapshotAndSave.complete(Unit)
-                releaseSave.await()
-            }
-        }
-
-        val hiddenJob = launch(Dispatchers.IO) {
-            a.engine.processDeviceGroupEvent(hb.signedEvent)
-        }
         try {
-            withTimeout(10_000L) { enteredBetweenSnapshotAndSave.await() }
-            val settlementJob = launch(Dispatchers.IO) {
-                a.engine.withStateTransition {
-                    settlementEntered.set(true)
-                    a.engine.inbound.settleDueConvergence()
+            pairDevicesOverSas(a, b, label = "Desktop")
+            a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+                assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+            }
+            val dgId = assertNotNull(a.manager.deviceGroups!!.deviceGroupNostrId())
+            val hb = assertNotNull(b.manager.deviceGroups!!.heartbeatDue(TimeUtils.now() + 20L))
+
+            // Open a real convergence pass on `a` using production `MarmotEngine.scope` (`engineScope`)
+            // and `MarmotManager(scope = null)` so the real background settler drives settlement.
+            val alice = MarmotStandIn()
+            val bob = MarmotStandIn()
+            val roomId = alice.createGroup("Real Settler Room")
+            val bobBundle = bob.makeBundle()
+            val aliceJoinBob = alice.commitLocally(roomId) { alice.manager.addMember(roomId, bobBundle.keyPackage.toTlsBytes()) }
+            val (_, joinedBobRoomId) = bob.manager.processWelcome(assertNotNull(aliceJoinBob.welcomeBytes), bobBundle)
+            bob.inbound.trackGroup(joinedBobRoomId)
+            alice.commitLocally(roomId) {
+                val staged = alice.manager.stageAppDataUpdate(
+                    roomId,
+                    com.vitorpamplona.marmot.appComponents.AdminPolicyV1.COMPONENT_ID,
+                    com.vitorpamplona.marmot.appComponents.AdminPolicyV1.of(
+                        listOf(alice.keyPair.pubKey, bob.keyPair.pubKey),
+                    ).encode(),
+                )
+                alice.manager.installState(roomId, staged.pendingState)
+                staged.result
+            }
+            assertIs<GroupEventResult.CommitProcessed>(bob.inbound.processGroupEvent(alice.lastCommitEvent(roomId)))
+            alice.inviteApp(a.db, a.marmotRepository, account, roomId)
+            assertIs<GroupEventResult.CommitProcessed>(bob.inbound.processGroupEvent(alice.lastCommitEvent(roomId)))
+
+            val peerX = CurrentProfileGroupFactory.createKeyPackage(NostrSignerInternal(KeyPair())).keyPackage
+            val peerY = CurrentProfileGroupFactory.createKeyPackage(NostrSignerInternal(KeyPair())).keyPackage
+            alice.commitLocally(roomId) { alice.manager.addMember(roomId, peerX.toTlsBytes()) }
+            bob.commitLocally(roomId) { bob.manager.addMember(roomId, peerY.toTlsBytes()) }
+            val alicesForkCommit = alice.lastCommitEvent(roomId)
+            val bobsForkCommit = bob.lastCommitEvent(roomId)
+
+            a.engine.convergenceSettleTickMsForTest = 20L
+            val settlementEntered = java.util.concurrent.atomic.AtomicBoolean(false)
+            a.engine.beforeSettleDueConvergenceForTest = {
+                settlementEntered.set(true)
+            }
+
+            val enteredBetweenSnapshotAndSave = CompletableDeferred<Unit>()
+            MarmotStandIn.storeInApp(a.db, account, alicesForkCommit)
+            MarmotStandIn.storeInApp(a.db, account, bobsForkCommit)
+            assertTrue(a.engine.inbound.openConvergencePasses().containsKey(roomId))
+
+            a.engine.beforeSaveHiddenApplicationMessageForTest = { groupId ->
+                if (groupId.equals(dgId, ignoreCase = true)) {
+                    enteredBetweenSnapshotAndSave.complete(Unit)
+                    releaseSave.await()
                 }
             }
-            // Settlement MUST stay blocked until processDeviceGroupEvent finishes persisting its snapshot.
+            val hiddenJob = launch(Dispatchers.IO) {
+                a.engine.processDeviceGroupEvent(hb.signedEvent)
+            }
+            withTimeout(10_000L) { enteredBetweenSnapshotAndSave.await() }
+            // Reset flag after entering the latch in case a 20ms tick fired before `hiddenJob` entered,
+            // then prove the real background settler on `engineScope` stays blocked across multiple 20ms ticks.
+            settlementEntered.set(false)
             delay(150L)
             assertFalse(
                 settlementEntered.get(),
-                "Settlement/stateTransition must not enter between hidden snapshot capture and store save",
+                "Real background convergence settler must not enter between hidden snapshot capture and store save",
             )
+            a.engine.beforeSaveHiddenApplicationMessageForTest = null
             releaseSave.complete(Unit)
-            withTimeout(10_000L) {
-                hiddenJob.join()
-                settlementJob.join()
+            hiddenJob.join()
+
+            val settled = withTimeoutOrNull(10_000L) {
+                while (a.engine.inbound.openConvergencePasses().isNotEmpty()) {
+                    delay(20L)
+                }
+                true
             }
+            assertTrue(settled == true, "Real background convergence settler must settle open pass after save releases")
             assertTrue(settlementEntered.get())
+            val liveRoomBytes = assertNotNull(a.engine.groupManager.getGroup(roomId)).saveState().encodeTls()
+            assertContentEquals(liveRoomBytes, assertNotNull(a.engine.store.load(roomId)))
+            val liveDgBytes = assertNotNull(a.engine.groupManager.getGroup(dgId)).saveState().encodeTls()
+            assertContentEquals(liveDgBytes, assertNotNull(a.stores.mls.load(dgId)))
         } finally {
             releaseSave.complete(Unit)
             a.engine.beforeSaveHiddenApplicationMessageForTest = null
+            a.engine.beforeSettleDueConvergenceForTest = null
+            a.engine.awaitDrained()
+            engineScope.cancel()
         }
+    }
+
+    @Test
+    fun ordinaryIngressSerializesAgainstRemainingDeviceGroupManagerMutations() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account).also { it.boot("Laptop") }
+        val b = Device(account).also { it.boot("Desktop") }
+        pairDevicesOverSas(a, b, label = "Desktop")
+        b.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+            assertTrue(a.router.onGroupEvent(outbound.signedEvent))
+        }
+        a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+            assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+        }
+        val slotB = b.stores.trust.load()!!.ownSlot
+
+        val peer1 = KeyPair()
+        val siblingRoomId = a.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+            name = "Sibling Race Room",
+            creator = account,
+            peerPublicKey = peer1.pubKey.toHexKey(),
+            peerKeyPackage = seedPeerKeyPackage(a.db, peer1),
+        )
+        val siblingRoom = assertNotNull(a.db.chatRoomDao().findChatRoomById(siblingRoomId))
+        val siblingCarrier = assertNotNull(
+            a.manager.deviceGroups!!.addSiblingToChat(siblingRoom.routingId, slotB, a.now + 10L),
+        ).deviceGroupEvents.single().signedEvent
+
+        val peerStandIn = MarmotStandIn()
+        val ordinaryRoomId = peerStandIn.createGroup("Ordinary Ingress Room")
+        peerStandIn.inviteApp(b.db, b.marmotRepository, account, ordinaryRoomId)
+        val ordinaryRoom = assertNotNull(b.db.chatRoomDao().findChatRoomById(ordinaryRoomId))
+        suspend fun makeOrdinaryWire(text: String): NostrEvent {
+            val payload = com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent.build(
+                pubKey = peerStandIn.keyPair.pubKey.toHexKey(),
+                kind = 9,
+                content = text,
+                createdAt = b.now + 10L,
+            ).encodeToPayload()
+            val signed = peerStandIn.outbound.buildGroupEventFromBytes(ordinaryRoom.routingId, payload).signedEvent
+            return NostrEvent(
+                id = signed.id,
+                pubKey = signed.pubKey,
+                kind = signed.kind,
+                tags = signed.tags,
+                content = signed.content,
+                sig = signed.sig,
+                createdAt = Instant.fromEpochSeconds(signed.createdAt),
+            )
+        }
+        val ordinaryWire1 = makeOrdinaryWire("msg-1")
+        val ordinaryWire2 = makeOrdinaryWire("msg-2")
+
+        val routedStore = b.engine.store as RoutedMlsGroupStateStore
+        // (a) Latch sibling Welcome join/materialization (holding MlsGroupManager mutex) before Room persist
+        // while ordinary NostrDao.storeNostrEvent enters outer @Transaction under withStateTransition.
+        val siblingHitPersist = CompletableDeferred<Unit>()
+        val releaseSiblingPersist = CompletableDeferred<Unit>()
+        val siblingOnce = java.util.concurrent.atomic.AtomicBoolean(true)
+        routedStore.beforeEnterStorePersistForTest = { id ->
+            if (id.equals(siblingRoom.routingId, ignoreCase = true) && siblingOnce.compareAndSet(true, false)) {
+                siblingHitPersist.complete(Unit)
+                kotlinx.coroutines.runBlocking { releaseSiblingPersist.await() }
+            }
+        }
+        val siblingJob = launch(Dispatchers.IO) {
+            assertEquals(DeviceGroupRouteOutcome.CONSUMED, b.router.onGroupEventOutcome(siblingCarrier))
+        }
+        try {
+            withTimeout(10_000L) { siblingHitPersist.await() }
+            val ordinaryJob1 = launch(Dispatchers.IO) {
+                b.db.nostrDao().storeNostrEvent(
+                    nostrEvent = ordinaryWire1,
+                    relayURL = "wss://relay.invalid",
+                    synchronizationRelayURLs = listOf("wss://relay.invalid"),
+                    level = 0,
+                    activeKeyPair = account,
+                )
+            }
+            delay(100L)
+            releaseSiblingPersist.complete(Unit)
+            withTimeout(10_000L) {
+                siblingJob.join()
+                ordinaryJob1.join()
+            }
+        } finally {
+            releaseSiblingPersist.complete(Unit)
+            routedStore.beforeEnterStorePersistForTest = null
+        }
+        assertNotNull(b.db.chatRoomDao().findChatRoomById(siblingRoomId))
+
+        // (b) Latch ordinary outer-tx NostrDao.storeNostrEvent inside store.save while tick() and
+        // completeLocalUnlink() run concurrently; neither deadlocks and unlink clears cleanly.
+        val ordinaryHitPersist = CompletableDeferred<Unit>()
+        val releaseOrdinaryPersist = CompletableDeferred<Unit>()
+        val ordinaryOnce = java.util.concurrent.atomic.AtomicBoolean(true)
+        routedStore.beforeEnterStorePersistForTest = { id ->
+            if (id.equals(ordinaryRoom.routingId, ignoreCase = true) && ordinaryOnce.compareAndSet(true, false)) {
+                ordinaryHitPersist.complete(Unit)
+                kotlinx.coroutines.runBlocking { releaseOrdinaryPersist.await() }
+            }
+        }
+        val ordinaryJob2 = launch(Dispatchers.IO) {
+            b.db.nostrDao().storeNostrEvent(
+                nostrEvent = ordinaryWire2,
+                relayURL = "wss://relay.invalid",
+                synchronizationRelayURLs = listOf("wss://relay.invalid"),
+                level = 0,
+                activeKeyPair = account,
+            )
+        }
+        try {
+            withTimeout(10_000L) { ordinaryHitPersist.await() }
+            val tickJob = launch(Dispatchers.IO) { b.router.tick() }
+            val unlinkJob = launch(Dispatchers.IO) { assertTrue(b.router.completeLocalUnlink()) }
+            delay(100L)
+            releaseOrdinaryPersist.complete(Unit)
+            withTimeout(10_000L) {
+                ordinaryJob2.join()
+                tickJob.join()
+                unlinkJob.join()
+            }
+        } finally {
+            releaseOrdinaryPersist.complete(Unit)
+            routedStore.beforeEnterStorePersistForTest = null
+        }
+        assertNull(b.stores.trust.load()?.trustedNostrGroupId)
+        assertFalse(b.router.state.value.isLinked)
     }
 }
