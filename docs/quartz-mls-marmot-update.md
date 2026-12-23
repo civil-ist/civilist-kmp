@@ -1,6 +1,22 @@
 # quartz, mls-kmp and marmot-kmp: the update that is mostly a change of address
 
-## Current status addendum (2026-12-20, Marmot 3.6)
+## Current status addendum (2026-12-24, Marmot 3.8)
+
+The app has moved to **`marmot-kmp` `3.8.0`** on the same dependency cohort (**quartz `2.38.0`**,
+**MLS `1.7.0`**, **crypto-kmp `2.2.0`**, **Kotlin `2.5.0`**), keeping the strict catalogue pins
+and frozen multi-target Magpie locks aligned across JVM, Android, and iOS. Upstream `marmot-kmp`
+`3.8.0` builds on `3.7.0`'s durable device-group outbox/work stores and `RetainedConvergenceWindow`
+v3 by adding `MarmotDeviceGroupConfig.onOutboxUpdated`, raising `DeviceGroupOutbox.MAX_EVENTS` to
+256, durably deferring full-outbox KeyPackage answers and rewind broadcasts in `DeviceGroupWork` v2
+without consuming KeyPackages, and fixing convergence/history-sync edge cases. In Giza,
+`DeviceGroupStores` wires encrypted `DeviceGroupWorkStore` and `DeviceGroupOutboxStore` (with
+atomically persisted per-entry target relays) and validates v1–v3 convergence windows, `MarmotEngine`
+wires `onOutboxUpdated` to `DeviceGroupRouter.scheduleOutboxRetry()`, and `DeviceGroupRouter`
+drains and acknowledges queued outbox events via `peekOutbox`/`ackOutbox` outside the router mutex
+with bounded coalesced flushes and engine-owned retry—removing all temporary `3.7.0` host-side
+deferred-ingress and convergence workarounds.
+
+## Previous status addendum (2026-12-20, Marmot 3.6)
 
 The app has moved to the **marmot-kmp 3.6.0 cohort**: quartz **2.38.0**, MLS **1.7.0**, crypto-kmp
 **2.2.0** and Kotlin **2.5.0**, keeping the strict catalogue pins and frozen multi-target Magpie
