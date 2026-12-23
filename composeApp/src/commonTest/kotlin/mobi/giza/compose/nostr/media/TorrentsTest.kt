@@ -49,36 +49,36 @@ class TorrentsTest {
         val torrent = Torrents.build(ciphertext, hash)
 
         assertEquals("8f272ca6d96caedf3d860ff34ed21868f04ce18a2f41686f513c3c989146ca79", torrent.name)
-        assertEquals("458082d024862ce065419740b852280730623299", torrent.infoHashHex)
-        assertEquals("0b5dd8b79524bf220b8faffcc8274369981aa789", Digest.sha1().hash(torrent.bytes).toHexKey())
+        assertEquals("d54c6fd2d929b4b17310323aec5d2c149dfc4b6e", torrent.infoHashHex)
+        assertEquals("79b97c9fb557412e93a7b23511390dc808d03a2c", Digest.sha1().hash(torrent.bytes).toHexKey())
         assertEquals(3, torrent.pieceCount)
         assertEquals(16 * 1024, torrent.pieceLength)
         assertEquals(40_000L, torrent.length)
     }
 
     @Test
-    fun `the torrent is private, names no tracker and hides the filename`() {
+    fun `the torrent names no tracker, is not private, and hides the filename`() {
         @Suppress("UNCHECKED_CAST")
         val file = Bencode.decode(Torrents.build(ciphertext, sha256(ciphertext)).bytes) as Map<String, Any>
         assertEquals(setOf("info"), file.keys)
 
         @Suppress("UNCHECKED_CAST")
         val info = file["info"] as Map<String, Any>
-        assertEquals(1L, info["private"])
+        assertNull(info["private"], "libtorrent serves no metadata for a private torrent, and a receiver has only the magnet")
         assertEquals(sha256(ciphertext).toHexKey(), (info["name"] as ByteArray).decodeToString())
     }
 
     @Test
     fun `a magnet URI names only the infohash, and reads back`() {
         val torrent = Torrents.build(ciphertext, sha256(ciphertext))
-        assertEquals("magnet:?xt=urn:btih:458082d024862ce065419740b852280730623299", torrent.magnetUri)
+        assertEquals("magnet:?xt=urn:btih:d54c6fd2d929b4b17310323aec5d2c149dfc4b6e", torrent.magnetUri)
         assertContentEquals(torrent.infoHash, Torrents.infoHashOf(torrent.magnetUri))
         assertContentEquals(
             torrent.infoHash,
-            Torrents.infoHashOf("magnet:?dn=x&xt=urn:btih:458082D024862CE065419740B852280730623299&tr=wss://t"),
+            Torrents.infoHashOf("magnet:?dn=x&xt=urn:btih:D54C6FD2D929B4B17310323AEC5D2C149DFC4B6E&tr=wss://t"),
         )
         assertNull(Torrents.infoHashOf("magnet:?xt=urn:btmh:1220" + "00".repeat(32)))
-        assertNull(Torrents.infoHashOf("https://example.com/458082d024862ce065419740b852280730623299"))
+        assertNull(Torrents.infoHashOf("https://example.com/d54c6fd2d929b4b17310323aec5d2c149dfc4b6e"))
         assertNull(Torrents.infoHashOf("magnet:?xt=urn:btih:458082d0"))
         assertTrue(Torrents.infoHashOf("magnet:?xt=urn:btih:" + "zz".repeat(20)) == null)
     }

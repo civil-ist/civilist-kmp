@@ -90,8 +90,11 @@ things that plain TCP or uTP BitTorrent would not:
 - **One single-file torrent per attachment.** The file inside it is the ciphertext.
 - **The info dictionary's `name` is the ciphertext's SHA-256, in hex.** The real filename never
   enters the torrent.
-- **`private` is set (BEP 27).** A client that respects it will not use the DHT or peer exchange
-  even if one is switched on by mistake.
+- **It is not `private` (BEP 27).** A receiver starts from the magnet URI alone and needs the
+  `info` dictionary from a peer (BEP 9), and libtorrent serves no metadata for a private torrent:
+  the gate test (Phase 0, check 3) stalled at "downloading metadata" until the flag went. What the
+  flag would guard against, the DHT, peer exchange and local discovery, is off in Giza's session
+  (D11).
 - **The piece length is chosen from the file's size,** so that a file has at most about a thousand
   pieces.
 - **The locator is a magnet URI with the v1 infohash and nothing else:**
@@ -303,9 +306,9 @@ that repository's own work:
    major findings. Its last commit fixed the release-blocking one, the OpenSSL version. Phase 0
    checks which of the rest are still open. Giza passes the library hex names and app-private
    paths, so the string-encoding finding (M1) matters less here than elsewhere.
-4. **Match Giza's Kotlin and Android Gradle plugin versions.** libtorrent-kmp is on Kotlin 2.4.10
-   and AGP 9.1.0; Giza is on 2.4.21 and 9.5.1. `lightning-kmp-app` stays on Giza's versions for
-   the same reason (D14).
+4. **Match Giza's Kotlin and Android Gradle plugin versions, eventually.** libtorrent-kmp is on
+   Kotlin 2.4.10 and AGP 9.1.0; Giza is on 2.4.21 and 9.5.1. The composite build works across
+   the difference (Phase 0, check 5), so this is tidiness, not a blocker.
 
 On top of that, Giza wraps the session in a small interface of its own:
 
@@ -323,7 +326,9 @@ peers:
 
 - the DHT, local peer discovery, UPnP and NAT-PMP are switched off;
 - `webtorrent_stun_server` is set to the STUN server Giza chooses (D12);
-- TCP and uTP listening are switched off, if Phase 0 shows WebRTC still connects without them.
+- TCP and uTP listen on loopback only (`127.0.0.1:0`). libtorrent 2.x announces once per listen
+  socket, so with none it never announces, and never makes an offer (Phase 0, check 3). On
+  loopback the socket serves no other device.
 
 Everything else stays in Kotlin: encryption, tags, signalling, storage and lifetimes.
 
@@ -484,8 +489,24 @@ phases that make them possible, and are marked as open here.
    marmot-kmp 2.3.0, marmot-ts and MDK all implement v2. The darkmatter repository and the clones
    of marmot-ts from June still say v1; they are older, not a disagreement. The key derivation,
    AAD and validation rules match what D1 and D3 assume, with `v2` as the label.
-2. **Open.** The libtorrent 2.1.1 build is its own step, after the submodule.
-3. **Open.** It needs check 2.
+2. **libtorrent 2.1.1 builds with WebTorrent**, on branch `webtorrent-libtorrent-2.1` of
+   libtorrent-kmp (`162ed26`, local, not yet pushed). Built and tested here: JVM on Linux
+   (31/31), linuxX64 (31/31), and the Android natives for all four ABIs (9 to 14 MB each, OpenSSL
+   included). iOS needs a Mac and was not built; Windows has no build yet. The work:
+   - the C shim moved to 2.1's API: a `.torrent`'s trackers, web seeds, comment, creator and
+     date now come from `load_torrent_*`'s `add_torrent_params`; `files()` is `layout()`;
+     `torrent_info` is const; a magnet is made from `add_torrent_params`; `peer_info::ip` is
+     `remote_endpoint()`;
+   - libdatachannel, libjuice and usrsctp are built for static-only builds too, and merged into
+     the Kotlin/Native archive;
+   - `merge-archives.sh` kept only the last of two archive members with the same name, and
+     libdatachannel has seven; it now keeps each;
+   - `isBuiltWithWebTorrent` fails on a build that lost it.
+3. **Two sessions connect over WebRTC through loopback trackers** (`WebTorrentLoopbackJvmTest`):
+   one seeds a 300 KB ciphertext, the other fetches it from the magnet alone, with every offer and
+   answer passing through the two trackers' relay. It took 2.2 seconds. It needed two changes to
+   the plan: libtorrent listens on loopback (D11), because with no listen socket it never
+   announces; and the torrent is not `private` (D3), because libtorrent serves no metadata for one.
 4. **The review's findings.** libtorrent-kmp's `fcbb4d94` fixed B1, M6, M7 and M8. M1 to M5 are
    open. Giza can stay clear of all five:
    - M1, modified UTF-8 in JNI strings: Giza passes only hex names and ASCII app-private paths.
@@ -493,7 +514,11 @@ phases that make them possible, and are marked as open here.
    - M3, misleading defaults: Giza sets every flag it relies on explicitly.
    - M4, `createFromState`: Giza never restores session state.
    - M5, `renameFile`: Giza never renames files.
-5. **Open.** It is the next step.
+5. **The submodule builds as it is.** Added at `civil-ist/libtorrent-kmp`'s
+   `libtorrent-openssl-kmp-wrapper`; `:composeApp:compileKotlinJvm` passed without aligning
+   Kotlin or AGP. The cold build, OpenSSL and libtorrent from source and Boost's download, took
+   264 seconds here. A checkout without `local.properties` needs `ANDROID_HOME` for the
+   existing `lightning-kmp-app` chain, as before.
 6. **Open.** Reachability needs devices (Phase 9).
 7. **Open.** Relay behaviour needs events published to real DM relays, which waits for Phase 4's
    code and a person's go-ahead.

@@ -1,0 +1,98 @@
+package mobi.giza.compose.nostr.media
+
+import com.vitorpamplona.crypto.sha2.sha256
+import java.io.File
+import java.nio.file.Files
+import kotlin.random.Random
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+
+/**
+ * Phase 0, check 3 of docs/p2p-media-webtorrent.md: two libtorrent sessions connect over WebRTC
+ * through two loopback trackers that relay offers and answers to each other, in memory here and
+ * over Nostr in the app, and one fetches the other's torrent with TCP and uTP listening off.
+ */
+class WebTorrentLoopbackJvmTest {
+
+    private val directory: File = Files.createTempDirectory("giza-webtorrent").toFile()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    @AfterTest
+    fun cleanUp() {
+        scope.cancel()
+        directory.deleteRecursively()
+    }
+
+    private companion object {
+        /** libtorrent announces once per listen socket, so it needs one; on loopback it serves nobody else. */
+        const val LOOPBACK_ONLY = "127.0.0.1:0"
+    }
+
+    /** Two trackers wired to each other: what one's libtorrent says, the other's hears. */
+    private class Pair {
+        lateinit var seeder: LoopbackTracker
+        lateinit var fetcher: LoopbackTracker
+        val offers = mutableListOf<PeerSignal>()
+        val answers = mutableListOf<PeerSignal>()
+
+        fun relayFor(from: () -> LoopbackTracker, to: () -> LoopbackTracker) = object : PeerSignalRelay {
+            override suspend fun sendOffer(signal: PeerSignal): Boolean {
+                offers += signal
+                return to().deliver(signal)
+            }
+
+            override suspend fun sendAnswer(signal: PeerSignal, toPeerIdHex: String) {
+                answers += signal
+                to().deliver(signal)
+            }
+        }
+    }
+
+    @Test
+    fun `a torrent crosses between two sessions over WebRTC through loopback trackers`(): Unit = runBlocking {
+        val pair = Pair()
+        pair.seeder = LoopbackTracker(pair.relayFor({ pair.seeder }, { pair.fetcher }), announceIntervalSeconds = 5)
+        pair.fetcher = LoopbackTracker(pair.relayFor({ pair.fetcher }, { pair.seeder }), announceIntervalSeconds = 5)
+        val seederUrl = pair.seeder.start()
+        val fetcherUrl = pair.fetcher.start()
+
+        val ciphertext = Random(7).nextBytes(300_000)
+        val torrent = Torrents.build(ciphertext, sha256(ciphertext))
+        val seederDir = File(directory, "seeder").apply { mkdirs() }
+        val fetcherDir = File(directory, "fetcher").apply { mkdirs() }
+        File(seederDir, torrent.name).writeBytes(ciphertext)
+
+        val log = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val seeder = LibtorrentTransport(seederUrl, scope = scope, listenInterfaces = LOOPBACK_ONLY, onAlert = { log += "seeder: $it" })
+        val fetcher = LibtorrentTransport(fetcherUrl, scope = scope, listenInterfaces = LOOPBACK_ONLY, onAlert = { log += "fetcher: $it" })
+        try {
+            val infoHash = seeder.seed(torrent.bytes, seederDir.absolutePath)
+            assertTrue(infoHash == torrent.infoHashHex, "libtorrent read the torrent Kotlin built with the same infohash")
+
+            try {
+                withTimeout(90_000) { fetcher.fetch(infoHash, fetcherDir.absolutePath) }
+            } catch (timeout: kotlinx.coroutines.TimeoutCancellationException) {
+                kotlin.test.fail(
+                    "no transfer in 90 s: ${pair.offers.size} offers, ${pair.answers.size} answers relayed; " +
+                        "seeder ${seeder.status()}, fetcher ${fetcher.status()}\n" + log.joinToString("\n"),
+                )
+            }
+
+            assertContentEquals(ciphertext, File(fetcherDir, torrent.name).readBytes())
+            assertTrue(pair.offers.isNotEmpty() && pair.answers.isNotEmpty(), "offers and answers went through the relay")
+        } finally {
+            seeder.close()
+            fetcher.close()
+            pair.seeder.stop()
+            pair.fetcher.stop()
+        }
+    }
+}

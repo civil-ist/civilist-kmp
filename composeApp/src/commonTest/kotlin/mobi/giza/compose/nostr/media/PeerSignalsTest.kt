@@ -13,6 +13,7 @@ class PeerSignalsTest {
         type = PeerSignal.Type.OFFER,
         infoHashHex = "458082d024862ce065419740b852280730623299",
         offerIdHex = "00".repeat(20),
+        peerIdHex = "2d4c54323130302d".padEnd(40, '0'),
         sdp = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n",
     )
 
@@ -20,7 +21,7 @@ class PeerSignalsTest {
     fun `a signal round trips through its JSON`() {
         val json = PeerSignals.encode(offer)
         assertEquals(
-            """{"type":"offer","info_hash":"458082d024862ce065419740b852280730623299","offer_id":"${"00".repeat(20)}","sdp":"v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n"}""",
+            """{"type":"offer","info_hash":"458082d024862ce065419740b852280730623299","offer_id":"${"00".repeat(20)}","peer_id":"${"2d4c54323130302d".padEnd(40, '0')}","sdp":"v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n"}""",
             json,
         )
         assertEquals(offer, PeerSignals.decode(json))
@@ -33,6 +34,7 @@ class PeerSignalsTest {
         assertNull(PeerSignals.decode(PeerSignals.encode(offer).replace("\"offer\"", "\"hello\"")))
         assertNull(PeerSignals.decode(PeerSignals.encode(offer).replace("458082d0", "458082D0")))
         assertFailsWith<IllegalArgumentException> { PeerSignals.encode(offer.copy(offerIdHex = "00")) }
+        assertFailsWith<IllegalArgumentException> { PeerSignals.encode(offer.copy(peerIdHex = "00")) }
         assertFailsWith<IllegalArgumentException> { PeerSignals.encode(offer.copy(sdp = "")) }
         assertFailsWith<IllegalArgumentException> { PeerSignals.encode(offer.copy(sdp = "x".repeat(PeerSignals.MAX_SDP_BYTES + 1))) }
     }

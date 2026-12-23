@@ -47,8 +47,13 @@ object Torrents {
 
     /**
      * The torrent of [ciphertext]. Its `name` is [ciphertextSha256] in hex, so the real filename
-     * never enters it, and it is `private` (BEP 27), so a client that honours the flag uses neither
-     * the DHT nor peer exchange for it.
+     * never enters it.
+     *
+     * It is not `private` (BEP 27). A receiver starts from the magnet URI alone and needs the
+     * `info` dictionary from a peer (BEP 9), and libtorrent serves no metadata for a private
+     * torrent; the WebRTC gate test stalled at "downloading metadata" until the flag went. What the
+     * flag would have guarded against -- the DHT, peer exchange, local discovery -- is switched off
+     * in Giza's session instead (D11).
      */
     fun build(ciphertext: ByteArray, ciphertextSha256: ByteArray): TorrentFile {
         require(ciphertextSha256.size == 32) { "ciphertext_sha256 must be 32 bytes" }
@@ -74,7 +79,6 @@ object Torrents {
             "name" to name,
             "piece length" to pieceLength.toLong(),
             "pieces" to pieces,
-            "private" to 1L,
         )
         val encodedInfo = Bencode.encode(info)
         val infoHash = Digest.sha1().hash(encodedInfo)

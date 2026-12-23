@@ -45,14 +45,18 @@ object PeerSignals {
 }
 
 /**
- * One half of a WebRTC negotiation for one torrent. [offerId] is the WebTorrent tracker
- * protocol's `offer_id`, 20 bytes, carried here in hex.
+ * One half of a WebRTC negotiation for one torrent, as libtorrent's WebSocket tracker client
+ * sends and expects it. [offerIdHex] is the tracker protocol's `offer_id` and [peerIdHex] the
+ * sending libtorrent's `peer_id`, 20 bytes each, carried here in hex. The receiving side hands an
+ * offer to its libtorrent with the offerer's `peer_id`, and its answer names that `peer_id` back
+ * as `to_peer_id`, so the id has to travel with the signal.
  */
 @Serializable
 data class PeerSignal(
     val type: Type,
     @SerialName("info_hash") val infoHashHex: String,
     @SerialName("offer_id") val offerIdHex: String,
+    @SerialName("peer_id") val peerIdHex: String,
     val sdp: String,
 ) {
     @Serializable
@@ -64,11 +68,13 @@ data class PeerSignal(
     fun isValid(): Boolean =
         isHex(infoHashHex, Torrents.INFO_HASH_LENGTH) &&
             isHex(offerIdHex, OFFER_ID_LENGTH) &&
+            isHex(peerIdHex, PEER_ID_LENGTH) &&
             sdp.isNotEmpty() && sdp.encodeToByteArray().size <= PeerSignals.MAX_SDP_BYTES
 
     companion object {
         /** The WebTorrent tracker protocol's `offer_id` and `peer_id` are 20 bytes. */
         const val OFFER_ID_LENGTH = 20
+        const val PEER_ID_LENGTH = 20
 
         private fun isHex(value: String, bytes: Int) =
             value.length == bytes * 2 && value.all { it in '0'..'9' || it in 'a'..'f' }
