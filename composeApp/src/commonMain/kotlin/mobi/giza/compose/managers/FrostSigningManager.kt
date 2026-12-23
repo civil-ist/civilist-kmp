@@ -31,9 +31,11 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.crypto.FrostSigningStateAuth
 import mobi.giza.compose.security.DatabaseSecretDecryptionException
@@ -3011,9 +3013,12 @@ object FrostSigningManager {
             }
         } catch (_: FailureBroadcastRefused) {
             false
+        } finally {
+            withContext(NonCancellable) {
+                database.flushPendingStateEpochCommit()
+                database.flushPendingWalScrubIfNeeded()
+            }
         }
-        database.flushPendingStateEpochCommit()
-        database.flushPendingWalScrubIfNeeded()
         if (!published) {
             val latest = current(database, session)
             if (latest.stage != FrostSigningStage.COMPLETE &&
