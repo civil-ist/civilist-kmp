@@ -123,32 +123,51 @@ object SiblingRoomMaterializer {
             RetainedEpochSecrets.decodeTls(TlsReader(bytes))
         }
 
-        val existingRoom = database.chatRoomDao().getChatRoomByIdIncludingDeleted(roomId)
-        if (existingRoom != null && !existingRoom.userPublicKey.equals(normalizedOwner, ignoreCase = true)) {
-            logger.w("Refusing misfiled room $roomId: owned by another profile")
+        val existingRouting = database.marmotRoutingDao().findByRoutingId(normalizedRoutingId)
+        if (existingRouting != null && !existingRouting.chatRoomId.equals(roomId, ignoreCase = true)) {
+            logger.w("Refusing misfiled room $roomId: routing id $normalizedRoutingId already maps to ${existingRouting.chatRoomId}")
             return false
         }
-        if (
-            existingRoom != null &&
-            existingRoom.deletedAt == null &&
-            existingRoom.leftGroupAt == null &&
-            existingRoom.mlsGroupState != null
-        ) {
-            val existingState = MlsGroupState.decodeTls(existingRoom.mlsGroupState.hexToByteArray())
-            if (existingState.groupContext.epoch >= incomingState.groupContext.epoch) {
+
+        val existingRoom = database.chatRoomDao().getChatRoomByIdIncludingDeleted(roomId)
+        if (existingRoom != null) {
+            if (!existingRoom.userPublicKey.equals(normalizedOwner, ignoreCase = true)) {
+                logger.w("Refusing misfiled room $roomId: owned by another profile")
+                return false
+            }
+            if (existingRoom.deletedAt != null || existingRoom.leftGroupAt != null) {
+                logger.w("Refusing misfiled room $roomId: existing room was left or deleted")
+                return false
+            }
+            val conflictingActiveRouting = database.marmotRoutingDao()
+                .findByChatRoomId(roomId)
+                .firstOrNull { it.isActive && !it.routingId.equals(normalizedRoutingId, ignoreCase = true) }
+            if (conflictingActiveRouting != null) {
+                logger.w(
+                    "Refusing misfiled room $roomId: active routing id ${conflictingActiveRouting.routingId} conflicts with misfiled $normalizedRoutingId",
+                )
+                return false
+            }
+            if (existingRoom.mlsGroupState != null) {
+                val existingState = MlsGroupState.decodeTls(existingRoom.mlsGroupState.hexToByteArray())
                 val existingRoutingId = MlsGroup.restore(existingState, MarmotGroupPolicy).routingId().lowercase()
-                if (
-                    existingRoutingId == normalizedRoutingId &&
-                    database.marmotRoutingDao().findByRoutingId(normalizedRoutingId) == null
-                ) {
-                    database.marmotRoutingDao().upsert(
-                        MarmotRouting(
-                            routingId = normalizedRoutingId,
-                            chatRoomId = roomId,
-                        ),
+                if (existingRoutingId != normalizedRoutingId) {
+                    logger.w(
+                        "Refusing misfiled room $roomId: active room routing id $existingRoutingId conflicts with misfiled $normalizedRoutingId",
                     )
+                    return false
                 }
-                return true
+                if (existingState.groupContext.epoch >= incomingState.groupContext.epoch) {
+                    if (existingRouting == null) {
+                        database.marmotRoutingDao().upsert(
+                            MarmotRouting(
+                                routingId = normalizedRoutingId,
+                                chatRoomId = roomId,
+                            ),
+                        )
+                    }
+                    return true
+                }
             }
         }
 

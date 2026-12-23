@@ -3049,4 +3049,442 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun postJoinFollowThroughCancellationDuringFlushArmsDrainWithoutRedelivery() = runBlocking<Unit> {
+        val account = KeyPair()
+        val testNow = TimeUtils.now()
+        val rootDir = Files.createTempDirectory("room-prep-post-join-cancel").toFile()
+        val dirJoined = File(rootDir, "joined").apply { mkdirs() }
+        val dirAlreadyJoined = File(rootDir, "already-joined").apply { mkdirs() }
+        try {
+            // (a) WelcomeResult.Joined follow-through CancellationException during flushPendingSiblingWelcomes
+            JvmKeyStore.lock()
+            JvmKeyStore.unlock("room-prep-test".toCharArray(), dirJoined)
+            val a1 = Device(account, now = testNow, dbDir = dirJoined).also { it.boot("Laptop1") }
+            val b1 = Device(account, now = testNow).also { it.boot("Desktop1") }
+            pairDevicesOverSas(a1, b1, label = "Desktop1")
+            a1.manager.deviceGroups!!.topUpSiblings(b1.now).forEach { outbound ->
+                assertTrue(b1.router.onGroupEvent(outbound.signedEvent))
+            }
+            val slotA1 = a1.stores.trust.load()!!.ownSlot
+            val peer1 = KeyPair()
+            val roomId1 = b1.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+                name = "Joined Cancel Room",
+                creator = account,
+                peerPublicKey = peer1.pubKey.toHexKey(),
+                peerKeyPackage = seedPeerKeyPackage(b1.db, peer1),
+            )
+            val room1 = assertNotNull(b1.db.chatRoomDao().findChatRoomById(roomId1))
+            val carrier1 = assertNotNull(
+                b1.manager.deviceGroups!!.addSiblingToChat(room1.routingId, slotA1, b1.now + 20),
+            ).deviceGroupEvents.single().signedEvent
+            val router1 = assertNotNull(a1.engine.deviceGroupRouter)
+            (a1.engine.store as RoutedMlsGroupStateStore).beforeMaterializeForTest = { groupId ->
+                if (groupId.equals(room1.routingId, ignoreCase = true)) {
+                    throw IllegalStateException("persist pending sibling welcome for Joined cancel test")
+                }
+            }
+            assertEquals(DeviceGroupRouteOutcome.CONSUMED, router1.onGroupEventOutcome(carrier1))
+            assertEquals(1, a1.stores.loadPendingSiblingWelcomes().size)
+            val issuedBefore1 = a1.stores.privateKeyPackages.load()!!.issued.size
+            a1.engine.awaitDrained()
+            a1.db.close()
+            databases.remove(a1.db)
+
+            val a2 = Device(account, now = testNow, dbDir = dirJoined)
+            a2.engine.deviceGroupContinuationRetryMsForTest = 25L
+            val a2Router = assertNotNull(a2.engine.deviceGroupRouter)
+            var cancelJoinedOnce = true
+            a2Router.beforeSiblingWelcomeFollowThroughForTest = { _, alreadyJoined ->
+                if (!alreadyJoined && cancelJoinedOnce) {
+                    cancelJoinedOnce = false
+                    throw CancellationException("simulated Joined follow-through cancellation")
+                }
+            }
+            assertFailsWith<CancellationException> {
+                a2.engine.ensureRestored()
+            }
+            assertNotNull(a2.db.chatRoomDao().findChatRoomById(roomId1))
+            assertEquals(1, a2.stores.loadPendingSiblingWelcomes().size)
+
+            val recoveredJoined = withTimeoutOrNull(2_000L) {
+                while (a2.stores.loadPendingSiblingWelcomes().isNotEmpty()) {
+                    delay(25L)
+                }
+                true
+            }
+            assertTrue(recoveredJoined == true)
+            assertEquals(issuedBefore1 - 1, a2.stores.privateKeyPackages.load()!!.issued.size)
+            a2.engine.awaitDrained()
+
+            // (b) WelcomeResult.AlreadyJoined follow-through CancellationException during flushPendingSiblingWelcomes
+            JvmKeyStore.lock()
+            JvmKeyStore.unlock("room-prep-test".toCharArray(), dirAlreadyJoined)
+            val b2 = Device(account, now = testNow, dbDir = dirAlreadyJoined).also { it.boot("Laptop2") }
+            val c2 = Device(account, now = testNow).also { it.boot("Desktop2") }
+            pairDevicesOverSas(b2, c2, label = "Desktop2")
+            b2.manager.deviceGroups!!.topUpSiblings(c2.now).forEach { outbound ->
+                assertTrue(c2.router.onGroupEvent(outbound.signedEvent))
+            }
+            val slotB2 = b2.stores.trust.load()!!.ownSlot
+            val peer2 = KeyPair()
+            val roomId2 = c2.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+                name = "AlreadyJoined Cancel Room",
+                creator = account,
+                peerPublicKey = peer2.pubKey.toHexKey(),
+                peerKeyPackage = seedPeerKeyPackage(c2.db, peer2),
+            )
+            val room2 = assertNotNull(c2.db.chatRoomDao().findChatRoomById(roomId2))
+            val carrier2 = assertNotNull(
+                c2.manager.deviceGroups!!.addSiblingToChat(room2.routingId, slotB2, c2.now + 20),
+            ).deviceGroupEvents.single().signedEvent
+            val router2 = assertNotNull(b2.engine.deviceGroupRouter)
+            (b2.engine.store as RoutedMlsGroupStateStore).beforeMaterializeForTest = { groupId ->
+                if (groupId.equals(room2.routingId, ignoreCase = true)) {
+                    throw IllegalStateException("persist pending sibling welcome for AlreadyJoined cancel test")
+                }
+            }
+            assertEquals(DeviceGroupRouteOutcome.CONSUMED, router2.onGroupEventOutcome(carrier2))
+            assertEquals(1, b2.stores.loadPendingSiblingWelcomes().size)
+            val issuedBefore2 = b2.stores.privateKeyPackages.load()!!.issued.size
+            b2.engine.awaitDrained()
+            b2.db.close()
+            databases.remove(b2.db)
+
+            val b2Joined = Device(account, now = testNow, dbDir = dirAlreadyJoined)
+            b2Joined.engine.deviceGroupContinuationRetryMsForTest = 60_000L
+            assertNotNull(b2Joined.engine.deviceGroupRouter).beforeSiblingWelcomeFollowThroughForTest = { _, alreadyJoined ->
+                if (!alreadyJoined) {
+                    throw CancellationException("materialize room2 while keeping PendingSiblingWelcome")
+                }
+            }
+            assertFailsWith<CancellationException> {
+                b2Joined.engine.ensureRestored()
+            }
+            assertNotNull(b2Joined.db.chatRoomDao().findChatRoomById(roomId2))
+            assertEquals(1, b2Joined.stores.loadPendingSiblingWelcomes().size)
+            assertEquals(issuedBefore2, b2Joined.stores.privateKeyPackages.load()!!.issued.size)
+            b2Joined.engine.awaitDrained()
+            b2Joined.db.close()
+            databases.remove(b2Joined.db)
+
+            val b3 = Device(account, now = testNow, dbDir = dirAlreadyJoined)
+            b3.engine.deviceGroupContinuationRetryMsForTest = 25L
+            var cancelAlreadyJoinedOnce = true
+            assertNotNull(b3.engine.deviceGroupRouter).beforeSiblingWelcomeFollowThroughForTest = { _, alreadyJoined ->
+                if (alreadyJoined && cancelAlreadyJoinedOnce) {
+                    cancelAlreadyJoinedOnce = false
+                    throw CancellationException("simulated AlreadyJoined follow-through cancellation")
+                }
+            }
+            assertFailsWith<CancellationException> {
+                b3.engine.ensureRestored()
+            }
+            assertEquals(1, b3.stores.loadPendingSiblingWelcomes().size)
+
+            val recoveredAlreadyJoined = withTimeoutOrNull(2_000L) {
+                while (b3.stores.loadPendingSiblingWelcomes().isNotEmpty()) {
+                    delay(25L)
+                }
+                true
+            }
+            assertTrue(recoveredAlreadyJoined == true)
+            assertEquals(issuedBefore2 - 1, b3.stores.privateKeyPackages.load()!!.issued.size)
+            assertNotNull(b3.db.chatRoomDao().findChatRoomById(roomId2))
+            b3.engine.awaitDrained()
+        } finally {
+            JvmKeyStore.lock()
+            rootDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun backgroundDrainDependencyCancellationWithRearmDoesNotStrandWork() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account).also { it.boot("Laptop") }
+        val b = Device(account).also { it.boot("Desktop") }
+        pairDevicesOverSas(a, b, label = "Desktop")
+        a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+            assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+        }
+        val slotA = a.stores.trust.load()!!.ownSlot
+        val peer = KeyPair()
+        val roomId = b.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+            name = "Drain Dep Cancel Room",
+            creator = account,
+            peerPublicKey = peer.pubKey.toHexKey(),
+            peerKeyPackage = seedPeerKeyPackage(b.db, peer),
+        )
+        val room = assertNotNull(b.db.chatRoomDao().findChatRoomById(roomId))
+        val carrier = assertNotNull(
+            b.manager.deviceGroups!!.addSiblingToChat(room.routingId, slotA, b.now + 20),
+        ).deviceGroupEvents.single().signedEvent
+
+        val engineRouter = assertNotNull(a.engine.deviceGroupRouter)
+        val routedStore = a.engine.store as RoutedMlsGroupStateStore
+        a.engine.deviceGroupContinuationRetryMsForTest = 25L
+        var phase = 0
+        routedStore.beforeMaterializeForTest = { groupId ->
+            if (groupId.equals(room.routingId, ignoreCase = true)) {
+                phase += 1
+                when (phase) {
+                    1 -> throw IllegalStateException("fail initial ingress to arm background drain")
+                    2 -> throw CancellationException("simulated dependency cancellation inside active drain")
+                }
+            }
+        }
+
+        assertEquals(DeviceGroupRouteOutcome.CONSUMED, engineRouter.onGroupEventOutcome(carrier))
+        assertNull(a.db.chatRoomDao().findChatRoomById(roomId))
+
+        val recovered = withTimeoutOrNull(2_000L) {
+            while (a.db.chatRoomDao().findChatRoomById(roomId) == null || a.stores.loadPendingSiblingWelcomes().isNotEmpty()) {
+                delay(25L)
+            }
+            true
+        }
+        assertTrue(recovered == true)
+        assertTrue(phase >= 3)
+        assertTrue(a.stores.loadPendingSiblingWelcomes().isEmpty())
+        a.engine.awaitDrained()
+    }
+
+    @Test
+    fun misfiledOrdinaryMigrationRefusesToReopenLeftOrDeletedRoom() = runBlocking<Unit> {
+        val account = KeyPair()
+        val owner = account.pubKey.toHexKey()
+
+        // (a) Left room must not be reopened during restore canonicalization.
+        val devLeft = Device(account)
+        seedOwnerProfile(devLeft.db, owner, "LeftOwner")
+        val leftRoomId = "81".repeat(32)
+        val leftCreated = MarmotGroupFactory.create(
+            creator = account,
+            roomId = leftRoomId,
+            name = "Left Room",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val leftStateBytes = leftCreated.group.saveState().encodeTls()
+        val leftAt = Instant.fromEpochSeconds(1_700_000_123L)
+        devLeft.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = leftRoomId,
+                userPublicKey = owner,
+                subject = "Left Room",
+                description = null,
+                mlsGroupState = null,
+                joinedGroupAt = Instant.fromEpochSeconds(1_700_000_000L),
+                leftGroupAt = leftAt,
+            ),
+        )
+        devLeft.db.marmotDeviceGroupStateDao().upsert(
+            MarmotDeviceGroupState(
+                ownerPublicKey = owner,
+                nostrGroupId = leftCreated.routingId,
+                state = leftStateBytes,
+            ),
+        )
+
+        assertFailsWith<IllegalStateException> { devLeft.boot("LeftOwner") }
+        val leftRoomAfter = assertNotNull(devLeft.db.chatRoomDao().getChatRoomByIdIncludingDeleted(leftRoomId))
+        assertEquals(leftAt, leftRoomAfter.leftGroupAt)
+        assertNull(leftRoomAfter.mlsGroupState)
+        assertNotNull(devLeft.db.marmotDeviceGroupStateDao().get(owner, leftCreated.routingId))
+
+        // (b) Deleted room must not be reopened during restore or live migration.
+        val devDeleted = Device(account)
+        seedOwnerProfile(devDeleted.db, owner, "DeletedOwner")
+        val deletedRoomId = "82".repeat(32)
+        val deletedCreated = MarmotGroupFactory.create(
+            creator = account,
+            roomId = deletedRoomId,
+            name = "Deleted Room",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val deletedStateBytes = deletedCreated.group.saveState().encodeTls()
+        val deletedAt = Instant.fromEpochSeconds(1_700_000_456L)
+        devDeleted.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = deletedRoomId,
+                userPublicKey = owner,
+                subject = "Deleted Room",
+                description = null,
+                mlsGroupState = null,
+                joinedGroupAt = Instant.fromEpochSeconds(1_700_000_000L),
+                deletedAt = deletedAt,
+            ),
+        )
+        devDeleted.db.marmotDeviceGroupStateDao().upsert(
+            MarmotDeviceGroupState(
+                ownerPublicKey = owner,
+                nostrGroupId = deletedCreated.routingId,
+                state = deletedStateBytes,
+            ),
+        )
+
+        assertFailsWith<IllegalStateException> { devDeleted.boot("DeletedOwner") }
+        assertFalse(devDeleted.stores.migrateMisfiledOrdinaryGroup(deletedCreated.routingId, deletedStateBytes))
+        val deletedRoomAfter = assertNotNull(devDeleted.db.chatRoomDao().getChatRoomByIdIncludingDeleted(deletedRoomId))
+        assertEquals(deletedAt, deletedRoomAfter.deletedAt)
+        assertNull(deletedRoomAfter.mlsGroupState)
+        assertNotNull(devDeleted.db.marmotDeviceGroupStateDao().get(owner, deletedCreated.routingId))
+    }
+
+    @Test
+    fun misfiledOrdinaryMigrationFailsClosedOnRoutingIdConflictAcrossEpochs() = runBlocking<Unit> {
+        val account = KeyPair()
+        val owner = account.pubKey.toHexKey()
+        val roomId = "83".repeat(32)
+
+        fun ratchet(gen: Int, fill: Byte) = OwnSenderRatchet(
+            epoch = 0L,
+            leafIndex = 0,
+            treeBinder = ByteArray(32) { fill },
+            handshakeSecret = ByteArray(32) { fill },
+            handshakeGeneration = 0,
+            applicationSecret = ByteArray(32) { fill },
+            applicationGeneration = gen,
+        ).encodeTls()
+
+        fun retained(epoch: Long, fill: Byte) = TlsWriter().apply {
+            RetainedEpochSecrets(
+                epoch = epoch,
+                senderDataSecret = ByteArray(0),
+                encryptionSecret = ByteArray(0),
+                leafCount = 1,
+                exporterSecret = ByteArray(32) { fill },
+            ).encodeTls(this)
+        }.toByteArray()
+
+        // (a) existing.epoch (0) < incoming.epoch (1) with distinct routingIds: must NOT overwrite active room or delete misfiled row.
+        val devA = Device(account)
+        seedOwnerProfile(devA.db, owner, "ConflictA")
+        val groupActiveA = MarmotGroupFactory.create(
+            creator = account,
+            roomId = roomId,
+            name = "Active A",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val groupOtherA = MarmotGroupFactory.create(
+            creator = account,
+            roomId = roomId,
+            name = "Other A",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        assertNotEquals(groupActiveA.routingId.lowercase(), groupOtherA.routingId.lowercase())
+        groupOtherA.group.commit()
+
+        val activeStateA = groupActiveA.group.saveState().encodeTls()
+        val activeRatchetA = ratchet(gen = 11, fill = 0x11)
+        val activeExporterA = ByteArray(32) { 0x1A }
+        val misfiledStateA = groupOtherA.group.saveState().encodeTls()
+        val misfiledRetainedA = retained(epoch = 1L, fill = 0x2B)
+
+        devA.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = roomId,
+                userPublicKey = owner,
+                subject = "Active A",
+                description = null,
+                mlsGroupState = activeStateA.toHex(),
+                joinedGroupAt = Instant.fromEpochSeconds(1_700_000_000L),
+            ),
+        )
+        devA.db.marmotRoutingDao().upsert(MarmotRouting(groupActiveA.routingId, roomId))
+        devA.db.marmotSenderRatchetDao().upsert(
+            MarmotSenderRatchet(roomId, epoch = 0L, leafIndex = 0, applicationGeneration = 11, record = activeRatchetA),
+        )
+        devA.db.marmotRetainedEpochSecretDao().insert(
+            MarmotRetainedEpochSecret(roomId, epoch = 0L, senderDataSecret = ByteArray(0), encryptionSecret = ByteArray(0), leafCount = 1, exporterSecret = activeExporterA),
+        )
+        devA.db.marmotDeviceGroupStateDao().upsert(
+            MarmotDeviceGroupState(ownerPublicKey = owner, nostrGroupId = groupOtherA.routingId, state = misfiledStateA),
+        )
+        devA.db.marmotDeviceGroupRetainedEpochDao().upsert(
+            mobi.giza.compose.database.model.MarmotDeviceGroupRetainedEpoch(ownerPublicKey = owner, nostrGroupId = groupOtherA.routingId, epoch = 1L, record = misfiledRetainedA),
+        )
+
+        assertFailsWith<IllegalStateException> { devA.boot("ConflictA") }
+        assertEquals(activeStateA.toHex(), assertNotNull(devA.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.mlsGroupState)
+        assertEquals(groupActiveA.routingId.lowercase(), devA.db.marmotRoutingDao().activeRoutingIdFor(roomId).lowercase())
+        assertContentEquals(activeRatchetA, assertNotNull(devA.db.marmotSenderRatchetDao().forChatRoomId(roomId)).record)
+        assertContentEquals(activeExporterA, devA.db.marmotRetainedEpochSecretDao().getMarmotRetainedEpochSecretForChatRoomId(roomId).single().exporterSecret)
+        assertNotNull(devA.db.marmotDeviceGroupStateDao().get(owner, groupOtherA.routingId))
+        assertEquals(1, devA.db.marmotDeviceGroupRetainedEpochDao().get(owner, groupOtherA.routingId).size)
+
+        // (b) existing.epoch (1) >= incoming.epoch (0) with distinct routingIds: must fail closed and preserve BOTH states.
+        val devB = Device(account)
+        seedOwnerProfile(devB.db, owner, "ConflictB")
+        val groupActiveB = MarmotGroupFactory.create(
+            creator = account,
+            roomId = roomId,
+            name = "Active B",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        groupActiveB.group.commit()
+        val groupOtherB = MarmotGroupFactory.create(
+            creator = account,
+            roomId = roomId,
+            name = "Other B",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        assertNotEquals(groupActiveB.routingId.lowercase(), groupOtherB.routingId.lowercase())
+
+        val activeStateB = groupActiveB.group.saveState().encodeTls()
+        val activeRatchetB = ratchet(gen = 22, fill = 0x31)
+        val activeExporterB = ByteArray(32) { 0x3A }
+        val misfiledStateB = groupOtherB.group.saveState().encodeTls()
+        val misfiledRetainedB = retained(epoch = 0L, fill = 0x4B)
+
+        devB.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = roomId,
+                userPublicKey = owner,
+                subject = "Active B",
+                description = null,
+                mlsGroupState = activeStateB.toHex(),
+                joinedGroupAt = Instant.fromEpochSeconds(1_700_000_000L),
+            ),
+        )
+        devB.db.marmotRoutingDao().upsert(MarmotRouting(groupActiveB.routingId, roomId))
+        devB.db.marmotSenderRatchetDao().upsert(
+            MarmotSenderRatchet(roomId, epoch = 1L, leafIndex = 0, applicationGeneration = 22, record = activeRatchetB),
+        )
+        devB.db.marmotRetainedEpochSecretDao().insert(
+            MarmotRetainedEpochSecret(roomId, epoch = 1L, senderDataSecret = ByteArray(0), encryptionSecret = ByteArray(0), leafCount = 1, exporterSecret = activeExporterB),
+        )
+        devB.db.marmotDeviceGroupStateDao().upsert(
+            MarmotDeviceGroupState(ownerPublicKey = owner, nostrGroupId = groupOtherB.routingId, state = misfiledStateB),
+        )
+        devB.db.marmotDeviceGroupRetainedEpochDao().upsert(
+            mobi.giza.compose.database.model.MarmotDeviceGroupRetainedEpoch(ownerPublicKey = owner, nostrGroupId = groupOtherB.routingId, epoch = 0L, record = misfiledRetainedB),
+        )
+
+        assertFailsWith<IllegalStateException> { devB.boot("ConflictB") }
+        assertEquals(activeStateB.toHex(), assertNotNull(devB.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.mlsGroupState)
+        assertEquals(groupActiveB.routingId.lowercase(), devB.db.marmotRoutingDao().activeRoutingIdFor(roomId).lowercase())
+        assertContentEquals(activeRatchetB, assertNotNull(devB.db.marmotSenderRatchetDao().forChatRoomId(roomId)).record)
+        assertContentEquals(activeExporterB, devB.db.marmotRetainedEpochSecretDao().getMarmotRetainedEpochSecretForChatRoomId(roomId).single().exporterSecret)
+        assertNotNull(devB.db.marmotDeviceGroupStateDao().get(owner, groupOtherB.routingId))
+        assertEquals(1, devB.db.marmotDeviceGroupRetainedEpochDao().get(owner, groupOtherB.routingId).size)
+    }
 }

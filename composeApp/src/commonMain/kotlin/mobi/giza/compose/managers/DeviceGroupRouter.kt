@@ -105,6 +105,7 @@ class DeviceGroupRouter(
     internal var keyPackageFetchHookForTest: (suspend (HexKey) -> Unit)? = null
     internal var beforeRequestAdmissionHookForTest: (suspend () -> Unit)? = null
     internal var beforeAppEventDispatchForTest: (suspend (PendingDeviceGroupAppEvent) -> Unit)? = null
+    internal var beforeSiblingWelcomeFollowThroughForTest: (suspend (PendingSiblingWelcome, Boolean) -> Unit)? = null
 
     private enum class PairingPhase {
         REQUEST,
@@ -856,22 +857,36 @@ class DeviceGroupRouter(
     /** Retries any durably persisted non-sibling device-group app events whose dispatch was interrupted. */
     suspend fun flushPendingAppEvents() = mutex.withLock {
         check(engine.isActive) { "The profile's Marmot engine has been retired" }
-        if (retryPendingAppEventsLocked()) {
-            groups.refresh()
-        }
-        refreshSnapshotLocked()
-        if (hasPendingContinuationsLocked()) {
-            engine.schedulePendingDeviceGroupContinuationDrain()
+        try {
+            if (retryPendingAppEventsLocked()) {
+                groups.refresh()
+            }
+            refreshSnapshotLocked()
+            if (hasPendingContinuationsLocked()) {
+                engine.schedulePendingDeviceGroupContinuationDrain()
+            }
+        } catch (e: CancellationException) {
+            if (engine.isActive) {
+                engine.schedulePendingDeviceGroupContinuationDrain()
+            }
+            throw e
         }
     }
 
     /** Retries any durably persisted sibling Welcomes (`kind:461`) whose materialization was interrupted. */
     suspend fun flushPendingSiblingWelcomes() = mutex.withLock {
         check(engine.isActive) { "The profile's Marmot engine has been retired" }
-        retryPendingSiblingWelcomesLocked(fromReplay = true)
-        refreshSnapshotLocked()
-        if (hasPendingContinuationsLocked()) {
-            engine.schedulePendingDeviceGroupContinuationDrain()
+        try {
+            retryPendingSiblingWelcomesLocked(fromReplay = true)
+            refreshSnapshotLocked()
+            if (hasPendingContinuationsLocked()) {
+                engine.schedulePendingDeviceGroupContinuationDrain()
+            }
+        } catch (e: CancellationException) {
+            if (engine.isActive) {
+                engine.schedulePendingDeviceGroupContinuationDrain()
+            }
+            throw e
         }
     }
 
@@ -1725,12 +1740,14 @@ class DeviceGroupRouter(
             is WelcomeResult.Joined -> {
                 if (routedStore != null && !routedStore.activeOwnRoomExists(joinResult.nostrGroupId)) return
                 try {
+                    beforeSiblingWelcomeFollowThroughForTest?.invoke(entry, false)
                     sw.invitationGeneration?.let {
                         groups.onChatAdmitted(joinResult.nostrGroupId, inheritedGeneration = it, founded = false)
                     }
                     consumeIssuedKeyPackageLocked(kpStore, issued.ref)
                     dropPending()
                 } catch (e: CancellationException) {
+                    engine.schedulePendingDeviceGroupContinuationDrain()
                     throw e
                 } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
                     throw e
@@ -1741,6 +1758,7 @@ class DeviceGroupRouter(
             is WelcomeResult.AlreadyJoined -> {
                 if (routedStore != null && !routedStore.activeOwnRoomExists(joinResult.nostrGroupId)) return
                 try {
+                    beforeSiblingWelcomeFollowThroughForTest?.invoke(entry, true)
                     manager.publishGate.clearGate(joinResult.nostrGroupId)
                     manager.subscriptionManager.subscribeGroup(joinResult.nostrGroupId)
                     manager.recordRetentionForCurrentEpoch(joinResult.nostrGroupId)
@@ -1751,6 +1769,7 @@ class DeviceGroupRouter(
                     consumeIssuedKeyPackageLocked(kpStore, issued.ref)
                     dropPending()
                 } catch (e: CancellationException) {
+                    engine.schedulePendingDeviceGroupContinuationDrain()
                     throw e
                 } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
                     throw e
