@@ -1112,23 +1112,34 @@ class DeviceGroupRouter(
     suspend fun onGroupEvent(event: GroupEvent): Boolean {
         engine.ensureRestored()
         val groupId = event.groupId() ?: return false
-        val (handled, shouldFlushOutbox) = mutex.withLock {
+        val (handled, inlineResolution, shouldFlushOutbox) = mutex.withLock {
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
-            if (!groups.isOwnDeviceGroup(groupId)) return@withLock false to false
+            if (!groups.isOwnDeviceGroup(groupId)) return@withLock Triple(false, null, false)
             val prevResolution = manager.inboundProcessor.lastContestedResolution(groupId)
             when (val result = manager.ingest(event)) {
                 is MarmotIngestResult.Failure -> logger.w("Hidden group event failed closed: ${result.message}")
                 else -> Unit
             }
             val nextResolution = manager.inboundProcessor.lastContestedResolution(groupId)
-            if (nextResolution != null && nextResolution !== prevResolution && nextResolution.rewound) {
-                engine.handleRewoundDeviceGroupIfNew(groupId, nextResolution, clock())
+            val newResolution = if (nextResolution != null && nextResolution !== prevResolution) {
+                if (nextResolution.rewound) {
+                    engine.handleRewoundDeviceGroupIfNew(groupId, nextResolution, clock())
+                }
+                nextResolution
+            } else {
+                null
             }
             refreshSnapshotLocked()
             if (manager.inboundProcessor.openConvergencePasses().isNotEmpty()) {
                 engine.settleLater()
             }
-            true to groups.peekOutbox().isNotEmpty()
+            Triple(true, newResolution, groups.peekOutbox().isNotEmpty())
+        }
+        if (inlineResolution != null) {
+            engine.handleSettledResolutions(listOf(inlineResolution), rewoundClock = clock())
+            if (manager.inboundProcessor.openConvergencePasses().isNotEmpty()) {
+                engine.settleLater()
+            }
         }
         if (shouldFlushOutbox) {
             flushDeviceGroupOutboxInternal()

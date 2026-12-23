@@ -169,7 +169,7 @@ class MarmotEngine(
     private var settlerRunning = false
     private var activeSettlerJob: Job? = null
     private val handledRewoundResolutionsLock = PlatformLock()
-    private val lastHandledRewoundResolution = HashMap<HexKey, ConvergenceResolution>()
+    private val handledRewoundResolutions = HashMap<HexKey, ArrayDeque<ConvergenceResolution>>()
 
     /**
      * Serializes live MLS state transitions ([processGroupEvent], [prepareGatedCommit],
@@ -596,17 +596,25 @@ class MarmotEngine(
     suspend fun processGroupEvent(groupEvent: GroupEvent): GroupEventResult {
         mobi.giza.compose.extensions.QuartzLogRedaction.install()
         ensureRestored()
-        return withStateTransitionLock {
-            val result = RetainedEpochAppGuard.processGroupEventVerified(groupManager, inbound, groupEvent)
-            if (result is GroupEventResult.ApplicationMessage) {
-                val encoded = groupManager.readGroup(result.groupId) { it.saveState().encodeTls() }
+        val settledResolutions = ArrayList<ConvergenceResolution>()
+        val (inOuterTx, result) = withStateTransitionLockContext { outer ->
+            val groupResult = RetainedEpochAppGuard.processGroupEventVerified(
+                groupManager = groupManager,
+                inbound = inbound,
+                groupEvent = groupEvent,
+                onSettledResolutions = { settledResolutions.addAll(it) },
+            )
+            if (groupResult is GroupEventResult.ApplicationMessage) {
+                val encoded = groupManager.readGroup(groupResult.groupId) { it.saveState().encodeTls() }
                 if (encoded != null) {
                     check(active) { "The profile's Marmot engine has been retired" }
-                    store.save(result.groupId, encoded, advanceRollbackEpoch = false)
+                    store.save(groupResult.groupId, encoded, advanceRollbackEpoch = false)
                 }
             }
-            result
+            outer to groupResult
         }
+        dispatchSettledResolutions(settledResolutions, inOuterTx)
+        return result
     }
 
     /**
@@ -1611,10 +1619,14 @@ class MarmotEngine(
         if (!deviceGroups.isOwnDeviceGroup(groupId)) return false
         val normalizedGroupId = groupId.lowercase()
         val claimed = handledRewoundResolutionsLock.withLock {
-            if (lastHandledRewoundResolution[normalizedGroupId] === resolution) {
+            val history = handledRewoundResolutions.getOrPut(normalizedGroupId) { ArrayDeque() }
+            if (history.any { it === resolution }) {
                 false
             } else {
-                lastHandledRewoundResolution[normalizedGroupId] = resolution
+                if (history.size >= MAX_TRACKED_REWOUND_RESOLUTIONS) {
+                    history.removeFirst()
+                }
+                history.addLast(resolution)
                 true
             }
         }
@@ -1628,15 +1640,16 @@ class MarmotEngine(
             return true
         } catch (t: Throwable) {
             handledRewoundResolutionsLock.withLock {
-                if (lastHandledRewoundResolution[normalizedGroupId] === resolution) {
-                    lastHandledRewoundResolution.remove(normalizedGroupId)
-                }
+                handledRewoundResolutions[normalizedGroupId]?.removeAll { it === resolution }
             }
             throw t
         }
     }
 
-    private suspend fun handleSettledResolutions(resolutions: List<ConvergenceResolution>) {
+    internal suspend fun handleSettledResolutions(
+        resolutions: List<ConvergenceResolution>,
+        rewoundClock: Long? = null,
+    ) {
         val currentManager = manager ?: return
         for (resolution in resolutions) {
             try {
@@ -1649,7 +1662,7 @@ class MarmotEngine(
                 logger.w("Could not derive settled state for ${resolution.groupId.take(8)}…: ${t.message}", t)
             }
             try {
-                handleRewoundDeviceGroupIfNew(resolution.groupId, resolution)
+                handleRewoundDeviceGroupIfNew(resolution.groupId, resolution, rewoundClock)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: DatabaseStateRollbackException) {
@@ -1672,6 +1685,26 @@ class MarmotEngine(
         }
     }
 
+    private suspend fun dispatchSettledResolutions(
+        resolutions: List<ConvergenceResolution>,
+        inOuterTx: Boolean,
+    ) {
+        if (resolutions.isEmpty()) return
+        if (inOuterTx) {
+            launchEngineTask {
+                handleSettledResolutions(resolutions)
+                if (active && inbound.openConvergencePasses().isNotEmpty()) {
+                    settleLater()
+                }
+            }
+        } else {
+            handleSettledResolutions(resolutions)
+            if (active && inbound.openConvergencePasses().isNotEmpty()) {
+                settleLater()
+            }
+        }
+    }
+
     suspend fun awaitSettled(routingId: HexKey) {
         repeat(MAX_SETTLE_WAIT_TICKS) {
             if (inbound.convergenceStatus(routingId).allowsOutboundWork) return
@@ -1681,21 +1714,7 @@ class MarmotEngine(
             }
                 .onFailure { logger.e("Convergence tick failed", it) }
                 .getOrDefault(false to emptyList())
-            if (resolutions.isNotEmpty()) {
-                if (inOuterTx) {
-                    launchEngineTask {
-                        handleSettledResolutions(resolutions)
-                        if (active && inbound.openConvergencePasses().isNotEmpty()) {
-                            settleLater()
-                        }
-                    }
-                } else {
-                    handleSettledResolutions(resolutions)
-                    if (active && inbound.openConvergencePasses().isNotEmpty()) {
-                        settleLater()
-                    }
-                }
-            }
+            dispatchSettledResolutions(resolutions, inOuterTx)
         }
         if (!inbound.convergenceStatus(routingId).allowsOutboundWork) {
             throw MarmotConvergencePendingException(
@@ -1788,6 +1807,8 @@ class MarmotEngine(
 
         /** How many ticks [awaitSettled] gives a pass before handing the wait back to the queue. */
         const val MAX_SETTLE_WAIT_TICKS = 3
+
+        private const val MAX_TRACKED_REWOUND_RESOLUTIONS = 16
 
         /**
          * [result] as filed under [chatRoomId]. The processor names a group by its

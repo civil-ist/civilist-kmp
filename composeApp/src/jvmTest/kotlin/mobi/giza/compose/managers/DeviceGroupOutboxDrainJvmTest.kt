@@ -892,67 +892,30 @@ class DeviceGroupOutboxDrainJvmTest {
         // offerOwnCommit (reopening convergence at postRestore) and arms single-flight settleLater().
         val b2 = Device(account, database = openPersistentDb(dir))
         b2.allowAck = true
-        var stateTransitionEntries = 0
-        b2.engine.afterStateTransitionEntryCheckForTest = { stateTransitionEntries++ }
+        var settlingPhase = false
+        var settlerTransitionEntries = 0
+        b2.engine.afterStateTransitionEntryCheckForTest = {
+            if (settlingPhase) settlerTransitionEntries++
+        }
         b2.engine.ensureRestored()
         assertTrue(b2.engine.inbound.openConvergencePasses().containsKey(dgId))
+        assertEquals(0, settlerTransitionEntries)
+        settlingPhase = true
         withTimeout(5_000) {
             while (b2.engine.inbound.openConvergencePasses().isNotEmpty()) {
                 delay(25)
             }
         }
         b2.engine.awaitDrained()
-        assertTrue(stateTransitionEntries > 0)
+        assertTrue(settlerTransitionEntries > 0)
         assertEquals("A-2", b2.groups.roster()?.device(a.groups.trust().ownSlot)?.label)
     }
 
-    @Test
-    fun settledResolutionDeduplicatesRewoundNotificationAndResolvesDisband() = runBlocking<Unit> {
-        val account = KeyPair()
-        val a = Device(account)
-        val b = Device(account)
-        pair(a, b)
-        val dgId = b.groups.deviceGroupNostrId()!!
-
-        // Seed a small-state item so rewinding emits a rewind broadcast into the outbox.
-        val chatGroupId = "bb".repeat(32)
-        val createdChat = MarmotGroupFactory.create(
-            creator = account,
-            roomId = chatGroupId,
-            name = "Dedup Rewind Test",
-            description = null,
-            adminPublicKeys = listOf(b.owner),
-            relays = listOf("wss://relay.invalid"),
-        )
-        b.manager.groupManager.adoptGroup(chatGroupId, createdChat.group)
-        b.groups.changeSetting(chatGroupId, "pin", "true", b.now)
-
-        val aCommit1 = a.groups.applyStaged(a.groups.stageRename(a.groups.trust().ownSlot, "A-1")!!).event!!.signedEvent
-        val aCommit2 = a.groups.applyStaged(a.groups.stageRename(a.groups.trust().ownSlot, "A-2")!!).event!!.signedEvent
-        val bCommit1 = b.groups.applyStaged(b.groups.stageRename(b.groups.trust().ownSlot, "B-lose")!!).event!!.signedEvent
-        assertTrue(bCommit1.id != aCommit1.id)
-
-        b.allowAck = false
-        b.router.outboxRetryInitialDelayMs = 60_000L
-        b.engine.withStateTransition {
-            b.manager.ingest(aCommit1)
-            b.manager.ingest(aCommit2)
-        }
-        b.engine.settleLater().join()
-        val resolved = assertNotNull(b.manager.inboundProcessor.lastContestedResolution(dgId))
-        assertTrue(resolved.rewound)
-        val outboxIdsAfterSettle = b.groups.peekOutbox().map { it.signedEvent.id }
-        assertTrue(outboxIdsAfterSettle.isNotEmpty())
-        assertFalse(b.engine.handleRewoundDeviceGroupIfNew(dgId, resolved, b.now + 10))
-        assertEquals(outboxIdsAfterSettle, b.groups.peekOutbox().map { it.signedEvent.id })
-
-        // Part B: MarmotEngine.settleLater() runs resolveDisbandRequest when an ordinary room settles a winning disband branch.
-        val peer = Device(KeyPair())
-        peer.engine.ensureRestored()
-        peer.allowAck = true
-        b.allowAck = true
-
-        val roomGroupId = "cc".repeat(32)
+    private suspend fun setupDisbandRaceRoom(
+        peer: Device,
+        b: Device,
+        roomGroupId: String,
+    ) {
         val relay = RelayUrlNormalizer.normalize("wss://relay.invalid")
         val peerProfileEventId = peer.owner.take(32).padEnd(64, 'c')
         peer.db.nostrEventDao().upsert(
@@ -1015,7 +978,7 @@ class DeviceGroupOutboxDrainJvmTest {
         val peerCommit1 = peer.manager.selfUpdate(roomGroupId, listOf(relay)).signedEvent
         val peerDisband = peer.manager.disbandGroup(roomGroupId, listOf(relay)).signedEvent
 
-        // Competing 1-commit branch on B + pending DISBANDING gate so B loses the race and settles via engine settler.
+        // Competing 1-commit branch on B + pending DISBANDING gate so B loses the race.
         b.manager.selfUpdate(roomGroupId, listOf(relay))
         b.engine.gate.raiseGate(roomGroupId, LocalOutboundGate.DISBANDING)
         b.engine.withStateTransition {
@@ -1024,8 +987,81 @@ class DeviceGroupOutboxDrainJvmTest {
         }
         assertEquals(LocalOutboundGate.DISBANDING, b.engine.gate.outboundGate(roomGroupId))
         assertTrue(b.engine.inbound.openConvergencePasses().containsKey(roomGroupId))
+    }
+
+    @Test
+    fun settledResolutionDeduplicatesRewoundNotificationAndResolvesDisband() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account)
+        val b = Device(account)
+        pair(a, b)
+        val dgId = b.groups.deviceGroupNostrId()!!
+
+        // Seed a small-state item so rewinding emits a rewind broadcast into the outbox.
+        val chatGroupId = "bb".repeat(32)
+        val createdChat = MarmotGroupFactory.create(
+            creator = account,
+            roomId = chatGroupId,
+            name = "Dedup Rewind Test",
+            description = null,
+            adminPublicKeys = listOf(b.owner),
+            relays = listOf("wss://relay.invalid"),
+        )
+        b.manager.groupManager.adoptGroup(chatGroupId, createdChat.group)
+        b.groups.changeSetting(chatGroupId, "pin", "true", b.now)
+
+        val aCommit1 = a.groups.applyStaged(a.groups.stageRename(a.groups.trust().ownSlot, "A-1")!!).event!!.signedEvent
+        val aCommit2 = a.groups.applyStaged(a.groups.stageRename(a.groups.trust().ownSlot, "A-2")!!).event!!.signedEvent
+        val bCommit1 = b.groups.applyStaged(b.groups.stageRename(b.groups.trust().ownSlot, "B-lose")!!).event!!.signedEvent
+        assertTrue(bCommit1.id != aCommit1.id)
+
+        b.allowAck = false
+        b.router.outboxRetryInitialDelayMs = 60_000L
+        b.engine.withStateTransition {
+            b.manager.ingest(aCommit1)
+            b.manager.ingest(aCommit2)
+        }
+        b.engine.settleLater().join()
+        val resolved = assertNotNull(b.manager.inboundProcessor.lastContestedResolution(dgId))
+        assertTrue(resolved.rewound)
+        val outboxIdsAfterSettle = b.groups.peekOutbox().map { it.signedEvent.id }
+        assertTrue(outboxIdsAfterSettle.isNotEmpty())
+        assertFalse(b.engine.handleRewoundDeviceGroupIfNew(dgId, resolved, b.now + 10))
+        assertEquals(outboxIdsAfterSettle, b.groups.peekOutbox().map { it.signedEvent.id })
+
+        // Part B: MarmotEngine.settleLater() runs resolveDisbandRequest when an ordinary room settles a winning disband branch.
+        val peer = Device(KeyPair())
+        peer.engine.ensureRestored()
+        peer.allowAck = true
+        b.allowAck = true
+
+        val roomGroupId = "cc".repeat(32)
+        setupDisbandRaceRoom(peer, b, roomGroupId)
 
         b.engine.settleLater().join()
+        assertNull(b.engine.gate.outboundGate(roomGroupId))
+        assertTrue(assertNotNull(b.manager.groupManager.getGroup(roomGroupId)).currentGroupState().isDisbanded)
+    }
+
+    @Test
+    fun inlineSettlementInProcessGroupEventResolvesDisbandWithoutArmingSettler() = runBlocking<Unit> {
+        val peer = Device(KeyPair())
+        val b = Device(KeyPair())
+        peer.engine.ensureRestored()
+        b.engine.ensureRestored()
+        peer.allowAck = true
+        b.allowAck = true
+
+        val roomGroupId = "dd".repeat(32)
+        setupDisbandRaceRoom(peer, b, roomGroupId)
+
+        // Advance past the 1s quiescence window WITHOUT arming settleLater(), then deliver another
+        // GroupEvent for the room via processGroupEvent so RetainedEpochAppGuard settles inline.
+        delay(1_200L)
+        val extraEvent = sampleOutboxEvents(roomGroupId, count = 1).single().signedEvent
+        b.engine.processGroupEvent(extraEvent)
+
+        assertTrue(b.engine.inbound.openConvergencePasses().isEmpty())
         assertNull(b.engine.gate.outboundGate(roomGroupId))
         assertTrue(assertNotNull(b.manager.groupManager.getGroup(roomGroupId)).currentGroupState().isDisbanded)
     }
