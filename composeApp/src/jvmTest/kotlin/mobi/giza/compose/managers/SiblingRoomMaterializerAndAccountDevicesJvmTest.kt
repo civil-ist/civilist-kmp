@@ -17,8 +17,12 @@ import com.vitorpamplona.mls.codec.TlsWriter
 import com.vitorpamplona.mls.components.AppDataDictionary
 import com.vitorpamplona.mls.components.ComponentData
 import com.vitorpamplona.mls.components.ComponentsList
+import com.vitorpamplona.mls.group.MlsGroup
+import com.vitorpamplona.mls.group.MlsGroupState
 import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.mls.group.RetainedEpochSecrets
+import com.vitorpamplona.marmot.appComponents.GroupProfileV1
+import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
 import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
@@ -53,8 +57,11 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import mobi.giza.compose.database.GENESIS_AT
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
@@ -67,7 +74,9 @@ import mobi.giza.compose.database.model.GroupKeyState
 import mobi.giza.compose.database.model.MarmotDeviceGroupBlob
 import mobi.giza.compose.database.model.MarmotDeviceGroupState
 import mobi.giza.compose.database.model.MarmotKeyPackage
+import mobi.giza.compose.database.model.MarmotRetainedEpochSecret
 import mobi.giza.compose.database.model.MarmotRouting
+import mobi.giza.compose.database.model.MarmotSenderRatchet
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Participant
 import mobi.giza.compose.database.model.Profile
@@ -1492,5 +1501,371 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
         assertNull(reopened.chatRoom.leftGroupAt)
         assertNotNull(reopened.chatRoom.mlsGroupState)
         assertNull(joinerManager.publishGate.outboundGate(created.routingId))
+    }
+
+    @Test
+    fun divergentEqualEpochMisfiledMigrationPreservesActiveStateRatchetAndRetainedSecrets() = runBlocking<Unit> {
+        val account = KeyPair()
+        val owner = account.pubKey.toHexKey()
+        val dev = Device(account)
+        seedOwnerProfile(dev.db, owner, "EqualEpochOwner")
+
+        val roomId = "7a".repeat(32)
+        // Fork two independent branches at equal epoch 1 with the exact same roomId & routingId.
+        val baseCreated = MarmotGroupFactory.create(
+            creator = account,
+            roomId = roomId,
+            name = "Active Room",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val baseStateBytes = baseCreated.group.saveState().encodeTls()
+        val activeBranch = MlsGroup.restore(MlsGroupState.decodeTls(baseStateBytes), MarmotGroupPolicy)
+        val staleBranch = MlsGroup.restore(MlsGroupState.decodeTls(baseStateBytes), MarmotGroupPolicy)
+        activeBranch.commit()
+        staleBranch.commit()
+        val routingId = baseCreated.routingId
+
+        val activeStateBytes = activeBranch.saveState().encodeTls()
+        val activeRatchetBytes = OwnSenderRatchet(
+            epoch = 1L,
+            leafIndex = 0,
+            treeBinder = ByteArray(32) { 0x10 },
+            handshakeSecret = ByteArray(32) { 0x12 },
+            handshakeGeneration = 7,
+            applicationSecret = ByteArray(32) { 0x11 },
+            applicationGeneration = 42,
+        ).encodeTls()
+        val activeExporter = ByteArray(32) { 0x23 }
+
+        val staleStateBytes = staleBranch.saveState().encodeTls()
+        assertNotEquals(activeStateBytes.toHex(), staleStateBytes.toHex())
+        val staleRatchetBytes = OwnSenderRatchet(
+            epoch = 1L,
+            leafIndex = 0,
+            treeBinder = ByteArray(32) { 0x70 },
+            handshakeSecret = ByteArray(32) { 0x72 },
+            handshakeGeneration = 0,
+            applicationSecret = ByteArray(32) { 0x71 },
+            applicationGeneration = 1,
+        ).encodeTls()
+        val staleRetainedBytes = TlsWriter().apply {
+            RetainedEpochSecrets(
+                epoch = 1L,
+                senderDataSecret = ByteArray(0),
+                encryptionSecret = ByteArray(0),
+                leafCount = 2,
+                exporterSecret = ByteArray(32) { 0x83.toByte() },
+            ).encodeTls(this)
+        }.toByteArray()
+
+        // Active room holds epoch 1 state, ratchet (gen 42), and retained epoch 1 secrets.
+        dev.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = roomId,
+                userPublicKey = owner,
+                subject = "Active Room",
+                description = null,
+                mlsGroupState = activeStateBytes.toHex(),
+                joinedGroupAt = Instant.fromEpochSeconds(1_700_000_000L),
+            ),
+        )
+        dev.db.marmotRoutingDao().upsert(MarmotRouting(routingId, roomId))
+        dev.db.marmotSenderRatchetDao().upsert(
+            MarmotSenderRatchet(
+                chatRoomId = roomId,
+                epoch = 1L,
+                leafIndex = 0,
+                applicationGeneration = 42,
+                record = activeRatchetBytes,
+            ),
+        )
+        dev.db.marmotRetainedEpochSecretDao().insert(
+            MarmotRetainedEpochSecret(
+                chatRoomId = roomId,
+                epoch = 1L,
+                senderDataSecret = ByteArray(0),
+                encryptionSecret = ByteArray(0),
+                leafCount = 1,
+                exporterSecret = activeExporter,
+            ),
+        )
+
+        // Misfiled hidden copy carries the exact same routingId & epoch 1 with divergent state/ratchet/retained secrets.
+        dev.db.marmotDeviceGroupStateDao().upsert(
+            MarmotDeviceGroupState(
+                ownerPublicKey = owner,
+                nostrGroupId = routingId,
+                state = staleStateBytes,
+                senderRatchet = staleRatchetBytes,
+            ),
+        )
+        dev.db.marmotDeviceGroupRetainedEpochDao().upsert(
+            mobi.giza.compose.database.model.MarmotDeviceGroupRetainedEpoch(
+                ownerPublicKey = owner,
+                nostrGroupId = routingId,
+                epoch = 1L,
+                record = staleRetainedBytes,
+            ),
+        )
+
+        dev.boot()
+
+        // Active room state, ratchet, routing, and retained secrets MUST remain intact while hidden copy is cleaned up.
+        val preserved = assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId))
+        assertEquals(activeStateBytes.toHex(), preserved.chatRoom.mlsGroupState)
+        assertEquals(routingId.lowercase(), dev.db.marmotRoutingDao().activeRoutingIdFor(roomId).lowercase())
+        assertContentEquals(activeRatchetBytes, assertNotNull(dev.db.marmotSenderRatchetDao().forChatRoomId(roomId)).record)
+        val retainedAfter = dev.db.marmotRetainedEpochSecretDao().getMarmotRetainedEpochSecretForChatRoomId(roomId).single()
+        assertEquals(1, retainedAfter.leafCount)
+        assertContentEquals(activeExporter, retainedAfter.exporterSecret)
+        assertNull(dev.db.marmotDeviceGroupStateDao().get(owner, routingId))
+        assertTrue(dev.db.marmotDeviceGroupRetainedEpochDao().get(owner, routingId).isEmpty())
+    }
+
+    @Test
+    fun routedStoreReadsAndRestoreEnumerationAreStrictlyOwnerScoped() = runBlocking<Unit> {
+        val accountA = KeyPair()
+        val accountB = KeyPair()
+        val ownerA = accountA.pubKey.toHexKey()
+        val ownerB = accountB.pubKey.toHexKey()
+
+        val sharedDb = getRoomDatabase(Room.inMemoryDatabaseBuilder<GizaDatabase>()).also { databases += it }
+        seedOwnerProfile(sharedDb, ownerA, "OwnerA")
+        seedOwnerProfile(sharedDb, ownerB, "OwnerB")
+
+        val storesA = DeviceGroupStores(sharedDb, ownerA) { true }
+        val storesB = DeviceGroupStores(sharedDb, ownerB) { true }
+        val routedA = RoutedMlsGroupStateStore(sharedDb, ownerA, RoomMlsGroupStateStore(sharedDb) { true }, storesA.mls, { true })
+        val routedB = RoutedMlsGroupStateStore(sharedDb, ownerB, RoomMlsGroupStateStore(sharedDb) { true }, storesB.mls, { true })
+
+        val roomAId = "8b".repeat(32)
+        val createdA = MarmotGroupFactory.create(
+            creator = accountA,
+            roomId = roomAId,
+            name = "Profile A Only",
+            description = null,
+            adminPublicKeys = listOf(ownerA),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val stateHexA = createdA.group.saveState().encodeTls().toHex()
+        sharedDb.chatRoomDao().upsert(
+            ChatRoom(
+                id = roomAId,
+                userPublicKey = ownerA,
+                subject = "Profile A Only",
+                description = null,
+                mlsGroupState = stateHexA,
+                joinedGroupAt = Instant.fromEpochSeconds(1_700_000_000L),
+            ),
+        )
+        sharedDb.marmotRoutingDao().upsert(MarmotRouting(createdA.routingId, roomAId))
+        sharedDb.marmotSenderRatchetDao().upsert(
+            MarmotSenderRatchet(
+                chatRoomId = roomAId,
+                epoch = 0L,
+                leafIndex = 0,
+                applicationGeneration = 5,
+                record = OwnSenderRatchet(0L, 0, ByteArray(32) { 1 }, ByteArray(32) { 2 }, 0, ByteArray(32) { 3 }, 5).encodeTls(),
+            ),
+        )
+        sharedDb.marmotRetainedEpochSecretDao().insert(
+            MarmotRetainedEpochSecret(
+                chatRoomId = roomAId,
+                epoch = 0L,
+                senderDataSecret = ByteArray(32) { 3 },
+                encryptionSecret = ByteArray(32) { 4 },
+                leafCount = 1,
+                exporterSecret = ByteArray(32) { 5 },
+            ),
+        )
+
+        // Profile A sees its room and secrets.
+        assertEquals(listOf(createdA.routingId), routedA.listGroups())
+        assertNotNull(routedA.load(createdA.routingId))
+        assertNotNull(routedA.loadSenderRatchet(createdA.routingId))
+        assertTrue(routedA.loadRetainedEpochs(createdA.routingId).isNotEmpty())
+        assertNull(routedA.loadConvergenceWindow(createdA.routingId))
+
+        // Profile B must NOT enumerate or read ANY of Profile A's room data or secrets.
+        assertTrue(routedB.listGroups().isEmpty())
+        assertNull(routedB.load(createdA.routingId))
+        assertNull(routedB.loadSenderRatchet(createdA.routingId))
+        assertTrue(routedB.loadRetainedEpochs(createdA.routingId).isEmpty())
+        assertNull(routedB.loadConvergenceWindow(createdA.routingId))
+
+        // Cold startup of Profile B's MarmotEngine over shared DB must not restore Profile A's room.
+        sharedDb.prepareMarmotEngineForIdentity(
+            deviceGroupOwner = ownerB,
+            identityToken = storesB,
+            factory = { MarmotEngine(it, deviceStores = storesB) },
+        )
+        sharedDb.marmotEngine.ensureRestored()
+        assertFalse(createdA.routingId in sharedDb.marmotEngine.groupManager.activeGroupIds())
+
+        // Cold startup of Profile A's MarmotEngine over the same shared DB restores Profile A's room.
+        sharedDb.prepareMarmotEngineForIdentity(
+            deviceGroupOwner = ownerA,
+            identityToken = storesA,
+            factory = { MarmotEngine(it, deviceStores = storesA) },
+        )
+        sharedDb.marmotEngine.ensureRestored()
+        assertTrue(createdA.routingId in sharedDb.marmotEngine.groupManager.activeGroupIds())
+    }
+
+    @Test
+    fun durableSiblingWelcomeContinuationSurvivesRestartPastRetryCapAndMoreThan32Entries() = runBlocking<Unit> {
+        val account = KeyPair()
+        val owner = account.pubKey.toHexKey()
+        val dir = Files.createTempDirectory("room-prep-durable-461").toFile()
+        val dbDirA = File(dir, "a").apply { mkdirs() }
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock("room-prep-test".toCharArray(), dbDirA)
+        try {
+            val a = Device(account, dbDir = dbDirA).also { it.boot("Laptop") }
+            val b = Device(account).also { it.boot("Desktop") }
+            pairDevicesOverSas(a, b, label = "Desktop")
+            val handOffs = a.manager.deviceGroups!!.topUpSiblings(b.now)
+            assertTrue(handOffs.isNotEmpty())
+            handOffs.forEach { outbound ->
+                assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+            }
+
+            val peer = KeyPair()
+            val peerKp = seedPeerKeyPackage(b.db, peer)
+            val createdRoomId = b.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+                name = "Durable 461 Room",
+                creator = account,
+                peerPublicKey = peer.pubKey.toHexKey(),
+                peerKeyPackage = peerKp,
+            )
+            val roomB = assertNotNull(b.db.chatRoomDao().findChatRoomById(createdRoomId))
+            val slotA = a.stores.trust.load()!!.ownSlot
+            val siblingAdd = assertNotNull(
+                b.manager.deviceGroups!!.addSiblingToChat(roomB.routingId, slotA, b.now + 20),
+            )
+            val carrier = siblingAdd.deviceGroupEvents.single().signedEvent
+
+            // 1. DeviceGroupStores persists > 32 PendingSiblingWelcome entries without silent eviction.
+            val dummyInnerJson = Event(
+                id = "11".repeat(32),
+                pubKey = owner,
+                createdAt = b.now,
+                kind = 461,
+                tags = emptyArray(),
+                content = "stub",
+                sig = "00".repeat(64),
+            ).toJson()
+            val dgId = assertNotNull(a.engine.manager?.deviceGroups?.deviceGroupNostrId())
+            repeat(40) { i ->
+                a.stores.savePendingSiblingWelcome(
+                    PendingSiblingWelcome(
+                        key = "bulk-$i",
+                        groupId = dgId,
+                        innerEventJson = dummyInnerJson,
+                        senderLeafIndex = 0,
+                        epoch = 1L,
+                        createdAt = b.now + i,
+                    ),
+                )
+            }
+            assertEquals(40, a.stores.loadPendingSiblingWelcomes().size)
+            a.stores.clearPendingSiblingWelcomes()
+
+            // 2. Fail sibling Welcome materialization > 8 ticks across a cold restart: carrier is NOT abandoned!
+            var failMaterialize = true
+            (a.engine.store as RoutedMlsGroupStateStore).beforeMaterializeForTest = { routingId ->
+                if (routingId.equals(roomB.routingId, ignoreCase = true) && failMaterialize) {
+                    throw IllegalStateException("transient room materialization failure")
+                }
+            }
+            // Ingest kind:461 carrier on A -> processedMessageIds marks carrier consumed, continuation persists.
+            assertTrue(a.router.onGroupEvent(carrier))
+            assertEquals(1, a.stores.loadPendingSiblingWelcomes().size)
+            assertNull(a.db.chatRoomDao().findChatRoomById(createdRoomId))
+
+            // Simulate 10 failed ticks (> old cap 8): continuation stays queued.
+            repeat(10) {
+                a.router.tick()
+            }
+            assertEquals(1, a.stores.loadPendingSiblingWelcomes().size)
+
+            // Cold restart A and clear the transient failure: ensureRestored().flushPendingSiblingWelcomes() recovers & clears!
+            a.db.close()
+            databases.remove(a.db)
+            val aRestarted = Device(account, dbDir = dbDirA)
+            failMaterialize = false
+            aRestarted.boot("Laptop")
+            assertTrue(aRestarted.stores.loadPendingSiblingWelcomes().isEmpty())
+            assertNotNull(aRestarted.db.chatRoomDao().findChatRoomById(createdRoomId))
+        } finally {
+            JvmKeyStore.lock()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectionCleanupIsGenerationFencedAgainstConcurrentValidSave() = runBlocking<Unit> {
+        val account = KeyPair()
+        val owner = account.pubKey.toHexKey()
+        val dev = Device(account).also { it.boot() }
+        val routedStore = dev.engine.store as RoutedMlsGroupStateStore
+
+        val roomId = "ad".repeat(32)
+        val created = MarmotGroupFactory.create(
+            creator = account,
+            roomId = roomId,
+            name = "Fence Room",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val stateBytes = created.group.saveState().encodeTls()
+
+        // Step 1: Fail materialization once to record generation G1 rejection.
+        var failOnce = true
+        routedStore.beforeMaterializeForTest = { routingId ->
+            if (routingId.equals(created.routingId, ignoreCase = true) && failOnce) {
+                failOnce = false
+                throw IllegalStateException("initial transient materialization failure")
+            }
+        }
+        assertFailsWith<IllegalStateException> {
+            routedStore.save(created.routingId, stateBytes)
+        }
+        assertTrue(created.routingId.lowercase() in routedStore.snapshotRejectedMaterializations())
+
+        // Step 2: Pause evictRejectedMaterializations() just before acquiring stateMutationMutex,
+        // execute a valid concurrent save() + groupManager.adoptGroup() that clears G1, then resume eviction.
+        val reachedHook = CompletableDeferred<Unit>()
+        val allowResume = CompletableDeferred<Unit>()
+        dev.engine.beforeEvictRejectedForTest = { routingId ->
+            if (routingId.equals(created.routingId, ignoreCase = true)) {
+                reachedHook.complete(Unit)
+                allowResume.await()
+            }
+        }
+
+        val evictionJob = async { dev.engine.evictRejectedMaterializations() }
+        reachedHook.await()
+
+        // Concurrent valid materialization + adoptGroup succeeds and clears generation G1.
+        routedStore.save(created.routingId, stateBytes)
+        val restoredGroup = MlsGroup.restore(MlsGroupState.decodeTls(stateBytes), MarmotGroupPolicy)
+        dev.engine.groupManager.adoptGroup(created.routingId, restoredGroup)
+        assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId))
+
+        allowResume.complete(Unit)
+        val evicted = evictionJob.await()
+
+        // Stale eviction MUST see cleared generation and MUST NOT revert DB or evict newer group!
+        assertFalse(created.routingId.lowercase() in evicted)
+        assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId))
+        assertTrue(created.routingId in dev.engine.groupManager.activeGroupIds())
+        assertNotNull(dev.engine.groupManager.getGroup(created.routingId))
     }
 }

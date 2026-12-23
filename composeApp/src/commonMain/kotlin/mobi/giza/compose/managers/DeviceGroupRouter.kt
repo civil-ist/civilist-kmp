@@ -76,7 +76,7 @@ class DeviceGroupRouter(
     private val incomingPrompts = linkedMapOf<HexKey, IncomingPrompt>()
     private val keyPackageFetchRequested = hashSetOf<HexKey>()
     private val pendingRemovalSlots = hashSetOf<HexKey>()
-    private val pendingSiblingWelcomes = linkedMapOf<String, PendingSiblingWelcome>()
+    private val inMemoryPendingSiblingWelcomes = linkedMapOf<String, PendingSiblingWelcome>()
     private var newDevicePhase: NewDevicePairingPhase = NewDevicePairingPhase.Idle
     private var linkedSessionId: HexKey? = null
     private val _state = MutableStateFlow(DeviceGroupSnapshot(ownerPublicKey = manager.signer.pubKey))
@@ -107,16 +107,6 @@ class DeviceGroupRouter(
         var slot: HexKey? = null,
         var approvedLabel: String? = null,
         var state: IncomingLinkRequestState = IncomingLinkRequestState.Preparing,
-    )
-
-    private data class PendingSiblingWelcome(
-        val key: String,
-        val groupId: HexKey,
-        val innerEventJson: String,
-        val senderLeafIndex: Int,
-        val epoch: Long,
-        val createdAt: Long,
-        var tickAttempts: Int = 0,
     )
 
     private suspend fun relays(): Set<NormalizedRelayUrl> {
@@ -803,7 +793,8 @@ class DeviceGroupRouter(
             pendingPairingWraps.clear()
             incomingPrompts.clear()
             pendingRemovalSlots.clear()
-            pendingSiblingWelcomes.clear()
+            stores?.clearPendingSiblingWelcomes()
+            inMemoryPendingSiblingWelcomes.clear()
             keyPackageFetchRequested.clear()
             linkedSessionId = null
             newDevicePhase = NewDevicePairingPhase.Idle
@@ -822,6 +813,13 @@ class DeviceGroupRouter(
     suspend fun flushPendingWelcomes() = mutex.withLock {
         check(engine.isActive) { "The profile's Marmot engine has been retired" }
         flushPendingWelcomesLocked()
+        refreshSnapshotLocked()
+    }
+
+    /** Retries any durably persisted sibling Welcomes (`kind:461`) whose materialization was interrupted. */
+    suspend fun flushPendingSiblingWelcomes() = mutex.withLock {
+        check(engine.isActive) { "The profile's Marmot engine has been retired" }
+        retryPendingSiblingWelcomesLocked(fromReplay = true)
         refreshSnapshotLocked()
     }
 
@@ -1125,11 +1123,18 @@ class DeviceGroupRouter(
         }
     }
 
-    private suspend fun dispatchSiblingWelcomeLocked(entry: PendingSiblingWelcome) {
-        if (entry.key !in pendingSiblingWelcomes && pendingSiblingWelcomes.size >= MAX_PENDING_SIBLING_WELCOMES) {
-            pendingSiblingWelcomes.keys.firstOrNull()?.let { pendingSiblingWelcomes.remove(it) }
+    private suspend fun dispatchSiblingWelcomeLocked(
+        entry: PendingSiblingWelcome,
+        alreadyPersisted: Boolean = false,
+    ) {
+        if (!alreadyPersisted) {
+            val stores = deviceStores
+            if (stores != null) {
+                stores.savePendingSiblingWelcome(entry)
+            } else {
+                inMemoryPendingSiblingWelcomes[entry.key] = entry
+            }
         }
-        pendingSiblingWelcomes[entry.key] = entry
         var thrown: Throwable? = null
         var evicted: Set<String> = emptySet()
         try {
@@ -1155,27 +1160,34 @@ class DeviceGroupRouter(
                 engine.evictRejectedMaterializations()
             }
             if (thrown == null && evicted.isEmpty()) {
-                pendingSiblingWelcomes.remove(entry.key)
+                val stores = deviceStores
+                if (stores != null) {
+                    stores.removePendingSiblingWelcome(entry.key)
+                } else {
+                    inMemoryPendingSiblingWelcomes.remove(entry.key)
+                }
             }
         }
     }
 
     private suspend fun retryPendingSiblingWelcomesLocked(
         onlyGroupId: HexKey? = null,
-        fromReplay: Boolean,
+        @Suppress("UNUSED_PARAMETER") fromReplay: Boolean,
     ) {
-        if (pendingSiblingWelcomes.isEmpty()) return
-        for (entry in pendingSiblingWelcomes.values.toList()) {
+        val stores = deviceStores
+        val entries = stores?.loadPendingSiblingWelcomes() ?: inMemoryPendingSiblingWelcomes.values.toList()
+        if (entries.isEmpty()) return
+        for (entry in entries) {
             if (onlyGroupId != null && !entry.groupId.equals(onlyGroupId, ignoreCase = true)) continue
             if (!groups.isTrustedDeviceGroup(entry.groupId)) {
-                pendingSiblingWelcomes.remove(entry.key)
+                if (stores != null) {
+                    stores.removePendingSiblingWelcome(entry.key)
+                } else {
+                    inMemoryPendingSiblingWelcomes.remove(entry.key)
+                }
                 continue
             }
-            if (!fromReplay) {
-                if (entry.tickAttempts >= MAX_SIBLING_WELCOME_TICK_RETRIES) continue
-                entry.tickAttempts += 1
-            }
-            dispatchSiblingWelcomeLocked(entry)
+            dispatchSiblingWelcomeLocked(entry, alreadyPersisted = true)
         }
     }
 
@@ -1632,10 +1644,5 @@ class DeviceGroupRouter(
             end = candidateEnd
         }
         return ""
-    }
-
-    private companion object {
-        const val MAX_PENDING_SIBLING_WELCOMES = 32
-        const val MAX_SIBLING_WELCOME_TICK_RETRIES = 8
     }
 }

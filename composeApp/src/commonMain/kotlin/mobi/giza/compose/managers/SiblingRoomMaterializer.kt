@@ -135,13 +135,19 @@ object SiblingRoomMaterializer {
             existingRoom.mlsGroupState != null
         ) {
             val existingState = MlsGroupState.decodeTls(existingRoom.mlsGroupState.hexToByteArray())
-            if (existingState.groupContext.epoch > incomingState.groupContext.epoch) {
-                database.marmotRoutingDao().upsert(
-                    MarmotRouting(
-                        routingId = normalizedRoutingId,
-                        chatRoomId = roomId,
-                    ),
-                )
+            if (existingState.groupContext.epoch >= incomingState.groupContext.epoch) {
+                val existingRoutingId = MlsGroup.restore(existingState, MarmotGroupPolicy).routingId().lowercase()
+                if (
+                    existingRoutingId == normalizedRoutingId &&
+                    database.marmotRoutingDao().findByRoutingId(normalizedRoutingId) == null
+                ) {
+                    database.marmotRoutingDao().upsert(
+                        MarmotRouting(
+                            routingId = normalizedRoutingId,
+                            chatRoomId = roomId,
+                        ),
+                    )
+                }
                 return true
             }
         }

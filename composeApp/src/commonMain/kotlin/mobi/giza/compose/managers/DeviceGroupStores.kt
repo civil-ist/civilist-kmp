@@ -40,6 +40,15 @@ data class PendingInboundLinkWelcome(
     val eventJson: String,
 )
 
+data class PendingSiblingWelcome(
+    val key: String,
+    val groupId: String,
+    val innerEventJson: String,
+    val senderLeafIndex: Int,
+    val epoch: Long,
+    val createdAt: Long,
+)
+
 /** Encrypted, room-independent stores for one account's hidden device group. */
 class DeviceGroupStores(
     private val database: GizaDatabase,
@@ -51,6 +60,7 @@ class DeviceGroupStores(
         get() = owner
     private val pendingWelcomeMutex = Mutex()
     private val pendingInboundWelcomeMutex = Mutex()
+    private val pendingSiblingWelcomeMutex = Mutex()
     internal var beforeTrustSaveHookForTest: (() -> Unit)? = null
     internal var beforeInboundWelcomeSaveHookForTest: (() -> Unit)? = null
 
@@ -261,6 +271,53 @@ class DeviceGroupStores(
         }
     }
 
+    suspend fun loadPendingSiblingWelcomes(): List<PendingSiblingWelcome> =
+        loadBlob(PENDING_SIBLING_WELCOMES)?.let(::decodePendingSiblingWelcomes).orEmpty()
+
+    suspend fun savePendingSiblingWelcome(entry: PendingSiblingWelcome) {
+        checkActive()
+        val normalized = entry.copy(groupId = entry.groupId.lowercase())
+        pendingSiblingWelcomeMutex.withLock {
+            checkActive()
+            val updated = loadPendingSiblingWelcomes().filterNot { it.key == normalized.key } + normalized
+            require(updated.size <= MAX_SNAPSHOT_ITEMS) {
+                "Too many pending sibling Welcomes: ${updated.size}"
+            }
+            saveBlob(PENDING_SIBLING_WELCOMES, encodePendingSiblingWelcomes(updated))
+        }
+    }
+
+    suspend fun removePendingSiblingWelcome(key: String) {
+        checkActive()
+        pendingSiblingWelcomeMutex.withLock {
+            checkActive()
+            val current = loadPendingSiblingWelcomes()
+            val remaining = current.filterNot { it.key == key }
+            if (remaining.size == current.size) return
+            database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+                val blobDao = database.marmotDeviceGroupBlobDao()
+                if (remaining.isEmpty()) {
+                    blobDao.deleteIgnoringOwnerCase(owner, PENDING_SIBLING_WELCOMES)
+                } else {
+                    blobDao.upsert(
+                        MarmotDeviceGroupBlob(owner, PENDING_SIBLING_WELCOMES, encodePendingSiblingWelcomes(remaining)),
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun clearPendingSiblingWelcomes() {
+        checkActive()
+        pendingSiblingWelcomeMutex.withLock {
+            checkActive()
+            if (loadBlob(PENDING_SIBLING_WELCOMES) == null) return
+            database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+                database.marmotDeviceGroupBlobDao().deleteIgnoringOwnerCase(owner, PENDING_SIBLING_WELCOMES)
+            }
+        }
+    }
+
     /** Decode every recovery record before startup can replace it with fresh state. */
     suspend fun preflightRecovery(allowCanonicalizationWrite: Boolean = true) {
         val blobDao = database.marmotDeviceGroupBlobDao()
@@ -269,6 +326,7 @@ class DeviceGroupStores(
             KEY_PACKAGE_ROTATION to ::validateRotationSnapshot,
             PENDING_LINK_WELCOMES to { decodePendingLinkWelcomes(it) },
             PENDING_INBOUND_LINK_WELCOMES to { decodePendingInboundLinkWelcomes(it) },
+            PENDING_SIBLING_WELCOMES to { decodePendingSiblingWelcomes(it) },
             TRUST to { DeviceGroupTrust.decode(it) },
             PRIVATE_KEY_PACKAGES to { PrivateKeyPackages.decode(it) },
         )
@@ -456,11 +514,13 @@ class DeviceGroupStores(
         private const val KEY_PACKAGE_ROTATION = "key_package_rotation"
         private const val PENDING_LINK_WELCOMES = "pending_link_welcomes"
         private const val PENDING_INBOUND_LINK_WELCOMES = "pending_inbound_link_welcomes"
+        private const val PENDING_SIBLING_WELCOMES = "pending_sibling_welcomes"
         private const val RETAINED_EPOCHS_PREFIX = "retained_epochs:"
         private const val RETAINED_EPOCHS_PREFIX_END = "retained_epochs;"
         private const val ROTATION_SNAPSHOT_VERSION = 5
         private const val PENDING_WELCOMES_VERSION = 1
         private const val PENDING_INBOUND_LINK_WELCOMES_VERSION = 1
+        private const val PENDING_SIBLING_WELCOMES_VERSION = 1
         private const val MAX_PENDING_INBOUND_LINK_WELCOMES = 8
         private const val RETAINED_EPOCHS_VERSION = 1
         private const val MAX_SNAPSHOT_ITEMS = 4096
@@ -628,6 +688,68 @@ class DeviceGroupStores(
                 )
             }
             require(!reader.hasRemaining) { "Trailing data in pending inbound Welcome snapshot" }
+            return entries
+        }
+
+        private fun encodePendingSiblingWelcomes(entries: List<PendingSiblingWelcome>): ByteArray {
+            require(entries.size <= MAX_SNAPSHOT_ITEMS) {
+                "Too many pending sibling Welcomes: ${entries.size}"
+            }
+            val writer = TlsWriter()
+            writer.putUint16(PENDING_SIBLING_WELCOMES_VERSION)
+            writer.putUint32(entries.size.toLong())
+            entries.forEach { entry ->
+                require(entry.key.isNotEmpty()) { "Pending sibling Welcome key is empty" }
+                require(entry.groupId.isNotEmpty()) { "Pending sibling Welcome groupId is empty" }
+                require(entry.senderLeafIndex >= 0) { "Invalid pending sibling Welcome senderLeafIndex: ${entry.senderLeafIndex}" }
+                require(Event.fromJsonOrNull(entry.innerEventJson) != null) { "Pending sibling Welcome is not a valid Event JSON" }
+                writer.putOpaque2(entry.key.encodeToByteArray())
+                writer.putOpaque2(entry.groupId.lowercase().encodeToByteArray())
+                writer.putOpaque4(entry.innerEventJson.encodeToByteArray())
+                writer.putUint32(entry.senderLeafIndex.toLong())
+                writer.putUint64(entry.epoch)
+                writer.putUint64(entry.createdAt)
+            }
+            return writer.toByteArray().also {
+                require(it.size <= MAX_SNAPSHOT_BYTES) {
+                    "Pending sibling Welcome snapshot exceeds maximum size: ${it.size}"
+                }
+            }
+        }
+
+        private fun decodePendingSiblingWelcomes(bytes: ByteArray): List<PendingSiblingWelcome> {
+            require(bytes.size <= MAX_SNAPSHOT_BYTES) {
+                "Pending sibling Welcome snapshot exceeds maximum size: ${bytes.size}"
+            }
+            val reader = TlsReader(bytes)
+            require(reader.readUint16() == PENDING_SIBLING_WELCOMES_VERSION) {
+                "Unsupported pending sibling Welcome snapshot"
+            }
+            val count = reader.readUint32().toInt()
+            require(count in 0..MAX_SNAPSHOT_ITEMS) {
+                "Invalid pending sibling Welcome count: $count"
+            }
+            val entries = List(count) {
+                val key = reader.readOpaque2().decodeToString()
+                val groupId = reader.readOpaque2().decodeToString().lowercase()
+                val innerEventJson = reader.readOpaque4().decodeToString()
+                val senderLeafIndex = reader.readUint32().toInt()
+                val epoch = reader.readUint64()
+                val createdAt = reader.readUint64()
+                require(key.isNotEmpty()) { "Pending sibling Welcome key is empty" }
+                require(groupId.isNotEmpty()) { "Pending sibling Welcome groupId is empty" }
+                require(senderLeafIndex >= 0) { "Invalid pending sibling Welcome senderLeafIndex: $senderLeafIndex" }
+                require(Event.fromJsonOrNull(innerEventJson) != null) { "Pending sibling Welcome is not a valid Event JSON" }
+                PendingSiblingWelcome(
+                    key = key,
+                    groupId = groupId,
+                    innerEventJson = innerEventJson,
+                    senderLeafIndex = senderLeafIndex,
+                    epoch = epoch,
+                    createdAt = createdAt,
+                )
+            }
+            require(!reader.hasRemaining) { "Trailing data in pending sibling Welcome snapshot" }
             return entries
         }
 

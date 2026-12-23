@@ -162,6 +162,7 @@ class MarmotEngine(
 
     private val restoreMutex = Mutex()
     private val postRestoreMutex = Mutex()
+    internal var beforeEvictRejectedForTest: (suspend (String) -> Unit)? = null
 
     /**
      * Serializes live MLS state transitions ([processGroupEvent], [prepareGatedCommit],
@@ -486,6 +487,7 @@ class MarmotEngine(
                     }
                     deviceGroupRouter?.flushPendingInboundLinkWelcomes()
                     deviceGroupRouter?.flushPendingWelcomes()
+                    deviceGroupRouter?.flushPendingSiblingWelcomes()
                     deviceGroupRouter?.completePendingFirstCommit()
                     postRestoreComplete = true
                 }
@@ -1572,79 +1574,98 @@ class MarmotEngine(
         if (rejected.isEmpty()) return emptySet()
         val evicted = linkedSetOf<String>()
         val ownDeviceGroupId = manager?.deviceGroups?.deviceGroupNostrId()?.lowercase()
-        for ((routingId, rejection) in rejected) {
-            if (!rejection.forceEvict && ownDeviceGroupId != null && routingId.equals(ownDeviceGroupId, ignoreCase = true)) {
-                routedStore.clearRejectedMaterialization(routingId, expectedGeneration = rejection.generation)
-                continue
-            }
-            if (!rejection.forceEvict) {
-                val shouldSkip = try {
-                    routedStore.hasValidStoredDeviceGroupState(routingId) ||
-                        routedStore.activeOwnRoomExists(routingId)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (t: Throwable) {
-                    logger.w("Failed to verify materialization status for $routingId: ${t.message}", t)
-                    continue
+        for ((routingId, snapshotRejection) in rejected) {
+            beforeEvictRejectedForTest?.invoke(routingId)
+            val rejectionToEvict = routedStore.withStateMutationLock {
+                val rejection = routedStore.currentRejectedMaterialization(routingId)
+                if (rejection == null || rejection.generation != snapshotRejection.generation) {
+                    return@withStateMutationLock null
                 }
-                if (shouldSkip) {
+                if (!rejection.forceEvict && ownDeviceGroupId != null && routingId.equals(ownDeviceGroupId, ignoreCase = true)) {
                     routedStore.clearRejectedMaterialization(routingId, expectedGeneration = rejection.generation)
-                    continue
+                    return@withStateMutationLock null
                 }
-            }
-            rejection.preWelcomeSnapshot?.let { snap ->
-                val reverted = try {
-                    database.withMonotonicStateAdvance {
-                        val prior = snap.priorRow
-                        if (prior != null) {
-                            if (prior.userPublicKey.equals(routedStore.ownerPublicKey, ignoreCase = true)) {
-                                database.chatRoomDao().upsert(prior)
-                                if (prior.mlsGroupState == null) {
+                if (!rejection.forceEvict) {
+                    val shouldSkip = try {
+                        routedStore.hasValidStoredDeviceGroupState(routingId) ||
+                            routedStore.activeOwnRoomExists(routingId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        logger.w("Failed to verify materialization status for $routingId: ${t.message}", t)
+                        return@withStateMutationLock null
+                    }
+                    if (shouldSkip) {
+                        routedStore.clearRejectedMaterialization(routingId, expectedGeneration = rejection.generation)
+                        return@withStateMutationLock null
+                    }
+                }
+                rejection.preWelcomeSnapshot?.let { snap ->
+                    val reverted = try {
+                        database.withMonotonicStateAdvance {
+                            val prior = snap.priorRow
+                            if (prior != null) {
+                                if (prior.userPublicKey.equals(routedStore.ownerPublicKey, ignoreCase = true)) {
+                                    database.chatRoomDao().upsert(prior)
+                                    if (prior.mlsGroupState == null) {
+                                        database.marmotSenderRatchetDao().deleteForChatRoomId(snap.roomId)
+                                        database.marmotRetainedEpochSecretDao().deleteForChatRoomId(snap.roomId)
+                                    }
+                                }
+                            } else {
+                                val current = database.chatRoomDao().getChatRoomByIdIncludingDeleted(snap.roomId)
+                                if (current != null && current.userPublicKey.equals(routedStore.ownerPublicKey, ignoreCase = true)) {
+                                    val revertAt = Clock.System.now()
+                                    database.chatRoomDao().upsert(
+                                        current.copy(
+                                            mlsGroupState = null,
+                                            deletedAt = revertAt,
+                                            updatedAt = revertAt,
+                                        ),
+                                    )
                                     database.marmotSenderRatchetDao().deleteForChatRoomId(snap.roomId)
                                     database.marmotRetainedEpochSecretDao().deleteForChatRoomId(snap.roomId)
                                 }
                             }
-                        } else {
-                            val current = database.chatRoomDao().getChatRoomByIdIncludingDeleted(snap.roomId)
-                            if (current != null && current.userPublicKey.equals(routedStore.ownerPublicKey, ignoreCase = true)) {
-                                val revertAt = Clock.System.now()
-                                database.chatRoomDao().upsert(
-                                    current.copy(
-                                        mlsGroupState = null,
-                                        deletedAt = revertAt,
-                                        updatedAt = revertAt,
-                                    ),
-                                )
-                                database.marmotSenderRatchetDao().deleteForChatRoomId(snap.roomId)
-                                database.marmotRetainedEpochSecretDao().deleteForChatRoomId(snap.roomId)
-                            }
                         }
+                        true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        logger.w("Failed to revert half-materialized room ${snap.roomId.take(8)}…: ${t.message}", t)
+                        false
                     }
-                    true
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (t: Throwable) {
-                    logger.w("Failed to revert half-materialized room ${snap.roomId.take(8)}…: ${t.message}", t)
-                    false
+                    if (!reverted) return@withStateMutationLock null
                 }
-                if (!reverted) continue
-            }
+                rejection
+            } ?: continue
+
             val evictionCtx = RoutedMlsGroupStateStore.RejectedEvictionContext(
                 routingId = routingId,
-                expectedGeneration = rejection.generation,
-                allowReAdopt = !rejection.forceEvict,
+                expectedGeneration = rejectionToEvict.generation,
+                allowReAdopt = !rejectionToEvict.forceEvict,
             )
             try {
                 withContext(evictionCtx) {
                     groupManager.removeGroupState(routingId)
                 }
-                evicted += routingId
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
                 logger.w("Failed to evict unmaterialized group $routingId: ${t.message}", t)
                 continue
             }
+            if (evictionCtx.staleEviction) {
+                try {
+                    groupFor(routingId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    logger.w("Failed to re-adopt group $routingId after stale eviction: ${t.message}", t)
+                }
+                continue
+            }
+            evicted += routingId
             if (evictionCtx.foundPersistedRoom) {
                 try {
                     groupFor(routingId)
