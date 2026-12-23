@@ -12,7 +12,11 @@ The engine is libtorrent 2.1, through the Kotlin Multiplatform bindings in `libt
 runs in the app's process on every platform. libtorrent finds WebRTC peers only through WebSocket
 trackers, so Giza runs one inside the app on loopback, and that tracker relays offers over Nostr.
 
-Written against `c38186f6` on 2026-12-23. **Not built.** Phase 0 is a set of checks whose answers
+Written against `c38186f6` on 2026-12-23. **Partly built**, on `claude/heuristic-bhaskara-f0f284`:
+Phase 0's desk checks and its three build checks, Phases 1 and 2, the engine and tracker of
+Phase 3, and Phase 4's signalling over Nostr short of the app's real relays. Phases 5 to 9 are not
+built. The libtorrent-kmp work is on its local `webtorrent-libtorrent-2.1` branch, not yet pushed.
+Phase 0 is a set of checks whose answers
 can change the plan.
 
 This is an alternative to the Holepunch plan (`p2p-media.md`, written on another branch). The
@@ -306,9 +310,10 @@ that repository's own work:
    major findings. Its last commit fixed the release-blocking one, the OpenSSL version. Phase 0
    checks which of the rest are still open. Giza passes the library hex names and app-private
    paths, so the string-encoding finding (M1) matters less here than elsewhere.
-4. **Match Giza's Kotlin and Android Gradle plugin versions, eventually.** libtorrent-kmp is on
-   Kotlin 2.4.10 and AGP 9.1.0; Giza is on 2.4.21 and 9.5.1. The composite build works across
-   the difference (Phase 0, check 5), so this is tidiness, not a blocker.
+4. **Match Giza's Kotlin and Android Gradle plugin versions.** libtorrent-kmp was on Kotlin 2.4.10
+   and AGP 9.1.0; Giza is on 2.4.21 and 9.5.1. The JVM compiles across the difference, but
+   Android dependency resolution does not: `AgpVersionCompatibilityRule` cannot compare 9.1.0
+   with 9.5.1. Done on the libtorrent-kmp branch, with Gradle 9.9.2 as well.
 
 On top of that, Giza wraps the session in a small interface of its own:
 
@@ -515,8 +520,9 @@ phases that make them possible, and are marked as open here.
    - M4, `createFromState`: Giza never restores session state.
    - M5, `renameFile`: Giza never renames files.
 5. **The submodule builds as it is.** Added at `civil-ist/libtorrent-kmp`'s
-   `libtorrent-openssl-kmp-wrapper`; `:composeApp:compileKotlinJvm` passed without aligning
-   Kotlin or AGP. The cold build, OpenSSL and libtorrent from source and Boost's download, took
+   `libtorrent-openssl-kmp-wrapper`. `:composeApp:compileKotlinJvm` passed without aligning
+   Kotlin or AGP, but `check` failed resolving the Android unit-test classpath until AGP matched
+   (D11, item 4). The cold build, OpenSSL and libtorrent from source and Boost's download, took
    264 seconds here. A checkout without `local.properties` needs `ANDROID_HOME` for the
    existing `lightning-kmp-app` chain, as before.
 6. **Open.** Reachability needs devices (Phase 9).
@@ -589,6 +595,12 @@ In Giza:
   inside `StayConnectedService` when that is on. Then iOS.
 
 ### Phase 4: the loopback tracker and signalling
+
+Built on 2026-12-23, but for the last step: `LoopbackTracker`, `PeerSignalWraps`,
+`PeerSignalRouter` and `NostrPeerSignalRelay`, with `WebTorrentOverNostrJvmTest` moving a file
+between two devices whose signals are sealed, wrapped and carried by in-memory relays. Not built:
+the `WrapPublisher` over the identity's DM relays, and the subscription filter that feeds
+`NostrPeerSignalRelay.receive`.
 
 - **The tracker:** a WebSocket server on `127.0.0.1` on a random port, speaking the WebTorrent
   tracker protocol (announce, offers, answer) to this device's libtorrent only. It accepts only
