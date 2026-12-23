@@ -589,6 +589,71 @@ class MarmotEngine(
         }
     }
 
+    /** Processes one hidden device-group event through the engine guard while atomically staging any application sidecar. */
+    internal suspend fun processDeviceGroupEvent(
+        groupEvent: GroupEvent,
+        beforeSaveApplicationMessage: (suspend (GroupEventResult.ApplicationMessage) -> Unit)? = null,
+    ): GroupEventResult {
+        mobi.giza.compose.extensions.QuartzLogRedaction.install()
+        ensureRestored()
+        return withStateTransitionLock {
+            val activeManager = manager
+            val targetGroupId = groupEvent.groupId()
+            val echoedObligation = if (activeManager != null && targetGroupId != null) {
+                gate.pendingFor(targetGroupId).firstOrNull { obligation ->
+                    try {
+                        Event.fromJson(obligation.outboundBytes.decodeToString()).id == groupEvent.id
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+            } else {
+                null
+            }
+            if (echoedObligation != null) {
+                return@withStateTransitionLock checkNotNull(activeManager).processGroupEvent(groupEvent)
+            }
+            val result = RetainedEpochAppGuard.processGroupEventVerified(groupManager, inbound, groupEvent)
+            if (result is GroupEventResult.ApplicationMessage) {
+                val encoded = groupManager.readGroup(result.groupId) { it.saveState().encodeTls() }
+                if (encoded != null) {
+                    check(active) { "The profile's Marmot engine has been retired" }
+                    if (beforeSaveApplicationMessage != null) {
+                        if (store is RoutedMlsGroupStateStore) {
+                            store.saveAtomicWith(result.groupId, encoded, advanceRollbackEpoch = false) {
+                                beforeSaveApplicationMessage(result)
+                            }
+                        } else {
+                            database.withMonotonicStateAdvance {
+                                beforeSaveApplicationMessage(result)
+                                store.save(result.groupId, encoded, advanceRollbackEpoch = false)
+                            }
+                        }
+                    } else {
+                        store.save(result.groupId, encoded, advanceRollbackEpoch = false)
+                    }
+                } else if (beforeSaveApplicationMessage != null) {
+                    beforeSaveApplicationMessage(result)
+                }
+            }
+            if (result is GroupEventResult.CommitPending && result.forkDetected) {
+                settleLater()
+            }
+            when (result) {
+                is GroupEventResult.ApplicationMessage ->
+                    activeManager?.subscriptionManager?.updateGroupSince(result.groupId, groupEvent.createdAt)
+                is GroupEventResult.CommitProcessed ->
+                    activeManager?.subscriptionManager?.updateGroupSince(result.groupId, groupEvent.createdAt)
+                is GroupEventResult.ProposalStaged ->
+                    activeManager?.subscriptionManager?.updateGroupSince(result.groupId, groupEvent.createdAt)
+                else -> Unit
+            }
+            result
+        }
+    }
+
     /**
      * Atomically verifies convergence + outbound gate state, stages a local commit on a clone,
      * and either installs it immediately ([installImmediately], founding Add only) or records a

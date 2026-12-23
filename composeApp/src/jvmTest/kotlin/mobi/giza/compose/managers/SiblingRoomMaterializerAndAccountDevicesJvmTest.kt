@@ -2,6 +2,8 @@ package mobi.giza.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.crypto.random.RandomInstance
+import com.vitorpamplona.marmot.GroupEventResult
+import com.vitorpamplona.marmot.WelcomeResult
 import com.vitorpamplona.marmot.appComponents.AccountDevicesV1
 import com.vitorpamplona.marmot.appComponents.AppComponentIds
 import com.vitorpamplona.marmot.appComponents.CurrentProfileGroupFactory
@@ -9,18 +11,29 @@ import com.vitorpamplona.marmot.client.MarmotIngestResult
 import com.vitorpamplona.marmot.client.MarmotManager
 import com.vitorpamplona.marmot.client.MarmotPublisher
 import com.vitorpamplona.marmot.client.ingestWelcome
+import com.vitorpamplona.marmot.features.deviceGroup.SiblingWelcome
+import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
 import com.vitorpamplona.marmot.mip00KeyPackages.buildCurrentProfileFrom
 import com.vitorpamplona.marmot.mip01Groups.MlsCiphersuite
+import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
 import com.vitorpamplona.marmot.protocolCore.LocalOutboundGate
 import com.vitorpamplona.mls.codec.TlsWriter
 import com.vitorpamplona.mls.components.AppDataDictionary
 import com.vitorpamplona.mls.components.ComponentData
 import com.vitorpamplona.mls.components.ComponentsList
+import com.vitorpamplona.mls.crypto.MlsCryptoProvider
+import com.vitorpamplona.mls.framing.ContentType
+import com.vitorpamplona.mls.framing.MlsMessage
+import com.vitorpamplona.mls.framing.PrivateMessage
+import com.vitorpamplona.mls.framing.WireFormat
 import com.vitorpamplona.mls.group.MlsGroup
 import com.vitorpamplona.mls.group.MlsGroupState
 import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.mls.group.RetainedEpochSecrets
+import com.vitorpamplona.mls.messages.KeyPackageBundleCodec
+import com.vitorpamplona.mls.schedule.KeySchedule
+import com.vitorpamplona.mls.schedule.SecretTree
 import com.vitorpamplona.marmot.appComponents.GroupProfileV1
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
@@ -1760,11 +1773,13 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
                 sig = "00".repeat(64),
             ).toJson()
             val dgId = assertNotNull(a.engine.manager?.deviceGroups?.deviceGroupNostrId())
+            val slotB = b.stores.trust.load()!!.ownSlot
             repeat(40) { i ->
                 a.stores.savePendingSiblingWelcome(
                     PendingSiblingWelcome(
                         key = "bulk-$i",
                         groupId = dgId,
+                        senderSlot = slotB,
                         innerEventJson = dummyInnerJson,
                         senderLeafIndex = 0,
                         epoch = 1L,
@@ -1867,5 +1882,400 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
         assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId))
         assertTrue(created.routingId in dev.engine.groupManager.activeGroupIds())
         assertNotNull(dev.engine.groupManager.getGroup(created.routingId))
+    }
+
+    @Test
+    fun hiddenGroupEventsPassThroughEngineGuardAndPersistApplicationState() = runBlocking<Unit> {
+        val account = KeyPair()
+        val owner = account.pubKey.toHexKey()
+        val a = Device(account).also { it.boot("Laptop") }
+        val b = Device(account).also { it.boot("Desktop") }
+        pairDevicesOverSas(a, b, label = "Desktop")
+        a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+            assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+        }
+
+        val dgId = assertNotNull(a.manager.deviceGroups!!.deviceGroupNostrId())
+        val slotA = a.stores.trust.load()!!.ownSlot
+        val slotB = b.stores.trust.load()!!.ownSlot
+        val preState = assertNotNull(a.stores.mls.load(dgId))
+
+        // Valid device-group ApplicationMessage passes engine guard AND persists updated MLS state.
+        val heartbeat = assertNotNull(b.manager.deviceGroups!!.heartbeatDue(b.now + 7_200L))
+        assertEquals(DeviceGroupRouteOutcome.CONSUMED, a.router.onGroupEventOutcome(heartbeat.signedEvent))
+        val postState = assertNotNull(a.stores.mls.load(dgId))
+        assertFalse(preState.contentEquals(postState))
+        assertNotNull(a.manager.deviceGroups!!.lastActivity(slotB))
+
+        // Snapshot retained secrets at epoch E, then advance to E + 1 via Commit.
+        val preCommitGroup = assertNotNull(a.engine.groupManager.getGroup(dgId))
+        val priorRetained = preCommitGroup.retainedSecrets()
+        val mlsGroupId = preCommitGroup.groupId
+        val roster = assertNotNull(a.manager.deviceGroups!!.roster())
+        val bLeafIndex = (0 until preCommitGroup.view().leafCount).first { idx ->
+            val leaf = preCommitGroup.view().leafNode(idx) ?: return@first false
+            val claim = com.vitorpamplona.marmot.appComponents.DeviceTagV1.read(
+                leaf,
+                roster,
+                preCommitGroup.cipherSuite,
+            ) as? com.vitorpamplona.marmot.appComponents.DeviceTagV1.Claim.Device
+            claim?.slot.equals(slotB, ignoreCase = true)
+        }
+
+        b.acked.clear()
+        assertTrue(b.router.renameDevice(slotA, "Renamed Laptop"))
+        val commitEvent = b.acked.filterIsInstance<GroupEvent>().last()
+        assertEquals(DeviceGroupRouteOutcome.CONSUMED, a.router.onGroupEventOutcome(commitEvent))
+
+        // Forged prior-epoch APPLICATION message with valid AEAD and bogus MLS signature MUST be rejected closed.
+        val innerPayload = MarmotAppEvent.build(
+            pubKey = owner,
+            kind = 460,
+            content = """{"forged":true}""",
+            createdAt = b.now + 8_000L,
+        ).encodeToPayload()
+        val pmcBytes = TlsWriter().apply {
+            putOpaqueVarInt(innerPayload)
+            putOpaqueVarInt(ByteArray(64) { 0x42 })
+        }.toByteArray()
+        val secretTree = SecretTree(priorRetained.encryptionSecret, priorRetained.leafCount)
+        val kng = secretTree.applicationKeyNonceForGeneration(bLeafIndex, 7)
+        val reuseGuard = byteArrayOf(0x11, 0x22, 0x33, 0x44)
+        val guardedNonce = kng.nonce.copyOf().also { n ->
+            for (i in 0 until 4) n[i] = (n[i].toInt() xor reuseGuard[i].toInt()).toByte()
+        }
+        val contentAad = TlsWriter().apply {
+            putOpaqueVarInt(mlsGroupId)
+            putUint64(priorRetained.epoch)
+            putUint8(ContentType.APPLICATION.value)
+            putOpaqueVarInt(ByteArray(0))
+        }.toByteArray()
+        val ciphertext = MlsCryptoProvider.aeadEncrypt(kng.key, guardedNonce, contentAad, pmcBytes)
+        val sample = ciphertext.copyOfRange(0, minOf(ciphertext.size, MlsCryptoProvider.HASH_OUTPUT_LENGTH))
+        val senderDataKey = MlsCryptoProvider.expandWithLabel(priorRetained.senderDataSecret, "key", sample, MlsCryptoProvider.AEAD_KEY_LENGTH)
+        val senderDataNonce = MlsCryptoProvider.expandWithLabel(priorRetained.senderDataSecret, "nonce", sample, MlsCryptoProvider.AEAD_NONCE_LENGTH)
+        val senderDataAad = TlsWriter().apply {
+            putOpaqueVarInt(mlsGroupId)
+            putUint64(priorRetained.epoch)
+            putUint8(ContentType.APPLICATION.value)
+        }.toByteArray()
+        val senderDataPlain = TlsWriter().apply {
+            putUint32(bLeafIndex.toLong())
+            putUint32(7L)
+            putBytes(reuseGuard)
+        }.toByteArray()
+        val encryptedSenderData = MlsCryptoProvider.aeadEncrypt(senderDataKey, senderDataNonce, senderDataAad, senderDataPlain)
+        val privMsg = PrivateMessage(
+            groupId = mlsGroupId,
+            epoch = priorRetained.epoch,
+            contentType = ContentType.APPLICATION,
+            authenticatedData = ByteArray(0),
+            encryptedSenderData = encryptedSenderData,
+            ciphertext = ciphertext,
+        )
+        val mlsBytes = MlsMessage(
+            version = MlsMessage.MLS_VERSION_10,
+            wireFormat = WireFormat.PRIVATE_MESSAGE,
+            payload = privMsg.toTlsBytes(),
+        ).toTlsBytes()
+        val outerExporter = KeySchedule.mlsExporter(priorRetained.exporterSecret, "marmot", "group-event".encodeToByteArray(), 32)
+        val forgedEvent = NostrSignerInternal(KeyPair()).sign(GroupEvent.build(GroupEventEncryption.encrypt(mlsBytes, outerExporter), dgId))
+
+        assertIs<GroupEventResult.Error>(a.engine.processDeviceGroupEvent(forgedEvent))
+    }
+
+    @Test
+    fun siblingWelcomePersistenceFailureAndCapacityPreflightPreserveRecovery() = runBlocking<Unit> {
+        val account = KeyPair()
+        val owner = account.pubKey.toHexKey()
+        val a = Device(account).also { it.boot("Laptop") }
+        val b = Device(account).also { it.boot("Desktop") }
+        pairDevicesOverSas(a, b, label = "Desktop")
+        a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+            assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+        }
+
+        val dgId = assertNotNull(a.manager.deviceGroups!!.deviceGroupNostrId())
+        val slotA = a.stores.trust.load()!!.ownSlot
+        val slotB = b.stores.trust.load()!!.ownSlot
+
+        val peer1 = KeyPair()
+        val room1Id = b.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+            name = "Atomic Rollback Room",
+            creator = account,
+            peerPublicKey = peer1.pubKey.toHexKey(),
+            peerKeyPackage = seedPeerKeyPackage(b.db, peer1),
+        )
+        val room1 = assertNotNull(b.db.chatRoomDao().findChatRoomById(room1Id))
+        val carrier1 = assertNotNull(
+            b.manager.deviceGroups!!.addSiblingToChat(room1.routingId, slotA, b.now + 20),
+        ).deviceGroupEvents.single().signedEvent
+
+        // 1. Persisting PendingSiblingWelcome fails inside saveAtomicWith -> MLS state rolls back atomically & outcome is DEFER_RETRY.
+        val preDecryptState = assertNotNull(a.stores.mls.load(dgId))
+        var failSave = true
+        a.stores.beforePendingSiblingWelcomeSaveForTest = {
+            if (failSave) throw IllegalStateException("simulated disk full")
+        }
+        assertEquals(DeviceGroupRouteOutcome.DEFER_RETRY, a.router.onGroupEventOutcome(carrier1))
+        assertContentEquals(preDecryptState, assertNotNull(a.stores.mls.load(dgId)))
+        assertTrue(a.stores.loadPendingSiblingWelcomes().isEmpty())
+        assertNull(a.db.chatRoomDao().findChatRoomById(room1Id))
+
+        // Clearing the transient write failure and ticking/retrying persists + materializes cleanly.
+        failSave = false
+        a.router.tick()
+        assertTrue(a.stores.loadPendingSiblingWelcomes().isEmpty())
+        assertNotNull(a.db.chatRoomDao().findChatRoomById(room1Id))
+
+        // 2. Capacity preflight rejects BEFORE processGroupEvent runs so redelivery never hits Duplicate.
+        val peer2 = KeyPair()
+        val room2Id = b.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+            name = "Capacity Preflight Room",
+            creator = account,
+            peerPublicKey = peer2.pubKey.toHexKey(),
+            peerKeyPackage = seedPeerKeyPackage(b.db, peer2),
+        )
+        val room2 = assertNotNull(b.db.chatRoomDao().findChatRoomById(room2Id))
+        val carrier2 = assertNotNull(
+            b.manager.deviceGroups!!.addSiblingToChat(room2.routingId, slotA, b.now + 30),
+        ).deviceGroupEvents.single().signedEvent
+
+        val peerPad = KeyPair()
+        val roomPadId = b.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+            name = "Pad Deferred Room",
+            creator = account,
+            peerPublicKey = peerPad.pubKey.toHexKey(),
+            peerKeyPackage = seedPeerKeyPackage(b.db, peerPad),
+        )
+        val roomPad = assertNotNull(b.db.chatRoomDao().findChatRoomById(roomPadId))
+        val carrierPad = assertNotNull(
+            b.manager.deviceGroups!!.addSiblingToChat(roomPad.routingId, slotA, b.now + 40),
+        ).deviceGroupEvents.single().signedEvent
+        var deferPad = true
+        (a.engine.store as RoutedMlsGroupStateStore).beforeMaterializeForTest = { routingId ->
+            if (routingId.equals(roomPad.routingId, ignoreCase = true) && deferPad) {
+                throw IllegalStateException("defer pad entry")
+            }
+        }
+        assertEquals(DeviceGroupRouteOutcome.CONSUMED, a.router.onGroupEventOutcome(carrierPad))
+        deferPad = false
+        val capturedPad = a.stores.loadPendingSiblingWelcomes().single()
+        val swPad = assertNotNull(SiblingWelcome.parse(Event.fromJson(capturedPad.innerEventJson).content))
+        val corruptedPadWelcome = swPad.welcome.copyOf().also { bytes ->
+            bytes[bytes.lastIndex] = (bytes[bytes.lastIndex].toInt() xor 0xFF).toByte()
+        }
+        val padSwContent = SiblingWelcome(
+            version = swPad.version,
+            from = swPad.from,
+            to = swPad.to,
+            invitationGeneration = swPad.invitationGeneration,
+            inviter = swPad.inviter,
+            confirmed = swPad.confirmed,
+            keyPackageRef = swPad.keyPackageRef,
+            welcome = corruptedPadWelcome,
+            relays = swPad.relays,
+        ).content()
+        assertNotNull(SiblingWelcome.parse(padSwContent))
+        val basePadEvent = Event(
+            id = "22".repeat(32),
+            pubKey = owner,
+            createdAt = b.now,
+            kind = 461,
+            tags = arrayOf(arrayOf("pad", "")),
+            content = padSwContent,
+            sig = "00".repeat(64),
+        )
+        val padLen = (DeviceGroupStores.MAX_SNAPSHOT_BYTES - basePadEvent.toJson().encodeToByteArray().size - 2_048).coerceAtLeast(1)
+        val bigInner = Event(
+            id = "22".repeat(32),
+            pubKey = owner,
+            createdAt = b.now,
+            kind = 461,
+            tags = arrayOf(arrayOf("pad", "p".repeat(padLen))),
+            content = padSwContent,
+            sig = "00".repeat(64),
+        ).toJson()
+        a.stores.removePendingSiblingWelcome(capturedPad.key)
+        a.stores.savePendingSiblingWelcome(
+            PendingSiblingWelcome(
+                key = "pad-full",
+                groupId = dgId,
+                senderSlot = slotB,
+                innerEventJson = bigInner,
+                senderLeafIndex = capturedPad.senderLeafIndex,
+                epoch = capturedPad.epoch,
+                createdAt = capturedPad.createdAt,
+            ),
+        )
+        assertFalse(a.stores.hasPendingSiblingWelcomeCapacityFor(carrier2.content.encodeToByteArray().size))
+        assertEquals(DeviceGroupRouteOutcome.DEFER_RETRY, a.router.onGroupEventOutcome(carrier2))
+        assertNull(a.db.chatRoomDao().findChatRoomById(room2Id))
+
+        // Once headroom is restored, redelivering carrier2 decrypts and joins (was not marked Duplicate).
+        a.stores.removePendingSiblingWelcome("pad-full")
+        assertEquals(DeviceGroupRouteOutcome.CONSUMED, a.router.onGroupEventOutcome(carrier2))
+        assertNotNull(a.db.chatRoomDao().findChatRoomById(room2Id))
+    }
+
+    @Test
+    fun siblingWelcomeColdRestartAcrossEpochAdvanceAndAlreadyJoinedFollowThrough() = runBlocking<Unit> {
+        val account = KeyPair()
+        val dir = Files.createTempDirectory("room-prep-epoch-already-joined").toFile()
+        val dbDirA = File(dir, "a").apply { mkdirs() }
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock("room-prep-test".toCharArray(), dbDirA)
+        try {
+            val a = Device(account, dbDir = dbDirA).also { it.boot("Laptop") }
+            val b = Device(account).also { it.boot("Desktop") }
+            pairDevicesOverSas(a, b, label = "Desktop")
+            a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+                assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+            }
+            val slotA = a.stores.trust.load()!!.ownSlot
+
+            val peer1 = KeyPair()
+            val room1Id = b.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+                name = "AlreadyJoined Followthrough",
+                creator = account,
+                peerPublicKey = peer1.pubKey.toHexKey(),
+                peerKeyPackage = seedPeerKeyPackage(b.db, peer1),
+            )
+            val room1 = assertNotNull(b.db.chatRoomDao().findChatRoomById(room1Id))
+            b.manager.deviceGroups!!.onChatAdmitted(room1.routingId, founded = true)
+            val carrier1 = assertNotNull(
+                b.manager.deviceGroups!!.addSiblingToChat(room1.routingId, slotA, b.now + 20),
+            ).deviceGroupEvents.single().signedEvent
+
+            val peer2 = KeyPair()
+            val room2Id = b.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+                name = "Epoch Advance Cold Restart",
+                creator = account,
+                peerPublicKey = peer2.pubKey.toHexKey(),
+                peerKeyPackage = seedPeerKeyPackage(b.db, peer2),
+            )
+            val room2 = assertNotNull(b.db.chatRoomDao().findChatRoomById(room2Id))
+            val carrier2 = assertNotNull(
+                b.manager.deviceGroups!!.addSiblingToChat(room2.routingId, slotA, b.now + 30),
+            ).deviceGroupEvents.single().signedEvent
+
+            // Persist both sibling Welcomes while materialization transiently fails.
+            var failMaterialize = true
+            (a.engine.store as RoutedMlsGroupStateStore).beforeMaterializeForTest = { _ ->
+                if (failMaterialize) throw IllegalStateException("transient room materialization failure")
+            }
+            assertEquals(DeviceGroupRouteOutcome.CONSUMED, a.router.onGroupEventOutcome(carrier1))
+            assertEquals(DeviceGroupRouteOutcome.CONSUMED, a.router.onGroupEventOutcome(carrier2))
+            assertEquals(2, a.stores.loadPendingSiblingWelcomes().size)
+
+            // Simulate joinSiblingWelcome succeeding for Room 1 right before onChatAdmitted / issued KP deletion ran.
+            failMaterialize = false
+            val entry1 = a.stores.loadPendingSiblingWelcomes().first()
+            val sw1 = assertNotNull(SiblingWelcome.parse(Event.fromJson(entry1.innerEventJson).content))
+            val expectedGen = assertNotNull(sw1.invitationGeneration)
+            val issued1 = a.stores.privateKeyPackages.load()!!.issued.first { it.ref == sw1.keyPackageRef }
+            assertIs<WelcomeResult.Joined>(
+                a.manager.joinSiblingWelcome(sw1.welcome, KeyPackageBundleCodec.decode(issued1.bundle)),
+            )
+            val room1MlsGroupId = assertNotNull(a.engine.groupManager.getGroup(room1.routingId)).groupId.toHexKey()
+            assertFalse(room1MlsGroupId in a.manager.deviceGroups!!.smallState().generations)
+
+            // Advance the device group epoch (E -> E + 1) so epochClaims at E cannot survive a cold restart.
+            b.acked.clear()
+            assertTrue(b.router.renameDevice(slotA, "Renamed Laptop"))
+            val commitEvent = b.acked.filterIsInstance<GroupEvent>().last()
+            assertEquals(DeviceGroupRouteOutcome.CONSUMED, a.router.onGroupEventOutcome(commitEvent))
+
+            // Cold restart A onto dbDirA -> epochClaims is empty; both continuations MUST complete!
+            a.db.close()
+            databases.remove(a.db)
+            val aRestarted = Device(account, dbDir = dbDirA).also { it.boot("Laptop") }
+
+            // Room 1: AlreadyJoined resumed onChatAdmitted + deleted issued1.ref.
+            assertEquals(expectedGen, aRestarted.manager.deviceGroups!!.smallState().generations[room1MlsGroupId])
+            assertTrue(aRestarted.stores.privateKeyPackages.load()!!.issued.none { it.ref == issued1.ref })
+            // Room 2: Joined cleanly from epoch E despite empty epochClaims after cold restart.
+            assertNotNull(aRestarted.db.chatRoomDao().findChatRoomById(room2Id))
+            assertTrue(aRestarted.stores.loadPendingSiblingWelcomes().isEmpty())
+        } finally {
+            JvmKeyStore.lock()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun siblingWelcomeRetainsContinuationOnJoinError() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account).also { it.boot("Laptop") }
+        val b = Device(account).also { it.boot("Desktop") }
+        pairDevicesOverSas(a, b, label = "Desktop")
+        a.manager.deviceGroups!!.topUpSiblings(b.now).forEach { outbound ->
+            assertTrue(b.router.onGroupEvent(outbound.signedEvent))
+        }
+        val slotA = a.stores.trust.load()!!.ownSlot
+        val slotB = b.stores.trust.load()!!.ownSlot
+        val dgId = assertNotNull(a.manager.deviceGroups!!.deviceGroupNostrId())
+
+        val peer = KeyPair()
+        val roomId = b.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+            name = "Error Retention Room",
+            creator = account,
+            peerPublicKey = peer.pubKey.toHexKey(),
+            peerKeyPackage = seedPeerKeyPackage(b.db, peer),
+        )
+        val room = assertNotNull(b.db.chatRoomDao().findChatRoomById(roomId))
+        val carrier = assertNotNull(
+            b.manager.deviceGroups!!.addSiblingToChat(room.routingId, slotA, b.now + 20),
+        ).deviceGroupEvents.single().signedEvent
+
+        // Capture a valid PendingSiblingWelcome + issued ref, then replace sw.welcome bytes so joinSiblingWelcome returns WelcomeResult.Error cleanly.
+        var failMaterialize = true
+        (a.engine.store as RoutedMlsGroupStateStore).beforeMaterializeForTest = {
+            if (failMaterialize) throw IllegalStateException("defer")
+        }
+        assertEquals(DeviceGroupRouteOutcome.CONSUMED, a.router.onGroupEventOutcome(carrier))
+        failMaterialize = false
+        val captured = a.stores.loadPendingSiblingWelcomes().single()
+        val sw = assertNotNull(SiblingWelcome.parse(Event.fromJson(captured.innerEventJson).content))
+        val corruptedWelcome = sw.welcome.copyOf().also { bytes ->
+            bytes[bytes.lastIndex] = (bytes[bytes.lastIndex].toInt() xor 0xFF).toByte()
+        }
+        val badSwContent = SiblingWelcome(
+            version = sw.version,
+            from = sw.from,
+            to = sw.to,
+            invitationGeneration = sw.invitationGeneration,
+            inviter = sw.inviter,
+            confirmed = sw.confirmed,
+            keyPackageRef = sw.keyPackageRef,
+            welcome = corruptedWelcome,
+            relays = sw.relays,
+        ).content()
+        assertNotNull(SiblingWelcome.parse(badSwContent))
+        val badInnerJson = Event(
+            id = "33".repeat(32),
+            pubKey = b.owner,
+            createdAt = captured.createdAt,
+            kind = 461,
+            tags = emptyArray(),
+            content = badSwContent,
+            sig = "00".repeat(64),
+        ).toJson()
+        a.stores.savePendingSiblingWelcome(
+            PendingSiblingWelcome(
+                key = captured.key,
+                groupId = dgId,
+                senderSlot = slotB,
+                innerEventJson = badInnerJson,
+                senderLeafIndex = captured.senderLeafIndex,
+                epoch = captured.epoch,
+                createdAt = captured.createdAt,
+            ),
+        )
+
+        a.router.flushPendingSiblingWelcomes()
+        assertEquals(1, a.stores.loadPendingSiblingWelcomes().size)
+        assertTrue(a.stores.privateKeyPackages.load()!!.issued.any { it.ref == sw.keyPackageRef })
+        assertNull(a.db.chatRoomDao().findChatRoomById(roomId))
     }
 }

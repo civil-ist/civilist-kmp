@@ -165,16 +165,67 @@ class RoutedMlsGroupStateStore(
 
     override suspend fun save(nostrGroupId: String, state: ByteArray, advanceRollbackEpoch: Boolean) {
         withStateMutationLock {
-            checkActive()
-            val activeRoom = activeOwnRoomExists(nostrGroupId)
-            val device = deviceExists(nostrGroupId)
-            val isDeviceState = SiblingRoomMaterializer.isDeviceGroupMlsState(state)
-            if (device && !isDeviceState) {
-                val migrated = try {
+            saveUnlocked(nostrGroupId, state, advanceRollbackEpoch)
+        }
+    }
+
+    internal suspend fun saveAtomicWith(
+        nostrGroupId: String,
+        state: ByteArray,
+        advanceRollbackEpoch: Boolean,
+        beforeSaveInTransaction: suspend () -> Unit,
+    ) {
+        withStateMutationLock {
+            database.withMonotonicStateAdvance {
+                beforeSaveInTransaction()
+                saveUnlocked(nostrGroupId, state, advanceRollbackEpoch)
+            }
+        }
+    }
+
+    private suspend fun saveUnlocked(nostrGroupId: String, state: ByteArray, advanceRollbackEpoch: Boolean) {
+        checkActive()
+        val activeRoom = activeOwnRoomExists(nostrGroupId)
+        val device = deviceExists(nostrGroupId)
+        val isDeviceState = SiblingRoomMaterializer.isDeviceGroupMlsState(state)
+        if (device && !isDeviceState) {
+            val migrated = try {
+                beforeMaterializeForTest?.invoke(nostrGroupId)
+                onMigrateMisfiledRoom?.invoke(nostrGroupId, state) == true &&
+                    activeOwnRoomExists(nostrGroupId) &&
+                    !deviceExists(nostrGroupId)
+            } catch (e: CancellationException) {
+                recordRejectedMaterialization(nostrGroupId, forceEvict = true)
+                throw e
+            } catch (t: Throwable) {
+                recordRejectedMaterialization(nostrGroupId, forceEvict = true)
+                throw t
+            }
+            if (!migrated) {
+                recordRejectedMaterialization(nostrGroupId, forceEvict = true)
+                error("Refusing to leave ordinary room $nostrGroupId in hidden device storage")
+            }
+            clearRejectedMaterialization(nostrGroupId)
+            return
+        }
+        check(!(activeRoom && device)) { "Group $nostrGroupId has both room and hidden device state" }
+        when {
+            device -> {
+                devices.save(nostrGroupId, state)
+                clearRejectedMaterialization(nostrGroupId)
+            }
+            activeRoom -> {
+                rooms.save(nostrGroupId, state, advanceRollbackEpoch)
+                clearRejectedMaterialization(nostrGroupId)
+            }
+            isDeviceState -> {
+                devices.save(nostrGroupId, state)
+                clearRejectedMaterialization(nostrGroupId)
+            }
+            else -> {
+                val materialized = try {
                     beforeMaterializeForTest?.invoke(nostrGroupId)
-                    onMigrateMisfiledRoom?.invoke(nostrGroupId, state) == true &&
-                        activeOwnRoomExists(nostrGroupId) &&
-                        !deviceExists(nostrGroupId)
+                    onMaterializeJoinedRoom?.invoke(nostrGroupId, state) == true && activeOwnRoomExists(nostrGroupId)
                 } catch (e: CancellationException) {
                     recordRejectedMaterialization(nostrGroupId, forceEvict = true)
                     throw e
@@ -182,44 +233,11 @@ class RoutedMlsGroupStateStore(
                     recordRejectedMaterialization(nostrGroupId, forceEvict = true)
                     throw t
                 }
-                if (!migrated) {
+                if (!materialized) {
                     recordRejectedMaterialization(nostrGroupId, forceEvict = true)
-                    error("Refusing to leave ordinary room $nostrGroupId in hidden device storage")
+                    error("Refusing to persist joined room $nostrGroupId without an ordinary ChatRoom row")
                 }
                 clearRejectedMaterialization(nostrGroupId)
-                return@withStateMutationLock
-            }
-            check(!(activeRoom && device)) { "Group $nostrGroupId has both room and hidden device state" }
-            when {
-                device -> {
-                    devices.save(nostrGroupId, state)
-                    clearRejectedMaterialization(nostrGroupId)
-                }
-                activeRoom -> {
-                    rooms.save(nostrGroupId, state, advanceRollbackEpoch)
-                    clearRejectedMaterialization(nostrGroupId)
-                }
-                isDeviceState -> {
-                    devices.save(nostrGroupId, state)
-                    clearRejectedMaterialization(nostrGroupId)
-                }
-                else -> {
-                    val materialized = try {
-                        beforeMaterializeForTest?.invoke(nostrGroupId)
-                        onMaterializeJoinedRoom?.invoke(nostrGroupId, state) == true && activeOwnRoomExists(nostrGroupId)
-                    } catch (e: CancellationException) {
-                        recordRejectedMaterialization(nostrGroupId, forceEvict = true)
-                        throw e
-                    } catch (t: Throwable) {
-                        recordRejectedMaterialization(nostrGroupId, forceEvict = true)
-                        throw t
-                    }
-                    if (!materialized) {
-                        recordRejectedMaterialization(nostrGroupId, forceEvict = true)
-                        error("Refusing to persist joined room $nostrGroupId without an ordinary ChatRoom row")
-                    }
-                    clearRejectedMaterialization(nostrGroupId)
-                }
             }
         }
     }
@@ -230,16 +248,18 @@ class RoutedMlsGroupStateStore(
         checkActive()
         val evictionCtx = coroutineContext[RejectedEvictionContext]
         if (evictionCtx != null && evictionCtx.routingId.equals(nostrGroupId, ignoreCase = true)) {
-            stateMutationMutex.withLock {
+            val isStale = stateMutationMutex.withLock {
                 val currentRejection = currentRejectedMaterialization(nostrGroupId)
                 if (currentRejection == null || currentRejection.generation != evictionCtx.expectedGeneration) {
                     evictionCtx.staleEviction = true
+                    true
                 } else {
-                    if (evictionCtx.allowReAdopt && activeOwnRoomExists(nostrGroupId)) {
-                        evictionCtx.foundPersistedRoom = true
-                    }
                     clearRejectedMaterialization(nostrGroupId, expectedGeneration = evictionCtx.expectedGeneration)
+                    false
                 }
+            }
+            if (!isStale && evictionCtx.allowReAdopt && activeOwnRoomExists(nostrGroupId)) {
+                evictionCtx.foundPersistedRoom = true
             }
             return
         }

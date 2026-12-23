@@ -14,6 +14,7 @@ import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.mls.group.RetainedEpochSecrets
 import com.vitorpamplona.mls.messages.MlsKeyPackage
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.sync.Mutex
@@ -43,6 +44,7 @@ data class PendingInboundLinkWelcome(
 data class PendingSiblingWelcome(
     val key: String,
     val groupId: String,
+    val senderSlot: HexKey,
     val innerEventJson: String,
     val senderLeafIndex: Int,
     val epoch: Long,
@@ -63,6 +65,7 @@ class DeviceGroupStores(
     private val pendingSiblingWelcomeMutex = Mutex()
     internal var beforeTrustSaveHookForTest: (() -> Unit)? = null
     internal var beforeInboundWelcomeSaveHookForTest: (() -> Unit)? = null
+    internal var beforePendingSiblingWelcomeSaveForTest: ((PendingSiblingWelcome) -> Unit)? = null
 
     private fun checkActive() = check(active()) { "The profile's Marmot engine has been retired" }
 
@@ -274,27 +277,47 @@ class DeviceGroupStores(
     suspend fun loadPendingSiblingWelcomes(): List<PendingSiblingWelcome> =
         loadBlob(PENDING_SIBLING_WELCOMES)?.let(::decodePendingSiblingWelcomes).orEmpty()
 
+    suspend fun hasPendingSiblingWelcomeCapacityFor(estimatedPayloadBytes: Int): Boolean {
+        val raw = loadBlob(PENDING_SIBLING_WELCOMES)
+        val needed = estimatedPayloadBytes.coerceAtLeast(0) + PENDING_SIBLING_WELCOME_OVERHEAD_BYTES
+        if (raw == null) return needed <= MAX_SNAPSHOT_BYTES
+        val current = decodePendingSiblingWelcomes(raw)
+        if (current.size >= MAX_SNAPSHOT_ITEMS) return false
+        return raw.size + needed <= MAX_SNAPSHOT_BYTES
+    }
+
     suspend fun savePendingSiblingWelcome(entry: PendingSiblingWelcome) {
         checkActive()
-        val normalized = entry.copy(groupId = entry.groupId.lowercase())
-        pendingSiblingWelcomeMutex.withLock {
-            checkActive()
-            val updated = loadPendingSiblingWelcomes().filterNot { it.key == normalized.key } + normalized
-            require(updated.size <= MAX_SNAPSHOT_ITEMS) {
-                "Too many pending sibling Welcomes: ${updated.size}"
+        val normalized = entry.copy(
+            groupId = entry.groupId.lowercase(),
+            senderSlot = entry.senderSlot.lowercase(),
+        )
+        database.withMonotonicStateAdvance {
+            pendingSiblingWelcomeMutex.withLock {
+                checkActive()
+                beforePendingSiblingWelcomeSaveForTest?.invoke(normalized)
+                val updated = loadPendingSiblingWelcomes().filterNot { it.key == normalized.key } + normalized
+                require(updated.size <= MAX_SNAPSHOT_ITEMS) {
+                    "Too many pending sibling Welcomes: ${updated.size}"
+                }
+                database.marmotDeviceGroupBlobDao().upsert(
+                    MarmotDeviceGroupBlob(owner, PENDING_SIBLING_WELCOMES, encodePendingSiblingWelcomes(updated)),
+                )
             }
-            saveBlob(PENDING_SIBLING_WELCOMES, encodePendingSiblingWelcomes(updated))
         }
     }
 
     suspend fun removePendingSiblingWelcome(key: String) {
         checkActive()
-        pendingSiblingWelcomeMutex.withLock {
-            checkActive()
-            val current = loadPendingSiblingWelcomes()
-            val remaining = current.filterNot { it.key == key }
-            if (remaining.size == current.size) return
-            database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+        database.withMonotonicStateAdvance(
+            shouldAdvance = { it },
+            requireVerifiedScrubBeforeFinalize = true,
+        ) {
+            pendingSiblingWelcomeMutex.withLock {
+                checkActive()
+                val current = loadPendingSiblingWelcomes()
+                val remaining = current.filterNot { it.key == key }
+                if (remaining.size == current.size) return@withLock false
                 val blobDao = database.marmotDeviceGroupBlobDao()
                 if (remaining.isEmpty()) {
                     blobDao.deleteIgnoringOwnerCase(owner, PENDING_SIBLING_WELCOMES)
@@ -303,17 +326,22 @@ class DeviceGroupStores(
                         MarmotDeviceGroupBlob(owner, PENDING_SIBLING_WELCOMES, encodePendingSiblingWelcomes(remaining)),
                     )
                 }
+                true
             }
         }
     }
 
     suspend fun clearPendingSiblingWelcomes() {
         checkActive()
-        pendingSiblingWelcomeMutex.withLock {
-            checkActive()
-            if (loadBlob(PENDING_SIBLING_WELCOMES) == null) return
-            database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+        database.withMonotonicStateAdvance(
+            shouldAdvance = { it },
+            requireVerifiedScrubBeforeFinalize = true,
+        ) {
+            pendingSiblingWelcomeMutex.withLock {
+                checkActive()
+                if (loadBlob(PENDING_SIBLING_WELCOMES) == null) return@withLock false
                 database.marmotDeviceGroupBlobDao().deleteIgnoringOwnerCase(owner, PENDING_SIBLING_WELCOMES)
+                true
             }
         }
     }
@@ -525,6 +553,7 @@ class DeviceGroupStores(
         private const val RETAINED_EPOCHS_VERSION = 1
         private const val MAX_SNAPSHOT_ITEMS = 4096
         private const val MAX_RETAINED_EPOCHS = 64
+        private const val PENDING_SIBLING_WELCOME_OVERHEAD_BYTES = 512
         internal const val MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
 
         private fun retainedEpochsBlobName(groupId: String): String = "$RETAINED_EPOCHS_PREFIX${groupId.lowercase()}"
@@ -701,10 +730,12 @@ class DeviceGroupStores(
             entries.forEach { entry ->
                 require(entry.key.isNotEmpty()) { "Pending sibling Welcome key is empty" }
                 require(entry.groupId.isNotEmpty()) { "Pending sibling Welcome groupId is empty" }
+                require(entry.senderSlot.isNotEmpty()) { "Pending sibling Welcome senderSlot is empty" }
                 require(entry.senderLeafIndex >= 0) { "Invalid pending sibling Welcome senderLeafIndex: ${entry.senderLeafIndex}" }
                 require(Event.fromJsonOrNull(entry.innerEventJson) != null) { "Pending sibling Welcome is not a valid Event JSON" }
                 writer.putOpaque2(entry.key.encodeToByteArray())
                 writer.putOpaque2(entry.groupId.lowercase().encodeToByteArray())
+                writer.putOpaque2(entry.senderSlot.lowercase().encodeToByteArray())
                 writer.putOpaque4(entry.innerEventJson.encodeToByteArray())
                 writer.putUint32(entry.senderLeafIndex.toLong())
                 writer.putUint64(entry.epoch)
@@ -732,17 +763,20 @@ class DeviceGroupStores(
             val entries = List(count) {
                 val key = reader.readOpaque2().decodeToString()
                 val groupId = reader.readOpaque2().decodeToString().lowercase()
+                val senderSlot = reader.readOpaque2().decodeToString().lowercase()
                 val innerEventJson = reader.readOpaque4().decodeToString()
                 val senderLeafIndex = reader.readUint32().toInt()
                 val epoch = reader.readUint64()
                 val createdAt = reader.readUint64()
                 require(key.isNotEmpty()) { "Pending sibling Welcome key is empty" }
                 require(groupId.isNotEmpty()) { "Pending sibling Welcome groupId is empty" }
+                require(senderSlot.isNotEmpty()) { "Pending sibling Welcome senderSlot is empty" }
                 require(senderLeafIndex >= 0) { "Invalid pending sibling Welcome senderLeafIndex: $senderLeafIndex" }
                 require(Event.fromJsonOrNull(innerEventJson) != null) { "Pending sibling Welcome is not a valid Event JSON" }
                 PendingSiblingWelcome(
                     key = key,
                     groupId = groupId,
+                    senderSlot = senderSlot,
                     innerEventJson = innerEventJson,
                     senderLeafIndex = senderLeafIndex,
                     epoch = epoch,
