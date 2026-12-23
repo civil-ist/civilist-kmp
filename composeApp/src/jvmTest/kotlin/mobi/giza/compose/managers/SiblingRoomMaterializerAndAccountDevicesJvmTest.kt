@@ -2,6 +2,7 @@ package mobi.giza.compose.managers
 
 import androidx.room3.Room
 import com.vitorpamplona.crypto.random.RandomInstance
+import com.vitorpamplona.crypto.sha2.sha256
 import com.vitorpamplona.marmot.GroupEventResult
 import com.vitorpamplona.marmot.WelcomeResult
 import com.vitorpamplona.marmot.appComponents.AccountDevicesV1
@@ -3957,6 +3958,243 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             assertContentEquals(expectedLarge[idx].first, snap.state)
             assertContentEquals(expectedLarge[idx].second, assertNotNull(snap.convergenceWindow))
         }
+        dev.stores.preflightRecovery()
+    }
+
+    @Test
+    fun legacyQuarantinedMisfiledBlobsMigrateTransactionallyToContentAddressedRecords() = runBlocking<Unit> {
+        val account = KeyPair()
+        val owner = account.pubKey.toHexKey()
+        val dev = Device(account)
+        seedOwnerProfile(dev.db, owner, "LegacyQuarantine")
+
+        val activeRoomId = "a1".repeat(32)
+        val activeRoomGroup = MarmotGroupFactory.create(
+            creator = account,
+            roomId = activeRoomId,
+            name = "Active Room",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        dev.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = activeRoomId,
+                userPublicKey = owner,
+                subject = "Active Room",
+                description = null,
+                mlsGroupState = activeRoomGroup.group.saveState().encodeTls().toHex(),
+                joinedGroupAt = Instant.fromEpochSeconds(1_700_000_000L),
+            ),
+        )
+        dev.db.marmotRoutingDao().upsert(MarmotRouting(activeRoomGroup.routingId, activeRoomId))
+
+        // Unrelated ordinary room that must survive boot alongside legacy migration.
+        val unrelatedRoomId = "a2".repeat(32)
+        val unrelatedGroup = MarmotGroupFactory.create(
+            creator = account,
+            roomId = unrelatedRoomId,
+            name = "Unrelated Room",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        dev.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = unrelatedRoomId,
+                userPublicKey = owner,
+                subject = "Unrelated Room",
+                description = null,
+                mlsGroupState = unrelatedGroup.group.saveState().encodeTls().toHex(),
+                joinedGroupAt = Instant.fromEpochSeconds(1_700_000_000L),
+            ),
+        )
+        dev.db.marmotRoutingDao().upsert(MarmotRouting(unrelatedGroup.routingId, unrelatedRoomId))
+
+        fun writeSnapshotBody(
+            writer: TlsWriter,
+            stateBytes: ByteArray,
+            ratchet: ByteArray?,
+            convWindow: ByteArray?,
+            retained: List<ByteArray>,
+        ) {
+            writer.putOpaque4(stateBytes)
+            if (ratchet != null) {
+                writer.putUint16(1)
+                writer.putOpaque4(ratchet)
+            } else {
+                writer.putUint16(0)
+            }
+            if (convWindow != null) {
+                writer.putUint16(1)
+                writer.putOpaque4(convWindow)
+            } else {
+                writer.putUint16(0)
+            }
+            writer.putUint32(retained.size.toLong())
+            retained.forEach { writer.putOpaque4(it) }
+        }
+
+        fun retainedFor(epoch: Long, fill: Byte) = TlsWriter().apply {
+            RetainedEpochSecrets(
+                epoch = epoch,
+                senderDataSecret = ByteArray(0),
+                encryptionSecret = ByteArray(0),
+                leafCount = 1,
+                exporterSecret = ByteArray(32) { fill },
+            ).encodeTls(this)
+        }.toByteArray()
+
+        // (a) Round-9 bare v1 blob with ratchet, convergenceWindow, and 4-entry A -> B -> A retainedEpochs.
+        val misfiledA = MarmotGroupFactory.create(
+            creator = account,
+            roomId = "a3".repeat(32),
+            name = "Misfiled Legacy A",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val routingIdA = misfiledA.routingId.lowercase()
+        val stateA0 = misfiledA.group.saveState().encodeTls()
+        val ratchetA = OwnSenderRatchet(
+            epoch = 0L,
+            leafIndex = 0,
+            treeBinder = ByteArray(32) { 0x31 },
+            handshakeSecret = ByteArray(32) { 0x32 },
+            handshakeGeneration = 1,
+            applicationSecret = ByteArray(32) { 0x33 },
+            applicationGeneration = 4,
+        ).encodeTls()
+        val convA = TlsWriter().apply {
+            putUint8(1)
+            putUint16(0)
+            putUint16(0)
+        }.toByteArray()
+        val ret1a = retainedFor(1L, 0x41)
+        val ret1b = retainedFor(1L, 0x42)
+        val ret2 = retainedFor(2L, 0x43)
+        val rewindA = listOf(ret1a, ret1b, ret1a, ret2)
+        val legacyV1Bytes = TlsWriter().apply {
+            putUint16(1)
+            putOpaque2(routingIdA.encodeToByteArray())
+            writeSnapshotBody(this, stateA0, ratchetA, convA, rewindA)
+        }.toByteArray()
+        dev.db.marmotDeviceGroupBlobDao().upsert(
+            MarmotDeviceGroupBlob(
+                ownerPublicKey = owner,
+                name = "quarantined_misfiled_room:$routingIdA",
+                bytes = legacyV1Bytes,
+            ),
+        )
+
+        // (b) Round-10 bare v2 blob (epochs 2 and 0) coexisting with an existing epoch-3 content-addressed blob.
+        val misfiledB = MarmotGroupFactory.create(
+            creator = account,
+            roomId = "a4".repeat(32),
+            name = "Misfiled Legacy B",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val routingIdB = misfiledB.routingId.lowercase()
+        val stateB0 = misfiledB.group.saveState().encodeTls()
+        misfiledB.group.commit()
+        misfiledB.group.commit()
+        val stateB2 = misfiledB.group.saveState().encodeTls()
+        misfiledB.group.commit()
+        val stateB3 = misfiledB.group.saveState().encodeTls()
+
+        val epoch3BlobBytes = TlsWriter().apply {
+            putUint16(1)
+            putOpaque2(routingIdB.encodeToByteArray())
+            writeSnapshotBody(this, stateB3, null, null, emptyList())
+        }.toByteArray()
+        val digestB3 = sha256(epoch3BlobBytes).toHex().lowercase()
+        dev.db.marmotDeviceGroupBlobDao().upsert(
+            MarmotDeviceGroupBlob(
+                ownerPublicKey = owner,
+                name = "quarantined_misfiled_room:$routingIdB:$digestB3",
+                bytes = epoch3BlobBytes,
+            ),
+        )
+
+        val legacyV2Bytes = TlsWriter().apply {
+            putUint16(2)
+            putOpaque2(routingIdB.encodeToByteArray())
+            putUint32(2L)
+            writeSnapshotBody(this, stateB2, null, null, listOf(ret2))
+            writeSnapshotBody(this, stateB0, null, null, emptyList())
+        }.toByteArray()
+        dev.db.marmotDeviceGroupBlobDao().upsert(
+            MarmotDeviceGroupBlob(
+                ownerPublicKey = owner,
+                name = "quarantined_misfiled_room:$routingIdB",
+                bytes = legacyV2Bytes,
+            ),
+        )
+
+        // (c) Boot succeeds, preserves active + unrelated rooms, deletes bare legacy blobs, and migrates to content-addressed records.
+        dev.boot("LegacyQuarantineBoot")
+        assertNotNull(dev.db.chatRoomDao().findChatRoomById(activeRoomId))
+        assertNotNull(dev.db.chatRoomDao().findChatRoomById(unrelatedRoomId))
+        assertNotNull(dev.engine.groupFor(activeRoomGroup.routingId))
+        assertNotNull(dev.engine.groupFor(unrelatedGroup.routingId))
+        assertNull(dev.db.marmotDeviceGroupBlobDao().get(owner, "quarantined_misfiled_room:$routingIdA"))
+        assertNull(dev.db.marmotDeviceGroupBlobDao().get(owner, "quarantined_misfiled_room:$routingIdB"))
+
+        val loadedA = assertNotNull(dev.stores.loadQuarantinedMisfiledRoom(routingIdA))
+        assertEquals(1, loadedA.snapshots.size)
+        val snapA = loadedA.snapshots.single()
+        assertContentEquals(stateA0, snapA.state)
+        assertContentEquals(ratchetA, assertNotNull(snapA.senderRatchet))
+        assertContentEquals(convA, assertNotNull(snapA.convergenceWindow))
+        assertEquals(rewindA.size, snapA.retainedEpochs.size)
+        rewindA.indices.forEach { idx ->
+            assertContentEquals(rewindA[idx], snapA.retainedEpochs[idx])
+        }
+        val blobsA = dev.db.marmotDeviceGroupBlobDao().getByNameRange(
+            owner,
+            "quarantined_misfiled_room:$routingIdA:",
+            "quarantined_misfiled_room:$routingIdA;",
+        )
+        assertEquals(1, blobsA.size)
+        assertEquals("quarantined_misfiled_room:$routingIdA:${snapA.digest}", blobsA.single().name)
+        assertEquals(snapA.digest, sha256(blobsA.single().bytes).toHex().lowercase())
+
+        val loadedB = assertNotNull(dev.stores.loadQuarantinedMisfiledRoom(routingIdB))
+        assertEquals(listOf(3L, 2L, 0L), loadedB.snapshots.map { it.epoch })
+        val blobsB = dev.db.marmotDeviceGroupBlobDao().getByNameRange(
+            owner,
+            "quarantined_misfiled_room:$routingIdB:",
+            "quarantined_misfiled_room:$routingIdB;",
+        )
+        assertEquals(3, blobsB.size)
+        assertEquals(
+            loadedB.snapshots.map { "quarantined_misfiled_room:$routingIdB:${it.digest}" }.toSet(),
+            blobsB.map { it.name }.toSet(),
+        )
+        blobsB.forEach { blob ->
+            val digestFromName = blob.name.substringAfterLast(':')
+            assertEquals(digestFromName, sha256(blob.bytes).toHex().lowercase())
+        }
+
+        // (d) Bare legacy blob whose internal routingId mismatches its name suffix fails closed without deletion.
+        val wrongSuffix = "ff".repeat(32)
+        val mismatchName = "quarantined_misfiled_room:$wrongSuffix"
+        dev.db.marmotDeviceGroupBlobDao().upsert(
+            MarmotDeviceGroupBlob(
+                ownerPublicKey = owner,
+                name = mismatchName,
+                bytes = legacyV1Bytes,
+            ),
+        )
+        assertFailsWith<IllegalArgumentException> { dev.stores.preflightRecovery() }
+        assertNotNull(dev.db.marmotDeviceGroupBlobDao().get(owner, mismatchName))
+        dev.db.marmotDeviceGroupBlobDao().delete(owner, mismatchName)
         dev.stores.preflightRecovery()
     }
 }

@@ -525,14 +525,17 @@ class DeviceGroupStores(
 
     internal suspend fun loadQuarantinedMisfiledRoom(routingId: HexKey): QuarantinedMisfiledRoom? {
         val normalized = routingId.lowercase()
-        val blobs = database.marmotDeviceGroupBlobDao().getByNameRange(
+        val blobDao = database.marmotDeviceGroupBlobDao()
+        val blobs = blobDao.getByNameRange(
             owner,
             "$QUARANTINED_MISFILED_PREFIX$normalized:",
             "$QUARANTINED_MISFILED_PREFIX$normalized;",
         )
-        if (blobs.isEmpty()) return null
+        val legacyBlobs = blobDao.getIgnoringOwnerCase(owner, "$QUARANTINED_MISFILED_PREFIX$normalized")
+        if (blobs.isEmpty() && legacyBlobs.isEmpty()) return null
         val seenKeys = hashSetOf<String>()
-        val snapshots = blobs.map { blob ->
+        val snapshotsByDigest = linkedMapOf<String, QuarantinedMisfiledSnapshot>()
+        for (blob in blobs) {
             val (groupId, digest) = parseQuarantinedMisfiledSuffix(blob.name)
             require(groupId == normalized) {
                 "Quarantined misfiled routingId mismatch: $groupId != $normalized"
@@ -540,15 +543,28 @@ class DeviceGroupStores(
             check(seenKeys.add("$groupId:$digest")) {
                 "Duplicate case-variant quarantined misfiled blobs for $groupId:$digest"
             }
-            decodeQuarantinedMisfiledSnapshot(
+            snapshotsByDigest[digest] = decodeQuarantinedMisfiledSnapshot(
                 bytes = blob.bytes,
                 expectedRoutingId = groupId,
                 expectedDigest = digest,
             )
         }
+        check(legacyBlobs.size <= 1) {
+            "Duplicate case-variant legacy quarantined misfiled blobs for $normalized"
+        }
+        legacyBlobs.forEach { legacyBlob ->
+            decodeLegacyQuarantinedMisfiledRoom(
+                bytes = legacyBlob.bytes,
+                expectedRoutingId = normalized,
+            ).forEach { (snapshot, _) ->
+                if (snapshot.digest !in snapshotsByDigest) {
+                    snapshotsByDigest[snapshot.digest] = snapshot
+                }
+            }
+        }
         return QuarantinedMisfiledRoom(
             routingId = normalized,
-            snapshots = sortQuarantinedSnapshots(snapshots),
+            snapshots = sortQuarantinedSnapshots(snapshotsByDigest.values.toList()),
         )
     }
 
@@ -649,21 +665,39 @@ class DeviceGroupStores(
             QUARANTINED_MISFILED_PREFIX_END,
         )
         val seenQuarantinedKeys = hashSetOf<String>()
+        val seenLegacyQuarantinedGroups = hashSetOf<String>()
         val nonCanonicalQuarantinedBlobs = mutableListOf<MarmotDeviceGroupBlob>()
+        val legacyQuarantinedBlobs = mutableListOf<LegacyQuarantinedMigration>()
         for (blob in quarantinedBlobs) {
-            val (normalizedGroupId, normalizedDigest) = parseQuarantinedMisfiledSuffix(blob.name)
-            val canonicalKey = "$normalizedGroupId:$normalizedDigest"
-            check(seenQuarantinedKeys.add(canonicalKey)) {
-                "Duplicate case-variant quarantined misfiled blobs for $canonicalKey"
-            }
-            decodeQuarantinedMisfiledSnapshot(
-                bytes = blob.bytes,
-                expectedRoutingId = normalizedGroupId,
-                expectedDigest = normalizedDigest,
-            )
             val suffix = blob.name.removePrefix(QUARANTINED_MISFILED_PREFIX)
-            if (blob.ownerPublicKey != owner || suffix != canonicalKey) {
-                nonCanonicalQuarantinedBlobs += blob
+            if (':' !in suffix) {
+                require(suffix.isNotEmpty()) { "Invalid quarantined misfiled blob name: ${blob.name}" }
+                val normalizedGroupId = suffix.lowercase()
+                check(seenLegacyQuarantinedGroups.add(normalizedGroupId)) {
+                    "Duplicate case-variant legacy quarantined misfiled blobs for $normalizedGroupId"
+                }
+                legacyQuarantinedBlobs += LegacyQuarantinedMigration(
+                    blob = blob,
+                    routingId = normalizedGroupId,
+                    entries = decodeLegacyQuarantinedMisfiledRoom(
+                        bytes = blob.bytes,
+                        expectedRoutingId = normalizedGroupId,
+                    ),
+                )
+            } else {
+                val (normalizedGroupId, normalizedDigest) = parseQuarantinedMisfiledSuffix(blob.name)
+                val canonicalKey = "$normalizedGroupId:$normalizedDigest"
+                check(seenQuarantinedKeys.add(canonicalKey)) {
+                    "Duplicate case-variant quarantined misfiled blobs for $canonicalKey"
+                }
+                decodeQuarantinedMisfiledSnapshot(
+                    bytes = blob.bytes,
+                    expectedRoutingId = normalizedGroupId,
+                    expectedDigest = normalizedDigest,
+                )
+                if (blob.ownerPublicKey != owner || suffix != canonicalKey) {
+                    nonCanonicalQuarantinedBlobs += blob
+                }
             }
         }
 
@@ -672,6 +706,7 @@ class DeviceGroupStores(
                 legacyKnownBlobs.isNotEmpty() ||
                 nonCanonicalRetainedBlobs.isNotEmpty() ||
                 nonCanonicalQuarantinedBlobs.isNotEmpty() ||
+                legacyQuarantinedBlobs.isNotEmpty() ||
                 nonCanonicalStates.isNotEmpty() ||
                 misfiledOrdinaryStates.isNotEmpty() ||
                 groupsNeedingLegacyCanonicalization.isNotEmpty()
@@ -679,6 +714,32 @@ class DeviceGroupStores(
         ) {
             checkActive()
             database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+                legacyQuarantinedBlobs.forEach { legacy ->
+                    legacy.entries.forEach { (snapshot, encoded) ->
+                        val canonicalKey = "${legacy.routingId}:${snapshot.digest}"
+                        val canonicalName = quarantinedMisfiledBlobName(legacy.routingId, snapshot.digest)
+                        nonCanonicalQuarantinedBlobs
+                            .filter {
+                                val (g, d) = parseQuarantinedMisfiledSuffix(it.name)
+                                "$g:$d" == canonicalKey
+                            }
+                            .forEach { blobDao.deleteIgnoringOwnerCase(owner, it.name) }
+                        nonCanonicalQuarantinedBlobs.removeAll {
+                            val (g, d) = parseQuarantinedMisfiledSuffix(it.name)
+                            "$g:$d" == canonicalKey
+                        }
+                        blobDao.deleteIgnoringOwnerCase(owner, canonicalName)
+                        blobDao.upsert(
+                            MarmotDeviceGroupBlob(
+                                ownerPublicKey = owner,
+                                name = canonicalName,
+                                bytes = encoded,
+                            ),
+                        )
+                    }
+                    blobDao.deleteIgnoringOwnerCase(owner, legacy.blob.name)
+                    logger.w("Migrated legacy quarantined misfiled room ${legacy.routingId} (${legacy.entries.size} snapshots) to content-addressed blobs")
+                }
                 for (misfiled in misfiledOrdinaryStates) {
                     val normalizedGroupId = misfiled.nostrGroupId.lowercase()
                     val stateBytes = checkNotNull(misfiled.state)
@@ -811,6 +872,12 @@ class DeviceGroupStores(
         relayProvider = relayProvider,
     )
 
+    private class LegacyQuarantinedMigration(
+        val blob: MarmotDeviceGroupBlob,
+        val routingId: HexKey,
+        val entries: List<Pair<QuarantinedMisfiledSnapshot, ByteArray>>,
+    )
+
     companion object {
         private const val TRUST = "trust"
         private const val PRIVATE_KEY_PACKAGES = "private_key_packages"
@@ -831,6 +898,8 @@ class DeviceGroupStores(
         private const val PENDING_APP_EVENTS_VERSION = 2
         private const val EPOCH_LEAF_SLOTS_VERSION = 1
         private const val QUARANTINED_MISFILED_VERSION = 1
+        private const val LEGACY_QUARANTINED_MISFILED_V2_VERSION = 2
+        private const val LEGACY_MAX_QUARANTINED_SNAPSHOTS = 16
         private const val MAX_PENDING_INBOUND_LINK_WELCOMES = 8
         private const val RETAINED_EPOCHS_VERSION = 1
         private const val MAX_SNAPSHOT_ITEMS = 4096
@@ -894,6 +963,38 @@ class DeviceGroupStores(
             b.digest.compareTo(a.digest)
         }
 
+        private fun serializeQuarantinedMisfiledSnapshotV1(
+            normalizedRoutingId: String,
+            stateBytes: ByteArray,
+            senderRatchet: ByteArray?,
+            convergenceWindow: ByteArray?,
+            retainedEpochs: List<ByteArray>,
+        ): ByteArray {
+            val writer = TlsWriter()
+            writer.putUint16(QUARANTINED_MISFILED_VERSION)
+            writer.putOpaque2(normalizedRoutingId.encodeToByteArray())
+            writer.putOpaque4(stateBytes)
+            if (senderRatchet != null) {
+                writer.putUint16(1)
+                writer.putOpaque4(senderRatchet)
+            } else {
+                writer.putUint16(0)
+            }
+            if (convergenceWindow != null) {
+                writer.putUint16(1)
+                writer.putOpaque4(convergenceWindow)
+            } else {
+                writer.putUint16(0)
+            }
+            writer.putUint32(retainedEpochs.size.toLong())
+            retainedEpochs.forEach { writer.putOpaque4(it) }
+            return writer.toByteArray().also {
+                require(it.size <= MAX_QUARANTINED_MISFILED_BYTES) {
+                    "Quarantined misfiled snapshot exceeds maximum size: ${it.size}"
+                }
+            }
+        }
+
         private fun encodeQuarantinedMisfiledSnapshot(
             routingId: HexKey,
             stateBytes: ByteArray,
@@ -922,54 +1023,20 @@ class DeviceGroupStores(
             retainedEpochs.forEach { retained ->
                 retainedEpochNumber(retained)
             }
-            val writer = TlsWriter()
-            writer.putUint16(QUARANTINED_MISFILED_VERSION)
-            writer.putOpaque2(normalizedRoutingId.encodeToByteArray())
-            writer.putOpaque4(stateBytes)
-            if (senderRatchet != null) {
-                writer.putUint16(1)
-                writer.putOpaque4(senderRatchet)
-            } else {
-                writer.putUint16(0)
-            }
-            if (convergenceWindow != null) {
-                writer.putUint16(1)
-                writer.putOpaque4(convergenceWindow)
-            } else {
-                writer.putUint16(0)
-            }
-            writer.putUint32(retainedEpochs.size.toLong())
-            retainedEpochs.forEach { writer.putOpaque4(it) }
-            return writer.toByteArray().also {
-                require(it.size <= MAX_QUARANTINED_MISFILED_BYTES) {
-                    "Quarantined misfiled snapshot exceeds maximum size: ${it.size}"
-                }
-            }
+            return serializeQuarantinedMisfiledSnapshotV1(
+                normalizedRoutingId = normalizedRoutingId,
+                stateBytes = stateBytes,
+                senderRatchet = senderRatchet,
+                convergenceWindow = convergenceWindow,
+                retainedEpochs = retainedEpochs,
+            )
         }
 
-        private fun decodeQuarantinedMisfiledSnapshot(
-            bytes: ByteArray,
-            expectedRoutingId: String,
-            expectedDigest: String,
-        ): QuarantinedMisfiledSnapshot {
-            require(bytes.size <= MAX_QUARANTINED_MISFILED_BYTES) {
-                "Quarantined misfiled snapshot exceeds maximum size: ${bytes.size}"
-            }
-            val actualDigest = sha256(bytes).toHex().lowercase()
-            val normalizedDigest = expectedDigest.lowercase()
-            require(actualDigest == normalizedDigest) {
-                "Quarantined misfiled digest mismatch: $actualDigest != $normalizedDigest"
-            }
-            val reader = TlsReader(bytes)
-            require(reader.readUint16() == QUARANTINED_MISFILED_VERSION) {
-                "Unsupported quarantined misfiled snapshot"
-            }
-            val routingId = reader.readOpaque2().decodeToString().lowercase()
-            require(routingId.isNotEmpty()) { "Quarantined misfiled room routingId is empty" }
-            val normalizedExpectedRouting = expectedRoutingId.lowercase()
-            require(routingId == normalizedExpectedRouting) {
-                "Quarantined misfiled routingId mismatch: $routingId != $normalizedExpectedRouting"
-            }
+        private fun decodeQuarantinedSnapshotBody(
+            reader: TlsReader,
+            routingId: String,
+            knownDigest: String? = null,
+        ): Pair<QuarantinedMisfiledSnapshot, ByteArray> {
             val state = reader.readOpaque4()
             require(state.size <= MAX_SNAPSHOT_BYTES) {
                 "Quarantined misfiled state exceeds maximum size: ${state.size}"
@@ -1005,16 +1072,93 @@ class DeviceGroupStores(
             val retainedEpochs = List(retainedCount) {
                 reader.readOpaque4().also { retainedEpochNumber(it) }
             }
-            require(!reader.hasRemaining) { "Trailing data in quarantined misfiled snapshot" }
+            val encoded = if (knownDigest == null) {
+                serializeQuarantinedMisfiledSnapshotV1(
+                    normalizedRoutingId = routingId,
+                    stateBytes = state,
+                    senderRatchet = senderRatchet,
+                    convergenceWindow = convergenceWindow,
+                    retainedEpochs = retainedEpochs,
+                )
+            } else {
+                ByteArray(0)
+            }
+            val digest = knownDigest ?: sha256(encoded).toHex().lowercase()
             return QuarantinedMisfiledSnapshot(
                 routingId = routingId,
-                digest = actualDigest,
+                digest = digest,
                 epoch = decodedState.groupContext.epoch,
                 state = state,
                 senderRatchet = senderRatchet,
                 convergenceWindow = convergenceWindow,
                 retainedEpochs = retainedEpochs,
+            ) to encoded
+        }
+
+        private fun decodeQuarantinedMisfiledSnapshot(
+            bytes: ByteArray,
+            expectedRoutingId: String,
+            expectedDigest: String,
+        ): QuarantinedMisfiledSnapshot {
+            require(bytes.size <= MAX_QUARANTINED_MISFILED_BYTES) {
+                "Quarantined misfiled snapshot exceeds maximum size: ${bytes.size}"
+            }
+            val actualDigest = sha256(bytes).toHex().lowercase()
+            val normalizedDigest = expectedDigest.lowercase()
+            require(actualDigest == normalizedDigest) {
+                "Quarantined misfiled digest mismatch: $actualDigest != $normalizedDigest"
+            }
+            val reader = TlsReader(bytes)
+            require(reader.readUint16() == QUARANTINED_MISFILED_VERSION) {
+                "Unsupported quarantined misfiled snapshot"
+            }
+            val routingId = reader.readOpaque2().decodeToString().lowercase()
+            require(routingId.isNotEmpty()) { "Quarantined misfiled room routingId is empty" }
+            val normalizedExpectedRouting = expectedRoutingId.lowercase()
+            require(routingId == normalizedExpectedRouting) {
+                "Quarantined misfiled routingId mismatch: $routingId != $normalizedExpectedRouting"
+            }
+            val (snapshot, _) = decodeQuarantinedSnapshotBody(
+                reader = reader,
+                routingId = routingId,
+                knownDigest = actualDigest,
             )
+            require(!reader.hasRemaining) { "Trailing data in quarantined misfiled snapshot" }
+            return snapshot
+        }
+
+        private fun decodeLegacyQuarantinedMisfiledRoom(
+            bytes: ByteArray,
+            expectedRoutingId: String,
+        ): List<Pair<QuarantinedMisfiledSnapshot, ByteArray>> {
+            require(bytes.size <= MAX_QUARANTINED_MISFILED_BYTES) {
+                "Quarantined misfiled snapshot exceeds maximum size: ${bytes.size}"
+            }
+            val reader = TlsReader(bytes)
+            val version = reader.readUint16()
+            require(version == QUARANTINED_MISFILED_VERSION || version == LEGACY_QUARANTINED_MISFILED_V2_VERSION) {
+                "Unsupported quarantined misfiled snapshot"
+            }
+            val routingId = reader.readOpaque2().decodeToString().lowercase()
+            require(routingId.isNotEmpty()) { "Quarantined misfiled room routingId is empty" }
+            val normalizedExpectedRouting = expectedRoutingId.lowercase()
+            require(routingId == normalizedExpectedRouting) {
+                "Quarantined misfiled routingId mismatch: $routingId != $normalizedExpectedRouting"
+            }
+            val snapshotCount = if (version == QUARANTINED_MISFILED_VERSION) {
+                1
+            } else {
+                reader.readUint32().toInt().also {
+                    require(it in 1..LEGACY_MAX_QUARANTINED_SNAPSHOTS) {
+                        "Invalid quarantined misfiled snapshot count: $it"
+                    }
+                }
+            }
+            val entries = List(snapshotCount) {
+                decodeQuarantinedSnapshotBody(reader = reader, routingId = routingId)
+            }
+            require(!reader.hasRemaining) { "Trailing data in quarantined misfiled snapshot" }
+            return entries
         }
 
         internal fun validateConvergenceWindow(bytes: ByteArray) {
