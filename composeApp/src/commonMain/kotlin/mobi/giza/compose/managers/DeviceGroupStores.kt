@@ -1,5 +1,6 @@
 package mobi.giza.compose.managers
 
+import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupTrust
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupTrustStore
 import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupConfig
@@ -61,12 +62,21 @@ internal data class PendingDeviceGroupAppEvent(
     val createdAt: Long,
 )
 
+internal class QuarantinedMisfiledRoom(
+    val routingId: HexKey,
+    val state: ByteArray,
+    val senderRatchet: ByteArray?,
+    val convergenceWindow: ByteArray?,
+    val retainedEpochs: List<ByteArray>,
+)
+
 /** Encrypted, room-independent stores for one account's hidden device group. */
 class DeviceGroupStores(
     private val database: GizaDatabase,
     ownerPublicKey: String,
     private val active: () -> Boolean = { true },
 ) {
+    private val logger = Logger.withTag("DeviceGroupStores")
     private val owner = ownerPublicKey.lowercase()
     internal val ownerPublicKey: String
         get() = owner
@@ -489,6 +499,9 @@ class DeviceGroupStores(
         }
     }
 
+    internal suspend fun loadQuarantinedMisfiledRoom(routingId: HexKey): QuarantinedMisfiledRoom? =
+        loadBlob(quarantinedMisfiledBlobName(routingId))?.let(::decodeQuarantinedMisfiledRoom)
+
     /** Decode every recovery record before startup can replace it with fresh state. */
     suspend fun preflightRecovery(allowCanonicalizationWrite: Boolean = true) {
         val blobDao = database.marmotDeviceGroupBlobDao()
@@ -580,10 +593,31 @@ class DeviceGroupStores(
             }
         }
 
+        val quarantinedBlobs = blobDao.getByNameRange(
+            owner,
+            QUARANTINED_MISFILED_PREFIX,
+            QUARANTINED_MISFILED_PREFIX_END,
+        )
+        val seenQuarantinedGroups = hashSetOf<String>()
+        val nonCanonicalQuarantinedBlobs = mutableListOf<MarmotDeviceGroupBlob>()
+        for (blob in quarantinedBlobs) {
+            val suffix = blob.name.removePrefix(QUARANTINED_MISFILED_PREFIX)
+            require(suffix.isNotEmpty()) { "Missing group id in quarantined misfiled room blob name" }
+            val normalizedGroupId = suffix.lowercase()
+            check(seenQuarantinedGroups.add(normalizedGroupId)) {
+                "Duplicate case-variant quarantined misfiled blobs for $normalizedGroupId"
+            }
+            decodeQuarantinedMisfiledRoom(blob.bytes)
+            if (blob.ownerPublicKey != owner || suffix != normalizedGroupId) {
+                nonCanonicalQuarantinedBlobs += blob
+            }
+        }
+
         if (
             allowCanonicalizationWrite && (
                 legacyKnownBlobs.isNotEmpty() ||
                 nonCanonicalRetainedBlobs.isNotEmpty() ||
+                nonCanonicalQuarantinedBlobs.isNotEmpty() ||
                 nonCanonicalStates.isNotEmpty() ||
                 misfiledOrdinaryStates.isNotEmpty() ||
                 groupsNeedingLegacyCanonicalization.isNotEmpty()
@@ -593,23 +627,52 @@ class DeviceGroupStores(
             database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
                 for (misfiled in misfiledOrdinaryStates) {
                     val normalizedGroupId = misfiled.nostrGroupId.lowercase()
+                    val stateBytes = checkNotNull(misfiled.state)
                     val retainedEpochs = retainedBlobBytesByGroup[normalizedGroupId]?.let(::decodeRetainedEpochs)
                         ?: allLegacyRetainedByGroup[normalizedGroupId]?.map { it.record }.orEmpty()
                     val migrated = SiblingRoomMaterializer.migrateMisfiledOrdinaryRoomInCurrentTransaction(
                         database = database,
                         ownerPublicKey = owner,
                         routingId = normalizedGroupId,
-                        stateBytes = checkNotNull(misfiled.state),
+                        stateBytes = stateBytes,
                         senderRatchet = misfiled.senderRatchet,
                         retainedEpochs = retainedEpochs,
                     )
-                    check(migrated) { "Failed to migrate misfiled ordinary room $normalizedGroupId from device storage" }
+                    if (!migrated) {
+                        val quarantineBlob = encodeQuarantinedMisfiledRoom(
+                            QuarantinedMisfiledRoom(
+                                routingId = normalizedGroupId,
+                                state = stateBytes,
+                                senderRatchet = misfiled.senderRatchet,
+                                convergenceWindow = misfiled.convergenceWindow,
+                                retainedEpochs = retainedEpochs,
+                            ),
+                        )
+                        nonCanonicalQuarantinedBlobs
+                            .filter { it.name.removePrefix(QUARANTINED_MISFILED_PREFIX).lowercase() == normalizedGroupId }
+                            .forEach { blobDao.deleteIgnoringOwnerCase(owner, it.name) }
+                        nonCanonicalQuarantinedBlobs.removeAll {
+                            it.name.removePrefix(QUARANTINED_MISFILED_PREFIX).lowercase() == normalizedGroupId
+                        }
+                        blobDao.deleteIgnoringOwnerCase(owner, quarantinedMisfiledBlobName(normalizedGroupId))
+                        blobDao.upsert(
+                            MarmotDeviceGroupBlob(
+                                ownerPublicKey = owner,
+                                name = quarantinedMisfiledBlobName(normalizedGroupId),
+                                bytes = quarantineBlob,
+                            ),
+                        )
+                        logger.w("Quarantined unmigratable misfiled ordinary room $normalizedGroupId out of device storage")
+                    }
                     stateDao.deleteIgnoringCase(owner, normalizedGroupId)
-                    blobDao.deleteIgnoringOwnerCase(owner, retainedEpochsBlobName(normalizedGroupId))
-                    retainedDao.deleteIgnoringCase(owner, normalizedGroupId)
+                    nonCanonicalRetainedBlobs
+                        .filter { it.name.removePrefix(RETAINED_EPOCHS_PREFIX).lowercase() == normalizedGroupId }
+                        .forEach { blobDao.deleteIgnoringOwnerCase(owner, it.name) }
                     nonCanonicalRetainedBlobs.removeAll {
                         it.name.removePrefix(RETAINED_EPOCHS_PREFIX).lowercase() == normalizedGroupId
                     }
+                    blobDao.deleteIgnoringOwnerCase(owner, retainedEpochsBlobName(normalizedGroupId))
+                    retainedDao.deleteIgnoringCase(owner, normalizedGroupId)
                     groupsNeedingLegacyCanonicalization.remove(normalizedGroupId)
                 }
                 legacyKnownBlobs.forEach { blob ->
@@ -617,6 +680,13 @@ class DeviceGroupStores(
                 }
                 nonCanonicalRetainedBlobs.forEach { blob ->
                     val canonicalName = retainedEpochsBlobName(blob.name.removePrefix(RETAINED_EPOCHS_PREFIX))
+                    if (blob.name != canonicalName) {
+                        blobDao.deleteIgnoringOwnerCase(owner, blob.name)
+                    }
+                    blobDao.upsert(MarmotDeviceGroupBlob(owner, canonicalName, blob.bytes))
+                }
+                nonCanonicalQuarantinedBlobs.forEach { blob ->
+                    val canonicalName = quarantinedMisfiledBlobName(blob.name.removePrefix(QUARANTINED_MISFILED_PREFIX))
                     if (blob.name != canonicalName) {
                         blobDao.deleteIgnoringOwnerCase(owner, blob.name)
                     }
@@ -692,12 +762,15 @@ class DeviceGroupStores(
         private const val EPOCH_LEAF_SLOTS = "epoch_leaf_slots"
         private const val RETAINED_EPOCHS_PREFIX = "retained_epochs:"
         private const val RETAINED_EPOCHS_PREFIX_END = "retained_epochs;"
+        private const val QUARANTINED_MISFILED_PREFIX = "quarantined_misfiled_room:"
+        private const val QUARANTINED_MISFILED_PREFIX_END = "quarantined_misfiled_room;"
         private const val ROTATION_SNAPSHOT_VERSION = 5
         private const val PENDING_WELCOMES_VERSION = 1
         private const val PENDING_INBOUND_LINK_WELCOMES_VERSION = 1
         private const val PENDING_SIBLING_WELCOMES_VERSION = 2
         private const val PENDING_APP_EVENTS_VERSION = 2
         private const val EPOCH_LEAF_SLOTS_VERSION = 1
+        private const val QUARANTINED_MISFILED_VERSION = 1
         private const val MAX_PENDING_INBOUND_LINK_WELCOMES = 8
         private const val RETAINED_EPOCHS_VERSION = 1
         private const val MAX_SNAPSHOT_ITEMS = 4096
@@ -705,8 +778,124 @@ class DeviceGroupStores(
         private const val PENDING_SIBLING_WELCOME_OVERHEAD_BYTES = 512
         private const val PENDING_APP_EVENT_OVERHEAD_BYTES = 256
         internal const val MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024
+        internal const val MAX_QUARANTINED_MISFILED_BYTES = 4 * MAX_SNAPSHOT_BYTES
 
         private fun retainedEpochsBlobName(groupId: String): String = "$RETAINED_EPOCHS_PREFIX${groupId.lowercase()}"
+
+        private fun quarantinedMisfiledBlobName(groupId: String): String =
+            "$QUARANTINED_MISFILED_PREFIX${groupId.lowercase()}"
+
+        private fun encodeQuarantinedMisfiledRoom(entry: QuarantinedMisfiledRoom): ByteArray {
+            val normalizedRoutingId = entry.routingId.lowercase()
+            require(normalizedRoutingId.isNotEmpty()) { "Quarantined misfiled room routingId is empty" }
+            require(entry.state.size <= MAX_SNAPSHOT_BYTES) {
+                "Quarantined misfiled state exceeds maximum size: ${entry.state.size}"
+            }
+            MlsGroupState.decodeTls(entry.state)
+            entry.senderRatchet?.let { ratchet ->
+                require(ratchet.size <= MAX_SNAPSHOT_BYTES) {
+                    "Quarantined misfiled sender ratchet exceeds maximum size: ${ratchet.size}"
+                }
+                requireNotNull(OwnSenderRatchet.decodeTlsOrNull(ratchet)) {
+                    "Invalid quarantined misfiled sender ratchet for $normalizedRoutingId"
+                }
+            }
+            entry.convergenceWindow?.let { validateConvergenceWindow(it) }
+            require(entry.retainedEpochs.size <= MAX_RETAINED_EPOCHS) {
+                "Too many quarantined misfiled retained epochs: ${entry.retainedEpochs.size}"
+            }
+            entry.retainedEpochs.forEach { retained ->
+                val reader = TlsReader(retained)
+                val epoch = RetainedEpochSecrets.decodeTls(reader).epoch
+                require(!reader.hasRemaining) {
+                    "Trailing data in quarantined misfiled retained epoch $epoch"
+                }
+            }
+            val writer = TlsWriter()
+            writer.putUint16(QUARANTINED_MISFILED_VERSION)
+            writer.putOpaque2(normalizedRoutingId.encodeToByteArray())
+            writer.putOpaque4(entry.state)
+            if (entry.senderRatchet != null) {
+                writer.putUint16(1)
+                writer.putOpaque4(entry.senderRatchet)
+            } else {
+                writer.putUint16(0)
+            }
+            if (entry.convergenceWindow != null) {
+                writer.putUint16(1)
+                writer.putOpaque4(entry.convergenceWindow)
+            } else {
+                writer.putUint16(0)
+            }
+            writer.putUint32(entry.retainedEpochs.size.toLong())
+            entry.retainedEpochs.forEach { writer.putOpaque4(it) }
+            return writer.toByteArray().also {
+                require(it.size <= MAX_QUARANTINED_MISFILED_BYTES) {
+                    "Quarantined misfiled snapshot exceeds maximum size: ${it.size}"
+                }
+            }
+        }
+
+        private fun decodeQuarantinedMisfiledRoom(bytes: ByteArray): QuarantinedMisfiledRoom {
+            require(bytes.size <= MAX_QUARANTINED_MISFILED_BYTES) {
+                "Quarantined misfiled snapshot exceeds maximum size: ${bytes.size}"
+            }
+            val reader = TlsReader(bytes)
+            require(reader.readUint16() == QUARANTINED_MISFILED_VERSION) {
+                "Unsupported quarantined misfiled snapshot"
+            }
+            val routingId = reader.readOpaque2().decodeToString().lowercase()
+            require(routingId.isNotEmpty()) { "Quarantined misfiled room routingId is empty" }
+            val state = reader.readOpaque4()
+            require(state.size <= MAX_SNAPSHOT_BYTES) {
+                "Quarantined misfiled state exceeds maximum size: ${state.size}"
+            }
+            MlsGroupState.decodeTls(state)
+            val hasRatchet = reader.readUint16()
+            require(hasRatchet == 0 || hasRatchet == 1) { "Invalid quarantined ratchet flag: $hasRatchet" }
+            val senderRatchet = if (hasRatchet == 1) {
+                reader.readOpaque4().also { ratchet ->
+                    require(ratchet.size <= MAX_SNAPSHOT_BYTES) {
+                        "Quarantined misfiled sender ratchet exceeds maximum size: ${ratchet.size}"
+                    }
+                    requireNotNull(OwnSenderRatchet.decodeTlsOrNull(ratchet)) {
+                        "Invalid quarantined misfiled sender ratchet for $routingId"
+                    }
+                }
+            } else {
+                null
+            }
+            val hasConvergence = reader.readUint16()
+            require(hasConvergence == 0 || hasConvergence == 1) {
+                "Invalid quarantined convergence flag: $hasConvergence"
+            }
+            val convergenceWindow = if (hasConvergence == 1) {
+                reader.readOpaque4().also(::validateConvergenceWindow)
+            } else {
+                null
+            }
+            val retainedCount = reader.readUint32().toInt()
+            require(retainedCount in 0..MAX_RETAINED_EPOCHS) {
+                "Invalid quarantined misfiled retained epochs count: $retainedCount"
+            }
+            val retainedEpochs = List(retainedCount) {
+                reader.readOpaque4().also { retained ->
+                    val entryReader = TlsReader(retained)
+                    val epoch = RetainedEpochSecrets.decodeTls(entryReader).epoch
+                    require(!entryReader.hasRemaining) {
+                        "Trailing data in quarantined misfiled retained epoch $epoch"
+                    }
+                }
+            }
+            require(!reader.hasRemaining) { "Trailing data in quarantined misfiled snapshot" }
+            return QuarantinedMisfiledRoom(
+                routingId = routingId,
+                state = state,
+                senderRatchet = senderRatchet,
+                convergenceWindow = convergenceWindow,
+                retainedEpochs = retainedEpochs,
+            )
+        }
 
         internal fun validateConvergenceWindow(bytes: ByteArray) {
             require(bytes.size <= MAX_SNAPSHOT_BYTES) { "Convergence window exceeds maximum size: ${bytes.size}" }

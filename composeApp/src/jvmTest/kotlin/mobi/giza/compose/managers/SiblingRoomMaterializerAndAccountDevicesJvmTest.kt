@@ -3255,9 +3255,31 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
         val account = KeyPair()
         val owner = account.pubKey.toHexKey()
 
-        // (a) Left room must not be reopened during restore canonicalization.
+        // (a) Left room must not be reopened during restore canonicalization, and unrelated rooms must still restore.
         val devLeft = Device(account)
         seedOwnerProfile(devLeft.db, owner, "LeftOwner")
+        val unrelatedLeftRoomId = "80".repeat(32)
+        val unrelatedLeftCreated = MarmotGroupFactory.create(
+            creator = account,
+            roomId = unrelatedLeftRoomId,
+            name = "Unrelated Left",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        devLeft.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = unrelatedLeftRoomId,
+                userPublicKey = owner,
+                subject = "Unrelated Left",
+                description = null,
+                mlsGroupState = unrelatedLeftCreated.group.saveState().encodeTls().toHex(),
+                joinedGroupAt = Instant.fromEpochSeconds(1_700_000_000L),
+            ),
+        )
+        devLeft.db.marmotRoutingDao().upsert(MarmotRouting(unrelatedLeftCreated.routingId, unrelatedLeftRoomId))
+
         val leftRoomId = "81".repeat(32)
         val leftCreated = MarmotGroupFactory.create(
             creator = account,
@@ -3289,15 +3311,42 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             ),
         )
 
-        assertFailsWith<IllegalStateException> { devLeft.boot("LeftOwner") }
+        devLeft.boot("LeftOwner")
+        assertNotNull(devLeft.engine.groupFor(unrelatedLeftCreated.routingId))
+        assertNull(devLeft.engine.groupFor(leftCreated.routingId))
         val leftRoomAfter = assertNotNull(devLeft.db.chatRoomDao().getChatRoomByIdIncludingDeleted(leftRoomId))
         assertEquals(leftAt, leftRoomAfter.leftGroupAt)
         assertNull(leftRoomAfter.mlsGroupState)
-        assertNotNull(devLeft.db.marmotDeviceGroupStateDao().get(owner, leftCreated.routingId))
+        assertNull(devLeft.db.marmotDeviceGroupStateDao().get(owner, leftCreated.routingId))
+        val quarantinedLeft = assertNotNull(devLeft.stores.loadQuarantinedMisfiledRoom(leftCreated.routingId))
+        assertContentEquals(leftStateBytes, quarantinedLeft.state)
+        devLeft.stores.preflightRecovery()
 
-        // (b) Deleted room must not be reopened during restore or live migration.
+        // (b) Deleted room must not be reopened during restore (quarantined) or live migration (fail-closed false).
         val devDeleted = Device(account)
         seedOwnerProfile(devDeleted.db, owner, "DeletedOwner")
+        val unrelatedDeletedRoomId = "84".repeat(32)
+        val unrelatedDeletedCreated = MarmotGroupFactory.create(
+            creator = account,
+            roomId = unrelatedDeletedRoomId,
+            name = "Unrelated Deleted",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        devDeleted.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = unrelatedDeletedRoomId,
+                userPublicKey = owner,
+                subject = "Unrelated Deleted",
+                description = null,
+                mlsGroupState = unrelatedDeletedCreated.group.saveState().encodeTls().toHex(),
+                joinedGroupAt = Instant.fromEpochSeconds(1_700_000_000L),
+            ),
+        )
+        devDeleted.db.marmotRoutingDao().upsert(MarmotRouting(unrelatedDeletedCreated.routingId, unrelatedDeletedRoomId))
+
         val deletedRoomId = "82".repeat(32)
         val deletedCreated = MarmotGroupFactory.create(
             creator = account,
@@ -3329,11 +3378,29 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             ),
         )
 
-        assertFailsWith<IllegalStateException> { devDeleted.boot("DeletedOwner") }
+        devDeleted.boot("DeletedOwner")
+        assertNotNull(devDeleted.engine.groupFor(unrelatedDeletedCreated.routingId))
+        assertNull(devDeleted.engine.groupFor(deletedCreated.routingId))
+        val deletedRoomAfterBoot = assertNotNull(devDeleted.db.chatRoomDao().getChatRoomByIdIncludingDeleted(deletedRoomId))
+        assertEquals(deletedAt, deletedRoomAfterBoot.deletedAt)
+        assertNull(deletedRoomAfterBoot.mlsGroupState)
+        assertNull(devDeleted.db.marmotDeviceGroupStateDao().get(owner, deletedCreated.routingId))
+        val quarantinedDeleted = assertNotNull(devDeleted.stores.loadQuarantinedMisfiledRoom(deletedCreated.routingId))
+        assertContentEquals(deletedStateBytes, quarantinedDeleted.state)
+        devDeleted.stores.preflightRecovery()
+
+        // Live migrateMisfiledOrdinaryGroup still refuses to reopen a deleted room when freshly present.
+        devDeleted.db.marmotDeviceGroupStateDao().upsert(
+            MarmotDeviceGroupState(
+                ownerPublicKey = owner,
+                nostrGroupId = deletedCreated.routingId,
+                state = deletedStateBytes,
+            ),
+        )
         assertFalse(devDeleted.stores.migrateMisfiledOrdinaryGroup(deletedCreated.routingId, deletedStateBytes))
-        val deletedRoomAfter = assertNotNull(devDeleted.db.chatRoomDao().getChatRoomByIdIncludingDeleted(deletedRoomId))
-        assertEquals(deletedAt, deletedRoomAfter.deletedAt)
-        assertNull(deletedRoomAfter.mlsGroupState)
+        val deletedRoomAfterLive = assertNotNull(devDeleted.db.chatRoomDao().getChatRoomByIdIncludingDeleted(deletedRoomId))
+        assertEquals(deletedAt, deletedRoomAfterLive.deletedAt)
+        assertNull(deletedRoomAfterLive.mlsGroupState)
         assertNotNull(devDeleted.db.marmotDeviceGroupStateDao().get(owner, deletedCreated.routingId))
     }
 
@@ -3363,9 +3430,31 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             ).encodeTls(this)
         }.toByteArray()
 
-        // (a) existing.epoch (0) < incoming.epoch (1) with distinct routingIds: must NOT overwrite active room or delete misfiled row.
+        // (a) existing.epoch (0) < incoming.epoch (1) with distinct routingIds: quarantine misfiled copy without overwriting active or blocking restore.
         val devA = Device(account)
         seedOwnerProfile(devA.db, owner, "ConflictA")
+        val unrelatedRoomIdA = "85".repeat(32)
+        val unrelatedA = MarmotGroupFactory.create(
+            creator = account,
+            roomId = unrelatedRoomIdA,
+            name = "Unrelated A",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        devA.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = unrelatedRoomIdA,
+                userPublicKey = owner,
+                subject = "Unrelated A",
+                description = null,
+                mlsGroupState = unrelatedA.group.saveState().encodeTls().toHex(),
+                joinedGroupAt = Instant.fromEpochSeconds(1_700_000_000L),
+            ),
+        )
+        devA.db.marmotRoutingDao().upsert(MarmotRouting(unrelatedA.routingId, unrelatedRoomIdA))
+
         val groupActiveA = MarmotGroupFactory.create(
             creator = account,
             roomId = roomId,
@@ -3417,17 +3506,46 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             mobi.giza.compose.database.model.MarmotDeviceGroupRetainedEpoch(ownerPublicKey = owner, nostrGroupId = groupOtherA.routingId, epoch = 1L, record = misfiledRetainedA),
         )
 
-        assertFailsWith<IllegalStateException> { devA.boot("ConflictA") }
+        devA.boot("ConflictA")
+        assertNotNull(devA.engine.groupFor(groupActiveA.routingId))
+        assertNotNull(devA.engine.groupFor(unrelatedA.routingId))
+        assertNull(devA.engine.groupFor(groupOtherA.routingId))
         assertEquals(activeStateA.toHex(), assertNotNull(devA.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.mlsGroupState)
         assertEquals(groupActiveA.routingId.lowercase(), devA.db.marmotRoutingDao().activeRoutingIdFor(roomId).lowercase())
         assertContentEquals(activeRatchetA, assertNotNull(devA.db.marmotSenderRatchetDao().forChatRoomId(roomId)).record)
         assertContentEquals(activeExporterA, devA.db.marmotRetainedEpochSecretDao().getMarmotRetainedEpochSecretForChatRoomId(roomId).single().exporterSecret)
-        assertNotNull(devA.db.marmotDeviceGroupStateDao().get(owner, groupOtherA.routingId))
-        assertEquals(1, devA.db.marmotDeviceGroupRetainedEpochDao().get(owner, groupOtherA.routingId).size)
+        assertNull(devA.db.marmotDeviceGroupStateDao().get(owner, groupOtherA.routingId))
+        assertTrue(devA.db.marmotDeviceGroupRetainedEpochDao().get(owner, groupOtherA.routingId).isEmpty())
+        val quarantinedA = assertNotNull(devA.stores.loadQuarantinedMisfiledRoom(groupOtherA.routingId))
+        assertContentEquals(misfiledStateA, quarantinedA.state)
+        assertContentEquals(misfiledRetainedA, quarantinedA.retainedEpochs.single())
+        devA.stores.preflightRecovery()
 
-        // (b) existing.epoch (1) >= incoming.epoch (0) with distinct routingIds: must fail closed and preserve BOTH states.
+        // (b) existing.epoch (1) >= incoming.epoch (0) with distinct routingIds: quarantine misfiled copy, preserve active, restore unrelated rooms.
         val devB = Device(account)
         seedOwnerProfile(devB.db, owner, "ConflictB")
+        val unrelatedRoomIdB = "86".repeat(32)
+        val unrelatedB = MarmotGroupFactory.create(
+            creator = account,
+            roomId = unrelatedRoomIdB,
+            name = "Unrelated B",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        devB.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = unrelatedRoomIdB,
+                userPublicKey = owner,
+                subject = "Unrelated B",
+                description = null,
+                mlsGroupState = unrelatedB.group.saveState().encodeTls().toHex(),
+                joinedGroupAt = Instant.fromEpochSeconds(1_700_000_000L),
+            ),
+        )
+        devB.db.marmotRoutingDao().upsert(MarmotRouting(unrelatedB.routingId, unrelatedRoomIdB))
+
         val groupActiveB = MarmotGroupFactory.create(
             creator = account,
             roomId = roomId,
@@ -3479,12 +3597,19 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             mobi.giza.compose.database.model.MarmotDeviceGroupRetainedEpoch(ownerPublicKey = owner, nostrGroupId = groupOtherB.routingId, epoch = 0L, record = misfiledRetainedB),
         )
 
-        assertFailsWith<IllegalStateException> { devB.boot("ConflictB") }
+        devB.boot("ConflictB")
+        assertNotNull(devB.engine.groupFor(groupActiveB.routingId))
+        assertNotNull(devB.engine.groupFor(unrelatedB.routingId))
+        assertNull(devB.engine.groupFor(groupOtherB.routingId))
         assertEquals(activeStateB.toHex(), assertNotNull(devB.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.mlsGroupState)
         assertEquals(groupActiveB.routingId.lowercase(), devB.db.marmotRoutingDao().activeRoutingIdFor(roomId).lowercase())
         assertContentEquals(activeRatchetB, assertNotNull(devB.db.marmotSenderRatchetDao().forChatRoomId(roomId)).record)
         assertContentEquals(activeExporterB, devB.db.marmotRetainedEpochSecretDao().getMarmotRetainedEpochSecretForChatRoomId(roomId).single().exporterSecret)
-        assertNotNull(devB.db.marmotDeviceGroupStateDao().get(owner, groupOtherB.routingId))
-        assertEquals(1, devB.db.marmotDeviceGroupRetainedEpochDao().get(owner, groupOtherB.routingId).size)
+        assertNull(devB.db.marmotDeviceGroupStateDao().get(owner, groupOtherB.routingId))
+        assertTrue(devB.db.marmotDeviceGroupRetainedEpochDao().get(owner, groupOtherB.routingId).isEmpty())
+        val quarantinedB = assertNotNull(devB.stores.loadQuarantinedMisfiledRoom(groupOtherB.routingId))
+        assertContentEquals(misfiledStateB, quarantinedB.state)
+        assertContentEquals(misfiledRetainedB, quarantinedB.retainedEpochs.single())
+        devB.stores.preflightRecovery()
     }
 }
