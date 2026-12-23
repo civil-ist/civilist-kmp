@@ -1,0 +1,85 @@
+package mobi.giza.compose.nostr.media
+
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** What sending needs of the engine: register who may talk about a torrent, and seed it. */
+interface TorrentSeeder {
+    /** Remembers that [infoHashHex] came from [sender] in a chat with [members] (D4). */
+    suspend fun register(infoHashHex: String, sender: HexKey, members: Collection<HexKey>)
+
+    /** Seeds [torrentFile] from [directory], which holds its ciphertext. Returns the infohash. */
+    suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String
+}
+
+/**
+ * One identity's file transfers: its libtorrent session, the loopback tracker the session
+ * announces to, the relay that carries the tracker's offers and answers over Nostr, and the
+ * router that says who they go to. docs/p2p-media-webtorrent.md, D4 and D11.
+ *
+ * [start] binds the tracker and opens the session, and drains [PeerSignalInbox] into the relay;
+ * [stop] undoes both. Torrents live under [directory], each file named by its ciphertext hash.
+ */
+class MediaTransferEngine(
+    signer: NostrSigner,
+    publisher: WrapPublisher,
+    val directory: String,
+    private val scope: CoroutineScope,
+    private val stunServer: String? = null,
+    private val now: () -> Long = { kotlin.time.Clock.System.now().epochSeconds },
+) : TorrentSeeder {
+
+    private val router = PeerSignalRouter()
+    private val relay = NostrPeerSignalRelay(signer, router, publisher, now)
+    private val tracker = LoopbackTracker(relay)
+    private val mutex = Mutex()
+    private var transport: LibtorrentTransport? = null
+    private var inbox: Job? = null
+
+    suspend fun start() = mutex.withLock {
+        if (transport != null) return@withLock
+        relay.tracker = tracker
+        val url = tracker.start()
+        transport = LibtorrentTransport(url, stunServer, scope, listenInterfaces = LOOPBACK_ONLY)
+        inbox = scope.launch { PeerSignalInbox.forwardTo(relay) }
+    }
+
+    suspend fun stop() = mutex.withLock {
+        inbox?.cancelAndJoin()
+        inbox = null
+        transport?.close()
+        transport = null
+        tracker.stop()
+    }
+
+    override suspend fun register(infoHashHex: String, sender: HexKey, members: Collection<HexKey>) {
+        router.register(infoHashHex, sender, members, now())
+    }
+
+    override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String =
+        requireTransport().seed(torrentFile, directory, webSeeds)
+
+    suspend fun fetch(infoHashHex: String, directory: String, webSeeds: List<String>) =
+        requireTransport().fetch(infoHashHex, directory, webSeeds)
+
+    suspend fun stopTorrent(infoHashHex: String, deleteFiles: Boolean) {
+        transport?.stop(infoHashHex, deleteFiles)
+        router.forget(infoHashHex)
+    }
+
+    suspend fun status(): List<TorrentProgress> = transport?.status().orEmpty()
+
+    private suspend fun requireTransport(): LibtorrentTransport =
+        mutex.withLock { transport } ?: error("the media transfer engine is not started")
+
+    companion object {
+        /** libtorrent announces once per listen socket, so it needs one; on loopback it serves no other device (D11). */
+        const val LOOPBACK_ONLY = "127.0.0.1:0"
+    }
+}

@@ -648,6 +648,32 @@ belongs with Phase 5, which is what first gives it torrents to register.
 
 In a Marmot group, D6 decides the locators.
 
+Built on 2026-12-24, but for picking a file (Phase 8) and starting the engine with the identity:
+
+- **`MediaSanitizer`** drops JPEG's APP1 (Exif, XMP), APP13 (IPTC) and comment segments, and PNG's
+  eXIf, text and time chunks, without touching the pixels. Anything it cannot parse is sent as it
+  is.
+- **`AttachmentCrypto`** wraps marmot-kmp's encrypted-media-v2 for a Marmot room, canonicalizing
+  the media type first, and an AES-GCM key made for one file for a NIP-17 room.
+- **`MediaSecrets`** derives the media secret from the live group for the current epoch, and from
+  a retained epoch's `exporterSecret` for an earlier one.
+- **`BlossomUploader`** uploads with a throwaway BUD-02 key as `application/octet-stream`, checks
+  the hash the server returns, and deletes with the same key.
+- **`AttachmentPlans`** turns the group's policy and the chat's server into the locators (D6, D8).
+  A group that allows only Blossom gets the chat's server, or the group's first default endpoint.
+- **`MediaTransferEngine`** owns one identity's session, loopback tracker, relay and router, and
+  drains `PeerSignalInbox`.
+- **`AttachmentSender`** does the whole of a send and records the `ChatAttachment`, with the
+  sender's own cleaned copy as its `localPath`. `ChatRepository.sendAttachmentMessage` queues
+  the message with the attachment's tags, through the same code as `sendChatMessage`, and returns
+  its id.
+
+One race is open. A Marmot message is queued and encrypted by `MarmotOutboundDao` later, and its
+attachment's key comes from the epoch the message is sent in. If a commit lands between the two,
+the receiver derives the next epoch's key and the file does not open. Phase 6 should try the
+epoch before the message's when the first fails: the AEAD makes a wrong guess harmless. A fix at
+the source would pin the message to the epoch it was encrypted under.
+
 ### Phase 6: receiving
 
 - **On a message with attachments:** record each one, then fetch in D10's order, check the hash,

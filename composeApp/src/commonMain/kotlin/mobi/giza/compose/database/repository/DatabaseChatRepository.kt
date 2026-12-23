@@ -1097,6 +1097,32 @@ class DatabaseChatRepository(
         replyToEventId: HexKey?,
         replyToMessageId: Long?,
     ) {
+        queueChatMessage(text, localChatRoom, messageType, directMessageRecipientPublicKey, threadRootEventId, replyToEventId, replyToMessageId)
+    }
+
+    /**
+     * A message carrying files: `imeta` tags on a kind-9 message in a Marmot room, a kind-15 file
+     * message in a NIP-17 room (docs/p2p-media-webtorrent.md, Phase 5). Queued exactly as a
+     * written message is, with [extraTags] among its tags before its id is hashed. Returns that
+     * id, which the attachments are recorded against.
+     */
+    override suspend fun sendAttachmentMessage(
+        text: String,
+        localChatRoom: LocalChatRoom,
+        messageType: Kind,
+        extraTags: Array<Array<String>>,
+    ): HexKey = queueChatMessage(text, localChatRoom, messageType, null, null, null, null, extraTags)
+
+    private suspend fun queueChatMessage(
+        text: String,
+        localChatRoom: LocalChatRoom,
+        messageType: Kind,
+        directMessageRecipientPublicKey: HexKey?,
+        threadRootEventId: HexKey?,
+        replyToEventId: HexKey?,
+        replyToMessageId: Long?,
+        extraTags: Array<Array<String>> = emptyArray(),
+    ): HexKey {
         logger.d("sendChatMessage: room=${localChatRoom.chatRoom.id.take(8)}… kind=$messageType dm=${directMessageRecipientPublicKey != null}")
         val mlsGroup = localChatRoom.chatRoom.toMlsGroup()
 
@@ -1160,7 +1186,7 @@ class DatabaseChatRepository(
                                 ?.relayHint
                         }
                     )
-                )
+                ) + extraTags
 
             // For a direct message the queued row IS the rumor the wrap will carry, so
             // this id is the one the recipient arrives at after unwrapping -- and, on the
@@ -1210,6 +1236,7 @@ class DatabaseChatRepository(
                     threadRootEventId = normalizedThreadRootId,
                 )
             )
+            return marmotInnerEventId
         } else {
             // Send GiftWrapMessage
             val receiverTags = localChatRoom.localParticipants.filter { participant ->
@@ -1226,7 +1253,7 @@ class DatabaseChatRepository(
             }
             val baseTags = (
                 receiverTags + mobi.giza.compose.nostr.ChatReplies.assembleReplyTags(canonicalReplyToEventId)
-                ).toTypedArray()
+                ).toTypedArray() + extraTags
 
             val createdAt = Clock.System.now().epochSeconds
             // The expiry is one of the rumor's tags, so it goes on before the id is hashed: the
@@ -1271,6 +1298,7 @@ class DatabaseChatRepository(
                     expiresAt = payload.expiresAt,
                 )
             )
+            return giftWrapPayloadId
         }
     }
 

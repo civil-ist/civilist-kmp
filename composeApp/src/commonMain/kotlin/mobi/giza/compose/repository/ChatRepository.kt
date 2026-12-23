@@ -447,6 +447,18 @@ interface ChatRepository {
         threadRootEventId = threadRootEventId,
     )
 
+    /**
+     * Queues a message carrying files, with [extraTags] (the attachments' `imeta` tags, or a
+     * kind-15 file message's tags) among its tags, and returns its event id
+     * (docs/p2p-media-webtorrent.md, Phase 5). Unsupported by default.
+     */
+    suspend fun sendAttachmentMessage(
+        text: String,
+        localChatRoom: LocalChatRoom,
+        messageType: Kind,
+        extraTags: Array<Array<String>>,
+    ): HexKey = throw UnsupportedOperationException("this repository cannot send attachments")
+
     /** Maps canonical NIP-59 rumor IDs -> local stored `GiftWrapPayload.id` for inbound NIP-17 chat lines. */
     fun observeNip17RumorAliasesByChatRoomId(chatRoomId: String): Flow<Map<HexKey, HexKey>> =
         kotlinx.coroutines.flow.flowOf(emptyMap())

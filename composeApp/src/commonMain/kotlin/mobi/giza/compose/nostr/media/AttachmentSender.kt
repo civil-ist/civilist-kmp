@@ -1,0 +1,169 @@
+package mobi.giza.compose.nostr.media
+
+import com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+import com.vitorpamplona.quartz.nip17Dm.files.ChatMessageEncryptedFileHeaderEvent
+import kotlin.time.Instant
+import mobi.giza.compose.database.dao.ChatAttachmentDao
+import mobi.giza.compose.database.model.ChatAttachment
+import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
+import mobi.giza.compose.repository.ChatRepository
+
+/** Where one file goes: a torrent, a Blossom copy, or both. docs/p2p-media-webtorrent.md, D3, D6 and D8. */
+data class AttachmentPlan(val torrent: Boolean, val blossomServer: String?)
+
+object AttachmentPlans {
+    /**
+     * In a Marmot room the group's policy decides (D6). The torrent only when the policy allows
+     * `webtorrent-v1`. A Blossom copy on the chat's server when the person set one and the policy
+     * allows `blossom-v1`; and when the torrent is not allowed, on the group's first default
+     * endpoint if the person set none, so the file still goes somewhere the group's clients will
+     * fetch. Null when neither is possible: the file cannot be sent in this group.
+     */
+    fun forGroup(policy: EncryptedMediaPolicyV2?, chatServer: String?): AttachmentPlan? {
+        val allowed = policy?.allowedLocatorKinds.orEmpty()
+        val torrent = MediaLocators.WEBTORRENT_V1 in allowed
+        val server = when {
+            MediaLocators.BLOSSOM_V1 !in allowed -> null
+            chatServer != null -> chatServer
+            !torrent -> policy?.endpointsFor(MediaLocators.BLOSSOM_V1)?.firstOrNull()?.baseUrl
+            else -> null
+        }
+        return if (!torrent && server == null) null else AttachmentPlan(torrent, server)
+    }
+
+    /** A NIP-17 room has no policy: always the torrent, and the chat's server when the person set one (D7, D8). */
+    fun forNip17(chatServer: String?) = AttachmentPlan(torrent = true, blossomServer = chatServer)
+}
+
+/** A file a person chose to send. */
+class OutgoingFile(val bytes: ByteArray, val filename: String, val mediaType: String)
+
+/**
+ * Sends one file into a chat. docs/p2p-media-webtorrent.md, Phase 5.
+ *
+ * Strips metadata, encrypts (D1), builds the torrent of the ciphertext (D3) and writes the
+ * ciphertext where the engine seeds from, seeds it, uploads the optional Blossom copy (D5, D8),
+ * records the attachment, and queues the message: kind 9 with an `imeta` tag in a Marmot room,
+ * kind 15 in a NIP-17 room. A failed upload still sends the message, with what succeeded, and
+ * marks the attachment's backup copy failed.
+ */
+class AttachmentSender(
+    private val seeder: TorrentSeeder,
+    private val directory: String,
+    private val writeFile: suspend (path: String, bytes: ByteArray) -> Unit,
+    private val uploader: BlossomUploader?,
+    private val chatRepository: ChatRepository,
+    private val attachments: ChatAttachmentDao,
+    private val now: () -> Instant = { kotlin.time.Clock.System.now() },
+) {
+    class CannotSend(message: String) : Exception(message)
+
+    /**
+     * [mediaSecret] and [policy] are the Marmot room's, current epoch; both null in a NIP-17
+     * room. [messageExpiresAt] is when the message will expire, for the seeding end (D9).
+     */
+    suspend fun send(
+        room: LocalChatRoom,
+        file: OutgoingFile,
+        caption: String,
+        mediaSecret: ByteArray?,
+        policy: EncryptedMediaPolicyV2?,
+        messageExpiresAt: Instant?,
+    ): HexKey {
+        val isGroup = mediaSecret != null
+        val plan = if (isGroup) {
+            AttachmentPlans.forGroup(policy, room.chatRoom.blossomServerUrl)
+                ?: throw CannotSend("this group's media policy allows neither peer-to-peer files nor a Blossom server")
+        } else {
+            AttachmentPlans.forNip17(room.chatRoom.blossomServerUrl)
+        }
+
+        val clean = MediaSanitizer.stripMetadata(file.bytes, file.mediaType)
+        val encrypted = if (isGroup) {
+            AttachmentCrypto.encryptForGroup(clean, mediaSecret!!, file.mediaType, file.filename)
+        } else {
+            AttachmentCrypto.encryptForNip17(clean, file.mediaType, file.filename)
+        }
+
+        val torrent = Torrents.build(encrypted.ciphertext, encrypted.ciphertextSha256)
+        writeFile("$directory/${torrent.name}", encrypted.ciphertext)
+        // The sender's own copy to show, the cleaned plaintext, under its hash: nothing else on
+        // the device can decrypt it back once the message is gone.
+        val ownCopy = "$directory/$PLAINTEXT_DIRECTORY/${encrypted.plaintextSha256.toHexKey()}"
+        writeFile(ownCopy, clean)
+
+        val uploaded = plan.blossomServer?.let { server ->
+            runCatching { uploader?.upload(server, encrypted.ciphertext, encrypted.ciphertextSha256) }.getOrNull()
+        }
+        val blossomFailed = plan.blossomServer != null && uploaded == null
+        if (!plan.torrent && uploaded == null) throw CannotSend("the Blossom upload failed, and this group allows nothing else")
+
+        val infoHash = if (plan.torrent) {
+            seeder.seed(torrent.bytes, directory, listOfNotNull(uploaded?.url))
+            torrent.infoHash
+        } else {
+            null
+        }
+
+        val messageId = if (isGroup) {
+            val tag = encrypted.imetaTag(MediaLocators.forSending(infoHash, uploaded?.url))
+            chatRepository.sendAttachmentMessage(caption, room, MARMOT_CHAT_KIND, arrayOf(tag))
+        } else {
+            val cipher = requireNotNull(encrypted.nip17Cipher)
+            val template = ChatMessageEncryptedFileHeaderEvent.build(
+                to = emptyList(),
+                url = MediaLocators.nip17ContentUrl(infoHash, uploaded?.url),
+                cipher = cipher,
+                mimeType = encrypted.mediaType,
+                hash = encrypted.ciphertextSha256.toHexKey(),
+                size = encrypted.ciphertext.size,
+                originalHash = encrypted.plaintextSha256.toHexKey(),
+                magnetUri = infoHash?.let(Torrents::magnetUri),
+                torrentInfoHash = infoHash?.toHexKey(),
+            )
+            chatRepository.sendAttachmentMessage(template.content, room, ChatMessageEncryptedFileHeaderEvent.KIND, template.tags)
+        }
+
+        if (infoHash != null) {
+            seeder.register(infoHash.toHexKey(), room.chatRoom.userPublicKey, room.localParticipants.map { it.participant.participantPublicKey })
+        }
+
+        val sentAt = now()
+        attachments.upsert(
+            ChatAttachment(
+                messageEventId = messageId,
+                position = 0,
+                chatRoomId = room.chatRoom.id,
+                isOwn = true,
+                scheme = if (isGroup) ChatAttachment.Scheme.ENCRYPTED_MEDIA_V2 else ChatAttachment.Scheme.NIP17_AES_GCM,
+                mediaType = encrypted.mediaType,
+                filename = encrypted.filename,
+                plaintextSha256 = encrypted.plaintextSha256.toHexKey(),
+                ciphertextSha256 = encrypted.ciphertextSha256.toHexKey(),
+                nonceHex = encrypted.nonce.toHexKey(),
+                infoHash = infoHash?.toHexKey(),
+                torrentFile = if (infoHash != null) torrent.bytes else null,
+                blossomUrl = uploaded?.url,
+                blossomUploadKeyHex = uploaded?.uploadKeyHex,
+                blossomFailed = blossomFailed,
+                localPath = ownCopy,
+                state = ChatAttachment.State.AVAILABLE,
+                sentAt = sentAt,
+                seedingEndsAt = infoHash?.let {
+                    Instant.fromEpochSeconds(MediaLifetimes.seedingEndsAt(sentAt.epochSeconds, messageExpiresAt?.epochSeconds))
+                },
+            ),
+        )
+        return messageId
+    }
+
+    private companion object {
+        /** NIP-C7 chat, the kind a Marmot room's messages are. */
+        const val MARMOT_CHAT_KIND = 9
+
+        /** Decrypted files, beside the ciphertext the engine seeds. */
+        const val PLAINTEXT_DIRECTORY = "files"
+    }
+}
