@@ -3612,4 +3612,203 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
         assertContentEquals(misfiledRetainedB, quarantinedB.retainedEpochs.single())
         devB.stores.preflightRecovery()
     }
+
+    @Test
+    fun repeatedQuarantinePreservesPriorSnapshotsAndAuxiliaryMaterial() = runBlocking<Unit> {
+        val account = KeyPair()
+        val owner = account.pubKey.toHexKey()
+        val dev = Device(account)
+        seedOwnerProfile(dev.db, owner, "RepeatQuarantine")
+
+        val roomId = "87".repeat(32)
+        val unrelatedRoomId = "88".repeat(32)
+        val unrelated = MarmotGroupFactory.create(
+            creator = account,
+            roomId = unrelatedRoomId,
+            name = "Unrelated RQ",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        dev.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = unrelatedRoomId,
+                userPublicKey = owner,
+                subject = "Unrelated RQ",
+                description = null,
+                mlsGroupState = unrelated.group.saveState().encodeTls().toHex(),
+                joinedGroupAt = Instant.fromEpochSeconds(1_700_000_000L),
+            ),
+        )
+        dev.db.marmotRoutingDao().upsert(MarmotRouting(unrelated.routingId, unrelatedRoomId))
+
+        // Active room claims roomId under its own routingId; misfiled group shares roomId with a distinct routingId.
+        val groupActive = MarmotGroupFactory.create(
+            creator = account,
+            roomId = roomId,
+            name = "Active RQ",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val activeStateBytes = groupActive.group.saveState().encodeTls()
+        dev.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = roomId,
+                userPublicKey = owner,
+                subject = "Active RQ",
+                description = null,
+                mlsGroupState = activeStateBytes.toHex(),
+                joinedGroupAt = Instant.fromEpochSeconds(1_700_000_000L),
+            ),
+        )
+        dev.db.marmotRoutingDao().upsert(MarmotRouting(groupActive.routingId, roomId))
+
+        val misfiledGroup = MarmotGroupFactory.create(
+            creator = account,
+            roomId = roomId,
+            name = "Misfiled RQ",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        assertNotEquals(groupActive.routingId.lowercase(), misfiledGroup.routingId.lowercase())
+
+        val stateEpoch0 = misfiledGroup.group.saveState().encodeTls()
+        misfiledGroup.group.commit()
+        misfiledGroup.group.commit()
+        val stateEpoch2 = misfiledGroup.group.saveState().encodeTls()
+        misfiledGroup.group.commit()
+        val stateEpoch3 = misfiledGroup.group.saveState().encodeTls()
+
+        val ratchetEpoch2 = OwnSenderRatchet(
+            epoch = 2L,
+            leafIndex = 0,
+            treeBinder = ByteArray(32) { 0x11 },
+            handshakeSecret = ByteArray(32) { 0x12 },
+            handshakeGeneration = 1,
+            applicationSecret = ByteArray(32) { 0x13 },
+            applicationGeneration = 9,
+        ).encodeTls()
+        val convEpoch2 = TlsWriter().apply {
+            putUint8(1)
+            putUint16(0)
+            putUint16(0)
+        }.toByteArray()
+
+        fun retainedFor(epoch: Long, fill: Byte) = TlsWriter().apply {
+            RetainedEpochSecrets(
+                epoch = epoch,
+                senderDataSecret = ByteArray(0),
+                encryptionSecret = ByteArray(0),
+                leafCount = 1,
+                exporterSecret = ByteArray(32) { fill },
+            ).encodeTls(this)
+        }.toByteArray()
+
+        val retained1 = retainedFor(epoch = 1L, fill = 0x21)
+        val retained0 = retainedFor(epoch = 0L, fill = 0x20)
+        val retained2 = retainedFor(epoch = 2L, fill = 0x22)
+
+        // 1st preflight: quarantine epoch 2 with ratchet, convergenceWindow, and retained epoch 1.
+        dev.db.marmotDeviceGroupStateDao().upsert(
+            MarmotDeviceGroupState(
+                ownerPublicKey = owner,
+                nostrGroupId = misfiledGroup.routingId,
+                state = stateEpoch2,
+                senderRatchet = ratchetEpoch2,
+                convergenceWindow = convEpoch2,
+            ),
+        )
+        dev.db.marmotDeviceGroupRetainedEpochDao().upsert(
+            mobi.giza.compose.database.model.MarmotDeviceGroupRetainedEpoch(
+                ownerPublicKey = owner,
+                nostrGroupId = misfiledGroup.routingId,
+                epoch = 1L,
+                record = retained1,
+            ),
+        )
+        dev.boot("RepeatQuarantine")
+        val afterFirst = assertNotNull(dev.stores.loadQuarantinedMisfiledRoom(misfiledGroup.routingId))
+        assertEquals(1, afterFirst.snapshots.size)
+        assertContentEquals(stateEpoch2, afterFirst.state)
+
+        // 2nd preflight: an OLDER state-only row (epoch 0, null ratchet/conv, distinct retained0) appears for the same routingId.
+        // Prior epoch-2 state, ratchetEpoch2, convEpoch2, and retained1 MUST NOT be erased!
+        dev.db.marmotDeviceGroupStateDao().upsert(
+            MarmotDeviceGroupState(
+                ownerPublicKey = owner,
+                nostrGroupId = misfiledGroup.routingId,
+                state = stateEpoch0,
+                senderRatchet = null,
+                convergenceWindow = null,
+            ),
+        )
+        dev.db.marmotDeviceGroupRetainedEpochDao().upsert(
+            mobi.giza.compose.database.model.MarmotDeviceGroupRetainedEpoch(
+                ownerPublicKey = owner,
+                nostrGroupId = misfiledGroup.routingId,
+                epoch = 0L,
+                record = retained0,
+            ),
+        )
+        dev.stores.preflightRecovery()
+        val afterSecond = assertNotNull(dev.stores.loadQuarantinedMisfiledRoom(misfiledGroup.routingId))
+        assertEquals(2, afterSecond.snapshots.size)
+        assertEquals(listOf(2L, 0L), afterSecond.snapshots.map { it.epoch })
+        assertContentEquals(stateEpoch2, afterSecond.state)
+        assertContentEquals(ratchetEpoch2, assertNotNull(afterSecond.senderRatchet))
+        assertContentEquals(convEpoch2, assertNotNull(afterSecond.convergenceWindow))
+        assertEquals(2, afterSecond.retainedEpochs.size)
+        assertTrue(afterSecond.retainedEpochs.any { it.contentEquals(retained1) })
+        assertTrue(afterSecond.retainedEpochs.any { it.contentEquals(retained0) })
+        assertNull(dev.db.marmotDeviceGroupStateDao().get(owner, misfiledGroup.routingId))
+        assertTrue(dev.db.marmotDeviceGroupRetainedEpochDao().get(owner, misfiledGroup.routingId).isEmpty())
+
+        // 3rd preflight: a NEWER state-only row (epoch 3, null ratchet/conv, retained2) advances primary state without dropping prior snapshots or auxiliary material.
+        dev.db.marmotDeviceGroupStateDao().upsert(
+            MarmotDeviceGroupState(
+                ownerPublicKey = owner,
+                nostrGroupId = misfiledGroup.routingId,
+                state = stateEpoch3,
+                senderRatchet = null,
+                convergenceWindow = null,
+            ),
+        )
+        dev.db.marmotDeviceGroupRetainedEpochDao().upsert(
+            mobi.giza.compose.database.model.MarmotDeviceGroupRetainedEpoch(
+                ownerPublicKey = owner,
+                nostrGroupId = misfiledGroup.routingId,
+                epoch = 2L,
+                record = retained2,
+            ),
+        )
+        dev.stores.preflightRecovery()
+        val afterThird = assertNotNull(dev.stores.loadQuarantinedMisfiledRoom(misfiledGroup.routingId))
+        assertEquals(3, afterThird.snapshots.size)
+        assertEquals(listOf(3L, 2L, 0L), afterThird.snapshots.map { it.epoch })
+        assertContentEquals(stateEpoch3, afterThird.state)
+        assertContentEquals(ratchetEpoch2, assertNotNull(afterThird.senderRatchet))
+        assertContentEquals(convEpoch2, assertNotNull(afterThird.convergenceWindow))
+        assertEquals(3, afterThird.retainedEpochs.size)
+        assertTrue(afterThird.retainedEpochs.any { it.contentEquals(retained2) })
+        assertTrue(afterThird.retainedEpochs.any { it.contentEquals(retained1) })
+        assertTrue(afterThird.retainedEpochs.any { it.contentEquals(retained0) })
+
+        // Suffix binding check: quarantined blob stored under another suffix fails closed.
+        val existingBlob = assertNotNull(
+            dev.db.marmotDeviceGroupBlobDao().get(owner, "quarantined_misfiled_room:${misfiledGroup.routingId.lowercase()}"),
+        )
+        val wrongRoutingId = "ff".repeat(32)
+        dev.db.marmotDeviceGroupBlobDao().upsert(
+            existingBlob.copy(name = "quarantined_misfiled_room:$wrongRoutingId"),
+        )
+        assertFailsWith<IllegalArgumentException> { dev.stores.loadQuarantinedMisfiledRoom(wrongRoutingId) }
+        assertFailsWith<IllegalArgumentException> { dev.stores.preflightRecovery() }
+        dev.db.marmotDeviceGroupBlobDao().delete(owner, "quarantined_misfiled_room:$wrongRoutingId")
+        dev.stores.preflightRecovery()
+    }
 }

@@ -62,13 +62,43 @@ internal data class PendingDeviceGroupAppEvent(
     val createdAt: Long,
 )
 
-internal class QuarantinedMisfiledRoom(
-    val routingId: HexKey,
+internal class QuarantinedMisfiledSnapshot(
+    val epoch: Long,
     val state: ByteArray,
     val senderRatchet: ByteArray?,
     val convergenceWindow: ByteArray?,
     val retainedEpochs: List<ByteArray>,
 )
+
+internal class QuarantinedMisfiledRoom(
+    val routingId: HexKey,
+    val snapshots: List<QuarantinedMisfiledSnapshot>,
+) {
+    val latest: QuarantinedMisfiledSnapshot
+        get() = snapshots.first()
+
+    val state: ByteArray
+        get() = latest.state
+
+    val senderRatchet: ByteArray?
+        get() = latest.senderRatchet ?: snapshots.firstNotNullOfOrNull { it.senderRatchet }
+
+    val convergenceWindow: ByteArray?
+        get() = latest.convergenceWindow ?: snapshots.firstNotNullOfOrNull { it.convergenceWindow }
+
+    val retainedEpochs: List<ByteArray>
+        get() {
+            val combined = ArrayList<ByteArray>()
+            snapshots.forEach { snap ->
+                snap.retainedEpochs.forEach { candidate ->
+                    if (combined.none { it.contentEquals(candidate) }) {
+                        combined.add(candidate)
+                    }
+                }
+            }
+            return combined
+        }
+}
 
 /** Encrypted, room-independent stores for one account's hidden device group. */
 class DeviceGroupStores(
@@ -499,8 +529,16 @@ class DeviceGroupStores(
         }
     }
 
-    internal suspend fun loadQuarantinedMisfiledRoom(routingId: HexKey): QuarantinedMisfiledRoom? =
-        loadBlob(quarantinedMisfiledBlobName(routingId))?.let(::decodeQuarantinedMisfiledRoom)
+    internal suspend fun loadQuarantinedMisfiledRoom(routingId: HexKey): QuarantinedMisfiledRoom? {
+        val normalized = routingId.lowercase()
+        return loadBlob(quarantinedMisfiledBlobName(normalized))?.let { bytes ->
+            decodeQuarantinedMisfiledRoom(bytes).also { decoded ->
+                require(decoded.routingId == normalized) {
+                    "Quarantined misfiled routingId mismatch: ${decoded.routingId} != $normalized"
+                }
+            }
+        }
+    }
 
     /** Decode every recovery record before startup can replace it with fresh state. */
     suspend fun preflightRecovery(allowCanonicalizationWrite: Boolean = true) {
@@ -599,6 +637,7 @@ class DeviceGroupStores(
             QUARANTINED_MISFILED_PREFIX_END,
         )
         val seenQuarantinedGroups = hashSetOf<String>()
+        val existingQuarantinedByGroup = hashMapOf<String, QuarantinedMisfiledRoom>()
         val nonCanonicalQuarantinedBlobs = mutableListOf<MarmotDeviceGroupBlob>()
         for (blob in quarantinedBlobs) {
             val suffix = blob.name.removePrefix(QUARANTINED_MISFILED_PREFIX)
@@ -607,7 +646,11 @@ class DeviceGroupStores(
             check(seenQuarantinedGroups.add(normalizedGroupId)) {
                 "Duplicate case-variant quarantined misfiled blobs for $normalizedGroupId"
             }
-            decodeQuarantinedMisfiledRoom(blob.bytes)
+            val decoded = decodeQuarantinedMisfiledRoom(blob.bytes)
+            require(decoded.routingId == normalizedGroupId) {
+                "Quarantined misfiled routingId mismatch: ${decoded.routingId} != $normalizedGroupId"
+            }
+            existingQuarantinedByGroup[normalizedGroupId] = decoded
             if (blob.ownerPublicKey != owner || suffix != normalizedGroupId) {
                 nonCanonicalQuarantinedBlobs += blob
             }
@@ -639,15 +682,18 @@ class DeviceGroupStores(
                         retainedEpochs = retainedEpochs,
                     )
                     if (!migrated) {
-                        val quarantineBlob = encodeQuarantinedMisfiledRoom(
-                            QuarantinedMisfiledRoom(
-                                routingId = normalizedGroupId,
-                                state = stateBytes,
-                                senderRatchet = misfiled.senderRatchet,
-                                convergenceWindow = misfiled.convergenceWindow,
-                                retainedEpochs = retainedEpochs,
-                            ),
+                        val incomingSnapshot = buildQuarantinedSnapshot(
+                            stateBytes = stateBytes,
+                            senderRatchet = misfiled.senderRatchet,
+                            convergenceWindow = misfiled.convergenceWindow,
+                            retainedEpochs = retainedEpochs,
                         )
+                        val (mergedQuarantined, quarantineBlob) = mergeAndEncodeQuarantinedMisfiledRoom(
+                            routingId = normalizedGroupId,
+                            existing = existingQuarantinedByGroup[normalizedGroupId],
+                            incoming = incomingSnapshot,
+                        )
+                        existingQuarantinedByGroup[normalizedGroupId] = mergedQuarantined
                         nonCanonicalQuarantinedBlobs
                             .filter { it.name.removePrefix(QUARANTINED_MISFILED_PREFIX).lowercase() == normalizedGroupId }
                             .forEach { blobDao.deleteIgnoringOwnerCase(owner, it.name) }
@@ -770,7 +816,9 @@ class DeviceGroupStores(
         private const val PENDING_SIBLING_WELCOMES_VERSION = 2
         private const val PENDING_APP_EVENTS_VERSION = 2
         private const val EPOCH_LEAF_SLOTS_VERSION = 1
-        private const val QUARANTINED_MISFILED_VERSION = 1
+        private const val QUARANTINED_MISFILED_V1_VERSION = 1
+        private const val QUARANTINED_MISFILED_VERSION = 2
+        private const val MAX_QUARANTINED_SNAPSHOTS = 16
         private const val MAX_PENDING_INBOUND_LINK_WELCOMES = 8
         private const val RETAINED_EPOCHS_VERSION = 1
         private const val MAX_SNAPSHOT_ITEMS = 4096
@@ -785,14 +833,154 @@ class DeviceGroupStores(
         private fun quarantinedMisfiledBlobName(groupId: String): String =
             "$QUARANTINED_MISFILED_PREFIX${groupId.lowercase()}"
 
-        private fun encodeQuarantinedMisfiledRoom(entry: QuarantinedMisfiledRoom): ByteArray {
-            val normalizedRoutingId = entry.routingId.lowercase()
-            require(normalizedRoutingId.isNotEmpty()) { "Quarantined misfiled room routingId is empty" }
-            require(entry.state.size <= MAX_SNAPSHOT_BYTES) {
-                "Quarantined misfiled state exceeds maximum size: ${entry.state.size}"
+        private fun retainedEpochNumber(retainedBytes: ByteArray): Long {
+            val reader = TlsReader(retainedBytes)
+            val epoch = RetainedEpochSecrets.decodeTls(reader).epoch
+            require(!reader.hasRemaining) {
+                "Trailing data in quarantined misfiled retained epoch $epoch"
             }
-            MlsGroupState.decodeTls(entry.state)
-            entry.senderRatchet?.let { ratchet ->
+            return epoch
+        }
+
+        private fun ratchetRank(ratchetBytes: ByteArray?): Triple<Long, Int, Int> {
+            val decoded = ratchetBytes?.let(OwnSenderRatchet::decodeTlsOrNull)
+                ?: return Triple(-1L, -1, -1)
+            return Triple(decoded.epoch, decoded.applicationGeneration, decoded.handshakeGeneration)
+        }
+
+        private fun compareRatchetRank(a: Triple<Long, Int, Int>, b: Triple<Long, Int, Int>): Int {
+            if (a.first != b.first) return a.first.compareTo(b.first)
+            if (a.second != b.second) return a.second.compareTo(b.second)
+            return a.third.compareTo(b.third)
+        }
+
+        private fun mergeDistinctRetainedEpochs(
+            entries: List<ByteArray>,
+            maxEntries: Int = MAX_RETAINED_EPOCHS,
+        ): List<ByteArray> {
+            if (entries.isEmpty()) return emptyList()
+            val deduped = ArrayList<Pair<Long, ByteArray>>(entries.size)
+            for (candidate in entries) {
+                if (deduped.none { (_, existing) -> existing.contentEquals(candidate) }) {
+                    deduped.add(retainedEpochNumber(candidate) to candidate)
+                }
+            }
+            return deduped
+                .sortedByDescending { it.first }
+                .take(maxEntries)
+                .map { it.second }
+        }
+
+        private fun buildQuarantinedSnapshot(
+            stateBytes: ByteArray,
+            senderRatchet: ByteArray?,
+            convergenceWindow: ByteArray?,
+            retainedEpochs: List<ByteArray>,
+        ): QuarantinedMisfiledSnapshot {
+            require(stateBytes.size <= MAX_SNAPSHOT_BYTES) {
+                "Quarantined misfiled state exceeds maximum size: ${stateBytes.size}"
+            }
+            val decodedState = MlsGroupState.decodeTls(stateBytes)
+            senderRatchet?.let { ratchet ->
+                require(ratchet.size <= MAX_SNAPSHOT_BYTES) {
+                    "Quarantined misfiled sender ratchet exceeds maximum size: ${ratchet.size}"
+                }
+                requireNotNull(OwnSenderRatchet.decodeTlsOrNull(ratchet)) {
+                    "Invalid quarantined misfiled sender ratchet"
+                }
+            }
+            convergenceWindow?.let { validateConvergenceWindow(it) }
+            val mergedRetained = mergeDistinctRetainedEpochs(retainedEpochs, maxEntries = MAX_RETAINED_EPOCHS)
+            return QuarantinedMisfiledSnapshot(
+                epoch = decodedState.groupContext.epoch,
+                state = stateBytes,
+                senderRatchet = senderRatchet,
+                convergenceWindow = convergenceWindow,
+                retainedEpochs = mergedRetained,
+            )
+        }
+
+        private fun mergeAndEncodeQuarantinedMisfiledRoom(
+            routingId: HexKey,
+            existing: QuarantinedMisfiledRoom?,
+            incoming: QuarantinedMisfiledSnapshot,
+        ): Pair<QuarantinedMisfiledRoom, ByteArray> {
+            val normalizedRoutingId = routingId.lowercase()
+            val candidates = existing?.snapshots.orEmpty().toMutableList()
+            val compatibleIdx = candidates.indexOfFirst { current ->
+                current.state.contentEquals(incoming.state) &&
+                    (current.senderRatchet == null || incoming.senderRatchet == null || current.senderRatchet.contentEquals(incoming.senderRatchet)) &&
+                    (current.convergenceWindow == null || incoming.convergenceWindow == null || current.convergenceWindow.contentEquals(incoming.convergenceWindow))
+            }
+            if (compatibleIdx >= 0) {
+                val current = candidates[compatibleIdx]
+                candidates[compatibleIdx] = QuarantinedMisfiledSnapshot(
+                    epoch = current.epoch,
+                    state = current.state,
+                    senderRatchet = current.senderRatchet ?: incoming.senderRatchet,
+                    convergenceWindow = current.convergenceWindow ?: incoming.convergenceWindow,
+                    retainedEpochs = mergeDistinctRetainedEpochs(
+                        current.retainedEpochs + incoming.retainedEpochs,
+                        maxEntries = MAX_RETAINED_EPOCHS,
+                    ),
+                )
+            } else {
+                candidates.add(incoming)
+            }
+            val ordered = candidates.sortedWith { a, b ->
+                val epochCmp = b.epoch.compareTo(a.epoch)
+                if (epochCmp != 0) return@sortedWith epochCmp
+                val ratchetCmp = compareRatchetRank(ratchetRank(b.senderRatchet), ratchetRank(a.senderRatchet))
+                if (ratchetCmp != 0) return@sortedWith ratchetCmp
+                val convCmp = (if (b.convergenceWindow != null) 1 else 0).compareTo(if (a.convergenceWindow != null) 1 else 0)
+                if (convCmp != 0) return@sortedWith convCmp
+                b.retainedEpochs.size.compareTo(a.retainedEpochs.size)
+            }.toMutableList()
+
+            fun foldTailIntoLastKept(evicted: QuarantinedMisfiledSnapshot) {
+                val idx = ordered.lastIndex
+                val target = ordered[idx]
+                ordered[idx] = QuarantinedMisfiledSnapshot(
+                    epoch = target.epoch,
+                    state = target.state,
+                    senderRatchet = target.senderRatchet ?: evicted.senderRatchet,
+                    convergenceWindow = target.convergenceWindow ?: evicted.convergenceWindow,
+                    retainedEpochs = mergeDistinctRetainedEpochs(
+                        target.retainedEpochs + evicted.retainedEpochs,
+                        maxEntries = MAX_RETAINED_EPOCHS,
+                    ),
+                )
+            }
+
+            while (ordered.size > MAX_QUARANTINED_SNAPSHOTS) {
+                val evicted = ordered.removeAt(ordered.lastIndex)
+                foldTailIntoLastKept(evicted)
+            }
+
+            while (true) {
+                val room = QuarantinedMisfiledRoom(normalizedRoutingId, ordered.toList())
+                val encoded = tryEncodeQuarantinedMisfiledRoom(room)
+                if (encoded != null) {
+                    return room to encoded
+                }
+                check(ordered.size > 1) {
+                    "Quarantined misfiled snapshot for $normalizedRoutingId exceeds maximum size $MAX_QUARANTINED_MISFILED_BYTES"
+                }
+                val evicted = ordered.removeAt(ordered.lastIndex)
+                foldTailIntoLastKept(evicted)
+            }
+        }
+
+        private fun encodeQuarantinedSnapshotBody(
+            writer: TlsWriter,
+            normalizedRoutingId: String,
+            snapshot: QuarantinedMisfiledSnapshot,
+        ) {
+            require(snapshot.state.size <= MAX_SNAPSHOT_BYTES) {
+                "Quarantined misfiled state exceeds maximum size: ${snapshot.state.size}"
+            }
+            MlsGroupState.decodeTls(snapshot.state)
+            snapshot.senderRatchet?.let { ratchet ->
                 require(ratchet.size <= MAX_SNAPSHOT_BYTES) {
                     "Quarantined misfiled sender ratchet exceeds maximum size: ${ratchet.size}"
                 }
@@ -800,57 +988,55 @@ class DeviceGroupStores(
                     "Invalid quarantined misfiled sender ratchet for $normalizedRoutingId"
                 }
             }
-            entry.convergenceWindow?.let { validateConvergenceWindow(it) }
-            require(entry.retainedEpochs.size <= MAX_RETAINED_EPOCHS) {
-                "Too many quarantined misfiled retained epochs: ${entry.retainedEpochs.size}"
+            snapshot.convergenceWindow?.let { validateConvergenceWindow(it) }
+            require(snapshot.retainedEpochs.size <= MAX_RETAINED_EPOCHS) {
+                "Too many quarantined misfiled retained epochs: ${snapshot.retainedEpochs.size}"
             }
-            entry.retainedEpochs.forEach { retained ->
-                val reader = TlsReader(retained)
-                val epoch = RetainedEpochSecrets.decodeTls(reader).epoch
-                require(!reader.hasRemaining) {
-                    "Trailing data in quarantined misfiled retained epoch $epoch"
-                }
+            snapshot.retainedEpochs.forEach { retained ->
+                retainedEpochNumber(retained)
+            }
+            writer.putOpaque4(snapshot.state)
+            if (snapshot.senderRatchet != null) {
+                writer.putUint16(1)
+                writer.putOpaque4(snapshot.senderRatchet)
+            } else {
+                writer.putUint16(0)
+            }
+            if (snapshot.convergenceWindow != null) {
+                writer.putUint16(1)
+                writer.putOpaque4(snapshot.convergenceWindow)
+            } else {
+                writer.putUint16(0)
+            }
+            writer.putUint32(snapshot.retainedEpochs.size.toLong())
+            snapshot.retainedEpochs.forEach { writer.putOpaque4(it) }
+        }
+
+        private fun tryEncodeQuarantinedMisfiledRoom(entry: QuarantinedMisfiledRoom): ByteArray? {
+            val normalizedRoutingId = entry.routingId.lowercase()
+            require(normalizedRoutingId.isNotEmpty()) { "Quarantined misfiled room routingId is empty" }
+            require(entry.snapshots.size in 1..MAX_QUARANTINED_SNAPSHOTS) {
+                "Invalid quarantined misfiled snapshot count: ${entry.snapshots.size}"
             }
             val writer = TlsWriter()
             writer.putUint16(QUARANTINED_MISFILED_VERSION)
             writer.putOpaque2(normalizedRoutingId.encodeToByteArray())
-            writer.putOpaque4(entry.state)
-            if (entry.senderRatchet != null) {
-                writer.putUint16(1)
-                writer.putOpaque4(entry.senderRatchet)
-            } else {
-                writer.putUint16(0)
+            writer.putUint32(entry.snapshots.size.toLong())
+            entry.snapshots.forEach { snap ->
+                encodeQuarantinedSnapshotBody(writer, normalizedRoutingId, snap)
             }
-            if (entry.convergenceWindow != null) {
-                writer.putUint16(1)
-                writer.putOpaque4(entry.convergenceWindow)
-            } else {
-                writer.putUint16(0)
-            }
-            writer.putUint32(entry.retainedEpochs.size.toLong())
-            entry.retainedEpochs.forEach { writer.putOpaque4(it) }
-            return writer.toByteArray().also {
-                require(it.size <= MAX_QUARANTINED_MISFILED_BYTES) {
-                    "Quarantined misfiled snapshot exceeds maximum size: ${it.size}"
-                }
-            }
+            return writer.toByteArray().takeIf { it.size <= MAX_QUARANTINED_MISFILED_BYTES }
         }
 
-        private fun decodeQuarantinedMisfiledRoom(bytes: ByteArray): QuarantinedMisfiledRoom {
-            require(bytes.size <= MAX_QUARANTINED_MISFILED_BYTES) {
-                "Quarantined misfiled snapshot exceeds maximum size: ${bytes.size}"
-            }
-            val reader = TlsReader(bytes)
-            require(reader.readUint16() == QUARANTINED_MISFILED_VERSION) {
-                "Unsupported quarantined misfiled snapshot"
-            }
-            val routingId = reader.readOpaque2().decodeToString().lowercase()
-            require(routingId.isNotEmpty()) { "Quarantined misfiled room routingId is empty" }
+        private fun decodeQuarantinedSnapshotBody(
+            reader: TlsReader,
+            routingId: String,
+        ): QuarantinedMisfiledSnapshot {
             val state = reader.readOpaque4()
             require(state.size <= MAX_SNAPSHOT_BYTES) {
                 "Quarantined misfiled state exceeds maximum size: ${state.size}"
             }
-            MlsGroupState.decodeTls(state)
+            val decodedState = MlsGroupState.decodeTls(state)
             val hasRatchet = reader.readUint16()
             require(hasRatchet == 0 || hasRatchet == 1) { "Invalid quarantined ratchet flag: $hasRatchet" }
             val senderRatchet = if (hasRatchet == 1) {
@@ -879,21 +1065,44 @@ class DeviceGroupStores(
                 "Invalid quarantined misfiled retained epochs count: $retainedCount"
             }
             val retainedEpochs = List(retainedCount) {
-                reader.readOpaque4().also { retained ->
-                    val entryReader = TlsReader(retained)
-                    val epoch = RetainedEpochSecrets.decodeTls(entryReader).epoch
-                    require(!entryReader.hasRemaining) {
-                        "Trailing data in quarantined misfiled retained epoch $epoch"
-                    }
-                }
+                reader.readOpaque4().also { retainedEpochNumber(it) }
             }
-            require(!reader.hasRemaining) { "Trailing data in quarantined misfiled snapshot" }
-            return QuarantinedMisfiledRoom(
-                routingId = routingId,
+            return QuarantinedMisfiledSnapshot(
+                epoch = decodedState.groupContext.epoch,
                 state = state,
                 senderRatchet = senderRatchet,
                 convergenceWindow = convergenceWindow,
                 retainedEpochs = retainedEpochs,
+            )
+        }
+
+        private fun decodeQuarantinedMisfiledRoom(bytes: ByteArray): QuarantinedMisfiledRoom {
+            require(bytes.size <= MAX_QUARANTINED_MISFILED_BYTES) {
+                "Quarantined misfiled snapshot exceeds maximum size: ${bytes.size}"
+            }
+            val reader = TlsReader(bytes)
+            val version = reader.readUint16()
+            require(version == QUARANTINED_MISFILED_V1_VERSION || version == QUARANTINED_MISFILED_VERSION) {
+                "Unsupported quarantined misfiled snapshot"
+            }
+            val routingId = reader.readOpaque2().decodeToString().lowercase()
+            require(routingId.isNotEmpty()) { "Quarantined misfiled room routingId is empty" }
+            val snapshotCount = if (version == QUARANTINED_MISFILED_V1_VERSION) {
+                1
+            } else {
+                reader.readUint32().toInt().also {
+                    require(it in 1..MAX_QUARANTINED_SNAPSHOTS) {
+                        "Invalid quarantined misfiled snapshot count: $it"
+                    }
+                }
+            }
+            val snapshots = List(snapshotCount) {
+                decodeQuarantinedSnapshotBody(reader, routingId)
+            }
+            require(!reader.hasRemaining) { "Trailing data in quarantined misfiled snapshot" }
+            return QuarantinedMisfiledRoom(
+                routingId = routingId,
+                snapshots = snapshots,
             )
         }
 
