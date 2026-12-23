@@ -17,6 +17,7 @@ import mobi.giza.compose.nostr.frost.ShareRepairEvents
 import mobi.giza.compose.nostr.storedsecret.StoredSecretEvents
 import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
 import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
+import mobi.giza.compose.nostr.media.PeerSignals
 
 /**
  * When a NIP-17 rumor expires, worked out once, when it is queued. See
@@ -91,6 +92,13 @@ object DisappearingMessages {
     /** Confederation statements carry their own expiry, the proposal's; this is only its ceiling. */
     private val STATEMENT_KINDS: Set<Kind> = ConfederationKinds.ALL
 
+    /**
+     * A WebRTC offer or answer for a file's torrent carries its own expiry, minutes after it was
+     * made, which [stamp] keeps; this floor only covers one that somehow lacks it. An offer is
+     * useless once the connection is made or abandoned (docs/p2p-media-webtorrent.md, D4).
+     */
+    private val PEER_SIGNAL_KINDS: Set<Kind> = setOf(PeerSignals.KIND)
+
     sealed interface ExpiryClass {
         /** Something a person wrote: it follows their policy, Off included. */
         data object Written : ExpiryClass
@@ -108,6 +116,7 @@ object DisappearingMessages {
         in SIGNING_KINDS -> ExpiryClass.Protocol(SIGNING_FLOOR)
         in CEREMONY_KINDS -> ExpiryClass.Protocol(CEREMONY_FLOOR)
         in STATEMENT_KINDS -> ExpiryClass.Protocol(ConfederationKinds.MAX_EXPIRY_SECONDS)
+        in PEER_SIGNAL_KINDS -> ExpiryClass.Protocol(PeerSignals.LIFETIME_SECONDS)
         else -> ExpiryClass.Protocol(UNCLASSIFIED_FLOOR, classified = false)
     }
 

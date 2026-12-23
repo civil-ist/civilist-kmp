@@ -238,8 +238,10 @@ in tags inside the gift wrap.
 
 - **The content is the URL.** That is the Blossom URL when there is a copy there, and otherwise
   the magnet URI.
-- **A `webtorrent` tag carries the magnet URI** whenever there is one, so a Giza receiver still
-  tries the torrent first when the content is a Blossom URL.
+- **NIP-94's `magnet` and `i` tags carry the magnet URI and the infohash** whenever there is a
+  torrent, so a Giza receiver still tries the torrent first when the content is a Blossom URL.
+  quartz's kind-15 builder already writes both (`magnetUri`, `torrentInfoHash`), and other NIP-17
+  clients that know NIP-94 can read them.
 - **Disappearing messages already cover it.** Kind 15 is already in
   `DisappearingMessages.WRITTEN_KINDS`.
 
@@ -513,7 +515,7 @@ phases that make them possible, and are marked as open here.
 - **Locator types** for `webtorrent-v1`, on `EncryptedMediaReferenceV2`.
 - **The `.torrent` and the infohash** (D3), built in Kotlin. A test checks that libtorrent-kmp's
   `TorrentInfo` reads it back with the same infohash, piece count and `private` flag.
-- **The kind-15 builder** with its `webtorrent` tag.
+- **The kind-15 content rule:** the Blossom URL when there is one, otherwise the magnet URI (D7).
 - **The signalling rumor** and its parser.
 - **The fetch order** (D10) and **the lifetime rule** (D9).
 - **Tests:** round trips, and a White Noise-shaped tag with only `blossom-v1`.

@@ -37,7 +37,8 @@ class DisappearingMessagesTest {
         DkgRitualEvents.ALL + FrostSigningEvents.ALL + ConfederationRitualEvents.ALL + ConfederationSigningEvents.ALL +
             InboxKeyRitualEvents.ALL + ShareRefreshEvents.ALL + ShareRepairEvents.ALL + GroupEcdhEvents.ALL +
             ConfederationKinds.ALL + setOf(WelcomeEvent.KIND) +
-            mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES
+            mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES +
+            setOf(mobi.giza.compose.nostr.media.PeerSignals.KIND)
 
     @Test
     fun `every kind the app sends is classified on purpose`() {
