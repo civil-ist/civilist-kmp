@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 66,
-    "identityHash": "d9dfe7232ce2ade98f5dc734c9506e31",
+    "identityHash": "abe3a514162fe4adde08da2bfdd63034",
     "entities": [
       {
         "tableName": "BroadcastNostrEventReceipt",
@@ -773,7 +773,7 @@
       },
       {
         "tableName": "ChatAttachment",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`messageEventId` TEXT NOT NULL, `position` INTEGER NOT NULL, `chatRoomId` TEXT NOT NULL, `isOwn` INTEGER NOT NULL, `scheme` TEXT NOT NULL, `mediaType` TEXT NOT NULL, `filename` TEXT NOT NULL, `plaintextSha256` TEXT NOT NULL, `ciphertextSha256` TEXT NOT NULL, `nonceHex` TEXT NOT NULL, `dim` TEXT, `thumbhash` TEXT, `infoHash` TEXT, `torrentFile` BLOB, `blossomUrl` TEXT, `blossomUploadKeyHex` TEXT, `blossomFailed` INTEGER NOT NULL, `localPath` TEXT, `state` TEXT NOT NULL, `sentAt` INTEGER NOT NULL, `seedingEndsAt` INTEGER, PRIMARY KEY(`messageEventId`, `position`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`messageEventId` TEXT NOT NULL, `position` INTEGER NOT NULL, `chatRoomId` TEXT NOT NULL, `isOwn` INTEGER NOT NULL, `scheme` TEXT NOT NULL, `mediaType` TEXT NOT NULL, `filename` TEXT NOT NULL, `plaintextSha256` TEXT NOT NULL, `ciphertextSha256` TEXT NOT NULL, `nonceHex` TEXT NOT NULL, `dim` TEXT, `thumbhash` TEXT, `epoch` INTEGER, `infoHash` TEXT, `torrentFile` BLOB, `blossomUrl` TEXT, `blossomUploadKeyHex` TEXT, `blossomFailed` INTEGER NOT NULL, `localPath` TEXT, `state` TEXT NOT NULL, `sentAt` INTEGER NOT NULL, `seedingEndsAt` INTEGER, PRIMARY KEY(`messageEventId`, `position`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "messageEventId",
@@ -844,6 +844,11 @@
             "fieldPath": "thumbhash",
             "columnName": "thumbhash",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "epoch",
+            "columnName": "epoch",
+            "affinity": "INTEGER"
           },
           {
             "fieldPath": "infoHash",
@@ -8567,7 +8572,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd9dfe7232ce2ade98f5dc734c9506e31')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'abe3a514162fe4adde08da2bfdd63034')"
     ]
   }
 }

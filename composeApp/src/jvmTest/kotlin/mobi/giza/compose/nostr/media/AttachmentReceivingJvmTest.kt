@@ -1,0 +1,157 @@
+package mobi.giza.compose.nostr.media
+
+import com.vitorpamplona.crypto.sha2.sha256
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+import com.vitorpamplona.quartz.nip17Dm.files.ChatMessageEncryptedFileHeaderEvent
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Instant
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
+import mobi.giza.compose.database.dao.ChatAttachmentDao
+import mobi.giza.compose.database.model.ChatAttachment
+
+/** docs/p2p-media-webtorrent.md, Phase 6: what a receiver records, fetches, checks and opens. */
+class AttachmentReceivingJvmTest {
+
+    private val sender = "a".repeat(64)
+    private val me = "b".repeat(64)
+    private val photo = Random(13).nextBytes(30_000)
+    private val secret = ByteArray(32) { 5 }
+    private val sentAt = Instant.fromEpochSeconds(1_800_000_000)
+
+    private class Seeder : TorrentSeeder {
+        val seeded = mutableListOf<ByteArray>()
+        val registered = mutableListOf<String>()
+        override suspend fun register(infoHashHex: String, sender: HexKey, members: Collection<HexKey>) { registered += infoHashHex }
+        override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String { seeded += torrentFile; return "" }
+    }
+
+    private class Attachments : ChatAttachmentDao {
+        val states = mutableListOf<ChatAttachment.State>()
+        val rows = mutableListOf<ChatAttachment>()
+        override fun observeByChatRoomId(chatRoomId: String): Flow<List<ChatAttachment>> = emptyFlow()
+        override suspend fun getByMessage(messageEventId: HexKey) = rows
+        override suspend fun getByInfoHash(infoHash: String) = rows
+        override suspend fun getSeeding(now: Instant) = rows
+        override suspend fun getSeedingEnded(now: Instant) = rows
+        override suspend fun upsert(attachment: ChatAttachment) { rows += attachment }
+        override suspend fun setState(messageEventId: HexKey, position: Int, state: ChatAttachment.State, localPath: String?) { states += state }
+        override suspend fun stopSeeding(messageEventId: HexKey, position: Int) = Unit
+        override suspend fun deleteByMessage(messageEventId: HexKey) = 0
+    }
+
+    private val files = mutableMapOf<String, ByteArray>()
+
+    private fun groupAttachment(): Pair<ChatAttachment, ByteArray> {
+        val sent = AttachmentCrypto.encryptForGroup(photo, secret, "image/jpeg", "photo.jpg")
+        val torrent = Torrents.build(sent.ciphertext, sent.ciphertextSha256)
+        val tags = arrayOf(
+            arrayOf("imeta", "v encrypted-media-v2", "not a field"),
+            sent.imetaTag(MediaLocators.forSending(torrent.infoHash, "https://blossom.example/${sent.ciphertextSha256.toHexKey()}")),
+        )
+        val record = AttachmentRecords.fromGroupMessage("e".repeat(64), "c".repeat(64), tags, epoch = 7, sentAt = sentAt).single()
+        return record to sent.ciphertext
+    }
+
+    private fun context(keys: AttachmentKeys, allowed: Set<String>? = null) =
+        FetchContext(sender, listOf(sender, me), allowed, emptyList(), keys, messageExpiresAt = null)
+
+    private fun fetcher(seeder: Seeder, attachments: Attachments, torrent: suspend (String) -> Unit, http: suspend (String) -> ByteArray?) =
+        AttachmentFetcher(
+            seeder = seeder,
+            fetchTorrent = { infoHash, _, _ -> torrent(infoHash) },
+            httpGet = http,
+            readFile = { files[it] },
+            writeFile = { path, bytes -> files[path] = bytes },
+            directory = "/media",
+            attachments = attachments,
+            torrentTimeout = 200.milliseconds,
+            now = { sentAt },
+        )
+
+    @Test
+    fun `a Marmot message's imeta tags are recorded, and a malformed one is skipped`() {
+        val (record, ciphertext) = groupAttachment()
+        assertEquals(ChatAttachment.Scheme.ENCRYPTED_MEDIA_V2, record.scheme)
+        assertEquals(7, record.epoch)
+        assertEquals(sha256(ciphertext).toHexKey(), record.ciphertextSha256)
+        assertEquals(Torrents.build(ciphertext, sha256(ciphertext)).infoHashHex, record.infoHash)
+        assertTrue(record.blossomUrl!!.startsWith("https://blossom.example/"))
+        assertEquals(ChatAttachment.State.PENDING, record.state)
+    }
+
+    @Test
+    fun `a kind-15 file message is recorded from its tags`() {
+        val sent = AttachmentCrypto.encryptForNip17(photo, "image/jpeg", "photo.jpg")
+        val torrent = Torrents.build(sent.ciphertext, sent.ciphertextSha256)
+        val template = ChatMessageEncryptedFileHeaderEvent.build(
+            to = emptyList(), url = torrent.magnetUri, cipher = sent.nip17Cipher!!, mimeType = "image/jpeg",
+            hash = sent.ciphertextSha256.toHexKey(), originalHash = sent.plaintextSha256.toHexKey(),
+            magnetUri = torrent.magnetUri, torrentInfoHash = torrent.infoHashHex,
+        )
+        val record = assertNotNull(AttachmentRecords.fromFileMessage("f".repeat(64), "c".repeat(64), template.content, template.tags, sentAt))
+        assertEquals(ChatAttachment.Scheme.NIP17_AES_GCM, record.scheme)
+        assertEquals(torrent.infoHashHex, record.infoHash)
+        assertNull(record.blossomUrl)
+        assertNull(AttachmentRecords.fromFileMessage("f".repeat(64), "c".repeat(64), "hello", arrayOf(arrayOf("x", "1")), sentAt))
+    }
+
+    @Test
+    fun `fetched over the torrent, checked, and opened under the epoch before the message's`() = runBlocking {
+        val (record, ciphertext) = groupAttachment()
+        val seeder = Seeder(); val attachments = Attachments()
+        val state = fetcher(seeder, attachments, torrent = { files["/media/${record.ciphertextSha256}"] = ciphertext }, http = { null })
+            .fetch(record, context(AttachmentKeys.Group(listOf(ByteArray(32), secret))))
+
+        assertEquals(ChatAttachment.State.AVAILABLE, state)
+        val row = attachments.rows.single()
+        assertContentEquals(photo, files[row.localPath])
+        assertEquals(sentAt.epochSeconds + MediaLifetimes.SEEDING_CAP_SECONDS, row.seedingEndsAt?.epochSeconds)
+        assertEquals(listOf(record.infoHash), seeder.registered)
+        assertTrue(seeder.seeded.isEmpty(), "libtorrent already seeds what it fetched")
+    }
+
+    @Test
+    fun `no peer in time falls back to Blossom, and the file is then seeded as the same torrent`() = runBlocking {
+        val (record, ciphertext) = groupAttachment()
+        val seeder = Seeder(); val attachments = Attachments()
+        val state = fetcher(seeder, attachments, torrent = { awaitCancellation() }, http = { url -> ciphertext.takeIf { url == record.blossomUrl } })
+            .fetch(record, context(AttachmentKeys.Group(listOf(secret))))
+
+        assertEquals(ChatAttachment.State.AVAILABLE, state)
+        assertEquals(record.infoHash, Torrents.build(ciphertext, sha256(ciphertext)).infoHashHex)
+        assertEquals(1, seeder.seeded.size)
+    }
+
+    @Test
+    fun `bytes that do not hash right are unavailable, and bytes that do not open have failed`() = runBlocking {
+        val (record, ciphertext) = groupAttachment()
+        val unavailable = fetcher(Seeder(), Attachments(), torrent = { awaitCancellation() }, http = { ByteArray(10) })
+            .fetch(record, context(AttachmentKeys.Group(listOf(secret))))
+        assertEquals(ChatAttachment.State.UNAVAILABLE, unavailable)
+
+        val failed = fetcher(Seeder(), Attachments(), torrent = { awaitCancellation() }, http = { ciphertext })
+            .fetch(record, context(AttachmentKeys.Group(listOf(ByteArray(32)))))
+        assertEquals(ChatAttachment.State.FAILED, failed)
+    }
+
+    @Test
+    fun `a locator kind the group does not allow is never tried`() = runBlocking {
+        val (record, ciphertext) = groupAttachment()
+        var torrentTried = false
+        val state = fetcher(Seeder(), Attachments(), torrent = { torrentTried = true }, http = { ciphertext })
+            .fetch(record, context(AttachmentKeys.Group(listOf(secret)), allowed = setOf(MediaLocators.BLOSSOM_V1)))
+        assertEquals(ChatAttachment.State.AVAILABLE, state)
+        assertTrue(!torrentTried)
+    }
+}

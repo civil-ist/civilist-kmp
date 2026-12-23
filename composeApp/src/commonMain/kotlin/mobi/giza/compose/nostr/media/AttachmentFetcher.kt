@@ -1,0 +1,146 @@
+package mobi.giza.compose.nostr.media
+
+import com.vitorpamplona.crypto.sha2.sha256
+import com.vitorpamplona.marmot.appComponents.EncryptedMediaV2
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlinx.coroutines.withTimeoutOrNull
+import mobi.giza.compose.database.dao.ChatAttachmentDao
+import mobi.giza.compose.database.model.ChatAttachment
+
+/** How to open an attachment once its ciphertext is here. */
+sealed interface AttachmentKeys {
+    /**
+     * A Marmot attachment: the media secrets to try, the message's epoch first. A commit between
+     * a sender encrypting a file and sending its message moves the epoch, so the one before is
+     * worth a try; the AEAD makes a wrong guess harmless.
+     */
+    class Group(val mediaSecrets: List<ByteArray>) : AttachmentKeys
+
+    /** A NIP-17 attachment: the key and nonce its kind-15 message carried. */
+    class Nip17(val key: ByteArray, val nonce: ByteArray) : AttachmentKeys
+}
+
+/** What the fetcher needs to know about an attachment's chat. */
+class FetchContext(
+    val sender: HexKey,
+    val members: Collection<HexKey>,
+    /** The group's `allowed_locator_kinds`, or null in a NIP-17 room, which allows every kind. */
+    val allowedLocatorKinds: Set<String>?,
+    /** The group's default Blossom endpoints, for the spec's fallback. */
+    val defaultBlossomEndpoints: List<String>,
+    val keys: AttachmentKeys,
+    val messageExpiresAt: Instant?,
+)
+
+/**
+ * Fetches, checks, decrypts and stores an attachment, then serves it. docs/p2p-media-webtorrent.md,
+ * D10 and Phase 6.
+ *
+ * Sources in D10's order: the torrent, with every Blossom URL beside it as a web seed; then each
+ * Blossom URL; then the group's default endpoints. Whatever arrives must hash to the message's
+ * `ciphertext_sha256` before it is decrypted, and decrypt to its `plaintext_sha256`. A receiver
+ * that got the file serves it too: libtorrent already seeds a torrent it fetched, and a file that
+ * came from Blossom is made into the same torrent (it is deterministic) and seeded when its
+ * infohash is the one the message named.
+ */
+class AttachmentFetcher(
+    private val seeder: TorrentSeeder,
+    private val fetchTorrent: suspend (infoHashHex: String, directory: String, webSeeds: List<String>) -> Unit,
+    private val httpGet: suspend (url: String) -> ByteArray?,
+    private val readFile: suspend (path: String) -> ByteArray?,
+    private val writeFile: suspend (path: String, bytes: ByteArray) -> Unit,
+    private val directory: String,
+    private val attachments: ChatAttachmentDao,
+    private val torrentTimeout: Duration = TORRENT_TIMEOUT,
+    private val now: () -> Instant = { kotlin.time.Clock.System.now() },
+) {
+    suspend fun fetch(attachment: ChatAttachment, context: FetchContext): ChatAttachment.State {
+        attachments.setState(attachment.messageEventId, attachment.position, ChatAttachment.State.FETCHING, null)
+
+        val allowed = { kind: String -> context.allowedLocatorKinds == null || kind in context.allowedLocatorKinds }
+        val blossomUrls = buildList {
+            if (allowed(MediaLocators.BLOSSOM_V1)) {
+                attachment.blossomUrl?.let(::add)
+                context.defaultBlossomEndpoints.forEach { add(it.trimEnd('/') + "/" + attachment.ciphertextSha256) }
+            }
+        }.distinct()
+        val torrentAllowed = attachment.infoHash != null && allowed(MediaLocators.WEBTORRENT_V1)
+
+        var viaTorrent = false
+        var ciphertext: ByteArray? = null
+        if (torrentAllowed) {
+            seeder.register(attachment.infoHash!!, context.sender, context.members)
+            val done = withTimeoutOrNull(torrentTimeout) { fetchTorrent(attachment.infoHash, directory, blossomUrls) }
+            if (done != null) {
+                ciphertext = readFile("$directory/${attachment.ciphertextSha256}")?.takeIf { matches(attachment, it) }
+                viaTorrent = ciphertext != null
+            }
+        }
+        if (ciphertext == null) {
+            ciphertext = blossomUrls.firstNotNullOfOrNull { url -> runCatching { httpGet(url) }.getOrNull()?.takeIf { matches(attachment, it) } }
+        }
+        if (ciphertext == null) {
+            attachments.setState(attachment.messageEventId, attachment.position, ChatAttachment.State.UNAVAILABLE, null)
+            return ChatAttachment.State.UNAVAILABLE
+        }
+
+        val plaintext = decrypt(ciphertext, attachment, context.keys)
+        if (plaintext == null) {
+            attachments.setState(attachment.messageEventId, attachment.position, ChatAttachment.State.FAILED, null)
+            return ChatAttachment.State.FAILED
+        }
+
+        val path = "$directory/files/${attachment.plaintextSha256}"
+        writeFile(path, plaintext)
+
+        // Serve it on. A torrent fetched is already being seeded; one that came from Blossom is
+        // seeded when rebuilding it gives the infohash the message named.
+        var seeding = viaTorrent
+        if (!viaTorrent && torrentAllowed) {
+            val rebuilt = Torrents.build(ciphertext, sha256(ciphertext))
+            if (rebuilt.infoHashHex == attachment.infoHash) {
+                writeFile("$directory/${rebuilt.name}", ciphertext)
+                seeder.seed(rebuilt.bytes, directory, blossomUrls)
+                seeding = true
+            }
+        }
+        attachments.upsert(
+            attachment.copy(
+                state = ChatAttachment.State.AVAILABLE,
+                localPath = path,
+                seedingEndsAt = if (seeding) {
+                    Instant.fromEpochSeconds(MediaLifetimes.seedingEndsAt(now().epochSeconds, context.messageExpiresAt?.epochSeconds))
+                } else {
+                    null
+                },
+            ),
+        )
+        return ChatAttachment.State.AVAILABLE
+    }
+
+    private fun matches(attachment: ChatAttachment, bytes: ByteArray) = sha256(bytes).toHexKey() == attachment.ciphertextSha256
+
+    private fun decrypt(ciphertext: ByteArray, attachment: ChatAttachment, keys: AttachmentKeys): ByteArray? {
+        val plaintextSha256 = Torrents.hexToBytes(attachment.plaintextSha256) ?: return null
+        val nonce = Torrents.hexToBytes(attachment.nonceHex) ?: return null
+        return when (keys) {
+            is AttachmentKeys.Group -> keys.mediaSecrets.firstNotNullOfOrNull { secret ->
+                runCatching {
+                    EncryptedMediaV2.decrypt(ciphertext, secret, nonce, plaintextSha256, attachment.mediaType, attachment.filename)
+                }.getOrNull()
+            }
+            is AttachmentKeys.Nip17 -> runCatching {
+                AttachmentCrypto.decryptForNip17(ciphertext, keys.key, keys.nonce, plaintextSha256)
+            }.getOrNull()
+        }
+    }
+
+    private companion object {
+        /** How long peers get before the fetcher tries Blossom instead. */
+        val TORRENT_TIMEOUT: Duration = 60.seconds
+    }
+}

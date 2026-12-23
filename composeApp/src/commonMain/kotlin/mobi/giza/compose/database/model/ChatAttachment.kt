@@ -51,6 +51,11 @@ data class ChatAttachment(
     val nonceHex: String,
     val dim: String? = null,
     val thumbhash: String? = null,
+    /**
+     * The MLS epoch the carrying message arrived in, for a Marmot attachment: its key comes from
+     * that epoch's media secret. Null for a NIP-17 attachment, and for one this device sent.
+     */
+    val epoch: Long? = null,
     /** The torrent's v1 infohash, hex, when the sender seeded one (D3). */
     val infoHash: String? = null,
     /** The sender's own `.torrent`, kept so seeding survives a restart. Null on a receiver. */
