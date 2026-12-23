@@ -15,7 +15,8 @@ trackers, so Giza runs one inside the app on loopback, and that tracker relays o
 Written against `c38186f6` on 2026-12-23. **Partly built**, on `claude/heuristic-bhaskara-f0f284`:
 Phase 0's desk checks and its three build checks, Phases 1 and 2, the engine and tracker of
 Phase 3, and Phase 4's signalling over Nostr short of the app's real relays. Phases 5 to 9 are not
-built. The libtorrent-kmp work is on its local `webtorrent-libtorrent-2.1` branch, not yet pushed.
+built. The libtorrent-kmp work is on its `webtorrent-libtorrent-2.1` branch, pushed to
+civil-ist/libtorrent-kmp, which `.gitmodules` tracks until it is merged.
 Phase 0 is a set of checks whose answers
 can change the plan.
 
@@ -495,7 +496,7 @@ phases that make them possible, and are marked as open here.
    of marmot-ts from June still say v1; they are older, not a disagreement. The key derivation,
    AAD and validation rules match what D1 and D3 assume, with `v2` as the label.
 2. **libtorrent 2.1.1 builds with WebTorrent**, on branch `webtorrent-libtorrent-2.1` of
-   libtorrent-kmp (`162ed26`, local, not yet pushed). Built and tested here: JVM on Linux
+   libtorrent-kmp (`162ed26`, pushed on 2026-12-24). Built and tested here: JVM on Linux
    (31/31), linuxX64 (31/31), and the Android natives for all four ABIs (9 to 14 MB each, OpenSSL
    included). iOS needs a Mac and was not built; Windows has no build yet. The work:
    - the C shim moved to 2.1's API: a `.torrent`'s trackers, web seeds, comment, creator and

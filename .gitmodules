@@ -5,4 +5,4 @@
 [submodule "libtorrent-kmp"]
 	path = libtorrent-kmp
 	url = https://github.com/civil-ist/libtorrent-kmp.git
-	branch = libtorrent-openssl-kmp-wrapper
+	branch = webtorrent-libtorrent-2.1
