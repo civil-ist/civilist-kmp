@@ -2798,8 +2798,7 @@ abstract class NostrDao(
             MarmotProfile.CURRENT -> {
                 val engine = database.marmotEngine
                 routingIds.forEach { routingId ->
-                    engine.groupFor(routingId)
-                    engine.inbound.resolveConvergence(routingId)
+                    engine.resolveConvergenceNow(routingId)
                 }
                 // Replay any already-decrypted governance envelopes stored in
                 // MarmotInnerEvent whose commit was previously blocked (e.g. a bare

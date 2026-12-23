@@ -1852,33 +1852,48 @@ class MarmotEngine(
      * and is tried again. The bound is short because most callers hold a Room
      * transaction while they wait.
      */
+    private suspend fun applySettledResolutionFollowThroughLocked(resolution: ConvergenceResolution) {
+        logger.i(
+            "Convergence for ${resolution.groupId.take(8)}…: ${resolution.status}, epoch ${resolution.canonicalEpoch}" +
+                if (resolution.rewound) " -- REWOUND, the state that was canonical lost" else "",
+        )
+        val activeManager = manager ?: return
+        try {
+            activeManager.syncGroupSystemRows(resolution.groupId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Could not derive the settled state of ${resolution.groupId}", t)
+        }
+        if (resolution.rewound) {
+            activeManager.deviceGroups?.onDeviceGroupRewound(resolution.groupId)
+        }
+        val outcome = activeManager.resolveDisbandRequest(resolution.groupId)
+        if (outcome != MarmotManager.DisbandResolution.NOT_REQUESTED) {
+            logger.d("Disband request for ${resolution.groupId.take(8)}… settled as $outcome")
+        }
+    }
+
     private suspend fun settleDueConvergenceLocked(): List<ConvergenceResolution> {
         beforeSettleDueConvergenceForTest?.invoke()
         val resolutions = inbound.settleDueConvergence()
         resolutions.forEach { resolution ->
-            logger.i(
-                "Convergence for ${resolution.groupId.take(8)}…: ${resolution.status}, epoch ${resolution.canonicalEpoch}" +
-                    if (resolution.rewound) " -- REWOUND, the state that was canonical lost" else "",
-            )
-            val activeManager = manager ?: return@forEach
-            try {
-                activeManager.syncGroupSystemRows(resolution.groupId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
-                throw e
-            } catch (t: Throwable) {
-                logger.w("Could not derive the settled state of ${resolution.groupId}", t)
-            }
-            if (resolution.rewound) {
-                activeManager.deviceGroups?.onDeviceGroupRewound(resolution.groupId)
-            }
-            val outcome = activeManager.resolveDisbandRequest(resolution.groupId)
-            if (outcome != MarmotManager.DisbandResolution.NOT_REQUESTED) {
-                logger.d("Disband request for ${resolution.groupId.take(8)}… settled as $outcome")
-            }
+            applySettledResolutionFollowThroughLocked(resolution)
         }
         return resolutions
+    }
+
+    internal suspend fun resolveConvergenceNow(routingId: HexKey): ConvergenceResolution? {
+        ensureRestored()
+        return withStateTransitionLock {
+            groupFor(routingId)
+            beforeSettleDueConvergenceForTest?.invoke()
+            inbound.resolveConvergence(routingId)?.also { resolution ->
+                applySettledResolutionFollowThroughLocked(resolution)
+            }
+        }
     }
 
     suspend fun awaitSettled(routingId: HexKey) {

@@ -107,6 +107,11 @@ class DeviceGroupRouter(
     internal var beforeAppEventDispatchForTest: (suspend (PendingDeviceGroupAppEvent) -> Unit)? = null
     internal var beforeSiblingWelcomeFollowThroughForTest: (suspend (PendingSiblingWelcome, Boolean) -> Unit)? = null
 
+    private enum class AppEventDispatchOutcome {
+        DROP,
+        KEEP,
+    }
+
     private enum class PairingPhase {
         REQUEST,
         ANSWER,
@@ -829,6 +834,11 @@ class DeviceGroupRouter(
             }
             engine.withStateTransition {
                 groups.resetLocalCopy()
+                stores?.clearEpochLeafSlots()
+                epochLeafSlots.clear()
+                epochLeafSlotsGroupId = null
+                epochLeafSlotsLoaded = false
+                epochLeafSlotsDirty = false
             }
             newDevice = null
             existing = null
@@ -838,13 +848,8 @@ class DeviceGroupRouter(
             pendingRemovalSlots.clear()
             stores?.clearPendingSiblingWelcomes()
             stores?.clearPendingAppEvents()
-            stores?.clearEpochLeafSlots()
             inMemoryPendingSiblingWelcomes.clear()
             inMemoryPendingAppEvents.clear()
-            epochLeafSlots.clear()
-            epochLeafSlotsGroupId = null
-            epochLeafSlotsLoaded = false
-            epochLeafSlotsDirty = false
             keyPackageFetchRequested.clear()
             linkedSessionId = null
             newDevicePhase = NewDevicePairingPhase.Idle
@@ -1196,7 +1201,7 @@ class DeviceGroupRouter(
                     )
                 if (!hasCapacity && !isNonApplicationGroupEventLocked(groupId, event)) {
                     if (retryPendingAppEventsLocked(onlyGroupId = groupId)) {
-                        groups.refresh()
+                        engine.withStateTransition { groups.refresh() }
                     }
                     retryPendingSiblingWelcomesLocked(onlyGroupId = groupId, fromReplay = false)
                     val stillNoCapacity = stores != null && (
@@ -1433,8 +1438,8 @@ class DeviceGroupRouter(
         }
     }
 
-    private suspend fun recordCurrentEpochLeafSlotsLocked(groupId: HexKey): Boolean {
-        if (!hydrateEpochLeafSlotsLocked()) return false
+    private suspend fun recordCurrentEpochLeafSlotsLocked(groupId: HexKey): Boolean = engine.withStateTransition {
+        if (!hydrateEpochLeafSlotsLocked()) return@withStateTransition false
         val normalized = groupId.lowercase()
         val trustedId = groups.deviceGroupNostrId()?.lowercase()
         if (trustedId != null && trustedId != normalized) {
@@ -1443,7 +1448,7 @@ class DeviceGroupRouter(
                 epochLeafSlotsGroupId = trustedId
                 persistEpochLeafSlotsBestEffortLocked(clear = true)
             }
-            return true
+            return@withStateTransition true
         }
         var changed = false
         if (epochLeafSlotsGroupId != null && epochLeafSlotsGroupId != normalized) {
@@ -1454,8 +1459,8 @@ class DeviceGroupRouter(
             epochLeafSlotsGroupId = normalized
             changed = true
         }
-        val group = engine.groupManager.getGroup(groupId) ?: return true
-        val roster = groups.roster() ?: return true
+        val group = engine.groupManager.getGroup(groupId) ?: return@withStateTransition true
+        val roster = groups.roster() ?: return@withStateTransition true
         val view = group.view()
         val map = hashMapOf<Int, HexKey>()
         val suite = group.cipherSuite
@@ -1477,26 +1482,26 @@ class DeviceGroupRouter(
         if (changed || epochLeafSlotsDirty) {
             persistEpochLeafSlotsBestEffortLocked(clear = false, groupId = normalized)
         }
-        return true
+        true
     }
 
     private suspend fun authenticateSenderSlotLocked(
         groupId: HexKey,
         senderLeafIndex: Int,
         epoch: Long,
-    ): HexKey? {
-        if (!hydrateEpochLeafSlotsLocked()) return null
-        val group = engine.groupManager.getGroup(groupId) ?: return null
-        val roster = groups.roster() ?: return null
+    ): HexKey? = engine.withStateTransition {
+        if (!hydrateEpochLeafSlotsLocked()) return@withStateTransition null
+        val group = engine.groupManager.getGroup(groupId) ?: return@withStateTransition null
+        val roster = groups.roster() ?: return@withStateTransition null
         val slot = if (epoch == group.epoch) {
-            val leaf = group.view().leafNode(senderLeafIndex) ?: return null
+            val leaf = group.view().leafNode(senderLeafIndex) ?: return@withStateTransition null
             (DeviceTagV1.read(leaf, roster, group.cipherSuite) as? DeviceTagV1.Claim.Device)?.slot
         } else {
             epochLeafSlots[epoch]?.get(senderLeafIndex)
-        }?.lowercase() ?: return null
+        }?.lowercase() ?: return@withStateTransition null
         val ownSlot = groups.trust().ownSlot.lowercase()
-        if (slot == ownSlot || roster.device(slot) == null) return null
-        return slot
+        if (slot == ownSlot || roster.device(slot) == null) return@withStateTransition null
+        slot
     }
 
     private suspend fun consumeIssuedKeyPackageLocked(
@@ -1552,48 +1557,47 @@ class DeviceGroupRouter(
             inMemoryPendingAppEvents.remove(entry.key)
         }
 
-        if (!groups.isTrustedDeviceGroup(entry.groupId)) {
-            dropPending()
-            return
-        }
-        val group = engine.groupManager.getGroup(entry.groupId) ?: return
-        val roster = groups.roster() ?: return
-        val inner = Event.fromJsonOrNull(entry.innerEventJson) ?: run {
-            dropPending()
-            return
-        }
-        if (inner.kind == MarmotDeviceGroupKinds.HEARTBEAT && entry.epoch != group.epoch) {
-            dropPending()
-            return
-        }
-        val senderSlot = entry.senderSlot.lowercase().ifBlank {
-            if (!hydrateEpochLeafSlotsLocked()) return
-            authenticateSenderSlotLocked(entry.groupId, entry.senderLeafIndex, entry.epoch).orEmpty().lowercase()
-        }
-        if (senderSlot.isEmpty() || senderSlot == groups.trust().ownSlot.lowercase() || roster.device(senderSlot) == null) {
-            dropPending()
-            return
-        }
-        val view = group.view()
-        val suite = group.cipherSuite
-        val currentLeafIndex = (0 until view.leafCount).firstOrNull { idx ->
-            val leaf = view.leafNode(idx) ?: return@firstOrNull false
-            (DeviceTagV1.read(leaf, roster, suite) as? DeviceTagV1.Claim.Device)?.slot.equals(senderSlot, ignoreCase = true)
-        }
-        if (currentLeafIndex == null) {
-            if (entry.epoch == group.epoch) {
-                dropPending()
-            } else {
-                logger.w(
-                    "Retaining historical device-group app event ${entry.key}: sender ${senderSlot.take(8)}… has no live tagged leaf at epoch ${group.epoch}",
-                )
-            }
-            return
-        }
-
-        try {
-            beforeAppEventDispatchForTest?.invoke(entry)
+        val outcome = try {
             engine.withStateTransition {
+                if (!groups.isTrustedDeviceGroup(entry.groupId)) {
+                    return@withStateTransition AppEventDispatchOutcome.DROP
+                }
+                val group = engine.groupManager.getGroup(entry.groupId)
+                    ?: return@withStateTransition AppEventDispatchOutcome.KEEP
+                val roster = groups.roster()
+                    ?: return@withStateTransition AppEventDispatchOutcome.KEEP
+                val inner = Event.fromJsonOrNull(entry.innerEventJson)
+                    ?: return@withStateTransition AppEventDispatchOutcome.DROP
+                if (inner.kind == MarmotDeviceGroupKinds.HEARTBEAT && entry.epoch != group.epoch) {
+                    return@withStateTransition AppEventDispatchOutcome.DROP
+                }
+                val senderSlot = entry.senderSlot.lowercase().ifBlank {
+                    if (!hydrateEpochLeafSlotsLocked()) {
+                        return@withStateTransition AppEventDispatchOutcome.KEEP
+                    }
+                    authenticateSenderSlotLocked(entry.groupId, entry.senderLeafIndex, entry.epoch)
+                        .orEmpty()
+                        .lowercase()
+                }
+                if (senderSlot.isEmpty() || senderSlot == groups.trust().ownSlot.lowercase() || roster.device(senderSlot) == null) {
+                    return@withStateTransition AppEventDispatchOutcome.DROP
+                }
+                val view = group.view()
+                val suite = group.cipherSuite
+                val currentLeafIndex = (0 until view.leafCount).firstOrNull { idx ->
+                    val leaf = view.leafNode(idx) ?: return@firstOrNull false
+                    (DeviceTagV1.read(leaf, roster, suite) as? DeviceTagV1.Claim.Device)?.slot.equals(senderSlot, ignoreCase = true)
+                }
+                if (currentLeafIndex == null) {
+                    if (entry.epoch == group.epoch) {
+                        return@withStateTransition AppEventDispatchOutcome.DROP
+                    }
+                    logger.w(
+                        "Retaining historical device-group app event ${entry.key}: sender ${senderSlot.take(8)}… has no live tagged leaf at epoch ${group.epoch}",
+                    )
+                    return@withStateTransition AppEventDispatchOutcome.KEEP
+                }
+                beforeAppEventDispatchForTest?.invoke(entry)
                 try {
                     groups.onAppEvent(
                         entry.groupId,
@@ -1607,6 +1611,7 @@ class DeviceGroupRouter(
                         engine.evictRejectedMaterializations()
                     }
                 }
+                AppEventDispatchOutcome.DROP
             }
         } catch (e: CancellationException) {
             engine.schedulePendingDeviceGroupContinuationDrain()
@@ -1618,15 +1623,17 @@ class DeviceGroupRouter(
             return
         }
 
-        try {
-            dropPending()
-        } catch (e: CancellationException) {
-            engine.schedulePendingDeviceGroupContinuationDrain()
-            throw e
-        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
-            throw e
-        } catch (t: Throwable) {
-            logger.w("Failed to remove completed device-group app event continuation ${entry.key}: ${t.message}", t)
+        if (outcome == AppEventDispatchOutcome.DROP) {
+            try {
+                dropPending()
+            } catch (e: CancellationException) {
+                engine.schedulePendingDeviceGroupContinuationDrain()
+                throw e
+            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                throw e
+            } catch (t: Throwable) {
+                logger.w("Failed to remove completed device-group app event continuation ${entry.key}: ${t.message}", t)
+            }
         }
     }
 
