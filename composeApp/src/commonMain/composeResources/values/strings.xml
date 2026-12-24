@@ -987,7 +987,7 @@
     <string name="sending_file">Sending the file</string>
     <string name="could_not_send_file">Couldn\'t send the file: %1$s</string>
     <string name="before_you_send_a_file">Before you send a file</string>
-    <string name="peer_to_peer_files_ip">Your IP address is visible to the people you exchange files with, and to the STUN server that tells your device its public address.</string>
+    <string name="peer_to_peer_files_ip">The people you exchange files with can see your network addresses: your public IP address, and your device\'s addresses on the networks it is on. The STUN server that tells your device its public address sees that one too.</string>
     <string name="peer_to_peer_files_offline">Files may not arrive while you are offline, unless someone else in the chat already has them or you have chosen a server.</string>
     <string name="choose_a_file">Choose a file</string>
     <string name="file_fetching">Fetching the file</string>
@@ -1013,8 +1013,8 @@
     <string name="save">Save</string>
     <string name="remove">Remove</string>
     <string name="allow_peer_to_peer_files">Allow peer-to-peer files</string>
-    <string name="allow_peer_to_peer_files_supporting">Members send files to each other directly, and see each other\'s IP address. Off, files go through a server</string>
-    <string name="allow_peer_to_peer_files_supporting_signed">Members send files to each other directly, and see each other\'s IP address. Changing it needs the group\'s signature</string>
+    <string name="allow_peer_to_peer_files_supporting">Members send files to each other directly, and see each other\'s network addresses. Off, files go through a server</string>
+    <string name="allow_peer_to_peer_files_supporting_signed">Members send files to each other directly, and see each other\'s network addresses. Changing it needs the group\'s signature</string>
     <string name="peer_to_peer_files_changed">Sent; it takes effect once a relay accepts it</string>
     <string name="mute_notifications_supporting">Unread messages are still counted</string>
     <string name="background_sync">Background sync</string>

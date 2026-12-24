@@ -363,8 +363,10 @@ Two engines were considered as alternatives, and are kept as fallbacks:
 The chat's settings and the composer's first use say this, from the catalogue and in sentence
 case:
 
-- **Your IP address is visible to the people you exchange files with,** and to the STUN server
-  that tells your device its public address.
+- **The people you exchange files with can see your network addresses:** your public IP address,
+  and your device's addresses on the networks it is on. ICE offers every address a device has,
+  and the first device runs showed a desktop naming its LAN address and seven Docker bridges
+  beside it (Phase 9). The STUN server that tells your device its public address sees that one.
 - **Files may not arrive while you are offline.** That changes if someone else in the chat
   already has the file, or if you have chosen a server.
 
@@ -894,8 +896,8 @@ both sides from a shared seed.
   the phone's LAN address, and the phone answered through the emulator's mapping: the shape of
   two phones on one Wi-Fi when one is behind a further NAT.
 - **What a peer learns.** Host candidates are every address a device has: this machine's answer
-  named its LAN address and seven Docker bridge addresses beside it. D12 says "your IP address";
-  it is all of them, and the disclosure should say so.
+  named its LAN address and seven Docker bridge addresses beside it. D12 said "your IP address";
+  it is all of them, and the disclosure now says so.
 - **Still to run:** a phone on another network, mobile data or another Wi-Fi, against a device
   here, which is the real cross-NAT case; the screens end to end; and White Noise.
 
