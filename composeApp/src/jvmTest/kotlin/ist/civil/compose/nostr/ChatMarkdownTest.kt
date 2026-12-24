@@ -240,11 +240,19 @@ class ChatMarkdownTest {
             "https://evil.com\\@bank.com/login",
             "https://evil.com\\\\@bank.com/login",
             "https://bank.com\\evil.com/",
+            "https://bank.com:0/login",
+            "https://bank.com:-0/login",
+            "https://bank.com:/login",
+            "https://bank.com:+443/login",
+            "https://bank.com:65536/login",
+            "https://bank.com:abc/login",
         )
         ambiguous.forEach { url ->
             assertFalse(ChatMarkdown.isSafeHttpUrl(url), "expected unsafe: $url")
             assertNull(ChatMarkdown.extractUrlHostOrNull(url), "expected null host: $url")
         }
         assertEquals("bank.com", ChatMarkdown.extractUrlHostOrNull("https://bank.com/login"))
+        assertEquals("bank.com", ChatMarkdown.extractUrlHostOrNull("https://bank.com:8443/login"))
+        assertEquals("[2001:db8::1]", ChatMarkdown.extractUrlHostOrNull("https://[2001:db8::1]:443/login"))
     }
 }

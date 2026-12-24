@@ -380,10 +380,19 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
         assertTrue(db.negentropySynchronizeRequestDao().getAll().isNotEmpty())
         assertTrue(db.synchronizeNostrEventRequestDao().getAll().isNotEmpty())
 
-        // Idempotent re-materialization for the same owner updates state without duplicating rows.
+        // Idempotent re-materialization on the same branch/epoch succeeds without duplicating rows,
+        // while unverified higher-epoch replacement against an already-active room is refused.
+        assertTrue(
+            SiblingRoomMaterializer.materialize(
+                database = db,
+                ownerPublicKey = ownerHex,
+                routingId = created.routingId,
+                stateBytes = stateBytes,
+            ),
+        )
         created.group.commit()
         val updatedStateBytes = created.group.saveState().encodeTls()
-        assertTrue(
+        assertFalse(
             SiblingRoomMaterializer.materialize(
                 database = db,
                 ownerPublicKey = ownerHex,
@@ -393,7 +402,7 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
         )
         val reloaded = assertNotNull(db.chatRoomDao().findChatRoomById(roomId))
         assertEquals(2, reloaded.localParticipants.size)
-        assertEquals(updatedStateBytes.toHex(), reloaded.chatRoom.mlsGroupState)
+        assertEquals(stateBytes.toHex(), reloaded.chatRoom.mlsGroupState)
 
         // Fail-closed 1: hidden device group MLS state (0x800e) is refused.
         val devNode = Device(creator).also { it.boot() }
@@ -1655,6 +1664,8 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
         assertContentEquals(activeExporter, retainedAfter.exporterSecret)
         assertNull(dev.db.marmotDeviceGroupStateDao().get(owner, routingId))
         assertTrue(dev.db.marmotDeviceGroupRetainedEpochDao().get(owner, routingId).isEmpty())
+        val quarantinedEqualFork = assertNotNull(dev.stores.loadQuarantinedMisfiledRoom(routingId))
+        assertContentEquals(staleStateBytes, quarantinedEqualFork.state)
     }
 
     @Test
@@ -4974,5 +4985,135 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
         assertFalse(SiblingRoomMaterializer.materialize(dev.db, owner, otherCreated.routingId, otherCreated.group.saveState().encodeTls()))
         assertEquals(routingId.lowercase(), dev.db.marmotRoutingDao().activeRoutingIdFor(roomId).lowercase())
         assertEquals(epoch1Bytes.toHex(), assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.mlsGroupState)
+    }
+
+    @Test
+    fun `divergent higher-epoch misfiled state omitting removal is refused and quarantined`() = runBlocking {
+        val creator = KeyPair()
+        val removedMember = KeyPair()
+        val owner = creator.pubKey.toHexKey()
+        val removedHex = removedMember.pubKey.toHexKey()
+        val dev = Device(creator)
+        seedOwnerProfile(dev.db, owner, "RemovalGuardOwner")
+
+        val roomId = "bc".repeat(32)
+        val created = MarmotGroupFactory.create(
+            creator = creator,
+            roomId = roomId,
+            name = "Removal Protected Room",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val removedKp = CurrentProfileGroupFactory.createKeyPackage(NostrSignerInternal(removedMember))
+        created.group.addMember(removedKp.keyPackage.toTlsBytes())
+        val sharedWithRemovedBytes = created.group.saveState().encodeTls()
+        val routingId = created.routingId
+
+        // Active branch removes the member at epoch 2.
+        val activeBranch = MlsGroup.restore(MlsGroupState.decodeTls(sharedWithRemovedBytes), MarmotGroupPolicy)
+        activeBranch.removeMember(1)
+        val activeEpoch2Bytes = activeBranch.saveState().encodeTls()
+        val activeRatchetBytes = OwnSenderRatchet(
+            epoch = activeBranch.epoch,
+            leafIndex = 0,
+            treeBinder = ByteArray(32) { 0x10 },
+            handshakeSecret = ByteArray(32) { 0x11 },
+            handshakeGeneration = 1,
+            applicationSecret = ByteArray(32) { 0x12 },
+            applicationGeneration = 9,
+        ).encodeTls()
+        val activeExporter = ByteArray(32) { 0x13 }
+
+        // Forked branch advances to higher epoch 3 WITHOUT removing the member.
+        val forkBranch = MlsGroup.restore(MlsGroupState.decodeTls(sharedWithRemovedBytes), MarmotGroupPolicy)
+        forkBranch.commit()
+        forkBranch.commit()
+        assertTrue(forkBranch.epoch > activeBranch.epoch)
+        val forkHigherEpochBytes = forkBranch.saveState().encodeTls()
+        val forkRatchetBytes = OwnSenderRatchet(
+            epoch = forkBranch.epoch,
+            leafIndex = 0,
+            treeBinder = ByteArray(32) { 0x40 },
+            handshakeSecret = ByteArray(32) { 0x41 },
+            handshakeGeneration = 0,
+            applicationSecret = ByteArray(32) { 0x42 },
+            applicationGeneration = 1,
+        ).encodeTls()
+        val forkRetainedBytes = TlsWriter().apply {
+            RetainedEpochSecrets(
+                epoch = forkBranch.epoch - 1,
+                senderDataSecret = ByteArray(0),
+                encryptionSecret = ByteArray(0),
+                leafCount = 2,
+                exporterSecret = ByteArray(32) { 0x44 },
+            ).encodeTls(this)
+        }.toByteArray()
+
+        assertTrue(SiblingRoomMaterializer.materialize(dev.db, owner, routingId, activeEpoch2Bytes))
+        dev.db.marmotSenderRatchetDao().upsert(
+            MarmotSenderRatchet(
+                chatRoomId = roomId,
+                epoch = activeBranch.epoch,
+                leafIndex = 0,
+                applicationGeneration = 9,
+                record = activeRatchetBytes,
+            ),
+        )
+        dev.db.marmotRetainedEpochSecretDao().insert(
+            MarmotRetainedEpochSecret(
+                chatRoomId = roomId,
+                epoch = activeBranch.epoch,
+                senderDataSecret = ByteArray(0),
+                encryptionSecret = ByteArray(0),
+                leafCount = 1,
+                exporterSecret = activeExporter,
+            ),
+        )
+
+        // Direct higher-epoch materialization against active room MUST be refused without re-admitting removed member.
+        assertFalse(SiblingRoomMaterializer.materialize(dev.db, owner, routingId, forkHigherEpochBytes))
+        val afterDirectRefusal = assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId))
+        assertEquals(activeEpoch2Bytes.toHex(), afterDirectRefusal.chatRoom.mlsGroupState)
+        assertTrue(afterDirectRefusal.localParticipants.none { it.participant.participantPublicKey.equals(removedHex, ignoreCase = true) })
+
+        // Live misfiled migration MUST refuse without overwriting or deleting source state.
+        dev.db.marmotDeviceGroupStateDao().upsert(
+            MarmotDeviceGroupState(
+                ownerPublicKey = owner,
+                nostrGroupId = routingId,
+                state = forkHigherEpochBytes,
+                senderRatchet = forkRatchetBytes,
+            ),
+        )
+        dev.db.marmotDeviceGroupRetainedEpochDao().upsert(
+            ist.civil.compose.database.model.MarmotDeviceGroupRetainedEpoch(
+                ownerPublicKey = owner,
+                nostrGroupId = routingId,
+                epoch = forkBranch.epoch - 1,
+                record = forkRetainedBytes,
+            ),
+        )
+        assertFalse(dev.stores.migrateMisfiledOrdinaryGroup(routingId, forkHigherEpochBytes))
+        assertNotNull(dev.db.marmotDeviceGroupStateDao().get(owner, routingId))
+        assertEquals(activeEpoch2Bytes.toHex(), assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.mlsGroupState)
+
+        // Startup preflight MUST preserve active room, ratchet, and retained secrets while quarantining the fork.
+        dev.boot("QuarantineHigherFork")
+        val preserved = assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId))
+        assertEquals(activeEpoch2Bytes.toHex(), preserved.chatRoom.mlsGroupState)
+        assertTrue(preserved.localParticipants.none { it.participant.participantPublicKey.equals(removedHex, ignoreCase = true) })
+        assertContentEquals(activeRatchetBytes, assertNotNull(dev.db.marmotSenderRatchetDao().forChatRoomId(roomId)).record)
+        val retainedAfter = dev.db.marmotRetainedEpochSecretDao().getMarmotRetainedEpochSecretForChatRoomId(roomId).single()
+        assertContentEquals(activeExporter, retainedAfter.exporterSecret)
+
+        assertNull(dev.db.marmotDeviceGroupStateDao().get(owner, routingId))
+        assertTrue(dev.db.marmotDeviceGroupRetainedEpochDao().get(owner, routingId).isEmpty())
+        val quarantined = assertNotNull(dev.stores.loadQuarantinedMisfiledRoom(routingId))
+        assertContentEquals(forkHigherEpochBytes, quarantined.state)
+        assertContentEquals(forkRatchetBytes, assertNotNull(quarantined.senderRatchet))
+        assertEquals(1, quarantined.retainedEpochs.size)
+        assertContentEquals(forkRetainedBytes, quarantined.retainedEpochs.single())
     }
 }

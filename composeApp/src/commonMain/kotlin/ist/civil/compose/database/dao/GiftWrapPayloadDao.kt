@@ -99,4 +99,14 @@ interface GiftWrapPayloadDao {
 
     @Insert
     suspend fun insert(giftWrapPayload: GiftWrapPayload)
+
+    @Query(
+        "SELECT * FROM GiftWrapPayload " +
+            "WHERE publicKey = :publicKey AND giftWrapSealId IS NULL " +
+            "ORDER BY createdAt ASC, id ASC"
+    )
+    suspend fun getUnsealedByPublicKey(publicKey: String): List<GiftWrapPayload>
+
+    @Query("DELETE FROM GiftWrapPayload WHERE id = :id AND giftWrapSealId IS NULL")
+    suspend fun deleteUnsealedById(id: String): Int
 }

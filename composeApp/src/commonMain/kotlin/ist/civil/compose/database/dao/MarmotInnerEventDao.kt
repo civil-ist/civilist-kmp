@@ -171,4 +171,15 @@ interface MarmotInnerEventDao {
         return events.size
     }
 
+    @Query(
+        "SELECT * FROM MarmotInnerEvent WHERE publicKey = :publicKey AND marmotGroupEventId IS NULL " +
+            "AND deletedAt IS NULL ORDER BY createdAt ASC, id ASC"
+    )
+    suspend fun getUnprocessedByPublicKey(publicKey: String): List<MarmotInnerEvent>
+
+    @Query(
+        "DELETE FROM MarmotInnerEvent WHERE id = :id " +
+            "AND marmotGroupEventId IS NULL"
+    )
+    suspend fun deleteUnpublishedById(id: String): Int
 }

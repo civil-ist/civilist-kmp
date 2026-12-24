@@ -158,26 +158,17 @@ object SiblingRoomMaterializer {
                     )
                     return false
                 }
-                if (existingState.groupContext.epoch >= incomingState.groupContext.epoch) {
-                    if (existingState.groupContext.epoch == incomingState.groupContext.epoch) {
-                        reconcileSameEpochRatchet(
-                            database = database,
-                            roomId = roomId,
-                            existingGroup = existingGroup,
-                            incomingGroup = incomingGroup,
-                            extraRatchet = validatedRatchet?.first,
-                        )
-                    }
-                    if (existingRouting == null) {
-                        database.marmotRoutingDao().upsert(
-                            MarmotRouting(
-                                routingId = normalizedRoutingId,
-                                chatRoomId = roomId,
-                            ),
-                        )
-                    }
-                    return true
-                }
+                return reconcileActiveRoomState(
+                    database = database,
+                    roomId = roomId,
+                    normalizedRoutingId = normalizedRoutingId,
+                    existingRouting = existingRouting,
+                    existingState = existingState,
+                    existingGroup = existingGroup,
+                    incomingState = incomingState,
+                    incomingGroup = incomingGroup,
+                    extraRatchet = validatedRatchet?.first,
+                )
             }
         }
 
@@ -282,25 +273,17 @@ object SiblingRoomMaterializer {
                     )
                     return null
                 }
-                if (existingState.groupContext.epoch >= mlsState.groupContext.epoch) {
-                    if (existingState.groupContext.epoch == mlsState.groupContext.epoch) {
-                        reconcileSameEpochRatchet(
-                            database = database,
-                            roomId = roomId,
-                            existingGroup = existingGroup,
-                            incomingGroup = group,
-                        )
-                    }
-                    if (existingRouting == null) {
-                        database.marmotRoutingDao().upsert(
-                            MarmotRouting(
-                                routingId = normalizedRoutingId,
-                                chatRoomId = roomId,
-                            ),
-                        )
-                    }
-                    return roomId
-                }
+                val handled = reconcileActiveRoomState(
+                    database = database,
+                    roomId = roomId,
+                    normalizedRoutingId = normalizedRoutingId,
+                    existingRouting = existingRouting,
+                    existingState = existingState,
+                    existingGroup = existingGroup,
+                    incomingState = mlsState,
+                    incomingGroup = group,
+                )
+                return if (handled) roomId else null
             }
         }
         coroutineContext[RoutedMlsGroupStateStore.WelcomeMaterializationContext]
@@ -507,6 +490,60 @@ object SiblingRoomMaterializer {
 
         return roomId
     }
+
+    private suspend fun reconcileActiveRoomState(
+        database: CivilistDatabase,
+        roomId: String,
+        normalizedRoutingId: String,
+        existingRouting: MarmotRouting?,
+        existingState: MlsGroupState,
+        existingGroup: MlsGroup,
+        incomingState: MlsGroupState,
+        incomingGroup: MlsGroup,
+        extraRatchet: OwnSenderRatchet? = null,
+    ): Boolean {
+        val existingEpoch = existingState.groupContext.epoch
+        val incomingEpoch = incomingState.groupContext.epoch
+        when {
+            incomingEpoch < existingEpoch -> Unit
+            incomingEpoch == existingEpoch -> {
+                if (!isSameMlsBranch(existingState, incomingState)) {
+                    logger.w("Refusing room $roomId: divergent MLS branch at equal epoch $incomingEpoch")
+                    return false
+                }
+                reconcileSameEpochRatchet(
+                    database = database,
+                    roomId = roomId,
+                    existingGroup = existingGroup,
+                    incomingGroup = incomingGroup,
+                    extraRatchet = extraRatchet,
+                )
+            }
+            else -> {
+                // An isolated higher-epoch MLS snapshot cannot prove ancestry from an already
+                // active branch (e.g. a divergent fork missing a removal commit), so refuse rather
+                // than blindly overwriting active state.
+                logger.w(
+                    "Refusing room $roomId: cannot verify branch continuity from active epoch $existingEpoch to incoming epoch $incomingEpoch",
+                )
+                return false
+            }
+        }
+        if (existingRouting == null) {
+            database.marmotRoutingDao().upsert(
+                MarmotRouting(
+                    routingId = normalizedRoutingId,
+                    chatRoomId = roomId,
+                ),
+            )
+        }
+        return true
+    }
+
+    private fun isSameMlsBranch(existing: MlsGroupState, incoming: MlsGroupState): Boolean =
+        existing.groupContext.epoch == incoming.groupContext.epoch &&
+            existing.groupContext.treeHash.contentEquals(incoming.groupContext.treeHash) &&
+            existing.groupContext.confirmedTranscriptHash.contentEquals(incoming.groupContext.confirmedTranscriptHash)
 
     private suspend fun reconcileSameEpochRatchet(
         database: CivilistDatabase,

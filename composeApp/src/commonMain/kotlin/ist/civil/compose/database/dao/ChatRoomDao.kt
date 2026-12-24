@@ -125,6 +125,9 @@ interface ChatRoomDao {
     @Upsert
     suspend fun upsert(chatRoom: ChatRoom)
 
+    @Query("UPDATE ChatRoom SET initialGiftWrapPayloadId = :newId WHERE initialGiftWrapPayloadId = :oldId")
+    suspend fun rekeyInitialGiftWrapPayloadId(oldId: String, newId: String): Int
+
     @Delete
     suspend fun delete(chatRoom: ChatRoom)
 

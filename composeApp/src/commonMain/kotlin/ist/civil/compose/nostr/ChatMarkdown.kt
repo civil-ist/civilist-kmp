@@ -1,6 +1,7 @@
 package ist.civil.compose.nostr
 
 import io.ktor.http.Url
+import ist.civil.compose.network.RemoteMediaPolicy
 
 /**
  * Pure-Kotlin, strictly linear-time (`O(n)`), dependency-free Markdown parser tailored for
@@ -696,7 +697,7 @@ object ChatMarkdown {
         if (!lower.startsWith("https://") && !lower.startsWith("http://")) return null
         val afterScheme = trimmed.substringAfter("://")
         val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
-        if (authority.isEmpty() || '@' in authority) return null
+        if (authority.isEmpty() || '@' in authority || !RemoteMediaPolicy.hasValidOptionalPort(authority)) return null
         val parsed = try {
             Url(trimmed)
         } catch (_: Exception) {

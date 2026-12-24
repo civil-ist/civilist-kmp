@@ -1,18 +1,24 @@
 package ist.civil.compose.database.repository
 
 import androidx.room3.Room
+import com.vitorpamplona.marmot.GroupEventResult
+import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
+import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,6 +29,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.builder.getRoomDatabase
 import ist.civil.compose.database.model.ChatRoom
@@ -32,8 +39,10 @@ import ist.civil.compose.database.model.Profile
 import ist.civil.compose.database.model.intermdiate.LocalChatRoom
 import ist.civil.compose.database.model.intermdiate.LocalParticipant
 import ist.civil.compose.managers.MarmotGroupFactory
+import ist.civil.compose.managers.MarmotStandIn
 import ist.civil.compose.nostr.DisappearingMessages
 import ist.civil.compose.nostr.LinkPreviews
+import ist.civil.compose.nostr.MarmotDirectMessage
 import ist.civil.compose.nostr.MarmotProfile
 
 /**
@@ -308,5 +317,325 @@ class LinkPreviewSendJvmTest {
         val saved = store.get(user)
         assertFalse(saved.generateLinkPreviews)
         assertTrue(saved.linkPreviewNoticeAnswered)
+    }
+
+    private fun decryptGroupEventAppRumor(standIn: MarmotStandIn, groupEvent: GroupEvent, isDirectMessage: Boolean): Event = runBlocking {
+        val result = assertIs<GroupEventResult.ApplicationMessage>(standIn.inbound.processGroupEvent(groupEvent))
+        val inner = assertNotNull(result.innerEvent ?: Event.fromJsonOrNull(result.innerEventJson))
+        if (!isDirectMessage) {
+            inner
+        } else {
+            val wrap = assertNotNull(Event.fromJsonOrNull(inner.content))
+            assertNotNull(MarmotDirectMessage.open(wrap, standIn.keyPair)).rumor
+        }
+    }
+
+    @Test
+    fun `NIP-17 enqueue then opt-out before drain strips queued preview and sealed wrap has no link_preview`() = runBlocking<Unit> {
+        val senderKeys = KeyPair()
+        val senderHex = senderKeys.pubKey.toHexKey()
+        val peerKeys = KeyPair()
+        val peerHex = peerKeys.pubKey.toHexKey()
+
+        MarmotStandIn.seedProfile(db, senderHex, "sender")
+        MarmotStandIn.seedProfile(db, peerHex, "peer")
+        val nip17RoomId = "1a".repeat(32)
+        val chatRoom = ChatRoom(id = nip17RoomId, userPublicKey = senderHex, subject = null, description = null, mlsGroupState = null)
+        db.chatRoomDao().upsert(chatRoom)
+        val peerParticipant = Participant(participantPublicKey = peerHex, chatRoomId = nip17RoomId, relayHint = "wss://relay.example")
+        db.participantDao().upsert(listOf(peerParticipant))
+        val localRoom = LocalChatRoom(chatRoom = chatRoom, localParticipants = listOf(LocalParticipant(peerParticipant, null)))
+
+        repository.sendChatMessage(
+            text = "read $url",
+            localChatRoom = localRoom,
+            replyToEventId = null,
+            replyToMessageId = null,
+            linkPreview = LinkPreviews.LinkPreview(url = url, title = "Queued Preview", description = "Before opt-out"),
+        )
+        val lineBeforeOptOut = db.chatMessageDao().getChatMessagesByChatRoomId(nip17RoomId).single()
+        val stalePayloadSnapshot = assertNotNull(db.giftWrapPayloadDao().getById(lineBeforeOptOut.chatMessage.giftWrapPayloadId!!))
+        assertTrue(stalePayloadSnapshot.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+        assertNotNull(lineBeforeOptOut.linkPreview)
+
+        // Opt out before NotaryViewModel drains the queued payload, then seal passing the stale snapshot.
+        LinkPreviewSettingsStore(db).setGenerate(senderHex, false)
+        assertNull(db.giftWrapPayloadDao().getById(stalePayloadSnapshot.id))
+
+        assertTrue(repository.sealGiftWrapPayload(stalePayloadSnapshot, NostrSignerInternal(senderKeys)))
+
+        val lineAfter = db.chatMessageDao().getChatMessagesByChatRoomId(nip17RoomId).single()
+        assertNull(lineAfter.linkPreview)
+        val strippedPayload = assertNotNull(db.giftWrapPayloadDao().getById(lineAfter.chatMessage.giftWrapPayloadId!!))
+        assertFalse(strippedPayload.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+        assertNotNull(strippedPayload.giftWrapSealId)
+
+        val wrapIds = db.broadcastNostrEventRequestDao().getByChatMessageId(lineAfter.chatMessage.id).map { it.nostrEventId }.distinct()
+        val peerWraps = db.nostrEventDao().getNostrEventsByIds(wrapIds).filter { ev ->
+            ev.tags.any { it.firstOrNull() == "p" && it.getOrNull(1)?.equals(peerHex, ignoreCase = true) == true }
+        }
+        assertTrue(peerWraps.isNotEmpty())
+        val unwrappedRumor = assertNotNull(
+            GiftWrapEvent(
+                id = peerWraps.single().id,
+                pubKey = peerWraps.single().pubKey,
+                createdAt = peerWraps.single().createdAt.epochSeconds,
+                kind = peerWraps.single().kind,
+                tags = peerWraps.single().tags,
+                content = peerWraps.single().content,
+                sig = peerWraps.single().sig,
+            ).unwrapAndUnsealOrNull(NostrSignerInternal(peerKeys)),
+        )
+        assertFalse(unwrappedRumor.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+        assertEquals(strippedPayload.id, unwrappedRumor.id)
+    }
+
+    @Test
+    fun `Marmot group and DM enqueue then opt-out before drain strips queued previews before encryption`() = runBlocking<Unit> {
+        val senderKeys = KeyPair()
+        val senderHex = senderKeys.pubKey.toHexKey()
+        val standIn = MarmotStandIn()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val marmotRepo = DatabaseMarmotRepository(db, scope)
+        val chatRepo = DatabaseChatRepository(db, scope)
+        val store = LinkPreviewSettingsStore(db)
+
+        MarmotStandIn.seedProfile(db, senderHex, "sender")
+        val groupRoomId = standIn.inviteApp(db, marmotRepo, senderKeys, standIn.createGroup("previews"))
+        val groupLocalRoom = assertNotNull(db.chatRoomDao().findChatRoomById(groupRoomId))
+
+        // Enqueue both a group message and an in-group 1-to-1 DM while previews are enabled.
+        val preview = LinkPreviews.LinkPreview(url = url, title = "Marmot Preview", description = "Before opt-out")
+        chatRepo.sendChatMessage(
+            text = "group $url",
+            localChatRoom = groupLocalRoom,
+            replyToEventId = null,
+            replyToMessageId = null,
+            linkPreview = preview,
+        )
+        chatRepo.sendChatMessage(
+            text = "dm $url",
+            localChatRoom = groupLocalRoom,
+            replyToEventId = null,
+            replyToMessageId = null,
+            linkPreview = preview,
+            directMessageRecipientPublicKey = standIn.hex,
+        )
+
+        val queuedBeforeOptOut = db.chatMessageDao().getChatMessagesByChatRoomId(groupRoomId)
+        val groupLineBefore = queuedBeforeOptOut.single { it.chatMessage.directMessageRecipientPublicKey == null }
+        val dmLineBefore = queuedBeforeOptOut.single { it.chatMessage.directMessageRecipientPublicKey != null }
+        val staleGroupInner = assertNotNull(db.marmotInnerEventDao().getById(groupLineBefore.chatMessage.marmotInnerEventId!!))
+        val staleDmInner = assertNotNull(db.marmotInnerEventDao().getById(dmLineBefore.chatMessage.marmotInnerEventId!!))
+        assertTrue(staleGroupInner.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+        assertTrue(staleDmInner.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+
+        // Opt out before draining, then drain using the stale snapshots captured prior to opt-out.
+        store.setGenerate(senderHex, false)
+        assertNull(db.marmotInnerEventDao().getById(staleGroupInner.id))
+        assertNull(db.marmotInnerEventDao().getById(staleDmInner.id))
+
+        marmotRepo.encryptAndSendMarmotInnerEvent(staleGroupInner, NostrSignerSync(senderKeys))
+        marmotRepo.encryptAndSendMarmotInnerEvent(staleDmInner, NostrSignerSync(senderKeys))
+
+        val linesAfter = db.chatMessageDao().getChatMessagesByChatRoomId(groupRoomId)
+        val groupLineAfter = linesAfter.single { it.chatMessage.isUserMessage && it.chatMessage.directMessageRecipientPublicKey == null }
+        val dmLineAfter = linesAfter.single { it.chatMessage.isUserMessage && it.chatMessage.directMessageRecipientPublicKey != null }
+        assertNull(groupLineAfter.linkPreview)
+        assertNull(dmLineAfter.linkPreview)
+
+        val storedGroupEvent = assertNotNull(db.nostrEventDao().getNostrEventById(assertNotNull(groupLineAfter.chatMessage.marmotGroupEventId)))
+        val storedDmGroupEvent = assertNotNull(db.nostrEventDao().getNostrEventById(assertNotNull(dmLineAfter.chatMessage.marmotGroupEventId)))
+        val decryptedGroupRumor = decryptGroupEventAppRumor(
+            standIn,
+            GroupEvent(storedGroupEvent.id, storedGroupEvent.pubKey, storedGroupEvent.createdAt.epochSeconds, storedGroupEvent.tags, storedGroupEvent.content, storedGroupEvent.sig),
+            isDirectMessage = false,
+        )
+        val decryptedDmRumor = decryptGroupEventAppRumor(
+            standIn,
+            GroupEvent(storedDmGroupEvent.id, storedDmGroupEvent.pubKey, storedDmGroupEvent.createdAt.epochSeconds, storedDmGroupEvent.tags, storedDmGroupEvent.content, storedDmGroupEvent.sig),
+            isDirectMessage = true,
+        )
+        assertFalse(decryptedGroupRumor.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+        assertFalse(decryptedDmRumor.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+        assertEquals(groupLineAfter.chatMessage.marmotInnerEventId, decryptedGroupRumor.id)
+        assertEquals(dmLineAfter.chatMessage.marmotInnerEventId, decryptedDmRumor.id)
+    }
+
+    @Test
+    fun `check-to-write opt-out race during enqueue leaves no preview on NIP-17 or Marmot`() = runBlocking<Unit> {
+        val nip17Room = room()
+        val store = LinkPreviewSettingsStore(db)
+        val preview = LinkPreviews.LinkPreview(url = url, title = "Race Preview")
+
+        // NIP-17 path: opt-out races right before the enqueue transaction commits.
+        repository.beforeLinkPreviewEnqueueWriteForTest = {
+            store.setGenerate(user, false)
+        }
+        send(nip17Room, "nip17 $url", preview)
+        repository.beforeLinkPreviewEnqueueWriteForTest = null
+
+        val nip17Line = db.chatMessageDao().getChatMessagesByChatRoomId(roomId).single()
+        val nip17Payload = assertNotNull(db.giftWrapPayloadDao().getById(nip17Line.chatMessage.giftWrapPayloadId!!))
+        assertFalse(nip17Payload.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+        assertNull(nip17Line.linkPreview)
+
+        // Reset preference and test Marmot enqueue race.
+        store.setGenerate(user, true)
+        val marmotRoomId = "2b".repeat(32)
+        val created = MarmotGroupFactory.create(
+            creator = KeyPair(),
+            roomId = marmotRoomId,
+            name = "Enqueue Race Marmot",
+            description = null,
+            adminPublicKeys = listOf(user),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val marmotChatRoom = ChatRoom(
+            id = marmotRoomId,
+            userPublicKey = user,
+            subject = "Enqueue Race Marmot",
+            description = null,
+            mlsGroupState = created.group.saveState().encodeTls().toHexString(),
+        )
+        db.chatRoomDao().upsert(marmotChatRoom)
+        repository.beforeLinkPreviewEnqueueWriteForTest = {
+            store.setGenerate(user, false)
+        }
+        send(LocalChatRoom(chatRoom = marmotChatRoom), "marmot $url", preview)
+        repository.beforeLinkPreviewEnqueueWriteForTest = null
+
+        val marmotLine = db.chatMessageDao().getChatMessagesByChatRoomId(marmotRoomId).single()
+        val marmotInner = assertNotNull(db.marmotInnerEventDao().getById(marmotLine.chatMessage.marmotInnerEventId!!))
+        assertFalse(marmotInner.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+        assertNull(marmotLine.linkPreview)
+    }
+
+    @Test
+    fun `opt-out mid-sealing discards stale preview wraps and seals clean replacement`() = runBlocking<Unit> {
+        val senderKeys = KeyPair()
+        val senderHex = senderKeys.pubKey.toHexKey()
+        val peerKeys = KeyPair()
+        val peerHex = peerKeys.pubKey.toHexKey()
+
+        MarmotStandIn.seedProfile(db, senderHex, "sender")
+        MarmotStandIn.seedProfile(db, peerHex, "peer")
+        val chatRoom = ChatRoom(id = "3c".repeat(32), userPublicKey = senderHex, subject = null, description = null, mlsGroupState = null)
+        db.chatRoomDao().upsert(chatRoom)
+        val peerParticipant = Participant(participantPublicKey = peerHex, chatRoomId = chatRoom.id, relayHint = "wss://relay.example")
+        db.participantDao().upsert(listOf(peerParticipant))
+
+        repository.sendChatMessage(
+            text = "mid-seal $url",
+            localChatRoom = LocalChatRoom(chatRoom = chatRoom, localParticipants = listOf(LocalParticipant(peerParticipant, null))),
+            replyToEventId = null,
+            replyToMessageId = null,
+            linkPreview = LinkPreviews.LinkPreview(url = url, title = "Mid Seal Preview"),
+        )
+        val queuedPayload = db.giftWrapPayloadDao().getUnsealedByPublicKey(senderHex).single()
+        val store = LinkPreviewSettingsStore(db)
+        var hookCalls = 0
+        val sealedBeforeOptOut = CompletableDeferred<Unit>()
+        val optOutCommitted = CompletableDeferred<Unit>()
+
+        val sealJob = async(Dispatchers.Default) {
+            repository.beforePersistSealedGiftWrapForTest = {
+                if (hookCalls++ == 0) {
+                    sealedBeforeOptOut.complete(Unit)
+                    optOutCommitted.await()
+                }
+            }
+            try {
+                repository.sealGiftWrapPayload(queuedPayload, NostrSignerInternal(senderKeys))
+            } finally {
+                repository.beforePersistSealedGiftWrapForTest = null
+            }
+        }
+
+        withTimeout(5_000) { sealedBeforeOptOut.await() }
+        store.setGenerate(senderHex, false)
+        optOutCommitted.complete(Unit)
+        assertTrue(withTimeout(5_000) { sealJob.await() })
+        assertEquals(2, hookCalls, "expected attempt 1 discard + attempt 2 clean seal")
+
+        val finalLine = db.chatMessageDao().getChatMessagesByChatRoomId(chatRoom.id).single()
+        assertNull(finalLine.linkPreview)
+        val wrapIds = db.broadcastNostrEventRequestDao().getByChatMessageId(finalLine.chatMessage.id).map { it.nostrEventId }.distinct()
+        val peerWraps = db.nostrEventDao().getNostrEventsByIds(wrapIds).filter { ev ->
+            ev.tags.any { it.firstOrNull() == "p" && it.getOrNull(1)?.equals(peerHex, ignoreCase = true) == true }
+        }
+        val unwrapped = assertNotNull(
+            GiftWrapEvent(
+                id = peerWraps.single().id,
+                pubKey = peerWraps.single().pubKey,
+                createdAt = peerWraps.single().createdAt.epochSeconds,
+                kind = peerWraps.single().kind,
+                tags = peerWraps.single().tags,
+                content = peerWraps.single().content,
+                sig = peerWraps.single().sig,
+            ).unwrapAndUnsealOrNull(NostrSignerInternal(peerKeys)),
+        )
+        assertFalse(unwrapped.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+    }
+
+    @Test
+    fun `opt-out after Marmot DM pre-wrap retries and encrypts without link_preview`() = runBlocking<Unit> {
+        val senderKeys = KeyPair()
+        val senderHex = senderKeys.pubKey.toHexKey()
+        val standIn = MarmotStandIn()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val marmotRepo = DatabaseMarmotRepository(db, scope)
+        val chatRepo = DatabaseChatRepository(db, scope)
+        val store = LinkPreviewSettingsStore(db)
+
+        MarmotStandIn.seedProfile(db, senderHex, "sender")
+        val groupRoomId = standIn.inviteApp(db, marmotRepo, senderKeys, standIn.createGroup("dm-race"))
+        val groupLocalRoom = assertNotNull(db.chatRoomDao().findChatRoomById(groupRoomId))
+
+        chatRepo.sendChatMessage(
+            text = "dm-race $url",
+            localChatRoom = groupLocalRoom,
+            replyToEventId = null,
+            replyToMessageId = null,
+            linkPreview = LinkPreviews.LinkPreview(url = url, title = "Mid DM Wrap Preview"),
+            directMessageRecipientPublicKey = standIn.hex,
+        )
+        val queuedDm = db.marmotInnerEventDao().getUnprocessedByPublicKey(senderHex).single()
+
+        var hookCalls = 0
+        val preWrappedBeforeOptOut = CompletableDeferred<Unit>()
+        val optOutCommitted = CompletableDeferred<Unit>()
+        val outboundDao = db.marmotOutboundDao()
+        val sendJob = async(Dispatchers.Default) {
+            outboundDao.beforeMarmotEncryptTxForTest = {
+                if (hookCalls++ == 0) {
+                    preWrappedBeforeOptOut.complete(Unit)
+                    optOutCommitted.await()
+                }
+            }
+            try {
+                marmotRepo.encryptAndSendMarmotInnerEvent(queuedDm, NostrSignerSync(senderKeys))
+            } finally {
+                outboundDao.beforeMarmotEncryptTxForTest = null
+            }
+        }
+
+        withTimeout(5_000) { preWrappedBeforeOptOut.await() }
+        store.setGenerate(senderHex, false)
+        optOutCommitted.complete(Unit)
+        withTimeout(5_000) { sendJob.await() }
+        assertEquals(2, hookCalls, "expected DM wrap rollback retry without link_preview")
+
+        val finalLine = db.chatMessageDao().getChatMessagesByChatRoomId(groupRoomId).single { it.chatMessage.isUserMessage }
+        assertNull(finalLine.linkPreview)
+        val outerEvent = assertNotNull(db.nostrEventDao().getNostrEventById(assertNotNull(finalLine.chatMessage.marmotGroupEventId)))
+        val dmRumor = decryptGroupEventAppRumor(
+            standIn,
+            GroupEvent(outerEvent.id, outerEvent.pubKey, outerEvent.createdAt.epochSeconds, outerEvent.tags, outerEvent.content, outerEvent.sig),
+            isDirectMessage = true,
+        )
+        assertFalse(dmRumor.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+        assertEquals(finalLine.chatMessage.marmotInnerEventId, dmRumor.id)
     }
 }

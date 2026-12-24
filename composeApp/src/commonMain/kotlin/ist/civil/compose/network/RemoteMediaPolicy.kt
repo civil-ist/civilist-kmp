@@ -368,7 +368,7 @@ object RemoteMediaPolicy {
             .substringBefore('/')
             .substringBefore('?')
             .substringBefore('#')
-        if ('@' in authority) return null
+        if ('@' in authority || !hasValidOptionalPort(authority)) return null
         val parsed = try {
             Url(trimmed)
         } catch (_: Exception) {
@@ -380,6 +380,25 @@ object RemoteMediaPolicy {
         val host = parsed.host.trim()
         if (host.isEmpty() || isDisallowedOrUnverifiedRemoteMediaHost(host)) return null
         return trimmed
+    }
+
+    internal fun hasValidOptionalPort(authority: String): Boolean {
+        val portToken = if (authority.startsWith('[')) {
+            val closing = authority.indexOf(']')
+            if (closing < 0) return false
+            val afterBracket = authority.substring(closing + 1)
+            if (afterBracket.isEmpty()) return true
+            if (!afterBracket.startsWith(':')) return false
+            afterBracket.substring(1)
+        } else {
+            val colon = authority.indexOf(':')
+            if (colon < 0) return true
+            if (authority.indexOf(':', colon + 1) >= 0) return false
+            authority.substring(colon + 1)
+        }
+        if (portToken.isEmpty() || !portToken.all { it in '0'..'9' }) return false
+        val port = portToken.toIntOrNull() ?: return false
+        return port in 1..65535
     }
 
     fun isAllowedMediaContentType(contentType: String?): Boolean {
