@@ -50,11 +50,20 @@ class AttachmentSenderJvmTest {
 
     private class Queued(val text: String, val kind: Kind, val tags: Array<Array<String>>)
 
-    private class Chat : ChatRepository by ChatRepository.NO_OP_CHAT_REPOSITORY {
+    /** Queues the message, and records its attachments into [attachments] as the repository does, in one go. */
+    private class Chat(val attachments: Attachments = Attachments()) : ChatRepository by ChatRepository.NO_OP_CHAT_REPOSITORY {
         val queued = mutableListOf<Queued>()
-        override suspend fun sendAttachmentMessage(text: String, localChatRoom: LocalChatRoom, messageType: Kind, extraTags: Array<Array<String>>): HexKey {
+        override suspend fun sendAttachmentMessage(
+            text: String,
+            localChatRoom: LocalChatRoom,
+            messageType: Kind,
+            extraTags: Array<Array<String>>,
+            attachments: List<ChatAttachment>,
+        ): HexKey {
+            val id = "e".repeat(64)
             queued += Queued(text, messageType, extraTags)
-            return "e".repeat(64)
+            attachments.forEach { this.attachments.upsert(it.copy(messageEventId = id)) }
+            return id
         }
     }
 
@@ -91,13 +100,13 @@ class AttachmentSenderJvmTest {
     )
 
     private val written = mutableMapOf<String, ByteArray>()
-    private fun sender(seeder: Seeder, chat: Chat, attachments: Attachments) =
-        AttachmentSender(seeder, "/media", { path, bytes -> written[path] = bytes }, uploader = null, chat, attachments, now = { sentAt })
+    private fun sender(seeder: Seeder, chat: Chat) =
+        AttachmentSender(seeder, "/media", { path, bytes -> written[path] = bytes }, uploader = null, chat, now = { sentAt })
 
     @Test
     fun `in a Marmot group that allows it, the file goes as a torrent in an imeta tag, and opens again`() = runBlocking {
-        val seeder = Seeder(); val chat = Chat(); val attachments = Attachments()
-        val id = sender(seeder, chat, attachments).send(
+        val seeder = Seeder(); val attachments = Attachments(); val chat = Chat(attachments)
+        val id = sender(seeder, chat).send(
             room(), OutgoingFile(photo, "photo.bin", "application/octet-stream"), "look",
             mediaSecret, policy(MediaLocators.WEBTORRENT_V1, MediaLocators.BLOSSOM_V1), messageExpiresAt = null,
         )
@@ -123,9 +132,9 @@ class AttachmentSenderJvmTest {
 
     @Test
     fun `in a NIP-17 room the file goes as kind 15, with its own key and the magnet`() = runBlocking {
-        val chat = Chat(); val attachments = Attachments()
+        val attachments = Attachments(); val chat = Chat(attachments)
         val expires = Instant.fromEpochSeconds(sentAt.epochSeconds + 3_600)
-        sender(Seeder(), chat, attachments).send(room(), OutgoingFile(photo, "photo.bin", "application/octet-stream"), "", null, null, expires)
+        sender(Seeder(), chat).send(room(), OutgoingFile(photo, "photo.bin", "application/octet-stream"), "", null, null, expires)
 
         val queued = chat.queued.single()
         assertEquals(15, queued.kind)
@@ -143,7 +152,7 @@ class AttachmentSenderJvmTest {
     fun `a group that allows only Blossom needs an upload, and a failed one sends nothing`() = runBlocking {
         val chat = Chat()
         assertFailsWith<AttachmentSender.CannotSend> {
-            sender(Seeder(), chat, Attachments()).send(room(), OutgoingFile(photo, "p", "application/octet-stream"), "", mediaSecret, policy(MediaLocators.BLOSSOM_V1), null)
+            sender(Seeder(), chat).send(room(), OutgoingFile(photo, "p", "application/octet-stream"), "", mediaSecret, policy(MediaLocators.BLOSSOM_V1), null)
         }
         assertTrue(chat.queued.isEmpty())
     }

@@ -678,11 +678,28 @@ Built on 2026-12-24. Picking a file and starting the engine with the identity ca
   the message with the attachment's tags, through the same code as `sendChatMessage`, and returns
   its id.
 
-One race is open. A Marmot message is queued and encrypted by `MarmotOutboundDao` later, and its
-attachment's key comes from the epoch the message is sent in. If a commit lands between the two,
-the receiver derives the next epoch's key and the file does not open. Phase 6 should try the
-epoch before the message's when the first fails: the AEAD makes a wrong guess harmless. A fix at
-the source would pin the message to the epoch it was encrypted under.
+There was a race, now fixed at the source (after Phase 8). A Marmot message is queued, and
+`MarmotOutboundDao` encrypts it later. Its attachment's key comes from the epoch the message is
+sent in, so a commit landing between the two meant the receiver derived the next epoch's key and
+the file did not open. Now:
+
+- **The sender records the epoch** its file was encrypted under on its own `ChatAttachment`, and
+  the message and that row are queued in one transaction, so a message never waits without it.
+- **The message goes out in that epoch or not at all.** `MarmotOutboundDao` passes it to
+  marmot-kmp's `buildGroupEventFromBytes(expectedEpoch = …)`, which checks it under the lock the
+  manager encrypts and applies commits under, so nothing lands in between. In a legacy room, the
+  group being encrypted with is checked directly. A message read before it was replaced is never
+  sent.
+- **When the group has moved,** the send stops with `AttachmentEpochMovedException` and says so
+  through `AttachmentEpochs`, on every attempt. `AttachmentRekeyer`, run by `MediaRuntime`,
+  encrypts the files again from the sender's own copy under the current epoch: a new torrent,
+  seeded, and a new Blossom copy on the same server. It queues the message again with the new
+  `imeta` tags, which gives it a new id, and moves its chat line and attachment rows to it in one
+  transaction. Then it clears up the old ciphertext, torrent and Blossom copy. The new message is
+  held to its epoch the same way.
+
+The receiving side still tries the epoch before the message's when the first fails. It costs
+nothing, and opens a file from a client that has this race.
 
 ### Phase 6: receiving
 
@@ -802,7 +819,6 @@ and a worker for pending attachments.
 
 Open after Phase 8:
 
-- **The epoch race** is mitigated on the receiving side only (Phase 5).
 - **The kind-10063 list** is suggested only when this device already has it; nothing asks the
   relays for it.
 - **iOS** builds the picker and the saver from FileKit, but nothing here was built for iOS.

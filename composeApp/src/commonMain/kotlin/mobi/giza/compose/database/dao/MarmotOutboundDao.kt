@@ -76,6 +76,10 @@ import mobi.giza.compose.managers.ShareRefreshManager
 import mobi.giza.compose.managers.PromotionManager
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.nostr.media.GroupMediaPolicy
+import mobi.giza.compose.nostr.media.AttachmentEpochs
+import mobi.giza.compose.nostr.media.AttachmentEpochMovedException
+import mobi.giza.compose.nostr.media.AttachmentMessageReplacedException
+import com.vitorpamplona.marmot.groups.MarmotEpochMovedException
 import mobi.giza.compose.managers.GovernanceGate
 import mobi.giza.compose.managers.GovernanceManager
 import mobi.giza.compose.managers.GovernanceMarker
@@ -1613,6 +1617,21 @@ abstract class MarmotOutboundDao(
         // room's group is the engine's, not this function's argument.
         val isCurrentProfileRoom = localChatRoom.chatRoom.marmotProfile() == MarmotProfile.CURRENT
 
+        // A message carrying files goes out in the epoch their keys came from, or not at all: its
+        // receivers derive the key from the epoch it arrives in (docs/p2p-media-webtorrent.md,
+        // Phase 5). Read from the row as it is now, since one this caller read earlier may have
+        // been replaced by its files being encrypted again.
+        val pinnedEpoch: Long? = if (
+            marmotInnerEvent.directMessageRecipientPublicKey == null &&
+            AttachmentEpochs.carriesEncryptedMedia(marmotInnerEvent.tags)
+        ) {
+            val stored = database.marmotInnerEventDao().getById(marmotInnerEvent.id)
+            if (stored == null || stored.marmotGroupEventId != null) throw AttachmentMessageReplacedException(marmotInnerEvent.id)
+            database.chatAttachmentDao().getByMessage(marmotInnerEvent.id).filter { it.isOwn }.firstNotNullOfOrNull { it.epoch }
+        } else {
+            null
+        }
+
         val plainTextBytes: ByteArray = marmotInnerEvent.directMessageRecipientPublicKey?.let { recipient ->
             val wrap = requireNotNull(preWrappedDirectMessage) {
                 "Direct message ${marmotInnerEvent.id} must be pre-wrapped before entering the transaction"
@@ -1672,8 +1691,21 @@ abstract class MarmotOutboundDao(
             // that loses is one no peer can read. The row stays queued if the
             // pass outlasts the wait.
             engine.awaitSettled(localChatRoom.routingId)
-            engine.outbound.buildGroupEventFromBytes(localChatRoom.routingId, plainTextBytes).signedEvent
+            // The epoch is checked under the lock the manager encrypts and applies commits under,
+            // so no commit lands between the check and the encryption.
+            try {
+                engine.outbound.buildGroupEventFromBytes(localChatRoom.routingId, plainTextBytes, expectedEpoch = pinnedEpoch).signedEvent
+            } catch (e: MarmotEpochMovedException) {
+                AttachmentEpochs.report(marmotInnerEvent.id)
+                throw AttachmentEpochMovedException(marmotInnerEvent.id, e.expected, e.current)
+            }
         } else {
+            // This is the group that encrypts, so its epoch is the one the message goes out in.
+            if (pinnedEpoch != null && mlsGroup.epoch != pinnedEpoch) {
+                AttachmentEpochs.report(marmotInnerEvent.id)
+                throw AttachmentEpochMovedException(marmotInnerEvent.id, pinnedEpoch, mlsGroup.epoch)
+            }
+
             // Step 1: MLS encrypt
             val mlsCipherText = mlsGroup.encrypt(plainTextBytes)
             logger.d("mlsCipherText: ${mlsCipherText.size}B")

@@ -5,7 +5,6 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip17Dm.files.ChatMessageEncryptedFileHeaderEvent
 import kotlin.time.Instant
-import mobi.giza.compose.database.dao.ChatAttachmentDao
 import mobi.giza.compose.database.model.ChatAttachment
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.repository.ChatRepository
@@ -45,7 +44,7 @@ class OutgoingFile(val bytes: ByteArray, val filename: String, val mediaType: St
  *
  * Strips metadata, encrypts (D1), builds the torrent of the ciphertext (D3) and writes the
  * ciphertext where the engine seeds from, seeds it, uploads the optional Blossom copy (D5, D8),
- * records the attachment, and queues the message: kind 9 with an `imeta` tag in a Marmot room,
+ * and queues the message with its attachment recorded in the same transaction: kind 9 with an `imeta` tag in a Marmot room,
  * kind 15 in a NIP-17 room. A failed upload still sends the message, with what succeeded, and
  * marks the attachment's backup copy failed.
  */
@@ -55,7 +54,6 @@ class AttachmentSender(
     private val writeFile: suspend (path: String, bytes: ByteArray) -> Unit,
     private val uploader: BlossomUploader?,
     private val chatRepository: ChatRepository,
-    private val attachments: ChatAttachmentDao,
     private val now: () -> Instant = { kotlin.time.Clock.System.now() },
 ) {
     class CannotSend(message: String) : Exception(message)
@@ -63,6 +61,9 @@ class AttachmentSender(
     /**
      * [mediaSecret] and [policy] are the Marmot room's, current epoch; both null in a NIP-17
      * room. [messageExpiresAt] is when the message will expire, for the seeding end (D9).
+     * [epoch] is the one [mediaSecret] is from, recorded on the attachment: the message may go out
+     * only in that epoch, because its receivers derive the key from the epoch it arrives in, and
+     * `MarmotOutboundDao` holds it to that.
      */
     suspend fun send(
         room: LocalChatRoom,
@@ -71,6 +72,7 @@ class AttachmentSender(
         mediaSecret: ByteArray?,
         policy: EncryptedMediaPolicyV2?,
         messageExpiresAt: Instant?,
+        epoch: Long? = null,
     ): HexKey {
         val isGroup = mediaSecret != null
         val plan = if (isGroup) {
@@ -107,9 +109,38 @@ class AttachmentSender(
             null
         }
 
+        val sentAt = now()
+        // The row this message is queued with, in the same transaction: the message's id is
+        // only known once it is queued, and the repository fills it in.
+        val record = ChatAttachment(
+            messageEventId = "",
+            position = 0,
+            chatRoomId = room.chatRoom.id,
+            isOwn = true,
+            scheme = if (isGroup) ChatAttachment.Scheme.ENCRYPTED_MEDIA_V2 else ChatAttachment.Scheme.NIP17_AES_GCM,
+            mediaType = encrypted.mediaType,
+            filename = encrypted.filename,
+            plaintextSha256 = encrypted.plaintextSha256.toHexKey(),
+            ciphertextSha256 = encrypted.ciphertextSha256.toHexKey(),
+            nonceHex = encrypted.nonce.toHexKey(),
+            infoHash = infoHash?.toHexKey(),
+            torrentFile = if (infoHash != null) torrent.bytes else null,
+            blossomUrl = uploaded?.url,
+            blossomUploadKeyHex = uploaded?.uploadKeyHex,
+            blossomFailed = blossomFailed,
+            localPath = ownCopy,
+            state = ChatAttachment.State.AVAILABLE,
+            epoch = epoch,
+            sentAt = sentAt,
+            messageExpiresAt = messageExpiresAt,
+            seedingEndsAt = infoHash?.let {
+                Instant.fromEpochSeconds(MediaLifetimes.seedingEndsAt(sentAt.epochSeconds, messageExpiresAt?.epochSeconds))
+            },
+        )
+
         val messageId = if (isGroup) {
             val tag = encrypted.imetaTag(MediaLocators.forSending(infoHash, uploaded?.url))
-            chatRepository.sendAttachmentMessage(caption, room, MARMOT_CHAT_KIND, arrayOf(tag))
+            chatRepository.sendAttachmentMessage(caption, room, MARMOT_CHAT_KIND, arrayOf(tag), listOf(record))
         } else {
             val cipher = requireNotNull(encrypted.nip17Cipher)
             val template = ChatMessageEncryptedFileHeaderEvent.build(
@@ -123,40 +154,12 @@ class AttachmentSender(
                 magnetUri = infoHash?.let(Torrents::magnetUri),
                 torrentInfoHash = infoHash?.toHexKey(),
             )
-            chatRepository.sendAttachmentMessage(template.content, room, ChatMessageEncryptedFileHeaderEvent.KIND, template.tags)
+            chatRepository.sendAttachmentMessage(template.content, room, ChatMessageEncryptedFileHeaderEvent.KIND, template.tags, listOf(record))
         }
 
         if (infoHash != null) {
             seeder.register(infoHash.toHexKey(), room.chatRoom.userPublicKey, room.localParticipants.map { it.participant.participantPublicKey })
         }
-
-        val sentAt = now()
-        attachments.upsert(
-            ChatAttachment(
-                messageEventId = messageId,
-                position = 0,
-                chatRoomId = room.chatRoom.id,
-                isOwn = true,
-                scheme = if (isGroup) ChatAttachment.Scheme.ENCRYPTED_MEDIA_V2 else ChatAttachment.Scheme.NIP17_AES_GCM,
-                mediaType = encrypted.mediaType,
-                filename = encrypted.filename,
-                plaintextSha256 = encrypted.plaintextSha256.toHexKey(),
-                ciphertextSha256 = encrypted.ciphertextSha256.toHexKey(),
-                nonceHex = encrypted.nonce.toHexKey(),
-                infoHash = infoHash?.toHexKey(),
-                torrentFile = if (infoHash != null) torrent.bytes else null,
-                blossomUrl = uploaded?.url,
-                blossomUploadKeyHex = uploaded?.uploadKeyHex,
-                blossomFailed = blossomFailed,
-                localPath = ownCopy,
-                state = ChatAttachment.State.AVAILABLE,
-                sentAt = sentAt,
-                messageExpiresAt = messageExpiresAt,
-                seedingEndsAt = infoHash?.let {
-                    Instant.fromEpochSeconds(MediaLifetimes.seedingEndsAt(sentAt.epochSeconds, messageExpiresAt?.epochSeconds))
-                },
-            ),
-        )
         return messageId
     }
 

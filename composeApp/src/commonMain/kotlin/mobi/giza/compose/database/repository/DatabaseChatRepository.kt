@@ -7,6 +7,8 @@ import mobi.giza.compose.nostr.DisappearingMessages
 import mobi.giza.compose.nostr.GroupPost
 import mobi.giza.compose.nostr.GroupNostrProfile
 import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
+import androidx.room3.immediateTransaction
+import androidx.room3.useWriterConnection
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import com.vitorpamplona.quartz.nip25Reactions.ReactionEvent
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
@@ -1133,7 +1135,14 @@ class DatabaseChatRepository(
         localChatRoom: LocalChatRoom,
         messageType: Kind,
         extraTags: Array<Array<String>>,
-    ): HexKey = queueChatMessage(text, localChatRoom, messageType, null, null, null, null, extraTags)
+        attachments: List<mobi.giza.compose.database.model.ChatAttachment>,
+    ): HexKey = database.useWriterConnection { transactor ->
+        transactor.immediateTransaction {
+            val id = queueChatMessage(text, localChatRoom, messageType, null, null, null, null, extraTags)
+            attachments.forEach { database.chatAttachmentDao().upsert(it.copy(messageEventId = id)) }
+            id
+        }
+    }
 
     private suspend fun queueChatMessage(
         text: String,

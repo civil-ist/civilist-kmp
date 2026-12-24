@@ -104,6 +104,7 @@ class MediaRuntime(
                 coroutineScope {
                     launch { seedAgain(started, identity.nostrPublicKey) }
                     launch { askAgainEvery() }
+                    launch { encryptAgainWhenTheEpochMoves(started) }
                     attachments.observeByState(ChatAttachment.State.PENDING).conflate().collect { pending ->
                         pending.forEach { fetch(started, identity.nostrPublicKey, it) }
                     }
@@ -140,21 +141,22 @@ class MediaRuntime(
             val policy = DisappearingSettingsStore(database).policyFor(room.chatRoom.id, room.chatRoom.userPublicKey)
             DisappearingMessages.expiryFor(FILE_MESSAGE_KIND, sentAt, policy, emptyArray())
         }
+        val secret = group?.let { MediaSecrets.current(it) }
         return AttachmentSender(
             seeder = engine,
             directory = directory,
             writeFile = ::writeFile,
             uploader = uploader,
             chatRepository = chatRepository,
-            attachments = attachments,
             now = now,
         ).send(
             room = room,
             file = file,
             caption = caption,
-            mediaSecret = group?.let { MediaSecrets.current(it).second },
+            mediaSecret = secret?.second,
             policy = group?.currentGroupState()?.encryptedMedia,
             messageExpiresAt = messageExpiresAt?.let(Instant::fromEpochSeconds),
+            epoch = secret?.first,
         )
     }
 
@@ -193,6 +195,35 @@ class MediaRuntime(
             }.onFailure {
                 if (it is CancellationException) throw it
                 logger.w("Could not seed $attachment again: ${it.message}")
+            }
+        }
+    }
+
+    /**
+     * A message whose files were encrypted under an epoch the group left before it went out:
+     * its files are encrypted again under the new one, and it is queued again (Phase 5's race).
+     */
+    private suspend fun encryptAgainWhenTheEpochMoves(engine: MediaTransferEngine) {
+        val rekeyer = AttachmentRekeyer(
+            database = database,
+            seeder = engine,
+            directory = directory,
+            readFile = ::readFile,
+            writeFile = ::writeFile,
+            upload = uploader::upload,
+            sweeper = AttachmentSweeper(
+                attachments = attachments,
+                directory = directory,
+                deleteFile = ::deleteFile,
+                deleteBlossom = uploader::delete,
+                stopTorrent = { engine.stopTorrent(it, deleteFiles = false) },
+            ),
+            groupFor = { database.marmotEngine.groupFor(it) },
+        )
+        AttachmentEpochs.epochMoved.collect { innerEventId ->
+            runCatching { rekeyer.rekey(innerEventId) }.onFailure {
+                if (it is CancellationException) throw it
+                logger.w("Could not encrypt the files of ${innerEventId.take(8)}… again: ${it.message}")
             }
         }
     }
@@ -297,6 +328,10 @@ class MediaRuntime(
     private suspend fun readFile(path: String): ByteArray? = withContext(Dispatchers.IO) {
         val file = path.toPath()
         if (FileSystem.SYSTEM.exists(file)) FileSystem.SYSTEM.read(file) { readByteArray() } else null
+    }
+
+    private suspend fun deleteFile(path: String) = withContext(Dispatchers.IO) {
+        FileSystem.SYSTEM.delete(path.toPath(), mustExist = false)
     }
 
     private suspend fun writeFile(path: String, bytes: ByteArray) = withContext(Dispatchers.IO) {
