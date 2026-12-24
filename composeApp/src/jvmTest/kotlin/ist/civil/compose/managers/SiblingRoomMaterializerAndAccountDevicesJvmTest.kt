@@ -5985,6 +5985,13 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
                 assertNotNull(assertNotNull(dev4.db.chatRoomDao().findChatRoomById(legacyRoomId)).chatRoom.leftGroupAt)
                 assertNull(dev4.db.chatRoomDao().getMlsGroupState(legacyRoomId))
                 assertTrue(dev4.engine.isUnreadableStateGroup(legacyRoomId))
+                assertNotNull(
+                    dev4.db.marmotDeviceGroupBlobDao().get(
+                        MarmotEngine.PENDING_WAL_SCRUB_OWNER,
+                        MarmotEngine.PENDING_WAL_SCRUB_NAME,
+                    ),
+                    "durable WAL scrub obligation must persist after busy checkpoint",
+                )
 
                 // Attempt 2: scrub succeeds, subscription sync throws -> retry with stale room still keeps marker.
                 dev4.engine.scrubIsolatedLeaveForTest = null
@@ -5999,6 +6006,13 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
                 )
                 assertFalse(legacyLeftCompleted)
                 assertNull(dev4.db.chatRoomDao().getMlsGroupState(legacyRoomId))
+                assertNull(
+                    dev4.db.marmotDeviceGroupBlobDao().get(
+                        MarmotEngine.PENDING_WAL_SCRUB_OWNER,
+                        MarmotEngine.PENDING_WAL_SCRUB_NAME,
+                    ),
+                    "durable WAL scrub obligation must clear once verified truncate succeeds",
+                )
                 assertTrue(dev4.engine.isUnreadableStateGroup(legacyRoomId))
 
                 // Attempt 3: Retry with the EXACT original stale LocalChatRoom (still carrying mlsGroupState = "00").
@@ -6081,7 +6095,13 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             )
             assertNotNull(dev4.engine.groupManager.getGroup(repairRoutingId))
             assertFalse(dev4.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(repairRoutingId))
-            assertNotNull(dev4.engine.groupFor(repairRoutingId))
+            // Outer-TX ensureRestored() must defer pending lazy sync safely.
+            dev4.db.withWriteTransaction {
+                dev4.engine.ensureRestored()
+            }
+            assertFalse(dev4.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(repairRoutingId))
+            // Calling ensureRestored() alone (outside TX) must retry pending lazy sync and subscribe.
+            dev4.engine.ensureRestored()
             assertTrue(dev4.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(repairRoutingId))
             dev4.engine.beforeLazySubscriptionSyncForTest = null
 
@@ -6108,6 +6128,48 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             assertNotNull(dev5.engine.groupManager.getGroup(healthyRoutingId))
             assertTrue(dev5.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(healthyRoutingId))
             assertFalse(dev5.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(postRestoreUnreadableRoomId))
+
+            // Crash-after-busy-scrub replay: leave commits with durable scrub obligation while
+            // scrub returns false; restart (dev6) replays and clears the durable scrub obligation.
+            dev5.engine.scrubIsolatedLeaveForTest = { false }
+            assertTrue(
+                runCatching {
+                    dev5.engine.leaveIsolatedOrUnreadableRoom(
+                        postRestoreUnreadableRoomId,
+                        postRestoreUnreadableRoomId,
+                        kotlin.time.Clock.System.now(),
+                    )
+                }.isFailure
+            )
+            assertNotNull(assertNotNull(dev5.db.chatRoomDao().findChatRoomById(postRestoreUnreadableRoomId)).chatRoom.leftGroupAt)
+            assertNull(dev5.db.chatRoomDao().getMlsGroupState(postRestoreUnreadableRoomId))
+            assertNotNull(
+                dev5.db.marmotDeviceGroupBlobDao().get(
+                    MarmotEngine.PENDING_WAL_SCRUB_OWNER,
+                    MarmotEngine.PENDING_WAL_SCRUB_NAME,
+                )
+            )
+            dev5.db.close()
+            databases.remove(dev5.db)
+
+            val dev6 = Device(creator, dbDir = dbDir)
+            assertNotNull(
+                dev6.db.marmotDeviceGroupBlobDao().get(
+                    MarmotEngine.PENDING_WAL_SCRUB_OWNER,
+                    MarmotEngine.PENDING_WAL_SCRUB_NAME,
+                ),
+                "durable WAL scrub obligation must survive restart before ensureRestored()",
+            )
+            dev6.engine.ensureRestored()
+            assertNull(
+                dev6.db.marmotDeviceGroupBlobDao().get(
+                    MarmotEngine.PENDING_WAL_SCRUB_OWNER,
+                    MarmotEngine.PENDING_WAL_SCRUB_NAME,
+                ),
+                "ensureRestored() must replay and clear durable WAL scrub obligation on restart",
+            )
+            assertNotNull(dev6.engine.groupManager.getGroup(healthyRoutingId))
+            assertTrue(dev6.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(healthyRoutingId))
         } finally {
             JvmKeyStore.lock()
             dbDir.deleteRecursively()

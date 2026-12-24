@@ -51,6 +51,7 @@ import ist.civil.compose.PlatformLock
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.model.GovernanceProposalStage
 import ist.civil.compose.database.model.MarmotCommitResult
+import ist.civil.compose.database.model.MarmotDeviceGroupBlob
 import ist.civil.compose.exceptions.MarmotCommitPendingException
 import ist.civil.compose.exceptions.MarmotConvergencePendingException
 import ist.civil.compose.exceptions.MarmotMissingChatGroupException
@@ -420,6 +421,8 @@ class MarmotEngine(
     private var pendingPostRestoreSubscriptionSync: Boolean = false
     @kotlin.concurrent.Volatile
     private var pendingLazySubscriptionSync: Boolean = false
+    @kotlin.concurrent.Volatile
+    private var pendingDurableWalScrubChecked: Boolean = false
 
     internal var beforeEnvelopePreparationRecheckForTest: (suspend () -> Unit)? = null
     internal var beforePostRestoreGroupReloadForTest: ((HexKey) -> Unit)? = null
@@ -484,6 +487,8 @@ class MarmotEngine(
         check(scrubbed) {
             "WAL truncate checkpoint did not complete for left room $routingId"
         }
+        database.marmotDeviceGroupBlobDao().delete(PENDING_WAL_SCRUB_OWNER, PENDING_WAL_SCRUB_NAME)
+        pendingDurableWalScrubChecked = true
         beforeLeaveIsolatedSubscriptionSyncForTest?.invoke(routingId)
         manager?.subscriptionManager?.syncWithGroupManager(groupManager.activeGroupIds())
         pendingLazySubscriptionSync = false
@@ -491,6 +496,19 @@ class MarmotEngine(
             isolatedMalformedGroupIds -= routingId.lowercase()
             unreadableStateGroupIds -= routingId.lowercase()
         }
+    }
+
+    internal suspend fun flushPendingDurableWalScrubIfNeeded(): Boolean {
+        if (database.marmotDeviceGroupBlobDao().get(PENDING_WAL_SCRUB_OWNER, PENDING_WAL_SCRUB_NAME) == null) {
+            pendingDurableWalScrubChecked = true
+            return true
+        }
+        val scrubbed = scrubIsolatedLeaveForTest?.invoke(PENDING_WAL_SCRUB_NAME)
+            ?: database.scrubFreedPagesVerified()
+        if (!scrubbed) return false
+        database.marmotDeviceGroupBlobDao().delete(PENDING_WAL_SCRUB_OWNER, PENDING_WAL_SCRUB_NAME)
+        pendingDurableWalScrubChecked = true
+        return true
     }
 
     private suspend fun syncSubscriptionsAfterLazyRestore(routingId: HexKey) {
@@ -558,6 +576,14 @@ class MarmotEngine(
                     }
                     database.marmotRetainedEpochSecretDao().deleteForChatRoomId(chatRoomId)
                     database.marmotSenderRatchetDao().deleteForChatRoomId(chatRoomId)
+                    database.marmotDeviceGroupBlobDao().upsert(
+                        MarmotDeviceGroupBlob(
+                            ownerPublicKey = PENDING_WAL_SCRUB_OWNER,
+                            name = PENDING_WAL_SCRUB_NAME,
+                            bytes = byteArrayOf(1),
+                        )
+                    )
+                    pendingDurableWalScrubChecked = false
                     beforeLeaveIsolatedMalformedCommitForTest?.invoke(routingId)
                 }
             }
@@ -663,7 +689,10 @@ class MarmotEngine(
      */
     suspend fun ensureRestored() {
         check(active) { "The profile's Marmot engine has been retired" }
-        if (restored && (manager == null || postRestoreComplete)) return
+        if (restored &&
+            pendingDurableWalScrubChecked &&
+            (manager == null || (postRestoreComplete && !pendingLazySubscriptionSync))
+        ) return
         val insideOuterTx = database.useWriterConnection { it.inTransaction() }
         if (restored && insideOuterTx) return
         database.drainRetiredEngines(excluding = this)
@@ -778,9 +807,17 @@ class MarmotEngine(
                 }
             }
         }
+        if (!pendingDurableWalScrubChecked && !insideOuterTx) {
+            withStateTransitionLock {
+                if (!pendingDurableWalScrubChecked) {
+                    flushPendingDurableWalScrubIfNeeded()
+                }
+            }
+        }
         if (manager != null && pendingLazySubscriptionSync && !insideOuterTx) {
             withStateTransitionLock {
                 if (pendingLazySubscriptionSync) {
+                    beforeLazySubscriptionSyncForTest?.invoke("")
                     manager.subscriptionManager.syncWithGroupManager(groupManager.activeGroupIds())
                     pendingLazySubscriptionSync = false
                 }
@@ -2378,6 +2415,9 @@ class MarmotEngine(
     }
 
     companion object {
+        internal const val PENDING_WAL_SCRUB_OWNER = "__civilist_wal_scrub__"
+        internal const val PENDING_WAL_SCRUB_NAME = "pending_isolated_leave_wal_scrub"
+
         /** The convergence policy's quiescence window: a pass may settle after one quiet second. */
         const val SETTLE_TICK_MS = 1_000L
 
