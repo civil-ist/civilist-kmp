@@ -1,5 +1,14 @@
 package mobi.giza.compose.ui.composable.widgets.chat
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
+import mobi.giza.compose.nostr.media.ThumbHash
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -131,6 +140,7 @@ private fun AttachmentItem(
                     FileRow(attachment, onSave)
                 }
                 ChatAttachment.State.PENDING, ChatAttachment.State.FETCHING -> {
+                    if (attachment.mediaType.startsWith("image/")) ThumbHashPreview(attachment)
                     StatusRow(Icons.Default.HourglassEmpty, stringResource(Res.string.file_fetching), attachment.filename)
                     val total = progress?.bytesTotal ?: 0L
                     if (total > 0) {
@@ -143,6 +153,7 @@ private fun AttachmentItem(
                     }
                 }
                 ChatAttachment.State.UNAVAILABLE -> {
+                    if (attachment.mediaType.startsWith("image/")) ThumbHashPreview(attachment)
                     StatusRow(Icons.Default.CloudOff, stringResource(Res.string.file_waiting_for_sender), attachment.filename)
                     TextButton(onClick = onRetry) { Text(stringResource(Res.string.try_again)) }
                 }
@@ -160,6 +171,8 @@ private fun AttachmentItem(
 private fun ImagePreview(attachment: ChatAttachment, read: suspend (ChatAttachment) -> ByteArray?) {
     var bytes by remember(attachment.localPath) { mutableStateOf<ByteArray?>(null) }
     LaunchedEffect(attachment.localPath) { bytes = read(attachment) }
+    // Until the file is read off the disk, the same preview it had while it was fetched.
+    if (bytes == null) ThumbHashPreview(attachment)
     bytes?.let { image ->
         AsyncImage(
             model = image,
@@ -172,6 +185,54 @@ private fun ImagePreview(attachment: ChatAttachment, read: suspend (ChatAttachme
                 .clip(MaterialTheme.shapes.small),
         )
     }
+}
+
+/**
+ * The image's ThumbHash, when the message carried one: a few dozen bytes drawn as a 32-pixel
+ * picture and scaled up smoothly, which is what makes it a blur. Sized by the message's `dim` when
+ * it has one, and by the hash's own shape otherwise. Nothing is drawn for a hash that does not
+ * decode; it is a hint, and the status below says what is happening either way.
+ */
+@Composable
+private fun ThumbHashPreview(attachment: ChatAttachment) {
+    val thumbhash = attachment.thumbhash ?: return
+    val preview = remember(thumbhash) { ThumbHash.decode(thumbhash)?.toImageBitmap() } ?: return
+    val ratio = remember(attachment.dim, preview) { aspectRatioOf(attachment.dim) ?: (preview.width.toFloat() / preview.height) }
+    Image(
+        bitmap = preview,
+        contentDescription = Decorative,
+        contentScale = ContentScale.Crop,
+        filterQuality = FilterQuality.High,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = MAX_IMAGE_HEIGHT)
+            .aspectRatio(ratio)
+            .clip(MaterialTheme.shapes.small),
+    )
+}
+
+/** `dim`'s `<width>x<height>` as a ratio, or null when it is not one. */
+internal fun aspectRatioOf(dim: String?): Float? {
+    val (w, h) = dim?.split('x')?.takeIf { it.size == 2 }?.map { it.trim().toIntOrNull() } ?: return null
+    if (w == null || h == null || w <= 0 || h <= 0) return null
+    return (w.toFloat() / h).takeIf { it in 0.05f..20f }
+}
+
+/** The decoded pixels as a bitmap, one point each, for the image to scale. */
+internal fun ThumbHash.Image.toImageBitmap(): ImageBitmap {
+    val bitmap = ImageBitmap(width, height)
+    val canvas = Canvas(bitmap)
+    val paint = Paint()
+    for (y in 0 until height) {
+        for (x in 0 until width) {
+            val i = (y * width + x) * 4
+            // m3-color-exempt: these are the pixels of a picture of the image being fetched,
+            // decoded from its hash; no role in the scheme stands for a photograph's colours.
+            paint.color = Color(rgba[i].toInt() and 0xFF, rgba[i + 1].toInt() and 0xFF, rgba[i + 2].toInt() and 0xFF, rgba[i + 3].toInt() and 0xFF)
+            canvas.drawRect(Rect(x.toFloat(), y.toFloat(), x + 1f, y + 1f), paint)
+        }
+    }
+    return bitmap
 }
 
 @Composable

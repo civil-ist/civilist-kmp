@@ -1,0 +1,73 @@
+package mobi.giza.compose.nostr.media
+
+import com.vitorpamplona.crypto.sha2.sha256
+import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+import kotlin.io.encoding.Base64
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+
+/**
+ * The preview decoder against the reference. Each hash and what it decodes to were made by Evan
+ * Wallace's thumbhash 0.1.1 (`rgbaToThumbHash`, then `thumbHashToRGBA`) from three synthetic
+ * images: a landscape, a portrait with alpha, and a square. The decoded pixels are pinned by their
+ * SHA-256, and a few by value so a mismatch says where.
+ */
+class ThumbHashTest {
+
+    private class Vector(val hash: String, val width: Int, val height: Int, val sha256: String, val pixels: Map<Pair<Int, Int>, List<Int>>)
+
+    private val vectors = listOf(
+        Vector(
+            "HwgKPJpwd4dweId3iHeBgAj4hw==", 32, 18, "6d47ceed1c331193a52ad95456c5ae545a7a7fcba3c6ec4c41b2b864b313d915",
+            mapOf((0 to 0) to listOf(15, 2, 122, 255), (31 to 17) to listOf(247, 234, 90, 255), (16 to 9) to listOf(124, 142, 129, 255)),
+        ),
+        Vector(
+            "nceFGw4ogGGGd3eAUAf4es5wiHiIeHg=", 19, 32, "4233c69ec20aadcc27d6ea6f21ee145593abeba443048d4ee9815888ef590b77",
+            mapOf((0 to 0) to listOf(48, 52, 133, 182), (18 to 31) to listOf(160, 165, 124, 179), (9 to 16) to listOf(95, 126, 121, 85)),
+        ),
+        Vector(
+            "HwgKPxqAh4dwh3eHiHiId4h3BweIcI8I", 32, 32, "d9ac32efd4d3a1f1f662207abce1d60a6df347da1103da19ab2150cbd9ce913c",
+            mapOf((0 to 0) to listOf(19, 7, 146, 255), (31 to 31) to listOf(254, 241, 97, 255), (16 to 16) to listOf(131, 127, 118, 255)),
+        ),
+    )
+
+    private fun ThumbHash.Image.pixel(x: Int, y: Int): List<Int> {
+        val i = (y * width + x) * 4
+        return (0 until 4).map { rgba[i + it].toInt() and 0xFF }
+    }
+
+    @Test
+    fun `each hash decodes to what the reference draws`() {
+        vectors.forEach { vector ->
+            val image = assertNotNull(ThumbHash.decode(vector.hash), vector.hash)
+            assertEquals(vector.width to vector.height, image.width to image.height, vector.hash)
+            vector.pixels.forEach { (at, expected) -> assertEquals(expected, image.pixel(at.first, at.second), "${vector.hash} at $at") }
+            assertEquals(vector.sha256, sha256(image.rgba).toHexKey(), vector.hash)
+        }
+    }
+
+    @Test
+    fun `the same hash reads unpadded, and as hex`() {
+        val vector = vectors[1]
+        val bytes = Base64.decode(vector.hash)
+        listOf(vector.hash.trimEnd('='), bytes.toHexKey()).forEach { text ->
+            assertEquals(vector.sha256, sha256(assertNotNull(ThumbHash.decode(text), text).rgba).toHexKey(), text)
+        }
+    }
+
+    @Test
+    fun `the aspect ratio is the hash's`() {
+        assertEquals(1.75f, ThumbHash.approximateAspectRatio(Base64.decode(vectors[0].hash)))
+        assertEquals(0.6f, ThumbHash.approximateAspectRatio(Base64.decode(vectors[1].hash)))
+        assertEquals(1f, ThumbHash.approximateAspectRatio(Base64.decode(vectors[2].hash)))
+    }
+
+    @Test
+    fun `what is not a hash draws nothing`() {
+        listOf("", "   ", "!!!!", "AAAA", "x".repeat(200)).forEach { assertNull(ThumbHash.decode(it), it) }
+        // A header promising more coefficients than it carries.
+        assertNull(ThumbHash.toRgba(Base64.decode(vectors[0].hash).copyOf(8)))
+    }
+}

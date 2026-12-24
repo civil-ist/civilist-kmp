@@ -807,8 +807,12 @@ and a worker for pending attachments.
   with a button to try again. A file that did not hash or decrypt to what was sent is never
   opened, and says so. The sender also sees how many peers are connected to its torrent now, a
   count and not a list, and whether its server copy is there or failed. The screen asks the
-  engine every two seconds while something is moving or being served. No thumbhash preview is
-  drawn yet.
+  engine every two seconds while something is moving or being served. An image whose message
+  carried a `thumbhash` shows it while it is fetched, while it waits for its sender, and until the
+  file is read off the disk: `ThumbHash` decodes it to at most 32 pixels, a port of the reference
+  decoder pinned against its output, and the bubble scales it up smoothly, shaped by `dim` when
+  there is one. The spec leaves the encoding open, so base64 (padded or not) and hex are read, and
+  a hash that does not decode draws nothing.
 - **NIP-17 file messages are filed** as written ones are: a kind 15 creates its conversation, and
   its line has no words of its own, on either side, since its content is the file's URL.
 - **The chat's settings** have a "File server" row, which opens a dialog. It says D12's two lines,
@@ -823,7 +827,8 @@ and a worker for pending attachments.
 Open after Phase 8:
 
 - **iOS** builds the picker and the saver from FileKit, but nothing here was built for iOS.
-- **The thumbhash preview** from D13 is not drawn.
+- **Giza sends no `thumbhash`** of its own, so the preview shows for images from clients that
+  send one. Making one needs the image's pixels, which means decoding it on each platform.
 
 ### Phase 9: devices
 
