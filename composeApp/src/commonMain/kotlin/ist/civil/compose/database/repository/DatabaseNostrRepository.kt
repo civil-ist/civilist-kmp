@@ -837,6 +837,27 @@ class DatabaseNostrRepository(
         database.deliveryReceiptDispatchRegistry.unregister(nostrEventId, job)
     }
 
+    private suspend fun previewSenderForBroadcastEvent(nostrEventId: HexKey): HexKey? {
+        database.marmotInnerEventDao().getByMarmotGroupEventId(nostrEventId)
+            .firstOrNull { LinkPreviewSettingsStore.hasPreviewTag(it.tags) }
+            ?.let { return it.publicKey }
+        database.giftWrapPayloadDao().getByWrapNostrEventId(nostrEventId)
+            .firstOrNull { LinkPreviewSettingsStore.hasPreviewTag(it.tags) }
+            ?.let { return it.publicKey }
+        return null
+    }
+
+    override suspend fun registerLinkPreviewPublish(nostrEventId: HexKey, job: Job): Boolean {
+        val sender = previewSenderForBroadcastEvent(nostrEventId) ?: return true
+        return database.linkPreviewDispatchRegistry.register(nostrEventId, sender, job) {
+            LinkPreviewSettingsStore(database).get(sender).generateLinkPreviews
+        }
+    }
+
+    override suspend fun unregisterLinkPreviewPublish(nostrEventId: HexKey, job: Job) {
+        database.linkPreviewDispatchRegistry.unregister(nostrEventId, job)
+    }
+
     override suspend fun broadcastProcessed(
         broadcastNostrEventRequest: BroadcastNostrEventRequest,
         status: String,

@@ -182,4 +182,15 @@ interface MarmotInnerEventDao {
             "AND marmotGroupEventId IS NULL"
     )
     suspend fun deleteUnpublishedById(id: String): Int
+
+    @Query("SELECT * FROM MarmotInnerEvent WHERE marmotGroupEventId = :groupEventId")
+    suspend fun getByMarmotGroupEventId(groupEventId: HexKey): List<MarmotInnerEvent>
+
+    @Query(
+        "SELECT DISTINCT m.* FROM MarmotInnerEvent m " +
+            "INNER JOIN BroadcastNostrEventRequest b ON b.nostrEventId = m.marmotGroupEventId " +
+            "WHERE m.publicKey = :publicKey AND m.marmotGroupEventId IS NOT NULL " +
+            "AND b.status IN ('pending', 'processing', 'failed')"
+    )
+    suspend fun getPublishedWithUnfinishedBroadcasts(publicKey: String): List<MarmotInnerEvent>
 }

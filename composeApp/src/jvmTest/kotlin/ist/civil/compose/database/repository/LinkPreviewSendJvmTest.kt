@@ -10,14 +10,17 @@ import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +35,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.BroadcastStatus
+import ist.civil.compose.database.model.ChatMessage
 import ist.civil.compose.database.model.ChatRoom
+import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.MarmotInnerEvent
 import ist.civil.compose.database.model.NostrEvent
 import ist.civil.compose.database.model.Participant
 import ist.civil.compose.database.model.Profile
@@ -637,5 +644,275 @@ class LinkPreviewSendJvmTest {
         )
         assertFalse(dmRumor.tags.any { it.firstOrNull() == LinkPreviews.TAG })
         assertEquals(finalLine.chatMessage.marmotInnerEventId, dmRumor.id)
+    }
+
+    @Test
+    fun `post-encryption opt-out revokes unfinished NIP-17, Marmot group, and DM broadcasts and cancels in-flight jobs`() = runBlocking<Unit> {
+        val senderKeys = KeyPair()
+        val senderHex = senderKeys.pubKey.toHexKey()
+        val peerKeys = KeyPair()
+        val peerHex = peerKeys.pubKey.toHexKey()
+        val standIn = MarmotStandIn()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val marmotRepo = DatabaseMarmotRepository(db, scope)
+        val chatRepo = DatabaseChatRepository(db, scope)
+        val nostrRepo = DatabaseNostrRepository(db, scope)
+        val store = LinkPreviewSettingsStore(db)
+        val preview = LinkPreviews.LinkPreview(url = url, title = "Encrypted Preview")
+
+        MarmotStandIn.seedProfile(db, senderHex, "sender")
+        MarmotStandIn.seedProfile(db, peerHex, "peer")
+
+        // 1) NIP-17 sealed preview wrap
+        val nip17RoomId = "4d".repeat(32)
+        val nip17Room = ChatRoom(id = nip17RoomId, userPublicKey = senderHex, subject = null, description = null, mlsGroupState = null)
+        db.chatRoomDao().upsert(nip17Room)
+        val peerParticipant = Participant(participantPublicKey = peerHex, chatRoomId = nip17RoomId, relayHint = "wss://relay.example")
+        db.participantDao().upsert(listOf(peerParticipant))
+        chatRepo.sendChatMessage(
+            text = "nip17 $url",
+            localChatRoom = LocalChatRoom(nip17Room, listOf(LocalParticipant(peerParticipant, null))),
+            replyToEventId = null,
+            replyToMessageId = null,
+            linkPreview = preview,
+        )
+        val nip17Line = db.chatMessageDao().getChatMessagesByChatRoomId(nip17RoomId).single()
+        val nip17Payload = assertNotNull(db.giftWrapPayloadDao().getById(nip17Line.chatMessage.giftWrapPayloadId!!))
+        assertTrue(chatRepo.sealGiftWrapPayload(nip17Payload, NostrSignerInternal(senderKeys)))
+
+        // 2) Marmot group + prewrapped DM encrypted preview events
+        val groupRoomId = standIn.inviteApp(db, marmotRepo, senderKeys, standIn.createGroup("broadcast-fence"))
+        val groupLocalRoom = assertNotNull(db.chatRoomDao().findChatRoomById(groupRoomId))
+        chatRepo.sendChatMessage(text = "group $url", localChatRoom = groupLocalRoom, replyToEventId = null, replyToMessageId = null, linkPreview = preview)
+        chatRepo.sendChatMessage(
+            text = "dm $url",
+            localChatRoom = groupLocalRoom,
+            replyToEventId = null,
+            replyToMessageId = null,
+            linkPreview = preview,
+            directMessageRecipientPublicKey = standIn.hex,
+        )
+        val queuedMarmot = db.marmotInnerEventDao().getUnprocessedByPublicKey(senderHex)
+        assertEquals(2, queuedMarmot.size)
+        queuedMarmot.forEach { marmotRepo.encryptAndSendMarmotInnerEvent(it, NostrSignerSync(senderKeys)) }
+
+        val allRequests = db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests()
+        assertTrue(allRequests.size >= 3, "expected queued broadcasts for NIP-17, Marmot group, and Marmot DM")
+
+        // Mark one request per event PROCESSING (claimed-but-unpublished) and register active publisher Jobs.
+        val distinctEventIds = allRequests.map { it.nostrEventId }.distinct()
+        assertTrue(distinctEventIds.size >= 3)
+        val claimedRequests = distinctEventIds.map { eventId ->
+            val req = allRequests.first { it.nostrEventId == eventId }
+            val updated = req.copy(status = BroadcastStatus.PROCESSING)
+            db.broadcastNostrEventRequestDao().upsert(updated)
+            updated
+        }
+        val inFlightJobs = claimedRequests.map { req ->
+            val job = Job()
+            assertTrue(nostrRepo.registerLinkPreviewPublish(req.nostrEventId, job))
+            job
+        }
+
+        // Opt out: must delete every unfinished broadcast, cancel in-flight jobs, and block future registrations.
+        store.setGenerate(senderHex, false)
+        assertEquals(emptyList(), db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests())
+        inFlightJobs.forEach { assertTrue(it.isCancelled, "expected in-flight preview publish job to be cancelled") }
+        distinctEventIds.forEach { eventId ->
+            assertFalse(nostrRepo.registerLinkPreviewPublish(eventId, Job()), "expected registerLinkPreviewPublish to refuse $eventId")
+        }
+
+        // Late callbacks from claimed publishers must never resurrect deleted requests or write receipts.
+        val stale = claimedRequests.first()
+        listOf(
+            BroadcastStatus.FAILED,
+            BroadcastStatus.REJECTED,
+            BroadcastStatus.PUBLISHED,
+            BroadcastStatus.PENDING,
+        ).forEach { status ->
+            nostrRepo.broadcastProcessed(stale, status, reason = "late callback after preview opt-out")
+            assertEquals(emptyList(), db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests())
+            assertEquals(emptyList(), db.broadcastNostrEventReceiptDao().getAllBroadcastNostrEventReceipts())
+        }
+    }
+
+    @Test
+    fun `same-second NIP-17 sends with and without preview stay independent on opt-out`() = runBlocking<Unit> {
+        val senderKeys = KeyPair()
+        val senderHex = senderKeys.pubKey.toHexKey()
+        val peerKeys = KeyPair()
+        val peerHex = peerKeys.pubKey.toHexKey()
+        val store = LinkPreviewSettingsStore(db)
+        val sameSecond = 1_800_000_000L
+        val text = "same second $url"
+        val roomIdLocal = "5e".repeat(32)
+
+        MarmotStandIn.seedProfile(db, senderHex, "sender")
+        MarmotStandIn.seedProfile(db, peerHex, "peer")
+        db.chatRoomDao().upsert(ChatRoom(id = roomIdLocal, userPublicKey = senderHex, subject = null, description = null, mlsGroupState = null))
+        db.participantDao().upsert(listOf(Participant(participantPublicKey = peerHex, chatRoomId = roomIdLocal, relayHint = "wss://relay.example")))
+
+        val baseTags = arrayOf(arrayOf("p", peerHex, "wss://relay.example"))
+        val previewTags = LinkPreviews.withPreview(baseTags, text, LinkPreviews.LinkPreview(url = url, title = "Collision Preview"), sameSecond)
+
+        suspend fun enqueue(tags: Array<Array<String>>): GiftWrapPayload {
+            val id = EventHasher.hashId(pubKey = senderHex, createdAt = sameSecond, kind = 14, tags = tags, content = text)
+            val payload = GiftWrapPayload(
+                id = id,
+                kind = 14,
+                tags = tags,
+                createdAt = Instant.fromEpochSeconds(sameSecond),
+                content = text,
+                chatRoomId = roomIdLocal,
+                publicKey = senderHex,
+            )
+            db.giftWrapPayloadDao().upsert(payload)
+            db.chatMessageDao().upsert(
+                ChatMessage(
+                    content = text,
+                    chatRoomId = roomIdLocal,
+                    senderPublicKey = senderHex,
+                    isUserMessage = true,
+                    giftWrapPayloadId = id,
+                    marmotGroupEventId = null,
+                    marmotInnerEventId = null,
+                ),
+            )
+            return payload
+        }
+
+        // Case A: queued collision (both unsealed in the same second).
+        val plainQueued = enqueue(baseTags)
+        val previewQueued = enqueue(previewTags)
+        assertNotEquals(plainQueued.id, previewQueued.id)
+
+        store.setGenerate(senderHex, false)
+        val linesQueued = db.chatMessageDao().getChatMessagesByChatRoomId(roomIdLocal)
+        assertEquals(2, linesQueued.size)
+        val idsAfterQueued = linesQueued.map { assertNotNull(it.chatMessage.giftWrapPayloadId) }.toSet()
+        assertEquals(2, idsAfterQueued.size, "same-second queued sends must NOT collapse into one row")
+        assertTrue(plainQueued.id in idsAfterQueued)
+        assertFalse(previewQueued.id in idsAfterQueued)
+        linesQueued.forEach { line ->
+            val p = assertNotNull(db.giftWrapPayloadDao().getById(line.chatMessage.giftWrapPayloadId!!))
+            assertFalse(p.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+            assertNull(line.linkPreview)
+        }
+        assertTrue(repository.sealGiftWrapPayload(plainQueued, NostrSignerInternal(senderKeys)))
+        assertTrue(repository.sealGiftWrapPayload(previewQueued, NostrSignerInternal(senderKeys)))
+        assertEquals(2, db.giftWrapPayloadDao().getAllGiftWrapUnsigned().count { it.giftWrapSealId != null })
+
+        // Case B: already-sealed collision (plain sent first in another room at the exact same second).
+        val roomB = "6f".repeat(32)
+        db.chatRoomDao().upsert(ChatRoom(id = roomB, userPublicKey = senderHex, subject = null, description = null, mlsGroupState = null))
+        db.participantDao().upsert(listOf(Participant(participantPublicKey = peerHex, chatRoomId = roomB, relayHint = "wss://relay.example")))
+        val sentSecond = sameSecond + 10
+        val previewTagsB = LinkPreviews.withPreview(baseTags, text, LinkPreviews.LinkPreview(url = url, title = "Sent Collision"), sentSecond)
+        val plainSentId = EventHasher.hashId(pubKey = senderHex, createdAt = sentSecond, kind = 14, tags = baseTags, content = text)
+        val plainSent = GiftWrapPayload(id = plainSentId, kind = 14, tags = baseTags, createdAt = Instant.fromEpochSeconds(sentSecond), content = text, chatRoomId = roomB, publicKey = senderHex)
+        db.giftWrapPayloadDao().upsert(plainSent)
+        db.chatMessageDao().upsert(ChatMessage(content = text, chatRoomId = roomB, senderPublicKey = senderHex, isUserMessage = true, giftWrapPayloadId = plainSentId, marmotGroupEventId = null, marmotInnerEventId = null))
+        assertTrue(repository.sealGiftWrapPayload(plainSent, NostrSignerInternal(senderKeys)))
+        assertNotNull(db.giftWrapPayloadDao().getById(plainSentId)?.giftWrapSealId)
+
+        store.setGenerate(senderHex, true)
+        val previewCollisionId = EventHasher.hashId(pubKey = senderHex, createdAt = sentSecond, kind = 14, tags = previewTagsB, content = text)
+        val previewCollision = GiftWrapPayload(id = previewCollisionId, kind = 14, tags = previewTagsB, createdAt = Instant.fromEpochSeconds(sentSecond), content = text, chatRoomId = roomB, publicKey = senderHex)
+        db.giftWrapPayloadDao().upsert(previewCollision)
+        db.chatMessageDao().upsert(ChatMessage(content = text, chatRoomId = roomB, senderPublicKey = senderHex, isUserMessage = true, giftWrapPayloadId = previewCollisionId, marmotGroupEventId = null, marmotInnerEventId = null))
+
+        store.setGenerate(senderHex, false)
+        val roomBLines = db.chatMessageDao().getChatMessagesByChatRoomId(roomB)
+        assertEquals(2, roomBLines.size)
+        val secondPayloadId = roomBLines.map { assertNotNull(it.chatMessage.giftWrapPayloadId) }.single { it != plainSentId }
+        val secondPayloadBeforeSeal = assertNotNull(db.giftWrapPayloadDao().getById(secondPayloadId))
+        assertNull(secondPayloadBeforeSeal.giftWrapSealId, "preview send must NOT adopt already-sealed sibling row")
+        assertFalse(secondPayloadBeforeSeal.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+
+        // Draining via stale pre-opt-out snapshot must seal the independent replacement cleanly.
+        assertTrue(repository.sealGiftWrapPayload(previewCollision, NostrSignerInternal(senderKeys)))
+        assertNotNull(db.giftWrapPayloadDao().getById(secondPayloadId)?.giftWrapSealId)
+    }
+
+    @Test
+    fun `same-second Marmot sends with and without preview stay independent on opt-out`() = runBlocking<Unit> {
+        val senderKeys = KeyPair()
+        val senderHex = senderKeys.pubKey.toHexKey()
+        val standIn = MarmotStandIn()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val marmotRepo = DatabaseMarmotRepository(db, scope)
+        val store = LinkPreviewSettingsStore(db)
+        val sameSecond = 1_800_000_100L
+        val text = "same second marmot $url"
+
+        MarmotStandIn.seedProfile(db, senderHex, "sender")
+        val groupRoomId = standIn.inviteApp(db, marmotRepo, senderKeys, standIn.createGroup("marmot-collision"))
+        val plainTags = emptyArray<Array<String>>()
+        val previewTags = LinkPreviews.withPreview(plainTags, text, LinkPreviews.LinkPreview(url = url, title = "Marmot Collision"), sameSecond)
+
+        suspend fun enqueue(ts: Long, tags: Array<Array<String>>): MarmotInnerEvent {
+            val id = EventHasher.hashId(pubKey = senderHex, createdAt = ts, kind = ChatEvent.KIND, tags = tags, content = text)
+            val inner = MarmotInnerEvent(
+                id = id,
+                publicKey = senderHex,
+                createdAt = Instant.fromEpochSeconds(ts),
+                tags = tags,
+                content = text,
+                chatRoomId = groupRoomId,
+                kind = ChatEvent.KIND,
+            )
+            db.marmotInnerEventDao().upsert(inner)
+            db.chatMessageDao().upsert(
+                ChatMessage(
+                    content = text,
+                    chatRoomId = groupRoomId,
+                    senderPublicKey = senderHex,
+                    isUserMessage = true,
+                    giftWrapPayloadId = null,
+                    marmotGroupEventId = null,
+                    marmotInnerEventId = id,
+                ),
+            )
+            return inner
+        }
+
+        // Case A: queued collision in the same second.
+        val plainQueued = enqueue(sameSecond, plainTags)
+        val previewQueued = enqueue(sameSecond, previewTags)
+        assertNotEquals(plainQueued.id, previewQueued.id)
+
+        store.setGenerate(senderHex, false)
+        val unprocessed = db.marmotInnerEventDao().getUnprocessedByPublicKey(senderHex)
+        assertEquals(2, unprocessed.size, "same-second Marmot queued sends must NOT collapse into one row")
+        unprocessed.forEach { assertFalse(it.tags.any { t -> t.firstOrNull() == LinkPreviews.TAG }) }
+
+        marmotRepo.encryptAndSendMarmotInnerEvent(plainQueued, NostrSignerSync(senderKeys))
+        marmotRepo.encryptAndSendMarmotInnerEvent(previewQueued, NostrSignerSync(senderKeys))
+        val userLinesA = db.chatMessageDao().getChatMessagesByChatRoomId(groupRoomId).filter { it.chatMessage.isUserMessage }
+        assertEquals(2, userLinesA.size)
+        assertEquals(2, userLinesA.mapNotNull { it.chatMessage.marmotGroupEventId }.distinct().size)
+
+        // Case B: already-sent collision at the exact same second.
+        val sentSecond = sameSecond + 20
+        val previewTagsB = LinkPreviews.withPreview(plainTags, text, LinkPreviews.LinkPreview(url = url, title = "Marmot Sent Collision"), sentSecond)
+        val plainSent = enqueue(sentSecond, plainTags)
+        marmotRepo.encryptAndSendMarmotInnerEvent(plainSent, NostrSignerSync(senderKeys))
+        assertNotNull(db.marmotInnerEventDao().getById(plainSent.id)?.marmotGroupEventId)
+
+        store.setGenerate(senderHex, true)
+        val previewCollision = enqueue(sentSecond, previewTagsB)
+        store.setGenerate(senderHex, false)
+
+        val userLinesB = db.chatMessageDao().getChatMessagesByChatRoomId(groupRoomId).filter { it.chatMessage.isUserMessage }
+        assertEquals(4, userLinesB.size)
+        val newInnerId = userLinesB
+            .mapNotNull { it.chatMessage.marmotInnerEventId }
+            .single { it !in userLinesA.mapNotNull { l -> l.chatMessage.marmotInnerEventId } && it != plainSent.id }
+        val newInnerBeforeSend = assertNotNull(db.marmotInnerEventDao().getById(newInnerId))
+        assertNull(newInnerBeforeSend.marmotGroupEventId, "preview send must NOT adopt already-sent sibling row")
+        assertFalse(newInnerBeforeSend.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+
+        marmotRepo.encryptAndSendMarmotInnerEvent(previewCollision, NostrSignerSync(senderKeys))
+        assertNotNull(db.marmotInnerEventDao().getById(newInnerId)?.marmotGroupEventId)
     }
 }

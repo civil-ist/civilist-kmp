@@ -72,6 +72,12 @@ class RoutedMlsGroupStateStore(
         companion object Key : CoroutineContext.Key<RejectedEvictionContext>
     }
 
+    internal class InMemoryEvictionContext(
+        val routingId: String,
+    ) : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<InMemoryEvictionContext>
+    }
+
     private val stateMutationMutex = Mutex()
     private val rejectedLock = PlatformLock()
     private var generationCounter = 0L
@@ -139,9 +145,10 @@ class RoutedMlsGroupStateStore(
         checkActive()
         val room = activeOwnRoomExists(id)
         val device = deviceExists(id)
-        check(!(room && device)) { "Group $id has both room and hidden device state" }
+        val validDevice = device && hasValidStoredDeviceGroupState(id)
+        check(!(room && validDevice)) { "Group $id has both room and hidden device state" }
         return when {
-            device -> devices
+            validDevice -> devices
             room -> rooms
             else -> null
         }
@@ -269,6 +276,10 @@ class RoutedMlsGroupStateStore(
 
     override suspend fun delete(nostrGroupId: String) {
         checkActive()
+        val inMemoryEvictionCtx = coroutineContext[InMemoryEvictionContext]
+        if (inMemoryEvictionCtx != null && inMemoryEvictionCtx.routingId.equals(nostrGroupId, ignoreCase = true)) {
+            return
+        }
         val evictionCtx = coroutineContext[RejectedEvictionContext]
         if (evictionCtx != null && evictionCtx.routingId.equals(nostrGroupId, ignoreCase = true)) {
             val isStale = stateMutationMutex.withLock {
@@ -304,7 +315,7 @@ class RoutedMlsGroupStateStore(
         val roomGroups = database.chatRoomDao()
             .getChatRoomIdsWithMlsStateForOwner(ownerPublicKey)
             .map { chatRoomId -> database.marmotRoutingDao().activeRoutingIdFor(chatRoomId) }
-        val deviceGroups = devices.listGroups()
+        val deviceGroups = devices.listGroups().filter { hasValidStoredDeviceGroupState(it) }
         val roomSet = roomGroups.mapTo(hashSetOf()) { it.lowercase() }
         val duplicate = deviceGroups.any { it.lowercase() in roomSet }
         check(!duplicate) { "A group has both room and hidden device state" }

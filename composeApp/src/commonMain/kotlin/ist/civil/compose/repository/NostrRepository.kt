@@ -155,6 +155,11 @@ interface NostrRepository {
 
     suspend fun unregisterDeliveryReceiptPublish(nostrEventId: HexKey, job: Job) = Unit
 
+    /** Atomically checks link-preview consent for preview-bearing broadcasts and registers cancellation on opt-out. */
+    suspend fun registerLinkPreviewPublish(nostrEventId: HexKey, job: Job): Boolean = true
+
+    suspend fun unregisterLinkPreviewPublish(nostrEventId: HexKey, job: Job) = Unit
+
     /**
      * Move broadcasts a previous process left in "processing"/"failed" back to "pending" so an
      * interrupted or rejected publish is retried instead of stranded. Returns the row count.

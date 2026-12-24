@@ -1500,15 +1500,11 @@ class DatabaseChatRepository(
             val current = database.withWriteTransaction {
                 val found = database.giftWrapPayloadDao().getById(activePayloadId)
                     ?: if (LinkPreviewSettingsStore.hasPreviewTag(giftWrapPayload.tags)) {
-                        val strippedTags = LinkPreviewSettingsStore.stripPreviewTags(giftWrapPayload.tags)
-                        val strippedId = LinkPreviewSettingsStore.strippedRumorId(
-                            pubKey = giftWrapPayload.publicKey,
-                            createdAt = giftWrapPayload.createdAt.epochSeconds,
-                            kind = giftWrapPayload.kind,
-                            tags = strippedTags,
-                            content = giftWrapPayload.content,
-                        )
-                        database.giftWrapPayloadDao().getById(strippedId)
+                        settingsStore.lookupStrippedReplacementIdInTx(
+                            scope = LinkPreviewSettingsStore.SCOPE_NIP17,
+                            userPublicKey = giftWrapPayload.publicKey,
+                            oldId = activePayloadId,
+                        )?.let { database.giftWrapPayloadDao().getById(it) }
                     } else {
                         null
                     }
@@ -1656,15 +1652,12 @@ class DatabaseChatRepository(
                 val latest = database.giftWrapPayloadDao().getById(current.id)
                 if (latest == null) {
                     if (sealedWithLinkPreview) {
-                        val strippedTags = LinkPreviewSettingsStore.stripPreviewTags(current.tags)
-                        val strippedId = LinkPreviewSettingsStore.strippedRumorId(
-                            pubKey = current.publicKey,
-                            createdAt = current.createdAt.epochSeconds,
-                            kind = current.kind,
-                            tags = strippedTags,
-                            content = current.content,
+                        val mappedId = settingsStore.lookupStrippedReplacementIdInTx(
+                            scope = LinkPreviewSettingsStore.SCOPE_NIP17,
+                            userPublicKey = current.publicKey,
+                            oldId = current.id,
                         )
-                        val strippedRow = database.giftWrapPayloadDao().getById(strippedId)
+                        val strippedRow = mappedId?.let { database.giftWrapPayloadDao().getById(it) }
                         if (strippedRow != null && strippedRow.giftWrapSealId == null) {
                             return@withWriteTransaction strippedRow.id
                         }

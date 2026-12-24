@@ -167,6 +167,7 @@ object SiblingRoomMaterializer {
                     existingGroup = existingGroup,
                     incomingState = incomingState,
                     incomingGroup = incomingGroup,
+                    allowDropLowerEpoch = false,
                     extraRatchet = validatedRatchet?.first,
                 )
             }
@@ -282,6 +283,7 @@ object SiblingRoomMaterializer {
                     existingGroup = existingGroup,
                     incomingState = mlsState,
                     incomingGroup = group,
+                    allowDropLowerEpoch = true,
                 )
                 return if (handled) roomId else null
             }
@@ -500,12 +502,20 @@ object SiblingRoomMaterializer {
         existingGroup: MlsGroup,
         incomingState: MlsGroupState,
         incomingGroup: MlsGroup,
+        allowDropLowerEpoch: Boolean,
         extraRatchet: OwnSenderRatchet? = null,
     ): Boolean {
         val existingEpoch = existingState.groupContext.epoch
         val incomingEpoch = incomingState.groupContext.epoch
         when {
-            incomingEpoch < existingEpoch -> Unit
+            incomingEpoch < existingEpoch -> {
+                if (!allowDropLowerEpoch) {
+                    logger.w(
+                        "Refusing room $roomId: cannot verify branch continuity from lower epoch $incomingEpoch to active epoch $existingEpoch",
+                    )
+                    return false
+                }
+            }
             incomingEpoch == existingEpoch -> {
                 if (!isSameMlsBranch(existingState, incomingState)) {
                     logger.w("Refusing room $roomId: divergent MLS branch at equal epoch $incomingEpoch")

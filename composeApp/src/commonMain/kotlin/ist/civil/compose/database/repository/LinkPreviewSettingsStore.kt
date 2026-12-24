@@ -4,6 +4,7 @@ import androidx.room3.withWriteTransaction
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
+import kotlin.time.Instant
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -11,6 +12,7 @@ import kotlinx.coroutines.withContext
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.model.ChatPreferences
 import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.MarmotDeviceGroupBlob
 import ist.civil.compose.database.model.MarmotInnerEvent
 import ist.civil.compose.nostr.LinkPreviews
 
@@ -34,8 +36,10 @@ class LinkPreviewSettingsStore(private val database: CivilistDatabase) {
                 database.chatPreferencesDao().setGenerate(userPublicKey, on)
                 if (!on) {
                     stripAllQueuedLinkPreviewsInTx(userPublicKey)
+                    revokeUnfinishedPreviewBroadcastsInTx(userPublicKey)
                 }
             }
+            if (!on) database.linkPreviewDispatchRegistry.cancelForSender(userPublicKey)
         }
     }
 
@@ -46,8 +50,10 @@ class LinkPreviewSettingsStore(private val database: CivilistDatabase) {
                 database.chatPreferencesDao().answerNotice(userPublicKey, turnOff)
                 if (turnOff) {
                     stripAllQueuedLinkPreviewsInTx(userPublicKey)
+                    revokeUnfinishedPreviewBroadcastsInTx(userPublicKey)
                 }
             }
+            if (turnOff) database.linkPreviewDispatchRegistry.cancelForSender(userPublicKey)
         }
     }
 
@@ -64,37 +70,73 @@ class LinkPreviewSettingsStore(private val database: CivilistDatabase) {
         }
     }
 
+    internal suspend fun revokeUnfinishedPreviewBroadcastsInTx(userPublicKey: HexKey) {
+        val marmotEventIds = database.marmotInnerEventDao()
+            .getPublishedWithUnfinishedBroadcasts(userPublicKey)
+            .filter { hasPreviewTag(it.tags) }
+            .mapNotNull { it.marmotGroupEventId }
+        val sealedPayloadIds = database.giftWrapPayloadDao()
+            .getSealedWithUnfinishedBroadcasts(userPublicKey)
+            .filter { hasPreviewTag(it.tags) }
+            .map { it.id }
+        val nip17EventIds = if (sealedPayloadIds.isEmpty()) {
+            emptyList()
+        } else {
+            sealedPayloadIds.chunked(500).flatMap { chunk ->
+                database.giftWrapPayloadDao().getWrapNostrEventIdsByPayloadIds(chunk)
+            }
+        }
+        (marmotEventIds + nip17EventIds)
+            .distinct()
+            .chunked(500)
+            .forEach { chunk ->
+                database.broadcastNostrEventRequestDao().deleteUnfinishedByNostrEventIds(chunk)
+            }
+    }
+
+    internal suspend fun lookupStrippedReplacementIdInTx(
+        scope: String,
+        userPublicKey: HexKey,
+        oldId: HexKey,
+    ): HexKey? = database.marmotDeviceGroupBlobDao()
+        .get(userPublicKey.lowercase(), rekeyBlobName(scope, oldId))
+        ?.bytes
+        ?.decodeToString()
+
+    private suspend fun recordStrippedReplacementIdInTx(
+        scope: String,
+        userPublicKey: HexKey,
+        oldId: HexKey,
+        newId: HexKey,
+    ) {
+        database.marmotDeviceGroupBlobDao().upsert(
+            MarmotDeviceGroupBlob(
+                ownerPublicKey = userPublicKey.lowercase(),
+                name = rekeyBlobName(scope, oldId),
+                bytes = newId.encodeToByteArray(),
+            ),
+        )
+    }
+
     internal suspend fun stripQueuedGiftWrapPayloadInTx(payload: GiftWrapPayload): GiftWrapPayload? {
         val current = database.giftWrapPayloadDao().getById(payload.id) ?: return null
         if (current.giftWrapSealId != null || !hasPreviewTag(current.tags)) return current
         val strippedTags = stripPreviewTags(current.tags)
-        val newId = strippedRumorId(
-            pubKey = current.publicKey,
-            createdAt = current.createdAt.epochSeconds,
-            kind = current.kind,
+        // Always allocate an independent collision-free replacement rumor id so two identical
+        // same-second sends (one with a preview, one without) never collapse or suppress each other.
+        var candidateCreatedAt = current.createdAt.epochSeconds
+        var candidateId = strippedRumorId(current.publicKey, candidateCreatedAt, current.kind, strippedTags, current.content)
+        while (candidateId == current.id || database.giftWrapPayloadDao().getById(candidateId) != null) {
+            candidateCreatedAt -= 1L
+            candidateId = strippedRumorId(current.publicKey, candidateCreatedAt, current.kind, strippedTags, current.content)
+        }
+        val stripped = current.copy(
+            id = candidateId,
+            createdAt = Instant.fromEpochSeconds(candidateCreatedAt),
             tags = strippedTags,
-            content = current.content,
         )
-        if (newId == current.id) {
-            val updated = current.copy(tags = strippedTags)
-            database.giftWrapPayloadDao().upsert(updated)
-            database.chatMessageDao().deleteLinkPreviewByGiftWrapPayloadId(current.id)
-            return updated
-        }
-        val existingReplacement = database.giftWrapPayloadDao().getById(newId)
-        val stripped = if (existingReplacement != null) {
-            if (existingReplacement.giftWrapSealId == null && hasPreviewTag(existingReplacement.tags)) {
-                existingReplacement.copy(tags = stripPreviewTags(existingReplacement.tags)).also {
-                    database.giftWrapPayloadDao().upsert(it)
-                }
-            } else {
-                existingReplacement
-            }
-        } else {
-            current.copy(id = newId, tags = strippedTags).also {
-                database.giftWrapPayloadDao().insert(it)
-            }
-        }
+        database.giftWrapPayloadDao().insert(stripped)
+        recordStrippedReplacementIdInTx(SCOPE_NIP17, current.publicKey, current.id, stripped.id)
         database.chatMessageDao().rekeyGiftWrapPayloadId(oldId = current.id, newId = stripped.id)
         database.chatRoomDao().rekeyInitialGiftWrapPayloadId(oldId = current.id, newId = stripped.id)
         database.giftWrapPayloadDao().deleteUnsealedById(current.id)
@@ -108,36 +150,19 @@ class LinkPreviewSettingsStore(private val database: CivilistDatabase) {
             return current
         }
         val strippedTags = stripPreviewTags(current.tags)
-        val newId = strippedRumorId(
-            pubKey = current.publicKey,
-            createdAt = current.createdAt.epochSeconds,
-            kind = current.kind,
+        var candidateCreatedAt = current.createdAt.epochSeconds
+        var candidateId = strippedRumorId(current.publicKey, candidateCreatedAt, current.kind, strippedTags, current.content)
+        while (candidateId == current.id || database.marmotInnerEventDao().getById(candidateId) != null) {
+            candidateCreatedAt -= 1L
+            candidateId = strippedRumorId(current.publicKey, candidateCreatedAt, current.kind, strippedTags, current.content)
+        }
+        val stripped = current.copy(
+            id = candidateId,
+            createdAt = Instant.fromEpochSeconds(candidateCreatedAt),
             tags = strippedTags,
-            content = current.content,
         )
-        if (newId == current.id) {
-            val updated = current.copy(tags = strippedTags)
-            database.marmotInnerEventDao().upsert(updated)
-            database.chatMessageDao().deleteLinkPreviewByMarmotInnerEventId(current.id)
-            return updated
-        }
-        val existingReplacement = database.marmotInnerEventDao().getById(newId)
-        val stripped = if (existingReplacement != null) {
-            if (existingReplacement.marmotGroupEventId == null &&
-                existingReplacement.deletedAt == null &&
-                hasPreviewTag(existingReplacement.tags)
-            ) {
-                existingReplacement.copy(tags = stripPreviewTags(existingReplacement.tags)).also {
-                    database.marmotInnerEventDao().upsert(it)
-                }
-            } else {
-                existingReplacement
-            }
-        } else {
-            current.copy(id = newId, tags = strippedTags).also {
-                database.marmotInnerEventDao().upsert(it)
-            }
-        }
+        database.marmotInnerEventDao().upsert(stripped)
+        recordStrippedReplacementIdInTx(SCOPE_MARMOT, current.publicKey, current.id, stripped.id)
         database.chatMessageDao().rekeyMarmotInnerEventId(oldId = current.id, newId = stripped.id)
         database.marmotInnerEventDao().deleteUnpublishedById(current.id)
         database.chatMessageDao().deleteLinkPreviewByMarmotInnerEventId(stripped.id)
@@ -145,6 +170,12 @@ class LinkPreviewSettingsStore(private val database: CivilistDatabase) {
     }
 
     companion object {
+        internal const val SCOPE_NIP17 = "nip17"
+        internal const val SCOPE_MARMOT = "marmot"
+
+        private fun rekeyBlobName(scope: String, oldId: HexKey): String =
+            "link_preview_rekey:$scope:${oldId.lowercase()}"
+
         internal fun hasPreviewTag(tags: Array<Array<String>>): Boolean =
             tags.any { it.firstOrNull() == LinkPreviews.TAG }
 

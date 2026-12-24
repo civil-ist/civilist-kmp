@@ -534,8 +534,39 @@ class MarmotEngine(
             postRestoreMutex.withLock {
                 check(active) { "The profile's Marmot engine has been retired" }
                 if (!postRestoreComplete) {
-                    if (restorePreflight == null) {
+                    val recovery = if (restorePreflight == null) {
                         deviceStores?.preflightRecovery(allowCanonicalizationWrite = true)
+                    } else {
+                        null
+                    }
+                    if (recovery != null && (recovery.quarantinedGroupIds.isNotEmpty() || recovery.migratedGroupIds.isNotEmpty())) {
+                        withStateTransitionLock {
+                            val routedStore = store as? RoutedMlsGroupStateStore
+                            suspend fun reloadAndAdopt(groupId: HexKey) {
+                                store.load(groupId)?.let { bytes ->
+                                    val group = MlsGroup.restore(MlsGroupState.decodeTls(bytes), MarmotGroupPolicy)
+                                    applySenderRatchetRecord(groupId, group)
+                                    groupManager.adoptGroup(groupId, group)
+                                    inbound.trackGroup(groupId)
+                                }
+                            }
+                            for (groupId in recovery.quarantinedGroupIds) {
+                                if (groupManager.getGroup(groupId) != null) {
+                                    withContext(RoutedMlsGroupStateStore.InMemoryEvictionContext(groupId)) {
+                                        groupManager.removeGroupState(groupId)
+                                    }
+                                }
+                                if (routedStore?.activeOwnRoomExists(groupId) == true) {
+                                    reloadAndAdopt(groupId)
+                                }
+                            }
+                            for (groupId in recovery.migratedGroupIds) {
+                                if (groupManager.getGroup(groupId) == null) {
+                                    reloadAndAdopt(groupId)
+                                }
+                            }
+                            manager.subscriptionManager.syncWithGroupManager(groupManager.activeGroupIds())
+                        }
                     }
                     // Ordinary-room retries belong to Giza's owner-stamped broadcast reconciliation.
                     // Retry only this owner's hidden groups here, never another profile's obligations.

@@ -1,6 +1,7 @@
 package ist.civil.compose.managers
 
 import androidx.room3.Room
+import androidx.room3.withWriteTransaction
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.crypto.sha2.sha256
 import com.vitorpamplona.marmot.GroupEventResult
@@ -5115,5 +5116,179 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
         assertContentEquals(forkRatchetBytes, assertNotNull(quarantined.senderRatchet))
         assertEquals(1, quarantined.retainedEpochs.size)
         assertContentEquals(forkRetainedBytes, quarantined.retainedEpochs.single())
+    }
+
+    @Test
+    fun `lower-epoch divergent misfiled state is refused live and quarantined on startup`() = runBlocking {
+        val creator = KeyPair()
+        val owner = creator.pubKey.toHexKey()
+        val dev = Device(creator)
+        seedOwnerProfile(dev.db, owner, "LowerForkOwner")
+
+        val roomId = "cd".repeat(32)
+        val created = MarmotGroupFactory.create(
+            creator = creator,
+            roomId = roomId,
+            name = "Lower Fork Protected Room",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val sharedEpoch0Bytes = created.group.saveState().encodeTls()
+        val routingId = created.routingId
+
+        // Active branch advances to epoch 2.
+        val activeBranch = MlsGroup.restore(MlsGroupState.decodeTls(sharedEpoch0Bytes), MarmotGroupPolicy)
+        activeBranch.commit()
+        activeBranch.commit()
+        val activeEpoch2Bytes = activeBranch.saveState().encodeTls()
+        val activeRatchetBytes = OwnSenderRatchet(
+            epoch = activeBranch.epoch,
+            leafIndex = 0,
+            treeBinder = ByteArray(32) { 0x20 },
+            handshakeSecret = ByteArray(32) { 0x21 },
+            handshakeGeneration = 2,
+            applicationSecret = ByteArray(32) { 0x22 },
+            applicationGeneration = 7,
+        ).encodeTls()
+        val activeExporter = ByteArray(32) { 0x23 }
+
+        // Lower-epoch divergent branch advances once to epoch 1 on a separate fork.
+        val lowerForkBranch = MlsGroup.restore(MlsGroupState.decodeTls(sharedEpoch0Bytes), MarmotGroupPolicy)
+        lowerForkBranch.commit()
+        assertTrue(lowerForkBranch.epoch < activeBranch.epoch)
+        val lowerForkBytes = lowerForkBranch.saveState().encodeTls()
+        val lowerForkRatchetBytes = OwnSenderRatchet(
+            epoch = lowerForkBranch.epoch,
+            leafIndex = 0,
+            treeBinder = ByteArray(32) { 0x50 },
+            handshakeSecret = ByteArray(32) { 0x51 },
+            handshakeGeneration = 0,
+            applicationSecret = ByteArray(32) { 0x52 },
+            applicationGeneration = 3,
+        ).encodeTls()
+        val lowerForkRetainedBytes = TlsWriter().apply {
+            RetainedEpochSecrets(
+                epoch = lowerForkBranch.epoch,
+                senderDataSecret = ByteArray(0),
+                encryptionSecret = ByteArray(0),
+                leafCount = 1,
+                exporterSecret = ByteArray(32) { 0x54 },
+            ).encodeTls(this)
+        }.toByteArray()
+
+        assertTrue(SiblingRoomMaterializer.materialize(dev.db, owner, routingId, activeEpoch2Bytes))
+        dev.db.marmotSenderRatchetDao().upsert(
+            MarmotSenderRatchet(
+                chatRoomId = roomId,
+                epoch = activeBranch.epoch,
+                leafIndex = 0,
+                applicationGeneration = 7,
+                record = activeRatchetBytes,
+            ),
+        )
+        dev.db.marmotRetainedEpochSecretDao().insert(
+            MarmotRetainedEpochSecret(
+                chatRoomId = roomId,
+                epoch = activeBranch.epoch,
+                senderDataSecret = ByteArray(0),
+                encryptionSecret = ByteArray(0),
+                leafCount = 1,
+                exporterSecret = activeExporter,
+            ),
+        )
+        dev.db.marmotDeviceGroupStateDao().upsert(
+            MarmotDeviceGroupState(
+                ownerPublicKey = owner,
+                nostrGroupId = routingId,
+                state = lowerForkBytes,
+                senderRatchet = lowerForkRatchetBytes,
+            ),
+        )
+        dev.db.marmotDeviceGroupRetainedEpochDao().upsert(
+            ist.civil.compose.database.model.MarmotDeviceGroupRetainedEpoch(
+                ownerPublicKey = owner,
+                nostrGroupId = routingId,
+                epoch = lowerForkBranch.epoch,
+                record = lowerForkRetainedBytes,
+            ),
+        )
+
+        // Live migration must refuse to discard an unverified lower-epoch misfiled state.
+        assertFalse(dev.stores.migrateMisfiledOrdinaryGroup(routingId, lowerForkBytes))
+        assertNotNull(dev.db.marmotDeviceGroupStateDao().get(owner, routingId))
+        assertEquals(activeEpoch2Bytes.toHex(), assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.mlsGroupState)
+
+        // Startup preflight must quarantine the lower-epoch snapshot rather than dropping it.
+        dev.boot("QuarantineLowerFork")
+        assertEquals(activeEpoch2Bytes.toHex(), assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.mlsGroupState)
+        assertContentEquals(activeRatchetBytes, assertNotNull(dev.db.marmotSenderRatchetDao().forChatRoomId(roomId)).record)
+        assertContentEquals(activeExporter, dev.db.marmotRetainedEpochSecretDao().getMarmotRetainedEpochSecretForChatRoomId(roomId).single().exporterSecret)
+        assertNull(dev.db.marmotDeviceGroupStateDao().get(owner, routingId))
+        assertTrue(dev.db.marmotDeviceGroupRetainedEpochDao().get(owner, routingId).isEmpty())
+        val quarantined = assertNotNull(dev.stores.loadQuarantinedMisfiledRoom(routingId))
+        assertContentEquals(lowerForkBytes, quarantined.state)
+        assertContentEquals(lowerForkRatchetBytes, assertNotNull(quarantined.senderRatchet))
+        assertEquals(1, quarantined.retainedEpochs.size)
+        assertContentEquals(lowerForkRetainedBytes, quarantined.retainedEpochs.single())
+    }
+
+    @Test
+    fun `outer-transaction restore excludes misfiled rows and post-restore quarantine evicts cached groups`() = runBlocking {
+        val creator = KeyPair()
+        val owner = creator.pubKey.toHexKey()
+        val dev = Device(creator)
+        seedOwnerProfile(dev.db, owner, "OuterTxOwner")
+
+        val roomId = "de".repeat(32)
+        val created = MarmotGroupFactory.create(
+            creator = creator,
+            roomId = roomId,
+            name = "Quarantined Cached Room",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val routingId = created.routingId
+        val misfiledStateBytes = created.group.saveState().encodeTls()
+        val windowBytes = TlsWriter().apply {
+            putUint8(1)
+            putUint16(0)
+            putUint16(0)
+        }.toByteArray()
+
+        dev.db.marmotDeviceGroupStateDao().upsert(
+            MarmotDeviceGroupState(
+                ownerPublicKey = owner,
+                nostrGroupId = routingId,
+                state = misfiledStateBytes,
+                convergenceWindow = windowBytes,
+            ),
+        )
+
+        // First restore inside an outer Room TX runs read-only preflight and MUST NOT load or expose misfiled state.
+        dev.db.withWriteTransaction {
+            dev.engine.ensureRestored()
+            assertNull(dev.engine.groupManager.getGroup(routingId))
+            assertNull(dev.engine.groupFor(routingId))
+        }
+        assertNull(dev.engine.groupManager.getGroup(routingId))
+        assertNotNull(dev.db.marmotDeviceGroupStateDao().get(owner, routingId))
+
+        // Even if a misfiled group ended up cached in memory (e.g. failed adoptGroup leaves it in map),
+        // post-restore quarantine MUST evict it.
+        val cachedMisfiled = MlsGroup.restore(MlsGroupState.decodeTls(misfiledStateBytes), MarmotGroupPolicy)
+        assertTrue(runCatching { dev.engine.groupManager.adoptGroup(routingId, cachedMisfiled) }.isFailure)
+        assertNotNull(dev.engine.groupManager.getGroup(routingId))
+
+        // Run post-restore outside any outer transaction.
+        dev.engine.ensureRestored()
+
+        assertNull(dev.db.marmotDeviceGroupStateDao().get(owner, routingId))
+        assertNotNull(dev.stores.loadQuarantinedMisfiledRoom(routingId))
+        assertNull(dev.engine.groupManager.getGroup(routingId))
+        assertNull(dev.engine.groupFor(routingId))
     }
 }

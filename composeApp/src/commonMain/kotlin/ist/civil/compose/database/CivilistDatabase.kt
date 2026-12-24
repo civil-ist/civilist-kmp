@@ -743,6 +743,7 @@ abstract class CivilistDatabase: RoomDatabase() {
     private val marmotEngineRef = kotlin.concurrent.atomics.AtomicReference(MarmotEngineSlot())
     private val retiredDrainMutex = Mutex()
     internal val deliveryReceiptDispatchRegistry = DeliveryReceiptDispatchRegistry()
+    internal val linkPreviewDispatchRegistry = DeliveryReceiptDispatchRegistry()
     internal var beforeWipeFinalizeForTest: (suspend () -> Unit)? = null
 
     internal val deviceGroupOwner: String?

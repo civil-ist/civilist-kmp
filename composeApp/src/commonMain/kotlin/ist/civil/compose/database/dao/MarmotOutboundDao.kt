@@ -1738,24 +1738,31 @@ abstract class MarmotOutboundDao(
         val settingsStore = LinkPreviewSettingsStore(database)
         val dbRow = database.marmotInnerEventDao().getById(marmotInnerEvent.id)
         if (dbRow == null && LinkPreviewSettingsStore.hasPreviewTag(marmotInnerEvent.tags)) {
-            val strippedTags = LinkPreviewSettingsStore.stripPreviewTags(marmotInnerEvent.tags)
-            val strippedId = LinkPreviewSettingsStore.strippedRumorId(
-                pubKey = marmotInnerEvent.publicKey,
-                createdAt = marmotInnerEvent.createdAt.epochSeconds,
-                kind = marmotInnerEvent.kind,
-                tags = strippedTags,
-                content = marmotInnerEvent.content,
+            val mappedId = settingsStore.lookupStrippedReplacementIdInTx(
+                scope = LinkPreviewSettingsStore.SCOPE_MARMOT,
+                userPublicKey = marmotInnerEvent.publicKey,
+                oldId = marmotInnerEvent.id,
             )
-            val strippedRow = database.marmotInnerEventDao().getById(strippedId)
-            return when {
-                strippedRow != null -> {
-                    if (strippedRow.marmotGroupEventId != null || strippedRow.deletedAt != null) null else strippedRow
+            val strippedRow = mappedId?.let { database.marmotInnerEventDao().getById(it) }
+            if (mappedId != null) {
+                return if (strippedRow == null || strippedRow.marmotGroupEventId != null || strippedRow.deletedAt != null) {
+                    null
+                } else {
+                    strippedRow
                 }
-                !settingsStore.get(senderPublicKey).generateLinkPreviews -> {
-                    marmotInnerEvent.copy(id = strippedId, tags = strippedTags)
-                }
-                else -> marmotInnerEvent
             }
+            if (!settingsStore.get(senderPublicKey).generateLinkPreviews) {
+                val strippedTags = LinkPreviewSettingsStore.stripPreviewTags(marmotInnerEvent.tags)
+                val strippedId = LinkPreviewSettingsStore.strippedRumorId(
+                    pubKey = marmotInnerEvent.publicKey,
+                    createdAt = marmotInnerEvent.createdAt.epochSeconds,
+                    kind = marmotInnerEvent.kind,
+                    tags = strippedTags,
+                    content = marmotInnerEvent.content,
+                )
+                return marmotInnerEvent.copy(id = strippedId, tags = strippedTags)
+            }
+            return marmotInnerEvent
         }
         val current = dbRow ?: marmotInnerEvent
         if (

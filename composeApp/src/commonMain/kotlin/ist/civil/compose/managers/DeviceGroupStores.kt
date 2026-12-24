@@ -568,8 +568,13 @@ class DeviceGroupStores(
         )
     }
 
+    data class PreflightRecoveryResult(
+        val quarantinedGroupIds: Set<HexKey> = emptySet(),
+        val migratedGroupIds: Set<HexKey> = emptySet(),
+    )
+
     /** Decode every recovery record before startup can replace it with fresh state. */
-    suspend fun preflightRecovery(allowCanonicalizationWrite: Boolean = true) {
+    suspend fun preflightRecovery(allowCanonicalizationWrite: Boolean = true): PreflightRecoveryResult {
         val blobDao = database.marmotDeviceGroupBlobDao()
         val legacyKnownBlobs = mutableListOf<MarmotDeviceGroupBlob>()
         val knownValidators: List<Pair<String, (ByteArray) -> Unit>> = listOf(
@@ -701,6 +706,8 @@ class DeviceGroupStores(
             }
         }
 
+        val quarantinedGroupIds = linkedSetOf<HexKey>()
+        val migratedGroupIds = linkedSetOf<HexKey>()
         if (
             allowCanonicalizationWrite && (
                 legacyKnownBlobs.isNotEmpty() ||
@@ -787,6 +794,9 @@ class DeviceGroupStores(
                             ),
                         )
                         logger.w("Quarantined unmigratable misfiled ordinary room $normalizedGroupId ($digest) out of device storage")
+                        quarantinedGroupIds += normalizedGroupId
+                    } else {
+                        migratedGroupIds += normalizedGroupId
                     }
                     stateDao.deleteIgnoringCase(owner, normalizedGroupId)
                     nonCanonicalRetainedBlobs
@@ -828,6 +838,10 @@ class DeviceGroupStores(
                 }
             }
         }
+        return PreflightRecoveryResult(
+            quarantinedGroupIds = quarantinedGroupIds,
+            migratedGroupIds = migratedGroupIds,
+        )
     }
 
     internal suspend fun migrateMisfiledOrdinaryGroup(

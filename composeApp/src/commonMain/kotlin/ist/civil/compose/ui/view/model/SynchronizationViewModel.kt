@@ -1213,7 +1213,8 @@ class SynchronizationViewModel(
         // so a publish that neither completes nor throws would strand them there.
         // `.catch` only sees errors from the flow, not from the suspend call that
         // builds it, hence the outer try/catch and the outer timeout.
-        var registeredPublishJob: Job? = null
+        var registeredDeliveryReceiptJob: Job? = null
+        var registeredLinkPreviewJob: Job? = null
         try {
             val request = localBroadcastNostrEventRequest.broadcastNostrEventRequest
             val publishJob = currentCoroutineContext().job
@@ -1227,7 +1228,17 @@ class SynchronizationViewModel(
                 )
                 return
             }
-            registeredPublishJob = publishJob
+            registeredDeliveryReceiptJob = publishJob
+            if (!nostrRepository.registerLinkPreviewPublish(request.nostrEventId, publishJob)) {
+                // A preview-bearing envelope sealed/encrypted before opt-out must not publish on reconnect.
+                nostrRepository.broadcastProcessed(
+                    request,
+                    BroadcastStatus.REJECTED,
+                    reason = "Link previews disabled",
+                )
+                return
+            }
+            registeredLinkPreviewJob = publishJob
             withTimeout(PUBLISH_ATTEMPT_TIMEOUT) {
                 // Broadcast to the intended relay...
                 relaysSocketManager.publishEvent(
@@ -1309,8 +1320,14 @@ class SynchronizationViewModel(
                 "failed"
             )
         } finally {
-            registeredPublishJob?.let { job ->
-                withContext(NonCancellable) {
+            withContext(NonCancellable) {
+                registeredLinkPreviewJob?.let { job ->
+                    nostrRepository.unregisterLinkPreviewPublish(
+                        localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId,
+                        job,
+                    )
+                }
+                registeredDeliveryReceiptJob?.let { job ->
                     nostrRepository.unregisterDeliveryReceiptPublish(
                         localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId,
                         job,
