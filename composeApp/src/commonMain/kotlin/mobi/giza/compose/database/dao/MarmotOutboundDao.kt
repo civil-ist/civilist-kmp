@@ -87,6 +87,7 @@ import mobi.giza.compose.managers.GovernanceGate
 import mobi.giza.compose.managers.GovernanceManager
 import mobi.giza.compose.managers.GovernanceMarker
 import mobi.giza.compose.managers.ChronicleManager
+import mobi.giza.compose.managers.GIZA_ORDINARY_SUPPORTED_COMPONENTS
 import mobi.giza.compose.managers.MarmotGroupFactory
 import mobi.giza.compose.managers.MarmotInboundManager
 import mobi.giza.compose.managers.MarmotInboundManager.EPOCH_RETENTION_WINDOW
@@ -125,6 +126,10 @@ abstract class MarmotOutboundDao(
     ): String {
         val userPublicKey = creator.pubKey.toHexKey()
         val nostrGroupId = RandomInstance.bytes(32).toHexKey()
+        if (profile == MarmotProfile.CURRENT) {
+            database.marmotEngine.ensureRestored()
+        }
+        val engineManager = database.marmotEngine.manager
         val created = MarmotGroupFactory.create(
             creator = creator,
             roomId = nostrGroupId,
@@ -134,10 +139,10 @@ abstract class MarmotOutboundDao(
             relays = relays,
             profile = profile,
             signer = signer,
+            supportedComponents = (engineManager?.supportedComponents ?: GIZA_ORDINARY_SUPPORTED_COMPONENTS)
+                .filterNot { it == AppComponentIds.NOSTR_WELCOME_WRAP_KEY_V1 },
+            leafComponents = { key -> engineManager?.deviceGroups?.ownTagComponents(key).orEmpty() },
         )
-        if (profile == MarmotProfile.CURRENT) {
-            database.marmotEngine.ensureRestored()
-        }
         return runWithGateRollbackOnFailure {
             persistCreatedMlsDirectMessageChatRoom(
                 nostrGroupId = nostrGroupId,
@@ -270,20 +275,41 @@ abstract class MarmotOutboundDao(
             MarmotProfile.CURRENT -> database.marmotEngine.groupFor(localChatRoom.routingId)
         }
 
-    private suspend inline fun <T> runWithGateRollbackOnFailure(block: () -> T): T =
-        try {
-            block()
-        } catch (t: Throwable) {
-            withContext(NonCancellable) {
-                runCatching { database.marmotEngine.reconcileGateWithStore() }
+    private suspend inline fun <T> runWithGateRollbackOnFailure(crossinline block: suspend () -> T): T {
+        val engine = database.marmotEngine
+        return if (engine.isActive) {
+            engine.ensureRestored()
+            engine.withStateTransition {
+                try {
+                    block()
+                } catch (t: Throwable) {
+                    withContext(NonCancellable) {
+                        runCatching { engine.reconcileGateWithStore() }
+                    }
+                    throw t
+                } finally {
+                    withContext(NonCancellable) {
+                        database.flushPendingStateEpochCommit()
+                        database.flushPendingWalScrubIfNeeded()
+                    }
+                }
             }
-            throw t
-        } finally {
-            withContext(NonCancellable) {
-                database.flushPendingStateEpochCommit()
-                database.flushPendingWalScrubIfNeeded()
+        } else {
+            try {
+                block()
+            } catch (t: Throwable) {
+                withContext(NonCancellable) {
+                    runCatching { engine.reconcileGateWithStore() }
+                }
+                throw t
+            } finally {
+                withContext(NonCancellable) {
+                    database.flushPendingStateEpochCommit()
+                    database.flushPendingWalScrubIfNeeded()
+                }
             }
         }
+    }
 
     suspend fun inviteMemberToChatRoom(
         localChatRoom: LocalChatRoom,

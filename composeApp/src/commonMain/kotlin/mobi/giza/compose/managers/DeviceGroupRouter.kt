@@ -9,14 +9,20 @@ import com.vitorpamplona.marmot.appComponents.DeviceRosterV1
 import com.vitorpamplona.marmot.appComponents.DeviceStatusV1
 import com.vitorpamplona.marmot.appComponents.DeviceTagV1
 import com.vitorpamplona.marmot.appComponents.RosterOperationV1
+import com.vitorpamplona.marmot.appComponents.accountIdentityProof.AccountPqSeedUnavailableException
+import com.vitorpamplona.marmot.appComponents.accountIdentityProof.PeerPqKeyUnconfirmedException
+import com.vitorpamplona.marmot.GroupEventResult
+import com.vitorpamplona.marmot.WelcomeResult
 import com.vitorpamplona.marmot.client.MarmotIngestResult
 import com.vitorpamplona.marmot.client.MarmotManager
 import com.vitorpamplona.marmot.client.MarmotPublisher
-import com.vitorpamplona.marmot.client.ingest
 import com.vitorpamplona.marmot.client.ingestPqWelcome
 import com.vitorpamplona.marmot.client.ingestWelcome
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupTrust
+import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupKinds
 import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupManager
+import com.vitorpamplona.marmot.features.deviceGroup.PrivateKeyPackages
+import com.vitorpamplona.marmot.features.deviceGroup.SiblingWelcome
 import com.vitorpamplona.marmot.features.devicePairing.CancelReason
 import com.vitorpamplona.marmot.features.devicePairing.ExistingDevicePairing
 import com.vitorpamplona.marmot.features.devicePairing.NewDevicePairing
@@ -25,9 +31,16 @@ import com.vitorpamplona.marmot.features.devicePairing.PairingError
 import com.vitorpamplona.marmot.features.devicePairing.PairingException
 import com.vitorpamplona.marmot.features.devicePairing.PairingMessage
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
+import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
 import com.vitorpamplona.marmot.protocolCore.ConvergenceResolution
 import com.vitorpamplona.marmot.protocolCore.GroupLifecycleState
+import com.vitorpamplona.mls.codec.TlsReader
+import com.vitorpamplona.mls.framing.ContentType
+import com.vitorpamplona.mls.framing.MlsMessage
+import com.vitorpamplona.mls.framing.PrivateMessage
+import com.vitorpamplona.mls.framing.WireFormat
 import com.vitorpamplona.mls.messages.KeyPackageBundle
+import com.vitorpamplona.mls.messages.KeyPackageBundleCodec
 import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -40,6 +53,7 @@ import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import com.vitorpamplona.quartz.utils.TimeUtils
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.time.Instant
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
@@ -56,6 +70,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import mobi.giza.compose.PlatformLock
 import mobi.giza.compose.database.GizaDatabase
+import mobi.giza.compose.extensions.exporterSecret
 import mobi.giza.compose.getPlatform
 import mobi.giza.compose.nostr.DisappearingMessages
 import mobi.giza.compose.nostr.KeyPackageByIdSync
@@ -67,6 +82,7 @@ private const val MAX_OUTBOX_BATCH_SIZE = 32
 private const val TARGET_SUPPRESSION_THRESHOLD = 2
 private const val OUTBOX_RETRY_INITIAL_DELAY_MS = 2_000L
 private const val OUTBOX_RETRY_MAX_DELAY_MS = 60_000L
+private const val MAX_RETAINED_EPOCH_LEAF_SLOTS = 64
 
 /** Production-path pairing and hidden-event routing for one engine and one account. */
 @OptIn(ExperimentalEncodingApi::class)
@@ -96,6 +112,12 @@ class DeviceGroupRouter(
     private val incomingPrompts = linkedMapOf<HexKey, IncomingPrompt>()
     private val keyPackageFetchRequested = hashSetOf<HexKey>()
     private val pendingRemovalSlots = hashSetOf<HexKey>()
+    private val inMemoryPendingSiblingWelcomes = linkedMapOf<String, PendingSiblingWelcome>()
+    private val inMemoryPendingAppEvents = linkedMapOf<String, PendingDeviceGroupAppEvent>()
+    private val epochLeafSlots = linkedMapOf<Long, Map<Int, HexKey>>()
+    private var epochLeafSlotsGroupId: HexKey? = null
+    private var epochLeafSlotsLoaded = false
+    private var epochLeafSlotsDirty = false
     private var newDevicePhase: NewDevicePairingPhase = NewDevicePairingPhase.Idle
     private var linkedSessionId: HexKey? = null
     private val _state = MutableStateFlow(DeviceGroupSnapshot(ownerPublicKey = manager.signer.pubKey))
@@ -108,11 +130,18 @@ class DeviceGroupRouter(
     internal var keyPackageFetchHookForTest: (suspend (HexKey) -> Unit)? = null
     internal var beforeRequestAdmissionHookForTest: (suspend () -> Unit)? = null
     internal var beforePeekOutboxInOnGroupEventHookForTest: (suspend () -> Unit)? = null
+    internal var beforeAppEventDispatchForTest: (suspend (PendingDeviceGroupAppEvent) -> Unit)? = null
+    internal var beforeSiblingWelcomeFollowThroughForTest: (suspend (PendingSiblingWelcome, Boolean) -> Unit)? = null
 
     private data class OutboxFlushResult(
         val madeProgress: Boolean,
         val hasRemainder: Boolean,
     )
+
+    private enum class AppEventDispatchOutcome {
+        DROP,
+        KEEP,
+    }
 
     private enum class PairingPhase {
         REQUEST,
@@ -639,7 +668,15 @@ class DeviceGroupRouter(
         engine.ensureRestored()
         return mutex.withLock {
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
-            refreshSnapshotLocked()
+            engine.evictRejectedMaterializations()
+            if (retryPendingAppEventsLocked()) {
+                engine.withStateTransition { groups.refresh() }
+            }
+            refreshSnapshotLocked().also {
+                if (hasPendingContinuationsLocked()) {
+                    engine.schedulePendingDeviceGroupContinuationDrain()
+                }
+            }
         }
     }
 
@@ -648,6 +685,7 @@ class DeviceGroupRouter(
         engine.ensureRestored()
         val shouldFlushOutbox = mutex.withLock {
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            engine.evictRejectedMaterializations()
             val now = clock()
             // Retry retained outbound pairing wraps.
             pendingPairingWraps.keys.toList().forEach { (sessionId, phase) ->
@@ -707,14 +745,22 @@ class DeviceGroupRouter(
                     }
                 }
             }
-            groups.checkLinkDeadlines(now)?.let { staged ->
-                groups.applyStaged(staged)
+            engine.withStateTransition {
+                groups.checkLinkDeadlines(now)?.let { staged ->
+                    groups.applyStaged(staged)
+                }
             }
             groups.deviceGroupNostrId()?.let { groupId ->
-                manager.retryPendingPublishObligations(onlyGroupId = groupId)
+                engine.withStateTransition {
+                    manager.retryPendingPublishObligations(onlyGroupId = groupId)
+                }
             }
             flushPendingInboundLinkWelcomesLocked()
             flushPendingWelcomesLocked()
+            if (retryPendingAppEventsLocked()) {
+                engine.withStateTransition { groups.refresh() }
+            }
+            retryPendingSiblingWelcomesLocked(fromReplay = false)
             completePendingFirstCommitLocked()
             refreshSnapshotLocked()
             groups.peekOutbox().isNotEmpty()
@@ -738,8 +784,10 @@ class DeviceGroupRouter(
             check(engine.gate.canPrepareLocalCommit(nostrId)) {
                 "Another device-group change is waiting for relay confirmation"
             }
-            val staged = groups.stageRename(slot, trimmed) ?: return@withLock true.also { refreshSnapshotLocked() } to false
-            val applied = groups.applyStaged(staged)
+            val applied = engine.withStateTransition {
+                val staged = groups.stageRename(slot, trimmed) ?: return@withStateTransition null
+                groups.applyStaged(staged)
+            } ?: return@withLock true.also { refreshSnapshotLocked() } to false
             refreshSnapshotLocked()
             (applied.event != null) to groups.peekOutbox().isNotEmpty()
         }
@@ -772,8 +820,10 @@ class DeviceGroupRouter(
             val renameId = RandomInstance.bytes(DeviceRosterV1.RENAME_ID_SIZE).toHexKey()
             val updated = entry.copy(settings = nextSettings, renameId = renameId)
             val update = DeviceRosterUpdateV1.of(listOf(RosterOperationV1.SetDevice(updated))).encode()
-            val staged = manager.groupManager.stageAppDataUpdate(nostrId, DeviceRosterV1.COMPONENT_ID, update)
-            val applied = groups.applyStaged(MarmotDeviceGroupManager.Staged(nostrId, staged))
+            val applied = engine.withStateTransition {
+                val staged = manager.groupManager.stageAppDataUpdate(nostrId, DeviceRosterV1.COMPONENT_ID, update)
+                groups.applyStaged(MarmotDeviceGroupManager.Staged(nostrId, staged))
+            }
             refreshSnapshotLocked()
             (applied.event != null) to groups.peekOutbox().isNotEmpty()
         }
@@ -796,8 +846,10 @@ class DeviceGroupRouter(
             }
             pendingRemovalSlots += slot
             try {
-                val staged = groups.stageRemoveDevice(slot, clock())
-                val applied = groups.applyStaged(staged)
+                val applied = engine.withStateTransition {
+                    val staged = groups.stageRemoveDevice(slot, clock())
+                    groups.applyStaged(staged)
+                }
                 if (applied.event != null) {
                     pendingRemovalSlots -= slot
                 }
@@ -827,7 +879,14 @@ class DeviceGroupRouter(
                 }
                 clearPendingInboundLinkWelcomesLocked()
             }
-            groups.resetLocalCopy()
+            engine.withStateTransition {
+                groups.resetLocalCopy()
+                stores?.clearEpochLeafSlots()
+                epochLeafSlots.clear()
+                epochLeafSlotsGroupId = null
+                epochLeafSlotsLoaded = false
+                epochLeafSlotsDirty = false
+            }
             deprioritizedOutboxEventIds.clear()
             newDevice = null
             existing = null
@@ -835,6 +894,10 @@ class DeviceGroupRouter(
             pendingPairingWraps.clear()
             incomingPrompts.clear()
             pendingRemovalSlots.clear()
+            stores?.clearPendingSiblingWelcomes()
+            stores?.clearPendingAppEvents()
+            inMemoryPendingSiblingWelcomes.clear()
+            inMemoryPendingAppEvents.clear()
             keyPackageFetchRequested.clear()
             linkedSessionId = null
             newDevicePhase = NewDevicePairingPhase.Idle
@@ -860,6 +923,72 @@ class DeviceGroupRouter(
         check(engine.isActive) { "The profile's Marmot engine has been retired" }
         flushPendingWelcomesLocked()
         refreshSnapshotLocked()
+    }
+
+    /** Retries any durably persisted non-sibling device-group app events whose dispatch was interrupted. */
+    suspend fun flushPendingAppEvents() = mutex.withLock {
+        check(engine.isActive) { "The profile's Marmot engine has been retired" }
+        try {
+            if (retryPendingAppEventsLocked()) {
+                engine.withStateTransition { groups.refresh() }
+            }
+            refreshSnapshotLocked()
+            if (hasPendingContinuationsLocked()) {
+                engine.schedulePendingDeviceGroupContinuationDrain()
+            }
+        } catch (e: CancellationException) {
+            if (engine.isActive) {
+                engine.schedulePendingDeviceGroupContinuationDrain()
+            }
+            throw e
+        }
+    }
+
+    /** Retries any durably persisted sibling Welcomes (`kind:461`) whose materialization was interrupted. */
+    suspend fun flushPendingSiblingWelcomes() = mutex.withLock {
+        check(engine.isActive) { "The profile's Marmot engine has been retired" }
+        try {
+            retryPendingSiblingWelcomesLocked(fromReplay = true)
+            refreshSnapshotLocked()
+            if (hasPendingContinuationsLocked()) {
+                engine.schedulePendingDeviceGroupContinuationDrain()
+            }
+        } catch (e: CancellationException) {
+            if (engine.isActive) {
+                engine.schedulePendingDeviceGroupContinuationDrain()
+            }
+            throw e
+        }
+    }
+
+    internal suspend fun drainPendingContinuations(): Boolean {
+        if (!engine.isActive) return false
+        return mutex.withLock {
+            if (!engine.isActive) return@withLock false
+            engine.evictRejectedMaterializations()
+            if (retryPendingAppEventsLocked()) {
+                engine.withStateTransition { groups.refresh() }
+            }
+            retryPendingSiblingWelcomesLocked(fromReplay = false)
+            refreshSnapshotLocked()
+            hasPendingContinuationsLocked()
+        }
+    }
+
+    private suspend fun hasPendingContinuationsLocked(): Boolean {
+        if (inMemoryPendingAppEvents.isNotEmpty() || inMemoryPendingSiblingWelcomes.isNotEmpty()) {
+            return true
+        }
+        val stores = deviceStores ?: return false
+        return try {
+            stores.loadPendingAppEvents().isNotEmpty() || stores.loadPendingSiblingWelcomes().isNotEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (_: Throwable) {
+            true
+        }
     }
 
     /** Completes a pending post-Welcome first Commit if the device group is ready to stage it. */
@@ -898,9 +1027,11 @@ class DeviceGroupRouter(
         engine.ensureRestored()
         val (outcome, shouldFlushOutbox) = mutex.withLock {
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
-            val outcome = processGiftWrapLocked(wrap, fromPendingReplay = false)
-            if (outcome != DeviceGroupRouteOutcome.NOT_HIDDEN) {
-                refreshSnapshotLocked()
+            engine.evictRejectedMaterializations()
+            val outcome = processGiftWrapLocked(wrap, fromPendingReplay = false).also { outcome ->
+                if (outcome != DeviceGroupRouteOutcome.NOT_HIDDEN) {
+                    refreshSnapshotLocked()
+                }
             }
             outcome to (outcome != DeviceGroupRouteOutcome.NOT_HIDDEN && groups.peekOutbox().isNotEmpty())
         }
@@ -939,7 +1070,7 @@ class DeviceGroupRouter(
                 }
                 if (pending != null) cleanupOrphanedPendingLinkGroupLocked(pending)
                 handleDeviceLinkWelcomeResultLocked(
-                    result = manager.ingestWelcome(welcome),
+                    result = engine.ingestWelcomeWithMaterializationRecovery(welcome),
                     activeSessionId = activeSessionId,
                     wrap = wrap,
                     pending = pending,
@@ -967,8 +1098,23 @@ class DeviceGroupRouter(
                     val pending = trust.pendingLink
                     val activeSessionId = newDevice?.sessionId ?: pending?.link?.sessionId
                     if (pending != null) cleanupOrphanedPendingLinkGroupLocked(pending)
+                    val pqResult = engine.withStateTransition {
+                        try {
+                            withContext(
+                                SiblingRoomMaterializer.JoinTimestampContext(
+                                    Instant.fromEpochSeconds(unwrapped.rumor.createdAt),
+                                ) + RoutedMlsGroupStateStore.WelcomeMaterializationContext(),
+                            ) {
+                                manager.ingestPqWelcome(unwrapped.rumor)
+                            }
+                        } finally {
+                            withContext(NonCancellable) {
+                                engine.evictRejectedMaterializations()
+                            }
+                        }
+                    }
                     handleDeviceLinkWelcomeResultLocked(
-                        result = manager.ingestPqWelcome(unwrapped.rumor),
+                        result = pqResult,
                         activeSessionId = activeSessionId,
                         wrap = wrap,
                         pending = pending,
@@ -1054,25 +1200,27 @@ class DeviceGroupRouter(
      * `Group <nostrGroupId> already exists`.
      */
     private suspend fun cleanupOrphanedPendingLinkGroupLocked(pending: DeviceGroupTrust.PendingLink) {
-        val trust = groups.trust()
-        val protectedIds = setOfNotNull(
-            trust.trustedNostrGroupId?.lowercase(),
-            trust.move?.nostrGroupId?.lowercase(),
-        )
-        val targetMlsGroupId = pending.link.deviceGroupId.lowercase()
-        for (nostrGroupId in manager.groupManager.activeGroupIds()) {
-            if (nostrGroupId.lowercase() in protectedIds) continue
-            val mlsGroupId = manager.groupManager.getGroup(nostrGroupId)?.groupId?.toHexKey()?.lowercase()
-            if (mlsGroupId != targetMlsGroupId) continue
-            val isOrdinaryRoom = database.chatRoomDao().exists(database.marmotRoutingDao().chatRoomIdFor(nostrGroupId))
-            if (isOrdinaryRoom) continue
-            runCatching {
-                manager.groupManager.removeGroupState(nostrGroupId)
-                manager.subscriptionManager.unsubscribeGroup(nostrGroupId)
-            }.onFailure { t ->
-                if (t is CancellationException) throw t
-                if (t is mobi.giza.compose.security.DatabaseStateRollbackException) throw t
-                logger.w("Failed to clean up orphaned partial-join device group ${nostrGroupId.take(8)}…: ${t.message}", t)
+        engine.withStateTransition {
+            val trust = groups.trust()
+            val protectedIds = setOfNotNull(
+                trust.trustedNostrGroupId?.lowercase(),
+                trust.move?.nostrGroupId?.lowercase(),
+            )
+            val targetMlsGroupId = pending.link.deviceGroupId.lowercase()
+            for (nostrGroupId in manager.groupManager.activeGroupIds()) {
+                if (nostrGroupId.lowercase() in protectedIds) continue
+                val mlsGroupId = manager.groupManager.getGroup(nostrGroupId)?.groupId?.toHexKey()?.lowercase()
+                if (mlsGroupId != targetMlsGroupId) continue
+                val isOrdinaryRoom = database.chatRoomDao().exists(database.marmotRoutingDao().chatRoomIdFor(nostrGroupId))
+                if (isOrdinaryRoom) continue
+                runCatching {
+                    manager.groupManager.removeGroupState(nostrGroupId)
+                    manager.subscriptionManager.unsubscribeGroup(nostrGroupId)
+                }.onFailure { t ->
+                    if (t is CancellationException) throw t
+                    if (t is mobi.giza.compose.security.DatabaseStateRollbackException) throw t
+                    logger.w("Failed to clean up orphaned partial-join device group ${nostrGroupId.take(8)}…: ${t.message}", t)
+                }
             }
         }
     }
@@ -1111,40 +1259,209 @@ class DeviceGroupRouter(
     }
 
     /** Handles hidden kind:445 traffic before ordinary indexing, with no generic-storage fallback. */
-    suspend fun onGroupEvent(event: GroupEvent): Boolean {
+    suspend fun onGroupEvent(event: GroupEvent): Boolean =
+        onGroupEventOutcome(event) == DeviceGroupRouteOutcome.CONSUMED
+
+    internal suspend fun onGroupEventOutcome(event: GroupEvent): DeviceGroupRouteOutcome {
         engine.ensureRestored()
-        val groupId = event.groupId() ?: return false
-        var handled = false
+        var outcome = DeviceGroupRouteOutcome.NOT_HIDDEN
         var inlineResolution: ConvergenceResolution? = null
         var shouldFlushOutbox = false
         try {
-            mutex.withLock {
+            outcome = mutex.withLock {
                 check(engine.isActive) { "The profile's Marmot engine has been retired" }
-                if (!groups.isOwnDeviceGroup(groupId)) return@withLock
+                engine.evictRejectedMaterializations()
+                val groupId = event.groupId() ?: return@withLock DeviceGroupRouteOutcome.NOT_HIDDEN
+                if (!groups.isOwnDeviceGroup(groupId)) return@withLock DeviceGroupRouteOutcome.NOT_HIDDEN
                 val prevResolution = manager.inboundProcessor.lastContestedResolution(groupId)
-                try {
-                    when (val result = manager.ingest(event)) {
-                        is MarmotIngestResult.Failure -> logger.w("Hidden group event failed closed: ${result.message}")
-                        else -> Unit
+                if (!manager.isOwnEcho(event.id) && !manager.isTerminallyIngested(event.id)) {
+                    val stores = deviceStores
+                    val estimatedPayloadBytes = event.content.encodeToByteArray().size
+                    val hasCapacity = stores == null || (
+                        stores.hasPendingSiblingWelcomeCapacityFor(estimatedPayloadBytes) &&
+                            stores.hasPendingAppEventCapacityFor(estimatedPayloadBytes)
+                        )
+                    if (!hasCapacity && !isNonApplicationGroupEventLocked(groupId, event)) {
+                        if (retryPendingAppEventsLocked(onlyGroupId = groupId)) {
+                            engine.withStateTransition { groups.refresh() }
+                        }
+                        retryPendingSiblingWelcomesLocked(onlyGroupId = groupId, fromReplay = false)
+                        val stillNoCapacity = stores != null && (
+                            !stores.hasPendingSiblingWelcomeCapacityFor(estimatedPayloadBytes) ||
+                                !stores.hasPendingAppEventCapacityFor(estimatedPayloadBytes)
+                            )
+                        if (stillNoCapacity) {
+                            logger.w("Deferring hidden group event ${event.id.take(8)}…: pending device-group continuation storage at capacity")
+                            refreshSnapshotLocked()
+                            return@withLock DeviceGroupRouteOutcome.DEFER_RETRY
+                        }
                     }
+                    if (!recordCurrentEpochLeafSlotsLocked(groupId)) {
+                        logger.w("Deferring hidden group event ${event.id.take(8)}…: epoch leaf-slot history could not be hydrated")
+                        refreshSnapshotLocked()
+                        return@withLock DeviceGroupRouteOutcome.DEFER_RETRY
+                    }
+                    var capturedSiblingWelcome: PendingSiblingWelcome? = null
+                    var capturedAppEvent: PendingDeviceGroupAppEvent? = null
+                    val result = try {
+                        engine.processDeviceGroupEvent(event, rewoundClock = clock()) { appMsg ->
+                        if (!groups.isTrustedDeviceGroup(appMsg.groupId)) return@processDeviceGroupEvent false
+                        val inner = appMsg.innerEvent ?: Event.fromJsonOrNull(appMsg.innerEventJson)
+                            ?: return@processDeviceGroupEvent false
+                        if (inner.kind == MarmotDeviceGroupKinds.SIBLING_WELCOME) {
+                            val senderSlot = authenticateSenderSlotLocked(
+                                groupId = appMsg.groupId,
+                                senderLeafIndex = appMsg.senderLeafIndex,
+                                epoch = appMsg.epoch,
+                            ) ?: return@processDeviceGroupEvent false
+                            val sw = SiblingWelcome.parse(inner.content) ?: return@processDeviceGroupEvent false
+                            val ownSlot = groups.trust().ownSlot
+                            if (!sw.to.equals(ownSlot, ignoreCase = true) || !sw.from.equals(senderSlot, ignoreCase = true)) {
+                                return@processDeviceGroupEvent false
+                            }
+                            val key = "${appMsg.groupId.lowercase()}:${inner.id.ifBlank { "${appMsg.epoch}:${appMsg.senderLeafIndex}:${event.id}" }}"
+                            val entry = PendingSiblingWelcome(
+                                key = key,
+                                groupId = appMsg.groupId.lowercase(),
+                                senderSlot = senderSlot,
+                                innerEventJson = appMsg.innerEventJson,
+                                senderLeafIndex = appMsg.senderLeafIndex,
+                                epoch = appMsg.epoch,
+                                createdAt = inner.createdAt,
+                            )
+                            capturedSiblingWelcome = entry
+                            if (stores != null) {
+                                stores.savePendingSiblingWelcome(entry)
+                            } else {
+                                inMemoryPendingSiblingWelcomes[entry.key] = entry
+                            }
+                            true
+                        } else {
+                            if (inner.kind == MarmotDeviceGroupKinds.HEARTBEAT &&
+                                engine.groupManager.getGroup(appMsg.groupId)?.let { it.epoch != appMsg.epoch } == true
+                            ) {
+                                return@processDeviceGroupEvent false
+                            }
+                            val senderSlot = authenticateSenderSlotLocked(
+                                groupId = appMsg.groupId,
+                                senderLeafIndex = appMsg.senderLeafIndex,
+                                epoch = appMsg.epoch,
+                            ) ?: return@processDeviceGroupEvent false
+                            val key = "${appMsg.groupId.lowercase()}:${inner.id.ifBlank { "${appMsg.epoch}:${appMsg.senderLeafIndex}:${event.id}" }}"
+                            val entry = PendingDeviceGroupAppEvent(
+                                key = key,
+                                groupId = appMsg.groupId.lowercase(),
+                                senderSlot = senderSlot,
+                                innerEventJson = appMsg.innerEventJson,
+                                senderLeafIndex = appMsg.senderLeafIndex,
+                                epoch = appMsg.epoch,
+                                createdAt = inner.createdAt,
+                            )
+                            capturedAppEvent = entry
+                            if (stores != null) {
+                                stores.savePendingAppEvent(entry)
+                            } else {
+                                inMemoryPendingAppEvents[entry.key] = entry
+                            }
+                            true
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    capturedSiblingWelcome?.let { pending ->
+                        inMemoryPendingSiblingWelcomes[pending.key] = pending
+                    }
+                    capturedAppEvent?.let { pending ->
+                        inMemoryPendingAppEvents[pending.key] = pending
+                    }
+                    if (capturedSiblingWelcome != null || capturedAppEvent != null) {
+                        engine.schedulePendingDeviceGroupContinuationDrain()
+                    }
+                    throw e
+                } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                    capturedSiblingWelcome?.let { pending ->
+                        inMemoryPendingSiblingWelcomes[pending.key] = pending
+                    }
+                    capturedAppEvent?.let { pending ->
+                        inMemoryPendingAppEvents[pending.key] = pending
+                    }
+                    throw e
+                } catch (t: Throwable) {
+                    capturedSiblingWelcome?.let { pending ->
+                        inMemoryPendingSiblingWelcomes[pending.key] = pending
+                    }
+                    capturedAppEvent?.let { pending ->
+                        inMemoryPendingAppEvents[pending.key] = pending
+                    }
+                    if (capturedSiblingWelcome != null || capturedAppEvent != null) {
+                        engine.schedulePendingDeviceGroupContinuationDrain()
+                    }
+                    logger.w("Deferring hidden group event ${event.id.take(8)}…: ${t.message}", t)
+                    refreshSnapshotLocked()
+                    return@withLock DeviceGroupRouteOutcome.DEFER_RETRY
                 } finally {
                     val nextResolution = manager.inboundProcessor.lastContestedResolution(groupId)
                     if (nextResolution != null && nextResolution !== prevResolution) {
                         inlineResolution = nextResolution
                     }
                 }
-                val captured = inlineResolution
-                if (captured != null && captured.rewound) {
-                    engine.handleRewoundDeviceGroupIfNew(groupId, captured, clock())
+                val capturedResolution = inlineResolution
+                if (capturedResolution != null && capturedResolution.rewound) {
+                    engine.handleRewoundDeviceGroupIfNew(groupId, capturedResolution, clock())
                 }
-                refreshSnapshotLocked()
+                val persistedSiblingAtomically = capturedSiblingWelcome != null && stores != null
+                val persistedAppEventAtomically = capturedAppEvent != null && stores != null
+                when (result) {
+                    is GroupEventResult.ApplicationMessage -> {
+                        val siblingEntry = capturedSiblingWelcome
+                        val appEntry = capturedAppEvent
+                        if (siblingEntry != null) {
+                            dispatchSiblingWelcomeLocked(siblingEntry, alreadyPersisted = persistedSiblingAtomically)
+                        } else if (appEntry != null) {
+                            dispatchPendingAppEventLocked(appEntry, alreadyPersisted = persistedAppEventAtomically)
+                        }
+                    }
+                    is GroupEventResult.CommitProcessed -> {
+                        engine.withStateTransition {
+                            manager.recordRetentionForCurrentEpoch(result.groupId)
+                            manager.syncGroupSystemRows(result.groupId, leavers = result.departedBySelfRemove)
+                        }
+                        recordCurrentEpochLeafSlotsLocked(result.groupId)
+                        retryPendingAppEventsLocked(onlyGroupId = result.groupId)
+                    }
+                    is GroupEventResult.Duplicate -> {
+                        retryPendingAppEventsLocked(onlyGroupId = result.groupId)
+                        retryPendingSiblingWelcomesLocked(onlyGroupId = result.groupId, fromReplay = true)
+                        if (stores != null && (
+                                inMemoryPendingSiblingWelcomes.values.any { it.groupId.equals(result.groupId, ignoreCase = true) } ||
+                                    inMemoryPendingAppEvents.values.any { it.groupId.equals(result.groupId, ignoreCase = true) }
+                                )
+                        ) {
+                            refreshSnapshotLocked()
+                            if (hasPendingContinuationsLocked()) {
+                                engine.schedulePendingDeviceGroupContinuationDrain()
+                            }
+                            return@withLock DeviceGroupRouteOutcome.DEFER_RETRY
+                        }
+                    }
+                    is GroupEventResult.Error -> {
+                        logger.w("Hidden group event failed closed: ${result.message}")
+                    }
+                    else -> Unit
+                }
+                engine.withStateTransition { groups.refresh() }
+                recordCurrentEpochLeafSlotsLocked(groupId)
                 if (manager.inboundProcessor.openConvergencePasses().isNotEmpty()) {
                     engine.settleLater()
                 }
                 beforePeekOutboxInOnGroupEventHookForTest?.invoke()
-                handled = true
                 shouldFlushOutbox = groups.peekOutbox().isNotEmpty()
             }
+            refreshSnapshotLocked()
+            if (hasPendingContinuationsLocked()) {
+                engine.schedulePendingDeviceGroupContinuationDrain()
+            }
+            DeviceGroupRouteOutcome.CONSUMED
+        }
         } finally {
             val pending = inlineResolution
             if (pending != null && engine.isActive) {
@@ -1159,7 +1476,495 @@ class DeviceGroupRouter(
         if (shouldFlushOutbox) {
             flushDeviceGroupOutboxInternal()
         }
-        return handled
+        return outcome
+    }
+
+    private fun isNonApplicationGroupEventLocked(
+        groupId: HexKey,
+        event: GroupEvent,
+    ): Boolean {
+        val group = engine.groupManager.getGroup(groupId) ?: return false
+        val outerKeys = listOf(group.exporterSecret()) + engine.groupManager.retainedExporterSecrets(groupId)
+        val mlsBytes = outerKeys.firstNotNullOfOrNull { key ->
+            runCatching { GroupEventEncryption.decrypt(event.encryptedContent(), key) }.getOrNull()
+        } ?: return false
+        return runCatching {
+            val message = MlsMessage.decodeTls(TlsReader(mlsBytes))
+            when (message.wireFormat) {
+                WireFormat.PUBLIC_MESSAGE -> true
+                WireFormat.PRIVATE_MESSAGE ->
+                    PrivateMessage.decodeTls(TlsReader(message.payload)).contentType != ContentType.APPLICATION
+                else -> false
+            }
+        }.getOrDefault(false)
+    }
+
+    private suspend fun hydrateEpochLeafSlotsLocked(): Boolean {
+        if (epochLeafSlotsLoaded) return true
+        val persisted = try {
+            deviceStores?.loadEpochLeafSlots()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Failed to load epoch leaf-slot map; deferring until hydration succeeds: ${t.message}", t)
+            return false
+        }
+        if (persisted != null) {
+            epochLeafSlotsGroupId = persisted.first.lowercase()
+            epochLeafSlots.clear()
+            epochLeafSlots.putAll(
+                persisted.second.entries
+                    .sortedBy { it.key }
+                    .associate { it.key to it.value },
+            )
+        }
+        epochLeafSlotsLoaded = true
+        return true
+    }
+
+    private suspend fun persistEpochLeafSlotsBestEffortLocked(
+        clear: Boolean,
+        groupId: HexKey? = null,
+    ) {
+        val stores = deviceStores ?: run {
+            epochLeafSlotsDirty = false
+            return
+        }
+        try {
+            if (clear) {
+                stores.clearEpochLeafSlots()
+            } else {
+                stores.saveEpochLeafSlots(checkNotNull(groupId), epochLeafSlots)
+            }
+            epochLeafSlotsDirty = false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (t: Throwable) {
+            epochLeafSlotsDirty = true
+            logger.w("Failed to persist epoch leaf-slot map; retaining in memory: ${t.message}", t)
+        }
+    }
+
+    private suspend fun recordCurrentEpochLeafSlotsLocked(groupId: HexKey): Boolean = engine.withStateTransition {
+        if (!hydrateEpochLeafSlotsLocked()) return@withStateTransition false
+        val normalized = groupId.lowercase()
+        val trustedId = groups.deviceGroupNostrId()?.lowercase()
+        if (trustedId != null && trustedId != normalized) {
+            if (epochLeafSlots.isNotEmpty() || epochLeafSlotsGroupId != trustedId || epochLeafSlotsDirty) {
+                epochLeafSlots.clear()
+                epochLeafSlotsGroupId = trustedId
+                persistEpochLeafSlotsBestEffortLocked(clear = true)
+            }
+            return@withStateTransition true
+        }
+        var changed = false
+        if (epochLeafSlotsGroupId != null && epochLeafSlotsGroupId != normalized) {
+            epochLeafSlots.clear()
+            changed = true
+        }
+        if (epochLeafSlotsGroupId != normalized) {
+            epochLeafSlotsGroupId = normalized
+            changed = true
+        }
+        val group = engine.groupManager.getGroup(groupId) ?: return@withStateTransition true
+        val roster = groups.roster() ?: return@withStateTransition true
+        val view = group.view()
+        val map = hashMapOf<Int, HexKey>()
+        val suite = group.cipherSuite
+        for (i in 0 until view.leafCount) {
+            val leaf = view.leafNode(i) ?: continue
+            (DeviceTagV1.read(leaf, roster, suite) as? DeviceTagV1.Claim.Device)?.let { claim ->
+                map[i] = claim.slot.lowercase()
+            }
+        }
+        if (epochLeafSlots[group.epoch] != map) {
+            epochLeafSlots[group.epoch] = map
+            changed = true
+        }
+        while (epochLeafSlots.size > MAX_RETAINED_EPOCH_LEAF_SLOTS) {
+            val oldest = epochLeafSlots.keys.firstOrNull() ?: break
+            epochLeafSlots.remove(oldest)
+            changed = true
+        }
+        if (changed || epochLeafSlotsDirty) {
+            persistEpochLeafSlotsBestEffortLocked(clear = false, groupId = normalized)
+        }
+        true
+    }
+
+    private suspend fun authenticateSenderSlotLocked(
+        groupId: HexKey,
+        senderLeafIndex: Int,
+        epoch: Long,
+    ): HexKey? = engine.withStateTransition {
+        if (!hydrateEpochLeafSlotsLocked()) return@withStateTransition null
+        val group = engine.groupManager.getGroup(groupId) ?: return@withStateTransition null
+        val roster = groups.roster() ?: return@withStateTransition null
+        val slot = if (epoch == group.epoch) {
+            val leaf = group.view().leafNode(senderLeafIndex) ?: return@withStateTransition null
+            (DeviceTagV1.read(leaf, roster, group.cipherSuite) as? DeviceTagV1.Claim.Device)?.slot
+        } else {
+            epochLeafSlots[epoch]?.get(senderLeafIndex)
+        }?.lowercase() ?: return@withStateTransition null
+        val ownSlot = groups.trust().ownSlot.lowercase()
+        if (slot == ownSlot || roster.device(slot) == null) return@withStateTransition null
+        slot
+    }
+
+    private suspend fun consumeIssuedKeyPackageLocked(
+        kpStore: com.vitorpamplona.marmot.features.deviceGroup.PrivateKeyPackageStore?,
+        ref: HexKey,
+    ) {
+        if (kpStore == null) return
+        val current = kpStore.load() ?: PrivateKeyPackages()
+        val remaining = current.issued.filterNot { it.ref == ref }
+        if (remaining.size != current.issued.size) {
+            kpStore.save(current.copy(issued = remaining))
+        }
+    }
+
+    private inline fun <reified T : Throwable> Throwable?.findCausal(): T? {
+        var current = this
+        var steps = 0
+        while (current != null && steps < 32) {
+            if (current is T) return current
+            val next = current.cause
+            if (next === current) break
+            current = next
+            steps++
+        }
+        return null
+    }
+
+    private suspend fun dispatchPendingAppEventLocked(
+        entry: PendingDeviceGroupAppEvent,
+        alreadyPersisted: Boolean = false,
+    ) {
+        val stores = deviceStores
+        if (!alreadyPersisted && stores != null) {
+            try {
+                stores.savePendingAppEvent(entry)
+                inMemoryPendingAppEvents.remove(entry.key)
+            } catch (e: CancellationException) {
+                engine.schedulePendingDeviceGroupContinuationDrain()
+                throw e
+            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                throw e
+            } catch (t: Throwable) {
+                inMemoryPendingAppEvents[entry.key] = entry
+                logger.w("Failed to persist device-group app event continuation; retaining in memory: ${t.message}", t)
+                return
+            }
+        }
+
+        suspend fun dropPending() {
+            if (stores != null) {
+                stores.removePendingAppEvent(entry.key)
+            }
+            inMemoryPendingAppEvents.remove(entry.key)
+        }
+
+        val outcome = try {
+            engine.withStateTransition {
+                if (!groups.isTrustedDeviceGroup(entry.groupId)) {
+                    return@withStateTransition AppEventDispatchOutcome.DROP
+                }
+                val group = engine.groupManager.getGroup(entry.groupId)
+                    ?: return@withStateTransition AppEventDispatchOutcome.KEEP
+                val roster = groups.roster()
+                    ?: return@withStateTransition AppEventDispatchOutcome.KEEP
+                val inner = Event.fromJsonOrNull(entry.innerEventJson)
+                    ?: return@withStateTransition AppEventDispatchOutcome.DROP
+                if (inner.kind == MarmotDeviceGroupKinds.HEARTBEAT && entry.epoch != group.epoch) {
+                    return@withStateTransition AppEventDispatchOutcome.DROP
+                }
+                val senderSlot = entry.senderSlot.lowercase().ifBlank {
+                    if (!hydrateEpochLeafSlotsLocked()) {
+                        return@withStateTransition AppEventDispatchOutcome.KEEP
+                    }
+                    authenticateSenderSlotLocked(entry.groupId, entry.senderLeafIndex, entry.epoch)
+                        .orEmpty()
+                        .lowercase()
+                }
+                if (senderSlot.isEmpty() || senderSlot == groups.trust().ownSlot.lowercase() || roster.device(senderSlot) == null) {
+                    return@withStateTransition AppEventDispatchOutcome.DROP
+                }
+                val view = group.view()
+                val suite = group.cipherSuite
+                val currentLeafIndex = (0 until view.leafCount).firstOrNull { idx ->
+                    val leaf = view.leafNode(idx) ?: return@firstOrNull false
+                    (DeviceTagV1.read(leaf, roster, suite) as? DeviceTagV1.Claim.Device)?.slot.equals(senderSlot, ignoreCase = true)
+                }
+                if (currentLeafIndex == null) {
+                    if (entry.epoch == group.epoch) {
+                        return@withStateTransition AppEventDispatchOutcome.DROP
+                    }
+                    logger.w(
+                        "Retaining historical device-group app event ${entry.key}: sender ${senderSlot.take(8)}… has no live tagged leaf at epoch ${group.epoch}",
+                    )
+                    return@withStateTransition AppEventDispatchOutcome.KEEP
+                }
+                beforeAppEventDispatchForTest?.invoke(entry)
+                try {
+                    groups.onAppEvent(
+                        entry.groupId,
+                        entry.innerEventJson,
+                        currentLeafIndex,
+                        group.epoch,
+                        now = clock(),
+                    )
+                } finally {
+                    withContext(NonCancellable) {
+                        engine.evictRejectedMaterializations()
+                    }
+                }
+                AppEventDispatchOutcome.DROP
+            }
+        } catch (e: CancellationException) {
+            engine.schedulePendingDeviceGroupContinuationDrain()
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Device-group app event dispatch failed; retaining continuation ${entry.key}: ${t.message}", t)
+            return
+        }
+
+        if (outcome == AppEventDispatchOutcome.DROP) {
+            try {
+                dropPending()
+            } catch (e: CancellationException) {
+                engine.schedulePendingDeviceGroupContinuationDrain()
+                throw e
+            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                throw e
+            } catch (t: Throwable) {
+                logger.w("Failed to remove completed device-group app event continuation ${entry.key}: ${t.message}", t)
+            }
+        }
+    }
+
+    private suspend fun retryPendingAppEventsLocked(onlyGroupId: HexKey? = null): Boolean {
+        val stores = deviceStores
+        val persistedEntries = stores?.loadPendingAppEvents().orEmpty()
+        val persistedKeys = persistedEntries.mapTo(HashSet()) { it.key }
+        val merged = linkedMapOf<String, Pair<PendingDeviceGroupAppEvent, Boolean>>()
+        persistedEntries.forEach { entry ->
+            merged[entry.key] = entry to true
+        }
+        inMemoryPendingAppEvents.values.forEach { entry ->
+            if (entry.key !in persistedKeys) {
+                merged[entry.key] = entry to false
+            }
+        }
+        if (merged.isEmpty()) return false
+        var dispatched = false
+        for ((entry, alreadyPersisted) in merged.values) {
+            if (onlyGroupId != null && !entry.groupId.equals(onlyGroupId, ignoreCase = true)) continue
+            dispatched = true
+            dispatchPendingAppEventLocked(entry, alreadyPersisted = alreadyPersisted)
+        }
+        return dispatched
+    }
+
+    private suspend fun dispatchSiblingWelcomeLocked(
+        entry: PendingSiblingWelcome,
+        alreadyPersisted: Boolean = false,
+    ) {
+        val stores = deviceStores
+        if (!alreadyPersisted && stores != null) {
+            try {
+                stores.savePendingSiblingWelcome(entry)
+                inMemoryPendingSiblingWelcomes.remove(entry.key)
+            } catch (e: CancellationException) {
+                engine.schedulePendingDeviceGroupContinuationDrain()
+                throw e
+            } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                throw e
+            } catch (t: Throwable) {
+                inMemoryPendingSiblingWelcomes[entry.key] = entry
+                logger.w("Failed to persist sibling Welcome continuation; retaining in memory: ${t.message}", t)
+                return
+            }
+        }
+
+        suspend fun dropPending() {
+            if (stores != null) {
+                stores.removePendingSiblingWelcome(entry.key)
+            }
+            inMemoryPendingSiblingWelcomes.remove(entry.key)
+        }
+
+        if (!groups.isTrustedDeviceGroup(entry.groupId)) {
+            dropPending()
+            return
+        }
+        val trust = groups.trust()
+        val roster = groups.roster() ?: return
+        if (entry.senderSlot.equals(trust.ownSlot, ignoreCase = true) || roster.device(entry.senderSlot) == null) {
+            dropPending()
+            return
+        }
+        val inner = Event.fromJsonOrNull(entry.innerEventJson)
+        val sw = inner?.let { SiblingWelcome.parse(it.content) }
+        if (sw == null || !sw.to.equals(trust.ownSlot, ignoreCase = true) || !sw.from.equals(entry.senderSlot, ignoreCase = true)) {
+            dropPending()
+            return
+        }
+
+        val kpStore = stores?.privateKeyPackages ?: manager.deviceGroupConfig?.privateKeyPackageStore
+        val kps = kpStore?.load() ?: PrivateKeyPackages()
+        val issued = kps.issued.firstOrNull {
+            it.ref == sw.keyPackageRef && it.toSlot.equals(entry.senderSlot, ignoreCase = true)
+        }
+        if (issued == null) {
+            dropPending()
+            return
+        }
+        val bundle = try {
+            KeyPackageBundleCodec.decode(issued.bundle)
+        } catch (t: IllegalArgumentException) {
+            logger.w("Quarantining sibling Welcome ${entry.key} with corrupt issued KeyPackage bundle: ${t.message}")
+            dropPending()
+            return
+        }
+        val joinedAt = try {
+            Instant.fromEpochSeconds(entry.createdAt)
+        } catch (t: IllegalArgumentException) {
+            logger.w("Quarantining sibling Welcome ${entry.key} with out-of-range timestamp ${entry.createdAt}: ${t.message}")
+            dropPending()
+            return
+        }
+
+        val welcomeCtx = RoutedMlsGroupStateStore.WelcomeMaterializationContext()
+        var evicted = emptySet<String>()
+        val joinResult = try {
+            engine.withStateTransition {
+                try {
+                    withContext(
+                        SiblingRoomMaterializer.JoinTimestampContext(joinedAt) +
+                            welcomeCtx,
+                    ) {
+                        manager.joinSiblingWelcome(sw.welcome, bundle)
+                    }
+                } finally {
+                    withContext(NonCancellable) {
+                        evicted = engine.evictRejectedMaterializations()
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            engine.schedulePendingDeviceGroupContinuationDrain()
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Sibling Welcome failed closed: ${t.message}", t)
+            return
+        }
+        if (joinResult is WelcomeResult.Error) {
+            joinResult.cause.findCausal<CancellationException>()?.let {
+                engine.schedulePendingDeviceGroupContinuationDrain()
+                throw it
+            }
+            joinResult.cause.findCausal<mobi.giza.compose.security.DatabaseStateRollbackException>()?.let { throw it }
+        }
+        if (welcomeCtx.permanentlyRefused) {
+            logger.w("Quarantining permanently refused sibling Welcome ${entry.key}")
+            dropPending()
+            return
+        }
+        if (evicted.isNotEmpty()) return
+
+        val routedStore = engine.store as? RoutedMlsGroupStateStore
+        when (joinResult) {
+            is WelcomeResult.Joined -> {
+                if (routedStore != null && !routedStore.activeOwnRoomExists(joinResult.nostrGroupId)) return
+                try {
+                    beforeSiblingWelcomeFollowThroughForTest?.invoke(entry, false)
+                    sw.invitationGeneration?.let {
+                        engine.withStateTransition {
+                            groups.onChatAdmitted(joinResult.nostrGroupId, inheritedGeneration = it, founded = false)
+                        }
+                    }
+                    consumeIssuedKeyPackageLocked(kpStore, issued.ref)
+                    dropPending()
+                } catch (e: CancellationException) {
+                    engine.schedulePendingDeviceGroupContinuationDrain()
+                    throw e
+                } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                    throw e
+                } catch (t: Throwable) {
+                    logger.w("Sibling Welcome post-join follow-through failed; retaining continuation: ${t.message}", t)
+                }
+            }
+            is WelcomeResult.AlreadyJoined -> {
+                if (routedStore != null && !routedStore.activeOwnRoomExists(joinResult.nostrGroupId)) return
+                try {
+                    beforeSiblingWelcomeFollowThroughForTest?.invoke(entry, true)
+                    engine.withStateTransition {
+                        manager.publishGate.clearGate(joinResult.nostrGroupId)
+                        manager.subscriptionManager.subscribeGroup(joinResult.nostrGroupId)
+                        manager.recordRetentionForCurrentEpoch(joinResult.nostrGroupId)
+                        manager.syncGroupSystemRows(joinResult.nostrGroupId)
+                        sw.invitationGeneration?.let {
+                            groups.onChatAdmitted(joinResult.nostrGroupId, inheritedGeneration = it, founded = false)
+                        }
+                    }
+                    consumeIssuedKeyPackageLocked(kpStore, issued.ref)
+                    dropPending()
+                } catch (e: CancellationException) {
+                    engine.schedulePendingDeviceGroupContinuationDrain()
+                    throw e
+                } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                    throw e
+                } catch (t: Throwable) {
+                    logger.w("Sibling Welcome AlreadyJoined recovery failed; retaining continuation: ${t.message}", t)
+                }
+            }
+            is WelcomeResult.HeldForPqKeyConfirmation -> {
+                logger.d("Sibling Welcome held for PQ key confirmation; retaining continuation")
+            }
+            is WelcomeResult.Error -> {
+                val cause = joinResult.cause
+                val retryablePqHold =
+                    cause is PeerPqKeyUnconfirmedException ||
+                        cause is AccountPqSeedUnavailableException
+                if (welcomeCtx.enteredStorePersist || retryablePqHold) {
+                    logger.w("Sibling Welcome join hit retryable error; retaining continuation: ${joinResult.message}")
+                } else {
+                    logger.w("Quarantining permanently invalid sibling Welcome ${entry.key}: ${joinResult.message}")
+                    dropPending()
+                }
+            }
+        }
+    }
+
+    private suspend fun retryPendingSiblingWelcomesLocked(
+        onlyGroupId: HexKey? = null,
+        @Suppress("UNUSED_PARAMETER") fromReplay: Boolean,
+    ) {
+        val stores = deviceStores
+        val persistedEntries = stores?.loadPendingSiblingWelcomes().orEmpty()
+        val persistedKeys = persistedEntries.mapTo(HashSet()) { it.key }
+        val merged = linkedMapOf<String, Pair<PendingSiblingWelcome, Boolean>>()
+        persistedEntries.forEach { entry ->
+            merged[entry.key] = entry to true
+        }
+        inMemoryPendingSiblingWelcomes.values.forEach { entry ->
+            if (entry.key !in persistedKeys) {
+                merged[entry.key] = entry to false
+            }
+        }
+        if (merged.isEmpty()) return
+        for ((entry, alreadyPersisted) in merged.values) {
+            if (onlyGroupId != null && !entry.groupId.equals(onlyGroupId, ignoreCase = true)) continue
+            dispatchSiblingWelcomeLocked(entry, alreadyPersisted = alreadyPersisted)
+        }
     }
 
     /** Arms a single-flight engine-scoped backoff retry loop until the outbox drains. */
@@ -1612,14 +2417,16 @@ class DeviceGroupRouter(
         val prompt = incomingPrompts[event.link.sessionId]
         val newDeviceLabel = prompt?.approvedLabel ?: DEFAULT_NEW_DEVICE_LABEL
         val ownDeviceLabel = boundedDeviceLabel(defaultDeviceLabel()).ifBlank { "Device" }
-        val staged = groups.approve(
-            link = event.link,
-            keyPackageMessage = publication.keyPackageBytes,
-            newDeviceSlot = newDeviceSlot,
-            label = newDeviceLabel,
-            now = clock(),
-            ownLabel = ownDeviceLabel,
-        )
+        val staged = engine.withStateTransition {
+            groups.approve(
+                link = event.link,
+                keyPackageMessage = publication.keyPackageBytes,
+                newDeviceSlot = newDeviceSlot,
+                label = newDeviceLabel,
+                now = clock(),
+                ownLabel = ownDeviceLabel,
+            )
+        }
         val epochBefore = manager.groupManager.getGroup(staged.nostrGroupId)?.epoch
         val minEpoch = if (staged.isFounding) 0L else (epochBefore ?: 0L) + 1L
         val keyPackageEventId = staged.linkKeyPackageEventId
@@ -1650,7 +2457,7 @@ class DeviceGroupRouter(
                 ),
             )
         }
-        val applied = groups.applyStaged(staged)
+        val applied = engine.withStateTransition { groups.applyStaged(staged) }
         if (deviceStores != null) {
             flushPendingWelcomesLocked()
         } else if (applied.welcome != null && wrappedWelcome != null) {
@@ -1683,10 +2490,12 @@ class DeviceGroupRouter(
     }
 
     private suspend fun completePendingFirstCommitLocked() {
-        if (!groups.firstCommitDue()) return
-        val groupId = groups.deviceGroupNostrId() ?: return
-        if (!engine.gate.canPrepareLocalCommit(groupId)) return
-        groups.applyStaged(groups.stageFirstCommit())
+        engine.withStateTransition {
+            if (!groups.firstCommitDue()) return@withStateTransition
+            val groupId = groups.deviceGroupNostrId() ?: return@withStateTransition
+            if (!engine.gate.canPrepareLocalCommit(groupId)) return@withStateTransition
+            groups.applyStaged(groups.stageFirstCommit())
+        }
     }
 
     private suspend fun refreshSnapshotLocked(): Boolean {
@@ -1698,6 +2507,7 @@ class DeviceGroupRouter(
             val roster = groups.roster()
             val firstCommitDue = groups.firstCommitDue()
             val deviceGroupId = groups.deviceGroupNostrId()
+            deviceGroupId?.let { recordCurrentEpochLeafSlotsLocked(it) }
             val lifecycle = deviceGroupId?.let { engine.gate.lifecycle(it) }
             if (trust.trustsDeviceGroup && !trust.unlinked && roster == null) {
                 _state.value = previous.copy(

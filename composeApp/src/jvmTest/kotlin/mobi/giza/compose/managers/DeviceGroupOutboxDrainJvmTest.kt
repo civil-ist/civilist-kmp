@@ -80,6 +80,34 @@ class DeviceGroupOutboxDrainJvmTest {
         databases.forEach { it.close() }
     }
 
+    private suspend fun seedChatRoom(device: Device, chatGroupId: String, subject: String) {
+        val profileEventId = device.owner.take(32).padEnd(64, 'a')
+        device.db.nostrEventDao().upsert(
+            NostrEvent(
+                id = profileEventId,
+                pubKey = device.owner,
+                kind = 0,
+                tags = emptyArray(),
+                content = "{}",
+                sig = "0".repeat(128),
+            ),
+        )
+        device.db.profileDao().upsert(
+            Profile(publicKey = device.owner, userName = "dev", nostrEventId = profileEventId),
+        )
+        device.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = chatGroupId,
+                subject = subject,
+                description = null,
+                userPublicKey = device.owner,
+                mlsGroupState = null,
+                createdAt = Instant.fromEpochSeconds(1_800_000_000L),
+            ),
+        )
+        device.db.marmotRoutingDao().upsert(MarmotRouting(routingId = chatGroupId, chatRoomId = chatGroupId))
+    }
+
     private fun openPersistentDb(dir: File): GizaDatabase {
         JvmKeyStore.unlock("test-pass".toCharArray(), dir)
         return getRoomDatabase(
@@ -725,6 +753,7 @@ class DeviceGroupOutboxDrainJvmTest {
             adminPublicKeys = listOf(b2.owner),
             relays = listOf("wss://relay.invalid"),
         )
+        seedChatRoom(b2, chatGroupId, "Rewind Test")
         b2.manager.groupManager.adoptGroup(chatGroupId, createdChat.group)
         b2.groups.changeSetting(chatGroupId, "pin", "true", b2.now)
         b2.groups.onDeviceGroupRewound(dgId, b2.now + 1)
@@ -802,6 +831,7 @@ class DeviceGroupOutboxDrainJvmTest {
             adminPublicKeys = listOf(b.owner),
             relays = listOf("wss://relay.invalid"),
         )
+        seedChatRoom(b, chatGroupId, "Inline Rewind Test")
         b.manager.groupManager.adoptGroup(chatGroupId, createdChat.group)
         b.groups.changeSetting(chatGroupId, "pin", "true", b.now)
 
@@ -812,12 +842,15 @@ class DeviceGroupOutboxDrainJvmTest {
         val bCommit1 = b.groups.applyStaged(b.groups.stageRename(b.groups.trust().ownSlot, "B-lose")!!).event!!.signedEvent
         assertTrue(bCommit1.id != aCommit1.id)
 
-        // Ingest A's fork commits into B (opens a convergence pass). Wait past the 1s quiescence window,
-        // then feed an ordinary encrypted group event through router.onGroupEvent so ingest settles inline!
+        // Ingest A's fork commits into B (opens a convergence pass). Hold the background settler
+        // past the 1s quiescence window, then feed an ordinary encrypted group event through
+        // router.onGroupEvent so ingest settles inline!
+        b.engine.convergenceSettleTickMsForTest = 2_500L
         b.acked.clear()
         assertTrue(b.router.onGroupEvent(aCommit1))
         assertTrue(b.router.onGroupEvent(aCommit2))
         delay(1_200L)
+        assertTrue(b.engine.inbound.openConvergencePasses().containsKey(dgId))
 
         // A small-state update from A triggers inline settlement in inboundProcessor.processGroupEventLocked
         // and DeviceGroupRouter.onGroupEvent detects the new rewound lastContestedResolution.
@@ -829,6 +862,7 @@ class DeviceGroupOutboxDrainJvmTest {
             adminPublicKeys = listOf(a.owner),
             relays = listOf("wss://relay.invalid"),
         )
+        seedChatRoom(a, chatGroupId, "Inline Rewind Test")
         a.manager.groupManager.adoptGroup(chatGroupId, aChat.group)
         val triggerEvent = a.groups.changeSetting(chatGroupId, "mute", "true", a.now).single().signedEvent
         assertTrue(b.router.onGroupEvent(triggerEvent))
@@ -842,6 +876,7 @@ class DeviceGroupOutboxDrainJvmTest {
         assertTrue(b.acked.filterIsInstance<GroupEvent>().any { it.groupId() == dgId })
 
         // Part B: MarmotEngine.settleLater() forwards a rewound device-group resolution to onDeviceGroupRewound.
+        b.engine.convergenceSettleTickMsForTest = MarmotEngine.SETTLE_TICK_MS
         val aNext1 = a.groups.applyStaged(a.groups.stageRename(a.groups.trust().ownSlot, "A-3")!!).event!!.signedEvent
         val aNext2 = a.groups.applyStaged(a.groups.stageRename(a.groups.trust().ownSlot, "A-4")!!).event!!.signedEvent
         val bNext1 = b.groups.applyStaged(b.groups.stageRename(b.groups.trust().ownSlot, "B-lose-2")!!).event!!.signedEvent
@@ -1009,6 +1044,7 @@ class DeviceGroupOutboxDrainJvmTest {
             adminPublicKeys = listOf(b.owner),
             relays = listOf("wss://relay.invalid"),
         )
+        seedChatRoom(b, chatGroupId, "Dedup Rewind Test")
         b.manager.groupManager.adoptGroup(chatGroupId, createdChat.group)
         b.groups.changeSetting(chatGroupId, "pin", "true", b.now)
 
@@ -1055,11 +1091,13 @@ class DeviceGroupOutboxDrainJvmTest {
         b.allowAck = true
 
         val roomGroupId = "dd".repeat(32)
+        b.engine.convergenceSettleTickMsForTest = 60_000L
         setupDisbandRaceRoom(peer, b, roomGroupId)
 
-        // Advance past the 1s quiescence window WITHOUT arming settleLater(), then deliver another
-        // GroupEvent for the room via processGroupEvent so RetainedEpochAppGuard settles inline.
+        // Advance past the 1s quiescence window while the background settler is held, then deliver
+        // another GroupEvent for the room via processGroupEvent so RetainedEpochAppGuard settles inline.
         delay(1_200L)
+        assertTrue(b.engine.inbound.openConvergencePasses().containsKey(roomGroupId))
         val extraEvent = sampleOutboxEvents(roomGroupId, count = 1).single().signedEvent
         b.engine.processGroupEvent(extraEvent)
 
@@ -1117,6 +1155,7 @@ class DeviceGroupOutboxDrainJvmTest {
         val peerCommit1 = peer.manager.selfUpdate(roomGroupId, listOf(relay)).signedEvent
         val peerDisband = peer.manager.disbandGroup(roomGroupId, listOf(relay)).signedEvent
         b.manager.selfUpdate(roomGroupId, listOf(relay))
+        b.engine.convergenceSettleTickMsForTest = 60_000L
         b.engine.gate.raiseGate(roomGroupId, LocalOutboundGate.DISBANDING)
         b.engine.withStateTransition {
             b.manager.processGroupEvent(peerCommit1)
@@ -1126,12 +1165,15 @@ class DeviceGroupOutboxDrainJvmTest {
         b.acked.clear()
 
         delay(1_200L)
+        assertTrue(b.engine.inbound.openConvergencePasses().containsKey(roomGroupId))
         val extraEvent = sampleOutboxEvents(roomGroupId, count = 1).single().signedEvent
         val rollbackErr = assertFailsWith<IllegalStateException> {
-            b.db.useWriterConnection { transactor ->
-                transactor.immediateTransaction {
-                    b.engine.processGroupEvent(extraEvent)
-                    throw IllegalStateException("simulated-outer-tx-rollback")
+            b.engine.withStateTransition {
+                b.db.useWriterConnection { transactor ->
+                    transactor.immediateTransaction {
+                        b.engine.processGroupEvent(extraEvent)
+                        throw IllegalStateException("simulated-outer-tx-rollback")
+                    }
                 }
             }
         }
@@ -1157,11 +1199,15 @@ class DeviceGroupOutboxDrainJvmTest {
         peer2.engine.ensureRestored()
         peer2.allowAck = true
         b2.allowAck = true
+        b2.engine.convergenceSettleTickMsForTest = 60_000L
         setupDisbandRaceRoom(peer2, b2, roomGroupId2)
         delay(1_200L)
-        b2.db.useWriterConnection { transactor ->
-            transactor.immediateTransaction {
-                b2.engine.processGroupEvent(sampleOutboxEvents(roomGroupId2, count = 1).single().signedEvent)
+        assertTrue(b2.engine.inbound.openConvergencePasses().containsKey(roomGroupId2))
+        b2.engine.withStateTransition {
+            b2.db.useWriterConnection { transactor ->
+                transactor.immediateTransaction {
+                    b2.engine.processGroupEvent(sampleOutboxEvents(roomGroupId2, count = 1).single().signedEvent)
+                }
             }
         }
         b2.engine.awaitPostTxSettlementBarriersForTest()
@@ -1209,8 +1255,10 @@ class DeviceGroupOutboxDrainJvmTest {
         b.allowAck = true
 
         val roomGroupId = "e3".repeat(32)
+        b.engine.convergenceSettleTickMsForTest = 60_000L
         setupDisbandRaceRoom(peer, b, roomGroupId)
         delay(1_200L)
+        assertTrue(b.engine.inbound.openConvergencePasses().containsKey(roomGroupId))
         val extraEvent = sampleOutboxEvents(roomGroupId, count = 1).single().signedEvent
         var threw = false
         b.engine.afterGroupEventGuardedForTest = {
@@ -1250,6 +1298,7 @@ class DeviceGroupOutboxDrainJvmTest {
             adminPublicKeys = listOf(b.owner),
             relays = listOf("wss://relay.invalid"),
         )
+        seedChatRoom(b, chatGroupId, "Router Exception Test")
         b.manager.groupManager.adoptGroup(chatGroupId, createdChat.group)
         b.groups.changeSetting(chatGroupId, "pin", "true", b.now)
 
@@ -1261,6 +1310,7 @@ class DeviceGroupOutboxDrainJvmTest {
             adminPublicKeys = listOf(a.owner),
             relays = listOf("wss://relay.invalid"),
         )
+        seedChatRoom(a, chatGroupId, "Router Exception Test")
         a.manager.groupManager.adoptGroup(chatGroupId, aChat.group)
 
         val aCommit1 = a.groups.applyStaged(a.groups.stageRename(a.groups.trust().ownSlot, "$labelPrefix-1")!!).event!!.signedEvent
@@ -1268,6 +1318,7 @@ class DeviceGroupOutboxDrainJvmTest {
         b.groups.applyStaged(b.groups.stageRename(b.groups.trust().ownSlot, "B-lose-$labelPrefix")!!)
         b.allowAck = false
         b.router.outboxRetryInitialDelayMs = 60_000L
+        b.engine.convergenceSettleTickMsForTest = 60_000L
         b.engine.withStateTransition {
             b.manager.ingest(aCommit1)
             b.manager.ingest(aCommit2)

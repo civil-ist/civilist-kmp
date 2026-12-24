@@ -132,9 +132,9 @@ class GizaRuntime(
                         keyPackageStore = stores.keyPackageRotation,
                         publisher = DeviceGroupMarmotPublisher(synchronization.relaysSocketManager),
                         publishObligationStore = obligations,
-                        // MarmotManager.scope is used solely to launch its unlocked convergence
-                        // settler; keep it null so all settlement runs via MarmotEngine.settleLater()
-                        // under withStateTransitionLock (Room writer -> stateTransitionMutex -> manager).
+                        // MarmotEngine owns the single convergence settler on engineScope under
+                        // stateTransitionMutex so background settlement never bypasses the unified
+                        // lock order (DeviceGroupRouter.mutex -> stateTransitionMutex -> Room writer).
                         scope = null,
                         deviceGroupConfig = MarmotDeviceGroupConfig(
                             trustStore = stores.trust,
