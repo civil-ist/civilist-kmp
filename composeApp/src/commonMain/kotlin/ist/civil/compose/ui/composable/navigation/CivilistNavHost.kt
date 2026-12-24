@@ -1075,6 +1075,7 @@ fun CivilistNavHost(
                     activeUserPublicKey = route.activeUserPublicKey,
                     store = remember(runtime) { LinkPreviewSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
                     onNavigateBack = { navController.popBackStack() },
+                    persistenceScope = runtime.ioScope,
                 )
             }
             composable<DisappearingMessagesRoute> { backStackEntry ->

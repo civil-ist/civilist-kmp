@@ -21,9 +21,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import ist.civil.compose.CivilistRuntime
 import ist.civil.compose.database.model.ChatMessage
 import ist.civil.compose.database.model.NegentropySynchronizeRequest
 import ist.civil.compose.database.model.Participant
@@ -145,8 +147,15 @@ class ChatMessageListViewModel(
             linkPreviewComposer.setEnabled(false)
             threadLinkPreviewComposer.setEnabled(false)
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            chatRepository.answerLinkPreviewNotice(localChatRoom.chatRoom.userPublicKey, turnOff)
+        val persistenceScope = CivilistRuntime.current()?.ioScope ?: viewModelScope
+        persistenceScope.launch(Dispatchers.IO + NonCancellable) {
+            try {
+                chatRepository.answerLinkPreviewNotice(localChatRoom.chatRoom.userPublicKey, turnOff)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Logger.w(t) { "Failed to persist link preview notice decision" }
+            }
         }
     }
 

@@ -15,10 +15,13 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.builder.getRoomDatabase
@@ -28,8 +31,10 @@ import ist.civil.compose.database.model.Participant
 import ist.civil.compose.database.model.Profile
 import ist.civil.compose.database.model.intermdiate.LocalChatRoom
 import ist.civil.compose.database.model.intermdiate.LocalParticipant
+import ist.civil.compose.managers.MarmotGroupFactory
 import ist.civil.compose.nostr.DisappearingMessages
 import ist.civil.compose.nostr.LinkPreviews
+import ist.civil.compose.nostr.MarmotProfile
 
 /**
  * docs/link-previews.md, Phase 5: the preview the composer made goes into the rumor, before the
@@ -249,5 +254,59 @@ class LinkPreviewSendJvmTest {
         wrapSizes.forEach { wrapBytes ->
             assertTrue(wrapBytes <= LinkPreviews.NIP17_WRAP_BUDGET_BYTES, "self wrap was $wrapBytes bytes")
         }
+    }
+
+    @Test
+    fun `committed opt-out suppresses cached preview on both NIP-17 and Marmot send paths`() = runBlocking<Unit> {
+        val nip17Room = room()
+        val store = LinkPreviewSettingsStore(db)
+        store.setGenerate(user, false)
+
+        val stalePreview = LinkPreviews.LinkPreview(url = url, title = "Cached preview", description = "Should not send")
+        send(nip17Room, "read $url", stalePreview)
+        val nip17Line = db.chatMessageDao().getChatMessagesByChatRoomId(roomId).single()
+        val nip17Payload = assertNotNull(db.giftWrapPayloadDao().getById(nip17Line.chatMessage.giftWrapPayloadId!!))
+        assertFalse(nip17Payload.tags.any { it.first() == LinkPreviews.TAG })
+        assertNull(nip17Line.linkPreview)
+
+        val marmotRoomId = "d".repeat(64)
+        val created = MarmotGroupFactory.create(
+            creator = KeyPair(),
+            roomId = marmotRoomId,
+            name = "Opt Out Marmot",
+            description = null,
+            adminPublicKeys = listOf(user),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val marmotChatRoom = ChatRoom(
+            id = marmotRoomId,
+            userPublicKey = user,
+            subject = "Opt Out Marmot",
+            description = null,
+            mlsGroupState = created.group.saveState().encodeTls().toHexString(),
+        )
+        db.chatRoomDao().upsert(marmotChatRoom)
+        val marmotLocalRoom = LocalChatRoom(chatRoom = marmotChatRoom)
+        send(marmotLocalRoom, "read $url", stalePreview)
+        val marmotLine = db.chatMessageDao().getChatMessagesByChatRoomId(marmotRoomId).single()
+        val marmotInner = assertNotNull(db.marmotInnerEventDao().getById(marmotLine.chatMessage.marmotInnerEventId!!))
+        assertFalse(marmotInner.tags.any { it.first() == LinkPreviews.TAG })
+        assertNull(marmotLine.linkPreview)
+    }
+
+    @Test
+    fun `link preview opt-out store writes complete even if caller job cancels immediately`() = runBlocking<Unit> {
+        room()
+        val store = LinkPreviewSettingsStore(db)
+        val callerScope = CoroutineScope(Dispatchers.IO + Job())
+        val writeJob = callerScope.launch {
+            store.answerNotice(user, turnOff = true)
+        }
+        callerScope.cancel()
+        writeJob.join()
+        val saved = store.get(user)
+        assertFalse(saved.generateLinkPreviews)
+        assertTrue(saved.linkPreviewNoticeAnswered)
     }
 }

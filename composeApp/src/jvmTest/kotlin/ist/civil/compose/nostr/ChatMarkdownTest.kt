@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.measureTime
 import ist.civil.compose.ui.composable.widgets.chat.buildMarkdownAnnotatedString
@@ -229,5 +230,21 @@ class ChatMarkdownTest {
         }
         assertTrue(elapsed.inWholeMilliseconds < 1_000L, "took ${elapsed.inWholeMilliseconds}ms")
         assertEquals(listOf("https://example.com"), ChatMarkdown.linkedUrls("http:///https://example.com"))
+    }
+
+    @Test
+    fun `rejects embedded credentials, backslashes, and ambiguous authorities`() {
+        val ambiguous = listOf(
+            "https://user:pass@bank.com/login",
+            "https://@bank.com/login",
+            "https://evil.com\\@bank.com/login",
+            "https://evil.com\\\\@bank.com/login",
+            "https://bank.com\\evil.com/",
+        )
+        ambiguous.forEach { url ->
+            assertFalse(ChatMarkdown.isSafeHttpUrl(url), "expected unsafe: $url")
+            assertNull(ChatMarkdown.extractUrlHostOrNull(url), "expected null host: $url")
+        }
+        assertEquals("bank.com", ChatMarkdown.extractUrlHostOrNull("https://bank.com/login"))
     }
 }

@@ -4765,4 +4765,214 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             engineScope.cancel()
         }
     }
+
+    @Test
+    fun `misfiled same-epoch migration preserves furthest compatible sender ratchet on cold restore`() = runBlocking {
+        val account = KeyPair()
+        val owner = account.pubKey.toHexKey()
+        val dev = Device(account)
+        seedOwnerProfile(dev.db, owner, "SameEpochRatchetOwner")
+
+        val roomId = "8b".repeat(32)
+        val created = MarmotGroupFactory.create(
+            creator = account,
+            roomId = roomId,
+            name = "Same Epoch Ratchet Room",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val routingId = created.routingId
+        val baseEpoch0Bytes = created.group.saveState().encodeTls()
+
+        // Advance active copy to generation 1, and a same-branch misfiled copy to generation 3.
+        val activeGroup = MlsGroup.restore(MlsGroupState.decodeTls(baseEpoch0Bytes), MarmotGroupPolicy)
+        activeGroup.encrypt("msg-0".encodeToByteArray())
+        val activeRatchetGen1 = assertNotNull(activeGroup.exportOwnSenderRatchet())
+        assertEquals(1, activeRatchetGen1.applicationGeneration)
+
+        val misfiledGroup = MlsGroup.restore(MlsGroupState.decodeTls(baseEpoch0Bytes), MarmotGroupPolicy)
+        repeat(3) { idx ->
+            misfiledGroup.encrypt("misfiled-$idx".encodeToByteArray())
+        }
+        val misfiledRatchetGen3 = assertNotNull(misfiledGroup.exportOwnSenderRatchet())
+        assertEquals(3, misfiledRatchetGen3.applicationGeneration)
+
+        dev.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = roomId,
+                userPublicKey = owner,
+                subject = "Same Epoch Ratchet Room",
+                description = null,
+                mlsGroupState = baseEpoch0Bytes.toHex(),
+                joinedGroupAt = Instant.fromEpochSeconds(1_700_000_000L),
+            ),
+        )
+        dev.db.marmotRoutingDao().upsert(MarmotRouting(routingId, roomId))
+        dev.db.marmotSenderRatchetDao().upsert(
+            MarmotSenderRatchet(
+                chatRoomId = roomId,
+                epoch = activeRatchetGen1.epoch,
+                leafIndex = activeRatchetGen1.leafIndex,
+                applicationGeneration = activeRatchetGen1.applicationGeneration,
+                record = activeRatchetGen1.encodeTls(),
+            ),
+        )
+        dev.db.marmotDeviceGroupStateDao().upsert(
+            MarmotDeviceGroupState(
+                ownerPublicKey = owner,
+                nostrGroupId = routingId,
+                state = baseEpoch0Bytes,
+                senderRatchet = misfiledRatchetGen3.encodeTls(),
+            ),
+        )
+
+        dev.boot("AdvanceSameEpochRatchet")
+
+        val migratedRatchetRow = assertNotNull(dev.db.marmotSenderRatchetDao().forChatRoomId(roomId))
+        assertEquals(3, migratedRatchetRow.applicationGeneration)
+        val decodedMigrated = assertNotNull(OwnSenderRatchet.decodeTlsOrNull(migratedRatchetRow.record))
+        assertEquals(3, decodedMigrated.applicationGeneration)
+
+        // Cold restore must resume at generation 3 rather than rolling back to 0 or 1.
+        val coldRestored = MlsGroup.restore(
+            MlsGroupState.decodeTls(assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.mlsGroupState!!.hexToByteArray()),
+            MarmotGroupPolicy,
+        )
+        assertTrue(coldRestored.restoreOwnSenderRatchet(decodedMigrated))
+        assertEquals(3, assertNotNull(coldRestored.exportOwnSenderRatchet()).applicationGeneration)
+        assertNull(dev.db.marmotDeviceGroupStateDao().get(owner, routingId))
+
+        // Reverse direction: a stale compatible misfiled ratchet (gen 2) must not overwrite gen 5.
+        val aheadGroup = MlsGroup.restore(MlsGroupState.decodeTls(baseEpoch0Bytes), MarmotGroupPolicy)
+        repeat(5) { idx ->
+            aheadGroup.encrypt("ahead-$idx".encodeToByteArray())
+        }
+        val aheadRatchetGen5 = assertNotNull(aheadGroup.exportOwnSenderRatchet())
+        assertEquals(5, aheadRatchetGen5.applicationGeneration)
+        dev.db.marmotSenderRatchetDao().upsert(
+            MarmotSenderRatchet(
+                chatRoomId = roomId,
+                epoch = aheadRatchetGen5.epoch,
+                leafIndex = aheadRatchetGen5.leafIndex,
+                applicationGeneration = aheadRatchetGen5.applicationGeneration,
+                record = aheadRatchetGen5.encodeTls(),
+            ),
+        )
+
+        val staleGroup = MlsGroup.restore(MlsGroupState.decodeTls(baseEpoch0Bytes), MarmotGroupPolicy)
+        repeat(2) { idx ->
+            staleGroup.encrypt("stale-$idx".encodeToByteArray())
+        }
+        val staleRatchetGen2 = assertNotNull(staleGroup.exportOwnSenderRatchet())
+        dev.db.marmotDeviceGroupStateDao().upsert(
+            MarmotDeviceGroupState(
+                ownerPublicKey = owner,
+                nostrGroupId = routingId,
+                state = baseEpoch0Bytes,
+                senderRatchet = staleRatchetGen2.encodeTls(),
+            ),
+        )
+
+        dev.stores.preflightRecovery()
+
+        val preservedRow = assertNotNull(dev.db.marmotSenderRatchetDao().forChatRoomId(roomId))
+        assertEquals(5, preservedRow.applicationGeneration)
+        assertNull(dev.db.marmotDeviceGroupStateDao().get(owner, routingId))
+    }
+
+    @Test
+    fun `misfiled migration preserves convergence window via quarantine and refuses live drop`() = runBlocking {
+        val account = KeyPair()
+        val owner = account.pubKey.toHexKey()
+        val dev = Device(account)
+        seedOwnerProfile(dev.db, owner, "ConvergenceOwner")
+
+        val roomId = "9c".repeat(32)
+        val created = MarmotGroupFactory.create(
+            creator = account,
+            roomId = roomId,
+            name = "Convergence Room",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val routingId = created.routingId
+        val stateBytes = created.group.saveState().encodeTls()
+        val windowBytes = TlsWriter().apply {
+            putUint8(1)
+            putUint16(0)
+            putUint16(0)
+        }.toByteArray()
+
+        // Live migration must refuse to delete a misfiled row that carries a non-null convergenceWindow.
+        dev.db.marmotDeviceGroupStateDao().upsert(
+            MarmotDeviceGroupState(
+                ownerPublicKey = owner,
+                nostrGroupId = routingId,
+                state = stateBytes,
+                convergenceWindow = windowBytes,
+            ),
+        )
+        assertFalse(dev.stores.migrateMisfiledOrdinaryGroup(routingId, stateBytes))
+        assertNotNull(dev.db.marmotDeviceGroupStateDao().get(owner, routingId))
+        assertNull(dev.db.chatRoomDao().findChatRoomById(roomId))
+
+        // Startup preflight must quarantine the row with its convergenceWindow intact rather than dropping it.
+        dev.boot("QuarantineConvergence")
+        assertNull(dev.db.marmotDeviceGroupStateDao().get(owner, routingId))
+        assertNull(dev.db.chatRoomDao().findChatRoomById(roomId))
+        val quarantined = assertNotNull(dev.stores.loadQuarantinedMisfiledRoom(routingId))
+        assertContentEquals(windowBytes, assertNotNull(quarantined.convergenceWindow))
+        assertContentEquals(stateBytes, quarantined.state)
+    }
+
+    @Test
+    fun `normal materialization enforces routing ownership and epoch monotonic guards`() = runBlocking {
+        val account = KeyPair()
+        val owner = account.pubKey.toHexKey()
+        val dev = Device(account)
+        seedOwnerProfile(dev.db, owner, "NormalMatGuardOwner")
+
+        val roomId = "ac".repeat(32)
+        val epoch0Created = MarmotGroupFactory.create(
+            creator = account,
+            roomId = roomId,
+            name = "Active Guarded Room",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        val routingId = epoch0Created.routingId
+        val epoch0Bytes = epoch0Created.group.saveState().encodeTls()
+
+        val advancedGroup = MlsGroup.restore(MlsGroupState.decodeTls(epoch0Bytes), MarmotGroupPolicy)
+        advancedGroup.commit()
+        val epoch1Bytes = advancedGroup.saveState().encodeTls()
+
+        assertTrue(SiblingRoomMaterializer.materialize(dev.db, owner, routingId, epoch1Bytes))
+        assertEquals(epoch1Bytes.toHex(), assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.mlsGroupState)
+
+        // Delayed Welcome at older epoch 0 must NOT overwrite active epoch-1 state.
+        assertTrue(SiblingRoomMaterializer.materialize(dev.db, owner, routingId, epoch0Bytes))
+        assertEquals(epoch1Bytes.toHex(), assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.mlsGroupState)
+
+        // Conflicting routing id targeting the same active roomId must be refused.
+        val otherCreated = MarmotGroupFactory.create(
+            creator = account,
+            roomId = roomId,
+            name = "Active Guarded Room",
+            description = null,
+            adminPublicKeys = listOf(owner),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+        )
+        assertNotEquals(routingId.lowercase(), otherCreated.routingId.lowercase())
+        assertFalse(SiblingRoomMaterializer.materialize(dev.db, owner, otherCreated.routingId, otherCreated.group.saveState().encodeTls()))
+        assertEquals(routingId.lowercase(), dev.db.marmotRoutingDao().activeRoutingIdFor(roomId).lowercase())
+        assertEquals(epoch1Bytes.toHex(), assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.mlsGroupState)
+    }
 }

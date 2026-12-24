@@ -745,14 +745,18 @@ class DeviceGroupStores(
                     val stateBytes = checkNotNull(misfiled.state)
                     val retainedEpochs = retainedBlobBytesByGroup[normalizedGroupId]?.let(::decodeRetainedEpochs)
                         ?: allLegacyRetainedByGroup[normalizedGroupId]?.map { it.record }.orEmpty()
-                    val migrated = SiblingRoomMaterializer.migrateMisfiledOrdinaryRoomInCurrentTransaction(
-                        database = database,
-                        ownerPublicKey = owner,
-                        routingId = normalizedGroupId,
-                        stateBytes = stateBytes,
-                        senderRatchet = misfiled.senderRatchet,
-                        retainedEpochs = retainedEpochs,
-                    )
+                    val migrated = if (misfiled.convergenceWindow != null) {
+                        false
+                    } else {
+                        SiblingRoomMaterializer.migrateMisfiledOrdinaryRoomInCurrentTransaction(
+                            database = database,
+                            ownerPublicKey = owner,
+                            routingId = normalizedGroupId,
+                            stateBytes = stateBytes,
+                            senderRatchet = misfiled.senderRatchet,
+                            retainedEpochs = retainedEpochs,
+                        )
+                    }
                     if (!migrated) {
                         val encoded = encodeQuarantinedMisfiledSnapshot(
                             routingId = normalizedGroupId,
@@ -843,6 +847,10 @@ class DeviceGroupStores(
         ) {
             val existingState = stateDao.getIgnoringCase(owner, normalizedGroupId).firstOrNull()
                 ?: return@withMonotonicStateAdvance false
+            if (existingState.convergenceWindow != null) {
+                logger.w("Refusing live misfiled ordinary migration for $normalizedGroupId: convergence window present")
+                return@withMonotonicStateAdvance false
+            }
             val retainedBlob = blobDao.getIgnoringOwnerCase(owner, retainedEpochsBlobName(normalizedGroupId)).firstOrNull()
             val retainedEpochs = when {
                 retainedBlob != null -> decodeRetainedEpochs(retainedBlob.bytes)

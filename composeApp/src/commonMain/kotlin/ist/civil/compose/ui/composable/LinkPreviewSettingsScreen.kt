@@ -12,11 +12,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import ist.civil.compose.CivilistRuntime
 import ist.civil.compose.database.model.ChatPreferences
 import ist.civil.compose.database.repository.LinkPreviewSettingsStore
 import ist.civil.compose.network.LinkPreviewFetcher
 import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.could_not_save_link_preview_setting
 import ist.civil.compose.resources.generate_link_previews
 import ist.civil.compose.resources.generate_link_previews_supporting
 import ist.civil.compose.resources.link_previews
@@ -25,6 +32,7 @@ import ist.civil.compose.resources.link_previews_unavailable_proxy
 import ist.civil.compose.ui.composable.widgets.LoadingDataIndicator
 import ist.civil.compose.ui.composable.widgets.NavigateBackButton
 import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.rememberNotifier
 import ist.civil.compose.ui.theme.readableContent
 import org.jetbrains.compose.resources.stringResource
 
@@ -49,12 +57,16 @@ fun LinkPreviewSettingsScreen(
     activeUserPublicKey: String,
     store: LinkPreviewSettingsStore,
     onNavigateBack: () -> Unit,
+    persistenceScope: CoroutineScope? = null,
 ) {
     val preferences by remember(activeUserPublicKey) { store.observe(activeUserPublicKey) }
         .collectAsState(initial = null)
     val uiState = preferences?.let { LinkPreviewSettingsUIState.Loaded(it) } ?: LinkPreviewSettingsUIState.Loading
     val availability = remember { LinkPreviewFetcher.availability() }
-    val scope = rememberCoroutineScope()
+    val compositionScope = rememberCoroutineScope()
+    val writeScope = persistenceScope ?: remember { CivilistRuntime.current()?.ioScope } ?: compositionScope
+    val notify = rememberNotifier(writeScope)
+    val saveFailed = stringResource(Res.string.could_not_save_link_preview_setting)
 
     Scaffold(
         topBar = {
@@ -82,7 +94,17 @@ fun LinkPreviewSettingsScreen(
                             },
                             checked = available && state.preferences.generateLinkPreviews,
                             enabled = available,
-                        ) { on -> scope.launch { store.setGenerate(activeUserPublicKey, on) } }
+                        ) { on ->
+                            writeScope.launch(Dispatchers.IO + NonCancellable) {
+                                try {
+                                    store.setGenerate(activeUserPublicKey, on)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    notify(saveFailed)
+                                }
+                            }
+                        }
                     }
                 }
             }

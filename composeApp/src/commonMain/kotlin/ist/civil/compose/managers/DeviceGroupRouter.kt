@@ -1219,11 +1219,25 @@ class DeviceGroupRouter(
                     refreshSnapshotLocked()
                     return@withLock DeviceGroupRouteOutcome.DEFER_RETRY
                 }
+                val hasGroupAndRoster = engine.withStateTransition {
+                    engine.groupManager.getGroup(groupId) != null && groups.roster() != null
+                }
+                if (!hasGroupAndRoster && !isNonApplicationGroupEventLocked(groupId, event)) {
+                    logger.w("Deferring hidden group event ${event.id.take(8)}…: device group or roster unavailable for sender authentication")
+                    refreshSnapshotLocked()
+                    return@withLock DeviceGroupRouteOutcome.DEFER_RETRY
+                }
                 var capturedSiblingWelcome: PendingSiblingWelcome? = null
                 var capturedAppEvent: PendingDeviceGroupAppEvent? = null
                 val result = try {
                     engine.processDeviceGroupEvent(event) { appMsg ->
-                        if (!groups.isTrustedDeviceGroup(appMsg.groupId)) return@processDeviceGroupEvent false
+                        if (!groups.isTrustedDeviceGroup(appMsg.groupId)) {
+                            throw IllegalStateException("Untrusted device group ${appMsg.groupId} during hidden event ingest")
+                        }
+                        val readyForSenderAuth = engine.groupManager.getGroup(appMsg.groupId) != null && groups.roster() != null
+                        if (!readyForSenderAuth) {
+                            throw IllegalStateException("Missing device group or roster for ${appMsg.groupId} during hidden event ingest")
+                        }
                         val inner = appMsg.innerEvent ?: Event.fromJsonOrNull(appMsg.innerEventJson)
                             ?: return@processDeviceGroupEvent false
                         if (inner.kind == MarmotDeviceGroupKinds.SIBLING_WELCOME) {

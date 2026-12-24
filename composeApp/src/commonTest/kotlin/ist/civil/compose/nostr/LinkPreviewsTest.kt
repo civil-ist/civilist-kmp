@@ -253,4 +253,18 @@ class LinkPreviewsTest {
         assertEquals(url, LinkPreviews.chatListText(url, null))
         assertEquals("$url $url", LinkPreviews.chatListText("$url $url", "The title"))
     }
+
+    @Test
+    fun `ambiguous authority and backslash urls are neither previewable nor given a display host`() {
+        val badUrls = listOf(
+            "https://user:pass@bank.com/article",
+            "https://@bank.com/article",
+            "https://evil.com\\@bank.com/article",
+            "https://evil.com\\\\@bank.com/article",
+        )
+        badUrls.forEach { bad ->
+            assertFalse(LinkPreviews.isPreviewable(bad), "expected not previewable: $bad")
+            assertNull(LinkPreviews.displayHost(bad), "expected null displayHost: $bad")
+        }
+    }
 }

@@ -363,7 +363,12 @@ object RemoteMediaPolicy {
     fun validateRemoteMediaUrlOrNull(raw: String?): String? {
         val trimmed = raw?.trim() ?: return null
         if (trimmed.isEmpty() || trimmed.length > MAX_URL_LENGTH) return null
-        if (trimmed.any { it.isWhitespace() || it.code < 0x20 || it.code == 0x7f }) return null
+        if (trimmed.any { it.isWhitespace() || it.code < 0x20 || it.code == 0x7f || it == '\\' }) return null
+        val authority = trimmed.substringAfter("://", missingDelimiterValue = "")
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+        if ('@' in authority) return null
         val parsed = try {
             Url(trimmed)
         } catch (_: Exception) {

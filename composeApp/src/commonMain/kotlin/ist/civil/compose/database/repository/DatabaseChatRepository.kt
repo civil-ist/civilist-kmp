@@ -1201,13 +1201,24 @@ class DatabaseChatRepository(
                     )
                 )).withReceiptRequest()
 
+            // Enforce the persisted link-preview preference at the send/encryption boundary so a
+            // newly committed opt-out suppresses cached composer previews immediately.
+            val effectiveLinkPreview = if (
+                linkPreview != null &&
+                LinkPreviewSettingsStore(database).get(localChatRoom.chatRoom.userPublicKey).generateLinkPreviews
+            ) {
+                linkPreview
+            } else {
+                null
+            }
+
             // The preview goes on before the id is hashed, so it is signed with the message,
             // and only if it is still for the text's first link. docs/link-previews.md, D2.
             // Its own row is filed from these tags when the line is upserted (Phase 3).
             val marmotInnerEventTags = ist.civil.compose.nostr.LinkPreviews.withPreview(
                 baseTags = marmotInnerEventBaseTags,
                 content = text,
-                preview = linkPreview,
+                preview = effectiveLinkPreview,
                 createdAt = createdAt,
             )
 
@@ -1311,6 +1322,14 @@ class DatabaseChatRepository(
                     ist.civil.compose.nostr.LinkPreviews.serializedTagBytes(pTag) + 1
                 } ?: 0
             val maxOuterWrapTagsBytes = maxOuterPTagBytes + maxWrapExpiryBytes
+            val effectiveLinkPreview = if (
+                linkPreview != null &&
+                LinkPreviewSettingsStore(database).get(localChatRoom.chatRoom.userPublicKey).generateLinkPreviews
+            ) {
+                linkPreview
+            } else {
+                null
+            }
             // The expiry is one of the rumor's tags, so it goes on before the id is hashed: the
             // payload id is the id the recipient arrives at. docs/disappearing-messages.md, D4.
             val tags = disappearingStore.stamp(
@@ -1322,7 +1341,7 @@ class DatabaseChatRepository(
                 tags = ist.civil.compose.nostr.LinkPreviews.withPreview(
                     baseTags = baseTags,
                     content = text,
-                    preview = linkPreview,
+                    preview = effectiveLinkPreview,
                     createdAt = createdAt,
                     extraReservedRumorBytes = rumorExpiryBytes,
                     budgetBytes = ist.civil.compose.nostr.LinkPreviews.nip17RumorBudgetBytes(maxOuterWrapTagsBytes),
