@@ -235,9 +235,11 @@ class LinkPreviewSendJvmTest {
 
         val line = db.chatMessageDao().getChatMessagesByChatRoomId(selfRoomId).single()
         val payload = assertNotNull(db.giftWrapPayloadDao().getById(line.chatMessage.giftWrapPayloadId!!))
-        assertFalse(
+        // A room of one addresses its author (docs/notes-to-self.md, D2), long relay hint and all,
+        // so the budget below has to hold with that tag in the rumor too.
+        assertTrue(
             payload.tags.any { it.firstOrNull() == "p" && it.getOrNull(1)?.equals(senderHex, ignoreCase = true) == true },
-            "rumor p tags must still exclude self",
+            "a self-only rumor names its author",
         )
         val wrapSizes = sealAndMeasureWraps(
             chatMessageId = line.chatMessage.id,

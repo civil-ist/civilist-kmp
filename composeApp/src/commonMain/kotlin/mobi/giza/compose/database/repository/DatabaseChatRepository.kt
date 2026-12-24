@@ -3,6 +3,8 @@ package mobi.giza.compose.database.repository
 import androidx.room3.withWriteTransaction
 import mobi.giza.compose.repository.GroupMadeHere
 import mobi.giza.compose.repository.AdminRoom
+import mobi.giza.compose.nostr.NotesToSelf
+import mobi.giza.compose.managers.NotesToSelfDeletion
 import mobi.giza.compose.nostr.DisappearingMessages
 import mobi.giza.compose.nostr.GroupPost
 import mobi.giza.compose.nostr.GroupNostrProfile
@@ -718,15 +720,25 @@ class DatabaseChatRepository(
         }
     }
 
-    private fun nip17ReceiverTags(localChatRoom: LocalChatRoom): List<Array<String>> =
-        localChatRoom.localParticipants
-            .filter { !it.participant.participantPublicKey.equals(localChatRoom.chatRoom.userPublicKey, ignoreCase = true) }
-            .map { localParticipant ->
-                PTag.assemble(
-                    localParticipant.participant.participantPublicKey,
-                    localParticipant.participant.relayHint?.let { NormalizedRelayUrl(it) },
-                )
-            }
+    /**
+     * The `p` tags of a NIP-17 rumor in [localChatRoom]: everyone but the sender, or the sender
+     * alone in a note to self (docs/notes-to-self.md, D2).
+     */
+    private fun nip17ReceiverTags(localChatRoom: LocalChatRoom): List<Array<String>> {
+        val participants = localChatRoom.localParticipants.map { it.participant }
+        return NotesToSelf.receiverKeys(
+            memberPublicKeys = participants.map { it.participantPublicKey },
+            userPublicKey = localChatRoom.chatRoom.userPublicKey,
+        ).map { publicKey ->
+            PTag.assemble(
+                publicKey,
+                participants
+                    .firstOrNull { it.participantPublicKey.equals(publicKey, ignoreCase = true) }
+                    ?.relayHint
+                    ?.let { NormalizedRelayUrl(it) },
+            )
+        }
+    }
 
     private suspend fun nextUniqueMarmotEvent(
         pubKey: HexKey,
@@ -1249,14 +1261,9 @@ class DatabaseChatRepository(
             )
         } else {
             // Send GiftWrapMessage
-            val receiverTags = localChatRoom.localParticipants.filter { participant ->
-                participant.participant.participantPublicKey != localChatRoom.chatRoom.userPublicKey // TODO: Allow this where it's notes to self...
-            }.map { localParticipant ->
-                PTag.assemble(
-                    localParticipant.participant.participantPublicKey,
-                    localParticipant.participant.relayHint?.let { NormalizedRelayUrl(it) }
-                )
-            }
+            // Everyone but the sender, or the sender alone in a note to self
+            // (docs/notes-to-self.md, D2).
+            val receiverTags = nip17ReceiverTags(localChatRoom)
             val canonicalReplyToEventId = if (directMessageRecipientPublicKey == null) {
                 replyToEventId?.let { id ->
                     database.giftWrapPayloadDao().getById(id)?.rumorEventId()
@@ -1370,6 +1377,42 @@ class DatabaseChatRepository(
     override suspend fun observeUnsealedGiftWrapPayloads(publicKey: HexKey): Flow<List<GiftWrapPayload>> {
         return database.giftWrapPayloadDao().observeUnsealedGiftWrapPayloads(publicKey)
     }
+
+    override suspend fun deleteNoteToSelf(localChatRoom: LocalChatRoom, chatMessage: ChatMessage): Boolean =
+        database.withWriteTransaction {
+            val chatRoomId = localChatRoom.chatRoom.id
+            val userPublicKey = localChatRoom.chatRoom.userPublicKey
+            require(localChatRoom.isNotesToSelf) { "Only a note to self is deleted this way" }
+            require(chatMessage.chatRoomId == chatRoomId && chatMessage.isUserMessage) { "Not a note in $chatRoomId" }
+            val payloadId = chatMessage.giftWrapPayloadId ?: return@withWriteTransaction false
+            val note = database.giftWrapPayloadDao().getById(payloadId) ?: return@withWriteTransaction false
+            require(note.chatRoomId == chatRoomId && note.publicKey.equals(userPublicKey, ignoreCase = true)) {
+                "Not a note owned by $userPublicKey in $chatRoomId"
+            }
+            val rumorId = note.rumorEventId()
+
+            // The deletion first, so that a crash between the two leaves a note the other devices
+            // will still delete rather than one this device forgot and they keep.
+            val (createdAt, stampedTags, deletionId) = nextUniqueNip17Event(
+                chatRoomId = chatRoomId,
+                pubKey = userPublicKey,
+                kind = DeletionRequestEvent.KIND,
+                baseTags = NotesToSelf.deletionTags(userPublicKey, rumorId),
+                content = "",
+            )
+            database.giftWrapPayloadDao().upsert(
+                GiftWrapPayload(
+                    id = deletionId,
+                    kind = DeletionRequestEvent.KIND,
+                    tags = stampedTags,
+                    createdAt = Instant.fromEpochSeconds(createdAt),
+                    content = "",
+                    chatRoomId = chatRoomId,
+                    publicKey = userPublicKey,
+                )
+            )
+            NotesToSelfDeletion.forget(database, chatRoomId, setOf(rumorId)).isNotEmpty()
+        }
 
     override suspend fun sendAgain(chatMessageId: Long): Int = database.withWriteTransaction {
         val now = Clock.System.now()

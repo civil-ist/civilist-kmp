@@ -105,6 +105,7 @@ import mobi.giza.compose.ui.composable.widgets.chat.mentionSpanStyle
 import mobi.giza.compose.ui.emoji.EmojiCatalog
 import mobi.giza.compose.ui.emoji.EmojiFontFamily
 import mobi.giza.compose.ui.composable.widgets.profile.ProfileAvatar
+import mobi.giza.compose.ui.composable.widgets.KeepOffScreenCaptures
 import mobi.giza.compose.ui.composable.widgets.profile.ProfileColor
 import androidx.lifecycle.viewmodel.compose.viewModel
 import mobi.giza.compose.database.model.ChatRoom
@@ -260,6 +261,10 @@ fun ChatRoomMessagingScreen(
                         hasActiveThread = activeThread != null,
                         availableWidth = maxWidth,
                     )
+
+                    // Notes to self stay out of screenshots and the app switcher where the platform
+                    // allows (docs/notes-to-self.md, D9).
+                    if (chatRoomDetailUIState.localChatRoom.isNotesToSelf) KeepOffScreenCaptures()
 
                     Scaffold(
                         modifier = Modifier.imePadding(),

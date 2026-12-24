@@ -36,6 +36,9 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.HourglassBottom
+import mobi.giza.compose.resources.notes_to_self_empty
+import mobi.giza.compose.resources.notes_to_self_storage_supporting
+import mobi.giza.compose.resources.notes_to_self_storage
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mail
@@ -452,6 +455,18 @@ fun ChatRoomDetailScreen(
                 }
             }
             is ChatRoomDetailUIState.Loaded -> {
+                // A room of one has nothing to govern: no members, no keys, no ceremonies. What is
+                // left is how long notes last and where they are kept (docs/notes-to-self.md, D7).
+                if (chatRoomDetailUIState.localChatRoom.isNotesToSelf) {
+                    NotesToSelfDetail(
+                        localChatRoom = chatRoomDetailUIState.localChatRoom,
+                        onOpenDisappearing = {
+                            onNavigateToRoute.invoke(DisappearingMessagesRoute(activeUserPublicKey, chatRoomId))
+                        },
+                        onNavigateBack = onNavigateBack,
+                    )
+                    return@ScreenStateTransition
+                }
                 var confirmingAdminChange by remember { mutableStateOf<Pair<MemberAction, HexKey>?>(null) }
                 var isLeavingAsAdmin by remember { mutableStateOf(false) }
                 var pendingDangerAction by remember { mutableStateOf<DangerAction?>(null) }
@@ -1800,6 +1815,59 @@ private fun DangerConfirmationDialog(
             }
         },
     )
+}
+
+/**
+ * The notes room's details: its disappearing setting and the one fact worth knowing about where
+ * notes live (docs/notes-to-self.md, D5 and D7). Every group action is absent rather than disabled,
+ * because none of them has a meaning in a room of one.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NotesToSelfDetail(
+    localChatRoom: LocalChatRoom,
+    onOpenDisappearing: () -> Unit,
+    onNavigateBack: () -> Unit,
+) {
+    Scaffold(
+        snackbarHost = { SnackbarHost(LocalSnackbarHostState.current) },
+        topBar = {
+            TopAppBar(
+                title = { localChatRoom.RenderChatRoomTitleText() },
+                navigationIcon = { NavigateBackButton(onNavigateBack) },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .padding(innerPadding)
+                .readableContent()
+                .padding(vertical = MaterialTheme.spacing.sectionGap),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
+        ) {
+            DetailSectionCard {
+                DetailNavRow(
+                    icon = Icons.Default.HourglassBottom,
+                    headline = stringResource(Res.string.disappearing_messages),
+                    supporting = stringResource(Res.string.disappearing_messages_room_supporting),
+                    onClick = onOpenDisappearing,
+                )
+                SectionDivider()
+                DetailNavRow(
+                    icon = Icons.Default.Lock,
+                    headline = stringResource(Res.string.notes_to_self_storage),
+                    supporting = stringResource(Res.string.notes_to_self_storage_supporting),
+                    onClick = null,
+                )
+            }
+            Text(
+                text = stringResource(Res.string.notes_to_self_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = MaterialTheme.spacing.compactPadding),
+            )
+        }
+    }
 }
 
 @Composable

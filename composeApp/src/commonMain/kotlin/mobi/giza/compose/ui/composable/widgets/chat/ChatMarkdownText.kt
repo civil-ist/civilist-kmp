@@ -66,6 +66,7 @@ fun ChatMarkdownText(
     resolveName: (HexKey) -> String,
     modifier: Modifier = Modifier,
     mentionColor: (HexKey) -> Color = { ProfileColor.fromPublicKey(it) },
+    onCopyText: ((String) -> Unit)? = null,
 ) {
     val blocks = remember(content) { ChatMarkdown.parse(content) }
     if (blocks.isEmpty()) return
@@ -229,6 +230,7 @@ fun ChatMarkdownText(
                     MarkdownCodeBlock(
                         language = block.language,
                         code = block.code,
+                        onCopyText = onCopyText,
                     )
                 }
 
@@ -244,6 +246,7 @@ fun ChatMarkdownText(
 private fun MarkdownCodeBlock(
     language: String?,
     code: String,
+    onCopyText: ((String) -> Unit)? = null,
 ) {
     val clipboardManager = LocalClipboardManager.current
     val snackbarHostState = LocalSnackbarHostState.current
@@ -279,7 +282,11 @@ private fun MarkdownCodeBlock(
                 )
                 IconButton(
                     onClick = {
-                        clipboardManager.setText(AnnotatedString(code))
+                        if (onCopyText != null) {
+                            onCopyText(code)
+                        } else {
+                            clipboardManager.setText(AnnotatedString(code))
+                        }
                         coroutineScope.launch {
                             snackbarHostState.currentSnackbarData?.dismiss()
                             snackbarHostState.showSnackbar(copiedLabel)

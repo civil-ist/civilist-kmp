@@ -162,6 +162,16 @@ interface ChatRepository {
     suspend fun sendAgain(chatMessageId: Long): Int = 0
 
     /**
+     * Deletes [chatMessage], a note in the notes room [localChatRoom], from this device and -- by a
+     * kind 5 to the author -- from every other device of the user's (docs/notes-to-self.md, D8).
+     * Returns false when there was nothing to delete. A fake repository deletes nothing.
+     */
+    suspend fun deleteNoteToSelf(
+        localChatRoom: mobi.giza.compose.database.model.intermdiate.LocalChatRoom,
+        chatMessage: mobi.giza.compose.database.model.ChatMessage,
+    ): Boolean = false
+
+    /**
      * The group's inbox as its row on the group's screen shows it, or null where this device
      * has nothing of it to show (docs/group-inbox.md, D9).
      */

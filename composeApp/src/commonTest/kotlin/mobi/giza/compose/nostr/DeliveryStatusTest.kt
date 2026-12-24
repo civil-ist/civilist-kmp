@@ -241,4 +241,15 @@ class DeliveryStatusTest {
         val status = DeliveryStatus.of(listOf(Recipient(alice, aliceWrap, true)), null, setOf(aliceWrap), emptyList())
         assertEquals(DeliveryStatus.Delivered, status)
     }
+
+    @Test
+    fun `an own message that arrived from a relay is sent, with nothing to attempt here`() {
+        // Written on another device of the user's (docs/notes-to-self.md, D3 and D6).
+        assertEquals(DeliveryStatus.Sent(0, 0), DeliveryStatus.of(emptyList(), null, emptySet(), emptyList(), arrivedFromRelay = true))
+        // The device that wrote it still goes by its own attempts.
+        assertEquals(
+            DeliveryStatus.NotSent,
+            DeliveryStatus.of(emptyList(), null, emptySet(), attempts(aliceWrap, BroadcastStatus.FAILED), arrivedFromRelay = true),
+        )
+    }
 }
