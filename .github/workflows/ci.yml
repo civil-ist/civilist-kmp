@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   checks:
-    name: Bridge tests and audits
+    name: Audits and Android test build
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -41,23 +41,13 @@ jobs:
       - name: Whitespace check
         run: git diff --check HEAD^ HEAD
 
-      - name: Bridge tests and conformance audits
+      - name: Conformance audits and Android test build
         run: |
           ./gradlew \
-            :civilist-agent-bridge:test \
             :composeApp:assembleDebugAndroidTest \
             :composeApp:m3Audit :composeApp:brandAudit :composeApp:walletAudit :composeApp:magpieLockAudit \
             -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:native:buildSecp256k1LinuxArm64 \
             -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
-
-      - name: Retain bridge test results on failure
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: bridge-test-results-${{ github.run_id }}-${{ github.run_attempt }}
-          path: civilist-agent-bridge/build/test-results/test/
-          if-no-files-found: warn
-          retention-days: 7
 
   live-relay:
     name: Live wok relay scenarios
@@ -98,7 +88,6 @@ jobs:
       - name: Live relay scenarios
         run: |
           ./gradlew \
-            :civilist-agent-bridge:test --tests 'ist.civil.bridge.e2e.LiveRelayScenariosTest' \
             :composeApp:jvmTest --tests 'ist.civil.compose.managers.MarmotDeviceGroupLiveJvmTest' \
             -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:native:buildSecp256k1LinuxArm64 \
             -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
@@ -107,12 +96,6 @@ jobs:
         run: |
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
-
-          bridge = ET.parse('civilist-agent-bridge/build/test-results/test/TEST-ist.civil.bridge.e2e.LiveRelayScenariosTest.xml').getroot()
-          assert bridge.attrib['tests'] == '9', bridge.attrib
-          assert bridge.attrib['skipped'] == '0', bridge.attrib
-          assert bridge.attrib['failures'] == '0', bridge.attrib
-          assert bridge.attrib['errors'] == '0', bridge.attrib
 
           device_group = ET.parse('composeApp/build/test-results/jvmTest/TEST-ist.civil.compose.managers.MarmotDeviceGroupLiveJvmTest.xml').getroot()
           assert device_group.attrib['tests'] == '1', device_group.attrib
@@ -127,9 +110,7 @@ jobs:
         with:
           name: live-wok-test-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            civilist-agent-bridge/build/test-results/test/
             composeApp/build/test-results/jvmTest/
-            /tmp/civilist-e2e-wok-*/wok.log
             /tmp/civilist-compose-wok-*/wok.log
           if-no-files-found: warn
           retention-days: 7

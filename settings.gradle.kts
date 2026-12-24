@@ -52,7 +52,6 @@ magpie {
 }
 
 include(":civilist-marmot-core")
-include(":civilist-agent-bridge")
 include(":composeApp")
 
 // Composite build: substitute the external module coordinate with the submodule's :library project.

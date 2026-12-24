@@ -1,6 +1,12 @@
 # Multi-client end-to-end harness
 
-`civilist-agent-bridge/src/test/kotlin/ist/civil/bridge/e2e/` drives several **real**
+> **Repository ownership note:** The duplicated `:civilist-agent-bridge` Gradle module and its
+> `BridgeProfileEngine` e2e suite were removed from `civilist-kmp`. The canonical bridge and
+> `giza-agent-bridge/src/test/kotlin/mobi/giza/bridge/e2e/` harness run in `giza-kmp`. In
+> `civilist-kmp`, `:composeApp` retains `MarmotDeviceGroupLiveJvmTest` (live wok relay), mobile
+> device tests, the desktop UI driver (`:composeApp:runUiDriver`), and `docs/scripts/macos-desktop-smoke.sh`.
+
+In `giza-kmp`, `giza-agent-bridge/src/test/kotlin/mobi/giza/bridge/e2e/` drives several **real**
 `BridgeProfileEngine` instances against one relay, with durable state on disk. It is the
 headless half of the real-device strategy: the same product runtime that runs on a phone,
 minus the UI, so protocol and convergence bugs reproduce deterministically and in parallel
@@ -8,10 +14,10 @@ before any hardware is involved.
 
 ## Running
 
-### In-memory (default, hermetic)
+### In-memory (default, hermetic, in `giza-kmp`)
 
 ```bash
-./gradlew :civilist-agent-bridge:test --tests 'ist.civil.bridge.e2e.*' \
+./gradlew :giza-agent-bridge:test --tests 'mobi.giza.bridge.e2e.*' \
   -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:native:buildSecp256k1LinuxArm64 \
   -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 ```
@@ -19,23 +25,23 @@ before any hardware is involved.
 The two exclusions skip the aarch64 native build, which a JVM-only run does not need and a
 cross-compiler-less host cannot build.
 
-### Against a disposable real relay
+### Against a disposable real relay (in `giza-kmp`)
 
 Get a wok 0.7.x binary (the relay runbook's `deploy/fetch-wok.sh` does this), then:
 
 ```bash
-CIVILIST_E2E_WOK_BIN=/path/to/wok ./gradlew :civilist-agent-bridge:test \
-  --tests 'ist.civil.bridge.e2e.LiveRelayScenariosTest' -x ...same exclusions...
+GIZA_E2E_WOK_BIN=/path/to/wok ./gradlew :giza-agent-bridge:test \
+  --tests 'mobi.giza.bridge.e2e.LiveRelayScenariosTest' -x ...same exclusions...
 ```
 
 `DisposableWokRelay` starts wok on an ephemeral loopback port with a temp LMDB directory,
 open writes and no auth, and tears it down afterwards. No allowlist, no load on production.
 
-### Against an existing relay
+### Against an existing relay (in `giza-kmp`)
 
 ```bash
-CIVILIST_E2E_RELAY=wss://relay.twentyone.ist ./gradlew :civilist-agent-bridge:test \
-  --tests 'ist.civil.bridge.e2e.LiveRelayScenariosTest' -x ...same exclusions...
+GIZA_E2E_RELAY=wss://relay.twentyone.ist ./gradlew :giza-agent-bridge:test \
+  --tests 'mobi.giza.bridge.e2e.LiveRelayScenariosTest' -x ...same exclusions...
 ```
 
 Only use this with the allowlisted identity pool below, and keep the volume low -- this is the
@@ -269,9 +275,9 @@ Set `CIVILIST_E2E_WOK_BIN` to a checksum-verified wok 0.7.x macOS arm64 binary, 
 CIVILIST_E2E_WOK_BIN=/path/to/wok bash docs/scripts/macos-desktop-smoke.sh
 ```
 
-The script runs the full JVM suite, all 21 bridge scenarios (12 hermetic and nine live against
-disposable local wok), and `createDistributable`/`packageDmg`. It verifies that the live class
-executed nine tests with zero skips, checks the JUnit totals, and prints the DMG SHA-256.
+The script runs the full JVM suite (`:composeApp:jvmTest`, including `MarmotDeviceGroupLiveJvmTest`
+against disposable local wok) and `createDistributable`/`packageDmg`, checks the JUnit totals, and
+prints the DMG SHA-256.
 
 For an interactive packaged-app smoke, install and open the DMG app in the desktop session.
 Launching the executable directly over plain SSH is headless. To supply the dogfood relay, run
