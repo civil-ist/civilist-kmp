@@ -279,7 +279,10 @@ object MediaSanitizer {
      * mirror `imir`, properties of the image rather than Exif, so the photo still stands as it did.
      *
      * Null, and so the file goes as it is, when the boxes do not parse or an item's bytes are
-     * somewhere this does not follow: in another item, or to the end of an unnamed length.
+     * somewhere this does not follow: in another item, in another file (a nonzero
+     * `data_reference_index`, whose offsets mean nothing in this one), or to the end of an unnamed
+     * length. Null too when a metadata item's bytes are not wholly inside `mdat` or `idat`, or
+     * overlap another item's: overwriting them then would overwrite a header or the image.
      */
     private fun stripHeif(bytes: ByteArray): ByteArray? {
         val top = boxesIn(bytes, 0, bytes.size)
@@ -293,19 +296,41 @@ object MediaSanitizer {
         val metadataItems = itemsIn(bytes, iinf).filterValues { it.isMetadata }
         if (metadataItems.isEmpty()) return bytes
         val locations = locationsIn(bytes, iloc)
+        val mdats = top.filter { it.type == "mdat" }
+
+        /** Where [extent] lies in this file, or null where this does not follow it. */
+        fun rangeOf(extent: Extent): IntRange? {
+            if (extent.dataReference != 0) return null
+            val container = when (extent.method) {
+                0 -> null
+                1 -> idat ?: return null
+                else -> return null
+            }
+            val start = (container?.body?.toLong() ?: 0L) + extent.offset
+            if (extent.length <= 0 || start < 0 || start + extent.length > bytes.size) return null
+            val range = start.toInt() until (start + extent.length).toInt()
+            val inside = container?.let { listOf(it) } ?: mdats
+            return range.takeIf { inside.any { box -> range.first >= box.body && range.last < box.end } }
+        }
+
+        // Every other item's bytes in this file, which a metadata item's must not touch. A length of
+        // zero is "to the end", and taken as running to the end of the file.
+        val others = locations.filterKeys { it !in metadataItems }.values.flatten().mapNotNull { extent ->
+            if (extent.dataReference != 0) return@mapNotNull null
+            val origin = when (extent.method) {
+                0 -> 0L
+                1 -> idat?.body?.toLong() ?: return@mapNotNull null
+                else -> return@mapNotNull null // within another item, whose own extents are here
+            }
+            val start = origin + extent.offset
+            val end = if (extent.length == 0L) bytes.size.toLong() else minOf(start + extent.length, bytes.size.toLong())
+            if (start < 0 || start >= end) null else start.toInt() until end.toInt()
+        }
         val out = bytes.copyOf()
         for ((id, item) in metadataItems) {
             val extents = locations[id] ?: return null
-            val ranges = extents.map { extent ->
-                val origin = when (extent.method) {
-                    0 -> 0L
-                    1 -> (idat ?: return null).body.toLong()
-                    else -> return null
-                }
-                val start = origin + extent.offset
-                if (extent.length <= 0 || start < 0 || start + extent.length > bytes.size) return null
-                start.toInt() until (start + extent.length).toInt()
-            }
+            val ranges = extents.map { extent -> rangeOf(extent) ?: return null }
+            if (ranges.any { range -> others.any { other -> range.first <= other.last && other.first <= range.last } }) return null
             val total = ranges.sumOf { it.last - it.first + 1 }
             val replacement = if (item.type == "Exif") emptyExifItem(total) else ByteArray(total) { 0x20 }
             var at = 0
@@ -370,7 +395,7 @@ object MediaSanitizer {
         }.toMap()
     }
 
-    private class Extent(val method: Int, val offset: Long, val length: Long)
+    private class Extent(val method: Int, val dataReference: Int, val offset: Long, val length: Long)
 
     /** `iloc`'s extents, by item id, with the base offset folded into each. */
     private fun locationsIn(bytes: ByteArray, iloc: Box): Map<Long, List<Extent>> {
@@ -392,12 +417,13 @@ object MediaSanitizer {
         repeat(count.toInt()) {
             val id = if (version < 2) read(2) else read(4)
             val method = if (version == 1 || version == 2) (read(2) and 15).toInt() else 0
-            read(2) // data_reference_index
+            // Zero is this file; anything else is an entry in `dref`, another file entirely.
+            val dataReference = read(2).toInt()
             val base = read(baseOffsetSize)
             val extents = read(2)
             locations[id] = List(extents.toInt()) {
                 if (indexSize > 0) read(indexSize)
-                Extent(method, base + read(offsetSize), read(lengthSize))
+                Extent(method, dataReference, base + read(offsetSize), read(lengthSize))
             }
             require(at <= iloc.end) { "iloc runs past its box" }
         }

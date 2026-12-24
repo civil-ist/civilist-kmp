@@ -144,4 +144,3 @@ class BlossomUploaderJvmTest {
         blossom.server.stop(0, 0)
     }
 }
-

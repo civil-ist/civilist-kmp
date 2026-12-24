@@ -1552,4 +1552,3 @@ internal fun Modifier.dismissKeyboardOnTap(
     this.pointerInput(dismissKeyboard) {
         detectTapGestures(onTap = { dismissKeyboard() })
     }
-

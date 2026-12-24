@@ -15,6 +15,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.ChatAttachment
+import mobi.giza.compose.database.model.MediaCleanup
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /**
  * Encrypts a queued message's files again when the group moved past the epoch they were
@@ -24,7 +27,9 @@ import mobi.giza.compose.database.model.ChatAttachment
  * new torrent, seeded, and a new Blossom copy on the same server when the first had one. The
  * message is queued again with the new `imeta` tags, which gives it a new id, and its chat line
  * and attachment rows move to that id in one transaction; the old row goes, so the old message is
- * never sent. Then what the old ciphertext left goes: its torrent, its file, and its Blossom copy.
+ * never sent. The old Blossom copies' upload keys go to [MediaCleanup] in that transaction too, so
+ * no moment exists at which a copy is up and nothing holds its key. Then what the old ciphertext
+ * left goes: its torrent, its file, and its Blossom copy.
  *
  * The new message is held to the new epoch as the first was, so a group that moves again is met
  * the same way. Nothing here sends anything: the outbound queue does.
@@ -39,6 +44,7 @@ class AttachmentRekeyer(
     private val copies: BlossomCopies?,
     private val sweeper: AttachmentSweeper,
     private val groupFor: suspend (routingId: HexKey) -> MlsGroup?,
+    private val now: () -> Instant = { Clock.System.now() },
 ) {
     private val logger = Logger.withTag("AttachmentRekeyer")
     private val mutex = Mutex()
@@ -174,6 +180,25 @@ class AttachmentRekeyer(
                 // epoch, and the new copies are what is left over.
                 val current = database.marmotInnerEventDao().getById(innerEventId)
                 if (current == null || current.marmotGroupEventId != null) return@immediateTransaction false
+                // The old rows hold the only keys that can delete the old Blossom copies. They go
+                // to the cleanup record in this same transaction, due now, so a process that dies
+                // before clearUp below still leaves the sweeper what it needs to delete them.
+                val at = now()
+                old.forEach { gone ->
+                    val url = gone.blossomUrl
+                    val key = gone.blossomUploadKeyHex
+                    if (gone.isOwn && url != null && key != null) {
+                        database.mediaCleanupDao().upsert(
+                            MediaCleanup(
+                                server = gone.blossomServer ?: AttachmentSweeper.serverOf(url, gone.ciphertextSha256),
+                                ciphertextSha256 = gone.ciphertextSha256,
+                                uploadKeyHex = key,
+                                createdAt = at,
+                                nextAttemptAt = at,
+                            ),
+                        )
+                    }
+                }
                 database.marmotInnerEventDao().upsert(current.copy(id = newId, tags = tags))
                 database.chatMessageDao().getChatMessagesByMarmotInnerEventId(innerEventId)?.let { line ->
                     database.chatMessageDao().upsert(line.copy(marmotInnerEventId = newId))

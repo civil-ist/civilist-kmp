@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 71,
-    "identityHash": "1c4a3cfa31a07fce872b7622c1ab5e7f",
+    "identityHash": "85dc5d42a305ba3e9003637ea4a0c814",
     "entities": [
       {
         "tableName": "BroadcastNostrEventReceipt",
@@ -1174,6 +1174,47 @@
             ],
             "orders": [],
             "createSql": "CREATE INDEX IF NOT EXISTS `index_MediaCleanup_nextAttemptAt` ON `${TABLE_NAME}` (`nextAttemptAt`)"
+          }
+        ]
+      },
+      {
+        "tableName": "TorrentCleanup",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`infoHash` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `nextAttemptAt` INTEGER NOT NULL, PRIMARY KEY(`infoHash`))",
+        "fields": [
+          {
+            "fieldPath": "infoHash",
+            "columnName": "infoHash",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nextAttemptAt",
+            "columnName": "nextAttemptAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "infoHash"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_TorrentCleanup_nextAttemptAt",
+            "unique": false,
+            "columnNames": [
+              "nextAttemptAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_TorrentCleanup_nextAttemptAt` ON `${TABLE_NAME}` (`nextAttemptAt`)"
           }
         ]
       },
@@ -9173,7 +9214,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1c4a3cfa31a07fce872b7622c1ab5e7f')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '85dc5d42a305ba3e9003637ea4a0c814')"
     ]
   }
 }

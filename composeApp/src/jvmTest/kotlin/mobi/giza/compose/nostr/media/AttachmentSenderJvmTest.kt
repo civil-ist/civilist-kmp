@@ -279,4 +279,3 @@ class AttachmentSenderJvmTest {
         assertTrue(chat.captions.isEmpty(), "an empty caption went as a message of its own")
     }
 }
-

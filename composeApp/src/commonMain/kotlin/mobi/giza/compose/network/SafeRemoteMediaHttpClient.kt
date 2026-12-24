@@ -94,7 +94,8 @@ internal object SafeRemoteMediaHttpClient {
         resolvePublicIps: suspend (String) -> List<String> = ::resolvePublicRemoteMediaIps,
     ): HttpClient = create(
         resolvePublicIps = resolvePublicIps,
-        maxResponseBytes = mobi.giza.compose.nostr.media.MediaLifetimes.AUTO_FETCH_MAX_BYTES,
+        // Ciphertext, so the plaintext limit plus the cipher's tag: a file at the limit still comes.
+        maxResponseBytes = mobi.giza.compose.nostr.media.MediaLifetimes.AUTO_FETCH_MAX_CIPHERTEXT_BYTES,
         isAllowedContentType = { true },
     )
 

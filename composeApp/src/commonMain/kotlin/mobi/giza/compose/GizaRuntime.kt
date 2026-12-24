@@ -409,6 +409,7 @@ class GizaRuntime(
                 }
             },
             cleanups = auxDatabaseManager.auxDatabase.mediaCleanupDao(),
+            torrents = auxDatabaseManager.auxDatabase.torrentCleanupDao(),
         )
     }
 

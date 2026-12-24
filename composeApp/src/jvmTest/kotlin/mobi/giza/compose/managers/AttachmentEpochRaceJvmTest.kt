@@ -275,5 +275,41 @@ class AttachmentEpochRaceJvmTest {
         sendQueued(id)
         assertTrue(dao.getByMessage(id).single().messageExpiresAt != longAgo, "the send did not give it its real times")
     }
-}
 
+    @Test
+    fun `a re-key cut short after its swap still holds the old Blossom copy's key`() = runBlocking<Unit> {
+        roomWithMember()
+        val id = sendFile()
+        val dao = db.chatAttachmentDao()
+        val first = dao.getByMessage(id).single()
+        val server = "https://blossom.example"
+        dao.upsert(first.copy(blossomUrl = "$server/${first.ciphertextSha256}", blossomServer = server, blossomUploadKeyHex = "ab".repeat(32)))
+        aCommitLands()
+        assertFailsWith<AttachmentEpochMovedException> { sendQueued(id) }
+
+        val deleted = mutableListOf<String>()
+        fun rekeyer(deleteBlossom: suspend (String, String, String) -> Boolean) = AttachmentRekeyer(
+            database = db, seeder = seeder, directory = "/media",
+            readFile = { files[it] }, writeFile = { path, bytes -> files[path] = bytes }, copies = null,
+            sweeper = AttachmentSweeper(dao, "/media", { files.remove(it) }, deleteBlossom = deleteBlossom, stopTorrent = { stopped += it }, cleanups = db.mediaCleanupDao()),
+            groupFor = { db.marmotEngine.groupFor(it) },
+        )
+
+        // The process goes away the moment the swap commits, before the old copy is deleted.
+        assertFailsWith<kotlinx.coroutines.CancellationException> {
+            rekeyer { _, _, _ -> throw kotlinx.coroutines.CancellationException("killed") }.rekey(id)
+        }
+        assertTrue(dao.getByMessage(id).isEmpty(), "the swap did not commit")
+        val kept = db.mediaCleanupDao().getAll().single()
+        assertEquals(server, kept.server)
+        assertEquals(first.ciphertextSha256, kept.ciphertextSha256)
+        assertEquals("ab".repeat(32), kept.uploadKeyHex)
+        assertTrue(kept.nextAttemptAt <= kotlin.time.Clock.System.now(), "the old copy waits on a delay meant for sends under way")
+
+        // The next sweep deletes it with that key, and the record goes.
+        AttachmentSweeper(dao, "/media", { files.remove(it) }, deleteBlossom = { s, sha, key -> deleted += "$s $sha $key"; true }, stopTorrent = null, cleanups = db.mediaCleanupDao())
+            .sweep(kotlin.time.Clock.System.now())
+        assertEquals(listOf("$server ${first.ciphertextSha256} ${"ab".repeat(32)}"), deleted)
+        assertTrue(db.mediaCleanupDao().getAll().isEmpty())
+    }
+}

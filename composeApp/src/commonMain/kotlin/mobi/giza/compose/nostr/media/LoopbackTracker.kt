@@ -41,6 +41,11 @@ interface PeerSignalRelay {
     suspend fun sendAnswer(signal: PeerSignal, toPeerIdHex: String)
 }
 
+/** Hands a peer's signal to libtorrent. True when it got there. */
+fun interface SignalDelivery {
+    suspend fun deliver(signal: PeerSignal): Boolean
+}
+
 /**
  * A WebTorrent tracker that only this device's libtorrent talks to. docs/p2p-media-webtorrent.md, D4.
  *
@@ -59,7 +64,7 @@ class LoopbackTracker(
     private val relay: PeerSignalRelay,
     /** How often libtorrent announces, and so makes new offers for a torrent nobody answered. */
     private val announceIntervalSeconds: Int = DEFAULT_ANNOUNCE_INTERVAL_SECONDS,
-) {
+) : SignalDelivery {
     private val secret = Random.nextBytes(16).toHexKey()
     private val path = "/announce/$secret"
     private val mutex = Mutex()
@@ -100,7 +105,7 @@ class LoopbackTracker(
      * announced the torrent. False when no connection here announced it: an offer for a torrent
      * this device does not have, which is dropped (Phase 4).
      */
-    suspend fun deliver(signal: PeerSignal): Boolean {
+    override suspend fun deliver(signal: PeerSignal): Boolean {
         val session = mutex.withLock { announcers[signal.infoHashHex] } ?: return false
         val message = buildJsonObject {
             put("action", "announce")

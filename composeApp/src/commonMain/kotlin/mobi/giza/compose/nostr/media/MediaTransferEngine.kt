@@ -4,6 +4,9 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import mobi.giza.compose.database.dao.TorrentCleanupDao
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -38,7 +41,11 @@ class MediaTransferEngine(
     private val now: () -> Long = { kotlin.time.Clock.System.now().epochSeconds },
     /** A chat's members as they are now, for the relay to check each signal against. */
     currentMembers: suspend (chatRoomId: String) -> Set<HexKey>? = { null },
+    /** What this engine may be running, kept until each is stopped; null records nothing. */
+    torrents: TorrentCleanupDao? = null,
 ) : TorrentSeeder {
+
+    private val ledger = TorrentLedger(torrents) { kotlin.time.Instant.fromEpochSeconds(now()) }
 
     private val router = PeerSignalRouter()
     private val relay = NostrPeerSignalRelay(signer, router, publisher, now, currentMembers)
@@ -61,22 +68,36 @@ class MediaTransferEngine(
         transport?.close()
         transport = null
         tracker.stop()
+        ledger.allStopped()
     }
 
     override suspend fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>) {
         router.register(infoHashHex, chatRoomId, sender, members, now())
     }
 
-    override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String =
-        requireTransport().seed(torrentFile, directory, webSeeds)
+    override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String {
+        val infoHash = requireTransport().seed(torrentFile, directory, webSeeds)
+        // Added a moment ago; a process that dies in between takes the torrent with it.
+        try {
+            ledger.started(infoHash)
+        } catch (e: Throwable) {
+            withContext(NonCancellable) { runCatching { stopTorrent(infoHash, deleteFiles = false) } }
+            throw e
+        }
+        return infoHash
+    }
 
-    suspend fun fetch(infoHashHex: String, directory: String, webSeeds: List<String>, maxBytes: Long? = null) =
-        requireTransport().fetch(infoHashHex, directory, webSeeds, maxBytes)
+    suspend fun fetch(infoHashHex: String, directory: String, webSeeds: List<String>, maxBytes: Long? = null) {
+        val transport = requireTransport()
+        ledger.started(infoHashHex)
+        transport.fetch(infoHashHex, directory, webSeeds, maxBytes)
+    }
 
     override suspend fun unseed(infoHashHex: String) = stopTorrent(infoHashHex, deleteFiles = false)
 
+    /** Stops [infoHashHex]; the ledger forgets it only once that worked. */
     suspend fun stopTorrent(infoHashHex: String, deleteFiles: Boolean) {
-        transport?.stop(infoHashHex, deleteFiles)
+        ledger.stopping(infoHashHex) { transport?.stop(infoHashHex, deleteFiles) }
         relay.forget(infoHashHex)
     }
 

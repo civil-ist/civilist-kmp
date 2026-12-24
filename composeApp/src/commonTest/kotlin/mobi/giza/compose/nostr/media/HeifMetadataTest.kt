@@ -34,7 +34,13 @@ class HeifMetadataTest {
      * A HEIC file with an image, an Exif item and an XMP item. `iloc` version 0 puts every item in
      * `mdat`; version 1, with [exifInIdat], puts the Exif in `idat` by construction method 1.
      */
-    private fun heic(ilocVersion: Int, exifInIdat: Boolean = false): Built {
+    private fun heic(
+        ilocVersion: Int,
+        exifInIdat: Boolean = false,
+        exifDataReference: Int = 0,
+        exifOverImage: Boolean = false,
+        exifOverHeader: Boolean = false,
+    ): Built {
         val ftyp = box("ftyp", "heic".encodeToByteArray() + u32(0) + "mif1heic".encodeToByteArray())
         val hdlr = fullBox("hdlr", 0, u32(0) + "pict".encodeToByteArray() + ByteArray(12) + byteArrayOf(0))
         val iinf = fullBox("iinf", 0, u16(3) + infe(1, "hvc1") + infe(2, "Exif") + infe(3, "mime", "application/rdf+xml"))
@@ -43,10 +49,17 @@ class HeifMetadataTest {
         fun iloc(mdatBody: Int): ByteArray {
             // offset_size 4, length_size 4, base_offset_size 0, index_size 0
             val entries = mutableListOf<ByteArray>()
-            fun entry(id: Int, method: Int, offset: Int, length: Int) =
-                u16(id) + (if (ilocVersion == 1) u16(method) else byteArrayOf()) + u16(0) + u16(1) + u32(offset) + u32(length)
+            fun entry(id: Int, method: Int, offset: Int, length: Int, dataReference: Int = 0) =
+                u16(id) + (if (ilocVersion == 1) u16(method) else byteArrayOf()) + u16(dataReference) + u16(1) + u32(offset) + u32(length)
             entries += entry(1, 0, mdatBody, image.size)
-            entries += if (exifInIdat) entry(2, 1, 0, exif.size) else entry(2, 0, mdatBody + image.size, exif.size)
+            entries += when {
+                exifInIdat -> entry(2, 1, 0, exif.size)
+                // Offsets into another file, which here happen to land on the image.
+                exifDataReference != 0 -> entry(2, 0, mdatBody, exif.size, exifDataReference)
+                exifOverImage -> entry(2, 0, mdatBody + 10, exif.size)
+                exifOverHeader -> entry(2, 0, 0, exif.size)
+                else -> entry(2, 0, mdatBody + image.size, exif.size)
+            }
             entries += entry(3, 0, mdatBody + image.size + (if (exifInIdat) 0 else exif.size), xmp.size)
             return fullBox("iloc", ilocVersion, byteArrayOf(0x44, 0x00) + u16(3) + entries.reduce { a, b -> a + b })
         }
@@ -101,5 +114,25 @@ class HeifMetadataTest {
         val broken = heic(ilocVersion = 0).bytes.copyOf(60)
         assertContentEquals(broken, MediaSanitizer.stripMetadata(broken, "image/heic"))
         assertContentEquals(image, MediaSanitizer.stripMetadata(image, "image/heic"))
+    }
+
+    @Test
+    fun `an Exif item in another file is not followed into this one - the image is left whole`() {
+        val built = heic(ilocVersion = 0, exifDataReference = 1)
+        val clean = MediaSanitizer.stripMetadata(built.bytes, "image/heic")
+        assertContentEquals(built.bytes.sliceArray(built.image), clean.sliceArray(built.image), "an external item's offsets were taken as this file's")
+    }
+
+    @Test
+    fun `an Exif item whose bytes overlap the image is not overwritten`() {
+        val built = heic(ilocVersion = 0, exifOverImage = true)
+        val clean = MediaSanitizer.stripMetadata(built.bytes, "image/heic")
+        assertContentEquals(built.bytes.sliceArray(built.image), clean.sliceArray(built.image), "the image was overwritten")
+    }
+
+    @Test
+    fun `an Exif item that points outside mdat - into the file's own boxes - is not overwritten`() {
+        val built = heic(ilocVersion = 0, exifOverHeader = true)
+        assertContentEquals(built.bytes, MediaSanitizer.stripMetadata(built.bytes, "image/heic"))
     }
 }

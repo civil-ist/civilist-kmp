@@ -1432,12 +1432,21 @@ abstract class MarmotOutboundDao(
     /**
      * Whether a change to [localChatRoom]'s media policy, proposed at [group]'s epoch, is still
      * waiting for the group's signature: a proposal whose pending state sets the media component
-     * to other than it now says.
+     * to other than it now says, and whose signing session is still going.
+     *
+     * A proposal whose session failed, or is gone, will never be signed, so it waits for nothing.
+     * It is marked stale here, and the person can propose again.
      */
-    private suspend fun mediaChangeAwaitsSignature(localChatRoom: LocalChatRoom, group: MlsGroup): Boolean {
+    internal suspend fun mediaChangeAwaitsSignature(localChatRoom: LocalChatRoom, group: MlsGroup): Boolean {
         val now = group.currentGroupState().encryptedMedia?.encode()
         return database.governanceProposalDao().getForRoom(localChatRoom.chatRoom.id)
             .filter { it.stage == GovernanceProposalStage.SIGNING && it.epoch == group.epoch }
+            .filter { proposal ->
+                val session = database.frostSigningSessionDao().getSessionById(proposal.frostSigningSessionId)
+                val signing = session != null && session.stage != FrostSigningStage.FAILED
+                if (!signing) database.governanceProposalDao().markStaleIfSigning(proposal.id, Clock.System.now())
+                signing
+            }
             .any { proposal ->
                 val pending = runCatching {
                     MlsGroup.restore(

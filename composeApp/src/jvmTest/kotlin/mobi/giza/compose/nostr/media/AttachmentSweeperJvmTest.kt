@@ -97,6 +97,89 @@ class AttachmentSweeperJvmTest {
     }
 
     @Test
+    fun `past the seeding cap, a torrent that will not stop or a file that will not go keeps its seeding end - for the next sweep`() = runBlocking {
+        room()
+        val dao = db.chatAttachmentDao()
+        dao.upsert(attachment('g', own = true, expires = null, seedingEnds = now))
+        val g = "g".repeat(64)
+
+        // The torrent will not stop.
+        var stopFails = true
+        var deleteFails = false
+        fun flaky() = AttachmentSweeper(
+            attachments = dao, directory = "/media",
+            deleteFile = { if (deleteFails) error("busy") else deleted += it },
+            deleteBlossom = null,
+            stopTorrent = { infoHash -> if (stopFails) error("libtorrent said no") else stopped += infoHash },
+        )
+        assertEquals(0, flaky().sweep(now).stoppedSeeding)
+        assertEquals(now, dao.getByMessage(g).single().seedingEndsAt, "a stop that failed was taken as done")
+
+        // A writer holds the ciphertext.
+        stopFails = false
+        MediaFileClaims.holding(listOf("/media/$g")) { flaky().sweep(now) }
+        assertEquals(now, dao.getByMessage(g).single().seedingEndsAt, "a file a writer held was taken as deleted")
+
+        // The file will not delete.
+        deleteFails = true
+        flaky().sweep(now)
+        assertEquals(now, dao.getByMessage(g).single().seedingEndsAt, "a delete that failed was taken as done")
+
+        // Then it all goes, and only then is the seeding end cleared.
+        deleteFails = false
+        assertEquals(1, flaky().sweep(now).stoppedSeeding)
+        assertNull(dao.getByMessage(g).single().seedingEndsAt)
+        assertEquals(listOf("/media/$g"), deleted)
+    }
+
+    @Test
+    fun `a torrent whose stop failed is recorded - and the sweeper stops it once nothing wants it`() = runBlocking {
+        room()
+        val torrents = db.torrentCleanupDao()
+        val ledger = TorrentLedger(torrents) { now }
+        val sweeper = AttachmentSweeper(db.chatAttachmentDao(), "/media", { deleted += it }, null, { stopped += it }, torrents = torrents)
+
+        // Started and stopped cleanly: nothing left.
+        ledger.started("A".repeat(40))
+        ledger.stopping("a".repeat(40)) { }
+        assertTrue(torrents.getAll().isEmpty())
+
+        // A send's undo whose stop fails, and a fetch's whose stop is cancelled under it.
+        ledger.started("b".repeat(40))
+        runCatching { ledger.stopping("b".repeat(40)) { error("libtorrent said no") } }
+        ledger.started("c".repeat(40))
+        runCatching { ledger.stopping("c".repeat(40)) { throw kotlinx.coroutines.CancellationException("cancelled") } }
+        assertEquals(setOf("b".repeat(40), "c".repeat(40)), torrents.getDue(now).map { it.infoHash }.toSet(), "not due at once")
+
+        assertEquals(2, sweeper.sweep(now).torrentsStopped)
+        assertEquals(setOf("b".repeat(40), "c".repeat(40)), stopped.toSet())
+        assertTrue(torrents.getAll().isEmpty())
+    }
+
+    @Test
+    fun `a torrent just started, or one an attachment still wants, is left running`() = runBlocking {
+        room()
+        val torrents = db.torrentCleanupDao()
+        val ledger = TorrentLedger(torrents) { now }
+        val sweeper = AttachmentSweeper(db.chatAttachmentDao(), "/media", { deleted += it }, null, { stopped += it }, torrents = torrents)
+
+        // A send under way: seeded, its row not yet written.
+        ledger.started("d".repeat(40))
+        sweeper.sweep(now)
+        assertTrue(stopped.isEmpty(), "stopped a send's torrent before its row could be written")
+
+        // Long after, a row seeding it and a row still to fetch another keep theirs; a third, nobody's, stops.
+        db.chatAttachmentDao().upsert(attachment('d', own = true, expires = null, seedingEnds = now + kotlin.time.Duration.parse("1d")))
+        db.chatAttachmentDao().upsert(attachment('e', own = false, expires = null, seedingEnds = null).copy(state = ChatAttachment.State.PENDING))
+        ledger.started("e".repeat(40))
+        ledger.started("f".repeat(40))
+        val later = now + kotlin.time.Duration.parse("2h")
+        sweeper.sweep(later)
+        assertEquals(listOf("f".repeat(40)), stopped)
+        assertEquals(setOf("d".repeat(40), "e".repeat(40)), torrents.getAll().map { it.infoHash }.toSet())
+    }
+
+    @Test
     fun `the server is the blob URL without its hash`() {
         val hash = "a".repeat(64)
         assertEquals("https://b.example", AttachmentSweeper.serverOf("https://b.example/$hash", hash))

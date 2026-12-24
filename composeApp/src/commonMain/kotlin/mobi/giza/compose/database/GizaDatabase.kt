@@ -44,6 +44,7 @@ import mobi.giza.compose.database.dao.ChatMessageDao
 import mobi.giza.compose.database.dao.ChatMessageNostrEventRelationDao
 import mobi.giza.compose.database.dao.ChatAttachmentDao
 import mobi.giza.compose.database.dao.MediaCleanupDao
+import mobi.giza.compose.database.dao.TorrentCleanupDao
 import mobi.giza.compose.database.dao.ChatReactionDao
 import mobi.giza.compose.database.dao.ChatRoomDao
 import mobi.giza.compose.database.dao.ConnectionDao
@@ -113,6 +114,7 @@ import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRel
 import mobi.giza.compose.database.model.ChatMessageNostrEventRelation
 import mobi.giza.compose.database.model.ChatAttachment
 import mobi.giza.compose.database.model.MediaCleanup
+import mobi.giza.compose.database.model.TorrentCleanup
 import mobi.giza.compose.database.model.ChatReaction
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.Confederation
@@ -262,6 +264,7 @@ internal class DeliveryReceiptDispatchRegistry {
         ChatMessageNostrEventRelation::class,
         ChatAttachment::class,
         MediaCleanup::class,
+        TorrentCleanup::class,
         ChatReaction::class,
         ChatRoom::class,
         Confederation::class,
@@ -1172,6 +1175,7 @@ abstract class GizaDatabase: RoomDatabase() {
     abstract fun chatAttachmentDao(): ChatAttachmentDao
 
     abstract fun mediaCleanupDao(): MediaCleanupDao
+    abstract fun torrentCleanupDao(): TorrentCleanupDao
 
     abstract fun chatReactionDao(): ChatReactionDao
 

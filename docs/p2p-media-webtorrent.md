@@ -1042,3 +1042,29 @@ caption goes as the message after it, since kind 15 has nowhere for words; and a
 digits alone is read as hex, since every hex digit is a base64 character too. A file a receiver
 fetched from Blossom and seeds again names no web seed either (D5).
 
+Two reviews against `0c8f4c23` found seven more, and blank lines left at the end of nine files:
+
+- **A removal and a signal crossing.** The relay read the roster, then sent or delivered, and a
+  commit could land between the two. Every effect now runs through `MembershipFence`, by room and
+  by the person it concerns: a wrap's publication, and a peer's signal handed to the tracker. The
+  one place a commit's membership lands, `processGroupMembershipChanges`, tells the fence the room's
+  members before it writes them. That call returns only once any effect for someone removed has been cancelled
+  and has finished. No effect for them starts afterwards. The sibling-room materializer does the same.
+- **A re-key's old copies.** The swap that deletes the old rows records their Blossom copies in
+  `MediaCleanup`, with their keys, due at once, in the same transaction. A process that dies before
+  the clean-up after it still leaves the sweeper what it needs.
+- **The seeding cap.** A row's seeding end is cleared only once its torrent has stopped and its
+  ciphertext is gone, or kept for another attachment. A stop or delete that fails, or a file a
+  writer holds, leaves it set, and the next sweep tries again.
+- **A torrent's stop.** The engine records each torrent it starts in `TorrentCleanup` and forgets it
+  only once a stop succeeds. A send, fetch or re-key whose own stop fails, or is cancelled, leaves
+  the record due; the sweeper stops any recorded torrent no live row wants running. A torrent does
+  not outlive the process, so the record matters for one that is still running.
+- **The size limit.** A sender may send 25 MiB of plaintext, and every fetch was capped at 25 MiB of
+  ciphertext, which the cipher's 16-byte tag puts over. Fetches are capped at the plaintext limit
+  plus that tag now.
+- **HEIF items elsewhere.** An `iloc` entry with a nonzero `data_reference_index` is in another file,
+  and its offsets mean nothing in this one. Such a file goes as it is, as does one whose metadata
+  item lies outside `mdat` or `idat`, or overlaps another item's bytes.
+- **A media proposal whose signing failed.** It will never be signed, so it no longer blocks
+  another: the guard counts only proposals whose session is still going, and marks the rest stale.

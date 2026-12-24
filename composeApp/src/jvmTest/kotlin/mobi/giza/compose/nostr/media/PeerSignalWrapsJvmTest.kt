@@ -146,4 +146,3 @@ class PeerSignalWrapsJvmTest {
         assertTrue(sentTo.isEmpty())
     }
 }
-

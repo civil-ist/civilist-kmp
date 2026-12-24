@@ -99,6 +99,7 @@ class MediaRuntime(
                 directory = directory,
                 scope = scope,
                 currentMembers = ::currentMembersOf,
+                torrents = database.torrentCleanupDao(),
             )
             try {
                 started.start()
@@ -234,6 +235,7 @@ class MediaRuntime(
                 stopTorrent = { engine.stopTorrent(it, deleteFiles = false) },
             ),
             groupFor = { database.marmotEngine.groupFor(it) },
+            now = now,
         )
         AttachmentEpochs.epochMoved.collect { innerEventId ->
             runCatching { rekeyer.rekey(innerEventId) }.onFailure {
@@ -273,7 +275,7 @@ class MediaRuntime(
     private suspend fun fetchHeld(engine: MediaTransferEngine, attachment: ChatAttachment, context: FetchContext) {
             AttachmentFetcher(
                 seeder = engine,
-                fetchTorrent = { infoHash, dir, webSeeds -> engine.fetch(infoHash, dir, webSeeds, maxBytes = MediaLifetimes.AUTO_FETCH_MAX_BYTES) },
+                fetchTorrent = { infoHash, dir, webSeeds -> engine.fetch(infoHash, dir, webSeeds, maxBytes = MediaLifetimes.AUTO_FETCH_MAX_CIPHERTEXT_BYTES) },
                 httpGet = ::httpGet,
                 readFile = ::readFile,
                 writeFile = ::writeFile,

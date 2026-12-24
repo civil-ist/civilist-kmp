@@ -5,6 +5,7 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import mobi.giza.compose.database.dao.ChatAttachmentDao
 import mobi.giza.compose.database.dao.MediaCleanupDao
+import mobi.giza.compose.database.dao.TorrentCleanupDao
 import mobi.giza.compose.database.model.ChatAttachment
 import mobi.giza.compose.database.model.MediaCleanup
 
@@ -28,7 +29,9 @@ import mobi.giza.compose.database.model.MediaCleanup
  * A Blossom copy a server will not delete yet is kept in [cleanups] with its key, and asked about
  * again, further apart each time, for as long as it takes: the row can go with its files without
  * the key going with it. The same pass deletes a copy recorded there that no live row names, which
- * is what a send or a re-key that failed after its upload leaves.
+ * is what a send or a re-key that failed after its upload leaves. Likewise a torrent the engine
+ * recorded in [torrents] that no live row wants running is stopped: what a send, a fetch or a
+ * re-key whose own stop failed leaves.
  */
 class AttachmentSweeper(
     private val attachments: ChatAttachmentDao,
@@ -44,6 +47,8 @@ class AttachmentSweeper(
     private val listFiles: (suspend (directory: String) -> List<Pair<String, Long>>)? = null,
     /** Blossom copies still to delete; null where there is no database to keep them in. */
     private val cleanups: MediaCleanupDao? = null,
+    /** Torrents the engine may be running ([TorrentLedger]); null where there is no database. */
+    private val torrents: TorrentCleanupDao? = null,
 ) {
     private val logger = Logger.withTag("AttachmentSweeper")
 
@@ -53,8 +58,10 @@ class AttachmentSweeper(
         val blossomDeleted: Int = 0,
         val deletedWithRoom: Int = 0,
         val orphansDeleted: Int = 0,
+        /** Torrents the engine recorded that nothing wanted running any more, stopped. */
+        val torrentsStopped: Int = 0,
     ) {
-        val isEmpty: Boolean get() = expired == 0 && stoppedSeeding == 0 && deletedWithRoom == 0 && orphansDeleted == 0
+        val isEmpty: Boolean get() = expired == 0 && stoppedSeeding == 0 && deletedWithRoom == 0 && orphansDeleted == 0 && torrentsStopped == 0
     }
 
     /** What [remove] did: Blossom copies deleted, and rows kept to be tried again. */
@@ -71,28 +78,33 @@ class AttachmentSweeper(
         val removal = remove(expired + inDeletedRooms + retried, now)
 
         val removedKeys = goingKeys + retried.map(::key)
-        val stopped = attachments.getSeedingEnded(now).filter { key(it) !in removedKeys }
-        stopped.forEach { attachment ->
-            attachments.stopSeeding(attachment.messageEventId, attachment.position)
+        // The seeding end is cleared only once the torrent has stopped and its ciphertext is gone,
+        // or is kept for another attachment: until then the row is what asks again next pass.
+        val stopped = attachments.getSeedingEnded(now).filter { key(it) !in removedKeys }.filter { attachment ->
             val stillSeeded = attachment.infoHash?.let { infoHash ->
                 attachments.getByInfoHash(infoHash).any { other -> other.seedingEndsAt?.let { it > now } == true }
             } == true
-            if (!stillSeeded) stopAndClear(attachment)
+            val done = stillSeeded || stopAndClear(attachment)
+            if (done) attachments.stopSeeding(attachment.messageEventId, attachment.position)
+            done
         }
 
         val orphans = sweepOrphans(now)
         val cleanedUp = sweepCleanups(now)
+        val torrentsStopped = sweepTorrents(now)
         val swept = Swept(
             expired = expired.size,
             stoppedSeeding = stopped.size,
             blossomDeleted = removal.blossomDeleted + cleanedUp,
             deletedWithRoom = inDeletedRooms.size,
             orphansDeleted = orphans,
+            torrentsStopped = torrentsStopped,
         )
         if (!swept.isEmpty) {
             logger.i {
                 "Swept ${swept.expired} expired attachment(s) and ${swept.deletedWithRoom} in deleted rooms, " +
-                    "stopped seeding ${swept.stoppedSeeding}, deleted ${swept.orphansDeleted} file(s) no row named"
+                    "stopped seeding ${swept.stoppedSeeding} and ${swept.torrentsStopped} torrent(s) nothing wanted, " +
+                    "deleted ${swept.orphansDeleted} file(s) no row named"
             }
         }
         return swept
@@ -137,6 +149,8 @@ class AttachmentSweeper(
                 }
                 if (deleted) {
                     blossomDeleted += 1
+                    // A re-key records the copy before its row goes; the copy is gone now.
+                    runCatching { cleanups?.delete(server, attachment.ciphertextSha256) }.onFailure { if (it is CancellationException) throw it }
                 } else {
                     blossomGone = keepForLater(server, attachment.ciphertextSha256, attachment.blossomUploadKeyHex, now)
                 }
@@ -204,6 +218,39 @@ class AttachmentSweeper(
         return deleted
     }
 
+    /**
+     * Torrents the engine recorded and is due to be asked about: stopped unless a live attachment
+     * still wants them running, in which case that attachment's own end stops them. A stop that
+     * fails leaves the record, due again a while later. Returns the torrents stopped.
+     */
+    private suspend fun sweepTorrents(now: Instant): Int {
+        val store = torrents ?: return 0
+        var count = 0
+        for (record in runCatching { store.getDue(now) }.getOrDefault(emptyList())) {
+            if (store.countWanting(record.infoHash, now) > 0) {
+                store.upsert(record.copy(nextAttemptAt = Instant.fromEpochSeconds(now.epochSeconds + ORPHAN_AGE_SECONDS)))
+                continue
+            }
+            val ok = try {
+                stopTorrent?.invoke(record.infoHash)
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logger.w("Could not stop torrent ${record.infoHash.take(8)}…; trying again later: ${e.message}")
+                false
+            }
+            if (ok) {
+                // No engine running means no torrent running: the record is done with either way.
+                store.delete(record.infoHash)
+                count += 1
+            } else {
+                store.upsert(record.copy(nextAttemptAt = Instant.fromEpochSeconds(now.epochSeconds + ORPHAN_AGE_SECONDS)))
+            }
+        }
+        return count
+    }
+
     /** The torrent and files [attachment] has that no other attachment, not itself going, uses. Throws when one will not delete. */
     private suspend fun deleteOwnFiles(attachment: ChatAttachment) {
         val id = attachment.messageEventId
@@ -254,20 +301,28 @@ class AttachmentSweeper(
         return deleted
     }
 
-    /** Stops the torrent, if any, and deletes its ciphertext, which is all a torrent keeps on disk. */
-    private suspend fun stopAndClear(attachment: ChatAttachment) {
-        attachment.infoHash?.let { infoHash -> runCatching { stopTorrent?.invoke(infoHash) } }
-        directory?.let { dir ->
-            val ciphertext = "$dir/${attachment.ciphertextSha256}"
-            MediaFileClaims.ifUnclaimed(ciphertext) {
-                // Still seeded for another attachment, or about to be fetched for one: kept.
-                val wanted = attachments.getByInfoHash(attachment.infoHash ?: "").any { other ->
-                    other.removalStartedAt == null && !(other.messageEventId == attachment.messageEventId && other.position == attachment.position) &&
-                        (other.seedingEndsAt != null || other.state != ChatAttachment.State.AVAILABLE)
-                }
-                if (!wanted) runCatching { deleteFile(ciphertext) }
+    /**
+     * Stops the torrent, if any, and deletes its ciphertext, which is all a torrent keeps on disk.
+     * Whether both are done: false when the torrent would not stop, the file would not delete, or
+     * a writer held the file, and the next pass is to try again.
+     */
+    private suspend fun stopAndClear(attachment: ChatAttachment): Boolean {
+        val stoppedTorrent = attachment.infoHash?.let { infoHash ->
+            runCatching { stopTorrent?.invoke(infoHash) }.onFailure { if (it is CancellationException) throw it }.isSuccess
+        } ?: true
+        // A torrent still running keeps its file until it stops: the next pass does both.
+        if (!stoppedTorrent) return false
+        val dir = directory ?: return true
+        val ciphertext = "$dir/${attachment.ciphertextSha256}"
+        val cleared = MediaFileClaims.ifUnclaimed(ciphertext) {
+            // Still seeded for another attachment, or about to be fetched for one: kept.
+            val wanted = attachments.getByInfoHash(attachment.infoHash ?: "").any { other ->
+                other.removalStartedAt == null && !(other.messageEventId == attachment.messageEventId && other.position == attachment.position) &&
+                    (other.seedingEndsAt != null || other.state != ChatAttachment.State.AVAILABLE)
             }
-        }
+            wanted || runCatching { deleteFile(ciphertext) }.onFailure { if (it is CancellationException) throw it }.isSuccess
+        } == true
+        return cleared
     }
 
     companion object {

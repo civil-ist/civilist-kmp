@@ -197,4 +197,3 @@ class BlossomCopies(
         if (uploader.delete(copy.server, ciphertextSha256Hex, copy.uploadKeyHex)) cleanups.delete(copy.server, ciphertextSha256Hex)
     }
 }
-

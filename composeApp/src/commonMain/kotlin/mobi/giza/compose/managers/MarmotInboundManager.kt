@@ -148,6 +148,9 @@ object MarmotInboundManager {
             relayHint = mlsGroup.roomRelays().firstOrNull()
         )
         val committedGroupMembersPublicKeys = commitedGroupMembers.map { it.participantPublicKey }
+        // Before anything is written: from here nobody the commit removed gets a peer signal for
+        // this room's files, or has theirs heard, and any already under way is cut short.
+        mobi.giza.compose.nostr.media.MembershipFence.shared.membersAre(localChatRoom.chatRoom.id, committedGroupMembersPublicKeys)
         val excludedParticipants = localChatRoom.localParticipants.filter { localParticipant ->
             committedGroupMembersPublicKeys.contains(localParticipant.participant.participantPublicKey).not()
         }.map { localParticipant ->

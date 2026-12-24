@@ -261,4 +261,3 @@ class AttachmentReceivingJvmTest {
         assertEquals(listOf(record.infoHash), seeder.unseeded, "a torrent for a deleted attachment is still seeded")
     }
 }
-

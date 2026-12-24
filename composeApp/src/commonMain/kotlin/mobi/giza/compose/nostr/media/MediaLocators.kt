@@ -96,8 +96,21 @@ object MediaLifetimes {
     /** The seeding cap for a message that never expires. Proposed, and waiting on a decision (Phase 0, check 11). */
     const val SEEDING_CAP_SECONDS: Long = 30 * DisappearingMessages.DAY
 
-    /** Larger attachments wait for a tap. Proposed, and waiting on a decision (Phase 0, check 11). */
+    /**
+     * Larger attachments wait for a tap. Proposed, and waiting on a decision (Phase 0, check 11).
+     * A plaintext size: what a sender may send.
+     */
     const val AUTO_FETCH_MAX_BYTES: Long = 25L * 1024 * 1024
+
+    /** What either cipher adds to a file: the AEAD's tag, ChaCha20-Poly1305's or AES-GCM's. Nothing is padded. */
+    const val CIPHER_OVERHEAD_BYTES: Long = 16
+
+    /**
+     * The most ciphertext a receiver takes without a tap: the largest file a sender may send,
+     * encrypted. Every fetch is capped at this, not at [AUTO_FETCH_MAX_BYTES], or a file at the
+     * limit would be sent and then refused by everyone it was sent to.
+     */
+    const val AUTO_FETCH_MAX_CIPHERTEXT_BYTES: Long = AUTO_FETCH_MAX_BYTES + CIPHER_OVERHEAD_BYTES
 
     /**
      * When this device stops seeding: the message's expiry, or the cap after it was sent,
