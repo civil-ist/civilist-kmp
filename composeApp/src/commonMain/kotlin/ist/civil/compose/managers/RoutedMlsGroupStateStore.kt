@@ -79,7 +79,7 @@ class RoutedMlsGroupStateStore(
     }
 
     internal class ScopedRestoreContext(
-        val groupIds: Set<String>,
+        val groupIds: Set<String>? = null,
     ) : AbstractCoroutineContextElement(Key) {
         private val lock = PlatformLock()
         private val loadedState = mutableSetOf<String>()
@@ -370,7 +370,7 @@ class RoutedMlsGroupStateStore(
 
     override suspend fun listGroups(): List<String> {
         checkActive()
-        coroutineContext[ScopedRestoreContext]?.let { return it.groupIds.toList() }
+        coroutineContext[ScopedRestoreContext]?.groupIds?.let { return it.toList() }
         val roomGroups = database.chatRoomDao()
             .getChatRoomIdsWithMlsStateForOwner(ownerPublicKey)
             .map { chatRoomId -> database.marmotRoutingDao().activeRoutingIdFor(chatRoomId) }
@@ -425,6 +425,11 @@ class RoutedMlsGroupStateStore(
         return try {
             beforeLoadSenderRatchetForTest?.invoke(nostrGroupId)
             val bytes = readRoute(nostrGroupId)?.loadSenderRatchet(nostrGroupId)
+            if (bytes != null) {
+                require(com.vitorpamplona.mls.group.OwnSenderRatchet.decodeTlsOrNull(bytes) != null) {
+                    "Malformed sender ratchet record for $nostrGroupId"
+                }
+            }
             scopedCtx?.recordRatchetLoaded(nostrGroupId)
             bytes
         } catch (t: Throwable) {

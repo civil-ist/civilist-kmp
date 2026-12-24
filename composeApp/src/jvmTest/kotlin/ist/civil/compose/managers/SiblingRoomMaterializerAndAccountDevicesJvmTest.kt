@@ -5549,6 +5549,11 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             assertNotNull(dev2.engine.groupManager.getGroup(routingId))
             val restoredRatchet = assertNotNull(OwnSenderRatchet.decodeTlsOrNull(assertNotNull(dev2.engine.store.loadSenderRatchet(routingId))))
             assertEquals(expectedGen, restoredRatchet.applicationGeneration)
+            assertEquals(
+                expectedGen,
+                assertNotNull(dev2.engine.groupManager.getGroup(routingId)!!.exportOwnSenderRatchet()).applicationGeneration,
+                "live restored group must carry the persisted sender-ratchet generation",
+            )
             assertTrue(dev2.engine.groupManager.retainedExporterSecrets(routingId).any { it.contentEquals(epoch0Exporter) })
             assertContentEquals(delayedPlaintext, assertNotNull(dev2.engine.groupManager.decryptOrNull(routingId, delayedCiphertext)).content)
             assertTrue(dev2.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(routingId))
@@ -5698,6 +5703,88 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             // Retry must still reconcile subscriptions even though pending reload IDs are already empty.
             dev2.engine.ensureRestored()
             assertTrue(dev2.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(routingId))
+        } finally {
+            JvmKeyStore.lock()
+            dbDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `cold-start ensureRestored evicts partial groups on ratchet read failure and malformed ratchet bytes`() = runBlocking {
+        val dbDir = Files.createTempDirectory("cold-start-ratchet-gate").toFile()
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock("cold-start-ratchet-gate-test".toCharArray(), dbDir)
+        try {
+            val creator = KeyPair()
+            val owner = creator.pubKey.toHexKey()
+            val dev = Device(creator, dbDir = dbDir)
+            seedOwnerProfile(dev.db, owner, "ColdStartRatchetOwner")
+
+            val roomId = "e4".repeat(32)
+            val created = MarmotGroupFactory.create(
+                creator = creator,
+                roomId = roomId,
+                name = "Cold Start Ratchet Room",
+                description = null,
+                adminPublicKeys = listOf(owner),
+                relays = listOf("wss://relay.invalid"),
+                profile = MarmotProfile.CURRENT,
+            )
+            val routingId = created.routingId
+            val epoch0Bytes = created.group.saveState().encodeTls()
+            assertTrue(SiblingRoomMaterializer.materialize(dev.db, owner, routingId, epoch0Bytes))
+
+            val epoch0Sender = MlsGroup.restore(MlsGroupState.decodeTls(epoch0Bytes), MarmotGroupPolicy)
+            val delayedPlaintext = "delayed-epoch-0-cold-start".encodeToByteArray()
+            val delayedCiphertext = epoch0Sender.encrypt(delayedPlaintext)
+
+            dev.boot("SeedColdStartRatchet")
+            val epoch0Exporter = dev.engine.groupManager.exporterSecret(routingId)
+            dev.engine.groupManager.commit(routingId)
+            dev.engine.groupManager.encryptForSend(routingId, """{"kind":9,"content":"advance-cold-ratchet"}""".encodeToByteArray())
+            val validRatchetBytes = assertNotNull(dev.engine.store.loadSenderRatchet(routingId))
+            val expectedGen = assertNotNull(OwnSenderRatchet.decodeTlsOrNull(validRatchetBytes)).applicationGeneration
+            val validRatchetRow = assertNotNull(dev.db.marmotSenderRatchetDao().forChatRoomId(roomId))
+
+            // (a) Transient sender-ratchet read failure during PRIMARY cold-start ensureRestored()
+            // must throw, evict the partial group, and leave retry ready to restore completely.
+            dev.db.close()
+            databases.remove(dev.db)
+            val dev2 = Device(creator, dbDir = dbDir)
+            val routedStore2 = dev2.engine.store as RoutedMlsGroupStateStore
+            var failColdRatchetOnce = true
+            routedStore2.beforeLoadSenderRatchetForTest = { id ->
+                if (failColdRatchetOnce && id.equals(routingId, ignoreCase = true)) {
+                    failColdRatchetOnce = false
+                    throw IllegalStateException("cold-start transient ratchet read failure")
+                }
+            }
+            assertTrue(runCatching { dev2.engine.ensureRestored() }.isFailure)
+            assertNull(dev2.engine.groupManager.getGroup(routingId), "cold-start partial group MUST be evicted on ratchet read failure")
+
+            dev2.engine.ensureRestored()
+            assertNotNull(dev2.engine.groupManager.getGroup(routingId))
+            assertEquals(
+                expectedGen,
+                assertNotNull(dev2.engine.groupManager.getGroup(routingId)!!.exportOwnSenderRatchet()).applicationGeneration,
+            )
+            assertTrue(dev2.engine.groupManager.retainedExporterSecrets(routingId).any { it.contentEquals(epoch0Exporter) })
+            assertContentEquals(delayedPlaintext, assertNotNull(dev2.engine.groupManager.decryptOrNull(routingId, delayedCiphertext)).content)
+
+            // (b) Malformed sender-ratchet bytes persisted in DB must fail closed on BOTH routed
+            // and non-routed RoomMlsGroupStateStore cold-start ensureRestored() calls.
+            dev2.db.marmotSenderRatchetDao().upsert(validRatchetRow.copy(record = byteArrayOf(0x01, 0x02, 0x03)))
+            dev2.db.close()
+            databases.remove(dev2.db)
+
+            val dev3 = Device(creator, dbDir = dbDir)
+            assertTrue(runCatching { dev3.engine.ensureRestored() }.isFailure)
+            assertNull(dev3.engine.groupManager.getGroup(routingId), "routed cold-start must evict group with malformed ratchet bytes")
+
+            val nonRoutedScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val nonRoutedEngine = MarmotEngine(database = dev3.db, scope = nonRoutedScope)
+            assertTrue(runCatching { nonRoutedEngine.ensureRestored() }.isFailure)
+            assertNull(nonRoutedEngine.groupManager.getGroup(routingId), "non-routed cold-start must evict group with malformed ratchet bytes")
         } finally {
             JvmKeyStore.lock()
             dbDir.deleteRecursively()

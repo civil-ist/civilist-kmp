@@ -523,7 +523,7 @@ class MarmotEngine(
                         preflightWriteCompleted = true
                     }
                 }
-                groupManager.restoreAll()
+                restoreGroupsVerified(targetGroupIds = null)
                 val activeGroups = groupManager.activeGroupIds()
                 if (manager != null) {
                     val expectedGroups = store.listGroups()
@@ -625,42 +625,50 @@ class MarmotEngine(
      * Full per-group restore reloading MLS state, sender ratchet, and retained epoch secrets
      * (unlike bare `adoptGroup`, which omits retained exporter epochs).
      */
-    private suspend fun restoreGroupFromStore(groupId: HexKey) {
-        beforePostRestoreGroupReloadForTest?.invoke(groupId)
-        if (store is RoutedMlsGroupStateStore) {
-            val restoreCtx = RoutedMlsGroupStateStore.ScopedRestoreContext(setOf(groupId))
-            var caught: Throwable? = null
-            try {
-                withContext(restoreCtx) {
-                    groupManager.restoreAll()
-                }
-            } catch (t: Throwable) {
-                caught = t
+    /**
+     * Full verified restore reloading MLS state, validated sender ratchet, and retained epoch
+     * secrets for [targetGroupIds] (or every persisted group when `null`). Evicts any partially
+     * loaded group on error/incompleteness so stale generations or missing recovery windows can
+     * never remain active in memory.
+     */
+    private suspend fun restoreGroupsVerified(targetGroupIds: Set<HexKey>?) {
+        val expectedIds = targetGroupIds ?: store.listGroups().toSet()
+        val restoreCtx = RoutedMlsGroupStateStore.ScopedRestoreContext(groupIds = targetGroupIds)
+        var firstFailure: Throwable? = null
+        try {
+            withContext(restoreCtx) {
+                groupManager.restoreAll()
             }
-            val failure = caught ?: restoreCtx.failureFor(groupId)
+        } catch (t: Throwable) {
+            firstFailure = t
+        }
+        for (groupId in expectedIds) {
+            val groupFailure = restoreCtx.failureFor(groupId)
             val expectedRetained = restoreCtx.expectedRetainedCount(groupId)
-            val hasLoadedGroup = groupManager.getGroup(groupId) != null
-            val hasExpectedRetained = !hasLoadedGroup ||
-                expectedRetained == 0 ||
-                groupManager.retainedExporterSecrets(groupId).size >= expectedRetained
-            val complete = failure == null &&
+            val loadedGroup = groupManager.getGroup(groupId)
+            val hasExpectedRetained = loadedGroup != null &&
+                (expectedRetained == 0 || groupManager.retainedExporterSecrets(groupId).size >= expectedRetained)
+            val complete = groupFailure == null &&
                 restoreCtx.isComplete(groupId) &&
-                hasLoadedGroup &&
+                loadedGroup != null &&
                 hasExpectedRetained
             if (!complete) {
-                if (groupManager.getGroup(groupId) != null) {
+                if (loadedGroup != null) {
                     withContext(NonCancellable + RoutedMlsGroupStateStore.InMemoryEvictionContext(groupId)) {
                         groupManager.removeGroupState(groupId)
                     }
                 }
-                throw failure ?: IllegalStateException("Marmot per-group restore incomplete for $groupId")
-            }
-        } else {
-            groupManager.restoreAll()
-            check(groupManager.getGroup(groupId) != null) {
-                "Marmot per-group restore failed for $groupId"
+                if (firstFailure == null) {
+                    firstFailure = groupFailure ?: IllegalStateException("Marmot restore incomplete for $groupId")
+                }
             }
         }
+        firstFailure?.let { throw it }
+    }
+
+    private suspend fun restoreGroupFromStore(groupId: HexKey) {
+        beforePostRestoreGroupReloadForTest?.invoke(groupId)
+        restoreGroupsVerified(targetGroupIds = setOf(groupId))
         inbound.trackGroup(groupId)
     }
 
