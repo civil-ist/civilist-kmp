@@ -536,8 +536,9 @@ phases that make them possible, and are marked as open here.
    (D11, item 4). The cold build, OpenSSL and libtorrent from source and Boost's download, took
    264 seconds here. A checkout without `local.properties` needs `ANDROID_HOME` for the
    existing `lightning-kmp-app` chain, as before.
-6. **Partly done, on emulators (2026-12-24).** See Phase 9: a desktop to an emulator connects; two
-   emulators on one machine do not, for a reason that is the machine's and not the design's.
+6. **Partly done, on emulators and a phone (2026-12-24).** See Phase 9: a desktop to an emulator
+   and to a phone connects, and an emulator to a phone; two emulators on one machine do not, for
+   a reason that is the machine's and not the design's. Cross-network NAT is still to run.
 7. **Open.** Relay behaviour needs events published to real DM relays, which waits for Phase 4's
    code and a person's go-ahead.
 8. **Open.** Range requests need a Blossom server chosen for a test.
@@ -887,8 +888,21 @@ both sides from a shared seed.
     candidates, and two on one Wi-Fi on their LAN addresses. What fails, without a TURN relay
     (D12), is a symmetric or carrier-grade NAT on both sides, and that is the web seed's to
     cover.
-- **Still to run:** a phone on mobile data against a device on Wi-Fi, which is the real
-  cross-NAT case; two phones on one Wi-Fi; the screens end to end; and White Noise.
+- **This machine to a phone (a moto g 5G 2024, Android 15, arm64) on the same Wi-Fi: works,** in
+  9 seconds. They paired on their LAN addresses.
+- **An emulator to that phone: works,** in 18 seconds. The emulator, behind its own NAT, reached
+  the phone's LAN address, and the phone answered through the emulator's mapping: the shape of
+  two phones on one Wi-Fi when one is behind a further NAT.
+- **What a peer learns.** Host candidates are every address a device has: this machine's answer
+  named its LAN address and seven Docker bridge addresses beside it. D12 says "your IP address";
+  it is all of them, and the disclosure should say so.
+- **Still to run:** a phone on another network, mobile data or another Wi-Fi, against a device
+  here, which is the real cross-NAT case; the screens end to end; and White Noise.
+
+The phone already had a Giza debug build with its owner's data, so the runs used a copy
+alongside it: `-Pgiza.debugApplicationIdSuffix=.p2p` builds `mobi.giza.android.p2p`, with its own
+storage, and `GIZA_P2P_TEST_PACKAGE=mobi.giza.android.p2p.test` points the driver at it. The copy
+was uninstalled afterwards, and the existing build was not touched.
 
 The emulators ran with `-read-only`, so nothing they were given outlives the run. `CLEARTEXT
 communication to 127.0.0.1 not permitted` came first: the app's network security policy refuses

@@ -320,7 +320,10 @@ android {
             signingConfigs.findByName("upload")?.let { signingConfig = it }
         }
         getByName("debug") {
-            applicationIdSuffix = ".debug"
+            // `-Pgiza.debugApplicationIdSuffix=.p2p` builds a debug app that installs beside the
+            // usual one, with its own storage, so a test can run on a phone without touching the
+            // build and data already there (docs/p2p-media-webtorrent.md, Phase 9).
+            applicationIdSuffix = providers.gradleProperty("giza.debugApplicationIdSuffix").getOrElse(".debug")
             versionNameSuffix = "-DEBUG"
         }
     }
@@ -684,5 +687,14 @@ tasks.register<JavaExec>("runUiDriver") {
     mainClass.set("mobi.giza.desktop.driver.DesktopUiDriverMainKt")
     providers.gradleProperty("giza.uiDriverArgs").orNull?.let { raw ->
         args(splitShellArgs(raw))
+    }
+}
+
+// P2pDeviceDriverJvmTest runs against the devices these name (docs/p2p-media-webtorrent.md,
+// Phase 9). Declared as inputs, so a run against other devices is not taken for an earlier one.
+tasks.withType<Test>().configureEach {
+    if (name == "jvmTest") {
+        inputs.property("gizaP2pDevices", providers.environmentVariable("GIZA_P2P_DEVICES").orElse(""))
+        inputs.property("gizaP2pTestPackage", providers.environmentVariable("GIZA_P2P_TEST_PACKAGE").orElse(""))
     }
 }
