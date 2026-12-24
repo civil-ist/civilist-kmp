@@ -160,6 +160,8 @@ interface NostrRepository {
 
     suspend fun unregisterLinkPreviewPublish(nostrEventId: HexKey, job: Job) = Unit
 
+    suspend fun markLinkPreviewBroadcastRevoked(nostrEventId: HexKey) = Unit
+
     /**
      * Final pre-socket consent fence for preview-bearing broadcasts. Non-preview events invoke
      * [send] directly; preview events run [send] inside the opt-out handoff guard or throw

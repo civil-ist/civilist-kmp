@@ -3382,8 +3382,12 @@ abstract class NostrDao(
      */
     @Transaction
     open suspend fun rescheduleBroadcastNostrEventRequests(broadcastNostrEventRequests: List<BroadcastNostrEventRequest>) {
+        val linkPreviewSettingsStore = mobi.giza.compose.database.repository.LinkPreviewSettingsStore(database)
         // Check if any previous chatMessageBroadcastNostrEventRequestRelationDao exists for this nostrEventId...
         broadcastNostrEventRequests.forEach { broadcastNostrEventRequest ->
+            if (linkPreviewSettingsStore.isBroadcastEventRevoked(broadcastNostrEventRequest.nostrEventId)) {
+                return@forEach
+            }
             val broadcastNostrEventRequestId = database.broadcastNostrEventRequestDao().upsert(
                 broadcastNostrEventRequest
             )

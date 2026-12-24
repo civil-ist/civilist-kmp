@@ -34,6 +34,7 @@ import com.vitorpamplona.quartz.nip31Alts.AltTag
 import com.vitorpamplona.quartz.nip50Search.SearchRelayListEvent
 import com.vitorpamplona.quartz.nip51Lists.relayLists.FavoriteRelayListEvent
 import mobi.giza.compose.database.GENESIS_AT
+import mobi.giza.compose.database.LinkPreviewRevokedException
 import mobi.giza.compose.database.dao.NostrEventDao
 import mobi.giza.compose.database.model.BroadcastNostrEventRequest
 import mobi.giza.compose.database.model.BroadcastStatus
@@ -854,7 +855,11 @@ class DatabaseNostrRepository(
         nostrEventId: HexKey,
         requestId: Long,
     ): Boolean {
-        if (!LinkPreviewSettingsStore(database).get(sender).generateLinkPreviews) {
+        val settingsStore = LinkPreviewSettingsStore(database)
+        if (settingsStore.isBroadcastEventRevoked(nostrEventId)) {
+            return false
+        }
+        if (!settingsStore.get(sender).generateLinkPreviews) {
             return false
         }
         if (requestId != 0L) {
@@ -869,7 +874,12 @@ class DatabaseNostrRepository(
         return true
     }
 
+    override suspend fun markLinkPreviewBroadcastRevoked(nostrEventId: HexKey) {
+        LinkPreviewSettingsStore(database).recordRevokedBroadcastEventInTx(nostrEventId)
+    }
+
     override suspend fun registerLinkPreviewPublish(nostrEventId: HexKey, job: Job, requestId: Long): Boolean {
+        if (LinkPreviewSettingsStore(database).isBroadcastEventRevoked(nostrEventId)) return false
         val sender = previewSenderForBroadcastEvent(nostrEventId) ?: return true
         return database.linkPreviewDispatchRegistry.register(nostrEventId, sender, job) {
             isLinkPreviewBroadcastAuthorized(sender, nostrEventId, requestId)
@@ -881,6 +891,9 @@ class DatabaseNostrRepository(
     }
 
     override suspend fun guardLinkPreviewSocketSend(nostrEventId: HexKey, requestId: Long, send: suspend () -> Unit) {
+        if (LinkPreviewSettingsStore(database).isBroadcastEventRevoked(nostrEventId)) {
+            throw LinkPreviewRevokedException(nostrEventId)
+        }
         val sender = previewSenderForBroadcastEvent(nostrEventId)
         if (sender == null) {
             send()

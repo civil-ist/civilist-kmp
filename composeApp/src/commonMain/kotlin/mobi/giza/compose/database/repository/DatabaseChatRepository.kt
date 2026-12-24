@@ -1495,10 +1495,12 @@ class DatabaseChatRepository(
 
         // A NIP-17 recipient may have announced relays since: their wrap goes there too. A Marmot
         // message's relays are the room's, and a new one is the room's business, not this message's.
+        val settingsStore = LinkPreviewSettingsStore(database)
         val attempts = database.broadcastNostrEventRequestDao().getByChatMessageId(chatMessageId)
         val added = database.chatMessageRecipientDao().getByChatMessageId(chatMessageId)
             .mapNotNull { recipient -> recipient.wrapNostrEventId?.let { recipient.recipientPublicKey to it } }
             .sumOf { (recipient, wrapId) ->
+                if (settingsStore.isBroadcastEventRevoked(wrapId)) return@sumOf 0
                 val tried = attempts.filter { it.nostrEventId == wrapId }.mapTo(HashSet()) { it.relayURL }
                 val announced = DmRelayRouting.extractVerifiedAnnouncedRelays(
                     database.nostrEventDao().getNostrEventsByPublicKeyAndKind(recipient, DmRelayListEvent.KIND),

@@ -1236,6 +1236,7 @@ class SynchronizationViewModel(
             beforeLinkPreviewRegisterForTest?.invoke(request.id)
             if (!nostrRepository.registerLinkPreviewPublish(request.nostrEventId, publishJob, requestId = request.id)) {
                 // A preview-bearing envelope sealed/encrypted before opt-out must not publish on reconnect.
+                nostrRepository.markLinkPreviewBroadcastRevoked(request.nostrEventId)
                 nostrRepository.broadcastProcessed(
                     request,
                     BroadcastStatus.REJECTED,
@@ -1285,6 +1286,9 @@ class SynchronizationViewModel(
                             BroadcastStatus.of(nostrPublishResult.error)
                         }
                         val reason = if (nostrPublishResult.error is LinkPreviewRevokedException) {
+                            nostrRepository.markLinkPreviewBroadcastRevoked(
+                                localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId
+                            )
                             "Link previews disabled"
                         } else {
                             nostrPublishResult.error?.message
