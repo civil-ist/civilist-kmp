@@ -536,7 +536,8 @@ phases that make them possible, and are marked as open here.
    (D11, item 4). The cold build, OpenSSL and libtorrent from source and Boost's download, took
    264 seconds here. A checkout without `local.properties` needs `ANDROID_HOME` for the
    existing `lightning-kmp-app` chain, as before.
-6. **Open.** Reachability needs devices (Phase 9).
+6. **Partly done, on emulators (2026-12-24).** See Phase 9: a desktop to an emulator connects; two
+   emulators on one machine do not, for a reason that is the machine's and not the design's.
 7. **Open.** Relay behaviour needs events published to real DM relays, which waits for Phase 4's
    code and a person's go-ahead.
 8. **Open.** Range requests need a Blossom server chosen for a test.
@@ -858,6 +859,41 @@ Run each pair from Phase 0's reachability check:
 - A NIP-17 room.
 - A file that outlives its sender being online.
 - A message that expires.
+
+#### First runs, on emulators (2026-12-24)
+
+`P2pDeviceDriverJvmTest` drives them. It is skipped unless `GIZA_P2P_DEVICES` names devices by adb
+serial, each with the debug app and its instrumentation installed. This machine runs a real Nostr
+relay, quartz's `NostrServer` behind a WebSocket, which the devices reach through `adb reverse`,
+so nothing is published anywhere else. Each device runs `P2pTransferDeviceRole`, which is
+skipped unless the driver gives it a role. What is real: the `MediaTransferEngine`, libtorrent
+and its WebRTC on each device, ICE through each device's own network, the STUN server, and
+gift-wrapped offers and answers through a relay that forwards ephemeral events and stores the
+rest. What is not: Giza's relay pool, its DM relays, and the screens. A file is 2 MB, made on
+both sides from a shared seed.
+
+- **This machine to an Android 36 x86_64 emulator: works.** The file arrived checked in 26
+  seconds, including starting the instrumentation. Every offer and answer went as an ephemeral
+  kind 21059, and none needed the stored fallback.
+- **One emulator to another on the same machine: does not connect.** The signalling works: each
+  side's offers and answers arrive. ICE finds no pair:
+  - Each emulator offers its virtual NIC's addresses (`10.0.2.15`, the same on both, and
+    `10.0.2.16` or `.17`) and an IPv6 site-local address. Each emulator's network is its own, so
+    none of these reaches the other.
+  - Each also offers a server-reflexive candidate, so STUN works from an emulator. Both have the
+    same public address, so a pair between them needs the router to hairpin UDP, which this
+    one does not.
+  - Two phones on different networks behind ordinary NATs would pair on their server-reflexive
+    candidates, and two on one Wi-Fi on their LAN addresses. What fails, without a TURN relay
+    (D12), is a symmetric or carrier-grade NAT on both sides, and that is the web seed's to
+    cover.
+- **Still to run:** a phone on mobile data against a device on Wi-Fi, which is the real
+  cross-NAT case; two phones on one Wi-Fi; the screens end to end; and White Noise.
+
+The emulators ran with `-read-only`, so nothing they were given outlives the run. `CLEARTEXT
+communication to 127.0.0.1 not permitted` came first: the app's network security policy refuses
+cleartext, rightly, so the role's relay client uses Ktor's CIO engine rather than the platform's
+OkHttp. libtorrent's own loopback tracker is native and is not affected.
 
 ## What this does not do
 
