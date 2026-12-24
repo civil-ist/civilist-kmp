@@ -60,6 +60,7 @@ import mobi.giza.compose.database.model.MarmotKeyPackage
 import mobi.giza.compose.database.model.MarmotRouting
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Profile
+import mobi.giza.compose.exceptions.MarmotConvergencePendingException
 import mobi.giza.compose.network.dto.RelayDTO
 import mobi.giza.compose.network.relays.EventPublishTransport
 import mobi.giza.compose.network.relays.NostrPublishResult
@@ -1434,13 +1435,19 @@ class DeviceGroupOutboxDrainJvmTest {
         }
         withTimeout(5_000) { enteredFollowThrough.await() }
 
+        val job2EnteredLockAttempt = CompletableDeferred<Unit>()
+        b.engine.afterStateTransitionEntryCheckForTest = {
+            job2EnteredLockAttempt.complete(Unit)
+        }
         val job2Completed = CompletableDeferred<Unit>()
         val job2 = launch(Dispatchers.Default) {
             b.engine.processGroupEvent(competingEvent)
             job2Completed.complete(Unit)
         }
+        withTimeout(5_000) { job2EnteredLockAttempt.await() }
         delay(150L)
         assertFalse(job2Completed.isCompleted, "Competing processGroupEvent must wait for settlement follow-through")
+        b.engine.afterStateTransitionEntryCheckForTest = null
 
         releaseFollowThrough.complete(Unit)
         withTimeout(5_000) {
@@ -1521,5 +1528,125 @@ class DeviceGroupOutboxDrainJvmTest {
         assertEquals(LocalOutboundGate.DISBANDING, w2.engine.gate.outboundGate(roomWait))
         w2.engine.awaitDrained()
         w2.db.close()
+    }
+
+    @Test
+    fun twoGroupRollbackPreservesUnrelatedOpenPassUntilDrainThenResetsRolledBackGroup() = runBlocking<Unit> {
+        val dir = Files.createTempDirectory("giza-dg-two-group-rollback").toFile()
+        val peerA = Device(KeyPair())
+        val peerB = Device(KeyPair())
+        val b = Device(KeyPair(), database = openPersistentDb(dir))
+        peerA.engine.ensureRestored()
+        peerB.engine.ensureRestored()
+        b.engine.ensureRestored()
+        peerA.allowAck = true
+        peerB.allowAck = true
+        b.allowAck = true
+
+        val relay = RelayUrlNormalizer.normalize("wss://relay.invalid")
+        val groupA = "eb".repeat(32)
+        val groupB = "ec".repeat(32)
+        val groupC = "ed".repeat(32)
+
+        b.engine.convergenceSettleTickMsForTest = 60_000L
+        setupDisbandRaceRoom(peerA, b, groupA)
+
+        // Ordinary room C with no open convergence pass.
+        seedChatRoom(b, groupC, "Group C")
+        b.manager.createCurrentProfileGroup(groupC, listOf(relay.url), GroupProfileV1("Group C", ""))
+
+        // Room B: prepare a 2-commit winning branch on peerB vs 1-commit losing branch on b,
+        // without opening B's pass yet so A becomes due strictly before B opens.
+        seedChatRoom(peerB, groupB, "Group B")
+        seedChatRoom(b, groupB, "Group B")
+        peerB.manager.createCurrentProfileGroup(groupB, listOf(relay.url), GroupProfileV1("Group B", ""))
+        val bKp = b.manager.generateKeyPackageEvent(listOf(relay), currentProfile = true)
+        val (_, welcomes) = peerB.manager.addMemberInvites(
+            groupB,
+            listOf(MarmotManager.MemberInvite(b.owner, Base64.decode(bKp.content), bKp.id)),
+            listOf(relay),
+        )
+        val unwrapped = assertNotNull(DeviceGroupDelivery.unwrapWelcomeEnvelope(welcomes.single().giftWrapEvent, b.manager.signer))
+        b.engine.withStateTransition {
+            when (unwrapped) {
+                is DeviceGroupDelivery.UnwrappedWelcome.Legacy -> b.manager.processWelcome(unwrapped.welcome)
+                is DeviceGroupDelivery.UnwrappedWelcome.Pq -> b.manager.processPqWelcome(unwrapped.rumor)
+            }
+        }
+        val peerBCommit1 = peerB.manager.selfUpdate(groupB, listOf(relay)).signedEvent
+        val peerBCommit2 = peerB.manager.selfUpdate(groupB, listOf(relay)).signedEvent
+        b.manager.selfUpdate(groupB, listOf(relay))
+
+        // Let A's pass pass its 1s quiescence window first, then open B's fresh pass.
+        delay(1_200L)
+        b.engine.withStateTransition {
+            b.manager.processGroupEvent(peerBCommit1)
+            b.manager.processGroupEvent(peerBCommit2)
+        }
+        assertTrue(b.engine.inbound.openConvergencePasses().containsKey(groupA))
+        assertTrue(b.engine.inbound.openConvergencePasses().containsKey(groupB))
+        assertFalse(b.engine.inbound.convergenceStatus(groupB).allowsOutboundWork)
+
+        val rollbackErr = assertFailsWith<IllegalStateException> {
+            b.engine.withStateTransition {
+                b.db.useWriterConnection { transactor ->
+                    transactor.immediateTransaction {
+                        b.engine.processGroupEvent(sampleOutboxEvents(groupA, count = 1).single().signedEvent)
+                        throw IllegalStateException("simulated-group-a-tx-rollback")
+                    }
+                }
+            }
+        }
+        assertEquals("simulated-group-a-tx-rollback", rollbackErr.message)
+        b.engine.awaitPostTxSettlementBarriersForTest()
+
+        // While B's pass is still open, global clear is deferred and unrelated/quarantined transitions block.
+        assertTrue(b.engine.hasPendingConvergenceResetForTest())
+        assertTrue(b.engine.inbound.openConvergencePasses().containsKey(groupB))
+        assertFalse(b.engine.inbound.convergenceStatus(groupB).allowsOutboundWork)
+        assertFalse(b.engine.canPrepareLocalCommit(groupA))
+        assertFalse(b.engine.canPrepareLocalCommit(groupB))
+        assertFailsWith<MarmotConvergencePendingException> {
+            b.engine.processGroupEvent(sampleOutboxEvents(groupA, count = 1).single().signedEvent)
+        }
+        assertFailsWith<MarmotConvergencePendingException> {
+            b.engine.processGroupEvent(sampleOutboxEvents(groupC, count = 1).single().signedEvent)
+        }
+        assertEquals(LocalOutboundGate.DISBANDING, b.engine.gate.outboundGate(groupA))
+        assertFalse(assertNotNull(b.manager.groupManager.getGroup(groupA)).currentGroupState().isDisbanded)
+
+        // Delivering an event to B while its pass is open (not yet due) proceeds without blocking and keeps B open.
+        val bMidPassResult = b.engine.processGroupEvent(sampleOutboxEvents(groupB, count = 1).single().signedEvent)
+        assertFalse(bMidPassResult is GroupEventResult.RefusedByLifecycle)
+        assertTrue(b.engine.hasPendingConvergenceResetForTest())
+        assertTrue(b.engine.inbound.openConvergencePasses().containsKey(groupB))
+
+        // After B's quiescence window expires, settling B drains the unrelated pass and flushes the deferred reset.
+        delay(1_200L)
+        b.engine.processGroupEvent(sampleOutboxEvents(groupB, count = 1).single().signedEvent)
+
+        assertFalse(b.engine.hasPendingConvergenceResetForTest())
+        assertTrue(b.engine.inbound.openConvergencePasses().isEmpty())
+        assertEquals(
+            assertNotNull(peerB.manager.groupManager.getGroup(groupB)).epoch,
+            assertNotNull(b.manager.groupManager.getGroup(groupB)).epoch,
+        )
+        assertEquals(GroupLifecycleState.STABLE, b.engine.inbound.groupLifecycle(groupB))
+        assertEquals(GroupLifecycleState.STABLE, b.engine.inbound.groupLifecycle(groupA))
+        assertFalse(assertNotNull(b.manager.groupManager.getGroup(groupA)).currentGroupState().isDisbanded)
+        assertEquals(LocalOutboundGate.DISBANDING, b.engine.gate.outboundGate(groupA))
+        assertFalse(
+            b.engine.processGroupEvent(sampleOutboxEvents(groupA, count = 1).single().signedEvent) is
+                GroupEventResult.RefusedByLifecycle,
+        )
+        assertFalse(
+            b.engine.processGroupEvent(sampleOutboxEvents(groupC, count = 1).single().signedEvent) is
+                GroupEventResult.RefusedByLifecycle,
+        )
+
+        b.engine.awaitDrained()
+        b.db.close()
+        peerA.engine.awaitDrained()
+        peerB.engine.awaitDrained()
     }
 }

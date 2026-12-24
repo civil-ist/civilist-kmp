@@ -744,13 +744,13 @@ class DeviceGroupRouter(
                     }
                 }
             }
-            engine.withStateTransition {
+            engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
                 groups.checkLinkDeadlines(now)?.let { staged ->
                     groups.applyStaged(staged)
                 }
             }
             groups.deviceGroupNostrId()?.let { groupId ->
-                engine.withStateTransition {
+                engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
                     manager.retryPendingPublishObligations(onlyGroupId = groupId)
                 }
             }
@@ -783,7 +783,7 @@ class DeviceGroupRouter(
             check(engine.gate.canPrepareLocalCommit(nostrId)) {
                 "Another device-group change is waiting for relay confirmation"
             }
-            val applied = engine.withStateTransition {
+            val applied = engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
                 val staged = groups.stageRename(slot, trimmed) ?: return@withStateTransition null
                 groups.applyStaged(staged)
             } ?: return@withLock true.also { refreshSnapshotLocked() } to false
@@ -819,7 +819,7 @@ class DeviceGroupRouter(
             val renameId = RandomInstance.bytes(DeviceRosterV1.RENAME_ID_SIZE).toHexKey()
             val updated = entry.copy(settings = nextSettings, renameId = renameId)
             val update = DeviceRosterUpdateV1.of(listOf(RosterOperationV1.SetDevice(updated))).encode()
-            val applied = engine.withStateTransition {
+            val applied = engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
                 val staged = manager.groupManager.stageAppDataUpdate(nostrId, DeviceRosterV1.COMPONENT_ID, update)
                 groups.applyStaged(MarmotDeviceGroupManager.Staged(nostrId, staged))
             }
@@ -845,7 +845,7 @@ class DeviceGroupRouter(
             }
             pendingRemovalSlots += slot
             try {
-                val applied = engine.withStateTransition {
+                val applied = engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
                     val staged = groups.stageRemoveDevice(slot, clock())
                     groups.applyStaged(staged)
                 }
@@ -878,7 +878,7 @@ class DeviceGroupRouter(
                 }
                 clearPendingInboundLinkWelcomesLocked()
             }
-            engine.withStateTransition {
+            engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
                 groups.resetLocalCopy()
                 stores?.clearEpochLeafSlots()
                 epochLeafSlots.clear()
@@ -1097,7 +1097,7 @@ class DeviceGroupRouter(
                     val pending = trust.pendingLink
                     val activeSessionId = newDevice?.sessionId ?: pending?.link?.sessionId
                     if (pending != null) cleanupOrphanedPendingLinkGroupLocked(pending)
-                    val pqResult = engine.withStateTransition {
+                    val pqResult = engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
                         try {
                             withContext(
                                 SiblingRoomMaterializer.JoinTimestampContext(
@@ -1818,7 +1818,7 @@ class DeviceGroupRouter(
         val welcomeCtx = RoutedMlsGroupStateStore.WelcomeMaterializationContext()
         var evicted = emptySet<String>()
         val joinResult = try {
-            engine.withStateTransition {
+            engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
                 try {
                     withContext(
                         SiblingRoomMaterializer.JoinTimestampContext(joinedAt) +
@@ -2392,7 +2392,7 @@ class DeviceGroupRouter(
         val prompt = incomingPrompts[event.link.sessionId]
         val newDeviceLabel = prompt?.approvedLabel ?: DEFAULT_NEW_DEVICE_LABEL
         val ownDeviceLabel = boundedDeviceLabel(defaultDeviceLabel()).ifBlank { "Device" }
-        val staged = engine.withStateTransition {
+        val staged = engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
             groups.approve(
                 link = event.link,
                 keyPackageMessage = publication.keyPackageBytes,
@@ -2432,7 +2432,7 @@ class DeviceGroupRouter(
                 ),
             )
         }
-        val applied = engine.withStateTransition { groups.applyStaged(staged) }
+        val applied = engine.withStateTransition(allowDuringDeferredConvergenceReset = false) { groups.applyStaged(staged) }
         if (deviceStores != null) {
             flushPendingWelcomesLocked()
         } else if (applied.welcome != null && wrappedWelcome != null) {
@@ -2465,7 +2465,7 @@ class DeviceGroupRouter(
     }
 
     private suspend fun completePendingFirstCommitLocked() {
-        engine.withStateTransition {
+        engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
             if (!groups.firstCommitDue()) return@withStateTransition
             val groupId = groups.deviceGroupNostrId() ?: return@withStateTransition
             if (!engine.gate.canPrepareLocalCommit(groupId)) return@withStateTransition
