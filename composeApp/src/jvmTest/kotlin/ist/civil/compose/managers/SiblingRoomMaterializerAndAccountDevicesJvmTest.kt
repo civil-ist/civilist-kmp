@@ -5834,31 +5834,73 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
                 nonRoutedScope.cancel()
             }
 
-            // In-app leaveChatRoom() on the isolated malformed room must succeed, drop local broken state,
-            // set leftGroupAt (unlocking deletion), clear isolation, and leave healthy room intact across restart.
+            // In-app leaveChatRoom() on the isolated malformed room must be atomic: a failure before
+            // commit rolls back mlsGroupState, leftGroupAt, retained epochs, sender ratchet, and keeps
+            // the isolation marker; a subsequent call drops local broken state, sets leftGroupAt
+            // (unlocking deletion), clears isolation, and leaves healthy room + subscriptions intact
+            // across restart (alongside an unreadable/legacy mlsGroupState room).
             val badLocalRoom = assertNotNull(dev3.db.chatRoomDao().findChatRoomById(roomId))
-            val chatRepo = ist.civil.compose.database.repository.DatabaseChatRepository(
-                database = dev3.db,
-                scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            val chatRepoScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val chatRepo = ist.civil.compose.database.repository.DatabaseChatRepository(
+                    database = dev3.db,
+                    scope = chatRepoScope,
+                )
+                assertTrue(dev3.db.marmotRetainedEpochSecretDao().getMarmotRetainedEpochSecretForChatRoomId(roomId).isNotEmpty())
+                var leftCompleted = false
+                dev3.engine.beforeLeaveIsolatedMalformedCommitForTest = { id ->
+                    if (id.equals(routingId, ignoreCase = true)) {
+                        throw IllegalStateException("injected mid-leave commit failure")
+                    }
+                }
+                assertTrue(
+                    runCatching { chatRepo.leaveChatRoom(badLocalRoom) { leftCompleted = true } }.isFailure,
+                    "mid-leave commit failure must propagate so caller knows room was not left",
+                )
+                assertFalse(leftCompleted)
+                assertTrue(dev3.engine.isIsolatedMalformedGroup(routingId))
+                assertNull(assertNotNull(dev3.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.leftGroupAt)
+                assertNotNull(dev3.db.chatRoomDao().getMlsGroupState(roomId))
+                assertNotNull(dev3.db.marmotSenderRatchetDao().forChatRoomId(roomId))
+                assertTrue(dev3.db.marmotRetainedEpochSecretDao().getMarmotRetainedEpochSecretForChatRoomId(roomId).isNotEmpty())
+
+                dev3.engine.beforeLeaveIsolatedMalformedCommitForTest = null
+                chatRepo.leaveChatRoom(badLocalRoom) { leftCompleted = true }
+                assertTrue(leftCompleted)
+                assertFalse(dev3.engine.isIsolatedMalformedGroup(routingId))
+                assertNotNull(assertNotNull(dev3.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.leftGroupAt)
+                assertNull(dev3.db.marmotSenderRatchetDao().forChatRoomId(roomId))
+                assertNull(dev3.db.chatRoomDao().getMlsGroupState(roomId))
+                assertTrue(dev3.db.marmotRetainedEpochSecretDao().getMarmotRetainedEpochSecretForChatRoomId(roomId).isEmpty())
+            } finally {
+                chatRepoScope.cancel()
+            }
+
+            // Seed an unreadable/legacy mlsGroupState room alongside the healthy sibling room.
+            val legacyRoomId = "e6".repeat(32)
+            dev3.db.chatRoomDao().upsert(
+                ChatRoom(
+                    id = legacyRoomId,
+                    userPublicKey = owner,
+                    subject = "Legacy Unreadable Room",
+                    description = null,
+                    mlsGroupState = "00",
+                )
             )
-            var leftCompleted = false
-            chatRepo.leaveChatRoom(badLocalRoom) { leftCompleted = true }
-            assertTrue(leftCompleted)
-            assertFalse(dev3.engine.isIsolatedMalformedGroup(routingId))
-            assertNotNull(assertNotNull(dev3.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.leftGroupAt)
-            assertNull(dev3.db.marmotSenderRatchetDao().forChatRoomId(roomId))
-            assertNull(dev3.db.chatRoomDao().getMlsGroupState(roomId))
 
             dev3.db.close()
             databases.remove(dev3.db)
             val dev4 = Device(creator, dbDir = dbDir)
             dev4.engine.ensureRestored()
             assertFalse(dev4.engine.store.listGroups().contains(routingId))
+            assertNull(dev4.engine.groupFor(legacyRoomId))
             assertNotNull(dev4.engine.groupManager.getGroup(healthyRoutingId))
             assertEquals(
                 healthyExpectedGen,
                 assertNotNull(dev4.engine.groupManager.getGroup(healthyRoutingId)!!.exportOwnSenderRatchet()).applicationGeneration,
             )
+            assertTrue(dev4.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(healthyRoutingId))
+            assertFalse(dev4.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(routingId))
         } finally {
             JvmKeyStore.lock()
             dbDir.deleteRecursively()

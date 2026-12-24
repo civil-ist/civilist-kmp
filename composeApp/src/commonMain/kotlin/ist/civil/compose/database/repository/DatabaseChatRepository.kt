@@ -1758,11 +1758,7 @@ class DatabaseChatRepository(
         if (localChatRoom.chatRoom.marmotProfile() == MarmotProfile.CURRENT && localChatRoom.chatRoom.leftGroupAt == null) {
             val engine = database.marmotEngine
             engine.ensureRestored()
-            if (engine.isIsolatedMalformedGroup(localChatRoom.routingId)) {
-                engine.dropIsolatedMalformedGroupState(localChatRoom.routingId)
-                database.chatRoomDao().findChatRoomById(localChatRoom.chatRoom.id)?.let { fresh ->
-                    database.chatRoomDao().upsert(fresh.chatRoom.copy(leftGroupAt = Clock.System.now()))
-                }
+            if (engine.leaveIsolatedMalformedRoom(localChatRoom.chatRoom.id, localChatRoom.routingId, Clock.System.now())) {
                 onCompletion.invoke()
                 return
             }

@@ -4,10 +4,12 @@ import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.groups.MlsGroupStateStore
 import com.vitorpamplona.mls.codec.TlsReader
 import com.vitorpamplona.mls.codec.TlsWriter
+import com.vitorpamplona.mls.group.MlsGroupState
 import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.mls.group.RetainedEpochSecrets
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.model.MarmotRetainedEpochSecret
 import ist.civil.compose.database.model.MarmotSenderRatchet
@@ -40,6 +42,12 @@ import ist.civil.compose.extensions.toHex
 internal class MalformedSenderRatchetException(
     val routingId: String,
 ) : IllegalArgumentException("Malformed sender ratchet record for $routingId")
+
+/** Raised when a persisted ChatRoom.mlsGroupState blob is non-hex or undecodable legacy TLS state. */
+internal class UnreadableMlsGroupStateException(
+    val routingId: String,
+    cause: Throwable,
+) : IllegalArgumentException("Unreadable MLS group state record for $routingId", cause)
 
 interface EngineMlsGroupStateStore : MlsGroupStateStore {
     suspend fun save(nostrGroupId: String, state: ByteArray, advanceRollbackEpoch: Boolean)
@@ -88,10 +96,14 @@ class RoomMlsGroupStateStore(
     override suspend fun load(nostrGroupId: String): ByteArray? {
         val scopedCtx = coroutineContext[RoutedMlsGroupStateStore.ScopedRestoreContext]
         return try {
-            val bytes = database.chatRoomDao().getMlsGroupState(chatRoomIdFor(nostrGroupId))?.hexToByteArray()
-            if (bytes != null) {
-                scopedCtx?.recordStateLoaded(nostrGroupId)
+            val stateHex = database.chatRoomDao().getMlsGroupState(chatRoomIdFor(nostrGroupId)) ?: return null
+            val bytes = try {
+                stateHex.hexToByteArray().also { MlsGroupState.decodeTls(it) }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                throw UnreadableMlsGroupStateException(nostrGroupId, t)
             }
+            scopedCtx?.recordStateLoaded(nostrGroupId)
             bytes
         } catch (t: Throwable) {
             scopedCtx?.recordFailure(nostrGroupId, t)

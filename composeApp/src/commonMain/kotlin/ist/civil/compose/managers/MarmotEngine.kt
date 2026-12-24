@@ -415,15 +415,34 @@ class MarmotEngine(
     private val pendingPostRestoreReloadGroupIds = linkedSetOf<HexKey>()
     private val isolatedMalformedLock = PlatformLock()
     private val isolatedMalformedGroupIds = linkedSetOf<HexKey>()
+    private val unreadableStateGroupIds = linkedSetOf<HexKey>()
     @kotlin.concurrent.Volatile
     private var pendingPostRestoreSubscriptionSync: Boolean = false
 
     internal var beforeEnvelopePreparationRecheckForTest: (suspend () -> Unit)? = null
     internal var beforePostRestoreGroupReloadForTest: ((HexKey) -> Unit)? = null
     internal var beforePostRestoreSubscriptionSyncForTest: (() -> Unit)? = null
+    internal var beforeLeaveIsolatedMalformedCommitForTest: ((HexKey) -> Unit)? = null
 
     internal fun isIsolatedMalformedGroup(routingId: HexKey): Boolean = isolatedMalformedLock.withLock {
         routingId.lowercase() in isolatedMalformedGroupIds
+    }
+
+    private fun isUnreadableStateGroup(routingId: HexKey): Boolean = isolatedMalformedLock.withLock {
+        routingId.lowercase() in unreadableStateGroupIds
+    }
+
+    private fun markUnreadableStateGroup(routingId: HexKey, cause: Throwable) {
+        isolatedMalformedLock.withLock {
+            unreadableStateGroupIds += routingId.lowercase()
+        }
+        logger.w("Skipping group $routingId with unreadable or legacy MLS group state", cause)
+    }
+
+    private fun clearUnreadableStateGroup(routingId: HexKey) {
+        isolatedMalformedLock.withLock {
+            unreadableStateGroupIds -= routingId.lowercase()
+        }
     }
 
     private fun isolateMalformedGroup(routingId: HexKey, cause: Throwable) {
@@ -434,21 +453,66 @@ class MarmotEngine(
     }
 
     /**
-     * Drops local MLS state, retained epochs, and malformed sender-ratchet rows for an isolated
-     * group so the user can leave/delete it in-app without sending from a stale ratchet generation.
+     * Atomically leaves an isolated malformed-ratchet room in one SQLite transaction: clears
+     * `mlsGroupState`, persists `leftGroupAt`, removes retained epochs and the malformed
+     * sender-ratchet row, advances the monotonic state epoch, and clears isolation only after
+     * commit succeeds.
      */
-    internal suspend fun dropIsolatedMalformedGroupState(routingId: HexKey) {
-        withStateTransitionLock {
+    internal suspend fun leaveIsolatedMalformedRoom(
+        chatRoomId: String,
+        routingId: HexKey,
+        leftAt: Instant,
+    ): Boolean {
+        if (!isIsolatedMalformedGroup(routingId)) return false
+        return withStateTransitionLock {
+            if (!isIsolatedMalformedGroup(routingId)) return@withStateTransitionLock false
             if (groupManager.getGroup(routingId) != null) {
                 withContext(NonCancellable + RoutedMlsGroupStateStore.InMemoryEvictionContext(routingId)) {
                     groupManager.removeGroupState(routingId)
                 }
             }
-            store.delete(routingId)
+            val performAtomicLeave: suspend () -> Unit = {
+                check(active) { "The profile's Marmot engine has been retired" }
+                val targetRoomId = database.marmotRoutingDao().chatRoomIdFor(routingId)
+                check(targetRoomId == chatRoomId) {
+                    "Routing id $routingId resolved to $targetRoomId, expected $chatRoomId"
+                }
+                database.withMonotonicStateAdvance {
+                    val fresh = database.chatRoomDao().getChatRoomByIdIncludingDeleted(chatRoomId)
+                    if (fresh != null) {
+                        database.chatRoomDao().upsert(
+                            fresh.copy(
+                                mlsGroupState = null,
+                                leftGroupAt = fresh.leftGroupAt ?: leftAt,
+                            )
+                        )
+                    } else {
+                        database.chatRoomDao().updateMlsGroupState(chatRoomId, null)
+                    }
+                    database.marmotRetainedEpochSecretDao().deleteForChatRoomId(chatRoomId)
+                    database.marmotSenderRatchetDao().deleteForChatRoomId(chatRoomId)
+                    beforeLeaveIsolatedMalformedCommitForTest?.invoke(routingId)
+                }
+            }
+            val routedStore = store as? RoutedMlsGroupStateStore
+            if (routedStore != null) {
+                routedStore.withStateMutationLock {
+                    check(!routedStore.isStoredDeviceGroup(routingId)) {
+                        "Refusing ordinary room leave for hidden device group $routingId"
+                    }
+                    routedStore.clearRejectedMaterialization(routingId)
+                    performAtomicLeave()
+                }
+            } else {
+                performAtomicLeave()
+            }
+            database.scrubFreedPages()
             isolatedMalformedLock.withLock {
                 isolatedMalformedGroupIds -= routingId.lowercase()
+                unreadableStateGroupIds -= routingId.lowercase()
             }
             manager?.subscriptionManager?.syncWithGroupManager(groupManager.activeGroupIds())
+            true
         }
     }
 
@@ -558,7 +622,7 @@ class MarmotEngine(
                 restoreGroupsVerified(targetGroupIds = null, isolateMalformed = true)
                 val activeGroups = groupManager.activeGroupIds()
                 if (manager != null) {
-                    val expectedGroups = store.listGroups().filterNot { isIsolatedMalformedGroup(it) }
+                    val expectedGroups = store.listGroups().filterNot { isIsolatedMalformedGroup(it) || isUnreadableStateGroup(it) }
                     check(expectedGroups.all { it in activeGroups }) {
                         "Marmot restore skipped one or more persisted groups"
                     }
@@ -589,7 +653,7 @@ class MarmotEngine(
                     }
                     val activeIds = groupManager.activeGroupIds()
                     store.listGroups().filterNotTo(pendingPostRestoreReloadGroupIds) {
-                        it in activeIds || isIsolatedMalformedGroup(it)
+                        it in activeIds || isIsolatedMalformedGroup(it) || isUnreadableStateGroup(it)
                     }
                     if (pendingPostRestoreQuarantinedGroupIds.isNotEmpty() || pendingPostRestoreReloadGroupIds.isNotEmpty()) {
                         pendingPostRestoreSubscriptionSync = true
@@ -706,6 +770,10 @@ class MarmotEngine(
                     isolateMalformedGroup(groupId, groupFailure)
                     continue
                 }
+                if (isolateMalformed && groupFailure is UnreadableMlsGroupStateException) {
+                    markUnreadableStateGroup(groupId, groupFailure)
+                    continue
+                }
                 if (firstFailure == null) {
                     firstFailure = groupFailure ?: IllegalStateException("Marmot restore incomplete for $groupId")
                 }
@@ -727,7 +795,14 @@ class MarmotEngine(
         return withStateTransitionLock {
             if (isIsolatedMalformedGroup(routingId)) return@withStateTransitionLock null
             groupManager.getGroup(routingId)?.let { return@withStateTransitionLock it }
-            if (store.load(routingId) == null) return@withStateTransitionLock null
+            val loadedBytes = try {
+                store.load(routingId)
+            } catch (e: UnreadableMlsGroupStateException) {
+                markUnreadableStateGroup(routingId, e)
+                return@withStateTransitionLock null
+            }
+            if (loadedBytes == null) return@withStateTransitionLock null
+            clearUnreadableStateGroup(routingId)
             try {
                 restoreGroupFromStore(routingId)
             } catch (e: MalformedSenderRatchetException) {
