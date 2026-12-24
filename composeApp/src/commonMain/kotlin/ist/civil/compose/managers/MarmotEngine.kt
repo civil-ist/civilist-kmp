@@ -413,9 +413,12 @@ class MarmotEngine(
 
     private val pendingPostRestoreQuarantinedGroupIds = linkedSetOf<HexKey>()
     private val pendingPostRestoreReloadGroupIds = linkedSetOf<HexKey>()
+    @kotlin.concurrent.Volatile
+    private var pendingPostRestoreSubscriptionSync: Boolean = false
 
     internal var beforeEnvelopePreparationRecheckForTest: (suspend () -> Unit)? = null
     internal var beforePostRestoreGroupReloadForTest: ((HexKey) -> Unit)? = null
+    internal var beforePostRestoreSubscriptionSyncForTest: (() -> Unit)? = null
 
     /**
      * Runs [block] serialized against live MLS state transitions ([processGroupEvent],
@@ -555,30 +558,41 @@ class MarmotEngine(
                     val activeIds = groupManager.activeGroupIds()
                     store.listGroups().filterNotTo(pendingPostRestoreReloadGroupIds) { it in activeIds }
                     if (pendingPostRestoreQuarantinedGroupIds.isNotEmpty() || pendingPostRestoreReloadGroupIds.isNotEmpty()) {
+                        pendingPostRestoreSubscriptionSync = true
+                    }
+                    if (pendingPostRestoreQuarantinedGroupIds.isNotEmpty() ||
+                        pendingPostRestoreReloadGroupIds.isNotEmpty() ||
+                        pendingPostRestoreSubscriptionSync
+                    ) {
                         withStateTransitionLock {
                             val routedStore = store as? RoutedMlsGroupStateStore
-                            try {
-                                for (groupId in pendingPostRestoreQuarantinedGroupIds.toList()) {
-                                    if (groupManager.getGroup(groupId) != null) {
-                                        withContext(RoutedMlsGroupStateStore.InMemoryEvictionContext(groupId)) {
-                                            groupManager.removeGroupState(groupId)
-                                        }
+                            for (groupId in pendingPostRestoreQuarantinedGroupIds.toList()) {
+                                if (groupManager.getGroup(groupId) != null) {
+                                    withContext(RoutedMlsGroupStateStore.InMemoryEvictionContext(groupId)) {
+                                        groupManager.removeGroupState(groupId)
                                     }
-                                    if (routedStore?.activeOwnRoomExists(groupId) == true) {
-                                        pendingPostRestoreReloadGroupIds += groupId
-                                    }
-                                    pendingPostRestoreQuarantinedGroupIds -= groupId
                                 }
-                                for (groupId in pendingPostRestoreReloadGroupIds.toList()) {
-                                    if (groupManager.getGroup(groupId) == null) {
-                                        restoreGroupFromStore(groupId)
-                                    } else {
-                                        inbound.trackGroup(groupId)
-                                    }
-                                    pendingPostRestoreReloadGroupIds -= groupId
+                                if (routedStore?.activeOwnRoomExists(groupId) == true) {
+                                    pendingPostRestoreReloadGroupIds += groupId
                                 }
-                            } finally {
+                                pendingPostRestoreQuarantinedGroupIds -= groupId
+                            }
+                            for (groupId in pendingPostRestoreReloadGroupIds.toList()) {
+                                if (groupManager.getGroup(groupId) == null) {
+                                    restoreGroupFromStore(groupId)
+                                } else {
+                                    inbound.trackGroup(groupId)
+                                }
+                                pendingPostRestoreReloadGroupIds -= groupId
+                            }
+                            if (pendingPostRestoreSubscriptionSync) {
+                                beforePostRestoreSubscriptionSyncForTest?.invoke()
                                 manager.subscriptionManager.syncWithGroupManager(groupManager.activeGroupIds())
+                                if (pendingPostRestoreQuarantinedGroupIds.isEmpty() &&
+                                    pendingPostRestoreReloadGroupIds.isEmpty()
+                                ) {
+                                    pendingPostRestoreSubscriptionSync = false
+                                }
                             }
                         }
                     }
@@ -614,14 +628,38 @@ class MarmotEngine(
     private suspend fun restoreGroupFromStore(groupId: HexKey) {
         beforePostRestoreGroupReloadForTest?.invoke(groupId)
         if (store is RoutedMlsGroupStateStore) {
-            withContext(RoutedMlsGroupStateStore.ScopedRestoreContext(setOf(groupId))) {
-                groupManager.restoreAll()
+            val restoreCtx = RoutedMlsGroupStateStore.ScopedRestoreContext(setOf(groupId))
+            var caught: Throwable? = null
+            try {
+                withContext(restoreCtx) {
+                    groupManager.restoreAll()
+                }
+            } catch (t: Throwable) {
+                caught = t
+            }
+            val failure = caught ?: restoreCtx.failureFor(groupId)
+            val expectedRetained = restoreCtx.expectedRetainedCount(groupId)
+            val hasLoadedGroup = groupManager.getGroup(groupId) != null
+            val hasExpectedRetained = !hasLoadedGroup ||
+                expectedRetained == 0 ||
+                groupManager.retainedExporterSecrets(groupId).size >= expectedRetained
+            val complete = failure == null &&
+                restoreCtx.isComplete(groupId) &&
+                hasLoadedGroup &&
+                hasExpectedRetained
+            if (!complete) {
+                if (groupManager.getGroup(groupId) != null) {
+                    withContext(NonCancellable + RoutedMlsGroupStateStore.InMemoryEvictionContext(groupId)) {
+                        groupManager.removeGroupState(groupId)
+                    }
+                }
+                throw failure ?: IllegalStateException("Marmot per-group restore incomplete for $groupId")
             }
         } else {
             groupManager.restoreAll()
-        }
-        check(groupManager.getGroup(groupId) != null) {
-            "Marmot per-group restore failed for $groupId"
+            check(groupManager.getGroup(groupId) != null) {
+                "Marmot per-group restore failed for $groupId"
+            }
         }
         inbound.trackGroup(groupId)
     }

@@ -269,6 +269,7 @@ internal class LinkPreviewDispatchRegistry {
     private val dispatches = mutableMapOf<HexKey, MutableSet<Dispatch>>()
     private val revokingSenders = mutableMapOf<HexKey, Int>()
     private val activeHandoffs = mutableMapOf<HexKey, MutableSet<InFlightHandoff>>()
+    internal var onOptOutAwaitingHandoffsForTest: (() -> Unit)? = null
 
     suspend fun <T> withSettingsTransition(block: suspend () -> T): T =
         settingsTransitionMutex.withLock { block() }
@@ -346,6 +347,9 @@ internal class LinkPreviewDispatchRegistry {
         }
         try {
             jobsToCancel.distinct().forEach { it.cancel() }
+            if (handoffsToAwait.isNotEmpty()) {
+                onOptOutAwaitingHandoffsForTest?.invoke()
+            }
             handoffsToAwait.forEach { it.await() }
             persistOptOut()
         } finally {

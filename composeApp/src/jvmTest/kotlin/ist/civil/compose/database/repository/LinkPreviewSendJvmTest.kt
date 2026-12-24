@@ -1033,7 +1033,7 @@ class LinkPreviewSendJvmTest {
                     wrapSocketSend = { doSend ->
                         beforeGuard.complete(Unit)
                         releaseGuard.await()
-                        nostrRepo.guardLinkPreviewSocketSend(eventRow.id, doSend)
+                        nostrRepo.guardLinkPreviewSocketSend(eventRow.id, send = doSend)
                     },
                 ).toList()
             }
@@ -1045,34 +1045,62 @@ class LinkPreviewSendJvmTest {
             assertIs<LinkPreviewRevokedException>(results.single().error)
             assertEquals(emptyList(), db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests())
 
-            // Part B: Opt-out must wait for an already-entered socket handoff to exit before returning.
+            // Part B: Opt-out must wait for an already-entered socket handoff to exit before returning,
+            // for BOTH NIP-17 and Marmot preview broadcasts (synchronized deterministically without delay()).
+            val standInB = MarmotStandIn()
+            val marmotRepoB = DatabaseMarmotRepository(db, repoScope)
+            val groupRoomIdB = standInB.inviteApp(db, marmotRepoB, senderKeys, standInB.createGroup("barrier-marmot-drain"))
             store.setGenerate(senderHex, true)
-            val inHandoff = CompletableDeferred<Unit>()
-            val allowHandoffExit = CompletableDeferred<Unit>()
-            val optOutFinished = CompletableDeferred<Unit>()
-            val handoffJob = launch {
-                nostrRepo.guardLinkPreviewSocketSend(eventRow.id) {
-                    inHandoff.complete(Unit)
-                    // Simulate an already-entered blocking socket write that cannot unwind until completion.
-                    withContext(NonCancellable) {
-                        allowHandoffExit.await()
+            repository.sendChatMessage(
+                text = "barrier marmot $url",
+                localChatRoom = db.chatRoomDao().findChatRoomById(groupRoomIdB)!!,
+                replyToEventId = null,
+                replyToMessageId = null,
+                linkPreview = preview,
+            )
+            val marmotInnerB = db.marmotInnerEventDao().getUnprocessedByPublicKey(senderHex).single()
+            marmotRepoB.encryptAndSendMarmotInnerEvent(marmotInnerB, NostrSignerSync(senderKeys))
+            val marmotEventIdB = assertNotNull(db.marmotInnerEventDao().getById(marmotInnerB.id)?.marmotGroupEventId)
+
+            suspend fun assertOptOutDrainsInFlightHandoff(eventId: String, label: String) {
+                store.setGenerate(senderHex, true)
+                val inHandoff = CompletableDeferred<Unit>()
+                val awaitingHandoffs = CompletableDeferred<Unit>()
+                val allowHandoffExit = CompletableDeferred<Unit>()
+                val optOutFinished = CompletableDeferred<Unit>()
+                db.linkPreviewDispatchRegistry.onOptOutAwaitingHandoffsForTest = {
+                    awaitingHandoffs.complete(Unit)
+                }
+                try {
+                    val handoffJob = launch {
+                        nostrRepo.guardLinkPreviewSocketSend(eventId) {
+                            inHandoff.complete(Unit)
+                            // Simulate an already-entered blocking socket write that cannot unwind until completion.
+                            withContext(NonCancellable) {
+                                allowHandoffExit.await()
+                            }
+                        }
                     }
+                    withTimeout(5_000) { inHandoff.await() }
+                    val optOutJob = launch {
+                        store.setGenerate(senderHex, false)
+                        optOutFinished.complete(Unit)
+                    }
+                    withTimeout(5_000) { awaitingHandoffs.await() }
+                    assertFalse(optOutFinished.isCompleted, "$label: opt-out must wait for an already-entered socket handoff to exit")
+                    allowHandoffExit.complete(Unit)
+                    withTimeout(5_000) {
+                        handoffJob.join()
+                        optOutJob.join()
+                    }
+                    assertTrue(optOutFinished.isCompleted, "$label: opt-out must complete once handoff exits")
+                    assertFalse(store.get(senderHex).generateLinkPreviews)
+                } finally {
+                    db.linkPreviewDispatchRegistry.onOptOutAwaitingHandoffsForTest = null
                 }
             }
-            withTimeout(5_000) { inHandoff.await() }
-            val optOutJob = launch {
-                store.setGenerate(senderHex, false)
-                optOutFinished.complete(Unit)
-            }
-            delay(100)
-            assertFalse(optOutFinished.isCompleted, "opt-out must wait for an already-entered socket handoff to exit")
-            allowHandoffExit.complete(Unit)
-            withTimeout(5_000) {
-                handoffJob.join()
-                optOutJob.join()
-            }
-            assertTrue(optOutFinished.isCompleted)
-            assertFalse(store.get(senderHex).generateLinkPreviews)
+            assertOptOutDrainsInFlightHandoff(eventRow.id, "NIP-17")
+            assertOptOutDrainsInFlightHandoff(marmotEventIdB, "Marmot")
         } finally {
             poolScope.cancel()
             repoScope.cancel()
@@ -1179,7 +1207,8 @@ class LinkPreviewSendJvmTest {
                     emit(listOf(Relay(publicKey = publicKey, type = "user", url = relayUrl, read = true, write = true)))
                 }
             }
-            SynchronizationViewModel(
+            val firstWorkerExited = CompletableDeferred<Unit>()
+            val vm = SynchronizationViewModel(
                 activeIdentityStateFlow = activeIdentity,
                 nostrRepository = nostrRepo,
                 chatRepository = chatRepo,
@@ -1187,13 +1216,165 @@ class LinkPreviewSendJvmTest {
                 scope = vmScope,
                 nostrSocketClientFactory = socketFactory,
             )
+            vm.afterBroadcastWorkerExitForTest = {
+                firstWorkerExited.complete(Unit)
+            }
 
             withTimeout(10_000) { connectEntered.await() }
             store.setGenerate(senderHex, false)
             releaseConnect.complete(Unit)
-            delay(300)
+            withTimeout(10_000) { firstWorkerExited.await() }
             assertEquals(emptyList(), sentIds, "Opt-out must prevent preview-bearing NIP-17 and Marmot events from reaching sendEVENT")
             assertEquals(emptyList(), db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests())
+        } finally {
+            vmScope.cancel()
+            repoScope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `opt-out then re-enable rejects stale claimed NIP-17 and Marmot preview workers`() = runBlocking<Unit> {
+        val senderKeys = KeyPair()
+        val senderHex = senderKeys.pubKey.toHexKey()
+        val peerKeys = KeyPair()
+        val peerHex = peerKeys.pubKey.toHexKey()
+        val relayUrl = "wss://stale-reenable.example/"
+        val store = LinkPreviewSettingsStore(db)
+        val standIn = MarmotStandIn()
+        val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val tempDir = Files.createTempDirectory("link-preview-stale-reenable").toFile()
+        try {
+            val nostrRepo = DatabaseNostrRepository(db, repoScope, MutableStateFlow(null))
+            val marmotRepo = DatabaseMarmotRepository(db, repoScope)
+            val chatRepo = DatabaseChatRepository(db, repoScope, MutableStateFlow(null))
+            MarmotStandIn.seedProfile(db, senderHex, "sender")
+            MarmotStandIn.seedProfile(db, peerHex, "peer")
+            val preview = LinkPreviews.LinkPreview(url = url, title = "Stale Claim Preview")
+
+            // Seed sealed NIP-17 preview broadcast.
+            val dmRoomId = "9c".repeat(32)
+            db.chatRoomDao().upsert(ChatRoom(id = dmRoomId, userPublicKey = senderHex, subject = null, description = null, mlsGroupState = null))
+            db.participantDao().upsert(listOf(Participant(participantPublicKey = peerHex, chatRoomId = dmRoomId, relayHint = relayUrl)))
+            chatRepo.sendChatMessage(
+                text = "stale nip17 $url",
+                localChatRoom = db.chatRoomDao().findChatRoomById(dmRoomId)!!,
+                replyToEventId = null,
+                replyToMessageId = null,
+                linkPreview = preview,
+            )
+            val nip17Payload = db.giftWrapPayloadDao().getUnsealedByPublicKey(senderHex).single()
+            assertTrue(chatRepo.sealGiftWrapPayload(nip17Payload, NostrSignerInternal(senderKeys)))
+
+            // Seed published Marmot preview broadcast.
+            val groupRoomId = standIn.inviteApp(db, marmotRepo, senderKeys, standIn.createGroup("stale-reenable-group"))
+            chatRepo.sendChatMessage(
+                text = "stale marmot $url",
+                localChatRoom = db.chatRoomDao().findChatRoomById(groupRoomId)!!,
+                replyToEventId = null,
+                replyToMessageId = null,
+                linkPreview = preview,
+            )
+            val marmotInner = db.marmotInnerEventDao().getUnprocessedByPublicKey(senderHex).single()
+            marmotRepo.encryptAndSendMarmotInnerEvent(marmotInner, NostrSignerSync(senderKeys))
+
+            val seeded = db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests()
+            assertTrue(seeded.size >= 2)
+            seeded.forEach { r ->
+                db.broadcastNostrEventRequestDao().upsert(r.copy(relayURL = relayUrl, status = BroadcastStatus.PENDING))
+            }
+            val nip17Req = seeded.first { db.giftWrapPayloadDao().getByWrapNostrEventId(it.nostrEventId).isNotEmpty() }
+            val marmotReq = seeded.first { db.marmotInnerEventDao().getByMarmotGroupEventId(it.nostrEventId).isNotEmpty() }
+
+            // Direct guard check: even after opt-out -> re-enable, a deleted request id is rejected.
+            val pausedBeforeRegister = CompletableDeferred<Long>()
+            val releaseRegister = CompletableDeferred<Unit>()
+            val exitedReqId = CompletableDeferred<Long>()
+            val sentIds = Collections.synchronizedList(mutableListOf<String>())
+            val socketFactory = object : NostrSocketClientFactory {
+                override fun create(
+                    wssUrl: String,
+                    incomingCompressionEnabled: Boolean,
+                    onSocketConnectionOpened: SocketConnectionOpenedCallback?,
+                    onSocketConnectionClosed: SocketConnectionClosedCallback?,
+                    onSocketConnectionReopened: SocketConnectionReopenedCallback?,
+                ): NostrSocketClient = object : NostrSocketClient {
+                    private val _incoming = MutableSharedFlow<NostrIncomingMessage>(extraBufferCapacity = 8)
+                    override val incomingMessages: SharedFlow<NostrIncomingMessage> = _incoming.asSharedFlow()
+                    override val socketUrl: String = wssUrl
+                    override var autoReconnect: Boolean = false
+                    override suspend fun close() = Unit
+                    override suspend fun ensureSocketConnectionOrThrow() {
+                        onSocketConnectionOpened?.invoke(wssUrl)
+                    }
+                    override suspend fun sendMESSAGE(text: String, ensureSessionBeforeSend: Boolean) = Unit
+                    override suspend fun sendAUTH(signedEvent: JsonObject) = Unit
+                    override suspend fun sendCLOSE(subscriptionId: String) = Unit
+                    override suspend fun sendCOUNT(data: JsonObject): String = "unused"
+                    override suspend fun sendREQ(subscriptionId: String, data: JsonObject) = Unit
+                    override suspend fun sendEVENT(signedEvent: JsonObject) {
+                        val id = signedEvent["id"]?.jsonPrimitive?.content ?: return
+                        sentIds.add(id)
+                        _incoming.emit(NostrIncomingMessage.OkMessage(eventId = id, success = true, message = ""))
+                    }
+                }
+            }
+
+            val key = PrivateKey(ByteVector32(senderKeys.privKey!!.toHexKey()))
+            val identity = Identity.signing(
+                id = key.publicKey().xOnly().toWalletId(),
+                kind = IdentityKind.NostrSecret,
+                nostrPrivateKey = key,
+                userPrefs = UserPrefs(PreferenceDataStoreFactory.createWithPath { tempDir.resolve("u.preferences_pb").path.toPath() }),
+                internalPrefs = InternalPrefs(PreferenceDataStoreFactory.createWithPath { tempDir.resolve("i.preferences_pb").path.toPath() }),
+            )
+            val relayRepository = object : RelayRepository {
+                override suspend fun observePublicKeyRelays(publicKey: String): Flow<List<Relay>> = flow {
+                    emit(listOf(Relay(publicKey = publicKey, type = "user", url = relayUrl, read = true, write = true)))
+                }
+            }
+            val vm = SynchronizationViewModel(
+                activeIdentityStateFlow = MutableStateFlow(identity),
+                nostrRepository = nostrRepo,
+                chatRepository = chatRepo,
+                relayRepository = relayRepository,
+                scope = vmScope,
+                nostrSocketClientFactory = socketFactory,
+            )
+            vm.beforeLinkPreviewRegisterForTest = { reqId ->
+                pausedBeforeRegister.complete(reqId)
+                releaseRegister.await()
+            }
+            vm.afterBroadcastWorkerExitForTest = { reqId ->
+                exitedReqId.complete(reqId)
+            }
+
+            // Wait until a real worker has claimed a row (PROCESSING) and paused strictly BEFORE registerLinkPreviewPublish.
+            val claimedReqId = withTimeout(10_000) { pausedBeforeRegister.await() }
+            assertEquals(BroadcastStatus.PROCESSING, db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(claimedReqId)?.status)
+
+            // Opt out (deletes pending/processing preview broadcasts) and immediately re-enable previews.
+            store.setGenerate(senderHex, false)
+            assertEquals(emptyList(), db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests())
+            store.setGenerate(senderHex, true)
+
+            // Release the stale claimed worker: registration MUST refuse it because its exact PROCESSING row is gone.
+            releaseRegister.complete(Unit)
+            assertEquals(claimedReqId, withTimeout(10_000) { exitedReqId.await() })
+            assertEquals(emptyList(), sentIds, "stale claimed worker must NEVER send after opt-out -> re-enable")
+            assertEquals(emptyList(), db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests())
+
+            // Verify direct socket guard ALSO rejects both NIP-17 and Marmot deleted request IDs after re-enable.
+            listOf(nip17Req, marmotReq).forEach { req ->
+                val threw = runCatching {
+                    nostrRepo.guardLinkPreviewSocketSend(req.nostrEventId, requestId = req.id) {
+                        sentIds.add("direct-${req.nostrEventId}")
+                    }
+                }.exceptionOrNull()
+                assertIs<LinkPreviewRevokedException>(threw)
+            }
+            assertEquals(emptyList(), sentIds)
         } finally {
             vmScope.cancel()
             repoScope.cancel()

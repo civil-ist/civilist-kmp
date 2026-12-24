@@ -156,7 +156,7 @@ interface NostrRepository {
     suspend fun unregisterDeliveryReceiptPublish(nostrEventId: HexKey, job: Job) = Unit
 
     /** Atomically checks link-preview consent for preview-bearing broadcasts and registers cancellation on opt-out. */
-    suspend fun registerLinkPreviewPublish(nostrEventId: HexKey, job: Job): Boolean = true
+    suspend fun registerLinkPreviewPublish(nostrEventId: HexKey, job: Job, requestId: Long = 0L): Boolean = true
 
     suspend fun unregisterLinkPreviewPublish(nostrEventId: HexKey, job: Job) = Unit
 
@@ -165,7 +165,7 @@ interface NostrRepository {
      * [send] directly; preview events run [send] inside the opt-out handoff guard or throw
      * [ist.civil.compose.database.LinkPreviewRevokedException] if disabled/revoking.
      */
-    suspend fun guardLinkPreviewSocketSend(nostrEventId: HexKey, send: suspend () -> Unit) = send()
+    suspend fun guardLinkPreviewSocketSend(nostrEventId: HexKey, requestId: Long = 0L, send: suspend () -> Unit) = send()
 
     /**
      * Move broadcasts a previous process left in "processing"/"failed" back to "pending" so an

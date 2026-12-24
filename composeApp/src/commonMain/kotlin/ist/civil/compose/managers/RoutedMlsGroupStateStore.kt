@@ -81,6 +81,44 @@ class RoutedMlsGroupStateStore(
     internal class ScopedRestoreContext(
         val groupIds: Set<String>,
     ) : AbstractCoroutineContextElement(Key) {
+        private val lock = PlatformLock()
+        private val loadedState = mutableSetOf<String>()
+        private val loadedRatchet = mutableSetOf<String>()
+        private val loadedRetainedCount = mutableMapOf<String, Int>()
+        private val failures = mutableMapOf<String, Throwable>()
+
+        fun recordStateLoaded(id: String) = lock.withLock {
+            loadedState += id.lowercase()
+        }
+
+        fun recordRatchetLoaded(id: String) = lock.withLock {
+            loadedRatchet += id.lowercase()
+        }
+
+        fun recordRetainedLoaded(id: String, count: Int) = lock.withLock {
+            loadedRetainedCount[id.lowercase()] = count
+        }
+
+        fun recordFailure(id: String, error: Throwable) = lock.withLock {
+            val key = id.lowercase()
+            if (key !in failures) {
+                failures[key] = error
+            }
+        }
+
+        fun failureFor(id: String): Throwable? = lock.withLock {
+            failures[id.lowercase()]
+        }
+
+        fun isComplete(id: String): Boolean = lock.withLock {
+            val key = id.lowercase()
+            key !in failures && key in loadedState && key in loadedRatchet && key in loadedRetainedCount
+        }
+
+        fun expectedRetainedCount(id: String): Int = lock.withLock {
+            loadedRetainedCount[id.lowercase()] ?: 0
+        }
+
         companion object Key : CoroutineContext.Key<ScopedRestoreContext>
     }
 
@@ -92,6 +130,8 @@ class RoutedMlsGroupStateStore(
     internal var beforeAuxiliaryWriteForTest: ((String) -> Unit)? = null
     internal var afterSidecarBeforeMlsSaveForTest: ((String) -> Unit)? = null
     internal var beforeEnterStorePersistForTest: ((String) -> Unit)? = null
+    internal var beforeLoadSenderRatchetForTest: ((String) -> Unit)? = null
+    internal var beforeLoadRetainedEpochsForTest: ((String) -> Unit)? = null
 
     internal suspend fun <T> withStateMutationLock(block: suspend () -> T): T =
         database.useWriterConnection {
@@ -278,7 +318,19 @@ class RoutedMlsGroupStateStore(
         }
     }
 
-    override suspend fun load(nostrGroupId: String): ByteArray? = readRoute(nostrGroupId)?.load(nostrGroupId)
+    override suspend fun load(nostrGroupId: String): ByteArray? {
+        val scopedCtx = coroutineContext[ScopedRestoreContext]
+        return try {
+            val bytes = readRoute(nostrGroupId)?.load(nostrGroupId)
+            if (bytes != null) {
+                scopedCtx?.recordStateLoaded(nostrGroupId)
+            }
+            bytes
+        } catch (t: Throwable) {
+            scopedCtx?.recordFailure(nostrGroupId, t)
+            throw t
+        }
+    }
 
     override suspend fun delete(nostrGroupId: String) {
         checkActive()
@@ -352,14 +404,34 @@ class RoutedMlsGroupStateStore(
     override suspend fun saveRetainedEpochs(nostrGroupId: String, retainedSecrets: List<ByteArray>) =
         runAuxiliaryWrite(nostrGroupId) { it.saveRetainedEpochs(nostrGroupId, retainedSecrets) }
 
-    override suspend fun loadRetainedEpochs(nostrGroupId: String): List<ByteArray> =
-        readRoute(nostrGroupId)?.loadRetainedEpochs(nostrGroupId).orEmpty()
+    override suspend fun loadRetainedEpochs(nostrGroupId: String): List<ByteArray> {
+        val scopedCtx = coroutineContext[ScopedRestoreContext]
+        return try {
+            beforeLoadRetainedEpochsForTest?.invoke(nostrGroupId)
+            val rows = readRoute(nostrGroupId)?.loadRetainedEpochs(nostrGroupId).orEmpty()
+            scopedCtx?.recordRetainedLoaded(nostrGroupId, rows.size)
+            rows
+        } catch (t: Throwable) {
+            scopedCtx?.recordFailure(nostrGroupId, t)
+            throw t
+        }
+    }
 
     override suspend fun saveSenderRatchet(nostrGroupId: String, state: ByteArray): Boolean =
         runAuxiliaryWrite(nostrGroupId) { it.saveSenderRatchet(nostrGroupId, state) }
 
-    override suspend fun loadSenderRatchet(nostrGroupId: String): ByteArray? =
-        readRoute(nostrGroupId)?.loadSenderRatchet(nostrGroupId)
+    override suspend fun loadSenderRatchet(nostrGroupId: String): ByteArray? {
+        val scopedCtx = coroutineContext[ScopedRestoreContext]
+        return try {
+            beforeLoadSenderRatchetForTest?.invoke(nostrGroupId)
+            val bytes = readRoute(nostrGroupId)?.loadSenderRatchet(nostrGroupId)
+            scopedCtx?.recordRatchetLoaded(nostrGroupId)
+            bytes
+        } catch (t: Throwable) {
+            scopedCtx?.recordFailure(nostrGroupId, t)
+            throw t
+        }
+    }
 
     override suspend fun saveConvergenceWindow(nostrGroupId: String, window: ByteArray): Boolean =
         runAuxiliaryWrite(nostrGroupId) { it.saveConvergenceWindow(nostrGroupId, window) }

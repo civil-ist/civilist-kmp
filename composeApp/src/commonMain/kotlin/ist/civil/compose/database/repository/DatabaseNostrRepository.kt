@@ -849,10 +849,30 @@ class DatabaseNostrRepository(
         return null
     }
 
-    override suspend fun registerLinkPreviewPublish(nostrEventId: HexKey, job: Job): Boolean {
+    private suspend fun isLinkPreviewBroadcastAuthorized(
+        sender: HexKey,
+        nostrEventId: HexKey,
+        requestId: Long,
+    ): Boolean {
+        if (!LinkPreviewSettingsStore(database).get(sender).generateLinkPreviews) {
+            return false
+        }
+        if (requestId != 0L) {
+            val current = database.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(requestId)
+            if (current == null ||
+                current.status != BroadcastStatus.PROCESSING ||
+                !current.nostrEventId.equals(nostrEventId, ignoreCase = true)
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    override suspend fun registerLinkPreviewPublish(nostrEventId: HexKey, job: Job, requestId: Long): Boolean {
         val sender = previewSenderForBroadcastEvent(nostrEventId) ?: return true
         return database.linkPreviewDispatchRegistry.register(nostrEventId, sender, job) {
-            LinkPreviewSettingsStore(database).get(sender).generateLinkPreviews
+            isLinkPreviewBroadcastAuthorized(sender, nostrEventId, requestId)
         }
     }
 
@@ -860,7 +880,7 @@ class DatabaseNostrRepository(
         database.linkPreviewDispatchRegistry.unregister(nostrEventId, job)
     }
 
-    override suspend fun guardLinkPreviewSocketSend(nostrEventId: HexKey, send: suspend () -> Unit) {
+    override suspend fun guardLinkPreviewSocketSend(nostrEventId: HexKey, requestId: Long, send: suspend () -> Unit) {
         val sender = previewSenderForBroadcastEvent(nostrEventId)
         if (sender == null) {
             send()
@@ -870,7 +890,7 @@ class DatabaseNostrRepository(
             eventId = nostrEventId,
             sender = sender,
             job = currentCoroutineContext().job,
-            isEnabled = { LinkPreviewSettingsStore(database).get(sender).generateLinkPreviews },
+            isEnabled = { isLinkPreviewBroadcastAuthorized(sender, nostrEventId, requestId) },
             send = send,
         )
     }

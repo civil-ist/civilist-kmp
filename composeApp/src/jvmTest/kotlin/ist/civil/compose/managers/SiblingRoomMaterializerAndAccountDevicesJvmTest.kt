@@ -5468,4 +5468,239 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             dbDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `scoped post-restore evicts partial group on transient sender-ratchet read failure and retries cleanly`() = runBlocking {
+        val dbDir = Files.createTempDirectory("partial-ratchet-retry").toFile()
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock("partial-ratchet-retry-test".toCharArray(), dbDir)
+        try {
+            val creator = KeyPair()
+            val owner = creator.pubKey.toHexKey()
+            val dev = Device(creator, dbDir = dbDir)
+            seedOwnerProfile(dev.db, owner, "RatchetRetryOwner")
+
+            val roomId = "e1".repeat(32)
+            val created = MarmotGroupFactory.create(
+                creator = creator,
+                roomId = roomId,
+                name = "Ratchet Retry Room",
+                description = null,
+                adminPublicKeys = listOf(owner),
+                relays = listOf("wss://relay.invalid"),
+                profile = MarmotProfile.CURRENT,
+            )
+            val routingId = created.routingId
+            val epoch0Bytes = created.group.saveState().encodeTls()
+            assertTrue(SiblingRoomMaterializer.materialize(dev.db, owner, routingId, epoch0Bytes))
+
+            val epoch0Sender = MlsGroup.restore(MlsGroupState.decodeTls(epoch0Bytes), MarmotGroupPolicy)
+            val delayedPlaintext = "delayed-epoch-0-ratchet-retry".encodeToByteArray()
+            val delayedCiphertext = epoch0Sender.encrypt(delayedPlaintext)
+
+            dev.boot("SeedRatchetRetry")
+            val epoch0Exporter = dev.engine.groupManager.exporterSecret(routingId)
+            dev.engine.groupManager.commit(routingId)
+            // Encrypt once at epoch 1 so sender ratchet generation advances past 0.
+            dev.engine.groupManager.encryptForSend(routingId, """{"kind":9,"content":"advance-ratchet"}""".encodeToByteArray())
+            val epoch1Bytes = assertNotNull(dev.engine.store.load(routingId))
+            val epoch1Ratchet = assertNotNull(dev.engine.store.loadSenderRatchet(routingId))
+            val retainedEpoch0 = dev.engine.store.loadRetainedEpochs(routingId).single()
+            val expectedGen = assertNotNull(OwnSenderRatchet.decodeTlsOrNull(epoch1Ratchet)).applicationGeneration
+
+            dev.db.marmotDeviceGroupStateDao().upsert(
+                MarmotDeviceGroupState(
+                    ownerPublicKey = owner,
+                    nostrGroupId = routingId,
+                    state = epoch1Bytes,
+                    senderRatchet = epoch1Ratchet,
+                ),
+            )
+            dev.db.marmotDeviceGroupRetainedEpochDao().upsert(
+                ist.civil.compose.database.model.MarmotDeviceGroupRetainedEpoch(
+                    ownerPublicKey = owner,
+                    nostrGroupId = routingId,
+                    epoch = 0L,
+                    record = retainedEpoch0,
+                ),
+            )
+            dev.db.chatRoomDao().delete(assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId)).chatRoom)
+
+            dev.db.close()
+            databases.remove(dev.db)
+            val dev2 = Device(creator, dbDir = dbDir)
+            dev2.db.withWriteTransaction {
+                dev2.engine.ensureRestored()
+                assertNull(dev2.engine.groupManager.getGroup(routingId))
+            }
+            val routedStore = dev2.engine.store as RoutedMlsGroupStateStore
+            var failRatchetOnce = true
+            routedStore.beforeLoadSenderRatchetForTest = { id ->
+                if (failRatchetOnce && id.equals(routingId, ignoreCase = true)) {
+                    failRatchetOnce = false
+                    throw IllegalStateException("transient sender-ratchet read failure")
+                }
+            }
+            assertTrue(runCatching { dev2.engine.ensureRestored() }.isFailure)
+            assertNull(dev2.engine.groupManager.getGroup(routingId), "partial group MUST be evicted after sender-ratchet read failure")
+
+            // Retry must restore complete group with sender ratchet generation and retained epochs intact.
+            dev2.engine.ensureRestored()
+            assertNotNull(dev2.engine.groupManager.getGroup(routingId))
+            val restoredRatchet = assertNotNull(OwnSenderRatchet.decodeTlsOrNull(assertNotNull(dev2.engine.store.loadSenderRatchet(routingId))))
+            assertEquals(expectedGen, restoredRatchet.applicationGeneration)
+            assertTrue(dev2.engine.groupManager.retainedExporterSecrets(routingId).any { it.contentEquals(epoch0Exporter) })
+            assertContentEquals(delayedPlaintext, assertNotNull(dev2.engine.groupManager.decryptOrNull(routingId, delayedCiphertext)).content)
+            assertTrue(dev2.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(routingId))
+        } finally {
+            JvmKeyStore.lock()
+            dbDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `scoped post-restore evicts partial group on transient retained-epoch read failure and retries cleanly`() = runBlocking {
+        val dbDir = Files.createTempDirectory("partial-retained-retry").toFile()
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock("partial-retained-retry-test".toCharArray(), dbDir)
+        try {
+            val creator = KeyPair()
+            val owner = creator.pubKey.toHexKey()
+            val dev = Device(creator, dbDir = dbDir)
+            seedOwnerProfile(dev.db, owner, "RetainedReadRetryOwner")
+
+            val roomId = "e2".repeat(32)
+            val created = MarmotGroupFactory.create(
+                creator = creator,
+                roomId = roomId,
+                name = "Retained Read Retry Room",
+                description = null,
+                adminPublicKeys = listOf(owner),
+                relays = listOf("wss://relay.invalid"),
+                profile = MarmotProfile.CURRENT,
+            )
+            val routingId = created.routingId
+            val epoch0Bytes = created.group.saveState().encodeTls()
+            assertTrue(SiblingRoomMaterializer.materialize(dev.db, owner, routingId, epoch0Bytes))
+
+            val epoch0Sender = MlsGroup.restore(MlsGroupState.decodeTls(epoch0Bytes), MarmotGroupPolicy)
+            val delayedPlaintext = "delayed-epoch-0-retained-retry".encodeToByteArray()
+            val delayedCiphertext = epoch0Sender.encrypt(delayedPlaintext)
+
+            dev.boot("SeedRetainedReadRetry")
+            val epoch0Exporter = dev.engine.groupManager.exporterSecret(routingId)
+            dev.engine.groupManager.commit(routingId)
+            val epoch1Bytes = assertNotNull(dev.engine.store.load(routingId))
+            val epoch1Ratchet = dev.engine.store.loadSenderRatchet(routingId)
+            val retainedEpoch0 = dev.engine.store.loadRetainedEpochs(routingId).single()
+
+            dev.db.marmotDeviceGroupStateDao().upsert(
+                MarmotDeviceGroupState(
+                    ownerPublicKey = owner,
+                    nostrGroupId = routingId,
+                    state = epoch1Bytes,
+                    senderRatchet = epoch1Ratchet,
+                ),
+            )
+            dev.db.marmotDeviceGroupRetainedEpochDao().upsert(
+                ist.civil.compose.database.model.MarmotDeviceGroupRetainedEpoch(
+                    ownerPublicKey = owner,
+                    nostrGroupId = routingId,
+                    epoch = 0L,
+                    record = retainedEpoch0,
+                ),
+            )
+            dev.db.chatRoomDao().delete(assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId)).chatRoom)
+
+            dev.db.close()
+            databases.remove(dev.db)
+            val dev2 = Device(creator, dbDir = dbDir)
+            dev2.db.withWriteTransaction {
+                dev2.engine.ensureRestored()
+            }
+            val routedStore = dev2.engine.store as RoutedMlsGroupStateStore
+            var failRetainedOnce = true
+            routedStore.beforeLoadRetainedEpochsForTest = { id ->
+                if (failRetainedOnce && id.equals(routingId, ignoreCase = true)) {
+                    failRetainedOnce = false
+                    throw IllegalStateException("transient retained-epoch read failure")
+                }
+            }
+            assertTrue(runCatching { dev2.engine.ensureRestored() }.isFailure)
+            assertNull(dev2.engine.groupManager.getGroup(routingId), "partial group MUST be evicted after retained-epoch read failure")
+
+            // Retry must restore complete group, decrypt delayed epoch-0 traffic, and keep window on commit.
+            dev2.engine.ensureRestored()
+            assertNotNull(dev2.engine.groupManager.getGroup(routingId))
+            assertTrue(dev2.engine.groupManager.retainedExporterSecrets(routingId).any { it.contentEquals(epoch0Exporter) })
+            assertContentEquals(delayedPlaintext, assertNotNull(dev2.engine.groupManager.decryptOrNull(routingId, delayedCiphertext)).content)
+            dev2.engine.groupManager.commit(routingId)
+            assertTrue(dev2.engine.groupManager.retainedExporterSecrets(routingId).size >= 2)
+            assertTrue(dev2.engine.groupManager.retainedExporterSecrets(routingId).any { it.contentEquals(epoch0Exporter) })
+            assertTrue(dev2.engine.store.loadRetainedEpochs(routingId).size >= 2)
+        } finally {
+            JvmKeyStore.lock()
+            dbDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `post-restore retries subscription reconciliation after transient syncWithGroupManager failure`() = runBlocking {
+        val dbDir = Files.createTempDirectory("sub-sync-retry").toFile()
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock("sub-sync-retry-test".toCharArray(), dbDir)
+        try {
+            val creator = KeyPair()
+            val owner = creator.pubKey.toHexKey()
+            val dev = Device(creator, dbDir = dbDir)
+            seedOwnerProfile(dev.db, owner, "SubSyncRetryOwner")
+
+            val roomId = "e3".repeat(32)
+            val created = MarmotGroupFactory.create(
+                creator = creator,
+                roomId = roomId,
+                name = "Sub Sync Retry Room",
+                description = null,
+                adminPublicKeys = listOf(owner),
+                relays = listOf("wss://relay.invalid"),
+                profile = MarmotProfile.CURRENT,
+            )
+            val routingId = created.routingId
+            val stateBytes = created.group.saveState().encodeTls()
+            dev.db.marmotDeviceGroupStateDao().upsert(
+                MarmotDeviceGroupState(
+                    ownerPublicKey = owner,
+                    nostrGroupId = routingId,
+                    state = stateBytes,
+                ),
+            )
+
+            dev.db.close()
+            databases.remove(dev.db)
+            val dev2 = Device(creator, dbDir = dbDir)
+            dev2.db.withWriteTransaction {
+                dev2.engine.ensureRestored()
+            }
+            var failSyncOnce = true
+            dev2.engine.beforePostRestoreSubscriptionSyncForTest = {
+                if (failSyncOnce) {
+                    failSyncOnce = false
+                    throw IllegalStateException("transient subscription sync failure")
+                }
+            }
+            assertTrue(runCatching { dev2.engine.ensureRestored() }.isFailure)
+            assertNotNull(dev2.engine.groupManager.getGroup(routingId))
+            assertFalse(
+                dev2.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(routingId),
+                "subscription sync threw before completing",
+            )
+
+            // Retry must still reconcile subscriptions even though pending reload IDs are already empty.
+            dev2.engine.ensureRestored()
+            assertTrue(dev2.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(routingId))
+        } finally {
+            JvmKeyStore.lock()
+            dbDir.deleteRecursively()
+        }
+    }
 }

@@ -141,6 +141,9 @@ class SynchronizationViewModel(
         GroupInboxPublisher(repository = it, transport = relaysSocketManager)
     }
 
+    internal var beforeLinkPreviewRegisterForTest: (suspend (Long) -> Unit)? = null
+    internal var afterBroadcastWorkerExitForTest: ((Long) -> Unit)? = null
+
     companion object {
         private const val TAG = "SynchronizationViewModel"
 
@@ -1230,7 +1233,8 @@ class SynchronizationViewModel(
                 return
             }
             registeredDeliveryReceiptJob = publishJob
-            if (!nostrRepository.registerLinkPreviewPublish(request.nostrEventId, publishJob)) {
+            beforeLinkPreviewRegisterForTest?.invoke(request.id)
+            if (!nostrRepository.registerLinkPreviewPublish(request.nostrEventId, publishJob, requestId = request.id)) {
                 // A preview-bearing envelope sealed/encrypted before opt-out must not publish on reconnect.
                 nostrRepository.broadcastProcessed(
                     request,
@@ -1250,7 +1254,8 @@ class SynchronizationViewModel(
                     wrapSocketSend = { doSend ->
                         nostrRepository.guardLinkPreviewSocketSend(
                             localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId,
-                            doSend,
+                            requestId = localBroadcastNostrEventRequest.broadcastNostrEventRequest.id,
+                            send = doSend,
                         )
                     },
                 ).timeout(RelayPool.PUBLISH_TIMEOUT.milliseconds)
@@ -1349,6 +1354,7 @@ class SynchronizationViewModel(
                         job,
                     )
                 }
+                afterBroadcastWorkerExitForTest?.invoke(localBroadcastNostrEventRequest.broadcastNostrEventRequest.id)
             }
         }
     }
