@@ -727,8 +727,15 @@ Built on 2026-12-24.
   `alongside`, so it wakes when a message falls due and every hour besides. Phase 8 gave it the
   engine's directory and torrents.
 
-A message a person deletes by hand does not yet take its attachment with it: that wants a hook
-in the delete path, not a clock.
+What a person deletes by hand is a room: Giza has no way to delete one message, and a kind-5
+request only takes back a reaction. Deleting a room now takes its files with it (built after
+Phase 8). Both delete paths hand the room's attachments to `AttachmentSweeper.remove`, in the
+runtime's scope, so leaving the screen does not cancel it. **Delete group** keeps the room as a
+hidden row, and the hard delete reads the rows before they cascade away. `remove` is the expiry
+path: the torrent, the ciphertext, the decrypted file, this device's Blossom copy and the row. A
+sweep pass finds attachments still in a deleted room, for a delete the app did not live to
+finish. Expiry, deletion and the seeding cap now leave alone what another attachment still uses:
+the same file sent in two chats shares its decrypted path, and a resend can share a torrent.
 
 - **"Allow peer-to-peer files" is signed group state, on by default** (D6). `GroupMediaPolicy`
   reads and changes it: whether `webtorrent-v1` is on the group's `0x800b` policy.
@@ -795,7 +802,6 @@ and a worker for pending attachments.
 
 Open after Phase 8:
 
-- **A message deleted by hand** still leaves its attachment (Phase 7).
 - **The epoch race** is mitigated on the receiving side only (Phase 5).
 - **The kind-10063 list** is suggested only when this device already has it; nothing asks the
   relays for it.

@@ -63,6 +63,10 @@ class AttachmentSenderJvmTest {
         override fun observeByChatRoomId(chatRoomId: String): Flow<List<ChatAttachment>> = emptyFlow()
         override fun observeByState(state: ChatAttachment.State): Flow<List<ChatAttachment>> = emptyFlow()
         override suspend fun requeueUnavailable() = 0
+        override suspend fun getByChatRoomId(chatRoomId: String) = rows.filter { it.chatRoomId == chatRoomId }
+        override suspend fun getInDeletedRooms() = emptyList<ChatAttachment>()
+        override suspend fun countByCiphertext(ciphertextSha256: String) = rows.count { it.ciphertextSha256 == ciphertextSha256 }
+        override suspend fun countByLocalPath(localPath: String) = rows.count { it.localPath == localPath }
         override suspend fun getByMessage(messageEventId: HexKey) = rows.filter { it.messageEventId == messageEventId }
         override suspend fun getByInfoHash(infoHash: String) = rows.filter { it.infoHash == infoHash }
         override suspend fun getSeeding(now: Instant) = rows

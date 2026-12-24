@@ -129,7 +129,14 @@ class GizaRuntime(
     }
 
     val chatRepository: DatabaseChatRepository by lazy {
-        DatabaseChatRepository(database = auxDatabaseManager.auxDatabase, ioScope, activeIdentity = activeIdentity)
+        DatabaseChatRepository(
+            database = auxDatabaseManager.auxDatabase,
+            ioScope,
+            activeIdentity = activeIdentity,
+            // A room deleted by hand takes its files with it (docs/p2p-media-webtorrent.md, D9), in
+            // the process's scope: the screen that asked is already leaving.
+            onAttachmentsDeleted = { gone -> if (gone.isNotEmpty()) ioScope.launch { attachmentSweeper.remove(gone) } },
+        )
     }
 
     val dkgRepository: DatabaseDkgRepository by lazy {

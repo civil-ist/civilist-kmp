@@ -9,12 +9,15 @@ import mobi.giza.compose.database.model.ChatAttachment
  * Ends what an attachment leaves behind when its time is up. docs/p2p-media-webtorrent.md, D9 and
  * Phase 7.
  *
- * Two clocks, checked in this order:
+ * Three things end an attachment, checked in this order:
  *
  * - **The message expired**: everything goes. The torrent stops and its ciphertext is deleted, the
  *   decrypted file is deleted, a Blossom copy this device put up is deleted with the key that put
  *   it there (the server named in the attachment, never the chat's current setting), and the row
  *   goes. A copy someone else uploaded is theirs to delete.
+ * - **Its room was deleted** from this device by hand: the same, through [remove], which the
+ *   delete path also calls straight away. This pass is for a delete the app did not live to
+ *   finish.
  * - **The seeding cap passed**, for a message that lives on: the torrent stops and its ciphertext
  *   is deleted, and the file stays for as long as its message does.
  *
@@ -32,35 +35,66 @@ class AttachmentSweeper(
 ) {
     private val logger = Logger.withTag("AttachmentSweeper")
 
-    data class Swept(val expired: Int = 0, val stoppedSeeding: Int = 0, val blossomDeleted: Int = 0) {
-        val isEmpty: Boolean get() = expired == 0 && stoppedSeeding == 0
+    data class Swept(val expired: Int = 0, val stoppedSeeding: Int = 0, val blossomDeleted: Int = 0, val deletedWithRoom: Int = 0) {
+        val isEmpty: Boolean get() = expired == 0 && stoppedSeeding == 0 && deletedWithRoom == 0
     }
 
     suspend fun sweep(now: Instant): Swept {
-        var blossomDeleted = 0
         val expired = attachments.getMessageExpired(now)
-        expired.forEach { attachment ->
-            stopAndClear(attachment)
-            attachment.localPath?.let { runCatching { deleteFile(it) } }
+        val inDeletedRooms = attachments.getInDeletedRooms()
+            .filter { gone -> expired.none { it.messageEventId == gone.messageEventId && it.position == gone.position } }
+        val blossomDeleted = remove(expired + inDeletedRooms)
+
+        val removedKeys = (expired + inDeletedRooms).map { it.messageEventId to it.position }.toSet()
+        val stopped = attachments.getSeedingEnded(now).filter { (it.messageEventId to it.position) !in removedKeys }
+        stopped.forEach { attachment ->
+            attachments.stopSeeding(attachment.messageEventId, attachment.position)
+            val stillSeeded = attachment.infoHash?.let { infoHash ->
+                attachments.getByInfoHash(infoHash).any { other -> other.seedingEndsAt?.let { it > now } == true }
+            } == true
+            if (!stillSeeded) stopAndClear(attachment)
+        }
+
+        val swept = Swept(
+            expired = expired.size,
+            stoppedSeeding = stopped.size,
+            blossomDeleted = blossomDeleted,
+            deletedWithRoom = inDeletedRooms.size,
+        )
+        if (!swept.isEmpty) {
+            logger.i { "Swept ${swept.expired} expired attachment(s) and ${swept.deletedWithRoom} in deleted rooms, stopped seeding ${swept.stoppedSeeding}" }
+        }
+        return swept
+    }
+
+    /**
+     * Everything [gone] leaves behind, as when a message expires: the rows first, then whatever no
+     * remaining attachment still uses. The torrent stops and its ciphertext goes unless another
+     * attachment names the same; the decrypted file goes unless another keeps it at the same path,
+     * as the same file sent in two chats does; and a Blossom copy this device put up is deleted
+     * with the key that put it there. Rows already gone, as a hard-deleted room's are, are fine.
+     * Returns how many Blossom copies were deleted.
+     */
+    suspend fun remove(gone: List<ChatAttachment>): Int {
+        gone.forEach { attachments.delete(it.messageEventId, it.position) }
+        var blossomDeleted = 0
+        gone.forEach { attachment ->
+            val torrentInUse = attachment.infoHash?.let { attachments.getByInfoHash(it).isNotEmpty() } == true
+            if (!torrentInUse) attachment.infoHash?.let { infoHash -> runCatching { stopTorrent?.invoke(infoHash) } }
+            if (attachments.countByCiphertext(attachment.ciphertextSha256) == 0) {
+                directory?.let { runCatching { deleteFile("$it/${attachment.ciphertextSha256}") } }
+            }
+            attachment.localPath?.let { path ->
+                if (attachments.countByLocalPath(path) == 0) runCatching { deleteFile(path) }
+            }
             if (attachment.isOwn && attachment.blossomUrl != null && attachment.blossomUploadKeyHex != null && deleteBlossom != null) {
                 val server = serverOf(attachment.blossomUrl, attachment.ciphertextSha256)
                 if (runCatching { deleteBlossom(server, attachment.ciphertextSha256, attachment.blossomUploadKeyHex) }.getOrDefault(false)) {
                     blossomDeleted += 1
                 }
             }
-            attachments.delete(attachment.messageEventId, attachment.position)
         }
-
-        val expiredKeys = expired.map { it.messageEventId to it.position }.toSet()
-        val stopped = attachments.getSeedingEnded(now).filter { (it.messageEventId to it.position) !in expiredKeys }
-        stopped.forEach { attachment ->
-            stopAndClear(attachment)
-            attachments.stopSeeding(attachment.messageEventId, attachment.position)
-        }
-
-        val swept = Swept(expired = expired.size, stoppedSeeding = stopped.size, blossomDeleted = blossomDeleted)
-        if (!swept.isEmpty) logger.i { "Swept ${swept.expired} expired attachment(s), stopped seeding ${swept.stoppedSeeding}" }
-        return swept
+        return blossomDeleted
     }
 
     /** Stops the torrent, if any, and deletes its ciphertext, which is all a torrent keeps on disk. */

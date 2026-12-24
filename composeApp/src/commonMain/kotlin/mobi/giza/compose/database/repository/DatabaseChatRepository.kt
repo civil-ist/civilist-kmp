@@ -131,6 +131,12 @@ class DatabaseChatRepository(
     private val database: GizaDatabase,
     private val scope: CoroutineScope,
     private val activeIdentity: StateFlow<Identity?> = MutableStateFlow(null),
+    /**
+     * Given the files of a room deleted by hand, to take their torrents, files and Blossom copies
+     * with them (docs/p2p-media-webtorrent.md, D9). Returns at once: the work runs where leaving
+     * the screen does not cancel it. Nothing by default, where no runtime runs.
+     */
+    private val onAttachmentsDeleted: (List<mobi.giza.compose.database.model.ChatAttachment>) -> Unit = {},
 ): mobi.giza.compose.repository.ChatRepository {
     val logger = Logger.withTag(TAG)
 
@@ -1886,6 +1892,9 @@ class DatabaseChatRepository(
                 deletedAt = Clock.System.now()
             )
         )
+        // The room stays as a hidden row; what its files left on this device and on servers goes.
+        // The sweeper finds the same rows again if the app stops before this finishes.
+        onAttachmentsDeleted(database.chatAttachmentDao().getByChatRoomId(chatRoom.id))
 
         onCompletion.invoke()
     }
@@ -1894,8 +1903,11 @@ class DatabaseChatRepository(
         chatRoom: ChatRoom,
         onCompletion: () -> Unit
     ) {
+        // Read before the delete, which takes the rows with it: what they point at is not in the database.
+        val attachments = database.chatAttachmentDao().getByChatRoomId(chatRoom.id)
         database.chatRoomDao().delete(chatRoom)
         database.scrubFreedPages()
+        onAttachmentsDeleted(attachments)
 
         onCompletion.invoke()
     }

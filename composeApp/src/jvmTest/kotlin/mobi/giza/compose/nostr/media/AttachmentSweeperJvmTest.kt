@@ -8,6 +8,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
+import mobi.giza.compose.database.repository.DatabaseChatRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatAttachment
@@ -98,5 +101,76 @@ class AttachmentSweeperJvmTest {
         assertEquals("https://b.example", AttachmentSweeper.serverOf("https://b.example/$hash", hash))
         assertEquals("https://b.example/prefix", AttachmentSweeper.serverOf("https://b.example/prefix/$hash.jpg", hash))
         assertEquals("https://cdn.example", AttachmentSweeper.serverOf("https://cdn.example/x/y", hash))
+    }
+
+    // --- A room deleted by hand (docs/p2p-media-webtorrent.md, D9) -------------------------
+
+    private suspend fun secondRoom(id: String) {
+        db.chatRoomDao().upsert(ChatRoom(id = id, userPublicKey = me, subject = null, description = null, mlsGroupState = null))
+    }
+
+    private fun repository(onDeleted: (List<ChatAttachment>) -> Unit) =
+        DatabaseChatRepository(db, CoroutineScope(Dispatchers.Unconfined), onAttachmentsDeleted = onDeleted)
+
+    @Test
+    fun `deleting a room hands its files to the sweeper, which takes everything they left`() = runBlocking {
+        room()
+        db.chatAttachmentDao().upsert(attachment('e', own = true, expires = null, seedingEnds = now + kotlin.time.Duration.parse("1d")))
+        var handed: List<ChatAttachment> = emptyList()
+
+        repository { handed = it }.softDeleteChatRoom(db.chatRoomDao().findChatRoomById(roomId)!!.chatRoom) {}
+        assertEquals(listOf("e".repeat(64)), handed.map { it.messageEventId })
+
+        assertEquals(1, sweeper().remove(handed))
+        assertTrue(db.chatAttachmentDao().getByChatRoomId(roomId).isEmpty())
+        assertTrue(deleted.containsAll(listOf("/media/${"e".repeat(64)}", "/media/files/e")))
+        assertEquals(listOf("e".repeat(40)), stopped)
+        assertEquals(listOf(Triple("https://blossom.example", "e".repeat(64), "9".repeat(64))), blossomDeletes)
+    }
+
+    @Test
+    fun `a room deleted outright still hands over the files its rows pointed at`() = runBlocking {
+        room()
+        db.chatAttachmentDao().upsert(attachment('e', own = false, expires = null, seedingEnds = null))
+        var handed: List<ChatAttachment> = emptyList()
+
+        repository { handed = it }.deleteChatRoom(db.chatRoomDao().findChatRoomById(roomId)!!.chatRoom) {}
+
+        assertTrue(db.chatAttachmentDao().getByChatRoomId(roomId).isEmpty(), "the rows outlived their room")
+        assertEquals(listOf("e".repeat(64)), handed.map { it.messageEventId })
+        sweeper().remove(handed)
+        assertTrue(deleted.contains("/media/files/e"))
+    }
+
+    @Test
+    fun `a deleted room the app did not finish clearing is swept`() = runBlocking {
+        room()
+        db.chatAttachmentDao().upsert(attachment('e', own = false, expires = null, seedingEnds = now + kotlin.time.Duration.parse("1d")))
+        db.chatRoomDao().upsert(db.chatRoomDao().findChatRoomById(roomId)!!.chatRoom.copy(deletedAt = now))
+
+        val swept = sweeper().sweep(now)
+
+        assertEquals(1, swept.deletedWithRoom)
+        assertTrue(db.chatAttachmentDao().getByChatRoomId(roomId).isEmpty())
+        assertTrue(deleted.contains("/media/files/e"))
+    }
+
+    @Test
+    fun `a file another chat still keeps is left where it is`() = runBlocking {
+        room()
+        val other = "b".repeat(64)
+        secondRoom(other)
+        val here = attachment('e', own = true, expires = null, seedingEnds = now + kotlin.time.Duration.parse("1d"), blossom = false)
+        // The same file, sent again in another chat: the same plaintext path and, here, the same torrent.
+        val there = here.copy(messageEventId = "f".repeat(64), chatRoomId = other)
+        db.chatAttachmentDao().upsert(here)
+        db.chatAttachmentDao().upsert(there)
+
+        sweeper().remove(listOf(here))
+
+        assertTrue(db.chatAttachmentDao().getByMessage(here.messageEventId).isEmpty())
+        assertEquals(1, db.chatAttachmentDao().getByChatRoomId(other).size)
+        assertTrue(deleted.isEmpty(), "deleted what the other chat still shows: $deleted")
+        assertTrue(stopped.isEmpty(), "stopped a torrent the other chat still seeds")
     }
 }

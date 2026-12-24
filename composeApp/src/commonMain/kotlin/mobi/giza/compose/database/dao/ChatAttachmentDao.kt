@@ -44,6 +44,25 @@ interface ChatAttachmentDao {
     @Query("SELECT * FROM ChatAttachment WHERE messageExpiresAt IS NOT NULL AND messageExpiresAt <= :now")
     suspend fun getMessageExpired(now: Instant): List<ChatAttachment>
 
+    /** A room's attachments, for what deleting it has to take with it. */
+    @Query("SELECT * FROM ChatAttachment WHERE chatRoomId = :chatRoomId")
+    suspend fun getByChatRoomId(chatRoomId: String): List<ChatAttachment>
+
+    /**
+     * Attachments in a room a person deleted from this device. The room stays as a row, hidden;
+     * its files, torrents and Blossom copies go (docs/p2p-media-webtorrent.md, D9).
+     */
+    @Query("SELECT ChatAttachment.* FROM ChatAttachment INNER JOIN ChatRoom ON ChatRoom.id = ChatAttachment.chatRoomId WHERE ChatRoom.deletedAt IS NOT NULL")
+    suspend fun getInDeletedRooms(): List<ChatAttachment>
+
+    /** How many attachments still name [ciphertextSha256]: the ciphertext on disk is theirs too while any do. */
+    @Query("SELECT COUNT(*) FROM ChatAttachment WHERE ciphertextSha256 = :ciphertextSha256")
+    suspend fun countByCiphertext(ciphertextSha256: String): Int
+
+    /** How many attachments still keep their file at [localPath]: the same file sent twice shares one. */
+    @Query("SELECT COUNT(*) FROM ChatAttachment WHERE localPath = :localPath")
+    suspend fun countByLocalPath(localPath: String): Int
+
     @Query("DELETE FROM ChatAttachment WHERE messageEventId = :messageEventId AND position = :position")
     suspend fun delete(messageEventId: HexKey, position: Int)
 
