@@ -662,7 +662,13 @@ Built on 2026-12-24. Picking a file and starting the engine with the identity ca
 
 - **`MediaSanitizer`** drops JPEG's APP1 (Exif, XMP), APP13 (IPTC) and comment segments, and PNG's
   eXIf, text and time chunks, without touching the pixels. Anything it cannot parse is sent as it
-  is.
+  is. One Exif field survives: a JPEG's orientation. A phone stores a portrait photo sideways and
+  says which way up it goes, so a JPEG whose Exif names a turn or a mirror gets a minimal Exif with
+  that field alone in its place (fixed after Phase 8; it used to go with the rest, and the photo
+  arrived on its side). Skia, which decodes on desktop and iOS, and Coil on Android turn it upright.
+  `ImageHintsOf` makes the size and preview of the photo as it is shown: where the platform's
+  decoder hands over the stored pixels, as Android's does, it turns them by the orientation
+  itself. `PhotoOrientationJvmTest` checks all eight turns against Skia's.
 - **`AttachmentCrypto`** wraps marmot-kmp's encrypted-media-v2 for a Marmot room, canonicalizing
   the media type first, and an AES-GCM key made for one file for a NIP-17 room.
 - **`MediaSecrets`** derives the media secret from the live group for the current epoch, and from
