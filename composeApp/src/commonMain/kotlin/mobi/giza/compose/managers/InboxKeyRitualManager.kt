@@ -19,7 +19,6 @@ import fr.acinq.secp256k1.ChilldkgFault
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.InboxKey
@@ -86,7 +85,6 @@ object InboxKeyRitualManager {
      * they can. Read by the screens, so a button that could only fail is never offered.
      */
     suspend fun refusal(database: GizaDatabase, localChatRoom: LocalChatRoom, userPublicKey: HexKey): String? {
-        if (!ExperimentalFeatures.groupInbox) return "This build has no group inbox"
         val room = localChatRoom.chatRoom
         if (room.mlsGroupState == null || room.leftGroupAt != null) return "Only a group's own room can have an inbox"
         val key = FrostSigningManager.completedKey(database, room.id)

@@ -16,7 +16,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.types.KeyOrigin
 import mobi.giza.compose.database.model.types.StoredSecretState
@@ -34,7 +33,6 @@ class StoredSecretDealJvmTest {
     @AfterTest
     fun close() {
         network.close()
-        ExperimentalFeatures.storedSecretsOverride = null
     }
 
     private val nsecKey = KeyPair()
@@ -49,7 +47,6 @@ class StoredSecretDealJvmTest {
 
     @Test
     fun `an nsec dealt to the holders is checked and kept by each, and signs as its npub`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val all = network.all()
         val (alice, bob, carol, dave) = all
 
@@ -91,7 +88,6 @@ class StoredSecretDealJvmTest {
 
     @Test
     fun `another secret is sealed, and every holder keeps the same capsule`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val all = network.all()
         val dealt = StoredSecretManager.deal(all[1].db, all[1].room, all[1].publicKey, all[1].privateKey, StoredSecretType.OPAQUE, "Office wifi", "correct horse battery staple")
         network.pump()
@@ -107,7 +103,6 @@ class StoredSecretDealJvmTest {
 
     @Test
     fun `a share that does not match is declined out loud, and nobody keeps anything`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val all = network.all()
         val (alice, bob, carol) = all
         val dealt = dealNsec(alice)
@@ -137,22 +132,7 @@ class StoredSecretDealJvmTest {
     }
 
     @Test
-    fun `a holder on a build without the feature declines, and the deal fails`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
-        val all = network.all()
-        val (alice, bob) = all
-        val dealt = dealNsec(alice)
-        network.pump(hold = { _, to -> to === bob })
-        ExperimentalFeatures.storedSecretsOverride = false
-        network.pump()
-        ExperimentalFeatures.storedSecretsOverride = true
-        assertEquals(StoredSecretState.FAILED, alice.secret(dealt.id)!!.state)
-        assertEquals("This version of Giza can't hold stored secrets", alice.secret(dealt.id)!!.failureReason)
-    }
-
-    @Test
     fun `the dealer refuses what cannot be stored`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val alice = network.all().first()
         val own = alice.privateKey.toHex()
         assertFailsWith<StoredSecretManager.DealRefused> {
@@ -173,7 +153,6 @@ class StoredSecretDealJvmTest {
 
     @Test
     fun `a member who holds no share of the group's key cannot store a secret`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val dave = network.all().last()
         assertFailsWith<IllegalStateException> { dealNsec(dave) }
     }

@@ -68,8 +68,6 @@ enum BackgroundSync {
     }
 
     static func schedule() {
-        guard BackgroundSync_iosKt.backgroundSyncEnabled() else { return }
-
         let refreshRequest = BGAppRefreshTaskRequest(identifier: refresh)
         refreshRequest.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         try? BGTaskScheduler.shared.submit(refreshRequest)

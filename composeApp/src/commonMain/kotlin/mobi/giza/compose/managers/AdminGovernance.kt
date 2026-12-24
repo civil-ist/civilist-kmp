@@ -7,7 +7,6 @@ import com.vitorpamplona.mls.group.MlsGroup
 import com.vitorpamplona.mls.tree.Credential
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.ui.view.state.AdminLeave
@@ -93,14 +92,13 @@ object AdminGovernance {
 
     /**
      * Whether a keyed room's admins can be changed at all from this build: the room
-     * has to need the group's signature for its changes (R2), and share rotation and
-     * enrollment have to be on, since every admin change moves a share (R1). Even
+     * has to need the group's signature for its changes (R2). Even
      * then an admin does not step down on their own in a keyed room: the rotation
      * that has to follow is the remaining holders', so another admin proposes it.
      * docs/member-admin-promotion.md, Phases 8 and 9.
      */
     fun keyedChangesAllowed(group: MlsGroup): Boolean =
-        isKeyedRoom(group) && GovernanceGate.isGoverned(group) && ExperimentalFeatures.shareRefresh
+        isKeyedRoom(group) && GovernanceGate.isGoverned(group)
 
     /**
      * Whether [me] may ask to stop being an admin of keyed room [group]. They cannot
@@ -221,7 +219,6 @@ object AdminGovernance {
         isDisbanded = group.currentGroupState().isDisbanded,
         isKeyed = isKeyedRoom(group),
         governed = GovernanceGate.isGoverned(group),
-        shareRefresh = ExperimentalFeatures.shareRefresh,
         floor = floor,
     )
 

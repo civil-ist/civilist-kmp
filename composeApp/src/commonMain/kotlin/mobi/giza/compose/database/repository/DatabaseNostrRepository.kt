@@ -73,7 +73,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.dao.MarmotOutboundDao
 import mobi.giza.compose.database.dao.StoreNostrEventOutcome
 import mobi.giza.compose.managers.ChillDkgRitualManager
@@ -1673,7 +1672,6 @@ class DatabaseNostrRepository(
         hostKeySeed: ByteArray?,
         signer: NostrSigner?,
     ) {
-        if (!ExperimentalFeatures.confederation) return
         if (activeKeyPair.privKey != null || nostrEvent.kind != GroupEvent.KIND) return
         if (hostKeySeed == null || signer == null) return
         val userPublicKey = activeKeyPair.pubKey.toHex()
@@ -1880,8 +1878,7 @@ class DatabaseNostrRepository(
             .forEach { pending ->
                 completeDirectMessageIfRemote(pending, activeKeyPair, signer)
             }
-        if (ExperimentalFeatures.confederation &&
-            activeKeyPair.privKey == null &&
+        if (activeKeyPair.privKey == null &&
             hostKeySeed != null &&
             signer != null
         ) {

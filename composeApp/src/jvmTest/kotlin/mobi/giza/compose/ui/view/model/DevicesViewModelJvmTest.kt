@@ -123,9 +123,6 @@ class DevicesViewModelJvmTest {
         override val activeIdentity = MutableStateFlow(initialIdentity)
         override val optedInPublicKeys = MutableStateFlow<Set<String>>(emptySet())
         override val activeOperations = MutableStateFlow<DeviceGroupOperations?>(null)
-        var dogfoodAvailable = true
-
-        override fun isDogfoodUiAvailable(): Boolean = dogfoodAvailable
 
         override fun setDeviceGroupOptIn(publicKey: String, enabled: Boolean) {
             val normalized = publicKey.lowercase()
