@@ -358,5 +358,11 @@ class DevicesViewModelJvmTest {
         assertTrue(vm.uiState.value.isOptedIn)
         assertTrue(vm.startLinking(okAuth, "Title", "Sub"))
         assertEquals(1, ops.startCalls)
+
+        assertTrue(vm.setOptIn(false))
+        assertFalse(vm.uiState.value.isOptedIn)
+        assertNull(vm.uiState.value.snapshot)
+        assertFalse(vm.startLinking(okAuth, "Title", "Sub"))
+        assertEquals(1, ops.startCalls)
     }
 }
