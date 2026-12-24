@@ -463,7 +463,7 @@ class MarmotEngine(
     private suspend fun loadValidatedGroupState(routingId: HexKey): ByteArray? {
         val bytes = store.load(routingId) ?: return null
         try {
-            MlsGroupState.decodeTls(bytes)
+            MlsGroup.restore(MlsGroupState.decodeTls(bytes), MarmotGroupPolicy)
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
             throw UnreadableMlsGroupStateException(routingId, t)

@@ -1,9 +1,11 @@
 package mobi.giza.compose.managers
 
 import co.touchlab.kermit.Logger
+import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.MlsGroupStateStore
 import com.vitorpamplona.mls.codec.TlsReader
 import com.vitorpamplona.mls.codec.TlsWriter
+import com.vitorpamplona.mls.group.MlsGroup
 import com.vitorpamplona.mls.group.MlsGroupState
 import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.mls.group.RetainedEpochSecrets
@@ -100,7 +102,7 @@ class RoomMlsGroupStateStore(
             val bytes = try {
                 stateHex.hexToByteArray().also {
                     if (scopedCtx != null) {
-                        MlsGroupState.decodeTls(it)
+                        MlsGroup.restore(MlsGroupState.decodeTls(it), MarmotGroupPolicy)
                     }
                 }
             } catch (t: Throwable) {
