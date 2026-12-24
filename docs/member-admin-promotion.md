@@ -724,17 +724,16 @@ includes D8's floor. See [member-row-actions.md](./retired/member-row-actions.md
 
 ## Ship order
 
-R2 is a security property for every keyed room and does not need enrollment. R1 does,
-and enrollment cannot reach release users until upstream drops "experimental". So:
+*Historical phased rollout order:* when this plan was written, R2 was a security property for every keyed room and did not need enrollment, while R1 required enrollment behind `ExperimentalFeatures.shareRefresh` (then off in release). **PR #155 later retired `ExperimentalFeatures.shareRefresh`, so R1, R2, and R3 (including promotion with a share and demotion with a refresh) are now enabled in all builds.** The table below records the original rollout sequence:
 
 | release | phases | users get |
 |---|---|---|
 | first | 10 (the crash fix alone), 1, 2, 6 | convenient rooms: promote, demote, step down, leave as admin; the re-invite hole closed there |
-| second | 3, 4, 5, 7 | keyed rooms: every change is proposed and signed; the floor; no promotion yet, because R1 cannot be met |
-| third, when enrollment leaves experimental | 8, 9, the rest of 10, 11, 12 | keyed rooms: promotion with a share, demotion with a refresh |
+| second | 3, 4, 5, 7 | keyed rooms: every change is proposed and signed; the floor; no promotion yet, because R1 could not be met before enrollment shipped |
+| third (original plan when enrollment left experimental) | 8, 9, the rest of 10, 11, 12 | keyed rooms: promotion with a share, demotion with a refresh |
 
-In the second release, a keyed room's **Make admin** is hidden, not offered without a
-share. That would break R1, and an admin without a share is exactly the half-state D2
+In the original second release, a keyed room's **Make admin** was hidden rather than offered without a
+share. That would have broken R1, and an admin without a share is exactly the half-state D2
 keeps temporary.
 
 ## Checking the work

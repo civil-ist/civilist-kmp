@@ -809,7 +809,7 @@ removes `e` and keeps `E`, and no `InboxKey` is visible to `getKeyHoldingSession
 
 | risk | what to do |
 |---|---|
-| #1647 or #2361 changes, or is not merged. #2361's main reviewer opposes it in base NIP-17 | the wire is one package with pinned tests (Phase 2); Phase 0 records the commits read. The flag stays off in release until they settle |
+| #1647 or #2361 changes, or is not merged. #2361's main reviewer opposes it in base NIP-17 | the wire is one package with pinned tests (Phase 2); Phase 0 records the commits read. Originally the flag stayed off in release until they settled (PR #155 later retired `ExperimentalFeatures.groupInbox` so group inbox is always on in all builds). |
 | a recipient's app does not read the seal's `n` tag, and the group's reply fails to open with nothing said on either side | D13's warning; the device run records what real clients do. The only fix that needs nobody else's cooperation is threshold ECDH (*Out of scope*) |
 | senders whose apps ignore 10044 write to the group's npub, which nobody can open | counted and explained (D8), never hidden |
 | every admin's device holds `e` in full: one compromised admin device reads the whole inbox, past and future, until the next rotation | inherent to "every admin can read". The rotation on every admin change, and **Rotate the inbox key**, are the mitigations, and D14 says what they cannot undo. It cannot sign a reply: that still takes `t` |

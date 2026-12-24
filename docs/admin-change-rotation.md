@@ -31,7 +31,7 @@ reasoning. Where the build chose differently:
 | Phase 2: the Shares section's two new held reasons land in Phase 4 | in Phase 2, since the `when` over `RotationHold` is exhaustive |
 | Phase 2: `AdminChangeInFlight` counts the proposer's rows "signed or published and not yet applied" | `SIGNING` or `PUBLISHED`, and the group not yet past the proposal's epoch, which is how `rotationsOwed` tells a change that landed unwatched. A statement session this device declined does not hold it, as for key states |
 | Phase 2: `Enrolling` holds until the enrollment completes or fails | also not for a bound member the live group does not name an admin. A promotion whose commit went stale leaves a signed binding nobody will enroll, which would otherwise hold every rotation for good |
-| (not in the plan) | the share rituals' test devices hold no MLS group, so nothing there can read an admin policy. `RoomAdmins` reads it off the live group, with an `override` the tests set, as `ExperimentalFeatures.shareRefreshOverride` stands in for the build. As with member-admin-promotion, no test runs a whole removal with real MLS and real FROST together: the governed-room tests have no FROST key, and the ritual tests stand the policy in |
+| (not in the plan) | the share rituals' test devices hold no MLS group, so nothing there can read an admin policy. `RoomAdmins` reads it off the live group, with an `override` the tests set, as `ExperimentalFeatures.shareRefreshOverride` used to stand in for the build (later retired in PR #155). As with member-admin-promotion, no test runs a whole removal with real MLS and real FROST together: the governed-room tests have no FROST key, and the ritual tests stand the policy in |
 | Phase 3: a test that the freeze also holds while the key state is unsigned | in the ritual harness (`an admin change waits on a rotation until its key state is signed`), where a real rotation produces one; the governance harness's seeded key has no generations |
 | Phase 3: **See the rotation** goes to the group's Shares section | back, to the group's screen beneath, where the Shares section is |
 | Phase 3: *"Waiting on Carol since yesterday"* | the names only, while the rotation is dealing. The card in the Shares section has the time |
@@ -574,5 +574,5 @@ ritual harness.
 About five days. **Phases 3 and 4 ship together**, since each closes one side of the same
 overlap, and half a lock invites the race through the other side. **Phase 5 ships after 3
 and 4, or with them**: a rotation that runs unasked is a rotation that runs sooner, and
-without the freeze it runs sooner into H1. Phase 6 needs both. Everything sits behind
-`ExperimentalFeatures.shareRefresh`, so no phase changes a release build.
+without the freeze it runs sooner into H1. Phase 6 needs both. Originally everything sat behind
+`ExperimentalFeatures.shareRefresh` (retired in PR #155, so share refresh is now always on in all builds).
