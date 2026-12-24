@@ -355,7 +355,7 @@ internal class DeliveryReceiptDispatchRegistry {
         UnsignedNostrEvent::class,
         Zap::class
     ],
-    version = 71,
+    version = 72,
     autoMigrations = [
         // v2 only adds the DkgSession/DkgParticipantMessage tables, so Room can
         // generate the migration itself — nothing existing changes shape.
@@ -738,6 +738,7 @@ internal class DeliveryReceiptDispatchRegistry {
         // `ChatRoom.blossomServerUrl`, null for every room already here, which reads as "peer to
         // peer only" (docs/p2p-media-webtorrent.md, Phase 2).
         AutoMigration(from = 70, to = 71),
+        // v72 is MIGRATION_71_72, manual: see there for why.
     ]
 )
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)

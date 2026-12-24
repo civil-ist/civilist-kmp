@@ -25,6 +25,13 @@ interface ChatAttachmentDao {
     @Query("UPDATE ChatAttachment SET state = 'PENDING' WHERE state = 'UNAVAILABLE'")
     suspend fun requeueUnavailable(): Int
 
+    /**
+     * Those a fetch was under way for when the engine last stopped, with the process or with a
+     * change of profile: nothing is fetching them now, so they go back to the queue.
+     */
+    @Query("UPDATE ChatAttachment SET state = 'PENDING' WHERE state = 'FETCHING' AND removalStartedAt IS NULL")
+    suspend fun requeueInterrupted(): Int
+
     @Query("SELECT * FROM ChatAttachment WHERE messageEventId = :messageEventId ORDER BY position ASC")
     suspend fun getByMessage(messageEventId: HexKey): List<ChatAttachment>
 

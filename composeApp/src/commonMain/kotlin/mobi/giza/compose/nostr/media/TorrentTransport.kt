@@ -169,11 +169,13 @@ class LibtorrentTransport(
         // On the alert coroutine, which close() joins before it closes the session.
         val size = session.findTorrent(InfoHash.fromHex(infoHash))?.use { it.status().totalWanted } ?: return false
         if (size <= cap) return false
+        // Removed before the fetch hears of it, so whoever it wakes finds the torrent gone from
+        // the session, not on its way out.
+        session.findTorrent(InfoHash.fromHex(infoHash))?.use { session.removeTorrent(it, true) }
         mutex.withLock {
             caps.remove(infoHash)
             finished.remove(infoHash)
         }?.completeExceptionally(TorrentTooLargeException(infoHash, size, cap))
-        session.findTorrent(InfoHash.fromHex(infoHash))?.use { session.removeTorrent(it, true) }
         return true
     }
 

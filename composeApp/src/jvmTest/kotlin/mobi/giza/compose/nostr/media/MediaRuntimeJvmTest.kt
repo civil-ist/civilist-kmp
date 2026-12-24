@@ -98,4 +98,22 @@ class MediaRuntimeJvmTest {
         assertEquals(1, db.chatAttachmentDao().requeueUnavailable())
         assertEquals(ChatAttachment.State.PENDING, db.chatAttachmentDao().getByMessage(attachment.messageEventId).single().state)
     }
+
+    @Test
+    fun `a fetch cut off when the process stopped is fetched again when files start`() = runBlocking {
+        val room = room()
+        val attachment = ChatAttachment(
+            messageEventId = "f".repeat(64), position = 0, chatRoomId = room.chatRoom.id, isOwn = false,
+            scheme = ChatAttachment.Scheme.NIP17_AES_GCM, mediaType = "image/jpeg", filename = "p.jpg",
+            plaintextSha256 = "1".repeat(64), ciphertextSha256 = "2".repeat(64), nonceHex = "3".repeat(24),
+            state = ChatAttachment.State.FETCHING, sentAt = Instant.fromEpochSeconds(1_800_000_000),
+        )
+        db.chatAttachmentDao().upsert(attachment)
+        db.chatAttachmentDao().upsert(attachment.copy(messageEventId = "9".repeat(64), removalStartedAt = Instant.fromEpochSeconds(1)))
+
+        runtime.resumeInterrupted()
+
+        assertEquals(ChatAttachment.State.PENDING, db.chatAttachmentDao().getByMessage(attachment.messageEventId).single().state)
+        assertEquals(ChatAttachment.State.FETCHING, db.chatAttachmentDao().getByMessage("9".repeat(64)).single().state, "a row being removed was queued again")
+    }
 }

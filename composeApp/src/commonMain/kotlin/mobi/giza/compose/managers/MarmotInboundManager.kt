@@ -129,6 +129,10 @@ object MarmotInboundManager {
      * too; without it, the flags are corrected and nothing is said about them. See
      * docs/member-admin-promotion.md, Phase 2.
      */
+    /** [mlsGroup]'s members by the key their participant rows carry: what peer signalling admits. */
+    fun memberKeysOf(mlsGroup: MlsGroup, chatRoomId: String): List<HexKey> =
+        Participant.fromMlsGroup(mlsGroup = mlsGroup, nostrGroupId = chatRoomId, relayHint = null).map { it.participantPublicKey }
+
     suspend fun processGroupMembershipChanges(
         database: GizaDatabase,
         localChatRoom: LocalChatRoom,

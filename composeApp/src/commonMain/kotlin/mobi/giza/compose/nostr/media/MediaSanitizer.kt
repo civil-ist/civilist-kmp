@@ -282,7 +282,9 @@ object MediaSanitizer {
      * somewhere this does not follow: in another item, in another file (a nonzero
      * `data_reference_index`, whose offsets mean nothing in this one), or to the end of an unnamed
      * length. Null too when a metadata item's bytes are not wholly inside `mdat` or `idat`, or
-     * overlap another item's: overwriting them then would overwrite a header or the image.
+     * overlap another item's: overwriting them then would overwrite a header or the image. And
+     * null when any item is built from other items' bytes (construction method 2), which could be
+     * the metadata's.
      */
     private fun stripHeif(bytes: ByteArray): ByteArray? {
         val top = boxesIn(bytes, 0, bytes.size)
@@ -296,6 +298,10 @@ object MediaSanitizer {
         val metadataItems = itemsIn(bytes, iinf).filterValues { it.isMetadata }
         if (metadataItems.isEmpty()) return bytes
         val locations = locationsIn(bytes, iloc)
+        // Construction method 2 builds an item from bytes of other items, perhaps of a metadata
+        // item, and which bytes is the business of `iref`. Rather than follow it, such a file is
+        // left as it is: overwriting the metadata could rewrite an item built from it.
+        if (locations.values.flatten().any { it.method !in 0..1 }) return null
         val mdats = top.filter { it.type == "mdat" }
 
         /** Where [extent] lies in this file, or null where this does not follow it. */
@@ -319,8 +325,7 @@ object MediaSanitizer {
             if (extent.dataReference != 0) return@mapNotNull null
             val origin = when (extent.method) {
                 0 -> 0L
-                1 -> idat?.body?.toLong() ?: return@mapNotNull null
-                else -> return@mapNotNull null // within another item, whose own extents are here
+                else -> idat?.body?.toLong() ?: return null // in an idat that is not there: not followed
             }
             val start = origin + extent.offset
             val end = if (extent.length == 0L) bytes.size.toLong() else minOf(start + extent.length, bytes.size.toLong())

@@ -21,8 +21,10 @@ import kotlinx.coroutines.withContext
  * addresses on its way to someone, or someone's signal handed to libtorrent. Each runs through
  * [admit], with the person it concerns.
  *
- * [membersAre] is told a room's members wherever a commit changes them, before the change is
- * written to the database. From that moment nobody who left is admitted, and any of their effects
+ * [changing] wraps the moment the MLS engine applies a commit: whoever the commit removes is
+ * withdrawn before the engine moves the group, and the room's members are read back from the
+ * group once it has. [membersAre] is told a room's members wherever a commit's change is written
+ * to the database. From that moment nobody who left is admitted, and any of their effects
  * already running is cancelled. It returns only once those effects have finished, so once it has
  * returned no effect for someone removed is still in progress. An effect admitted before a removal
  * is cut short by it, where it has not already finished; one that would come after never starts.
@@ -34,6 +36,9 @@ import kotlinx.coroutines.withContext
 class MembershipFence {
     private val lock = Mutex()
     private val members = mutableMapOf<String, Set<HexKey>>()
+
+    /** People a commit being applied removes, kept out until the room's members are settled. */
+    private val withdrawn = mutableMapOf<String, Set<HexKey>>()
     private val running = mutableSetOf<Running>()
 
     private class Running(val chatRoomId: String, val key: HexKey, val job: Job)
@@ -48,7 +53,8 @@ class MembershipFence {
         val entry = Running(chatRoomId, lowered, job)
         val admitted = lock.withLock {
             val known = members[chatRoomId]
-            (known == null || lowered in known).also { if (it) running += entry }
+            val out = withdrawn[chatRoomId]?.contains(lowered) == true
+            (!out && (known == null || lowered in known)).also { if (it) running += entry }
         }
         if (!admitted) {
             job.cancel()
@@ -73,10 +79,41 @@ class MembershipFence {
         val now = current.map { it.lowercase() }.toSet()
         val leaving = lock.withLock {
             members[chatRoomId] = now
+            withdrawn.remove(chatRoomId)
             running.filter { it.chatRoomId == chatRoomId && it.key !in now }
         }
         leaving.forEach { it.job.cancel() }
         leaving.forEach { it.job.join() }
+    }
+
+    /**
+     * Runs [apply], the engine applying a commit that touches [leaving] in [chatRoomId]. They are
+     * withdrawn first: nothing for them is admitted from here, and what is running for them is
+     * cancelled and waited for. Once [apply] is done, whether it applied the commit or refused it,
+     * the room's members are [settled] as the group now has them. Null from [settled] leaves
+     * them withdrawn, the safe side.
+     */
+    suspend fun <T> changing(
+        chatRoomId: String,
+        leaving: Collection<HexKey>,
+        settled: suspend () -> Collection<HexKey>?,
+        apply: suspend () -> T,
+    ): T {
+        if (leaving.isEmpty()) return apply()
+        val lowered = leaving.map { it.lowercase() }.toSet()
+        val stopping = lock.withLock {
+            withdrawn[chatRoomId] = withdrawn[chatRoomId].orEmpty() + lowered
+            running.filter { it.chatRoomId == chatRoomId && it.key in lowered }
+        }
+        stopping.forEach { it.job.cancel() }
+        stopping.forEach { it.job.join() }
+        try {
+            return apply()
+        } finally {
+            withContext(NonCancellable) {
+                runCatching { settled() }.getOrNull()?.let { membersAre(chatRoomId, it) }
+            }
+        }
     }
 
     companion object {

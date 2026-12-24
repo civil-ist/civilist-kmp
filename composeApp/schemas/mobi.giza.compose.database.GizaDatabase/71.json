@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 71,
-    "identityHash": "85dc5d42a305ba3e9003637ea4a0c814",
+    "identityHash": "abe4d06163f85d817d933449c2728396",
     "entities": [
       {
         "tableName": "BroadcastNostrEventReceipt",
@@ -917,7 +917,7 @@
       },
       {
         "tableName": "ChatAttachment",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`messageEventId` TEXT NOT NULL, `position` INTEGER NOT NULL, `chatRoomId` TEXT NOT NULL, `isOwn` INTEGER NOT NULL, `scheme` TEXT NOT NULL, `mediaType` TEXT NOT NULL, `filename` TEXT NOT NULL, `plaintextSha256` TEXT NOT NULL, `ciphertextSha256` TEXT NOT NULL, `nonceHex` TEXT NOT NULL, `dim` TEXT, `thumbhash` TEXT, `epoch` INTEGER, `infoHash` TEXT, `torrentFile` BLOB, `blossomUrl` TEXT, `blossomUploadKeyHex` TEXT, `blossomServer` TEXT, `removalStartedAt` INTEGER, `blossomFailed` INTEGER NOT NULL, `localPath` TEXT, `state` TEXT NOT NULL, `sentAt` INTEGER NOT NULL, `seedingEndsAt` INTEGER, `messageExpiresAt` INTEGER, PRIMARY KEY(`messageEventId`, `position`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`messageEventId` TEXT NOT NULL, `position` INTEGER NOT NULL, `chatRoomId` TEXT NOT NULL, `isOwn` INTEGER NOT NULL, `scheme` TEXT NOT NULL, `mediaType` TEXT NOT NULL, `filename` TEXT NOT NULL, `plaintextSha256` TEXT NOT NULL, `ciphertextSha256` TEXT NOT NULL, `nonceHex` TEXT NOT NULL, `dim` TEXT, `thumbhash` TEXT, `epoch` INTEGER, `infoHash` TEXT, `torrentFile` BLOB, `blossomUrl` TEXT, `blossomUploadKeyHex` TEXT, `blossomFailed` INTEGER NOT NULL, `localPath` TEXT, `state` TEXT NOT NULL, `sentAt` INTEGER NOT NULL, `seedingEndsAt` INTEGER, `messageExpiresAt` INTEGER, PRIMARY KEY(`messageEventId`, `position`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "messageEventId",
@@ -1015,16 +1015,6 @@
             "affinity": "TEXT"
           },
           {
-            "fieldPath": "blossomServer",
-            "columnName": "blossomServer",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "removalStartedAt",
-            "columnName": "removalStartedAt",
-            "affinity": "INTEGER"
-          },
-          {
             "fieldPath": "blossomFailed",
             "columnName": "blossomFailed",
             "affinity": "INTEGER",
@@ -1114,107 +1104,6 @@
             "referencedColumns": [
               "id"
             ]
-          }
-        ]
-      },
-      {
-        "tableName": "MediaCleanup",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`server` TEXT NOT NULL, `ciphertextSha256` TEXT NOT NULL, `uploadKeyHex` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `nextAttemptAt` INTEGER NOT NULL, `attempts` INTEGER NOT NULL, PRIMARY KEY(`server`, `ciphertextSha256`))",
-        "fields": [
-          {
-            "fieldPath": "server",
-            "columnName": "server",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "ciphertextSha256",
-            "columnName": "ciphertextSha256",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "uploadKeyHex",
-            "columnName": "uploadKeyHex",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "createdAt",
-            "columnName": "createdAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "nextAttemptAt",
-            "columnName": "nextAttemptAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "attempts",
-            "columnName": "attempts",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "server",
-            "ciphertextSha256"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_MediaCleanup_nextAttemptAt",
-            "unique": false,
-            "columnNames": [
-              "nextAttemptAt"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_MediaCleanup_nextAttemptAt` ON `${TABLE_NAME}` (`nextAttemptAt`)"
-          }
-        ]
-      },
-      {
-        "tableName": "TorrentCleanup",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`infoHash` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `nextAttemptAt` INTEGER NOT NULL, PRIMARY KEY(`infoHash`))",
-        "fields": [
-          {
-            "fieldPath": "infoHash",
-            "columnName": "infoHash",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "createdAt",
-            "columnName": "createdAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "nextAttemptAt",
-            "columnName": "nextAttemptAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "infoHash"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_TorrentCleanup_nextAttemptAt",
-            "unique": false,
-            "columnNames": [
-              "nextAttemptAt"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_TorrentCleanup_nextAttemptAt` ON `${TABLE_NAME}` (`nextAttemptAt`)"
           }
         ]
       },
@@ -9214,7 +9103,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '85dc5d42a305ba3e9003637ea4a0c814')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'abe4d06163f85d817d933449c2728396')"
     ]
   }
 }

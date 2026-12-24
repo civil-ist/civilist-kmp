@@ -1068,3 +1068,32 @@ Two reviews against `0c8f4c23` found seven more, and blank lines left at the end
   item lies outside `mdat` or `idat`, or overlaps another item's bytes.
 - **A media proposal whose signing failed.** It will never be signed, so it no longer blocks
   another: the guard counts only proposals whose session is still going, and marks the rest stale.
+
+Three reviews against `f665e56c` found these:
+
+- **The fence came after the engine.** A commit was applied before the fence heard of it.
+  `MembershipFence.changing` now wraps the engine's own step: an inbound commit in
+  `NostrDao`, and our own in `MarmotEngine.confirmPublished` and `recoverRejectedCommit`.
+  The members a commit removes are withdrawn before the engine moves the group, and anything
+  running for them is cancelled and waited out. Once the engine is done, whether it applied the
+  commit or refused it, the room's members are read back from the group. The relay's roster is now
+  the participant rows *and* the live group's members, so a commit applied before its rows are
+  written, or across a restart in between, counts at once.
+- **A fetch cut off by the process.** Rows left `FETCHING` go back to `PENDING` as an engine starts.
+- **Offer targets.** The relay asked the router for a whole round on every offer and took one
+  entry, moving the turn on each time, so some members were asked twice and others never. The
+  router now names one target per offer: the sender first, then the others in turn.
+- **The router's map** is written only under the relay's lock, as it is read.
+- **A signal for another profile.** Each signal the gift-wrap pipeline opens carries the identity
+  it was opened for, and an engine takes only its own.
+- **HEIF items built from items.** A file with any `construction_method` 2 extent is left as it is,
+  since that item could be built from the metadata's bytes.
+- **The schema.** v71 is back to what a device first ran. v72 adds the two `ChatAttachment` columns
+  and the two cleanup tables, by a migration that adds only what is missing. It brings any of the
+  v71s this branch regenerated in place to the same v72.
+- **A received file seeded again after a restart** names no web seed; only this device's own copy
+  does (D5). An oversize torrent is removed before its fetch hears of the failure.
+- **libtorrent-kmp.** CMake's FindOpenSSL took the static dependencies from the host's `openssl.pc`,
+  and the CI image's OpenSSL names jitterentropy and zstd, which the Android link cannot find. pkg-config
+  now sees only the `.pc` files of the OpenSSL built for the target. On Windows, the native tasks are
+  skipped with a warning instead of failing the build's configuration.

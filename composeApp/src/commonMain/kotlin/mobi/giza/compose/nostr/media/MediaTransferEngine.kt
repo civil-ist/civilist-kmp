@@ -47,6 +47,9 @@ class MediaTransferEngine(
 
     private val ledger = TorrentLedger(torrents) { kotlin.time.Instant.fromEpochSeconds(now()) }
 
+    /** Whose engine this is: only signals opened for it are answered. */
+    private val me: HexKey = signer.pubKey
+
     private val router = PeerSignalRouter()
     private val relay = NostrPeerSignalRelay(signer, router, publisher, now, currentMembers)
     private val tracker = LoopbackTracker(relay)
@@ -59,7 +62,7 @@ class MediaTransferEngine(
         relay.tracker = tracker
         val url = tracker.start()
         transport = LibtorrentTransport(url, stunServer, scope, listenInterfaces = LOOPBACK_ONLY)
-        inbox = scope.launch { PeerSignalInbox.forwardTo(relay) }
+        inbox = scope.launch { PeerSignalInbox.forwardTo(relay, recipient = me) }
     }
 
     suspend fun stop() = mutex.withLock {
@@ -72,7 +75,7 @@ class MediaTransferEngine(
     }
 
     override suspend fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>) {
-        router.register(infoHashHex, chatRoomId, sender, members, now())
+        relay.register(infoHashHex, chatRoomId, sender, members)
     }
 
     override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String {

@@ -9,6 +9,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.nostr.DisappearingMessages
 
@@ -144,5 +145,43 @@ class PeerSignalWrapsJvmTest {
         sentTo.clear()
         relay.sendOffer(offer.copy(offerIdHex = "55".repeat(20)))
         assertTrue(sentTo.isEmpty())
+    }
+
+    @Test
+    fun `a round's offers reach every member once, in turn - none is asked twice while another waits`() = runBlocking {
+        val carol = NostrSignerInternal(KeyPair())
+        val router = PeerSignalRouter(askOthersAfterSeconds = 0, othersPerRound = 3)
+        router.register(
+            offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey,
+            members = listOf(alice.pubKey, bob.pubKey, carol.pubKey, mallory.pubKey), now = createdAt,
+        )
+        val sentTo = mutableListOf<String>()
+        val relay = NostrPeerSignalRelay(NostrSignerInternal(KeyPair()), router, WrapPublisher { _, to -> sentTo += to; true }, now = { createdAt })
+
+        repeat(4) { relay.sendOffer(offer.copy(offerIdHex = "6$it".repeat(20))) }
+
+        assertEquals(listOf(alice.pubKey, bob.pubKey, carol.pubKey, mallory.pubKey), sentTo)
+    }
+
+    @Test
+    fun `a signal opened for one profile is never handed to another profile's engine`() = runBlocking {
+        while (PeerSignalInbox.pollOpened() != null) Unit
+        val profileA = NostrSignerInternal(KeyPair())
+        val profileB = NostrSignerInternal(KeyPair())
+        val router = PeerSignalRouter()
+        router.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = listOf(alice.pubKey), now = createdAt)
+        val relayB = NostrPeerSignalRelay(profileB, router, WrapPublisher { _, _ -> true }, now = { createdAt })
+        val delivered = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        relayB.tracker = SignalDelivery { delivered.trySend(it.offerIdHex); true }
+
+        // Queued for A as the app switched to B, then one for B.
+        PeerSignalInbox.offerOpened(profileA.pubKey, PeerSignalWraps.Opened(alice.pubKey, offer.copy(offerIdHex = "aa".repeat(20)), createdAt))
+        PeerSignalInbox.offerOpened(profileB.pubKey.uppercase(), PeerSignalWraps.Opened(alice.pubKey, offer.copy(offerIdHex = "bb".repeat(20)), createdAt))
+        val draining = launch { PeerSignalInbox.forwardTo(relayB, recipient = profileB.pubKey) }
+
+        assertEquals("bb".repeat(20), kotlinx.coroutines.withTimeout(5_000) { delivered.receive() })
+        kotlinx.coroutines.delay(100)
+        assertTrue(delivered.isEmpty, "profile A's signal reached profile B's engine")
+        draining.cancel()
     }
 }

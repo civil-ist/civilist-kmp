@@ -103,6 +103,7 @@ class MediaRuntime(
             )
             try {
                 started.start()
+                resumeInterrupted()
                 mutex.withLock {
                     engine = started
                     userPublicKey = identity.nostrPublicKey
@@ -168,6 +169,15 @@ class MediaRuntime(
         )
     }
 
+    /**
+     * As an engine starts: a fetch the last one had under way when it stopped, with the process
+     * or a change of profile, is fetched again. Nothing else would move it out of `FETCHING`.
+     */
+    internal suspend fun resumeInterrupted() {
+        val requeued = attachments.requeueInterrupted()
+        if (requeued > 0) logger.i { "Asking again for $requeued file(s) whose fetch was cut off" }
+    }
+
     override suspend fun retry(attachment: ChatAttachment) {
         attachments.setState(attachment.messageEventId, attachment.position, ChatAttachment.State.PENDING, attachment.localPath)
     }
@@ -183,11 +193,18 @@ class MediaRuntime(
     }
 
     /**
-     * [chatRoomId]'s members as they are now: those a commit removed are deleted, or marked
-     * deleted, as it is applied. An empty set for a room that is gone, so nobody is heard from.
+     * [chatRoomId]'s members as they are now: its participant rows, and in a Marmot room only
+     * those the live group still has, so a commit the engine applied counts before its rows are
+     * written, or across a restart that came between the two. An empty set for a room that is
+     * gone, so nobody is heard from.
      */
-    private suspend fun currentMembersOf(chatRoomId: String): Set<HexKey> =
-        database.chatRoomDao().findChatRoomById(chatRoomId)?.let(::membersOf).orEmpty().map { it.lowercase() }.toSet()
+    private suspend fun currentMembersOf(chatRoomId: String): Set<HexKey> {
+        val room = database.chatRoomDao().findChatRoomById(chatRoomId) ?: return emptySet()
+        val rows = membersOf(room).map { it.lowercase() }.toSet()
+        if (room.chatRoom.mlsGroupState == null) return rows
+        val group = database.marmotEngine.groupFor(room.routingId) ?: return emptySet()
+        return rows intersect mobi.giza.compose.managers.MarmotInboundManager.memberKeysOf(group, chatRoomId).map { it.lowercase() }.toSet()
+    }
 
     private suspend fun engineFor(publicKey: HexKey): MediaTransferEngine? =
         mutex.withLock { engine?.takeIf { userPublicKey.equals(publicKey, ignoreCase = true) } }
@@ -206,7 +223,10 @@ class MediaRuntime(
                 val torrent = attachment.torrentFile ?: Torrents.build(ciphertext, sha256(ciphertext)).bytes
                 val sender = if (attachment.isOwn) me else senderOf(attachment) ?: return@runCatching
                 engine.register(infoHash, attachment.chatRoomId, sender, membersOf(room))
-                engine.seed(torrent, directory, listOfNotNull(attachment.blossomUrl))
+                // A web seed only for this device's own copy: a received row's URL is its sender's
+                // to name, and libtorrent would fetch it past the checks every other fetch goes
+                // through (D5).
+                engine.seed(torrent, directory, if (attachment.isOwn) listOfNotNull(attachment.blossomUrl) else emptyList())
             }.onFailure {
                 if (it is CancellationException) throw it
                 logger.w("Could not seed $attachment again: ${it.message}")

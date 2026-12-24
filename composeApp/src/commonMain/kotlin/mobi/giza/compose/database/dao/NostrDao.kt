@@ -951,7 +951,8 @@ abstract class NostrDao(
                             if (decryptedGiftWrapPayload.kind == mobi.giza.compose.nostr.media.PeerSignals.KIND) {
                                 mobi.giza.compose.nostr.media.PeerSignals.decode(decryptedGiftWrapPayload.content)?.let { signal ->
                                     mobi.giza.compose.nostr.media.PeerSignalInbox.offerOpened(
-                                        mobi.giza.compose.nostr.media.PeerSignalWraps.Opened(
+                                        recipient = activeKeyPair.pubKey.toHexKey(),
+                                        signal = mobi.giza.compose.nostr.media.PeerSignalWraps.Opened(
                                             decryptedGiftWrapPayload.publicKey.lowercase(), signal, decryptedGiftWrapPayload.createdAt.epochSeconds,
                                         ),
                                     )
@@ -1845,14 +1846,27 @@ abstract class NostrDao(
         val priorState = mlsGroup.saveState()
         val priorOuterKeys = listOf(mlsGroup.exporterSecret()) + engine.groupManager.retainedExporterSecrets(routingId)
 
-        val accountInternalDeviceChange = GovernanceGate.isBareCommit(groupEvent, priorOuterKeys) &&
+        val bareCommit = GovernanceGate.isBareCommit(groupEvent, priorOuterKeys)
+        val accountInternalDeviceChange = bareCommit &&
             GovernanceGate.inspect(mlsGroup, groupEvent)?.let(GovernanceGate::isAccountInternalDeviceChange) == true
 
         // Through the engine, not the processor: an application message is the one
         // result that moves state the library writes nothing for, and the engine is
         // where that write is. The processor names the group by its address; every
         // row below is keyed by the room, so the result is re-addressed once.
-        val groupEventResult = engine.processGroupEvent(groupEvent).inRoom(chatRoomId)
+        //
+        // A commit's members are withdrawn from peer signalling before the engine moves the
+        // group, and the room's members read back from the group once it has: no signal goes to,
+        // or comes from, someone in the moment between the engine removing them and this
+        // device's rows saying so (docs/p2p-media-webtorrent.md, D4).
+        val leaving = if (bareCommit) GovernanceGate.commitMembershipDelta(priorState, groupEvent, priorOuterKeys) else emptySet()
+        val groupEventResult = mobi.giza.compose.nostr.media.MembershipFence.shared.changing(
+            chatRoomId = chatRoomId,
+            leaving = leaving,
+            settled = { engine.groupManager.getGroup(routingId)?.let { MarmotInboundManager.memberKeysOf(it, chatRoomId) } },
+        ) {
+            engine.processGroupEvent(groupEvent)
+        }.inRoom(chatRoomId)
         logger.d("groupEventResult: ${summarizeGroupEventResult(groupEventResult)}")
 
         // A commit that forked or disbanded the group opened a convergence pass, and a quiet

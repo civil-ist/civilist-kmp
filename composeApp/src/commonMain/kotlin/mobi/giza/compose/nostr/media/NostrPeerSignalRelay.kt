@@ -80,7 +80,7 @@ class NostrPeerSignalRelay(
             }
             val index = roundOffers.getValue(signal.infoHashHex)
             roundOffers[signal.infoHashHex] = index + 1
-            router.targetsFor(signal.infoHashHex, offerCount = index + 1, now = at, currentMembers = members).getOrNull(index)
+            router.targetFor(signal.infoHashHex, indexInRound = index, now = at, currentMembers = members)
         } ?: return false
         return fenced(roster, target) { send(signal, target, at) } ?: false
     }
@@ -129,6 +129,11 @@ class NostrPeerSignalRelay(
             if (signal.type == PeerSignal.Type.OFFER) mutex.withLock { router.rememberOffer(signal.offerIdHex, opened.senderPublicKey, at) }
             tracker?.deliver(signal) ?: false
         } ?: false
+    }
+
+    /** Remembers who may talk about [infoHashHex], under the same lock every signal reads it with. */
+    suspend fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>) = mutex.withLock {
+        router.register(infoHashHex, chatRoomId, sender, members, now())
     }
 
     /** Forgets [infoHashHex]'s rounds and who may talk about it: the torrent stopped. */

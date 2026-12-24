@@ -7,6 +7,7 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -58,7 +59,9 @@ class PeerSignalFallbackJvmTest {
             activeKeyPair = me,
         )
 
-        assertEquals(PeerSignalWraps.Opened(sender.pubKey, signal), PeerSignalInbox.pollOpened()?.copy(createdAt = null))
+        val (recipient, opened) = assertNotNull(PeerSignalInbox.pollOpened())
+        assertEquals(meHex, recipient, "the signal does not say whose it is")
+        assertEquals(PeerSignalWraps.Opened(sender.pubKey, signal), opened.copy(createdAt = null))
         assertNull(PeerSignalInbox.pollOpened())
         assertTrue(db.giftWrapPayloadDao().observeUnsealedGiftWrapPayloads(meHex).first().isEmpty())
         assertTrue(db.chatRoomDao().getChatRoomListByUserPublicKey(meHex).isEmpty())

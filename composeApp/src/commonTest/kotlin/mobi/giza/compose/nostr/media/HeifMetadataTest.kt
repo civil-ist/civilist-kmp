@@ -40,6 +40,7 @@ class HeifMetadataTest {
         exifDataReference: Int = 0,
         exifOverImage: Boolean = false,
         exifOverHeader: Boolean = false,
+        imageMethod: Int = 0,
     ): Built {
         val ftyp = box("ftyp", "heic".encodeToByteArray() + u32(0) + "mif1heic".encodeToByteArray())
         val hdlr = fullBox("hdlr", 0, u32(0) + "pict".encodeToByteArray() + ByteArray(12) + byteArrayOf(0))
@@ -51,7 +52,8 @@ class HeifMetadataTest {
             val entries = mutableListOf<ByteArray>()
             fun entry(id: Int, method: Int, offset: Int, length: Int, dataReference: Int = 0) =
                 u16(id) + (if (ilocVersion == 1) u16(method) else byteArrayOf()) + u16(dataReference) + u16(1) + u32(offset) + u32(length)
-            entries += entry(1, 0, mdatBody, image.size)
+            // Method 2 would take the image from another item's bytes; its offset is then into that item.
+            entries += if (imageMethod == 2) entry(1, 2, 0, exif.size) else entry(1, 0, mdatBody, image.size)
             entries += when {
                 exifInIdat -> entry(2, 1, 0, exif.size)
                 // Offsets into another file, which here happen to land on the image.
@@ -133,6 +135,12 @@ class HeifMetadataTest {
     @Test
     fun `an Exif item that points outside mdat - into the file's own boxes - is not overwritten`() {
         val built = heic(ilocVersion = 0, exifOverHeader = true)
+        assertContentEquals(built.bytes, MediaSanitizer.stripMetadata(built.bytes, "image/heic"))
+    }
+
+    @Test
+    fun `a file with an item built from other items' bytes is left as it is`() {
+        val built = heic(ilocVersion = 1, imageMethod = 2)
         assertContentEquals(built.bytes, MediaSanitizer.stripMetadata(built.bytes, "image/heic"))
     }
 }

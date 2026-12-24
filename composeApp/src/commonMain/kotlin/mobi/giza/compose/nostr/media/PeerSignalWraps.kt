@@ -110,7 +110,11 @@ class PeerSignalRouter(
     /** Who made each offer still waiting for its answer, and when. Bounded: by age, and by count. */
     private val offerSenders = LinkedHashMap<String, Pair<HexKey, Long>>()
 
-    /** Remembers that [infoHashHex] came from [sender] in [chatRoomId], with [members] (the sender among them or not). */
+    /**
+     * Remembers that [infoHashHex] came from [sender] in [chatRoomId], with [members] (the sender
+     * among them or not). Not thread-safe, like the rest of the router: [NostrPeerSignalRelay]
+     * calls it under its lock, and nothing else holds a router.
+     */
     fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>, now: Long) {
         torrents[infoHashHex] = Torrent(chatRoomId, sender, members.filter { it != sender }.distinct(), now)
     }
@@ -123,25 +127,28 @@ class PeerSignalRouter(
     }
 
     /**
-     * Who this round of [offerCount] offers for [infoHashHex] goes to, one offer each, of those
-     * still in [currentMembers] when it is given.
+     * Who the offer at [indexInRound] of this round for [infoHashHex] goes to, of those still in
+     * [currentMembers]: the sender first, then, once the torrent has waited [askOthersAfterSeconds],
+     * up to [othersPerRound] of the others, taken in turn across rounds so each is asked in time.
+     * Null when this offer has nobody to go to. Each call that names one of the others moves the
+     * turn on by one, so the caller asks once per offer.
      */
-    fun targetsFor(infoHashHex: String, offerCount: Int, now: Long, currentMembers: Set<HexKey>? = null): List<HexKey> {
-        val torrent = torrents[infoHashHex] ?: return emptyList()
-        if (offerCount <= 0) return emptyList()
+    fun targetFor(infoHashHex: String, indexInRound: Int, now: Long, currentMembers: Set<HexKey>? = null): HexKey? {
+        val torrent = torrents[infoHashHex] ?: return null
+        if (indexInRound < 0) return null
         val stillIn = { key: HexKey -> currentMembers == null || key.lowercase() in currentMembers }
-        val targets = mutableListOf<HexKey>()
-        if (stillIn(torrent.sender)) targets += torrent.sender
+        val senderIn = stillIn(torrent.sender)
+        val otherIndex = if (senderIn) indexInRound - 1 else indexInRound
+        if (otherIndex < 0) return torrent.sender
+        if (now - torrent.registeredAt < askOthersAfterSeconds || otherIndex >= othersPerRound) return null
         val others = torrent.others.filter(stillIn)
-        if (now - torrent.registeredAt >= askOthersAfterSeconds && others.isNotEmpty()) {
-            val count = minOf(othersPerRound, offerCount - targets.size, others.size)
-            repeat(count) {
-                targets += others[torrent.nextOther % others.size]
-                torrent.nextOther++
-            }
-        }
-        return targets
+        if (others.isEmpty()) return null
+        return others[torrent.nextOther % others.size].also { torrent.nextOther++ }
     }
+
+    /** A whole round of [offerCount] offers, as [targetFor] gives them one at a time. */
+    fun targetsFor(infoHashHex: String, offerCount: Int, now: Long, currentMembers: Set<HexKey>? = null): List<HexKey> =
+        (0 until offerCount).mapNotNull { targetFor(infoHashHex, it, now, currentMembers) }
 
     /**
      * Whether [publicKey] may offer or answer for [infoHashHex]: its sender or a member it was

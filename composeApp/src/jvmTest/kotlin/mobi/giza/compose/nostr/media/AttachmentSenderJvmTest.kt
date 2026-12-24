@@ -92,6 +92,7 @@ class AttachmentSenderJvmTest {
         override fun observeByChatRoomId(chatRoomId: String): Flow<List<ChatAttachment>> = emptyFlow()
         override fun observeByState(state: ChatAttachment.State): Flow<List<ChatAttachment>> = emptyFlow()
         override suspend fun requeueUnavailable() = 0
+        override suspend fun requeueInterrupted() = 0
         override suspend fun getByChatRoomId(chatRoomId: String) = rows.filter { it.chatRoomId == chatRoomId }
         override suspend fun getInDeletedRooms() = emptyList<ChatAttachment>()
         override suspend fun countByCiphertext(ciphertextSha256: String) = rows.count { it.ciphertextSha256 == ciphertextSha256 }

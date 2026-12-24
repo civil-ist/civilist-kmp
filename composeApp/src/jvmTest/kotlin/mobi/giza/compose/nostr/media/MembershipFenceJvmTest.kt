@@ -173,6 +173,45 @@ class MembershipFenceJvmTest {
         assertEquals(true, fence.admit("seen", bob.pubKey.uppercase()) { true })
     }
 
+    @Test
+    fun `a commit's removals are withdrawn before the engine applies it - and what was running for them has stopped`() = runBlocking {
+        val fence = MembershipFence()
+        val entered = CompletableDeferred<Unit>()
+        var stoppedBeforeApply = false
+        val relay = relay(fence, { _, _ ->
+            entered.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                stoppedBeforeApply = true
+            }
+        })
+        val sending = async { relay.sendOffer(offer) }
+        entered.await()
+
+        var admittedDuringApply: Boolean? = null
+        fence.changing(ROOM, leaving = listOf(alice.pubKey), settled = { listOf(bob.pubKey, me.pubKey) }) {
+            assertTrue(stoppedBeforeApply, "the engine applied the commit with a send to Alice still running")
+            admittedDuringApply = fence.admit(ROOM, alice.pubKey) { true } != null
+        }
+
+        assertEquals(false, admittedDuringApply, "Alice was admitted while the commit removing her was applied")
+        assertFalse(sending.await())
+        assertNull(fence.admit(ROOM, alice.pubKey) { true }, "Alice was admitted once the commit settled")
+        assertEquals(true, fence.admit(ROOM, bob.pubKey) { true })
+    }
+
+    @Test
+    fun `a commit the engine refuses leaves the room as it was`() = runBlocking {
+        val fence = MembershipFence()
+        runCatching {
+            fence.changing(ROOM, leaving = listOf(alice.pubKey), settled = { listOf(alice.pubKey, bob.pubKey, me.pubKey) }) {
+                error("refused")
+            }
+        }
+        assertEquals(true, fence.admit(ROOM, alice.pubKey) { true }, "a refused commit still removed Alice")
+    }
+
     private companion object {
         const val ROOM = "room"
     }
