@@ -1960,11 +1960,7 @@ class DatabaseNostrRepository(
         }
         val router = database.marmotEngine.deviceGroupRouter ?: return DeviceGroupRouteOutcome.NOT_HIDDEN
         return when {
-            groupEvent != null -> if (router.onGroupEvent(groupEvent)) {
-                DeviceGroupRouteOutcome.CONSUMED
-            } else {
-                DeviceGroupRouteOutcome.NOT_HIDDEN
-            }
+            groupEvent != null -> router.onGroupEventOutcome(groupEvent)
             wrap != null -> router.onGiftWrapOutcome(wrap)
             else -> DeviceGroupRouteOutcome.NOT_HIDDEN
         }

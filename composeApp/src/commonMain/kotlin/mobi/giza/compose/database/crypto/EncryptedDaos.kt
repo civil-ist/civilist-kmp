@@ -406,6 +406,11 @@ internal class EncryptedChatRoomDao(
     override suspend fun findChatRoomById(id: String): LocalChatRoom? =
         delegate.findChatRoomById(id)?.let { RowSecretCodec.decryptLocalChatRoom(holder.requireCipher(), it) }
 
+    override suspend fun getChatRoomByIdIncludingDeleted(id: String): ChatRoom? =
+        delegate.getChatRoomByIdIncludingDeleted(id)?.let {
+            if (it.mlsGroupState != null) RowSecretCodec.decryptChatRoom(holder.requireCipher(), it) else it
+        }
+
     override suspend fun getChatRoomListByUserPublicKey(userPublicKey: String): List<LocalChatRoom> =
         delegate.getChatRoomListByUserPublicKey(userPublicKey).map {
             RowSecretCodec.decryptLocalChatRoom(holder.requireCipher(), it)

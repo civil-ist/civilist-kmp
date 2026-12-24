@@ -8,7 +8,9 @@ import com.vitorpamplona.marmot.appComponents.GroupProfileV1
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.currentGroupState
 import com.vitorpamplona.marmot.mip01Groups.MarmotGroupData
+import com.vitorpamplona.marmot.mip01Groups.MlsCiphersuite
 import com.vitorpamplona.mls.components.AppDataDictionary
+import com.vitorpamplona.mls.components.ComponentData
 import com.vitorpamplona.mls.components.ComponentsList
 import com.vitorpamplona.mls.group.MlsGroup
 import com.vitorpamplona.mls.messages.MlsKeyPackage
@@ -74,6 +76,8 @@ object MarmotGroupFactory {
         relays: List<String>,
         profile: MarmotProfile = MarmotProfile.DEFAULT_FOR_NEW_ROOMS,
         signer: NostrSigner? = null,
+        supportedComponents: List<Int> = GIZA_ORDINARY_SUPPORTED_COMPONENTS,
+        leafComponents: (signatureKey: ByteArray) -> List<ComponentData> = { emptyList() },
     ): Created {
         val creatorHex = creator.pubKey.toHexKey()
         val effectiveSigner = signer ?: creator.privKey?.let { NostrSignerInternal(creator) }
@@ -86,6 +90,8 @@ object MarmotGroupFactory {
             adminPublicKeys = adminPublicKeys,
             relays = relays,
             profile = profile,
+            supportedComponents = supportedComponents,
+            leafComponents = leafComponents,
         )
     }
 
@@ -98,6 +104,8 @@ object MarmotGroupFactory {
         adminPublicKeys: Collection<HexKey>,
         relays: List<String>,
         profile: MarmotProfile = MarmotProfile.DEFAULT_FOR_NEW_ROOMS,
+        supportedComponents: List<Int> = GIZA_ORDINARY_SUPPORTED_COMPONENTS,
+        leafComponents: (signatureKey: ByteArray) -> List<ComponentData> = { emptyList() },
     ): Created {
         val creatorHex = creatorPublicKey
         val admins = (listOf(creatorHex) + adminPublicKeys.filterNot { it == creatorHex }).distinct()
@@ -143,7 +151,11 @@ object MarmotGroupFactory {
                         description = describedRoom.truncatedToBytesKeepingTail(GroupProfileV1.DESCRIPTION_MAX_BYTES),
                     ),
                     additionalAdmins = admins.filterNot { it == creatorHex }.map { it.hexToByteArray() },
-                    supportedComponents = GIZA_ORDINARY_SUPPORTED_COMPONENTS,
+                    retention = null,
+                    encryptedMedia = null,
+                    ciphersuite = MlsCiphersuite.DEFAULT,
+                    supportedComponents = supportedComponents,
+                    leafComponents = leafComponents,
                 )
                 Created(group = group, routingId = routingId.toHexKey(), profile = profile)
             }

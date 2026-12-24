@@ -104,11 +104,20 @@ interface ChatRoomDao {
     @Query("SELECT id FROM ChatRoom WHERE mlsGroupState IS NOT NULL AND deletedAt IS NULL AND leftGroupAt IS NULL")
     suspend fun getChatRoomIdsWithMlsState(): List<String>
 
+    @Query("SELECT id FROM ChatRoom WHERE LOWER(userPublicKey) = LOWER(:ownerPublicKey) AND mlsGroupState IS NOT NULL AND deletedAt IS NULL AND leftGroupAt IS NULL")
+    suspend fun getChatRoomIdsWithMlsStateForOwner(ownerPublicKey: String): List<String>
+
     @Query("SELECT mlsGroupState FROM ChatRoom WHERE id = :id")
     suspend fun getMlsGroupState(id: String): String?
 
     @Query("SELECT COUNT(*) > 0 FROM ChatRoom WHERE id = :id")
     suspend fun exists(id: String): Boolean
+
+    @Query("SELECT COUNT(*) > 0 FROM ChatRoom WHERE id = :id AND LOWER(userPublicKey) = LOWER(:ownerPublicKey) AND deletedAt IS NULL AND leftGroupAt IS NULL")
+    suspend fun isActiveRoomForOwner(id: String, ownerPublicKey: String): Boolean
+
+    @Query("SELECT * FROM ChatRoom WHERE id = :id LIMIT 1")
+    suspend fun getChatRoomByIdIncludingDeleted(id: String): ChatRoom?
 
     @Query("UPDATE ChatRoom SET mlsGroupState = :mlsGroupState WHERE id = :id")
     suspend fun updateMlsGroupState(id: String, mlsGroupState: String?)

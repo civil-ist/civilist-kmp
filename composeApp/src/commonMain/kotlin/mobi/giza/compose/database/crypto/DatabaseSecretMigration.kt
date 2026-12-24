@@ -12,6 +12,8 @@ import kotlin.concurrent.Volatile
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -404,12 +406,15 @@ class DatabaseSecretCipherHolder(
 
                 val persistentSource = keySource
                 if (!insideOuterTx) {
-                    flushPendingStateEpochCommitUnderWriterLock(
-                        database = database,
-                        transactor = transactor,
-                        activeCipher = activeCipher,
-                        currentAnchorId = currentAnchorId,
-                    )
+                    coroutineContext.ensureActive()
+                    withContext(NonCancellable) {
+                        flushPendingStateEpochCommitUnderWriterLock(
+                            database = database,
+                            transactor = transactor,
+                            activeCipher = activeCipher,
+                            currentAnchorId = currentAnchorId,
+                        )
+                    }
                 }
                 val baseEpoch = committedStateEpoch
                 val targetEpoch = baseEpoch + 1L
@@ -437,24 +442,92 @@ class DatabaseSecretCipherHolder(
                     val postDigest = DatabaseStateEpochAuth.computeFrostStateDigest(transactor)
                     val frostChanged = !postDigest.contentEquals(preDigest)
                     val advanceEpoch = shouldAdvance(out) || advanceCtx.advanceRequested
-                    if (advanceEpoch) {
-                        // Stage [baseEpoch, targetEpoch] in platform storage ONLY after block()
-                        // succeeds and requests an advance, immediately before writing targetEpoch
-                        // into SQLite so no-ops and pre-write failures never leave a pending epoch.
-                        if (requireVerifiedScrubBeforeFinalize || advanceCtx.verifiedScrubRequested) {
-                            pendingVerifiedScrubAndVacuumBeforeFinalize = true
-                        }
-                        if (stagedStateEpoch != targetEpoch) {
-                            beginPlatformStateEpochAdvance(
-                                anchorId = currentAnchorId,
-                                committedEpoch = baseEpoch,
-                                nextEpoch = targetEpoch,
-                                dir = persistentSource.directory,
-                                keyName = persistentSource.keyName,
+                    coroutineContext.ensureActive()
+                    withContext(NonCancellable) {
+                        if (advanceEpoch) {
+                            // Stage [baseEpoch, targetEpoch] in platform storage ONLY after block()
+                            // succeeds and requests an advance, immediately before writing targetEpoch
+                            // into SQLite so no-ops and pre-write failures never leave a pending epoch.
+                            if (requireVerifiedScrubBeforeFinalize || advanceCtx.verifiedScrubRequested) {
+                                pendingVerifiedScrubAndVacuumBeforeFinalize = true
+                            }
+                            if (stagedStateEpoch != targetEpoch) {
+                                beginPlatformStateEpochAdvance(
+                                    anchorId = currentAnchorId,
+                                    committedEpoch = baseEpoch,
+                                    nextEpoch = targetEpoch,
+                                    dir = persistentSource.directory,
+                                    keyName = persistentSource.keyName,
+                                )
+                                stagedStateEpoch = targetEpoch
+                            }
+                            if (dbRow.epoch != targetEpoch || frostChanged) {
+                                val nextMac = DatabaseStateEpochAuth.computeMac(
+                                    activeCipher,
+                                    currentAnchorId,
+                                    targetEpoch,
+                                    postDigest,
+                                )
+                                database.databaseStateEpochDao().upsert(
+                                    DatabaseStateEpoch(
+                                        id = DatabaseStateEpoch.SINGLETON_ID,
+                                        epoch = targetEpoch,
+                                        stateMac = nextMac,
+                                    ),
+                                )
+                            }
+                        } else if (frostChanged) {
+                            val resealedMac = DatabaseStateEpochAuth.computeMac(
+                                activeCipher,
+                                currentAnchorId,
+                                dbRow.epoch,
+                                postDigest,
                             )
-                            stagedStateEpoch = targetEpoch
+                            database.databaseStateEpochDao().upsert(
+                                DatabaseStateEpoch(
+                                    id = DatabaseStateEpoch.SINGLETON_ID,
+                                    epoch = dbRow.epoch,
+                                    stateMac = resealedMac,
+                                ),
+                            )
                         }
-                        if (dbRow.epoch != targetEpoch || frostChanged) {
+                    }
+                    return@withLock out
+                }
+
+                coroutineContext.ensureActive()
+                val out = withContext(NonCancellable) {
+                    var shouldFinalizeEpoch = false
+                    val txOut = transactor.immediateTransaction {
+                        val dbRow = database.databaseStateEpochDao().get()
+                            ?: throw DatabaseStateRollbackException("DatabaseStateEpoch row missing during state advance")
+                        val preDigest = DatabaseStateEpochAuth.computeFrostStateDigest(transactor)
+                        if (!DatabaseStateEpochAuth.verifyMac(activeCipher, currentAnchorId, dbRow.epoch, preDigest, dbRow.stateMac)) {
+                            throw DatabaseStateRollbackException("DatabaseStateEpoch MAC verification failed during state advance")
+                        }
+                        if (dbRow.epoch != baseEpoch) {
+                            throw DatabaseStateRollbackException(
+                                "Live database state epoch mismatch: dbEpoch=${dbRow.epoch}, expected=$baseEpoch",
+                            )
+                        }
+                        val result = withContext(advanceCtx) { block() }
+                        val postDigest = DatabaseStateEpochAuth.computeFrostStateDigest(transactor)
+                        val frostChanged = !postDigest.contentEquals(preDigest)
+                        val advanceEpoch = shouldAdvance(result) || advanceCtx.advanceRequested
+                        if (advanceEpoch) {
+                            // Stage [baseEpoch, targetEpoch] in platform storage ONLY after block()
+                            // succeeds and immediately before writing DatabaseStateEpoch + SQLite COMMIT,
+                            // minimizing the ambiguous crash window and preventing no-op/exception churn.
+                            if (stagedStateEpoch != targetEpoch) {
+                                beginPlatformStateEpochAdvance(
+                                    anchorId = currentAnchorId,
+                                    committedEpoch = baseEpoch,
+                                    nextEpoch = targetEpoch,
+                                    dir = persistentSource.directory,
+                                    keyName = persistentSource.keyName,
+                                )
+                                stagedStateEpoch = targetEpoch
+                            }
                             val nextMac = DatabaseStateEpochAuth.computeMac(
                                 activeCipher,
                                 currentAnchorId,
@@ -468,110 +541,50 @@ class DatabaseSecretCipherHolder(
                                     stateMac = nextMac,
                                 ),
                             )
-                        }
-                    } else if (frostChanged) {
-                        val resealedMac = DatabaseStateEpochAuth.computeMac(
-                            activeCipher,
-                            currentAnchorId,
-                            dbRow.epoch,
-                            postDigest,
-                        )
-                        database.databaseStateEpochDao().upsert(
-                            DatabaseStateEpoch(
-                                id = DatabaseStateEpoch.SINGLETON_ID,
-                                epoch = dbRow.epoch,
-                                stateMac = resealedMac,
-                            ),
-                        )
-                    }
-                    return@withLock out
-                }
-
-                var shouldFinalizeEpoch = false
-                val out = transactor.immediateTransaction {
-                    val dbRow = database.databaseStateEpochDao().get()
-                        ?: throw DatabaseStateRollbackException("DatabaseStateEpoch row missing during state advance")
-                    val preDigest = DatabaseStateEpochAuth.computeFrostStateDigest(transactor)
-                    if (!DatabaseStateEpochAuth.verifyMac(activeCipher, currentAnchorId, dbRow.epoch, preDigest, dbRow.stateMac)) {
-                        throw DatabaseStateRollbackException("DatabaseStateEpoch MAC verification failed during state advance")
-                    }
-                    if (dbRow.epoch != baseEpoch) {
-                        throw DatabaseStateRollbackException(
-                            "Live database state epoch mismatch: dbEpoch=${dbRow.epoch}, expected=$baseEpoch",
-                        )
-                    }
-                    val result = withContext(advanceCtx) { block() }
-                    val postDigest = DatabaseStateEpochAuth.computeFrostStateDigest(transactor)
-                    val frostChanged = !postDigest.contentEquals(preDigest)
-                    val advanceEpoch = shouldAdvance(result) || advanceCtx.advanceRequested
-                    if (advanceEpoch) {
-                        // Stage [baseEpoch, targetEpoch] in platform storage ONLY after block()
-                        // succeeds and immediately before writing DatabaseStateEpoch + SQLite COMMIT,
-                        // minimizing the ambiguous crash window and preventing no-op/exception churn.
-                        if (stagedStateEpoch != targetEpoch) {
-                            beginPlatformStateEpochAdvance(
-                                anchorId = currentAnchorId,
-                                committedEpoch = baseEpoch,
-                                nextEpoch = targetEpoch,
-                                dir = persistentSource.directory,
-                                keyName = persistentSource.keyName,
+                            shouldFinalizeEpoch = true
+                        } else if (frostChanged) {
+                            val resealedMac = DatabaseStateEpochAuth.computeMac(
+                                activeCipher,
+                                currentAnchorId,
+                                baseEpoch,
+                                postDigest,
                             )
-                            stagedStateEpoch = targetEpoch
+                            database.databaseStateEpochDao().upsert(
+                                DatabaseStateEpoch(
+                                    id = DatabaseStateEpoch.SINGLETON_ID,
+                                    epoch = baseEpoch,
+                                    stateMac = resealedMac,
+                                ),
+                            )
                         }
-                        val nextMac = DatabaseStateEpochAuth.computeMac(
-                            activeCipher,
-                            currentAnchorId,
-                            targetEpoch,
-                            postDigest,
-                        )
-                        database.databaseStateEpochDao().upsert(
-                            DatabaseStateEpoch(
-                                id = DatabaseStateEpoch.SINGLETON_ID,
-                                epoch = targetEpoch,
-                                stateMac = nextMac,
-                            ),
-                        )
-                        shouldFinalizeEpoch = true
-                    } else if (frostChanged) {
-                        val resealedMac = DatabaseStateEpochAuth.computeMac(
-                            activeCipher,
-                            currentAnchorId,
-                            baseEpoch,
-                            postDigest,
-                        )
-                        database.databaseStateEpochDao().upsert(
-                            DatabaseStateEpoch(
-                                id = DatabaseStateEpoch.SINGLETON_ID,
-                                epoch = baseEpoch,
-                                stateMac = resealedMac,
-                            ),
+                        result
+                    }
+                    // Only reached after SQLite COMMIT succeeded without throwing.
+                    if (requireVerifiedScrubBeforeFinalize || advanceCtx.verifiedScrubRequested) {
+                        // Keep platform in pending [C, C+1] (do NOT retire C) until verified WAL
+                        // truncation + VACUUM + WAL truncation complete. If an active reader blocks
+                        // truncation or the process crashes here, platform stays [C, C+1] with
+                        // dbEpoch == C+1 so both in-process retries and cold reopen (`verifyOrInitializeOnOpen`)
+                        // enforce verified WAL+VACUUM scrubbing before retiring C (M13 / Kimi-P1 #1).
+                        pendingVerifiedScrubAndVacuumBeforeFinalize = true
+                        try {
+                            verifyWalTruncateAndVacuumUnderWriterLock(transactor)
+                            pendingVerifiedScrubAndVacuumBeforeFinalize = false
+                        } catch (err: Throwable) {
+                            pendingFlushFailure = true
+                            throw err
+                        }
+                    }
+                    if (shouldFinalizeEpoch) {
+                        finalizePlatformEpochLocked(
+                            persistentSource = persistentSource,
+                            currentAnchorId = currentAnchorId,
+                            targetEpoch = targetEpoch,
                         )
                     }
-                    result
+                    txOut
                 }
-                // Only reached after SQLite COMMIT succeeded without throwing.
-                if (requireVerifiedScrubBeforeFinalize || advanceCtx.verifiedScrubRequested) {
-                    // Keep platform in pending [C, C+1] (do NOT retire C) until verified WAL
-                    // truncation + VACUUM + WAL truncation complete. If an active reader blocks
-                    // truncation or the process crashes here, platform stays [C, C+1] with
-                    // dbEpoch == C+1 so both in-process retries and cold reopen (`verifyOrInitializeOnOpen`)
-                    // enforce verified WAL+VACUUM scrubbing before retiring C (M13 / Kimi-P1 #1).
-                    pendingVerifiedScrubAndVacuumBeforeFinalize = true
-                    try {
-                        verifyWalTruncateAndVacuumUnderWriterLock(transactor)
-                        pendingVerifiedScrubAndVacuumBeforeFinalize = false
-                    } catch (err: Throwable) {
-                        pendingFlushFailure = true
-                        throw err
-                    }
-                }
-                if (shouldFinalizeEpoch) {
-                    finalizePlatformEpochLocked(
-                        persistentSource = persistentSource,
-                        currentAnchorId = currentAnchorId,
-                        targetEpoch = targetEpoch,
-                    )
-                }
+                coroutineContext.ensureActive()
                 out
             }
         }
@@ -662,11 +675,11 @@ class DatabaseSecretCipherHolder(
      *   invalidated, and the database is never left in an ambiguous `[N, N+1]` state on disk;
      *   returns `false` to indicate the outer transaction rolled back.
      */
-    suspend fun flushPendingStateEpochCommit(database: GizaDatabase): Boolean {
+    suspend fun flushPendingStateEpochCommit(database: GizaDatabase): Boolean = withContext(NonCancellable) {
         if (keySource !is DatabaseSecretKeySource.PlatformKeyStore) {
-            if (ephemeralStagedFrostDigestHex == null) return true
+            if (ephemeralStagedFrostDigestHex == null) return@withContext true
             ensureReady(database)
-            return database.useWriterConnection { transactor ->
+            return@withContext database.useWriterConnection { transactor ->
                 if (transactor.inTransaction()) return@useWriterConnection false
                 stateEpochMutex.withLock {
                     val stagedHex = ephemeralStagedFrostDigestHex ?: return@withLock true
@@ -690,10 +703,10 @@ class DatabaseSecretCipherHolder(
                 }
             }
         }
-        if (stagedStateEpoch == null) return true
+        if (stagedStateEpoch == null) return@withContext true
         val activeCipher = ensureReady(database)
-        val currentAnchorId = anchorId ?: return false
-        return database.useWriterConnection { transactor ->
+        val currentAnchorId = anchorId ?: return@withContext false
+        database.useWriterConnection { transactor ->
             if (transactor.inTransaction()) return@useWriterConnection false
             stateEpochMutex.withLock {
                 flushPendingStateEpochCommitUnderWriterLock(
