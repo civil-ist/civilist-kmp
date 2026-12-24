@@ -100,8 +100,49 @@ class AttachmentSenderJvmTest {
     )
 
     private val written = mutableMapOf<String, ByteArray>()
-    private fun sender(seeder: Seeder, chat: Chat) =
-        AttachmentSender(seeder, "/media", { path, bytes -> written[path] = bytes }, uploader = null, chat, now = { sentAt })
+    private fun sender(seeder: Seeder, chat: Chat, hints: ImageHints? = null) =
+        AttachmentSender(
+            seeder, "/media", { path, bytes -> written[path] = bytes }, uploader = null, chat, now = { sentAt },
+            describeImage = hints?.let { h -> { _, mediaType -> h.takeIf { mediaType.startsWith("image/") } } },
+        )
+
+    private val hints = ImageHints(dim = "400x240", thumbhash = "3wcKPJpwd4dweHh3d3eAgAj4dw==")
+
+    @Test
+    fun `a picture goes with its size and preview, in the imeta tag and on the row`() = runBlocking {
+        val attachments = Attachments(); val chat = Chat(attachments)
+        sender(Seeder(), chat, hints).send(
+            room(), OutgoingFile(photo, "photo.png", "image/png"), "",
+            mediaSecret, policy(MediaLocators.WEBTORRENT_V1, MediaLocators.BLOSSOM_V1), messageExpiresAt = null,
+        )
+
+        val reference = EncryptedMediaV2.parseImetaTag(chat.queued.single().tags.single())
+        assertEquals(hints.dim, reference.dim)
+        assertEquals(hints.thumbhash, reference.thumbhash)
+        val row = attachments.rows.single()
+        assertEquals(hints.dim, row.dim)
+        assertEquals(hints.thumbhash, row.thumbhash)
+    }
+
+    @Test
+    fun `a picture in a NIP-17 room goes with dim and thumbhash tags the receiver reads`() = runBlocking {
+        val attachments = Attachments(); val chat = Chat(attachments)
+        sender(Seeder(), chat, hints).send(room(), OutgoingFile(photo, "photo.png", "image/png"), "", null, null, null)
+
+        val queued = chat.queued.single()
+        val received = assertNotNull(AttachmentRecords.fromFileMessage("f".repeat(64), "c".repeat(64), queued.text, queued.tags, sentAt))
+        assertEquals(hints.dim, received.dim)
+        assertEquals(hints.thumbhash, received.thumbhash)
+    }
+
+    @Test
+    fun `what is not a picture goes without hints`() = runBlocking {
+        val attachments = Attachments(); val chat = Chat(attachments)
+        sender(Seeder(), chat, hints).send(room(), OutgoingFile(photo, "notes.bin", "application/octet-stream"), "", null, null, null)
+
+        assertEquals(null, attachments.rows.single().thumbhash)
+        assertTrue(chat.queued.single().tags.none { it[0] == "thumbhash" || it[0] == "dim" })
+    }
 
     @Test
     fun `in a Marmot group that allows it, the file goes as a torrent in an imeta tag, and opens again`() = runBlocking {

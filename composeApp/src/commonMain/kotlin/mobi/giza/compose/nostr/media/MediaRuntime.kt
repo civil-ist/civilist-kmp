@@ -149,6 +149,7 @@ class MediaRuntime(
             uploader = uploader,
             chatRepository = chatRepository,
             now = now,
+            describeImage = ImageHintsOf::of,
         ).send(
             room = room,
             file = file,

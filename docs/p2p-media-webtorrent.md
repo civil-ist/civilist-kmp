@@ -812,7 +812,12 @@ and a worker for pending attachments.
   file is read off the disk: `ThumbHash` decodes it to at most 32 pixels, a port of the reference
   decoder pinned against its output, and the bubble scales it up smoothly, shaped by `dim` when
   there is one. The spec leaves the encoding open, so base64 (padded or not) and hex are read, and
-  a hash that does not decode draws nothing.
+  a hash that does not decode draws nothing. Giza sends both for its own pictures:
+  `ImageHintsOf` decodes the cleaned bytes with Compose's shared decoder, scales them to fit
+  100 by 100 with smoothing, and hashes them with `ThumbHash.encode`, a port of the reference
+  encoder, pinned against it as the decoder is. They go in the `imeta` tag as `dim` and
+  `thumbhash`, in a kind 15 as quartz's tags of the same names, and on the sender's own row. A
+  file that is not a picture, or one the platform cannot decode, goes without them.
 - **NIP-17 file messages are filed** as written ones are: a kind 15 creates its conversation, and
   its line has no words of its own, on either side, since its content is the file's URL.
 - **The chat's settings** have a "File server" row, which opens a dialog. It says D12's two lines,
@@ -827,8 +832,6 @@ and a worker for pending attachments.
 Open after Phase 8:
 
 - **iOS** builds the picker and the saver from FileKit, but nothing here was built for iOS.
-- **Giza sends no `thumbhash`** of its own, so the preview shows for images from clients that
-  send one. Making one needs the image's pixels, which means decoding it on each platform.
 
 ### Phase 9: devices
 

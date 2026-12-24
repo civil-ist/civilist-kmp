@@ -70,4 +70,49 @@ class ThumbHashTest {
         // A header promising more coefficients than it carries.
         assertNull(ThumbHash.toRgba(Base64.decode(vectors[0].hash).copyOf(8)))
     }
+
+    // --- The encoder ----------------------------------------------------------------------
+
+    /**
+     * The images the encoder vectors were made from, built the way the reference's generator
+     * built them, with integer arithmetic only so both sides have the same pixels.
+     */
+    private fun pattern(w: Int, h: Int, alpha: Boolean) = ByteArray(w * h * 4).also { rgba ->
+        for (y in 0 until h) for (x in 0 until w) {
+            val i = (y * w + x) * 4
+            rgba[i] = (if (w == 1) 0 else x * 255 / (w - 1)).toByte()
+            rgba[i + 1] = (if (h == 1) 0 else y * 255 / (h - 1)).toByte()
+            rgba[i + 2] = ((x * 7 + y * 13) % 256).toByte()
+            rgba[i + 3] = (if (alpha) (x * 3 + y * 5) % 256 else 255).toByte()
+        }
+    }
+
+    /** `rgbaToThumbHash` of thumbhash 0.1.1 on [pattern]'s images. */
+    private val encoded = listOf(
+        Triple(100 to 60, false, "3wcKPJpwd4dweHh3d3eAgAj4dw=="),
+        Triple(50 to 90, true, "IPiFGw4YcYComXeAcAf4d2Z3VohqNRA="),
+        Triple(64 to 64, false, "3wcKPxpwhndweId3d3iHd3d3BwiIgI8H"),
+        Triple(1 to 1, false, "AAgCBwAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+    )
+
+    @Test
+    fun `each image encodes to the reference's hash`() {
+        encoded.forEach { (size, alpha, expected) ->
+            val (w, h) = size
+            assertEquals(expected, ThumbHash.toText(ThumbHash.encode(w, h, pattern(w, h, alpha))), "${w}x$h alpha=$alpha")
+        }
+    }
+
+    @Test
+    fun `what it encodes decodes again, the same shape`() {
+        val hash = ThumbHash.encode(100, 60, pattern(100, 60, alpha = false))
+        val image = assertNotNull(ThumbHash.decode(ThumbHash.toText(hash)))
+        assertEquals(32 to 18, image.width to image.height)
+    }
+
+    @Test
+    fun `an image too large to encode, or the wrong number of bytes, is refused`() {
+        kotlin.test.assertFailsWith<IllegalArgumentException> { ThumbHash.encode(101, 10, ByteArray(101 * 10 * 4)) }
+        kotlin.test.assertFailsWith<IllegalArgumentException> { ThumbHash.encode(10, 10, ByteArray(10)) }
+    }
 }

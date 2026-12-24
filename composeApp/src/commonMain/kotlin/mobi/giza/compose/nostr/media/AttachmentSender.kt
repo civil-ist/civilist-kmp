@@ -55,6 +55,11 @@ class AttachmentSender(
     private val uploader: BlossomUploader?,
     private val chatRepository: ChatRepository,
     private val now: () -> Instant = { kotlin.time.Clock.System.now() },
+    /**
+     * A picture's size and ThumbHash, from the cleaned bytes, for the receiver to draw before the
+     * file arrives (D13); null where none is made, and for what is not a picture.
+     */
+    private val describeImage: (suspend (bytes: ByteArray, mediaType: String) -> ImageHints?)? = null,
 ) {
     class CannotSend(message: String) : Exception(message)
 
@@ -83,6 +88,7 @@ class AttachmentSender(
         }
 
         val clean = MediaSanitizer.stripMetadata(file.bytes, file.mediaType)
+        val hints = describeImage?.invoke(clean, file.mediaType)
         val encrypted = if (isGroup) {
             AttachmentCrypto.encryptForGroup(clean, mediaSecret!!, file.mediaType, file.filename)
         } else {
@@ -123,6 +129,8 @@ class AttachmentSender(
             plaintextSha256 = encrypted.plaintextSha256.toHexKey(),
             ciphertextSha256 = encrypted.ciphertextSha256.toHexKey(),
             nonceHex = encrypted.nonce.toHexKey(),
+            dim = hints?.dim,
+            thumbhash = hints?.thumbhash,
             infoHash = infoHash?.toHexKey(),
             torrentFile = if (infoHash != null) torrent.bytes else null,
             blossomUrl = uploaded?.url,
@@ -139,7 +147,7 @@ class AttachmentSender(
         )
 
         val messageId = if (isGroup) {
-            val tag = encrypted.imetaTag(MediaLocators.forSending(infoHash, uploaded?.url))
+            val tag = encrypted.imetaTag(MediaLocators.forSending(infoHash, uploaded?.url), hints?.dim, hints?.thumbhash)
             chatRepository.sendAttachmentMessage(caption, room, MARMOT_CHAT_KIND, arrayOf(tag), listOf(record))
         } else {
             val cipher = requireNotNull(encrypted.nip17Cipher)
@@ -153,6 +161,11 @@ class AttachmentSender(
                 originalHash = encrypted.plaintextSha256.toHexKey(),
                 magnetUri = infoHash?.let(Torrents::magnetUri),
                 torrentInfoHash = infoHash?.toHexKey(),
+                dimension = hints?.let { aspect ->
+                    val (w, h) = aspect.dim.split('x').map { it.toInt() }
+                    com.vitorpamplona.quartz.nip94FileMetadata.tags.DimensionTag(w, h)
+                },
+                thumbhash = hints?.thumbhash,
             )
             chatRepository.sendAttachmentMessage(template.content, room, ChatMessageEncryptedFileHeaderEvent.KIND, template.tags, listOf(record))
         }

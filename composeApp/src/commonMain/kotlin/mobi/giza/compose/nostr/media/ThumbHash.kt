@@ -8,11 +8,11 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * ThumbHash's decoder: a few dozen bytes that stand for an image, drawn as a small blurred picture
- * while the image itself is fetched. docs/p2p-media-webtorrent.md, D13.
+ * ThumbHash: a few dozen bytes that stand for an image, drawn as a small blurred picture while the
+ * image itself is fetched. docs/p2p-media-webtorrent.md, D13.
  *
- * A port of the reference `thumbHashToRGBA` (Evan Wallace's thumbhash, MIT), kept to it exactly:
- * `ThumbHashTest` pins its output against the reference's for the same hashes. Two details are
+ * A port of the reference `rgbaToThumbHash` and `thumbHashToRGBA` (Evan Wallace's thumbhash,
+ * MIT), kept to them exactly: `ThumbHashTest` pins both against the reference's output. Two details are
  * JavaScript's and matter for that: `Math.round` rounds a half up, and a pixel is truncated into
  * its byte, not rounded.
  */
@@ -150,6 +150,124 @@ object ThumbHash {
         }
         return Image(w, h, rgba)
     }
+
+    /** The largest image [encode] takes on either side: more is slower and says no more. */
+    const val MAX_ENCODE_SIDE = 100
+
+    /**
+     * The hash of a [width] by [height] image, its pixels as RGBA bytes, not premultiplied: the
+     * reference `rgbaToThumbHash`, kept to it exactly, as [toRgba] is.
+     */
+    fun encode(width: Int, height: Int, rgba: ByteArray): ByteArray {
+        require(width in 1..MAX_ENCODE_SIDE && height in 1..MAX_ENCODE_SIDE) { "${width}x$height doesn't fit in ${MAX_ENCODE_SIDE}x$MAX_ENCODE_SIDE" }
+        require(rgba.size == width * height * 4) { "expected ${width * height * 4} bytes of RGBA, got ${rgba.size}" }
+        val count = width * height
+
+        // The average colour, weighted by alpha.
+        var avgR = 0.0
+        var avgG = 0.0
+        var avgB = 0.0
+        var avgA = 0.0
+        for (i in 0 until count) {
+            val j = i * 4
+            val alpha = rgba[j + 3].u() / 255.0
+            avgR += alpha / 255 * rgba[j].u()
+            avgG += alpha / 255 * rgba[j + 1].u()
+            avgB += alpha / 255 * rgba[j + 2].u()
+            avgA += alpha
+        }
+        if (avgA != 0.0) {
+            avgR /= avgA
+            avgG /= avgA
+            avgB /= avgA
+        }
+
+        val hasAlpha = avgA < count
+        val lLimit = if (hasAlpha) 5 else 7
+        val longer = max(width, height)
+        val lx = max(1, roundHalfUp(lLimit.toDouble() * width / longer))
+        val ly = max(1, roundHalfUp(lLimit.toDouble() * height / longer))
+        val l = DoubleArray(count)
+        val p = DoubleArray(count)
+        val q = DoubleArray(count)
+        val a = DoubleArray(count)
+
+        // RGBA to LPQA, composited over the average colour.
+        for (i in 0 until count) {
+            val j = i * 4
+            val alpha = rgba[j + 3].u() / 255.0
+            val r = avgR * (1 - alpha) + alpha / 255 * rgba[j].u()
+            val g = avgG * (1 - alpha) + alpha / 255 * rgba[j + 1].u()
+            val b = avgB * (1 - alpha) + alpha / 255 * rgba[j + 2].u()
+            l[i] = (r + g + b) / 3
+            p[i] = (r + g) / 2 - b
+            q[i] = r - g
+            a[i] = alpha
+        }
+
+        class Encoded(val dc: Double, val ac: DoubleArray, val scale: Double)
+
+        // The DCT, into a constant term and varying terms normalized to [0, 1].
+        fun channel(values: DoubleArray, nx: Int, ny: Int): Encoded {
+            var dc = 0.0
+            val ac = ArrayList<Double>()
+            var scale = 0.0
+            val fx = DoubleArray(width)
+            for (cy in 0 until ny) {
+                var cx = 0
+                while (cx * ny < nx * (ny - cy)) {
+                    var f = 0.0
+                    for (x in 0 until width) fx[x] = cos(PI / width * cx * (x + 0.5))
+                    for (y in 0 until height) {
+                        val fy = cos(PI / height * cy * (y + 0.5))
+                        for (x in 0 until width) f += values[x + y * width] * fx[x] * fy
+                    }
+                    f /= count
+                    if (cx > 0 || cy > 0) {
+                        ac += f
+                        scale = max(scale, kotlin.math.abs(f))
+                    } else {
+                        dc = f
+                    }
+                    cx++
+                }
+            }
+            val normalized = if (scale != 0.0) DoubleArray(ac.size) { 0.5 + 0.5 / scale * ac[it] } else ac.toDoubleArray()
+            return Encoded(dc, normalized, scale)
+        }
+        val lE = channel(l, max(3, lx), max(3, ly))
+        val pE = channel(p, 3, 3)
+        val qE = channel(q, 3, 3)
+        val aE = if (hasAlpha) channel(a, 5, 5) else null
+
+        val isLandscape = width > height
+        val header24 = roundHalfUp(63 * lE.dc) or
+            (roundHalfUp(31.5 + 31.5 * pE.dc) shl 6) or
+            (roundHalfUp(31.5 + 31.5 * qE.dc) shl 12) or
+            (roundHalfUp(31 * lE.scale) shl 18) or
+            ((if (hasAlpha) 1 else 0) shl 23)
+        val header16 = (if (isLandscape) ly else lx) or
+            (roundHalfUp(63 * pE.scale) shl 3) or
+            (roundHalfUp(63 * qE.scale) shl 9) or
+            ((if (isLandscape) 1 else 0) shl 15)
+        val hash = mutableListOf(header24 and 255, (header24 shr 8) and 255, header24 shr 16, header16 and 255, header16 shr 8)
+        val acStart = if (hasAlpha) 6 else 5
+        if (aE != null) hash += roundHalfUp(15 * aE.dc) or (roundHalfUp(15 * aE.scale) shl 4)
+
+        var acIndex = 0
+        for (ac in listOfNotNull(lE.ac, pE.ac, qE.ac, aE?.ac)) {
+            for (f in ac) {
+                val at = acStart + (acIndex shr 1)
+                while (hash.size <= at) hash += 0
+                hash[at] = hash[at] or (roundHalfUp(15 * f) shl ((acIndex and 1) shl 2))
+                acIndex++
+            }
+        }
+        return ByteArray(hash.size) { hash[it].toByte() }
+    }
+
+    /** [hash] as it goes in an `imeta` tag: base64, padded. */
+    fun toText(hash: ByteArray): String = Base64.encode(hash)
 
     private fun Byte.u(): Int = toInt() and 0xFF
 
