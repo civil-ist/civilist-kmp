@@ -1,5 +1,6 @@
 package mobi.giza.compose.managers
 
+import androidx.room3.Transactor
 import androidx.room3.useWriterConnection
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.GroupEventResult
@@ -170,6 +171,55 @@ class MarmotEngine(
     private var activeSettlerJob: Job? = null
     private val handledRewoundResolutionsLock = PlatformLock()
     private val handledRewoundResolutions = HashMap<HexKey, ArrayDeque<ConvergenceResolution>>()
+    private val postTxLock = PlatformLock()
+    private var nextTxProbeId = 0L
+    private val activePostTxBarriers = ArrayList<Job>()
+    internal var afterGroupEventGuardedForTest: (() -> Unit)? = null
+
+    private data class PendingSettledBatch(
+        val resolutions: List<ConvergenceResolution>,
+        val commitProbeToken: String?,
+    )
+
+    internal suspend fun awaitPostTxSettlementBarriersForTest() {
+        while (true) {
+            val pending = postTxLock.withLock { activePostTxBarriers.toList() }
+            if (pending.isEmpty()) return
+            pending.forEach { it.join() }
+        }
+    }
+
+    private suspend fun recordTxCommitProbe(transactor: Transactor): String {
+        val token = postTxLock.withLock {
+            nextTxProbeId += 1L
+            "marmot_tx_$nextTxProbeId"
+        }
+        transactor.usePrepared("CREATE TEMP TABLE IF NOT EXISTS _marmot_tx_probe (token TEXT PRIMARY KEY)") {
+            it.step()
+        }
+        transactor.usePrepared("INSERT INTO temp._marmot_tx_probe (token) VALUES (?)") {
+            it.bindText(1, token)
+            it.step()
+        }
+        return token
+    }
+
+    private suspend fun consumeTxCommitProbe(transactor: Transactor, token: String): Boolean {
+        transactor.usePrepared("CREATE TEMP TABLE IF NOT EXISTS _marmot_tx_probe (token TEXT PRIMARY KEY)") {
+            it.step()
+        }
+        val present = transactor.usePrepared("SELECT 1 FROM temp._marmot_tx_probe WHERE token = ?") {
+            it.bindText(1, token)
+            it.step()
+        }
+        if (present) {
+            transactor.usePrepared("DELETE FROM temp._marmot_tx_probe WHERE token = ?") {
+                it.bindText(1, token)
+                it.step()
+            }
+        }
+        return present
+    }
 
     /**
      * Serializes live MLS state transitions ([processGroupEvent], [prepareGatedCommit],
@@ -205,15 +255,22 @@ class MarmotEngine(
         }
     }
 
-    private suspend fun <T> withStateTransitionLockContext(block: suspend (inOuterTx: Boolean) -> T): T {
+    private suspend fun <T> withStateTransitionTransactor(
+        block: suspend (transactor: Transactor) -> T,
+    ): T {
         check(active) { "The profile's Marmot engine has been retired" }
         return database.useWriterConnection { transactor ->
             stateTransitionMutex.withLock {
                 check(active) { "The profile's Marmot engine has been retired" }
-                block(transactor.inTransaction())
+                block(transactor)
             }
         }
     }
+
+    private suspend fun <T> withStateTransitionLockContext(block: suspend (inOuterTx: Boolean) -> T): T =
+        withStateTransitionTransactor { transactor ->
+            block(transactor.inTransaction())
+        }
 
     private suspend fun <T> withSideEffectsLock(block: suspend () -> T): T {
         check(active) { "The profile's Marmot engine has been retired" }
@@ -506,6 +563,23 @@ class MarmotEngine(
                     deviceGroupRouter?.flushPendingWelcomes()
                     deviceGroupRouter?.completePendingFirstCommit(flushOutbox = false)
                     deviceGroupRouter?.flushDeviceGroupOutbox()
+                    gate.outboundGates.value
+                        .filterValues { it == LocalOutboundGate.DISBANDING }
+                        .keys
+                        .forEach { groupId ->
+                            try {
+                                val outcome = manager.resolveDisbandRequest(groupId)
+                                if (outcome != MarmotManager.DisbandResolution.NOT_REQUESTED) {
+                                    logger.d("Recovered disband request for ${groupId.take(8)}… as $outcome")
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: DatabaseStateRollbackException) {
+                                throw e
+                            } catch (t: Throwable) {
+                                logger.w("Failed recovering disband request for ${groupId.take(8)}…: ${t.message}", t)
+                            }
+                        }
                     if (inbound.openConvergencePasses().isNotEmpty()) {
                         settleLater()
                     }
@@ -596,25 +670,37 @@ class MarmotEngine(
     suspend fun processGroupEvent(groupEvent: GroupEvent): GroupEventResult {
         mobi.giza.compose.extensions.QuartzLogRedaction.install()
         ensureRestored()
-        val settledResolutions = ArrayList<ConvergenceResolution>()
-        val (inOuterTx, result) = withStateTransitionLockContext { outer ->
-            val groupResult = RetainedEpochAppGuard.processGroupEventVerified(
-                groupManager = groupManager,
-                inbound = inbound,
-                groupEvent = groupEvent,
-                onSettledResolutions = { settledResolutions.addAll(it) },
-            )
-            if (groupResult is GroupEventResult.ApplicationMessage) {
-                val encoded = groupManager.readGroup(groupResult.groupId) { it.saveState().encodeTls() }
-                if (encoded != null) {
-                    check(active) { "The profile's Marmot engine has been retired" }
-                    store.save(groupResult.groupId, encoded, advanceRollbackEpoch = false)
+        var pendingBatch: PendingSettledBatch? = null
+        try {
+            return withStateTransitionTransactor { transactor ->
+                val settledResolutions = ArrayList<ConvergenceResolution>()
+                val groupResult = try {
+                    RetainedEpochAppGuard.processGroupEventVerified(
+                        groupManager = groupManager,
+                        inbound = inbound,
+                        groupEvent = groupEvent,
+                        onSettledResolutions = { settledResolutions.addAll(it) },
+                    )
+                } finally {
+                    if (settledResolutions.isNotEmpty()) {
+                        pendingBatch = withContext(NonCancellable) {
+                            captureSettledBatchLocked(transactor, settledResolutions)
+                        }
+                    }
                 }
+                afterGroupEventGuardedForTest?.invoke()
+                if (groupResult is GroupEventResult.ApplicationMessage) {
+                    val encoded = groupManager.readGroup(groupResult.groupId) { it.saveState().encodeTls() }
+                    if (encoded != null) {
+                        check(active) { "The profile's Marmot engine has been retired" }
+                        store.save(groupResult.groupId, encoded, advanceRollbackEpoch = false)
+                    }
+                }
+                groupResult
             }
-            outer to groupResult
+        } finally {
+            pendingBatch?.let { dispatchSettledResolutions(it) }
         }
-        dispatchSettledResolutions(settledResolutions, inOuterTx)
-        return result
     }
 
     /**
@@ -1685,22 +1771,88 @@ class MarmotEngine(
         }
     }
 
-    private suspend fun dispatchSettledResolutions(
+    private suspend fun captureSettledBatchLocked(
+        transactor: Transactor,
         resolutions: List<ConvergenceResolution>,
-        inOuterTx: Boolean,
-    ) {
-        if (resolutions.isEmpty()) return
-        if (inOuterTx) {
-            launchEngineTask {
-                handleSettledResolutions(resolutions)
+    ): PendingSettledBatch {
+        val commitProbeToken = if (transactor.inTransaction()) recordTxCommitProbe(transactor) else null
+        return PendingSettledBatch(
+            resolutions = resolutions.toList(),
+            commitProbeToken = commitProbeToken,
+        )
+    }
+
+    private suspend fun reconcileGroupFromDurableStoreLocked(groupId: HexKey) {
+        val durableBytes = store.load(groupId) ?: return
+        val durableState = MlsGroupState.decodeTls(durableBytes)
+        val durableContext = durableState.groupContext.toTlsBytes()
+        val liveContext = groupManager.readGroup(groupId) {
+            it.saveState().groupContext.toTlsBytes()
+        }
+        if (liveContext != null && liveContext.contentEquals(durableContext)) return
+        val restored = MlsGroup.restore(durableState, MarmotGroupPolicy)
+        applySenderRatchetRecord(groupId, restored)
+        if (groupManager.getGroup(groupId) != null) {
+            groupManager.installState(groupId, restored.saveState())
+        } else {
+            groupManager.adoptGroup(groupId, restored)
+        }
+        inbound.trackGroup(groupId)
+    }
+
+    private suspend fun dispatchSettledResolutions(batch: PendingSettledBatch) {
+        if (batch.resolutions.isEmpty() || !active) return
+        val token = batch.commitProbeToken
+        if (token == null) {
+            withContext(NonCancellable) {
+                if (!active) return@withContext
+                handleSettledResolutions(batch.resolutions)
                 if (active && inbound.openConvergencePasses().isNotEmpty()) {
                     settleLater()
                 }
             }
-        } else {
-            handleSettledResolutions(resolutions)
-            if (active && inbound.openConvergencePasses().isNotEmpty()) {
-                settleLater()
+            return
+        }
+        val launched = launchEngineTask {
+            try {
+                val confirmed = withStateTransitionTransactor { transactor ->
+                    check(!transactor.inTransaction()) {
+                        "Post-tx settlement barrier unexpectedly entered an active transaction"
+                    }
+                    val committed = consumeTxCommitProbe(transactor, token)
+                    if (!committed) {
+                        reconcilePendingGateWithStoreLocked(inOuterTx = false)
+                        batch.resolutions.map { it.groupId }.distinct().forEach { groupId ->
+                            reconcileGroupFromDurableStoreLocked(groupId)
+                        }
+                        emptyList()
+                    } else {
+                        batch.resolutions
+                    }
+                }
+                if (confirmed.isNotEmpty() && active) {
+                    handleSettledResolutions(confirmed)
+                    if (active && inbound.openConvergencePasses().isNotEmpty()) {
+                        settleLater()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: DatabaseStateRollbackException) {
+                throw e
+            } catch (t: Throwable) {
+                logger.e("Post-tx settlement barrier failed: ${t.message}", t)
+                throw t
+            }
+        }
+        if (launched != null) {
+            postTxLock.withLock {
+                if (!launched.isCompleted) {
+                    activePostTxBarriers += launched
+                }
+            }
+            launched.invokeOnCompletion {
+                postTxLock.withLock { activePostTxBarriers.remove(launched) }
             }
         }
     }
@@ -1709,12 +1861,21 @@ class MarmotEngine(
         repeat(MAX_SETTLE_WAIT_TICKS) {
             if (inbound.convergenceStatus(routingId).allowsOutboundWork) return
             delay(SETTLE_TICK_MS)
-            val (inOuterTx, resolutions) = runCatching {
-                withStateTransitionLockContext { outer -> outer to inbound.settleDueConvergence() }
+            var pendingBatch: PendingSettledBatch? = null
+            try {
+                runCatching {
+                    withStateTransitionTransactor { transactor ->
+                        val resolutions = inbound.settleDueConvergence()
+                        if (resolutions.isNotEmpty()) {
+                            pendingBatch = withContext(NonCancellable) {
+                                captureSettledBatchLocked(transactor, resolutions)
+                            }
+                        }
+                    }
+                }.onFailure { logger.e("Convergence tick failed", it) }
+            } finally {
+                pendingBatch?.let { dispatchSettledResolutions(it) }
             }
-                .onFailure { logger.e("Convergence tick failed", it) }
-                .getOrDefault(false to emptyList())
-            dispatchSettledResolutions(resolutions, inOuterTx)
         }
         if (!inbound.convergenceStatus(routingId).allowsOutboundWork) {
             throw MarmotConvergencePendingException(

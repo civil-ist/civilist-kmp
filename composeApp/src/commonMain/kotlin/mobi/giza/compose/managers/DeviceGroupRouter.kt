@@ -25,6 +25,7 @@ import com.vitorpamplona.marmot.features.devicePairing.PairingError
 import com.vitorpamplona.marmot.features.devicePairing.PairingException
 import com.vitorpamplona.marmot.features.devicePairing.PairingMessage
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
+import com.vitorpamplona.marmot.protocolCore.ConvergenceResolution
 import com.vitorpamplona.marmot.protocolCore.GroupLifecycleState
 import com.vitorpamplona.mls.messages.KeyPackageBundle
 import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
@@ -106,6 +107,7 @@ class DeviceGroupRouter(
     internal var readStateHookForTest: (suspend () -> Unit)? = null
     internal var keyPackageFetchHookForTest: (suspend (HexKey) -> Unit)? = null
     internal var beforeRequestAdmissionHookForTest: (suspend () -> Unit)? = null
+    internal var beforePeekOutboxInOnGroupEventHookForTest: (suspend () -> Unit)? = null
 
     private data class OutboxFlushResult(
         val madeProgress: Boolean,
@@ -1112,33 +1114,46 @@ class DeviceGroupRouter(
     suspend fun onGroupEvent(event: GroupEvent): Boolean {
         engine.ensureRestored()
         val groupId = event.groupId() ?: return false
-        val (handled, inlineResolution, shouldFlushOutbox) = mutex.withLock {
-            check(engine.isActive) { "The profile's Marmot engine has been retired" }
-            if (!groups.isOwnDeviceGroup(groupId)) return@withLock Triple(false, null, false)
-            val prevResolution = manager.inboundProcessor.lastContestedResolution(groupId)
-            when (val result = manager.ingest(event)) {
-                is MarmotIngestResult.Failure -> logger.w("Hidden group event failed closed: ${result.message}")
-                else -> Unit
-            }
-            val nextResolution = manager.inboundProcessor.lastContestedResolution(groupId)
-            val newResolution = if (nextResolution != null && nextResolution !== prevResolution) {
-                if (nextResolution.rewound) {
-                    engine.handleRewoundDeviceGroupIfNew(groupId, nextResolution, clock())
+        var handled = false
+        var inlineResolution: ConvergenceResolution? = null
+        var shouldFlushOutbox = false
+        try {
+            mutex.withLock {
+                check(engine.isActive) { "The profile's Marmot engine has been retired" }
+                if (!groups.isOwnDeviceGroup(groupId)) return@withLock
+                val prevResolution = manager.inboundProcessor.lastContestedResolution(groupId)
+                try {
+                    when (val result = manager.ingest(event)) {
+                        is MarmotIngestResult.Failure -> logger.w("Hidden group event failed closed: ${result.message}")
+                        else -> Unit
+                    }
+                } finally {
+                    val nextResolution = manager.inboundProcessor.lastContestedResolution(groupId)
+                    if (nextResolution != null && nextResolution !== prevResolution) {
+                        inlineResolution = nextResolution
+                    }
                 }
-                nextResolution
-            } else {
-                null
+                val captured = inlineResolution
+                if (captured != null && captured.rewound) {
+                    engine.handleRewoundDeviceGroupIfNew(groupId, captured, clock())
+                }
+                refreshSnapshotLocked()
+                if (manager.inboundProcessor.openConvergencePasses().isNotEmpty()) {
+                    engine.settleLater()
+                }
+                beforePeekOutboxInOnGroupEventHookForTest?.invoke()
+                handled = true
+                shouldFlushOutbox = groups.peekOutbox().isNotEmpty()
             }
-            refreshSnapshotLocked()
-            if (manager.inboundProcessor.openConvergencePasses().isNotEmpty()) {
-                engine.settleLater()
-            }
-            Triple(true, newResolution, groups.peekOutbox().isNotEmpty())
-        }
-        if (inlineResolution != null) {
-            engine.handleSettledResolutions(listOf(inlineResolution), rewoundClock = clock())
-            if (manager.inboundProcessor.openConvergencePasses().isNotEmpty()) {
-                engine.settleLater()
+        } finally {
+            val pending = inlineResolution
+            if (pending != null && engine.isActive) {
+                withContext(NonCancellable) {
+                    engine.handleSettledResolutions(listOf(pending), rewoundClock = clock())
+                    if (engine.isActive && manager.inboundProcessor.openConvergencePasses().isNotEmpty()) {
+                        engine.settleLater()
+                    }
+                }
             }
         }
         if (shouldFlushOutbox) {

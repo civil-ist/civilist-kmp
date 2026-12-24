@@ -1,6 +1,8 @@
 package mobi.giza.compose.managers
 
 import androidx.room3.Room
+import androidx.room3.immediateTransaction
+import androidx.room3.useWriterConnection
 import com.vitorpamplona.marmot.OutboundGroupEvent
 import com.vitorpamplona.marmot.appComponents.GroupProfileV1
 import com.vitorpamplona.marmot.client.MarmotManager
@@ -1064,5 +1066,250 @@ class DeviceGroupOutboxDrainJvmTest {
         assertTrue(b.engine.inbound.openConvergencePasses().isEmpty())
         assertNull(b.engine.gate.outboundGate(roomGroupId))
         assertTrue(assertNotNull(b.manager.groupManager.getGroup(roomGroupId)).currentGroupState().isDisbanded)
+    }
+
+    @Test
+    fun outerTransactionRollbackReconcilesInMemoryStateAndSkipsDisbandFollowThrough() = runBlocking<Unit> {
+        val dir = Files.createTempDirectory("giza-dg-tx-rollback").toFile()
+        val peer = Device(KeyPair())
+        val bKeys = KeyPair()
+        val b = Device(bKeys, database = openPersistentDb(dir))
+        peer.engine.ensureRestored()
+        b.engine.ensureRestored()
+        peer.allowAck = true
+        b.allowAck = true
+
+        val roomGroupId = "e1".repeat(32)
+        val relay = RelayUrlNormalizer.normalize("wss://relay.invalid")
+        val peerProfileEventId = peer.owner.take(32).padEnd(64, 'c')
+        peer.db.nostrEventDao().upsert(
+            NostrEvent(id = peerProfileEventId, pubKey = peer.owner, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)),
+        )
+        peer.db.profileDao().upsert(Profile(publicKey = peer.owner, userName = "peer", nostrEventId = peerProfileEventId))
+        peer.db.chatRoomDao().upsert(
+            ChatRoom(id = roomGroupId, subject = "Rollback", description = null, userPublicKey = peer.owner, mlsGroupState = null, createdAt = Instant.fromEpochSeconds(1_800_000_000L)),
+        )
+        peer.db.marmotRoutingDao().upsert(MarmotRouting(routingId = roomGroupId, chatRoomId = roomGroupId))
+        val bProfileEventId = b.owner.take(32).padEnd(64, 'd')
+        b.db.nostrEventDao().upsert(
+            NostrEvent(id = bProfileEventId, pubKey = b.owner, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)),
+        )
+        b.db.profileDao().upsert(Profile(publicKey = b.owner, userName = "b-dev", nostrEventId = bProfileEventId))
+        b.db.chatRoomDao().upsert(
+            ChatRoom(id = roomGroupId, subject = "Rollback", description = null, userPublicKey = b.owner, mlsGroupState = null, createdAt = Instant.fromEpochSeconds(1_800_000_000L)),
+        )
+        b.db.marmotRoutingDao().upsert(MarmotRouting(routingId = roomGroupId, chatRoomId = roomGroupId))
+
+        peer.manager.createCurrentProfileGroup(roomGroupId, listOf(relay.url), GroupProfileV1("Rollback", ""))
+        val bKp = b.manager.generateKeyPackageEvent(listOf(relay), currentProfile = true)
+        val (_, welcomes) = peer.manager.addMemberInvites(
+            roomGroupId,
+            listOf(MarmotManager.MemberInvite(b.owner, Base64.decode(bKp.content), bKp.id)),
+            listOf(relay),
+        )
+        val unwrapped = assertNotNull(DeviceGroupDelivery.unwrapWelcomeEnvelope(welcomes.single().giftWrapEvent, b.manager.signer))
+        b.engine.withStateTransition {
+            when (unwrapped) {
+                is DeviceGroupDelivery.UnwrappedWelcome.Legacy -> b.manager.processWelcome(unwrapped.welcome)
+                is DeviceGroupDelivery.UnwrappedWelcome.Pq -> b.manager.processPqWelcome(unwrapped.rumor)
+            }
+        }
+        val peerCommit1 = peer.manager.selfUpdate(roomGroupId, listOf(relay)).signedEvent
+        val peerDisband = peer.manager.disbandGroup(roomGroupId, listOf(relay)).signedEvent
+        b.manager.selfUpdate(roomGroupId, listOf(relay))
+        b.engine.gate.raiseGate(roomGroupId, LocalOutboundGate.DISBANDING)
+        b.engine.withStateTransition {
+            b.manager.processGroupEvent(peerCommit1)
+            b.manager.processGroupEvent(peerDisband)
+        }
+        b.attempts.clear()
+        b.acked.clear()
+
+        delay(1_200L)
+        val extraEvent = sampleOutboxEvents(roomGroupId, count = 1).single().signedEvent
+        val rollbackErr = assertFailsWith<IllegalStateException> {
+            b.db.useWriterConnection { transactor ->
+                transactor.immediateTransaction {
+                    b.engine.processGroupEvent(extraEvent)
+                    throw IllegalStateException("simulated-outer-tx-rollback")
+                }
+            }
+        }
+        assertEquals("simulated-outer-tx-rollback", rollbackErr.message)
+        b.engine.awaitPostTxSettlementBarriersForTest()
+
+        assertEquals(LocalOutboundGate.DISBANDING, b.engine.gate.outboundGate(roomGroupId))
+        assertTrue(b.attempts.isEmpty())
+        assertTrue(b.acked.isEmpty())
+        assertFalse(assertNotNull(b.manager.groupManager.getGroup(roomGroupId)).currentGroupState().isDisbanded)
+        b.engine.awaitDrained()
+        b.db.close()
+
+        // Verify SQLite stayed un-disbanded across cold restart after rollback.
+        val b2 = Device(bKeys, database = openPersistentDb(dir))
+        b2.allowAck = true
+        b2.engine.ensureRestored()
+        assertFalse(assertNotNull(b2.manager.groupManager.getGroup(roomGroupId)).currentGroupState().isDisbanded)
+
+        // Verify the committed outer-tx post-tx barrier path on a clean disband-race room.
+        val roomGroupId2 = "e6".repeat(32)
+        val peer2 = Device(KeyPair())
+        peer2.engine.ensureRestored()
+        peer2.allowAck = true
+        b2.allowAck = true
+        setupDisbandRaceRoom(peer2, b2, roomGroupId2)
+        delay(1_200L)
+        b2.db.useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                b2.engine.processGroupEvent(sampleOutboxEvents(roomGroupId2, count = 1).single().signedEvent)
+            }
+        }
+        b2.engine.awaitPostTxSettlementBarriersForTest()
+        assertNull(b2.engine.gate.outboundGate(roomGroupId2))
+        assertTrue(assertNotNull(b2.manager.groupManager.getGroup(roomGroupId2)).currentGroupState().isDisbanded)
+        b2.engine.awaitDrained()
+        b2.db.close()
+    }
+
+    @Test
+    fun ensureRestoredResolvesPersistedDisbandingGateAfterSettledDisband() = runBlocking<Unit> {
+        val dir = Files.createTempDirectory("giza-dg-restore-disband").toFile()
+        val peer = Device(KeyPair())
+        val bKeys = KeyPair()
+        val b = Device(bKeys, database = openPersistentDb(dir))
+        peer.engine.ensureRestored()
+        b.engine.ensureRestored()
+        peer.allowAck = true
+        b.allowAck = true
+
+        val roomGroupId = "e2".repeat(32)
+        setupDisbandRaceRoom(peer, b, roomGroupId)
+        b.engine.settleLater().join()
+        assertTrue(assertNotNull(b.manager.groupManager.getGroup(roomGroupId)).currentGroupState().isDisbanded)
+        // Simulate crash between SQLite committing the disbanded branch and clearing DISBANDING.
+        b.engine.gate.raiseGate(roomGroupId, LocalOutboundGate.DISBANDING)
+        assertEquals(LocalOutboundGate.DISBANDING, b.engine.gate.outboundGate(roomGroupId))
+        b.engine.awaitDrained()
+        b.db.close()
+
+        val b2 = Device(bKeys, database = openPersistentDb(dir))
+        b2.allowAck = true
+        b2.engine.ensureRestored()
+        assertNull(b2.engine.gate.outboundGate(roomGroupId))
+        assertTrue(assertNotNull(b2.manager.groupManager.getGroup(roomGroupId)).currentGroupState().isDisbanded)
+    }
+
+    @Test
+    fun engineProcessGroupEventDispatchesSettledResolutionOnPostGuardThrowAndDuplicateDelivery() = runBlocking<Unit> {
+        val peer = Device(KeyPair())
+        val b = Device(KeyPair())
+        peer.engine.ensureRestored()
+        b.engine.ensureRestored()
+        peer.allowAck = true
+        b.allowAck = true
+
+        val roomGroupId = "e3".repeat(32)
+        setupDisbandRaceRoom(peer, b, roomGroupId)
+        delay(1_200L)
+        val extraEvent = sampleOutboxEvents(roomGroupId, count = 1).single().signedEvent
+        var threw = false
+        b.engine.afterGroupEventGuardedForTest = {
+            if (!threw) {
+                threw = true
+                throw IllegalStateException("simulated-post-guard-failure")
+            }
+        }
+        val err = assertFailsWith<IllegalStateException> {
+            b.engine.processGroupEvent(extraEvent)
+        }
+        assertEquals("simulated-post-guard-failure", err.message)
+        assertTrue(threw)
+        assertNull(b.engine.gate.outboundGate(roomGroupId))
+        assertTrue(assertNotNull(b.manager.groupManager.getGroup(roomGroupId)).currentGroupState().isDisbanded)
+
+        // Exact duplicate delivery succeeds idempotently with gate still clear.
+        b.engine.processGroupEvent(extraEvent)
+        assertNull(b.engine.gate.outboundGate(roomGroupId))
+    }
+
+    private suspend fun setupRouterRewindTrigger(
+        account: KeyPair,
+        chatGroupId: String,
+        labelPrefix: String,
+    ): Triple<Device, GroupEvent, String> {
+        val a = Device(account)
+        val b = Device(account)
+        pair(a, b)
+        val dgId = b.groups.deviceGroupNostrId()!!
+
+        val createdChat = MarmotGroupFactory.create(
+            creator = account,
+            roomId = chatGroupId,
+            name = "Router Exception Test",
+            description = null,
+            adminPublicKeys = listOf(b.owner),
+            relays = listOf("wss://relay.invalid"),
+        )
+        b.manager.groupManager.adoptGroup(chatGroupId, createdChat.group)
+        b.groups.changeSetting(chatGroupId, "pin", "true", b.now)
+
+        val aChat = MarmotGroupFactory.create(
+            creator = account,
+            roomId = chatGroupId,
+            name = "Router Exception Test",
+            description = null,
+            adminPublicKeys = listOf(a.owner),
+            relays = listOf("wss://relay.invalid"),
+        )
+        a.manager.groupManager.adoptGroup(chatGroupId, aChat.group)
+
+        val aCommit1 = a.groups.applyStaged(a.groups.stageRename(a.groups.trust().ownSlot, "$labelPrefix-1")!!).event!!.signedEvent
+        val aCommit2 = a.groups.applyStaged(a.groups.stageRename(a.groups.trust().ownSlot, "$labelPrefix-2")!!).event!!.signedEvent
+        b.groups.applyStaged(b.groups.stageRename(b.groups.trust().ownSlot, "B-lose-$labelPrefix")!!)
+        b.allowAck = false
+        b.router.outboxRetryInitialDelayMs = 60_000L
+        b.engine.withStateTransition {
+            b.manager.ingest(aCommit1)
+            b.manager.ingest(aCommit2)
+        }
+        delay(1_200L)
+        val trigger = a.groups.changeSetting(chatGroupId, "mute", "true", a.now).single().signedEvent
+        assertTrue(b.engine.inbound.openConvergencePasses().containsKey(dgId))
+        return Triple(b, trigger, a.groups.trust().ownSlot)
+    }
+
+    @Test
+    fun routerOnGroupEventDispatchesInlineResolutionOnPeekOutboxThrowAndCancellation() = runBlocking<Unit> {
+        val account = KeyPair()
+
+        // Case 1: non-cancellation throw right before peekOutbox still runs finally follow-through.
+        val (b1, trigger1, aSlot1) = setupRouterRewindTrigger(account, "e4".repeat(32), "A")
+        val dgId1 = b1.groups.deviceGroupNostrId()!!
+        var threw1 = false
+        b1.router.beforePeekOutboxInOnGroupEventHookForTest = {
+            if (!threw1) {
+                threw1 = true
+                throw IllegalStateException("simulated-peek-outbox-failure")
+            }
+        }
+        assertFailsWith<IllegalStateException> { b1.router.onGroupEvent(trigger1) }
+        assertTrue(threw1)
+        assertEquals("A-2", b1.groups.roster()?.device(aSlot1)?.label)
+        assertTrue(b1.groups.peekOutbox().any { it.signedEvent.groupId() == dgId1 })
+
+        // Case 2: CancellationException after ingest still runs NonCancellable finally follow-through.
+        val (b2, trigger2, aSlot2) = setupRouterRewindTrigger(account, "e5".repeat(32), "C")
+        val dgId2 = b2.groups.deviceGroupNostrId()!!
+        var threw2 = false
+        b2.router.beforePeekOutboxInOnGroupEventHookForTest = {
+            if (!threw2) {
+                threw2 = true
+                throw CancellationException("simulated-cancel-after-ingest")
+            }
+        }
+        assertFailsWith<CancellationException> { b2.router.onGroupEvent(trigger2) }
+        assertTrue(threw2)
+        assertEquals("C-2", b2.groups.roster()?.device(aSlot2)?.label)
+        assertTrue(b2.groups.peekOutbox().any { it.signedEvent.groupId() == dgId2 })
     }
 }
