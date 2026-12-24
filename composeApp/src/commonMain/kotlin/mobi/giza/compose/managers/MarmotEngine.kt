@@ -51,6 +51,7 @@ import mobi.giza.compose.PlatformLock
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.GovernanceProposalStage
 import mobi.giza.compose.database.model.MarmotCommitResult
+import mobi.giza.compose.database.model.MarmotDeviceGroupBlob
 import mobi.giza.compose.exceptions.MarmotCommitPendingException
 import mobi.giza.compose.exceptions.MarmotConvergencePendingException
 import mobi.giza.compose.exceptions.MarmotMissingChatGroupException
@@ -408,7 +409,200 @@ class MarmotEngine(
     @kotlin.concurrent.Volatile
     private var postRestoreComplete = false
 
+    @kotlin.concurrent.Volatile
+    private var preflightWriteCompleted = false
+
+    private val pendingPostRestoreQuarantinedGroupIds = linkedSetOf<HexKey>()
+    private val pendingPostRestoreReloadGroupIds = linkedSetOf<HexKey>()
+    private val isolatedMalformedLock = PlatformLock()
+    private val isolatedMalformedGroupIds = linkedSetOf<HexKey>()
+    private val unreadableStateGroupIds = linkedSetOf<HexKey>()
+    @kotlin.concurrent.Volatile
+    private var pendingPostRestoreSubscriptionSync: Boolean = false
+    @kotlin.concurrent.Volatile
+    private var pendingLazySubscriptionSync: Boolean = false
+    @kotlin.concurrent.Volatile
+    private var pendingDurableWalScrubChecked: Boolean = false
+
     internal var beforeEnvelopePreparationRecheckForTest: (suspend () -> Unit)? = null
+    internal var beforePostRestoreGroupReloadForTest: ((HexKey) -> Unit)? = null
+    internal var beforePostRestoreSubscriptionSyncForTest: (() -> Unit)? = null
+    internal var beforeLeaveIsolatedMalformedCommitForTest: ((HexKey) -> Unit)? = null
+    internal var scrubIsolatedLeaveForTest: (suspend (HexKey) -> Boolean)? = null
+    internal var beforeLeaveIsolatedSubscriptionSyncForTest: ((HexKey) -> Unit)? = null
+    internal var beforeLazySubscriptionSyncForTest: ((HexKey) -> Unit)? = null
+
+    internal fun isIsolatedMalformedGroup(routingId: HexKey): Boolean = isolatedMalformedLock.withLock {
+        routingId.lowercase() in isolatedMalformedGroupIds
+    }
+
+    internal fun isUnreadableStateGroup(routingId: HexKey): Boolean = isolatedMalformedLock.withLock {
+        routingId.lowercase() in unreadableStateGroupIds
+    }
+
+    private fun markUnreadableStateGroup(routingId: HexKey, cause: Throwable) {
+        isolatedMalformedLock.withLock {
+            unreadableStateGroupIds += routingId.lowercase()
+        }
+        logger.w("Skipping group $routingId with unreadable or legacy MLS group state", cause)
+    }
+
+    private fun clearUnreadableStateGroup(routingId: HexKey) {
+        isolatedMalformedLock.withLock {
+            unreadableStateGroupIds -= routingId.lowercase()
+        }
+    }
+
+    private fun isolateMalformedGroup(routingId: HexKey, cause: Throwable) {
+        isolatedMalformedLock.withLock {
+            isolatedMalformedGroupIds += routingId.lowercase()
+        }
+        logger.e("Isolating group $routingId due to malformed sender ratchet; healthy groups remain active", cause)
+    }
+
+    private suspend fun loadValidatedGroupState(routingId: HexKey): ByteArray? {
+        val bytes = store.load(routingId) ?: return null
+        try {
+            MlsGroupState.decodeTls(bytes)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            throw UnreadableMlsGroupStateException(routingId, t)
+        }
+        return bytes
+    }
+
+    /**
+     * Atomically leaves an isolated malformed-ratchet or unreadable-state room in one SQLite
+     * transaction: clears `mlsGroupState`, persists `leftGroupAt`, removes retained epochs and
+     * the sender-ratchet row, advances the monotonic state epoch, and clears isolation only
+     * after commit succeeds.
+     *
+     * Returns `false` for healthy rooms, valid decodable legacy rooms, or rooms externally
+     * repaired back to readable TLS state (clearing any stale unreadable marker). Transient DB
+     * or cipher errors from [store.load] escape unwrapped and fail closed.
+     */
+    private suspend fun finishPostCommitIsolatedLeave(routingId: HexKey) {
+        val scrubbed = scrubIsolatedLeaveForTest?.invoke(routingId)
+            ?: database.scrubFreedPagesVerified()
+        check(scrubbed) {
+            "WAL truncate checkpoint did not complete for left room $routingId"
+        }
+        database.marmotDeviceGroupBlobDao().delete(PENDING_WAL_SCRUB_OWNER, PENDING_WAL_SCRUB_NAME)
+        pendingDurableWalScrubChecked = true
+        beforeLeaveIsolatedSubscriptionSyncForTest?.invoke(routingId)
+        manager?.subscriptionManager?.syncWithGroupManager(groupManager.activeGroupIds())
+        pendingLazySubscriptionSync = false
+        isolatedMalformedLock.withLock {
+            isolatedMalformedGroupIds -= routingId.lowercase()
+            unreadableStateGroupIds -= routingId.lowercase()
+        }
+    }
+
+    internal suspend fun flushPendingDurableWalScrubIfNeeded(): Boolean {
+        if (database.marmotDeviceGroupBlobDao().get(PENDING_WAL_SCRUB_OWNER, PENDING_WAL_SCRUB_NAME) == null) {
+            pendingDurableWalScrubChecked = true
+            return true
+        }
+        val scrubbed = scrubIsolatedLeaveForTest?.invoke(PENDING_WAL_SCRUB_NAME)
+            ?: database.scrubFreedPagesVerified()
+        if (!scrubbed) return false
+        database.marmotDeviceGroupBlobDao().delete(PENDING_WAL_SCRUB_OWNER, PENDING_WAL_SCRUB_NAME)
+        pendingDurableWalScrubChecked = true
+        return true
+    }
+
+    private suspend fun syncSubscriptionsAfterLazyRestore(routingId: HexKey) {
+        val subManager = manager?.subscriptionManager ?: run {
+            pendingLazySubscriptionSync = false
+            return
+        }
+        pendingLazySubscriptionSync = true
+        beforeLazySubscriptionSyncForTest?.invoke(routingId)
+        subManager.syncWithGroupManager(groupManager.activeGroupIds())
+        pendingLazySubscriptionSync = false
+    }
+
+    internal suspend fun leaveIsolatedOrUnreadableRoom(
+        chatRoomId: String,
+        routingId: HexKey,
+        leftAt: Instant,
+    ): Boolean {
+        return withStateTransitionLock {
+            val existingRow = database.chatRoomDao().getChatRoomByIdIncludingDeleted(chatRoomId)
+            if (existingRow != null && existingRow.leftGroupAt != null && existingRow.mlsGroupState == null) {
+                if (groupManager.getGroup(routingId) != null) {
+                    withContext(NonCancellable + RoutedMlsGroupStateStore.InMemoryEvictionContext(routingId)) {
+                        groupManager.removeGroupState(routingId)
+                    }
+                }
+                finishPostCommitIsolatedLeave(routingId)
+                return@withStateTransitionLock true
+            }
+            val isIsolated = isIsolatedMalformedGroup(routingId)
+            var isUnreadable = isUnreadableStateGroup(routingId)
+            if (!isIsolated) {
+                isUnreadable = try {
+                    loadValidatedGroupState(routingId)
+                    if (isUnreadable) clearUnreadableStateGroup(routingId)
+                    false
+                } catch (e: UnreadableMlsGroupStateException) {
+                    markUnreadableStateGroup(routingId, e)
+                    true
+                }
+            }
+            if (!isIsolated && !isUnreadable) return@withStateTransitionLock false
+            if (groupManager.getGroup(routingId) != null) {
+                withContext(NonCancellable + RoutedMlsGroupStateStore.InMemoryEvictionContext(routingId)) {
+                    groupManager.removeGroupState(routingId)
+                }
+            }
+            val performAtomicLeave: suspend () -> Unit = {
+                check(active) { "The profile's Marmot engine has been retired" }
+                val targetRoomId = database.marmotRoutingDao().chatRoomIdFor(routingId)
+                check(targetRoomId == chatRoomId) {
+                    "Routing id $routingId resolved to $targetRoomId, expected $chatRoomId"
+                }
+                database.withMonotonicStateAdvance {
+                    val fresh = database.chatRoomDao().getChatRoomByIdIncludingDeleted(chatRoomId)
+                    if (fresh != null) {
+                        database.chatRoomDao().upsert(
+                            fresh.copy(
+                                mlsGroupState = null,
+                                leftGroupAt = fresh.leftGroupAt ?: leftAt,
+                            )
+                        )
+                    } else {
+                        database.chatRoomDao().updateMlsGroupState(chatRoomId, null)
+                    }
+                    database.marmotRetainedEpochSecretDao().deleteForChatRoomId(chatRoomId)
+                    database.marmotSenderRatchetDao().deleteForChatRoomId(chatRoomId)
+                    database.marmotDeviceGroupBlobDao().upsert(
+                        MarmotDeviceGroupBlob(
+                            ownerPublicKey = PENDING_WAL_SCRUB_OWNER,
+                            name = PENDING_WAL_SCRUB_NAME,
+                            bytes = byteArrayOf(1),
+                        )
+                    )
+                    pendingDurableWalScrubChecked = false
+                    beforeLeaveIsolatedMalformedCommitForTest?.invoke(routingId)
+                }
+            }
+            val routedStore = store as? RoutedMlsGroupStateStore
+            if (routedStore != null) {
+                routedStore.withStateMutationLock {
+                    check(!routedStore.isStoredDeviceGroup(routingId)) {
+                        "Refusing ordinary room leave for hidden device group $routingId"
+                    }
+                    routedStore.clearRejectedMaterialization(routingId)
+                    performAtomicLeave()
+                }
+            } else {
+                performAtomicLeave()
+            }
+            finishPostCommitIsolatedLeave(routingId)
+            true
+        }
+    }
 
     /**
      * Runs [block] serialized against live MLS state transitions ([processGroupEvent],
@@ -495,7 +689,10 @@ class MarmotEngine(
      */
     suspend fun ensureRestored() {
         check(active) { "The profile's Marmot engine has been retired" }
-        if (restored && (manager == null || postRestoreComplete)) return
+        if (restored &&
+            pendingDurableWalScrubChecked &&
+            (manager == null || (postRestoreComplete && !pendingLazySubscriptionSync))
+        ) return
         val insideOuterTx = database.useWriterConnection { it.inTransaction() }
         if (restored && insideOuterTx) return
         database.drainRetiredEngines(excluding = this)
@@ -506,12 +703,17 @@ class MarmotEngine(
                 if (restorePreflight != null) {
                     restorePreflight.invoke()
                 } else {
-                    deviceStores?.preflightRecovery(allowCanonicalizationWrite = !insideOuterTx)
+                    val recovery = deviceStores?.preflightRecoveryWithResult(allowCanonicalizationWrite = !insideOuterTx)
+                    if (!insideOuterTx) {
+                        recovery?.quarantinedGroupIds?.let { pendingPostRestoreQuarantinedGroupIds.addAll(it) }
+                        recovery?.migratedGroupIds?.let { pendingPostRestoreReloadGroupIds.addAll(it) }
+                        preflightWriteCompleted = true
+                    }
                 }
-                groupManager.restoreAll()
+                restoreGroupsVerified(targetGroupIds = null, isolateMalformed = true)
                 val activeGroups = groupManager.activeGroupIds()
                 if (manager != null) {
-                    val expectedGroups = store.listGroups()
+                    val expectedGroups = store.listGroups().filterNot { isIsolatedMalformedGroup(it) || isUnreadableStateGroup(it) }
                     check(expectedGroups.all { it in activeGroups }) {
                         "Marmot restore skipped one or more persisted groups"
                     }
@@ -534,8 +736,60 @@ class MarmotEngine(
             postRestoreMutex.withLock {
                 check(active) { "The profile's Marmot engine has been retired" }
                 if (!postRestoreComplete) {
-                    if (restorePreflight == null) {
-                        deviceStores?.preflightRecovery(allowCanonicalizationWrite = true)
+                    if (restorePreflight == null && !preflightWriteCompleted) {
+                        val recovery = deviceStores?.preflightRecoveryWithResult(allowCanonicalizationWrite = true)
+                        recovery?.quarantinedGroupIds?.let { pendingPostRestoreQuarantinedGroupIds.addAll(it) }
+                        recovery?.migratedGroupIds?.let { pendingPostRestoreReloadGroupIds.addAll(it) }
+                        preflightWriteCompleted = true
+                    }
+                    val activeIds = groupManager.activeGroupIds()
+                    store.listGroups().filterNotTo(pendingPostRestoreReloadGroupIds) {
+                        it in activeIds || isIsolatedMalformedGroup(it) || isUnreadableStateGroup(it)
+                    }
+                    if (pendingPostRestoreQuarantinedGroupIds.isNotEmpty() || pendingPostRestoreReloadGroupIds.isNotEmpty()) {
+                        pendingPostRestoreSubscriptionSync = true
+                    }
+                    if (pendingPostRestoreQuarantinedGroupIds.isNotEmpty() ||
+                        pendingPostRestoreReloadGroupIds.isNotEmpty() ||
+                        pendingPostRestoreSubscriptionSync
+                    ) {
+                        withStateTransitionLock {
+                            val routedStore = store as? RoutedMlsGroupStateStore
+                            for (groupId in pendingPostRestoreQuarantinedGroupIds.toList()) {
+                                if (groupManager.getGroup(groupId) != null) {
+                                    withContext(RoutedMlsGroupStateStore.InMemoryEvictionContext(groupId)) {
+                                        groupManager.removeGroupState(groupId)
+                                    }
+                                }
+                                if (routedStore?.activeOwnRoomExists(groupId) == true) {
+                                    pendingPostRestoreReloadGroupIds += groupId
+                                }
+                                pendingPostRestoreQuarantinedGroupIds -= groupId
+                            }
+                            for (groupId in pendingPostRestoreReloadGroupIds.toList()) {
+                                if (groupManager.getGroup(groupId) == null) {
+                                    try {
+                                        restoreGroupFromStore(groupId)
+                                    } catch (e: MalformedSenderRatchetException) {
+                                        isolateMalformedGroup(groupId, e)
+                                    } catch (e: UnreadableMlsGroupStateException) {
+                                        markUnreadableStateGroup(groupId, e)
+                                    }
+                                } else {
+                                    inbound.trackGroup(groupId)
+                                }
+                                pendingPostRestoreReloadGroupIds -= groupId
+                            }
+                            if (pendingPostRestoreSubscriptionSync) {
+                                beforePostRestoreSubscriptionSyncForTest?.invoke()
+                                manager.subscriptionManager.syncWithGroupManager(groupManager.activeGroupIds())
+                                if (pendingPostRestoreQuarantinedGroupIds.isEmpty() &&
+                                    pendingPostRestoreReloadGroupIds.isEmpty()
+                                ) {
+                                    pendingPostRestoreSubscriptionSync = false
+                                }
+                            }
+                        }
                     }
                     // Ordinary-room retries belong to Giza's owner-stamped broadcast reconciliation.
                     // Retry only this owner's hidden groups here, never another profile's obligations.
@@ -553,6 +807,22 @@ class MarmotEngine(
                 }
             }
         }
+        if (!pendingDurableWalScrubChecked && !insideOuterTx) {
+            withStateTransitionLock {
+                if (!pendingDurableWalScrubChecked) {
+                    flushPendingDurableWalScrubIfNeeded()
+                }
+            }
+        }
+        if (manager != null && pendingLazySubscriptionSync && !insideOuterTx) {
+            withStateTransitionLock {
+                if (pendingLazySubscriptionSync) {
+                    beforeLazySubscriptionSyncForTest?.invoke("")
+                    manager.subscriptionManager.syncWithGroupManager(groupManager.activeGroupIds())
+                    pendingLazySubscriptionSync = false
+                }
+            }
+        }
     }
 
     /**
@@ -562,17 +832,101 @@ class MarmotEngine(
      * A room made or joined after the restore is loaded from its row the first time
      * it is asked for and handed to the manager, which owns it from then on.
      */
+    /**
+     * Full per-group restore reloading MLS state, sender ratchet, and retained epoch secrets
+     * (unlike bare `adoptGroup`, which omits retained exporter epochs).
+     */
+    /**
+     * Full verified restore reloading MLS state, validated sender ratchet, and retained epoch
+     * secrets for [targetGroupIds] (or every persisted group when `null`). Evicts any partially
+     * loaded group on error/incompleteness so stale generations or missing recovery windows can
+     * never remain active in memory.
+     *
+     * When [isolateMalformed] is true (cold-start restore), a permanently malformed sender-ratchet
+     * row isolates only that affected group while healthy groups finish restoring and syncing.
+     */
+    private suspend fun restoreGroupsVerified(
+        targetGroupIds: Set<HexKey>?,
+        isolateMalformed: Boolean = false,
+    ) {
+        val expectedIds = targetGroupIds ?: store.listGroups().toSet()
+        val restoreCtx = RoutedMlsGroupStateStore.ScopedRestoreContext(groupIds = targetGroupIds)
+        var firstFailure: Throwable? = null
+        try {
+            withContext(restoreCtx) {
+                groupManager.restoreAll()
+            }
+        } catch (t: Throwable) {
+            firstFailure = t
+        }
+        for (groupId in expectedIds) {
+            val groupFailure = restoreCtx.failureFor(groupId)
+            val expectedRetained = restoreCtx.expectedRetainedCount(groupId)
+            val loadedGroup = groupManager.getGroup(groupId)
+            val hasExpectedRetained = loadedGroup != null &&
+                (expectedRetained == 0 || groupManager.retainedExporterSecrets(groupId).size >= expectedRetained)
+            val complete = groupFailure == null &&
+                restoreCtx.isComplete(groupId) &&
+                loadedGroup != null &&
+                hasExpectedRetained
+            if (!complete) {
+                if (loadedGroup != null) {
+                    withContext(NonCancellable + RoutedMlsGroupStateStore.InMemoryEvictionContext(groupId)) {
+                        groupManager.removeGroupState(groupId)
+                    }
+                }
+                if (isolateMalformed && groupFailure is MalformedSenderRatchetException) {
+                    isolateMalformedGroup(groupId, groupFailure)
+                    continue
+                }
+                if (isolateMalformed && groupFailure is UnreadableMlsGroupStateException) {
+                    markUnreadableStateGroup(groupId, groupFailure)
+                    continue
+                }
+                if (firstFailure == null) {
+                    firstFailure = groupFailure ?: IllegalStateException("Marmot restore incomplete for $groupId")
+                }
+            }
+        }
+        firstFailure?.let { throw it }
+    }
+
+    private suspend fun restoreGroupFromStore(groupId: HexKey) {
+        beforePostRestoreGroupReloadForTest?.invoke(groupId)
+        restoreGroupsVerified(targetGroupIds = setOf(groupId), isolateMalformed = false)
+        inbound.trackGroup(groupId)
+    }
+
     suspend fun groupFor(routingId: HexKey): MlsGroup? {
         ensureRestored()
-        groupManager.getGroup(routingId)?.let { return it }
+        if (isIsolatedMalformedGroup(routingId)) return null
+        if (!pendingLazySubscriptionSync) {
+            groupManager.getGroup(routingId)?.let { return it }
+        }
         return withStateTransitionLock {
-            groupManager.getGroup(routingId)?.let { return@withStateTransitionLock it }
-            val bytes = store.load(routingId) ?: return@withStateTransitionLock null
-            val group = MlsGroup.restore(MlsGroupState.decodeTls(bytes), MarmotGroupPolicy)
-            applySenderRatchetRecord(routingId, group)
-            groupManager.adoptGroup(routingId, group)
-            inbound.trackGroup(routingId)
-            group
+            if (isIsolatedMalformedGroup(routingId)) return@withStateTransitionLock null
+            groupManager.getGroup(routingId)?.let { cached ->
+                if (pendingLazySubscriptionSync) {
+                    syncSubscriptionsAfterLazyRestore(routingId)
+                }
+                return@withStateTransitionLock cached
+            }
+            val loadedBytes = try {
+                loadValidatedGroupState(routingId)
+            } catch (e: UnreadableMlsGroupStateException) {
+                markUnreadableStateGroup(routingId, e)
+                return@withStateTransitionLock null
+            }
+            if (loadedBytes == null) return@withStateTransitionLock null
+            clearUnreadableStateGroup(routingId)
+            try {
+                restoreGroupFromStore(routingId)
+            } catch (e: MalformedSenderRatchetException) {
+                isolateMalformedGroup(routingId, e)
+                return@withStateTransitionLock null
+            }
+            syncSubscriptionsAfterLazyRestore(routingId)
+            groupManager.getGroup(routingId)
         }
     }
 
@@ -2061,6 +2415,9 @@ class MarmotEngine(
     }
 
     companion object {
+        internal const val PENDING_WAL_SCRUB_OWNER = "__giza_wal_scrub__"
+        internal const val PENDING_WAL_SCRUB_NAME = "pending_isolated_leave_wal_scrub"
+
         /** The convergence policy's quiescence window: a pass may settle after one quiet second. */
         const val SETTLE_TICK_MS = 1_000L
 

@@ -1131,4 +1131,58 @@ class DeviceGroupRouterJvmTest {
         assertEquals("Approver Desktop", ownEntry.label)
         assertEquals("Linked device", siblingEntry.label)
     }
+
+    @Test
+    fun hiddenApplicationEventDefersWhenGroupOrRosterUnavailableInsteadOfConsuming() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a = Device(account, defaultLabel = { "Approver Desktop" })
+        val b = Device(account, defaultLabel = { "Joining Desktop" })
+        a.engine.ensureRestored()
+        b.engine.ensureRestored()
+
+        val sessionId = b.router.startPairing()
+        recordPublishedKeyPackage(a, b.acked.filterIsInstance<KeyPackageEvent>().last())
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+
+        assertTrue(a.router.confirmExistingDevice(sessionId, "Phone"))
+        assertTrue(b.router.onGiftWrap(a.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+        assertTrue(b.router.confirmNewDevice())
+        assertTrue(a.router.onGiftWrap(b.acked.last { it is GiftWrapEvent } as GiftWrapEvent))
+
+        val welcomeWrap = a.acked.last { it is GiftWrapEvent } as GiftWrapEvent
+        assertTrue(b.router.onGiftWrap(welcomeWrap))
+        val firstCommit = b.acked.last { it is GroupEvent } as GroupEvent
+        assertTrue(a.router.onGroupEvent(firstCommit))
+
+        val dgId = assertNotNull(a.groups.deviceGroupNostrId())
+        val hb = assertNotNull(b.manager.deviceGroups!!.heartbeatDue(b.now + 7_200L))
+        val slotB = b.groups.trust().ownSlot
+        val stateBefore = assertNotNull(a.stores.mls.load(dgId))
+
+        // Simulate cold restart where trust knows dgId (isOwnDeviceGroup == true) but MLS state/roster is missing.
+        a.engine.cancelForWipe()
+        a.db.marmotDeviceGroupStateDao().deleteIgnoringCase(a.owner, dgId)
+        val aRestarted = Device(account, database = a.db)
+        aRestarted.engine.ensureRestored()
+        aRestarted.groups.refresh()
+        assertEquals(null, aRestarted.groups.roster())
+
+        // Hidden application event MUST return DEFER_RETRY (not CONSUMED) and leave state/activity untouched.
+        assertEquals(DeviceGroupRouteOutcome.DEFER_RETRY, aRestarted.router.onGroupEventOutcome(hb.signedEvent))
+        assertFalse(aRestarted.manager.isTerminallyIngested(hb.signedEvent.id))
+        assertEquals(null, aRestarted.groups.lastActivity(slotB))
+
+        // Restore valid state + roster and verify redelivery consumes and records the sibling heartbeat.
+        aRestarted.engine.withStateTransition {
+            aRestarted.stores.mls.save(dgId, stateBefore, advanceRollbackEpoch = false)
+            aRestarted.engine.groupManager.restoreAll()
+            aRestarted.groups.refresh()
+        }
+        assertNotNull(aRestarted.groups.roster())
+        assertEquals(null, aRestarted.groups.lastActivity(slotB))
+        assertEquals(DeviceGroupRouteOutcome.CONSUMED, aRestarted.router.onGroupEventOutcome(hb.signedEvent))
+        assertEquals(aRestarted.now, aRestarted.groups.lastActivity(slotB))
+    }
 }
