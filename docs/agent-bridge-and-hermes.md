@@ -9,7 +9,7 @@ provisioning and managing those profiles. This note records the current operatio
 
 ## Daemon entry point and CLI
 
-`ist.civil.bridge.MainKt` installs Quartz log redaction, constructs the transport and IPC server,
+`mobi.giza.bridge.MainKt` installs Quartz log redaction, constructs the transport and IPC server,
 loads existing profiles, and shuts down in reverse order through a shutdown hook.
 
 Defaults:
@@ -109,7 +109,7 @@ never authorizes a commit, DKG round, or signature.
 ## Governance and FROST approval boundaries
 
 `BridgeProfileEngine` consumes `GovernanceGate` from
-[`:civilist-marmot-core`](./marmot-core.md). Bare commits in governed rooms are dropped. Room-signed
+[`:giza-marmot-core`](./marmot-core.md) (synced into `civilist-kmp` as `:civilist-marmot-core`). Bare commits in governed rooms are dropped. Room-signed
 **30373 → 30370** commits and exempt **30371** commits advance through the same verification path as
 the app.
 

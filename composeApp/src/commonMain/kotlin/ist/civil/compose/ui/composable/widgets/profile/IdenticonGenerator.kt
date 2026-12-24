@@ -291,13 +291,13 @@ private val CENTER_SHAPES: List<IdenticonShape> = listOf(
     },
     { g, cell, _ ->
         val inner = cell * 0.1f
-        val outer = inner * 4f
+        val alignedOuter = floor(inner * 4f)
         g.addRectangle(0f, 0f, cell, cell)
         g.addPolygon(
             listOf(
-                Offset(outer, floor(outer)),
-                Offset(cell - inner, floor(outer)),
-                Offset(outer + (cell - outer - inner) / 2f, cell - inner),
+                Offset(alignedOuter, alignedOuter),
+                Offset(cell - inner, alignedOuter),
+                Offset(alignedOuter + (cell - alignedOuter - inner) / 2f, cell - inner),
             ),
             invert = true,
         )
@@ -401,10 +401,10 @@ internal fun renderIdenticonLayers(
     padding: Float,
     createTarget: (Color) -> IdenticonCanvas,
 ) {
-    if (width <= 0f || height <= 0f) return
+    if (!width.isFinite() || !height.isFinite() || width <= 0f || height <= 0f) return
 
     val minDim = min(width, height)
-    val clampedPadding = padding.coerceIn(0f, 0.45f)
+    val clampedPadding = if (padding.isFinite()) padding.coerceIn(0f, 0.45f) else 0f
     val paddingPx = floor(minDim * clampedPadding)
     val innerSize = minDim - paddingPx * 2f
     val cell = if (innerSize >= 4f) floor(innerSize / 4f) else innerSize / 4f

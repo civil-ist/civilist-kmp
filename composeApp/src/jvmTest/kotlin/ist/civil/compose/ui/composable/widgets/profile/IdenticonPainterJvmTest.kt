@@ -94,28 +94,33 @@ class IdenticonPainterJvmTest {
     fun `ProfileAvatar renders identicon across light and dark themes and when remote avatars are disabled`() =
         runDesktopComposeUiTest(300, 300) {
             val pubkey = "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d"
-            assertFalse(RemoteMediaPolicy.preferences.value.autoLoadProfileAvatars)
+            RemoteMediaPolicy.resetPreferences()
+            try {
+                assertFalse(RemoteMediaPolicy.preferences.value.autoLoadProfileAvatars)
 
-            setContent {
-                CivilistTheme(darkTheme = false) {
-                    ProfileAvatar(
-                        publicKey = pubkey,
-                        picture = "https://example.com/avatar.png",
-                        name = "Alice",
-                    )
+                setContent {
+                    CivilistTheme(darkTheme = false) {
+                        ProfileAvatar(
+                            publicKey = pubkey,
+                            picture = "https://example.com/avatar.png",
+                            name = "Alice",
+                        )
+                    }
                 }
-            }
-            onNodeWithContentDescription("Profile picture for Alice").assertIsDisplayed()
+                onNodeWithContentDescription("Profile picture for Alice").assertIsDisplayed()
 
-            setContent {
-                CivilistTheme(darkTheme = true) {
-                    ProfileAvatar(
-                        publicKey = pubkey,
-                        picture = null,
-                        name = null,
-                    )
+                setContent {
+                    CivilistTheme(darkTheme = true) {
+                        ProfileAvatar(
+                            publicKey = pubkey,
+                            picture = null,
+                            name = null,
+                        )
+                    }
                 }
+                onNodeWithContentDescription("Profile picture for $pubkey").assertIsDisplayed()
+            } finally {
+                RemoteMediaPolicy.resetPreferences()
             }
-            onNodeWithContentDescription("Profile picture for $pubkey").assertIsDisplayed()
         }
 }

@@ -31,9 +31,12 @@ class IdenticonGeneratorTest {
         assertEquals("0123456789a", IdenticonHash.normalize("0123456789A"))
 
         val hashedEmpty = IdenticonHash.normalize("")
-        assertEquals(64, hashedEmpty.length)
-        assertTrue(hashedEmpty.all { it in '0'..'9' || it in 'a'..'f' })
+        assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", hashedEmpty)
         assertEquals(hashedEmpty, IdenticonHash.normalize(""))
+
+        val hashedTenCharHex = IdenticonHash.normalize("0123456789")
+        assertEquals(64, hashedTenCharHex.length)
+        assertNotEquals("0123456789", hashedTenCharHex)
 
         val hashedShort = IdenticonHash.normalize("deadbeef")
         assertEquals(64, hashedShort.length)
@@ -96,7 +99,26 @@ class IdenticonGeneratorTest {
         renderIdenticonLayers(sampleSpec, width = 100f, height = -5f, padding = 0.14f) {
             RecordingCanvas().also { zeroTargets += it }
         }
+        renderIdenticonLayers(sampleSpec, width = Float.NaN, height = 100f, padding = 0.14f) {
+            RecordingCanvas().also { zeroTargets += it }
+        }
+        renderIdenticonLayers(sampleSpec, width = Float.POSITIVE_INFINITY, height = 100f, padding = 0.14f) {
+            RecordingCanvas().also { zeroTargets += it }
+        }
         assertTrue(zeroTargets.isEmpty())
+
+        val nanPaddingTargets = mutableListOf<RecordingCanvas>()
+        renderIdenticonLayers(sampleSpec, width = 128f, height = 128f, padding = Float.NaN) {
+            RecordingCanvas().also { nanPaddingTargets += it }
+        }
+        assertEquals(3, nanPaddingTargets.size)
+        for (canvas in nanPaddingTargets) {
+            for (poly in canvas.polygons) {
+                for (pt in poly) {
+                    assertTrue(pt.x in 0f..128f && pt.y in 0f..128f, "NaN padding produced out-of-bounds vertex $pt")
+                }
+            }
+        }
 
         val width = 128f
         val height = 128f
