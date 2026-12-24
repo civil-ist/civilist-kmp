@@ -32,7 +32,6 @@ import com.vitorpamplona.marmot.features.devicePairing.PairingException
 import com.vitorpamplona.marmot.features.devicePairing.PairingMessage
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
 import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
-import com.vitorpamplona.marmot.protocolCore.ConvergenceResolution
 import com.vitorpamplona.marmot.protocolCore.GroupLifecycleState
 import com.vitorpamplona.mls.codec.TlsReader
 import com.vitorpamplona.mls.framing.ContentType
@@ -1264,47 +1263,43 @@ class DeviceGroupRouter(
 
     internal suspend fun onGroupEventOutcome(event: GroupEvent): DeviceGroupRouteOutcome {
         engine.ensureRestored()
-        var outcome = DeviceGroupRouteOutcome.NOT_HIDDEN
-        var inlineResolution: ConvergenceResolution? = null
         var shouldFlushOutbox = false
-        try {
-            outcome = mutex.withLock {
-                check(engine.isActive) { "The profile's Marmot engine has been retired" }
-                engine.evictRejectedMaterializations()
-                val groupId = event.groupId() ?: return@withLock DeviceGroupRouteOutcome.NOT_HIDDEN
-                if (!groups.isOwnDeviceGroup(groupId)) return@withLock DeviceGroupRouteOutcome.NOT_HIDDEN
-                val prevResolution = manager.inboundProcessor.lastContestedResolution(groupId)
-                if (!manager.isOwnEcho(event.id) && !manager.isTerminallyIngested(event.id)) {
-                    val stores = deviceStores
-                    val estimatedPayloadBytes = event.content.encodeToByteArray().size
-                    val hasCapacity = stores == null || (
-                        stores.hasPendingSiblingWelcomeCapacityFor(estimatedPayloadBytes) &&
-                            stores.hasPendingAppEventCapacityFor(estimatedPayloadBytes)
-                        )
-                    if (!hasCapacity && !isNonApplicationGroupEventLocked(groupId, event)) {
-                        if (retryPendingAppEventsLocked(onlyGroupId = groupId)) {
-                            engine.withStateTransition { groups.refresh() }
-                        }
-                        retryPendingSiblingWelcomesLocked(onlyGroupId = groupId, fromReplay = false)
-                        val stillNoCapacity = stores != null && (
-                            !stores.hasPendingSiblingWelcomeCapacityFor(estimatedPayloadBytes) ||
-                                !stores.hasPendingAppEventCapacityFor(estimatedPayloadBytes)
-                            )
-                        if (stillNoCapacity) {
-                            logger.w("Deferring hidden group event ${event.id.take(8)}…: pending device-group continuation storage at capacity")
-                            refreshSnapshotLocked()
-                            return@withLock DeviceGroupRouteOutcome.DEFER_RETRY
-                        }
+        val outcome = mutex.withLock {
+            check(engine.isActive) { "The profile's Marmot engine has been retired" }
+            engine.evictRejectedMaterializations()
+            val groupId = event.groupId() ?: return@withLock DeviceGroupRouteOutcome.NOT_HIDDEN
+            if (!groups.isOwnDeviceGroup(groupId)) return@withLock DeviceGroupRouteOutcome.NOT_HIDDEN
+            if (!manager.isOwnEcho(event.id) && !manager.isTerminallyIngested(event.id)) {
+                val stores = deviceStores
+                val estimatedPayloadBytes = event.content.encodeToByteArray().size
+                val hasCapacity = stores == null || (
+                    stores.hasPendingSiblingWelcomeCapacityFor(estimatedPayloadBytes) &&
+                        stores.hasPendingAppEventCapacityFor(estimatedPayloadBytes)
+                    )
+                if (!hasCapacity && !isNonApplicationGroupEventLocked(groupId, event)) {
+                    if (retryPendingAppEventsLocked(onlyGroupId = groupId)) {
+                        engine.withStateTransition { groups.refresh() }
                     }
-                    if (!recordCurrentEpochLeafSlotsLocked(groupId)) {
-                        logger.w("Deferring hidden group event ${event.id.take(8)}…: epoch leaf-slot history could not be hydrated")
+                    retryPendingSiblingWelcomesLocked(onlyGroupId = groupId, fromReplay = false)
+                    val stillNoCapacity = stores != null && (
+                        !stores.hasPendingSiblingWelcomeCapacityFor(estimatedPayloadBytes) ||
+                            !stores.hasPendingAppEventCapacityFor(estimatedPayloadBytes)
+                        )
+                    if (stillNoCapacity) {
+                        logger.w("Deferring hidden group event ${event.id.take(8)}…: pending device-group continuation storage at capacity")
                         refreshSnapshotLocked()
                         return@withLock DeviceGroupRouteOutcome.DEFER_RETRY
                     }
-                    var capturedSiblingWelcome: PendingSiblingWelcome? = null
-                    var capturedAppEvent: PendingDeviceGroupAppEvent? = null
-                    val result = try {
-                        engine.processDeviceGroupEvent(event, rewoundClock = clock()) { appMsg ->
+                }
+                if (!recordCurrentEpochLeafSlotsLocked(groupId)) {
+                    logger.w("Deferring hidden group event ${event.id.take(8)}…: epoch leaf-slot history could not be hydrated")
+                    refreshSnapshotLocked()
+                    return@withLock DeviceGroupRouteOutcome.DEFER_RETRY
+                }
+                var capturedSiblingWelcome: PendingSiblingWelcome? = null
+                var capturedAppEvent: PendingDeviceGroupAppEvent? = null
+                val result = try {
+                    engine.processDeviceGroupEvent(event, rewoundClock = clock()) { appMsg ->
                         if (!groups.isTrustedDeviceGroup(appMsg.groupId)) return@processDeviceGroupEvent false
                         val inner = appMsg.innerEvent ?: Event.fromJsonOrNull(appMsg.innerEventJson)
                             ?: return@processDeviceGroupEvent false
@@ -1398,15 +1393,6 @@ class DeviceGroupRouter(
                     logger.w("Deferring hidden group event ${event.id.take(8)}…: ${t.message}", t)
                     refreshSnapshotLocked()
                     return@withLock DeviceGroupRouteOutcome.DEFER_RETRY
-                } finally {
-                    val nextResolution = manager.inboundProcessor.lastContestedResolution(groupId)
-                    if (nextResolution != null && nextResolution !== prevResolution) {
-                        inlineResolution = nextResolution
-                    }
-                }
-                val capturedResolution = inlineResolution
-                if (capturedResolution != null && capturedResolution.rewound) {
-                    engine.handleRewoundDeviceGroupIfNew(groupId, capturedResolution, clock())
                 }
                 val persistedSiblingAtomically = capturedSiblingWelcome != null && stores != null
                 val persistedAppEventAtomically = capturedAppEvent != null && stores != null
@@ -1461,17 +1447,6 @@ class DeviceGroupRouter(
                 engine.schedulePendingDeviceGroupContinuationDrain()
             }
             DeviceGroupRouteOutcome.CONSUMED
-        }
-        } finally {
-            val pending = inlineResolution
-            if (pending != null && engine.isActive) {
-                withContext(NonCancellable) {
-                    engine.handleSettledResolutions(listOf(pending), rewoundClock = clock())
-                    if (engine.isActive && manager.inboundProcessor.openConvergencePasses().isNotEmpty()) {
-                        engine.settleLater()
-                    }
-                }
-            }
         }
         if (shouldFlushOutbox) {
             flushDeviceGroupOutboxInternal()

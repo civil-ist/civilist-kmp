@@ -3,6 +3,7 @@ package mobi.giza.compose.managers
 import androidx.room3.Room
 import androidx.room3.immediateTransaction
 import androidx.room3.useWriterConnection
+import com.vitorpamplona.marmot.GroupEventResult
 import com.vitorpamplona.marmot.OutboundGroupEvent
 import com.vitorpamplona.marmot.appComponents.GroupProfileV1
 import com.vitorpamplona.marmot.client.MarmotManager
@@ -15,6 +16,7 @@ import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupWork
 import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupConfig
 import com.vitorpamplona.marmot.groups.currentGroupState
 import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
+import com.vitorpamplona.marmot.protocolCore.GroupLifecycleState
 import com.vitorpamplona.marmot.protocolCore.LocalOutboundGate
 import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
@@ -1184,6 +1186,12 @@ class DeviceGroupOutboxDrainJvmTest {
         assertTrue(b.attempts.isEmpty())
         assertTrue(b.acked.isEmpty())
         assertFalse(assertNotNull(b.manager.groupManager.getGroup(roomGroupId)).currentGroupState().isDisbanded)
+        assertEquals(GroupLifecycleState.STABLE, b.engine.inbound.groupLifecycle(roomGroupId))
+        val postRollbackEvent = sampleOutboxEvents(roomGroupId, count = 1).single().signedEvent
+        val postRollbackResult = b.engine.processGroupEvent(postRollbackEvent)
+        assertFalse(postRollbackResult is GroupEventResult.RefusedByLifecycle)
+        assertEquals(LocalOutboundGate.DISBANDING, b.engine.gate.outboundGate(roomGroupId))
+        assertFalse(assertNotNull(b.manager.groupManager.getGroup(roomGroupId)).currentGroupState().isDisbanded)
         b.engine.awaitDrained()
         b.db.close()
 
@@ -1362,5 +1370,156 @@ class DeviceGroupOutboxDrainJvmTest {
         assertTrue(threw2)
         assertEquals("C-2", b2.groups.roster()?.device(aSlot2)?.label)
         assertTrue(b2.groups.peekOutbox().any { it.signedEvent.groupId() == dgId2 })
+    }
+
+    @Test
+    fun routerOnGroupEventOuterTransactionRollbackSkipsRewindAndRestoresConvergence() = runBlocking<Unit> {
+        val account = KeyPair()
+        val (b, trigger, _) = setupRouterRewindTrigger(account, "e7".repeat(32), "R")
+        val dgId = b.groups.deviceGroupNostrId()!!
+        val outboxBefore = b.groups.peekOutbox().map { it.signedEvent.id }
+
+        val err = assertFailsWith<IllegalStateException> {
+            b.engine.withStateTransition {
+                b.db.useWriterConnection { transactor ->
+                    transactor.immediateTransaction {
+                        b.router.onGroupEvent(trigger)
+                        throw IllegalStateException("simulated-router-tx-rollback")
+                    }
+                }
+            }
+        }
+        assertEquals("simulated-router-tx-rollback", err.message)
+        b.engine.awaitPostTxSettlementBarriersForTest()
+
+        assertEquals(outboxBefore, b.groups.peekOutbox().map { it.signedEvent.id })
+        assertTrue(b.stores.work.load()?.rewindBroadcastPending != true)
+        assertEquals(GroupLifecycleState.STABLE, b.engine.inbound.groupLifecycle(dgId))
+        val postRollbackEvent = sampleOutboxEvents(dgId, count = 1).single().signedEvent
+        val postRollbackOutcome = b.router.onGroupEventOutcome(postRollbackEvent)
+        assertEquals(DeviceGroupRouteOutcome.CONSUMED, postRollbackOutcome)
+        assertEquals(GroupLifecycleState.STABLE, b.engine.inbound.groupLifecycle(dgId))
+    }
+
+    @Test
+    fun settledResolutionFollowThroughSerializesAgainstCompetingProcessGroupEvent() = runBlocking<Unit> {
+        val peer = Device(KeyPair())
+        val b = Device(KeyPair())
+        peer.engine.ensureRestored()
+        b.engine.ensureRestored()
+        peer.allowAck = true
+        b.allowAck = true
+
+        val roomGroupId = "e8".repeat(32)
+        b.engine.convergenceSettleTickMsForTest = 60_000L
+        setupDisbandRaceRoom(peer, b, roomGroupId)
+        delay(1_200L)
+        assertTrue(b.engine.inbound.openConvergencePasses().containsKey(roomGroupId))
+
+        val enteredFollowThrough = CompletableDeferred<Unit>()
+        val releaseFollowThrough = CompletableDeferred<Unit>()
+        var latched = false
+        b.engine.insideSettledResolutionFollowThroughForTest = { groupId ->
+            if (!latched && groupId == roomGroupId) {
+                latched = true
+                enteredFollowThrough.complete(Unit)
+                releaseFollowThrough.await()
+            }
+        }
+
+        val extraEvent = sampleOutboxEvents(roomGroupId, count = 1).single().signedEvent
+        val competingEvent = sampleOutboxEvents(roomGroupId, count = 1).single().signedEvent
+        val job1 = launch(Dispatchers.Default) {
+            b.engine.processGroupEvent(extraEvent)
+        }
+        withTimeout(5_000) { enteredFollowThrough.await() }
+
+        val job2Completed = CompletableDeferred<Unit>()
+        val job2 = launch(Dispatchers.Default) {
+            b.engine.processGroupEvent(competingEvent)
+            job2Completed.complete(Unit)
+        }
+        delay(150L)
+        assertFalse(job2Completed.isCompleted, "Competing processGroupEvent must wait for settlement follow-through")
+
+        releaseFollowThrough.complete(Unit)
+        withTimeout(5_000) {
+            job1.join()
+            job2.join()
+        }
+        assertTrue(job2Completed.isCompleted)
+        assertNull(b.engine.gate.outboundGate(roomGroupId))
+        assertTrue(assertNotNull(b.manager.groupManager.getGroup(roomGroupId)).currentGroupState().isDisbanded)
+    }
+
+    @Test
+    fun ensureRestoredRetriesTransientDisbandRegenerationFailureWithoutSpinningOnWaiting() = runBlocking<Unit> {
+        val dir = Files.createTempDirectory("giza-dg-disband-retry").toFile()
+        val relay = RelayUrlNormalizer.normalize("wss://relay.invalid")
+        val keys = KeyPair()
+        val a = Device(keys, database = openPersistentDb(dir))
+        a.allowAck = true
+        a.engine.ensureRestored()
+
+        val roomGroupId = "e9".repeat(32)
+        seedChatRoom(a, roomGroupId, "Disband Retry")
+        a.manager.createCurrentProfileGroup(roomGroupId, listOf(relay.url), GroupProfileV1("Disband Retry", ""))
+        a.engine.gate.raiseGate(roomGroupId, LocalOutboundGate.DISBANDING)
+        assertEquals(LocalOutboundGate.DISBANDING, a.engine.gate.outboundGate(roomGroupId))
+        assertTrue(a.db.marmotPublishObligationDao().getAll().isEmpty())
+        assertTrue(a.engine.inbound.openConvergencePasses().isEmpty())
+        a.engine.awaitDrained()
+        a.db.close()
+
+        // Sub-case 1: throw once on attempt 1 -> ensureRestored returns cleanly and retry succeeds on attempt 2.
+        val a2 = Device(keys, database = openPersistentDb(dir))
+        a2.allowAck = true
+        a2.engine.disbandRecoveryRetryInitialMsForTest = 50L
+        var attempts = 0
+        a2.engine.beforeDisbandRegenerationForTest = { gid ->
+            if (gid == roomGroupId) {
+                attempts += 1
+                if (attempts == 1) {
+                    throw IllegalStateException("simulated-transient-disband-failure")
+                }
+            }
+        }
+        a2.engine.ensureRestored()
+        withTimeout(5_000) {
+            while (a2.engine.gate.outboundGate(roomGroupId) != null ||
+                assertNotNull(a2.manager.groupManager.getGroup(roomGroupId)).currentGroupState().isDisbanded != true
+            ) {
+                delay(20)
+            }
+        }
+        assertEquals(2, attempts)
+        a2.engine.awaitDrained()
+        a2.db.close()
+
+        // Sub-case 2: legitimate WAITING (pending obligation when relay refuses ACK) must NOT spin.
+        val dirWait = Files.createTempDirectory("giza-dg-disband-wait").toFile()
+        val roomWait = "ea".repeat(32)
+        val w1 = Device(keys, database = openPersistentDb(dirWait))
+        w1.allowAck = true
+        w1.engine.ensureRestored()
+        seedChatRoom(w1, roomWait, "Disband Wait")
+        w1.manager.createCurrentProfileGroup(roomWait, listOf(relay.url), GroupProfileV1("Disband Wait", ""))
+        w1.engine.gate.raiseGate(roomWait, LocalOutboundGate.DISBANDING)
+        w1.engine.awaitDrained()
+        w1.db.close()
+
+        val w2 = Device(keys, database = openPersistentDb(dirWait))
+        w2.allowAck = false
+        w2.engine.disbandRecoveryRetryInitialMsForTest = 30L
+        var waitAttempts = 0
+        w2.engine.beforeDisbandRegenerationForTest = { gid ->
+            if (gid == roomWait) waitAttempts += 1
+        }
+        w2.engine.ensureRestored()
+        delay(200L)
+        assertEquals(1, waitAttempts)
+        assertEquals(LocalOutboundGate.DISBANDING, w2.engine.gate.outboundGate(roomWait))
+        w2.engine.awaitDrained()
+        w2.db.close()
     }
 }
