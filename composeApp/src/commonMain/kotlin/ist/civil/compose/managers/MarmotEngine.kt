@@ -453,19 +453,40 @@ class MarmotEngine(
     }
 
     /**
-     * Atomically leaves an isolated malformed-ratchet room in one SQLite transaction: clears
-     * `mlsGroupState`, persists `leftGroupAt`, removes retained epochs and the malformed
-     * sender-ratchet row, advances the monotonic state epoch, and clears isolation only after
-     * commit succeeds.
+     * Atomically leaves an isolated malformed-ratchet or unreadable-state room in one SQLite
+     * transaction: clears `mlsGroupState`, persists `leftGroupAt`, removes retained epochs and
+     * the sender-ratchet row, advances the monotonic state epoch, and clears isolation only
+     * after commit succeeds.
+     *
+     * Returns `false` for healthy rooms, valid decodable legacy rooms, or rooms externally
+     * repaired back to readable TLS state (clearing any stale unreadable marker). Transient DB
+     * or cipher errors from [store.load] escape unwrapped and fail closed.
      */
-    internal suspend fun leaveIsolatedMalformedRoom(
+    internal suspend fun leaveIsolatedOrUnreadableRoom(
         chatRoomId: String,
         routingId: HexKey,
         leftAt: Instant,
     ): Boolean {
-        if (!isIsolatedMalformedGroup(routingId)) return false
+        if (!isIsolatedMalformedGroup(routingId) &&
+            !isUnreadableStateGroup(routingId) &&
+            groupManager.getGroup(routingId) != null
+        ) {
+            return false
+        }
         return withStateTransitionLock {
-            if (!isIsolatedMalformedGroup(routingId)) return@withStateTransitionLock false
+            val isIsolated = isIsolatedMalformedGroup(routingId)
+            var isUnreadable = isUnreadableStateGroup(routingId)
+            if (!isIsolated) {
+                isUnreadable = try {
+                    store.load(routingId)
+                    if (isUnreadable) clearUnreadableStateGroup(routingId)
+                    false
+                } catch (e: UnreadableMlsGroupStateException) {
+                    markUnreadableStateGroup(routingId, e)
+                    true
+                }
+            }
+            if (!isIsolated && !isUnreadable) return@withStateTransitionLock false
             if (groupManager.getGroup(routingId) != null) {
                 withContext(NonCancellable + RoutedMlsGroupStateStore.InMemoryEvictionContext(routingId)) {
                     groupManager.removeGroupState(routingId)
@@ -681,6 +702,8 @@ class MarmotEngine(
                                         restoreGroupFromStore(groupId)
                                     } catch (e: MalformedSenderRatchetException) {
                                         isolateMalformedGroup(groupId, e)
+                                    } catch (e: UnreadableMlsGroupStateException) {
+                                        markUnreadableStateGroup(groupId, e)
                                     }
                                 } else {
                                     inbound.trackGroup(groupId)

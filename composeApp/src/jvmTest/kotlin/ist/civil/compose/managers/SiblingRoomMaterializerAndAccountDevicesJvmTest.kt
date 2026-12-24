@@ -5710,7 +5710,7 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
     }
 
     @Test
-    fun `cold-start ensureRestored evicts partial groups on ratchet read failure and malformed ratchet bytes`() = runBlocking {
+    fun `cold-start ensureRestored evicts partial groups on ratchet read failure and malformed ratchet bytes`(): Unit = runBlocking {
         val dbDir = Files.createTempDirectory("cold-start-ratchet-gate").toFile()
         JvmKeyStore.lock()
         JvmKeyStore.unlock("cold-start-ratchet-gate-test".toCharArray(), dbDir)
@@ -5830,6 +5830,45 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
                 assertTrue(nonRoutedEngine.isIsolatedMalformedGroup(routingId), "non-routed cold-start must isolate malformed room")
                 assertNull(nonRoutedEngine.groupManager.getGroup(routingId), "non-routed cold-start must evict malformed room")
                 assertNull(nonRoutedEngine.groupFor(routingId))
+
+                // Non-routed atomic leave rollback preserves state and isolation marker.
+                nonRoutedEngine.beforeLeaveIsolatedMalformedCommitForTest = { id ->
+                    if (id.equals(routingId, ignoreCase = true)) {
+                        throw IllegalStateException("injected non-routed mid-leave failure")
+                    }
+                }
+                assertTrue(
+                    runCatching {
+                        nonRoutedEngine.leaveIsolatedOrUnreadableRoom(roomId, routingId, kotlin.time.Clock.System.now())
+                    }.isFailure
+                )
+                nonRoutedEngine.beforeLeaveIsolatedMalformedCommitForTest = null
+                assertTrue(nonRoutedEngine.isIsolatedMalformedGroup(routingId))
+                assertNull(assertNotNull(dev3.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.leftGroupAt)
+                assertNotNull(dev3.db.chatRoomDao().getMlsGroupState(roomId))
+                assertNotNull(dev3.db.marmotSenderRatchetDao().forChatRoomId(roomId))
+                assertTrue(dev3.db.marmotRetainedEpochSecretDao().getMarmotRetainedEpochSecretForChatRoomId(roomId).isNotEmpty())
+
+                // Non-routed unreadable room atomic leave succeeds and clears broken state.
+                val nonRoutedBadRoomId = "e8".repeat(32)
+                dev3.db.chatRoomDao().upsert(
+                    ChatRoom(
+                        id = nonRoutedBadRoomId,
+                        userPublicKey = owner,
+                        subject = "Non-Routed Unreadable Room",
+                        description = null,
+                        mlsGroupState = "state",
+                    )
+                )
+                assertTrue(
+                    nonRoutedEngine.leaveIsolatedOrUnreadableRoom(
+                        nonRoutedBadRoomId,
+                        nonRoutedBadRoomId,
+                        kotlin.time.Clock.System.now(),
+                    )
+                )
+                assertNotNull(assertNotNull(dev3.db.chatRoomDao().findChatRoomById(nonRoutedBadRoomId)).chatRoom.leftGroupAt)
+                assertNull(dev3.db.chatRoomDao().getMlsGroupState(nonRoutedBadRoomId))
             } finally {
                 nonRoutedScope.cancel()
             }
@@ -5876,13 +5915,33 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
                 chatRepoScope.cancel()
             }
 
-            // Seed an unreadable/legacy mlsGroupState room alongside the healthy sibling room.
+            // Seed an unreadable/legacy mlsGroupState room AND a repairable unreadable room
+            // alongside the healthy sibling room.
             val legacyRoomId = "e6".repeat(32)
             dev3.db.chatRoomDao().upsert(
                 ChatRoom(
                     id = legacyRoomId,
                     userPublicKey = owner,
                     subject = "Legacy Unreadable Room",
+                    description = null,
+                    mlsGroupState = "00",
+                )
+            )
+            val repairCreated = MarmotGroupFactory.create(
+                creator = creator,
+                roomId = "e7".repeat(32),
+                name = "Repairable Unreadable Room",
+                description = null,
+                adminPublicKeys = listOf(owner),
+                relays = listOf("wss://relay.invalid"),
+                profile = MarmotProfile.CURRENT,
+            )
+            val repairRoutingId = repairCreated.routingId
+            dev3.db.chatRoomDao().upsert(
+                ChatRoom(
+                    id = repairRoutingId,
+                    userPublicKey = owner,
+                    subject = "Repairable Unreadable Room",
                     description = null,
                     mlsGroupState = "00",
                 )
@@ -5894,6 +5953,7 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             dev4.engine.ensureRestored()
             assertFalse(dev4.engine.store.listGroups().contains(routingId))
             assertNull(dev4.engine.groupFor(legacyRoomId))
+            assertNull(dev4.engine.groupFor(repairRoutingId))
             assertNotNull(dev4.engine.groupManager.getGroup(healthyRoutingId))
             assertEquals(
                 healthyExpectedGen,
@@ -5901,6 +5961,39 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             )
             assertTrue(dev4.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(healthyRoutingId))
             assertFalse(dev4.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(routingId))
+
+            // In-app leaveChatRoom() on an unreadable/legacy room must take the atomic cleanup
+            // path before CURRENT/LEGACY dispatch (no sendChatMessage -> toMlsGroup() throw),
+            // clear state, set leftGroupAt, and preserve the healthy sibling and its subscription.
+            val legacyLocalRoom = assertNotNull(dev4.db.chatRoomDao().findChatRoomById(legacyRoomId))
+            val chatRepo4Scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val chatRepo4 = ist.civil.compose.database.repository.DatabaseChatRepository(
+                    database = dev4.db,
+                    scope = chatRepo4Scope,
+                )
+                var legacyLeftCompleted = false
+                chatRepo4.leaveChatRoom(legacyLocalRoom) { legacyLeftCompleted = true }
+                assertTrue(legacyLeftCompleted)
+                assertNotNull(assertNotNull(dev4.db.chatRoomDao().findChatRoomById(legacyRoomId)).chatRoom.leftGroupAt)
+                assertNull(dev4.db.chatRoomDao().getMlsGroupState(legacyRoomId))
+                assertNull(dev4.db.marmotSenderRatchetDao().forChatRoomId(legacyRoomId))
+                assertTrue(dev4.db.marmotRetainedEpochSecretDao().getMarmotRetainedEpochSecretForChatRoomId(legacyRoomId).isEmpty())
+                assertTrue(dev4.db.chatMessageDao().getChatMessagesByChatRoomId(legacyRoomId).isEmpty())
+            } finally {
+                chatRepo4Scope.cancel()
+            }
+            assertNotNull(dev4.engine.groupManager.getGroup(healthyRoutingId))
+            assertEquals(
+                healthyExpectedGen,
+                assertNotNull(dev4.engine.groupManager.getGroup(healthyRoutingId)!!.exportOwnSenderRatchet()).applicationGeneration,
+            )
+            assertTrue(dev4.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(healthyRoutingId))
+
+            // Externally repairing an unreadable room's mlsGroupState clears the unreadable marker
+            // and allows groupFor() to load it cleanly.
+            dev4.db.chatRoomDao().updateMlsGroupState(repairRoutingId, repairCreated.group.saveState().encodeTls().toHex())
+            assertNotNull(dev4.engine.groupFor(repairRoutingId))
         } finally {
             JvmKeyStore.lock()
             dbDir.deleteRecursively()

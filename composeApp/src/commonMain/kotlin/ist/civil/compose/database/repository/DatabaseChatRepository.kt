@@ -1755,13 +1755,18 @@ class DatabaseChatRepository(
         // the local state dropped and the room closed here -- see MarmotOutboundDao.leave.
         // A legacy room, or one this device holds no state for, is left the way it
         // always was: the flag, and a line.
-        if (localChatRoom.chatRoom.marmotProfile() == MarmotProfile.CURRENT && localChatRoom.chatRoom.leftGroupAt == null) {
+        // Route isolated malformed-ratchet or unreadable/corrupt MLS rooms through the atomic
+        // local-leave path before the CURRENT/LEGACY split so undecodable blobs (which
+        // marmotProfile() maps to LEGACY) never hit sendChatMessage() -> toMlsGroup() and throw.
+        if (localChatRoom.chatRoom.leftGroupAt == null && localChatRoom.chatRoom.mlsGroupState != null) {
             val engine = database.marmotEngine
             engine.ensureRestored()
-            if (engine.leaveIsolatedMalformedRoom(localChatRoom.chatRoom.id, localChatRoom.routingId, Clock.System.now())) {
+            if (engine.leaveIsolatedOrUnreadableRoom(localChatRoom.chatRoom.id, localChatRoom.routingId, Clock.System.now())) {
                 onCompletion.invoke()
                 return
             }
+        }
+        if (localChatRoom.chatRoom.marmotProfile() == MarmotProfile.CURRENT && localChatRoom.chatRoom.leftGroupAt == null) {
             database.marmotOutboundDao().leave(localChatRoom)
             onCompletion.invoke()
             return
