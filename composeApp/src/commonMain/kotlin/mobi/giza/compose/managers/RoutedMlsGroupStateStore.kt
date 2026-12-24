@@ -1,7 +1,10 @@
 package mobi.giza.compose.managers
 
 import androidx.room3.useWriterConnection
+import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.MlsGroupStateStore
+import com.vitorpamplona.mls.group.MlsGroup
+import com.vitorpamplona.mls.group.MlsGroupState
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
@@ -321,7 +324,16 @@ class RoutedMlsGroupStateStore(
     override suspend fun load(nostrGroupId: String): ByteArray? {
         val scopedCtx = coroutineContext[ScopedRestoreContext]
         return try {
-            val bytes = readRoute(nostrGroupId)?.load(nostrGroupId)
+            val route = readRoute(nostrGroupId)
+            val bytes = route?.load(nostrGroupId)
+            if (scopedCtx != null && bytes != null && route !== rooms) {
+                try {
+                    MlsGroup.restore(MlsGroupState.decodeTls(bytes), MarmotGroupPolicy)
+                } catch (t: Throwable) {
+                    if (t is CancellationException) throw t
+                    throw UnreadableMlsGroupStateException(nostrGroupId, t)
+                }
+            }
             if (bytes != null) {
                 scopedCtx?.recordStateLoaded(nostrGroupId)
             }

@@ -794,8 +794,10 @@ class MarmotEngine(
                     // Ordinary-room retries belong to Giza's owner-stamped broadcast reconciliation.
                     // Retry only this owner's hidden groups here, never another profile's obligations.
                     deviceStores?.mls?.listGroups()?.forEach { groupId ->
-                        withStateTransitionLock {
-                            manager.retryPendingPublishObligations(onlyGroupId = groupId)
+                        if (!isIsolatedMalformedGroup(groupId) && !isUnreadableStateGroup(groupId)) {
+                            withStateTransitionLock {
+                                manager.retryPendingPublishObligations(onlyGroupId = groupId)
+                            }
                         }
                     }
                     deviceGroupRouter?.flushPendingInboundLinkWelcomes()
