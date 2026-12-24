@@ -139,6 +139,7 @@ class DatabaseChatRepository(
 
     @kotlin.concurrent.Volatile
     internal var beforeLinkPreviewEnqueueWriteForTest: (suspend () -> Unit)? = null
+    internal var sendClockEpochSecondsForTest: (() -> Long)? = null
 
     @kotlin.concurrent.Volatile
     internal var beforePersistSealedGiftWrapForTest: (suspend () -> Unit)? = null
@@ -1164,7 +1165,7 @@ class DatabaseChatRepository(
             }
 
             // Create ChatRumor...
-            val createdAt = Clock.System.now().epochSeconds
+            val createdAt = sendClockEpochSecondsForTest?.invoke() ?: Clock.System.now().epochSeconds
             val marmotInnerEventKind = when {
                 // A direct message is a NIP-17 chat message that happens to travel inside
                 // the group, so it keeps kind:14 instead of being mapped down to the
@@ -1223,30 +1224,48 @@ class DatabaseChatRepository(
                 // The preview goes on before the id is hashed, so it is signed with the message,
                 // and only if it is still for the text's first link. docs/link-previews.md, D2.
                 // Its own row is filed from these tags when the line is upserted (Phase 3).
-                val marmotInnerEventTags = ist.civil.compose.nostr.LinkPreviews.withPreview(
-                    baseTags = marmotInnerEventBaseTags,
-                    content = text,
-                    preview = effectiveLinkPreview,
-                    createdAt = createdAt,
-                )
-
                 // For a direct message the queued row IS the rumor the wrap will carry, so
                 // this id is the one the recipient arrives at after unwrapping -- and, on the
                 // way out, the one the notary uses to find this chat message again. The wrap
                 // built around it has its own id, which is why that lookup keys on the row.
-                val marmotInnerEventId = EventHasher.hashId(
+                // Allocate a fresh unused id/timestamp so an independent send never upserts over
+                // an existing queued, sent, or opt-out-stripped row.
+                var effectiveCreatedAt = createdAt
+                var marmotInnerEventTags = ist.civil.compose.nostr.LinkPreviews.withPreview(
+                    baseTags = marmotInnerEventBaseTags,
+                    content = text,
+                    preview = effectiveLinkPreview,
+                    createdAt = effectiveCreatedAt,
+                )
+                var marmotInnerEventId = EventHasher.hashId(
                     pubKey = localChatRoom.chatRoom.userPublicKey,
-                    createdAt = createdAt,
+                    createdAt = effectiveCreatedAt,
                     tags = marmotInnerEventTags,
                     content = text,
                     kind = marmotInnerEventKind
                 )
+                while (database.marmotInnerEventDao().getById(marmotInnerEventId) != null) {
+                    effectiveCreatedAt += 1L
+                    marmotInnerEventTags = ist.civil.compose.nostr.LinkPreviews.withPreview(
+                        baseTags = marmotInnerEventBaseTags,
+                        content = text,
+                        preview = effectiveLinkPreview,
+                        createdAt = effectiveCreatedAt,
+                    )
+                    marmotInnerEventId = EventHasher.hashId(
+                        pubKey = localChatRoom.chatRoom.userPublicKey,
+                        createdAt = effectiveCreatedAt,
+                        tags = marmotInnerEventTags,
+                        content = text,
+                        kind = marmotInnerEventKind
+                    )
+                }
 
                 database.marmotInnerEventDao().upsert(
                     MarmotInnerEvent(
                         id = marmotInnerEventId,
                         publicKey = localChatRoom.chatRoom.userPublicKey,
-                        createdAt = Instant.fromEpochSeconds(createdAt),
+                        createdAt = Instant.fromEpochSeconds(effectiveCreatedAt),
                         tags = marmotInnerEventTags,
                         content = text,
                         chatRoomId = localChatRoom.chatRoom.id,
@@ -1301,7 +1320,7 @@ class DatabaseChatRepository(
                 receiverTags + ist.civil.compose.nostr.ChatReplies.assembleReplyTags(canonicalReplyToEventId)
                 ).toTypedArray()
 
-            val createdAt = Clock.System.now().epochSeconds
+            val createdAt = sendClockEpochSecondsForTest?.invoke() ?: Clock.System.now().epochSeconds
             val disappearingStore = DisappearingSettingsStore(database)
             val expiryProbe = disappearingStore.stamp(
                 chatRoomId = localChatRoom.chatRoom.id,
@@ -1343,39 +1362,66 @@ class DatabaseChatRepository(
                 }
                 // The expiry is one of the rumor's tags, so it goes on before the id is hashed: the
                 // payload id is the id the recipient arrives at. docs/disappearing-messages.md, D4.
-                val tags = disappearingStore.stamp(
+                // Allocate a fresh unused id/timestamp so an independent send never overwrites an
+                // existing queued, sealed, or opt-out-stripped row.
+                var effectiveCreatedAt = createdAt
+                var tags = disappearingStore.stamp(
                     chatRoomId = localChatRoom.chatRoom.id,
                     userPublicKey = localChatRoom.chatRoom.userPublicKey,
                     kind = messageType,
-                    createdAt = createdAt,
+                    createdAt = effectiveCreatedAt,
                     // The preview before the expiry, both before the hash. docs/link-previews.md, D2.
                     tags = ist.civil.compose.nostr.LinkPreviews.withPreview(
                         baseTags = baseTags,
                         content = text,
                         preview = effectiveLinkPreview,
-                        createdAt = createdAt,
+                        createdAt = effectiveCreatedAt,
                         extraReservedRumorBytes = rumorExpiryBytes,
                         budgetBytes = ist.civil.compose.nostr.LinkPreviews.nip17RumorBudgetBytes(maxOuterWrapTagsBytes),
                     ),
                 )
-                val giftWrapPayloadId = EventHasher.hashId(
+                var giftWrapPayloadId = EventHasher.hashId(
                     pubKey = localChatRoom.chatRoom.userPublicKey,
-                    createdAt = createdAt,
+                    createdAt = effectiveCreatedAt,
                     tags = tags,
                     content = text,
                     kind = messageType
                 )
+                while (database.giftWrapPayloadDao().getById(giftWrapPayloadId) != null) {
+                    effectiveCreatedAt += 1L
+                    tags = disappearingStore.stamp(
+                        chatRoomId = localChatRoom.chatRoom.id,
+                        userPublicKey = localChatRoom.chatRoom.userPublicKey,
+                        kind = messageType,
+                        createdAt = effectiveCreatedAt,
+                        tags = ist.civil.compose.nostr.LinkPreviews.withPreview(
+                            baseTags = baseTags,
+                            content = text,
+                            preview = effectiveLinkPreview,
+                            createdAt = effectiveCreatedAt,
+                            extraReservedRumorBytes = rumorExpiryBytes,
+                            budgetBytes = ist.civil.compose.nostr.LinkPreviews.nip17RumorBudgetBytes(maxOuterWrapTagsBytes),
+                        ),
+                    )
+                    giftWrapPayloadId = EventHasher.hashId(
+                        pubKey = localChatRoom.chatRoom.userPublicKey,
+                        createdAt = effectiveCreatedAt,
+                        tags = tags,
+                        content = text,
+                        kind = messageType
+                    )
+                }
 
                 val payload = GiftWrapPayload(
                     id = giftWrapPayloadId,
                     kind = messageType,
                     tags = tags,
-                    createdAt = Instant.fromEpochSeconds(createdAt),
+                    createdAt = Instant.fromEpochSeconds(effectiveCreatedAt),
                     content = text,
                     chatRoomId = localChatRoom.chatRoom.id,
                     publicKey = localChatRoom.chatRoom.userPublicKey
                 )
-                database.giftWrapPayloadDao().upsert(payload)
+                database.giftWrapPayloadDao().insert(payload)
 
                 database.chatMessageDao().upsert(
                     ChatMessage(

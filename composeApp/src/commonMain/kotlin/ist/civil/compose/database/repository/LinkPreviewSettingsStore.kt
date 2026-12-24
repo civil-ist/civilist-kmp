@@ -32,28 +32,42 @@ class LinkPreviewSettingsStore(private val database: CivilistDatabase) {
 
     suspend fun setGenerate(userPublicKey: HexKey, on: Boolean) {
         withContext(NonCancellable) {
-            database.withWriteTransaction {
-                database.chatPreferencesDao().setGenerate(userPublicKey, on)
+            database.linkPreviewDispatchRegistry.withSettingsTransition {
                 if (!on) {
-                    stripAllQueuedLinkPreviewsInTx(userPublicKey)
-                    revokeUnfinishedPreviewBroadcastsInTx(userPublicKey)
+                    database.linkPreviewDispatchRegistry.runOptOut(userPublicKey) {
+                        database.withWriteTransaction {
+                            database.chatPreferencesDao().setGenerate(userPublicKey, false)
+                            stripAllQueuedLinkPreviewsInTx(userPublicKey)
+                            revokeUnfinishedPreviewBroadcastsInTx(userPublicKey)
+                        }
+                    }
+                } else {
+                    database.withWriteTransaction {
+                        database.chatPreferencesDao().setGenerate(userPublicKey, true)
+                    }
                 }
             }
-            if (!on) database.linkPreviewDispatchRegistry.cancelForSender(userPublicKey)
         }
     }
 
     /** The notice was answered: with *Turn off* ([turnOff]) or with *OK*. Either way it is not shown again. */
     suspend fun answerNotice(userPublicKey: HexKey, turnOff: Boolean) {
         withContext(NonCancellable) {
-            database.withWriteTransaction {
-                database.chatPreferencesDao().answerNotice(userPublicKey, turnOff)
+            database.linkPreviewDispatchRegistry.withSettingsTransition {
                 if (turnOff) {
-                    stripAllQueuedLinkPreviewsInTx(userPublicKey)
-                    revokeUnfinishedPreviewBroadcastsInTx(userPublicKey)
+                    database.linkPreviewDispatchRegistry.runOptOut(userPublicKey) {
+                        database.withWriteTransaction {
+                            database.chatPreferencesDao().answerNotice(userPublicKey, true)
+                            stripAllQueuedLinkPreviewsInTx(userPublicKey)
+                            revokeUnfinishedPreviewBroadcastsInTx(userPublicKey)
+                        }
+                    }
+                } else {
+                    database.withWriteTransaction {
+                        database.chatPreferencesDao().answerNotice(userPublicKey, false)
+                    }
                 }
             }
-            if (turnOff) database.linkPreviewDispatchRegistry.cancelForSender(userPublicKey)
         }
     }
 
@@ -122,9 +136,9 @@ class LinkPreviewSettingsStore(private val database: CivilistDatabase) {
         val current = database.giftWrapPayloadDao().getById(payload.id) ?: return null
         if (current.giftWrapSealId != null || !hasPreviewTag(current.tags)) return current
         val strippedTags = stripPreviewTags(current.tags)
-        // Always allocate an independent collision-free replacement rumor id so two identical
-        // same-second sends (one with a preview, one without) never collapse or suppress each other.
-        var candidateCreatedAt = current.createdAt.epochSeconds
+        // Always step strictly off the original second before probing so a later identical plain
+        // send at `current.createdAt` never computes the same natural rumor id and merges/overwrites.
+        var candidateCreatedAt = current.createdAt.epochSeconds - 1L
         var candidateId = strippedRumorId(current.publicKey, candidateCreatedAt, current.kind, strippedTags, current.content)
         while (candidateId == current.id || database.giftWrapPayloadDao().getById(candidateId) != null) {
             candidateCreatedAt -= 1L
@@ -150,7 +164,7 @@ class LinkPreviewSettingsStore(private val database: CivilistDatabase) {
             return current
         }
         val strippedTags = stripPreviewTags(current.tags)
-        var candidateCreatedAt = current.createdAt.epochSeconds
+        var candidateCreatedAt = current.createdAt.epochSeconds - 1L
         var candidateId = strippedRumorId(current.publicKey, candidateCreatedAt, current.kind, strippedTags, current.content)
         while (candidateId == current.id || database.marmotInnerEventDao().getById(candidateId) != null) {
             candidateCreatedAt -= 1L

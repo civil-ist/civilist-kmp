@@ -78,6 +78,12 @@ class RoutedMlsGroupStateStore(
         companion object Key : CoroutineContext.Key<InMemoryEvictionContext>
     }
 
+    internal class ScopedRestoreContext(
+        val groupIds: Set<String>,
+    ) : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<ScopedRestoreContext>
+    }
+
     private val stateMutationMutex = Mutex()
     private val rejectedLock = PlatformLock()
     private var generationCounter = 0L
@@ -312,6 +318,7 @@ class RoutedMlsGroupStateStore(
 
     override suspend fun listGroups(): List<String> {
         checkActive()
+        coroutineContext[ScopedRestoreContext]?.let { return it.groupIds.toList() }
         val roomGroups = database.chatRoomDao()
             .getChatRoomIdsWithMlsStateForOwner(ownerPublicKey)
             .map { chatRoomId -> database.marmotRoutingDao().activeRoutingIdFor(chatRoomId) }

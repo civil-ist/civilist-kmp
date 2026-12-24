@@ -5291,4 +5291,181 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
         assertNull(dev.engine.groupManager.getGroup(routingId))
         assertNull(dev.engine.groupFor(routingId))
     }
+
+    @Test
+    fun `quarantined active room post-restore preserves retained epochs decrypts prior epoch and retains window on commit`() = runBlocking {
+        val dbDir = Files.createTempDirectory("retained-quarantine").toFile()
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock("retained-quarantine-test".toCharArray(), dbDir)
+        try {
+            val creator = KeyPair()
+            val owner = creator.pubKey.toHexKey()
+            val dev = Device(creator, dbDir = dbDir)
+            seedOwnerProfile(dev.db, owner, "RetainedQuarantineOwner")
+
+            val roomId = "df".repeat(32)
+            val created = MarmotGroupFactory.create(
+                creator = creator,
+                roomId = roomId,
+                name = "Quarantined Active Retained",
+                description = null,
+                adminPublicKeys = listOf(owner),
+                relays = listOf("wss://relay.invalid"),
+                profile = MarmotProfile.CURRENT,
+            )
+            val routingId = created.routingId
+            val epoch0Bytes = created.group.saveState().encodeTls()
+            assertTrue(SiblingRoomMaterializer.materialize(dev.db, owner, routingId, epoch0Bytes))
+
+            // Build an encrypted delayed epoch-0 application message from a separate clone of epoch 0.
+            val epoch0Sender = MlsGroup.restore(MlsGroupState.decodeTls(epoch0Bytes), MarmotGroupPolicy)
+            val delayedPlaintext = "delayed-epoch-0-quarantined".encodeToByteArray()
+            val delayedCiphertext = epoch0Sender.encrypt(delayedPlaintext)
+
+            // Advance active room from epoch 0 -> epoch 1 via real engine commit so epoch 0 is retained durably.
+            dev.boot("SeedRetainedQuarantine")
+            val epoch0Exporter = dev.engine.groupManager.exporterSecret(routingId)
+            dev.engine.groupManager.commit(routingId)
+            val retainedAfterCommit1 = dev.engine.store.loadRetainedEpochs(routingId)
+            assertEquals(1, retainedAfterCommit1.size)
+
+            // Seed a divergent misfiled copy at epoch 0 so startup preflight quarantines it while active room stays at epoch 1.
+            val fork = MlsGroup.restore(MlsGroupState.decodeTls(epoch0Bytes), MarmotGroupPolicy)
+            fork.encrypt("divergent-branch".encodeToByteArray())
+            val misfiledForkBytes = fork.saveState().encodeTls()
+            dev.db.marmotDeviceGroupStateDao().upsert(
+                MarmotDeviceGroupState(
+                    ownerPublicKey = owner,
+                    nostrGroupId = routingId,
+                    state = misfiledForkBytes,
+                ),
+            )
+
+            // Reboot onto a fresh engine sharing the persisted DB; outer-TX restore runs read-only preflight,
+            // then post-restore quarantines & reloads active room via full per-group restore.
+            dev.db.close()
+            databases.remove(dev.db)
+            val dev2 = Device(creator, dbDir = dbDir)
+            dev2.db.withWriteTransaction {
+                dev2.engine.ensureRestored()
+            }
+            dev2.engine.ensureRestored()
+
+            assertNull(dev2.db.marmotDeviceGroupStateDao().get(owner, routingId))
+            assertNotNull(dev2.stores.loadQuarantinedMisfiledRoom(routingId))
+            val retainedExportersBefore = dev2.engine.groupManager.retainedExporterSecrets(routingId)
+            assertTrue(
+                retainedExportersBefore.any { it.contentEquals(epoch0Exporter) },
+                "post-restore full reload must preserve epoch-0 exporter secret",
+            )
+            val decrypted = assertNotNull(dev2.engine.groupManager.decryptOrNull(routingId, delayedCiphertext))
+            assertContentEquals(delayedPlaintext, decrypted.content)
+
+            // A subsequent commit (epoch 1 -> epoch 2) must keep epoch 0 in the retained window alongside epoch 1.
+            dev2.engine.groupManager.commit(routingId)
+            val retainedExportersAfter = dev2.engine.groupManager.retainedExporterSecrets(routingId)
+            assertTrue(retainedExportersAfter.size >= 2, "expected epoch-0 and epoch-1 retained exporters after commit")
+            assertTrue(retainedExportersAfter.any { it.contentEquals(epoch0Exporter) })
+            assertTrue(dev2.engine.store.loadRetainedEpochs(routingId).size >= 2)
+        } finally {
+            JvmKeyStore.lock()
+            dbDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `migrated misfiled room post-restore preserves retained epochs and retries transient reload failure`() = runBlocking {
+        val dbDir = Files.createTempDirectory("retained-migrate").toFile()
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock("retained-migrate-test".toCharArray(), dbDir)
+        try {
+            val creator = KeyPair()
+            val owner = creator.pubKey.toHexKey()
+            val dev = Device(creator, dbDir = dbDir)
+            seedOwnerProfile(dev.db, owner, "RetainedMigrateOwner")
+
+            val roomId = "e0".repeat(32)
+            val created = MarmotGroupFactory.create(
+                creator = creator,
+                roomId = roomId,
+                name = "Migrated Retained Room",
+                description = null,
+                adminPublicKeys = listOf(owner),
+                relays = listOf("wss://relay.invalid"),
+                profile = MarmotProfile.CURRENT,
+            )
+            val routingId = created.routingId
+            val epoch0Bytes = created.group.saveState().encodeTls()
+            assertTrue(SiblingRoomMaterializer.materialize(dev.db, owner, routingId, epoch0Bytes))
+
+            val epoch0Sender = MlsGroup.restore(MlsGroupState.decodeTls(epoch0Bytes), MarmotGroupPolicy)
+            val delayedPlaintext = "delayed-epoch-0-migrated".encodeToByteArray()
+            val delayedCiphertext = epoch0Sender.encrypt(delayedPlaintext)
+
+            dev.boot("SeedRetainedMigrate")
+            val epoch0Exporter = dev.engine.groupManager.exporterSecret(routingId)
+            dev.engine.groupManager.commit(routingId)
+            val epoch1Bytes = assertNotNull(dev.engine.store.load(routingId))
+            val epoch1Ratchet = dev.engine.store.loadSenderRatchet(routingId)
+            val retainedEpoch0 = dev.engine.store.loadRetainedEpochs(routingId).single()
+
+            // Move the ordinary room's state, ratchet, and retained epoch into misfiled device storage.
+            dev.db.marmotDeviceGroupStateDao().upsert(
+                MarmotDeviceGroupState(
+                    ownerPublicKey = owner,
+                    nostrGroupId = routingId,
+                    state = epoch1Bytes,
+                    senderRatchet = epoch1Ratchet,
+                ),
+            )
+            dev.db.marmotDeviceGroupRetainedEpochDao().upsert(
+                ist.civil.compose.database.model.MarmotDeviceGroupRetainedEpoch(
+                    ownerPublicKey = owner,
+                    nostrGroupId = routingId,
+                    epoch = 0L,
+                    record = retainedEpoch0,
+                ),
+            )
+            val chatRoomRow = assertNotNull(dev.db.chatRoomDao().findChatRoomById(roomId)).chatRoom
+            dev.db.chatRoomDao().delete(chatRoomRow)
+
+            // Reboot onto fresh engine sharing the persisted DB; outer-TX restore skips migration, then first
+            // non-outer-TX post-restore hits a transient reload failure after migration commits.
+            dev.db.close()
+            databases.remove(dev.db)
+            val dev2 = Device(creator, dbDir = dbDir)
+            dev2.db.withWriteTransaction {
+                dev2.engine.ensureRestored()
+                assertNull(dev2.engine.groupManager.getGroup(routingId))
+            }
+            var failOnce = true
+            dev2.engine.beforePostRestoreGroupReloadForTest = { id ->
+                if (failOnce && id.equals(routingId, ignoreCase = true)) {
+                    failOnce = false
+                    throw IllegalStateException("transient post-restore reload failure")
+                }
+            }
+            assertTrue(runCatching { dev2.engine.ensureRestored() }.isFailure)
+            assertNull(dev2.engine.groupManager.getGroup(routingId))
+
+            // Retry ensureRestored(): pending migrated group must still be restored with retained epochs and synced.
+            dev2.engine.ensureRestored()
+            assertNotNull(dev2.engine.groupManager.getGroup(routingId))
+            assertTrue(dev2.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(routingId))
+            val retainedExportersBefore = dev2.engine.groupManager.retainedExporterSecrets(routingId)
+            assertTrue(retainedExportersBefore.any { it.contentEquals(epoch0Exporter) })
+
+            val decrypted = assertNotNull(dev2.engine.groupManager.decryptOrNull(routingId, delayedCiphertext))
+            assertContentEquals(delayedPlaintext, decrypted.content)
+
+            dev2.engine.groupManager.commit(routingId)
+            val retainedExportersAfter = dev2.engine.groupManager.retainedExporterSecrets(routingId)
+            assertTrue(retainedExportersAfter.size >= 2)
+            assertTrue(retainedExportersAfter.any { it.contentEquals(epoch0Exporter) })
+            assertTrue(dev2.engine.store.loadRetainedEpochs(routingId).size >= 2)
+        } finally {
+            JvmKeyStore.lock()
+            dbDir.deleteRecursively()
+        }
+    }
 }

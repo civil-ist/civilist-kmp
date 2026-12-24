@@ -161,6 +161,13 @@ interface NostrRepository {
     suspend fun unregisterLinkPreviewPublish(nostrEventId: HexKey, job: Job) = Unit
 
     /**
+     * Final pre-socket consent fence for preview-bearing broadcasts. Non-preview events invoke
+     * [send] directly; preview events run [send] inside the opt-out handoff guard or throw
+     * [ist.civil.compose.database.LinkPreviewRevokedException] if disabled/revoking.
+     */
+    suspend fun guardLinkPreviewSocketSend(nostrEventId: HexKey, send: suspend () -> Unit) = send()
+
+    /**
      * Move broadcasts a previous process left in "processing"/"failed" back to "pending" so an
      * interrupted or rejected publish is retried instead of stranded. Returns the row count.
      */

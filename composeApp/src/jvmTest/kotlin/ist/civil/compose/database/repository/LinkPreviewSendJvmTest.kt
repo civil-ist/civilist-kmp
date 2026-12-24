@@ -1,5 +1,6 @@
 package ist.civil.compose.database.repository
 
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room3.Room
 import com.vitorpamplona.marmot.GroupEventResult
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
@@ -11,6 +12,12 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
+import fr.acinq.bitcoin.ByteVector32
+import fr.acinq.bitcoin.PrivateKey
+import fr.acinq.phoenix.utils.preferences.InternalPrefs
+import fr.acinq.phoenix.utils.preferences.UserPrefs
+import java.nio.file.Files
+import java.util.Collections
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,21 +27,38 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okio.Path.Companion.toPath
 import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.LinkPreviewRevokedException
 import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.BroadcastNostrEventRequest
 import ist.civil.compose.database.model.BroadcastStatus
 import ist.civil.compose.database.model.ChatMessage
 import ist.civil.compose.database.model.ChatRoom
@@ -43,14 +67,29 @@ import ist.civil.compose.database.model.MarmotInnerEvent
 import ist.civil.compose.database.model.NostrEvent
 import ist.civil.compose.database.model.Participant
 import ist.civil.compose.database.model.Profile
+import ist.civil.compose.database.model.Relay
 import ist.civil.compose.database.model.intermdiate.LocalChatRoom
 import ist.civil.compose.database.model.intermdiate.LocalParticipant
+import ist.civil.compose.identity.Identity
+import ist.civil.compose.identity.IdentityKind
+import ist.civil.compose.identity.toWalletId
 import ist.civil.compose.managers.MarmotGroupFactory
 import ist.civil.compose.managers.MarmotStandIn
+import ist.civil.compose.network.dto.toRelayDTO
+import ist.civil.compose.network.relays.RelayPool
+import ist.civil.compose.network.sockets.NostrIncomingMessage
+import ist.civil.compose.network.sockets.NostrSocketClient
+import ist.civil.compose.network.sockets.NostrSocketClientFactory
+import ist.civil.compose.network.sockets.SocketConnectionClosedCallback
+import ist.civil.compose.network.sockets.SocketConnectionOpenedCallback
+import ist.civil.compose.network.sockets.SocketConnectionReopenedCallback
 import ist.civil.compose.nostr.DisappearingMessages
 import ist.civil.compose.nostr.LinkPreviews
 import ist.civil.compose.nostr.MarmotDirectMessage
 import ist.civil.compose.nostr.MarmotProfile
+import ist.civil.compose.repository.CachingImportRepository
+import ist.civil.compose.repository.RelayRepository
+import ist.civil.compose.ui.view.model.SynchronizationViewModel
 
 /**
  * docs/link-previews.md, Phase 5: the preview the composer made goes into the rumor, before the
@@ -914,5 +953,346 @@ class LinkPreviewSendJvmTest {
 
         marmotRepo.encryptAndSendMarmotInnerEvent(previewCollision, NostrSignerSync(senderKeys))
         assertNotNull(db.marmotInnerEventDao().getById(newInnerId)?.marmotGroupEventId)
+    }
+
+    @Test
+    fun `socket-send barrier blocks preview send on opt-out without cancelling publisher and waits for in-flight handoff`() = runBlocking<Unit> {
+        val senderKeys = KeyPair()
+        val senderHex = senderKeys.pubKey.toHexKey()
+        val peerKeys = KeyPair()
+        val peerHex = peerKeys.pubKey.toHexKey()
+        val store = LinkPreviewSettingsStore(db)
+        val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val poolScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val nostrRepo = DatabaseNostrRepository(db, repoScope, MutableStateFlow(null))
+            MarmotStandIn.seedProfile(db, senderHex, "sender")
+            MarmotStandIn.seedProfile(db, peerHex, "peer")
+            val dmRoomId = "8a".repeat(32)
+            val relayUrl = "wss://barrier.example/"
+            db.chatRoomDao().upsert(ChatRoom(id = dmRoomId, userPublicKey = senderHex, subject = null, description = null, mlsGroupState = null))
+            db.participantDao().upsert(listOf(Participant(participantPublicKey = peerHex, chatRoomId = dmRoomId, relayHint = relayUrl)))
+            val preview = LinkPreviews.LinkPreview(url = url, title = "Barrier Preview")
+            repository.sendChatMessage(
+                text = "barrier $url",
+                localChatRoom = LocalChatRoom(
+                    chatRoom = db.chatRoomDao().findChatRoomById(dmRoomId)!!.chatRoom,
+                    localParticipants = db.chatRoomDao().findChatRoomById(dmRoomId)!!.localParticipants,
+                ),
+                replyToEventId = null,
+                replyToMessageId = null,
+                linkPreview = preview,
+            )
+            val payload = db.giftWrapPayloadDao().getUnsealedByPublicKey(senderHex).single()
+            assertTrue(repository.sealGiftWrapPayload(payload, NostrSignerInternal(senderKeys)))
+            val req = db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests().first()
+            val eventRow = assertNotNull(db.nostrEventDao().getNostrEventById(req.nostrEventId))
+
+            val sentIds = Collections.synchronizedList(mutableListOf<String>())
+            val socketFactory = object : NostrSocketClientFactory {
+                override fun create(
+                    wssUrl: String,
+                    incomingCompressionEnabled: Boolean,
+                    onSocketConnectionOpened: SocketConnectionOpenedCallback?,
+                    onSocketConnectionClosed: SocketConnectionClosedCallback?,
+                    onSocketConnectionReopened: SocketConnectionReopenedCallback?,
+                ): NostrSocketClient = object : NostrSocketClient {
+                    private val _incoming = MutableSharedFlow<NostrIncomingMessage>(extraBufferCapacity = 8)
+                    override val incomingMessages: SharedFlow<NostrIncomingMessage> = _incoming.asSharedFlow()
+                    override val socketUrl: String = wssUrl
+                    override var autoReconnect: Boolean = false
+                    override suspend fun close() = Unit
+                    override suspend fun ensureSocketConnectionOrThrow() {
+                        onSocketConnectionOpened?.invoke(wssUrl)
+                    }
+                    override suspend fun sendMESSAGE(text: String, ensureSessionBeforeSend: Boolean) = Unit
+                    override suspend fun sendAUTH(signedEvent: JsonObject) = Unit
+                    override suspend fun sendCLOSE(subscriptionId: String) = Unit
+                    override suspend fun sendCOUNT(data: JsonObject): String = "unused"
+                    override suspend fun sendREQ(subscriptionId: String, data: JsonObject) = Unit
+                    override suspend fun sendEVENT(signedEvent: JsonObject) {
+                        val id = signedEvent["id"]?.jsonPrimitive?.content ?: return
+                        sentIds.add(id)
+                        _incoming.emit(NostrIncomingMessage.OkMessage(eventId = id, success = true, message = ""))
+                    }
+                }
+            }
+
+            // Part A: Direct RelayPool.publishEvent barrier WITHOUT job cancellation.
+            val pool = RelayPool(
+                scope = poolScope,
+                nostrSocketClientFactory = socketFactory,
+                cachingImportRepository = CachingImportRepository.NO_OP_CACHING_IMPORT_REPOSITORY,
+            )
+            val beforeGuard = CompletableDeferred<Unit>()
+            val releaseGuard = CompletableDeferred<Unit>()
+            val publishResult = async {
+                pool.publishEvent(
+                    nostrEvent = eventRow,
+                    relays = setOf(relayUrl.toRelayDTO()),
+                    wrapSocketSend = { doSend ->
+                        beforeGuard.complete(Unit)
+                        releaseGuard.await()
+                        nostrRepo.guardLinkPreviewSocketSend(eventRow.id, doSend)
+                    },
+                ).toList()
+            }
+            withTimeout(5_000) { beforeGuard.await() }
+            store.setGenerate(senderHex, false)
+            releaseGuard.complete(Unit)
+            val results = withTimeout(5_000) { publishResult.await() }
+            assertEquals(emptyList(), sentIds, "Revoked preview event must NEVER enter sendEVENT even without job cancellation")
+            assertIs<LinkPreviewRevokedException>(results.single().error)
+            assertEquals(emptyList(), db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests())
+
+            // Part B: Opt-out must wait for an already-entered socket handoff to exit before returning.
+            store.setGenerate(senderHex, true)
+            val inHandoff = CompletableDeferred<Unit>()
+            val allowHandoffExit = CompletableDeferred<Unit>()
+            val optOutFinished = CompletableDeferred<Unit>()
+            val handoffJob = launch {
+                nostrRepo.guardLinkPreviewSocketSend(eventRow.id) {
+                    inHandoff.complete(Unit)
+                    // Simulate an already-entered blocking socket write that cannot unwind until completion.
+                    withContext(NonCancellable) {
+                        allowHandoffExit.await()
+                    }
+                }
+            }
+            withTimeout(5_000) { inHandoff.await() }
+            val optOutJob = launch {
+                store.setGenerate(senderHex, false)
+                optOutFinished.complete(Unit)
+            }
+            delay(100)
+            assertFalse(optOutFinished.isCompleted, "opt-out must wait for an already-entered socket handoff to exit")
+            allowHandoffExit.complete(Unit)
+            withTimeout(5_000) {
+                handoffJob.join()
+                optOutJob.join()
+            }
+            assertTrue(optOutFinished.isCompleted)
+            assertFalse(store.get(senderHex).generateLinkPreviews)
+        } finally {
+            poolScope.cancel()
+            repoScope.cancel()
+        }
+    }
+
+    @Test
+    fun `SynchronizationViewModel blocks post-registration NIP-17 and Marmot preview broadcasts on opt-out`() = runBlocking<Unit> {
+        val senderKeys = KeyPair()
+        val senderHex = senderKeys.pubKey.toHexKey()
+        val peerKeys = KeyPair()
+        val peerHex = peerKeys.pubKey.toHexKey()
+        val relayUrl = "wss://sync-barrier.example/"
+        val store = LinkPreviewSettingsStore(db)
+        val standIn = MarmotStandIn()
+        val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val tempDir = Files.createTempDirectory("link-preview-sync-barrier").toFile()
+        try {
+            val nostrRepo = DatabaseNostrRepository(db, repoScope, MutableStateFlow(null))
+            val marmotRepo = DatabaseMarmotRepository(db, repoScope)
+            val chatRepo = DatabaseChatRepository(db, repoScope, MutableStateFlow(null))
+            MarmotStandIn.seedProfile(db, senderHex, "sender")
+            MarmotStandIn.seedProfile(db, peerHex, "peer")
+
+            // Seed sealed NIP-17 preview broadcast.
+            val dmRoomId = "9a".repeat(32)
+            db.chatRoomDao().upsert(ChatRoom(id = dmRoomId, userPublicKey = senderHex, subject = null, description = null, mlsGroupState = null))
+            db.participantDao().upsert(listOf(Participant(participantPublicKey = peerHex, chatRoomId = dmRoomId, relayHint = relayUrl)))
+            val preview = LinkPreviews.LinkPreview(url = url, title = "Sync Barrier Preview")
+            chatRepo.sendChatMessage(
+                text = "sync nip17 $url",
+                localChatRoom = db.chatRoomDao().findChatRoomById(dmRoomId)!!,
+                replyToEventId = null,
+                replyToMessageId = null,
+                linkPreview = preview,
+            )
+            val nip17Payload = db.giftWrapPayloadDao().getUnsealedByPublicKey(senderHex).single()
+            assertTrue(chatRepo.sealGiftWrapPayload(nip17Payload, NostrSignerInternal(senderKeys)))
+
+            // Seed published Marmot preview broadcast.
+            val groupRoomId = standIn.inviteApp(db, marmotRepo, senderKeys, standIn.createGroup("sync-barrier-group"))
+            chatRepo.sendChatMessage(
+                text = "sync marmot $url",
+                localChatRoom = db.chatRoomDao().findChatRoomById(groupRoomId)!!,
+                replyToEventId = null,
+                replyToMessageId = null,
+                linkPreview = preview,
+            )
+            val marmotInner = db.marmotInnerEventDao().getUnprocessedByPublicKey(senderHex).single()
+            marmotRepo.encryptAndSendMarmotInnerEvent(marmotInner, NostrSignerSync(senderKeys))
+            // Point all seeded broadcast requests at the controlled test relay URL.
+            val existingReqs = db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests()
+            assertTrue(existingReqs.size >= 2)
+            existingReqs.forEach { r ->
+                db.broadcastNostrEventRequestDao().upsert(r.copy(relayURL = relayUrl, status = BroadcastStatus.PENDING))
+            }
+
+            val connectEntered = CompletableDeferred<Unit>()
+            val releaseConnect = CompletableDeferred<Unit>()
+            val sentIds = Collections.synchronizedList(mutableListOf<String>())
+            val socketFactory = object : NostrSocketClientFactory {
+                override fun create(
+                    wssUrl: String,
+                    incomingCompressionEnabled: Boolean,
+                    onSocketConnectionOpened: SocketConnectionOpenedCallback?,
+                    onSocketConnectionClosed: SocketConnectionClosedCallback?,
+                    onSocketConnectionReopened: SocketConnectionReopenedCallback?,
+                ): NostrSocketClient = object : NostrSocketClient {
+                    private val _incoming = MutableSharedFlow<NostrIncomingMessage>(extraBufferCapacity = 8)
+                    override val incomingMessages: SharedFlow<NostrIncomingMessage> = _incoming.asSharedFlow()
+                    override val socketUrl: String = wssUrl
+                    override var autoReconnect: Boolean = false
+                    override suspend fun close() = Unit
+                    override suspend fun ensureSocketConnectionOrThrow() {
+                        connectEntered.complete(Unit)
+                        releaseConnect.await()
+                        onSocketConnectionOpened?.invoke(wssUrl)
+                    }
+                    override suspend fun sendMESSAGE(text: String, ensureSessionBeforeSend: Boolean) = Unit
+                    override suspend fun sendAUTH(signedEvent: JsonObject) = Unit
+                    override suspend fun sendCLOSE(subscriptionId: String) = Unit
+                    override suspend fun sendCOUNT(data: JsonObject): String = "unused"
+                    override suspend fun sendREQ(subscriptionId: String, data: JsonObject) = Unit
+                    override suspend fun sendEVENT(signedEvent: JsonObject) {
+                        val id = signedEvent["id"]?.jsonPrimitive?.content ?: return
+                        sentIds.add(id)
+                        _incoming.emit(NostrIncomingMessage.OkMessage(eventId = id, success = true, message = ""))
+                    }
+                }
+            }
+
+            val key = PrivateKey(ByteVector32(senderKeys.privKey!!.toHexKey()))
+            val identity = Identity.signing(
+                id = key.publicKey().xOnly().toWalletId(),
+                kind = IdentityKind.NostrSecret,
+                nostrPrivateKey = key,
+                userPrefs = UserPrefs(PreferenceDataStoreFactory.createWithPath { tempDir.resolve("u.preferences_pb").path.toPath() }),
+                internalPrefs = InternalPrefs(PreferenceDataStoreFactory.createWithPath { tempDir.resolve("i.preferences_pb").path.toPath() }),
+            )
+            val activeIdentity = MutableStateFlow<Identity?>(identity)
+            val relayRepository = object : RelayRepository {
+                override suspend fun observePublicKeyRelays(publicKey: String): Flow<List<Relay>> = flow {
+                    emit(listOf(Relay(publicKey = publicKey, type = "user", url = relayUrl, read = true, write = true)))
+                }
+            }
+            SynchronizationViewModel(
+                activeIdentityStateFlow = activeIdentity,
+                nostrRepository = nostrRepo,
+                chatRepository = chatRepo,
+                relayRepository = relayRepository,
+                scope = vmScope,
+                nostrSocketClientFactory = socketFactory,
+            )
+
+            withTimeout(10_000) { connectEntered.await() }
+            store.setGenerate(senderHex, false)
+            releaseConnect.complete(Unit)
+            delay(300)
+            assertEquals(emptyList(), sentIds, "Opt-out must prevent preview-bearing NIP-17 and Marmot events from reaching sendEVENT")
+            assertEquals(emptyList(), db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests())
+        } finally {
+            vmScope.cancel()
+            repoScope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `preview then opt-out then identical plain send at same second stays independent for NIP-17 and Marmot`() = runBlocking<Unit> {
+        val senderKeys = KeyPair()
+        val senderHex = senderKeys.pubKey.toHexKey()
+        val peerKeys = KeyPair()
+        val peerHex = peerKeys.pubKey.toHexKey()
+        val standIn = MarmotStandIn()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val marmotRepo = DatabaseMarmotRepository(db, scope)
+        val store = LinkPreviewSettingsStore(db)
+        val text = "preview first $url"
+        val preview = LinkPreviews.LinkPreview(url = url, title = "First Preview")
+        val baseSecond = 1_800_001_000L
+
+        MarmotStandIn.seedProfile(db, senderHex, "sender")
+        MarmotStandIn.seedProfile(db, peerHex, "peer")
+
+        // 1. NIP-17 queued: preview -> opt-out -> plain at same second S.
+        val nip17QueuedRoom = "7a".repeat(32)
+        db.chatRoomDao().upsert(ChatRoom(id = nip17QueuedRoom, userPublicKey = senderHex, subject = null, description = null, mlsGroupState = null))
+        db.participantDao().upsert(listOf(Participant(participantPublicKey = peerHex, chatRoomId = nip17QueuedRoom, relayHint = "wss://relay.example")))
+        repository.sendClockEpochSecondsForTest = { baseSecond }
+        val nip17QueuedLocal = db.chatRoomDao().findChatRoomById(nip17QueuedRoom)!!
+        repository.sendChatMessage(text = text, localChatRoom = nip17QueuedLocal, replyToEventId = null, replyToMessageId = null, linkPreview = preview)
+        store.setGenerate(senderHex, false)
+        repository.sendChatMessage(text = text, localChatRoom = nip17QueuedLocal, replyToEventId = null, replyToMessageId = null, linkPreview = null)
+
+        val nip17QueuedMsgs = db.chatMessageDao().getChatMessagesByChatRoomId(nip17QueuedRoom)
+        assertEquals(2, nip17QueuedMsgs.size)
+        val nip17QueuedIds = nip17QueuedMsgs.map { assertNotNull(it.chatMessage.giftWrapPayloadId) }.toSet()
+        assertEquals(2, nip17QueuedIds.size)
+        nip17QueuedIds.forEach { pid ->
+            val p = assertNotNull(db.giftWrapPayloadDao().getById(pid))
+            assertFalse(p.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+            assertTrue(repository.sealGiftWrapPayload(p, NostrSignerInternal(senderKeys)))
+        }
+        assertEquals(2, nip17QueuedIds.mapNotNull { db.giftWrapPayloadDao().getById(it)?.giftWrapSealId }.distinct().size)
+
+        // 2. NIP-17 terminal: preview -> seal -> opt-out -> plain at same second S+10.
+        store.setGenerate(senderHex, true)
+        val nip17TermRoom = "7b".repeat(32)
+        db.chatRoomDao().upsert(ChatRoom(id = nip17TermRoom, userPublicKey = senderHex, subject = null, description = null, mlsGroupState = null))
+        db.participantDao().upsert(listOf(Participant(participantPublicKey = peerHex, chatRoomId = nip17TermRoom, relayHint = "wss://relay.example")))
+        repository.sendClockEpochSecondsForTest = { baseSecond + 10 }
+        val nip17TermLocal = db.chatRoomDao().findChatRoomById(nip17TermRoom)!!
+        repository.sendChatMessage(text = text, localChatRoom = nip17TermLocal, replyToEventId = null, replyToMessageId = null, linkPreview = preview)
+        val nip17TermFirst = db.giftWrapPayloadDao().getUnsealedByPublicKey(senderHex).single()
+        assertTrue(repository.sealGiftWrapPayload(nip17TermFirst, NostrSignerInternal(senderKeys)))
+        val originalSealId = assertNotNull(db.giftWrapPayloadDao().getById(nip17TermFirst.id)?.giftWrapSealId)
+        store.setGenerate(senderHex, false)
+        repository.sendChatMessage(text = text, localChatRoom = nip17TermLocal, replyToEventId = null, replyToMessageId = null, linkPreview = null)
+
+        val nip17TermMsgs = db.chatMessageDao().getChatMessagesByChatRoomId(nip17TermRoom)
+        assertEquals(2, nip17TermMsgs.size)
+        assertEquals(originalSealId, db.giftWrapPayloadDao().getById(nip17TermFirst.id)?.giftWrapSealId, "terminal NIP-17 seal must NOT be cleared")
+        val nip17TermSecondId = nip17TermMsgs.map { assertNotNull(it.chatMessage.giftWrapPayloadId) }.single { it != nip17TermFirst.id }
+        assertNull(db.giftWrapPayloadDao().getById(nip17TermSecondId)?.giftWrapSealId)
+
+        // 3. Marmot queued: preview -> opt-out -> plain at same second S+20.
+        store.setGenerate(senderHex, true)
+        val marmotRoom = standIn.inviteApp(db, marmotRepo, senderKeys, standIn.createGroup("preview-first-marmot"))
+        val marmotLocal = db.chatRoomDao().findChatRoomById(marmotRoom)!!
+        repository.sendClockEpochSecondsForTest = { baseSecond + 20 }
+        repository.sendChatMessage(text = text, localChatRoom = marmotLocal, replyToEventId = null, replyToMessageId = null, linkPreview = preview)
+        store.setGenerate(senderHex, false)
+        repository.sendChatMessage(text = text, localChatRoom = marmotLocal, replyToEventId = null, replyToMessageId = null, linkPreview = null)
+
+        val marmotQueuedUnprocessed = db.marmotInnerEventDao().getUnprocessedByPublicKey(senderHex)
+        assertEquals(2, marmotQueuedUnprocessed.size)
+        marmotQueuedUnprocessed.forEach { inner ->
+            assertFalse(inner.tags.any { it.firstOrNull() == LinkPreviews.TAG })
+            marmotRepo.encryptAndSendMarmotInnerEvent(inner, NostrSignerSync(senderKeys))
+        }
+        val marmotQueuedMsgs = db.chatMessageDao().getChatMessagesByChatRoomId(marmotRoom).filter { it.chatMessage.isUserMessage }
+        assertEquals(2, marmotQueuedMsgs.size)
+        assertEquals(2, marmotQueuedMsgs.mapNotNull { it.chatMessage.marmotGroupEventId }.distinct().size)
+
+        // 4. Marmot terminal: preview -> encrypt+send -> opt-out -> plain at same second S+30.
+        store.setGenerate(senderHex, true)
+        repository.sendClockEpochSecondsForTest = { baseSecond + 30 }
+        repository.sendChatMessage(text = text, localChatRoom = marmotLocal, replyToEventId = null, replyToMessageId = null, linkPreview = preview)
+        val marmotTermFirst = db.marmotInnerEventDao().getUnprocessedByPublicKey(senderHex).single()
+        marmotRepo.encryptAndSendMarmotInnerEvent(marmotTermFirst, NostrSignerSync(senderKeys))
+        val originalGroupEventId = assertNotNull(db.marmotInnerEventDao().getById(marmotTermFirst.id)?.marmotGroupEventId)
+        store.setGenerate(senderHex, false)
+        repository.sendChatMessage(text = text, localChatRoom = marmotLocal, replyToEventId = null, replyToMessageId = null, linkPreview = null)
+
+        val marmotTermMsgs = db.chatMessageDao().getChatMessagesByChatRoomId(marmotRoom).filter { it.chatMessage.isUserMessage }
+        assertEquals(4, marmotTermMsgs.size)
+        assertEquals(originalGroupEventId, db.marmotInnerEventDao().getById(marmotTermFirst.id)?.marmotGroupEventId, "terminal Marmot groupEventId must NOT be cleared")
+        val marmotTermSecond = db.marmotInnerEventDao().getUnprocessedByPublicKey(senderHex).single()
+        assertNull(marmotTermSecond.marmotGroupEventId)
+        assertFalse(marmotTermSecond.tags.any { it.firstOrNull() == LinkPreviews.TAG })
     }
 }

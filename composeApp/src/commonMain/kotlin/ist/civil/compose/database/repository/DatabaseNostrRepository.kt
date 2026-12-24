@@ -63,6 +63,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -70,6 +71,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -856,6 +858,21 @@ class DatabaseNostrRepository(
 
     override suspend fun unregisterLinkPreviewPublish(nostrEventId: HexKey, job: Job) {
         database.linkPreviewDispatchRegistry.unregister(nostrEventId, job)
+    }
+
+    override suspend fun guardLinkPreviewSocketSend(nostrEventId: HexKey, send: suspend () -> Unit) {
+        val sender = previewSenderForBroadcastEvent(nostrEventId)
+        if (sender == null) {
+            send()
+            return
+        }
+        database.linkPreviewDispatchRegistry.guardSocketSend(
+            eventId = nostrEventId,
+            sender = sender,
+            job = currentCoroutineContext().job,
+            isEnabled = { LinkPreviewSettingsStore(database).get(sender).generateLinkPreviews },
+            send = send,
+        )
     }
 
     override suspend fun broadcastProcessed(

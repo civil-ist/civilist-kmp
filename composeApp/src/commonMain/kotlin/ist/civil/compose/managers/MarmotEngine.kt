@@ -408,7 +408,14 @@ class MarmotEngine(
     @kotlin.concurrent.Volatile
     private var postRestoreComplete = false
 
+    @kotlin.concurrent.Volatile
+    private var preflightWriteCompleted = false
+
+    private val pendingPostRestoreQuarantinedGroupIds = linkedSetOf<HexKey>()
+    private val pendingPostRestoreReloadGroupIds = linkedSetOf<HexKey>()
+
     internal var beforeEnvelopePreparationRecheckForTest: (suspend () -> Unit)? = null
+    internal var beforePostRestoreGroupReloadForTest: ((HexKey) -> Unit)? = null
 
     /**
      * Runs [block] serialized against live MLS state transitions ([processGroupEvent],
@@ -506,7 +513,12 @@ class MarmotEngine(
                 if (restorePreflight != null) {
                     restorePreflight.invoke()
                 } else {
-                    deviceStores?.preflightRecovery(allowCanonicalizationWrite = !insideOuterTx)
+                    val recovery = deviceStores?.preflightRecoveryWithResult(allowCanonicalizationWrite = !insideOuterTx)
+                    if (!insideOuterTx) {
+                        recovery?.quarantinedGroupIds?.let { pendingPostRestoreQuarantinedGroupIds.addAll(it) }
+                        recovery?.migratedGroupIds?.let { pendingPostRestoreReloadGroupIds.addAll(it) }
+                        preflightWriteCompleted = true
+                    }
                 }
                 groupManager.restoreAll()
                 val activeGroups = groupManager.activeGroupIds()
@@ -534,38 +546,40 @@ class MarmotEngine(
             postRestoreMutex.withLock {
                 check(active) { "The profile's Marmot engine has been retired" }
                 if (!postRestoreComplete) {
-                    val recovery = if (restorePreflight == null) {
-                        deviceStores?.preflightRecovery(allowCanonicalizationWrite = true)
-                    } else {
-                        null
+                    if (restorePreflight == null && !preflightWriteCompleted) {
+                        val recovery = deviceStores?.preflightRecoveryWithResult(allowCanonicalizationWrite = true)
+                        recovery?.quarantinedGroupIds?.let { pendingPostRestoreQuarantinedGroupIds.addAll(it) }
+                        recovery?.migratedGroupIds?.let { pendingPostRestoreReloadGroupIds.addAll(it) }
+                        preflightWriteCompleted = true
                     }
-                    if (recovery != null && (recovery.quarantinedGroupIds.isNotEmpty() || recovery.migratedGroupIds.isNotEmpty())) {
+                    val activeIds = groupManager.activeGroupIds()
+                    store.listGroups().filterNotTo(pendingPostRestoreReloadGroupIds) { it in activeIds }
+                    if (pendingPostRestoreQuarantinedGroupIds.isNotEmpty() || pendingPostRestoreReloadGroupIds.isNotEmpty()) {
                         withStateTransitionLock {
                             val routedStore = store as? RoutedMlsGroupStateStore
-                            suspend fun reloadAndAdopt(groupId: HexKey) {
-                                store.load(groupId)?.let { bytes ->
-                                    val group = MlsGroup.restore(MlsGroupState.decodeTls(bytes), MarmotGroupPolicy)
-                                    applySenderRatchetRecord(groupId, group)
-                                    groupManager.adoptGroup(groupId, group)
-                                    inbound.trackGroup(groupId)
-                                }
-                            }
-                            for (groupId in recovery.quarantinedGroupIds) {
-                                if (groupManager.getGroup(groupId) != null) {
-                                    withContext(RoutedMlsGroupStateStore.InMemoryEvictionContext(groupId)) {
-                                        groupManager.removeGroupState(groupId)
+                            try {
+                                for (groupId in pendingPostRestoreQuarantinedGroupIds.toList()) {
+                                    if (groupManager.getGroup(groupId) != null) {
+                                        withContext(RoutedMlsGroupStateStore.InMemoryEvictionContext(groupId)) {
+                                            groupManager.removeGroupState(groupId)
+                                        }
                                     }
+                                    if (routedStore?.activeOwnRoomExists(groupId) == true) {
+                                        pendingPostRestoreReloadGroupIds += groupId
+                                    }
+                                    pendingPostRestoreQuarantinedGroupIds -= groupId
                                 }
-                                if (routedStore?.activeOwnRoomExists(groupId) == true) {
-                                    reloadAndAdopt(groupId)
+                                for (groupId in pendingPostRestoreReloadGroupIds.toList()) {
+                                    if (groupManager.getGroup(groupId) == null) {
+                                        restoreGroupFromStore(groupId)
+                                    } else {
+                                        inbound.trackGroup(groupId)
+                                    }
+                                    pendingPostRestoreReloadGroupIds -= groupId
                                 }
+                            } finally {
+                                manager.subscriptionManager.syncWithGroupManager(groupManager.activeGroupIds())
                             }
-                            for (groupId in recovery.migratedGroupIds) {
-                                if (groupManager.getGroup(groupId) == null) {
-                                    reloadAndAdopt(groupId)
-                                }
-                            }
-                            manager.subscriptionManager.syncWithGroupManager(groupManager.activeGroupIds())
                         }
                     }
                     // Ordinary-room retries belong to Giza's owner-stamped broadcast reconciliation.
@@ -593,17 +607,33 @@ class MarmotEngine(
      * A room made or joined after the restore is loaded from its row the first time
      * it is asked for and handed to the manager, which owns it from then on.
      */
+    /**
+     * Full per-group restore reloading MLS state, sender ratchet, and retained epoch secrets
+     * (unlike bare `adoptGroup`, which omits retained exporter epochs).
+     */
+    private suspend fun restoreGroupFromStore(groupId: HexKey) {
+        beforePostRestoreGroupReloadForTest?.invoke(groupId)
+        if (store is RoutedMlsGroupStateStore) {
+            withContext(RoutedMlsGroupStateStore.ScopedRestoreContext(setOf(groupId))) {
+                groupManager.restoreAll()
+            }
+        } else {
+            groupManager.restoreAll()
+        }
+        check(groupManager.getGroup(groupId) != null) {
+            "Marmot per-group restore failed for $groupId"
+        }
+        inbound.trackGroup(groupId)
+    }
+
     suspend fun groupFor(routingId: HexKey): MlsGroup? {
         ensureRestored()
         groupManager.getGroup(routingId)?.let { return it }
         return withStateTransitionLock {
             groupManager.getGroup(routingId)?.let { return@withStateTransitionLock it }
-            val bytes = store.load(routingId) ?: return@withStateTransitionLock null
-            val group = MlsGroup.restore(MlsGroupState.decodeTls(bytes), MarmotGroupPolicy)
-            applySenderRatchetRecord(routingId, group)
-            groupManager.adoptGroup(routingId, group)
-            inbound.trackGroup(routingId)
-            group
+            if (store.load(routingId) == null) return@withStateTransitionLock null
+            restoreGroupFromStore(routingId)
+            groupManager.getGroup(routingId)
         }
     }
 

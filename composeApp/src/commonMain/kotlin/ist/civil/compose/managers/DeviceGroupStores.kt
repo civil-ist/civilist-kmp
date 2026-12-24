@@ -574,7 +574,12 @@ class DeviceGroupStores(
     )
 
     /** Decode every recovery record before startup can replace it with fresh state. */
-    suspend fun preflightRecovery(allowCanonicalizationWrite: Boolean = true): PreflightRecoveryResult {
+    suspend fun preflightRecovery(allowCanonicalizationWrite: Boolean = true) {
+        preflightRecoveryWithResult(allowCanonicalizationWrite)
+    }
+
+    /** Same as [preflightRecovery], returning quarantined and migrated group IDs for engine reconciliation. */
+    internal suspend fun preflightRecoveryWithResult(allowCanonicalizationWrite: Boolean = true): PreflightRecoveryResult {
         val blobDao = database.marmotDeviceGroupBlobDao()
         val legacyKnownBlobs = mutableListOf<MarmotDeviceGroupBlob>()
         val knownValidators: List<Pair<String, (ByteArray) -> Unit>> = listOf(

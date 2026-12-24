@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import ist.civil.compose.database.LinkPreviewRevokedException
 import ist.civil.compose.database.model.BroadcastStatus
 import ist.civil.compose.database.model.BroadcastNostrEventRequest
 import ist.civil.compose.database.model.SynchronizeNostrEventRequest
@@ -1245,7 +1246,13 @@ class SynchronizationViewModel(
                     localBroadcastNostrEventRequest.nostrEvent,
                     setOf(
                         localBroadcastNostrEventRequest.broadcastNostrEventRequest.relayURL.toRelayDTO()
-                    )
+                    ),
+                    wrapSocketSend = { doSend ->
+                        nostrRepository.guardLinkPreviewSocketSend(
+                            localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId,
+                            doSend,
+                        )
+                    },
                 ).timeout(RelayPool.PUBLISH_TIMEOUT.milliseconds)
                     // We publish to exactly ONE relay per request, so exactly one result
                     // is expected. `take(1)` completes the collection on that result —
@@ -1267,7 +1274,16 @@ class SynchronizationViewModel(
                         // there was an error: a refusal it will keep giving is
                         // "rejected" and is not retried, a `duplicate:` is the
                         // event being there already. See BroadcastStatus.
-                        val status = BroadcastStatus.of(nostrPublishResult.error)
+                        val status = if (nostrPublishResult.error is LinkPreviewRevokedException) {
+                            BroadcastStatus.REJECTED
+                        } else {
+                            BroadcastStatus.of(nostrPublishResult.error)
+                        }
+                        val reason = if (nostrPublishResult.error is LinkPreviewRevokedException) {
+                            "Link previews disabled"
+                        } else {
+                            nostrPublishResult.error?.message
+                        }
                         if (nostrPublishResult.error != null) {
                             logger.e("Error publishing note ($status): $nostrPublishResult")
                         } else {
@@ -1276,7 +1292,7 @@ class SynchronizationViewModel(
                         nostrRepository.broadcastProcessed(
                             localBroadcastNostrEventRequest.broadcastNostrEventRequest,
                             status,
-                            reason = nostrPublishResult.error?.message,
+                            reason = reason,
                         )
                         if (status == BroadcastStatus.PUBLISHED || status == BroadcastStatus.REJECTED) {
                             failedBroadcastRetryMutex.withLock {
