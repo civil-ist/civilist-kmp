@@ -5973,24 +5973,39 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
                     database = dev4.db,
                     scope = chatRepo4Scope,
                 )
+                assertTrue(dev4.engine.isUnreadableStateGroup(legacyRoomId))
                 var legacyLeftCompleted = false
-                dev4.engine.afterLeaveIsolatedCommitForTest = { id ->
-                    if (id.equals(legacyRoomId, ignoreCase = true)) {
-                        throw IllegalStateException("injected post-commit failure")
-                    }
-                }
+                // Attempt 1: busy WAL truncate checkpoint returns false -> fail, keep marker.
+                dev4.engine.scrubIsolatedLeaveForTest = { id -> !id.equals(legacyRoomId, ignoreCase = true) }
                 assertTrue(
                     runCatching { chatRepo4.leaveChatRoom(legacyLocalRoom) { legacyLeftCompleted = true } }.isFailure,
-                    "post-commit failure must propagate",
+                    "busy WAL scrub must fail leave so caller retries",
                 )
                 assertFalse(legacyLeftCompleted)
                 assertNotNull(assertNotNull(dev4.db.chatRoomDao().findChatRoomById(legacyRoomId)).chatRoom.leftGroupAt)
                 assertNull(dev4.db.chatRoomDao().getMlsGroupState(legacyRoomId))
+                assertTrue(dev4.engine.isUnreadableStateGroup(legacyRoomId))
 
-                // Retry with the EXACT original stale LocalChatRoom (still carrying mlsGroupState = "00").
-                dev4.engine.afterLeaveIsolatedCommitForTest = null
+                // Attempt 2: scrub succeeds, subscription sync throws -> retry with stale room still keeps marker.
+                dev4.engine.scrubIsolatedLeaveForTest = null
+                dev4.engine.beforeLeaveIsolatedSubscriptionSyncForTest = { id ->
+                    if (id.equals(legacyRoomId, ignoreCase = true)) {
+                        throw IllegalStateException("injected leave subscription sync failure")
+                    }
+                }
+                assertTrue(
+                    runCatching { chatRepo4.leaveChatRoom(legacyLocalRoom) { legacyLeftCompleted = true } }.isFailure,
+                    "leave subscription sync failure must propagate",
+                )
+                assertFalse(legacyLeftCompleted)
+                assertNull(dev4.db.chatRoomDao().getMlsGroupState(legacyRoomId))
+                assertTrue(dev4.engine.isUnreadableStateGroup(legacyRoomId))
+
+                // Attempt 3: Retry with the EXACT original stale LocalChatRoom (still carrying mlsGroupState = "00").
+                dev4.engine.beforeLeaveIsolatedSubscriptionSyncForTest = null
                 chatRepo4.leaveChatRoom(legacyLocalRoom) { legacyLeftCompleted = true }
                 assertTrue(legacyLeftCompleted)
+                assertFalse(dev4.engine.isUnreadableStateGroup(legacyRoomId))
                 assertNotNull(assertNotNull(dev4.db.chatRoomDao().findChatRoomById(legacyRoomId)).chatRoom.leftGroupAt)
                 assertNull(dev4.db.chatRoomDao().getMlsGroupState(legacyRoomId))
                 assertNull(dev4.db.marmotSenderRatchetDao().forChatRoomId(legacyRoomId))
@@ -6053,8 +6068,22 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             )
             assertNull(assertNotNull(dev4.db.chatRoomDao().findChatRoomById(repairRoutingId)).chatRoom.leftGroupAt)
             assertNotNull(dev4.db.chatRoomDao().getMlsGroupState(repairRoutingId))
+            var failLazySyncOnce = true
+            dev4.engine.beforeLazySubscriptionSyncForTest = { id ->
+                if (failLazySyncOnce && id.equals(repairRoutingId, ignoreCase = true)) {
+                    failLazySyncOnce = false
+                    throw IllegalStateException("injected lazy subscription sync failure")
+                }
+            }
+            assertTrue(
+                runCatching { dev4.engine.groupFor(repairRoutingId) }.isFailure,
+                "first lazy repair subscription sync failure must propagate",
+            )
+            assertNotNull(dev4.engine.groupManager.getGroup(repairRoutingId))
+            assertFalse(dev4.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(repairRoutingId))
             assertNotNull(dev4.engine.groupFor(repairRoutingId))
             assertTrue(dev4.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(repairRoutingId))
+            dev4.engine.beforeLazySubscriptionSyncForTest = null
 
             // Post-restore reload loop catches UnreadableMlsGroupStateException cleanly without
             // failing ensureRestored(), keeping the healthy sibling active and subscribed.

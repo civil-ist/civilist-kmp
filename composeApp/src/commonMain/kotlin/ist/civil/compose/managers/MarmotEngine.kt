@@ -418,18 +418,22 @@ class MarmotEngine(
     private val unreadableStateGroupIds = linkedSetOf<HexKey>()
     @kotlin.concurrent.Volatile
     private var pendingPostRestoreSubscriptionSync: Boolean = false
+    @kotlin.concurrent.Volatile
+    private var pendingLazySubscriptionSync: Boolean = false
 
     internal var beforeEnvelopePreparationRecheckForTest: (suspend () -> Unit)? = null
     internal var beforePostRestoreGroupReloadForTest: ((HexKey) -> Unit)? = null
     internal var beforePostRestoreSubscriptionSyncForTest: (() -> Unit)? = null
     internal var beforeLeaveIsolatedMalformedCommitForTest: ((HexKey) -> Unit)? = null
-    internal var afterLeaveIsolatedCommitForTest: ((HexKey) -> Unit)? = null
+    internal var scrubIsolatedLeaveForTest: (suspend (HexKey) -> Boolean)? = null
+    internal var beforeLeaveIsolatedSubscriptionSyncForTest: ((HexKey) -> Unit)? = null
+    internal var beforeLazySubscriptionSyncForTest: ((HexKey) -> Unit)? = null
 
     internal fun isIsolatedMalformedGroup(routingId: HexKey): Boolean = isolatedMalformedLock.withLock {
         routingId.lowercase() in isolatedMalformedGroupIds
     }
 
-    private fun isUnreadableStateGroup(routingId: HexKey): Boolean = isolatedMalformedLock.withLock {
+    internal fun isUnreadableStateGroup(routingId: HexKey): Boolean = isolatedMalformedLock.withLock {
         routingId.lowercase() in unreadableStateGroupIds
     }
 
@@ -474,6 +478,32 @@ class MarmotEngine(
      * repaired back to readable TLS state (clearing any stale unreadable marker). Transient DB
      * or cipher errors from [store.load] escape unwrapped and fail closed.
      */
+    private suspend fun finishPostCommitIsolatedLeave(routingId: HexKey) {
+        val scrubbed = scrubIsolatedLeaveForTest?.invoke(routingId)
+            ?: database.scrubFreedPagesVerified()
+        check(scrubbed) {
+            "WAL truncate checkpoint did not complete for left room $routingId"
+        }
+        beforeLeaveIsolatedSubscriptionSyncForTest?.invoke(routingId)
+        manager?.subscriptionManager?.syncWithGroupManager(groupManager.activeGroupIds())
+        pendingLazySubscriptionSync = false
+        isolatedMalformedLock.withLock {
+            isolatedMalformedGroupIds -= routingId.lowercase()
+            unreadableStateGroupIds -= routingId.lowercase()
+        }
+    }
+
+    private suspend fun syncSubscriptionsAfterLazyRestore(routingId: HexKey) {
+        val subManager = manager?.subscriptionManager ?: run {
+            pendingLazySubscriptionSync = false
+            return
+        }
+        pendingLazySubscriptionSync = true
+        beforeLazySubscriptionSyncForTest?.invoke(routingId)
+        subManager.syncWithGroupManager(groupManager.activeGroupIds())
+        pendingLazySubscriptionSync = false
+    }
+
     internal suspend fun leaveIsolatedOrUnreadableRoom(
         chatRoomId: String,
         routingId: HexKey,
@@ -487,13 +517,7 @@ class MarmotEngine(
                         groupManager.removeGroupState(routingId)
                     }
                 }
-                database.scrubFreedPages()
-                afterLeaveIsolatedCommitForTest?.invoke(routingId)
-                manager?.subscriptionManager?.syncWithGroupManager(groupManager.activeGroupIds())
-                isolatedMalformedLock.withLock {
-                    isolatedMalformedGroupIds -= routingId.lowercase()
-                    unreadableStateGroupIds -= routingId.lowercase()
-                }
+                finishPostCommitIsolatedLeave(routingId)
                 return@withStateTransitionLock true
             }
             val isIsolated = isIsolatedMalformedGroup(routingId)
@@ -549,13 +573,7 @@ class MarmotEngine(
             } else {
                 performAtomicLeave()
             }
-            database.scrubFreedPages()
-            afterLeaveIsolatedCommitForTest?.invoke(routingId)
-            manager?.subscriptionManager?.syncWithGroupManager(groupManager.activeGroupIds())
-            isolatedMalformedLock.withLock {
-                isolatedMalformedGroupIds -= routingId.lowercase()
-                unreadableStateGroupIds -= routingId.lowercase()
-            }
+            finishPostCommitIsolatedLeave(routingId)
             true
         }
     }
@@ -760,6 +778,14 @@ class MarmotEngine(
                 }
             }
         }
+        if (manager != null && pendingLazySubscriptionSync && !insideOuterTx) {
+            withStateTransitionLock {
+                if (pendingLazySubscriptionSync) {
+                    manager.subscriptionManager.syncWithGroupManager(groupManager.activeGroupIds())
+                    pendingLazySubscriptionSync = false
+                }
+            }
+        }
     }
 
     /**
@@ -837,10 +863,17 @@ class MarmotEngine(
     suspend fun groupFor(routingId: HexKey): MlsGroup? {
         ensureRestored()
         if (isIsolatedMalformedGroup(routingId)) return null
-        groupManager.getGroup(routingId)?.let { return it }
+        if (!pendingLazySubscriptionSync) {
+            groupManager.getGroup(routingId)?.let { return it }
+        }
         return withStateTransitionLock {
             if (isIsolatedMalformedGroup(routingId)) return@withStateTransitionLock null
-            groupManager.getGroup(routingId)?.let { return@withStateTransitionLock it }
+            groupManager.getGroup(routingId)?.let { cached ->
+                if (pendingLazySubscriptionSync) {
+                    syncSubscriptionsAfterLazyRestore(routingId)
+                }
+                return@withStateTransitionLock cached
+            }
             val loadedBytes = try {
                 loadValidatedGroupState(routingId)
             } catch (e: UnreadableMlsGroupStateException) {
@@ -855,7 +888,7 @@ class MarmotEngine(
                 isolateMalformedGroup(routingId, e)
                 return@withStateTransitionLock null
             }
-            manager?.subscriptionManager?.syncWithGroupManager(groupManager.activeGroupIds())
+            syncSubscriptionsAfterLazyRestore(routingId)
             groupManager.getGroup(routingId)
         }
     }
