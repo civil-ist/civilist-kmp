@@ -109,19 +109,19 @@ class AttachmentSweeperJvmTest {
         db.chatRoomDao().upsert(ChatRoom(id = id, userPublicKey = me, subject = null, description = null, mlsGroupState = null))
     }
 
-    private fun repository(onDeleted: (List<ChatAttachment>) -> Unit) =
+    private fun repository(onDeleted: suspend (List<ChatAttachment>) -> Int) =
         DatabaseChatRepository(db, CoroutineScope(Dispatchers.Unconfined), onAttachmentsDeleted = onDeleted)
 
     @Test
-    fun `deleting a room hands its files to the sweeper, which takes everything they left`() = runBlocking {
+    fun `deleting a room hands its files to the sweeper - which takes everything they left`() = runBlocking {
         room()
         db.chatAttachmentDao().upsert(attachment('e', own = true, expires = null, seedingEnds = now + kotlin.time.Duration.parse("1d")))
         var handed: List<ChatAttachment> = emptyList()
 
-        repository { handed = it }.softDeleteChatRoom(db.chatRoomDao().findChatRoomById(roomId)!!.chatRoom) {}
+        repository { handed = it; 0 }.softDeleteChatRoom(db.chatRoomDao().findChatRoomById(roomId)!!.chatRoom) {}
         assertEquals(listOf("e".repeat(64)), handed.map { it.messageEventId })
 
-        assertEquals(1, sweeper().remove(handed))
+        assertEquals(AttachmentSweeper.Removal(blossomDeleted = 1, kept = 0), sweeper().remove(handed, now))
         assertTrue(db.chatAttachmentDao().getByChatRoomId(roomId).isEmpty())
         assertTrue(deleted.containsAll(listOf("/media/${"e".repeat(64)}", "/media/files/e")))
         assertEquals(listOf("e".repeat(40)), stopped)
@@ -129,16 +129,17 @@ class AttachmentSweeperJvmTest {
     }
 
     @Test
-    fun `a room deleted outright still hands over the files its rows pointed at`() = runBlocking {
+    fun `a room deleted outright goes only once its files have`() = runBlocking {
         room()
         db.chatAttachmentDao().upsert(attachment('e', own = false, expires = null, seedingEnds = null))
-        var handed: List<ChatAttachment> = emptyList()
 
-        repository { handed = it }.deleteChatRoom(db.chatRoomDao().findChatRoomById(roomId)!!.chatRoom) {}
+        // The files would not all go: the room stays, hidden, with its rows, for the sweeper.
+        repository { 1 }.deleteChatRoom(ChatRoom(id = roomId, userPublicKey = me, subject = null, description = null, mlsGroupState = null)) {}
+        assertEquals(1, db.chatAttachmentDao().getByChatRoomId(roomId).size, "the rows went before their files")
+        assertEquals(1, db.chatAttachmentDao().getInDeletedRooms().size, "the room was not hidden first")
 
-        assertTrue(db.chatAttachmentDao().getByChatRoomId(roomId).isEmpty(), "the rows outlived their room")
-        assertEquals(listOf("e".repeat(64)), handed.map { it.messageEventId })
-        sweeper().remove(handed)
+        repository { gone -> sweeper().remove(gone, now).kept }.deleteChatRoom(ChatRoom(id = roomId, userPublicKey = me, subject = null, description = null, mlsGroupState = null)) {}
+        assertTrue(db.chatAttachmentDao().getByChatRoomId(roomId).isEmpty())
         assertTrue(deleted.contains("/media/files/e"))
     }
 
@@ -166,11 +167,88 @@ class AttachmentSweeperJvmTest {
         db.chatAttachmentDao().upsert(here)
         db.chatAttachmentDao().upsert(there)
 
-        sweeper().remove(listOf(here))
+        sweeper().remove(listOf(here), now)
 
         assertTrue(db.chatAttachmentDao().getByMessage(here.messageEventId).isEmpty())
         assertEquals(1, db.chatAttachmentDao().getByChatRoomId(other).size)
         assertTrue(deleted.isEmpty(), "deleted what the other chat still shows: $deleted")
         assertTrue(stopped.isEmpty(), "stopped a torrent the other chat still seeds")
+    }
+
+    // --- Found in review -------------------------------------------------------------------
+
+    @Test
+    fun `a file that will not delete keeps its row - for the next sweep`() = runBlocking {
+        room()
+        val gone = attachment('e', own = false, expires = now, seedingEnds = null)
+        db.chatAttachmentDao().upsert(gone)
+        val failing = AttachmentSweeper(db.chatAttachmentDao(), "/media", { error("disk full") }, null, null)
+
+        assertEquals(1, failing.remove(listOf(gone), now).kept)
+        assertEquals(1, db.chatAttachmentDao().getByMessage(gone.messageEventId).size, "the row went, and nothing says where its plaintext is")
+
+        sweeper().sweep(now)
+        assertTrue(db.chatAttachmentDao().getByMessage(gone.messageEventId).isEmpty())
+        assertTrue(deleted.contains("/media/files/e"))
+    }
+
+    @Test
+    fun `a server that refuses the delete is asked again - and then let go`() = runBlocking {
+        room()
+        val gone = attachment('e', own = true, expires = now, seedingEnds = null)
+        db.chatAttachmentDao().upsert(gone)
+        var asked = 0
+        val refusing = AttachmentSweeper(db.chatAttachmentDao(), "/media", { deleted += it }, { _, _, _ -> asked++; false }, null)
+
+        refusing.sweep(now)
+        assertEquals(1, db.chatAttachmentDao().getByMessage(gone.messageEventId).size, "gave up on the copy at once")
+        assertTrue(deleted.contains("/media/files/e"), "the plaintext waited on the server")
+
+        refusing.sweep(now + kotlin.time.Duration.parse("1d"))
+        assertEquals(2, asked)
+        refusing.sweep(now + kotlin.time.Duration.parse("8d"))
+        assertTrue(db.chatAttachmentDao().getByMessage(gone.messageEventId).isEmpty(), "asked for ever")
+    }
+
+    @Test
+    fun `a copy is deleted from the server it was uploaded to - not the host its URL names`() = runBlocking {
+        room()
+        val gone = attachment('e', own = true, expires = now, seedingEnds = null)
+            .copy(blossomUrl = "https://cdn.example/${"e".repeat(64)}", blossomServer = "https://blossom.example")
+        db.chatAttachmentDao().upsert(gone)
+
+        sweeper().sweep(now)
+
+        assertEquals(listOf("https://blossom.example"), blossomDeletes.map { it.first })
+    }
+
+    @Test
+    fun `a file a send or fetch is still writing is left alone`() = runBlocking {
+        room()
+        val gone = attachment('e', own = false, expires = now, seedingEnds = null)
+        db.chatAttachmentDao().upsert(gone)
+
+        MediaFileClaims.holding(listOf("/media/files/e")) { sweeper().sweep(now) }
+
+        assertTrue("/media/files/e" !in deleted, "deleted a file a writer had claimed")
+    }
+
+    @Test
+    fun `files no row names are swept once they are old enough`() = runBlocking {
+        room()
+        val named = attachment('e', own = false, expires = null, seedingEnds = null)
+        db.chatAttachmentDao().upsert(named)
+        val old = now.toEpochMilliseconds() - 2 * 3_600_000
+        val fresh = now.toEpochMilliseconds() - 60_000
+        val listing = mapOf(
+            "/media" to listOf("/media/${"e".repeat(64)}" to old, "/media/${"9".repeat(64)}" to old, "/media/${"8".repeat(64)}" to fresh, "/media/notes.txt" to old),
+            "/media/files" to listOf("/media/files/e" to old, "/media/files/${"7".repeat(64)}" to old),
+        )
+        val sweeping = AttachmentSweeper(db.chatAttachmentDao(), "/media", { deleted += it }, null, null, listFiles = { listing[it].orEmpty() })
+
+        val swept = sweeping.sweep(now)
+
+        assertEquals(2, swept.orphansDeleted)
+        assertEquals(setOf("/media/${"9".repeat(64)}", "/media/files/${"7".repeat(64)}"), deleted.toSet())
     }
 }

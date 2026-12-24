@@ -76,7 +76,9 @@ class LoopbackTracker(
     suspend fun start(): String {
         url?.let { return it }
         val started = embeddedServer(CIO, host = LOOPBACK, port = 0) {
-            install(WebSockets)
+            // Only libtorrent talks here, behind a secret path, but nothing it sends is large: an
+            // announce with an SDP offer or two.
+            install(WebSockets) { maxFrameSize = MAX_FRAME_BYTES }
             routing {
                 webSocket(path) { serve(this) }
             }
@@ -170,6 +172,9 @@ class LoopbackTracker(
     companion object {
         const val LOOPBACK = "127.0.0.1"
         const val DEFAULT_ANNOUNCE_INTERVAL_SECONDS = 30
+
+        /** The largest frame the tracker takes: an announce with its offers is a few KiB. */
+        const val MAX_FRAME_BYTES = 256L * 1024
 
         private val json = Json { ignoreUnknownKeys = true }
 

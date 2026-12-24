@@ -992,6 +992,7 @@
     <string name="choose_a_file">Choose a file</string>
     <string name="file_fetching">Fetching the file</string>
     <string name="file_waiting_for_sender">Waiting for the sender to come online</string>
+    <string name="file_not_in_this_version">This version of Giza cannot open files yet</string>
     <string name="file_did_not_match">This file did not match what was sent, so it was not opened</string>
     <string name="file_peers_connected">Peers connected: %1$d</string>
     <string name="file_server_copy">A copy is on your server</string>

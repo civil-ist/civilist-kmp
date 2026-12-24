@@ -242,7 +242,7 @@ class GizaRuntime(
             activeIdentity = activeIdentity,
             // A room deleted by hand takes its files with it (docs/p2p-media-webtorrent.md, D9), in
             // the process's scope: the screen that asked is already leaving.
-            onAttachmentsDeleted = { gone -> if (gone.isNotEmpty()) ioScope.launch { attachmentSweeper.remove(gone) } },
+            onAttachmentsDeleted = { gone -> attachmentSweeper.remove(gone).kept },
         )
     }
 
@@ -371,8 +371,15 @@ class GizaRuntime(
             publishTransport = { synchronization.relaysSocketManager },
             directory = root.resolve(MEDIA_DIRECTORY).toString(),
             scope = ioScope,
-            http = io.ktor.client.HttpClient(),
+            // Every Blossom fetch, upload and delete goes through the client remote media does:
+            // `https` to public hosts, DNS pinned, redirects checked, a byte ceiling, timeouts.
+            http = blossomHttp,
         )
+    }
+
+    /** The hardened client a file's Blossom copy goes through (docs/p2p-media-webtorrent.md, D5). */
+    private val blossomHttp: io.ktor.client.HttpClient by lazy {
+        mobi.giza.compose.network.SafeRemoteMediaHttpClient.createBlossomClient()
     }
 
     /** [media], running for whichever identity is active. Started on first read, beside [disappearing]. */
@@ -387,13 +394,20 @@ class GizaRuntime(
      * Blossom copies, and the rows.
      */
     private val attachmentSweeper: mobi.giza.compose.nostr.media.AttachmentSweeper by lazy {
-        val uploader = mobi.giza.compose.nostr.media.BlossomUploader(io.ktor.client.HttpClient())
+        val uploader = mobi.giza.compose.nostr.media.BlossomUploader(blossomHttp)
         mobi.giza.compose.nostr.media.AttachmentSweeper(
             attachments = auxDatabaseManager.auxDatabase.chatAttachmentDao(),
             directory = media.directory,
             deleteFile = { path -> okio.FileSystem.SYSTEM.delete(with(okio.Path.Companion) { path.toPath() }, mustExist = false) },
             deleteBlossom = uploader::delete,
             stopTorrent = media::stopTorrent,
+            listFiles = { dir ->
+                val path = with(okio.Path.Companion) { dir.toPath() }
+                okio.FileSystem.SYSTEM.listOrNull(path).orEmpty().mapNotNull { file ->
+                    val modified = okio.FileSystem.SYSTEM.metadataOrNull(file)?.takeIf { it.isRegularFile }?.lastModifiedAtMillis
+                    modified?.let { file.toString() to it }
+                }
+            },
         )
     }
 

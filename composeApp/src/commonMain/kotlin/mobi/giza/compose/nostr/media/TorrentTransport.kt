@@ -17,6 +17,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -36,9 +38,12 @@ interface TorrentTransport {
 
     /**
      * Fetches the torrent [infoHashHex] into [directory], from peers and [webSeeds], and returns
-     * once every piece has arrived and been checked. Suspends until then.
+     * once every piece has arrived and been checked. Suspends until then. Fails with
+     * [TorrentTooLargeException] once the torrent's metadata says it is larger than [maxBytes],
+     * and with [TorrentStoppedException] when [stop] ends it first: neither is a cancellation, so
+     * a caller can tell a torrent that ended from a caller that was cancelled.
      */
-    suspend fun fetch(infoHashHex: String, directory: String, webSeeds: List<String> = emptyList())
+    suspend fun fetch(infoHashHex: String, directory: String, webSeeds: List<String> = emptyList(), maxBytes: Long? = null)
 
     /** Stops seeding or fetching [infoHashHex], and deletes its files when [deleteFiles]. */
     suspend fun stop(infoHashHex: String, deleteFiles: Boolean)
@@ -56,6 +61,13 @@ data class TorrentProgress(
     val bytesTotal: Long,
     val seeding: Boolean,
 )
+
+/** A fetched torrent turned out larger than the caller takes, and was removed with its files. */
+class TorrentTooLargeException(val infoHashHex: String, val bytes: Long, val maxBytes: Long) :
+    IllegalStateException("torrent $infoHashHex is $bytes bytes, more than $maxBytes")
+
+/** A fetch ended because the torrent was stopped. */
+class TorrentStoppedException(val infoHashHex: String) : IllegalStateException("torrent $infoHashHex was stopped")
 
 /**
  * [TorrentTransport] over libtorrent 2.1, through libtorrent-kmp. docs/p2p-media-webtorrent.md, D11.
@@ -87,6 +99,10 @@ class LibtorrentTransport(
     )
 
     private val mutex = Mutex()
+    private val adding = Mutex()
+
+    /** The most a fetch takes of each torrent, by infohash, where it said. */
+    private val caps = mutableMapOf<String, Long>()
     private val finished = mutableMapOf<String, CompletableDeferred<Unit>>()
     private val alerts: Job = scope.launch(Dispatchers.IO) { pumpAlerts() }
 
@@ -99,13 +115,40 @@ class LibtorrentTransport(
                 onAlert?.invoke(alert)
                 val infoHash = alert.torrentInfoHash?.v1?.toHexKey() ?: continue
                 when (alert) {
-                    is Alert.TorrentFinished -> mutex.withLock { finished.remove(infoHash) }?.complete(Unit)
-                    is Alert.TorrentError -> mutex.withLock { finished.remove(infoHash) }
+                    // The size is known once the metadata arrives, and is checked again as the
+                    // torrent finishes, since a small one can do both within one batch of alerts.
+                    is Alert.MetadataReceived -> refuseIfTooLarge(infoHash)
+                    is Alert.TorrentFinished -> if (!refuseIfTooLarge(infoHash)) {
+                        mutex.withLock {
+                            caps.remove(infoHash)
+                            finished.remove(infoHash)
+                        }?.complete(Unit)
+                    }
+                    is Alert.TorrentError -> mutex.withLock {
+                        caps.remove(infoHash)
+                        finished.remove(infoHash)
+                    }
                         ?.completeExceptionally(IllegalStateException("torrent $infoHash failed: ${alert.error}"))
                     else -> Unit
                 }
             }
         }
+    }
+
+    /**
+     * When the fetch of [infoHash] has a ceiling and the torrent is larger, removes it with what
+     * arrived of it and fails the fetch with [TorrentTooLargeException]. Whether it did.
+     */
+    private suspend fun refuseIfTooLarge(infoHash: String): Boolean {
+        val cap = mutex.withLock { caps[infoHash] } ?: return false
+        val size = session.findTorrent(InfoHash.fromHex(infoHash))?.use { it.status().totalWanted } ?: return false
+        if (size <= cap) return false
+        mutex.withLock {
+            caps.remove(infoHash)
+            finished.remove(infoHash)
+        }?.completeExceptionally(TorrentTooLargeException(infoHash, size, cap))
+        session.findTorrent(InfoHash.fromHex(infoHash))?.use { session.removeTorrent(it, true) }
+        return true
     }
 
     override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String =
@@ -121,24 +164,42 @@ class LibtorrentTransport(
             }
         }
 
-    override suspend fun fetch(infoHashHex: String, directory: String, webSeeds: List<String>) {
-        val done = CompletableDeferred<Unit>()
-        mutex.withLock { finished[infoHashHex] = done }
-        withContext(Dispatchers.IO) {
-            val infoHash = requireNotNull(Torrents.hexToBytes(infoHashHex)) { "not hex: $infoHashHex" }
-            AddTorrentParams.fromMagnet(Torrents.magnetUri(infoHash)).use { params ->
-                params.savePath = directory
-                params.flags = TorrentFlags.Default
-                params.addTracker(trackerUrl)
-                webSeeds.forEach(params::addUrlSeed)
-                session.addTorrent(params).close()
+    override suspend fun fetch(infoHashHex: String, directory: String, webSeeds: List<String>, maxBytes: Long?) {
+        val infoHash = requireNotNull(Torrents.hexToBytes(infoHashHex)) { "not hex: $infoHashHex" }
+        // A torrent already here is not added twice. One this device already has whole -- its
+        // own, or fetched before -- is done; one still arriving is awaited where it is.
+        // One step, so two fetches of one torrent cannot both find it missing and both add it.
+        val done = adding.withLock {
+            val existing = withContext(Dispatchers.IO) {
+                session.findTorrent(InfoHash.fromHex(infoHashHex))?.use { it.status().isSeeding }
             }
+            if (existing == true) return
+            val done = mutex.withLock {
+                // Past [maxBytes], the torrent and whatever of it arrived go: the alert pump checks.
+                if (maxBytes != null) caps[infoHashHex] = minOf(maxBytes, caps[infoHashHex] ?: maxBytes)
+                finished.getOrPut(infoHashHex) { CompletableDeferred() }
+            }
+            if (existing == null) {
+                withContext(Dispatchers.IO) {
+                    AddTorrentParams.fromMagnet(Torrents.magnetUri(infoHash)).use { params ->
+                        params.savePath = directory
+                        params.flags = TorrentFlags.Default
+                        params.addTracker(trackerUrl)
+                        webSeeds.forEach(params::addUrlSeed)
+                        session.addTorrent(params).close()
+                    }
+                }
+            }
+            done
         }
         done.await()
     }
 
     override suspend fun stop(infoHashHex: String, deleteFiles: Boolean) {
-        mutex.withLock { finished.remove(infoHashHex) }?.cancel()
+        mutex.withLock {
+            caps.remove(infoHashHex)
+            finished.remove(infoHashHex)
+        }?.completeExceptionally(TorrentStoppedException(infoHashHex))
         withContext(Dispatchers.IO) {
             session.findTorrent(InfoHash.fromHex(infoHashHex))?.use { session.removeTorrent(it, deleteFiles) }
         }
@@ -166,5 +227,6 @@ class LibtorrentTransport(
 
     private companion object {
         const val ALERT_WAIT_MILLIS = 250
+
     }
 }

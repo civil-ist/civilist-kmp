@@ -176,7 +176,7 @@ class LiveSubscriptionReconcileTest {
     // --- peer signals for files in chat (docs/p2p-media-webtorrent.md, D4) ---------------
 
     @Test
-    fun `with peer to peer media on, every DM relay gets an ephemeral-wrap subscription to us`() = runTest {
+    fun `with peer to peer media on - every DM relay gets an ephemeral-wrap subscription to us`() = runTest {
         mobi.giza.compose.ExperimentalFeatures.peerToPeerMediaOverride = true
         try {
             val transport = FakeTransport()
@@ -207,7 +207,7 @@ class LiveSubscriptionReconcileTest {
     }
 
     @Test
-    fun `with peer to peer media off, no peer-signal subscription opens`() = runTest {
+    fun `with peer to peer media off - no peer-signal subscription opens`() = runTest {
         mobi.giza.compose.ExperimentalFeatures.peerToPeerMediaOverride = false
         try {
             val transport = FakeTransport()

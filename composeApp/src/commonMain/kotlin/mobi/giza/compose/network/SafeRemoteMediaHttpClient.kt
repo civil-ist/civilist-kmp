@@ -82,6 +82,21 @@ internal object SafeRemoteMediaHttpClient {
         truncateAtLimit = true,
     )
 
+    /**
+     * The client a file's Blossom copy is fetched, uploaded and deleted with
+     * (docs/p2p-media-webtorrent.md, D5): every guard above, with any content type, since a server
+     * names a blob as its uploader did and the bytes are ciphertext checked by hash anyway, and
+     * at most the size Giza fetches without asking (D10). A transfer sets a longer request
+     * timeout of its own.
+     */
+    fun createBlossomClient(
+        resolvePublicIps: suspend (String) -> List<String> = ::resolvePublicRemoteMediaIps,
+    ): HttpClient = create(
+        resolvePublicIps = resolvePublicIps,
+        maxResponseBytes = mobi.giza.compose.nostr.media.MediaLifetimes.AUTO_FETCH_MAX_BYTES,
+        isAllowedContentType = { true },
+    )
+
     /** The client a link preview fetches its image with: images only, and at most 2 MiB. D6. */
     fun createPreviewImageClient(
         resolvePublicIps: suspend (String) -> List<String> = ::resolvePublicRemoteMediaIps,

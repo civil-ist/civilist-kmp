@@ -69,6 +69,17 @@ data class ChatAttachment(
      * the message expires (D9). It authorizes deleting one blob of ciphertext and nothing else.
      */
     val blossomUploadKeyHex: String? = null,
+    /**
+     * The server this device's Blossom copy was uploaded to, and so where it is deleted from. The
+     * descriptor's URL in [blossomUrl] may name another host, a CDN in front of it. Null for a copy
+     * someone else put up, and for one recorded before this was kept.
+     */
+    val blossomServer: String? = null,
+    /**
+     * When this attachment began to go: its files are deleted at once, and the row stays while
+     * this device's Blossom copy has not yet been deleted, to be tried again, for a while.
+     */
+    val removalStartedAt: Instant? = null,
     /** Whether the sender's Blossom upload failed, which the attachment shows (D8). */
     val blossomFailed: Boolean = false,
     /** The decrypted file on this device, when it has it. */

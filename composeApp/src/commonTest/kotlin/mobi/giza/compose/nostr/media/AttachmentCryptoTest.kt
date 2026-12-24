@@ -16,7 +16,7 @@ class AttachmentCryptoTest {
     private val mediaSecret = ByteArray(32) { it.toByte() }
 
     @Test
-    fun `a Marmot attachment round trips through marmot-kmp, with a canonical media type`() {
+    fun `a Marmot attachment round trips through marmot-kmp - with a canonical media type`() {
         val sent = AttachmentCrypto.encryptForGroup(photo, mediaSecret, "Image/JPEG; q=1", "photo.jpg")
         assertEquals("image/jpeg", sent.mediaType)
         assertContentEquals(sha256(sent.ciphertext), sent.ciphertextSha256)
@@ -28,7 +28,7 @@ class AttachmentCryptoTest {
     }
 
     @Test
-    fun `a NIP-17 attachment has its own key, and opens only under it`() {
+    fun `a NIP-17 attachment has its own key - and opens only under it`() {
         val sent = AttachmentCrypto.encryptForNip17(photo, "image/jpeg", "photo.jpg")
         val cipher = assertNotNull(sent.nip17Cipher)
         assertContentEquals(photo, AttachmentCrypto.decryptForNip17(sent.ciphertext, cipher.keyBytes, cipher.nonce, sent.plaintextSha256))
@@ -36,7 +36,7 @@ class AttachmentCryptoTest {
     }
 
     @Test
-    fun `JPEG loses its Exif, XMP and comments, and keeps everything else byte for byte`() {
+    fun `JPEG loses its Exif - XMP and comments - and keeps everything else byte for byte`() {
         fun segment(marker: Int, body: ByteArray) =
             byteArrayOf(0xFF.toByte(), marker.toByte(), ((body.size + 2) shr 8).toByte(), (body.size + 2).toByte()) + body
         val soi = byteArrayOf(0xFF.toByte(), 0xD8.toByte())
@@ -51,7 +51,7 @@ class AttachmentCryptoTest {
     }
 
     @Test
-    fun `PNG loses its text and Exif chunks, and a file that does not parse is sent as it is`() {
+    fun `PNG loses its text and Exif chunks - and a file that does not parse is sent as it is`() {
         fun chunk(type: String, body: ByteArray) =
             byteArrayOf((body.size shr 24).toByte(), (body.size shr 16).toByte(), (body.size shr 8).toByte(), body.size.toByte()) +
                 type.encodeToByteArray() + body + ByteArray(4)

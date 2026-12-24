@@ -1,5 +1,9 @@
 package mobi.giza.compose.text
 
+import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+
+import com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2
+
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.ByteVector32
 import mobi.giza.compose.nostr.confederation.ConfederationCharterEvent
@@ -235,4 +239,32 @@ class ProposedEventTest {
         content = content,
         sig = "c".repeat(128),
     )
+
+    /** Found in review: on and off read the same, though the signer's device can tell them apart. */
+    @Test
+    fun `a peer-to-peer files change says whether it turns them on or off`() {
+        val bob = "b".repeat(64)
+        val now = mobi.giza.compose.nostr.media.GroupMediaPolicy.NEW_GROUP
+        fun summary(allowed: Boolean, current: com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2?) = ProposedEvent.summarize(
+            event(
+                GovernanceStatementEvent.KIND,
+                tags = GovernanceStatementEvent.assembleTags(
+                    "1".repeat(64), 4,
+                    GovernanceChange(
+                        components = mapOf(
+                            EncryptedMediaPolicyV2.COMPONENT_ID to com.vitorpamplona.crypto.sha2.sha256(
+                                mobi.giza.compose.nostr.media.GroupMediaPolicy.withPeerToPeerFiles(current, allowed).encode(),
+                            ).toHexKey(),
+                        ),
+                    ),
+                    bob,
+                ),
+            ),
+            currentMediaPolicy = { current },
+        ).detail
+
+        assertEquals("Turns peer-to-peer files off", summary(allowed = false, current = now))
+        assertEquals("Turns peer-to-peer files on", summary(allowed = true, current = EncryptedMediaPolicyV2.REFERENCE))
+        assertEquals("Turns peer-to-peer files on", summary(allowed = true, current = null))
+    }
 }

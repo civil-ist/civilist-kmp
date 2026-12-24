@@ -10,7 +10,7 @@ class BlossomServerCheckTest {
     private fun answering(status: Int?): suspend (String, Map<String, String>) -> Int? = { _, _ -> status }
 
     @Test
-    fun `an address with no scheme is taken as https, and asked about uploads where BUD-06 says`() = runTest {
+    fun `an address with no scheme is taken as https - and asked about uploads where BUD-06 says`() = runTest {
         var asked: String? = null
         var headers: Map<String, String> = emptyMap()
         val result = BlossomServerCheck.check("  blossom.example  ") { url, h ->
@@ -34,7 +34,7 @@ class BlossomServerCheckTest {
     }
 
     @Test
-    fun `a server that answers nothing, or fails, cannot be reached`() = runTest {
+    fun `a server that answers nothing - or fails - cannot be reached`() = runTest {
         assertEquals(BlossomServerCheck.Result.Unreachable, BlossomServerCheck.check("blossom.example", answering(null)))
         assertEquals(BlossomServerCheck.Result.Unreachable, BlossomServerCheck.check("blossom.example", answering(503)))
         assertEquals(BlossomServerCheck.Result.Unreachable, BlossomServerCheck.check("blossom.example") { _, _ -> error("no route") })
@@ -42,7 +42,7 @@ class BlossomServerCheckTest {
     }
 
     @Test
-    fun `a server that wants uploads signed, or does not speak BUD-06, is usable`() = runTest {
+    fun `a server that wants uploads signed - or does not speak BUD-06 - is usable`() = runTest {
         listOf(401, 404, 405).forEach { status ->
             assertEquals(
                 BlossomServerCheck.Result.Usable("https://blossom.example/"),

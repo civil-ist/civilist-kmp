@@ -690,6 +690,8 @@ internal fun ChatMessageComposer(
     sendTestTag: String = UiTestTags.CHAT_SEND_BUTTON,
     emojiTestTag: String = UiTestTags.CHAT_EMOJI_BUTTON,
     linkPreviews: mobi.giza.compose.ui.view.state.LinkPreviewComposer? = null,
+    /** The thread this composer writes in, for a file sent from it; null in the room's own. */
+    threadRootEventId: HexKey? = null,
 ) {
     Column(
         modifier = Modifier
@@ -1060,7 +1062,7 @@ internal fun ChatMessageComposer(
                         )
                     }
                     failure.onSuccess { file ->
-                        viewModel.sendFile(file, textFieldState) { reason ->
+                        viewModel.sendFile(file, textFieldState, threadRootEventId) { reason ->
                             if (reason != null) fileScope.launch { notifyFile(getString(Res.string.could_not_send_file, reason)) }
                         }
                     }.onFailure { error ->

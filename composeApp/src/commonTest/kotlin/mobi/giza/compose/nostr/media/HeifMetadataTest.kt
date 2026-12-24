@@ -83,16 +83,16 @@ class HeifMetadataTest {
     fun `items in mdat are cleared where they lie`() = assertCleared(heic(ilocVersion = 0))
 
     @Test
-    fun `an Exif in idat, found by construction method, is cleared too`() = assertCleared(heic(ilocVersion = 1, exifInIdat = true))
+    fun `an Exif in idat - found by construction method - is cleared too`() = assertCleared(heic(ilocVersion = 1, exifInIdat = true))
 
     @Test
-    fun `AVIF is the same container, and is cleared the same way`() {
+    fun `AVIF is the same container - and is cleared the same way`() {
         val built = heic(ilocVersion = 0)
         assertFalse("iPhone" in MediaSanitizer.stripMetadata(built.bytes, "image/avif").decodeToString(throwOnInvalidSequence = false))
     }
 
     @Test
-    fun `a file with no metadata items, or that does not parse, goes as it is`() {
+    fun `a file with no metadata items - or that does not parse - goes as it is`() {
         val ftyp = box("ftyp", "heic".encodeToByteArray() + u32(0))
         val meta = fullBox("meta", 0, fullBox("iinf", 0, u16(1) + infe(1, "hvc1")) + fullBox("iloc", 0, byteArrayOf(0x44, 0x00) + u16(0)))
         val plain = ftyp + meta + box("mdat", image)

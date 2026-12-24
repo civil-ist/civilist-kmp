@@ -43,7 +43,7 @@ class DmRelayWrapPublisherTest {
     }
 
     @Test
-    fun `one relay's OK delivers it, and it goes to the recipient's relays`() = runTest {
+    fun `one relay's OK delivers it - and it goes to the recipient's relays`() = runTest {
         val transport = Relays(mapOf(relays[0] to false, relays[1] to true))
         val publisher = DmRelayWrapPublisher(transport, relaysFor = { relays })
         assertTrue(publisher.publish(wrap, recipient))
@@ -51,7 +51,7 @@ class DmRelayWrapPublisherTest {
     }
 
     @Test
-    fun `every relay refusing it is not delivered, so the caller falls back`() = runTest {
+    fun `every relay refusing it is not delivered - so the caller falls back`() = runTest {
         val publisher = DmRelayWrapPublisher(Relays(relays.associateWith { false }), relaysFor = { relays })
         assertFalse(publisher.publish(wrap, recipient))
     }

@@ -22,7 +22,7 @@ class GroupMediaPolicyTest {
     )
 
     @Test
-    fun `a new group starts with peer-to-peer files on, and Blossom behind them`() {
+    fun `a new group starts with peer-to-peer files on - and Blossom behind them`() {
         val policy = GroupMediaPolicy.NEW_GROUP
 
         assertTrue(GroupMediaPolicy.allowsPeerToPeerFiles(policy))
@@ -33,7 +33,7 @@ class GroupMediaPolicyTest {
     }
 
     @Test
-    fun `a new group's plan sends the file by torrent, with no Blossom copy unless the chat has a server`() {
+    fun `a new group's plan sends the file by torrent - with no Blossom copy unless the chat has a server`() {
         assertEquals(AttachmentPlan(torrent = true, blossomServer = null), AttachmentPlans.forGroup(GroupMediaPolicy.NEW_GROUP, chatServer = null))
     }
 
@@ -69,7 +69,7 @@ class GroupMediaPolicyTest {
     }
 
     @Test
-    fun `a policy that already says so is left alone, and there is nothing to commit`() {
+    fun `a policy that already says so is left alone - and there is nothing to commit`() {
         val on = GroupMediaPolicy.NEW_GROUP
         assertSame(on, GroupMediaPolicy.withPeerToPeerFiles(on, allowed = true))
         assertNull(GroupMediaPolicy.change(on, allowed = true))

@@ -8,8 +8,9 @@ import okio.Buffer
  *
  * Only containers whose metadata sits in self-describing segments a parser can skip without
  * decoding the image: JPEG's APP1 (Exif, XMP) and APP13 (IPTC) segments and its comments, and
- * PNG's eXIf and text chunks, and the Exif and XMP items of a HEIF file (HEIC, AVIF). The pixels
- * are never touched, so the file still decodes exactly as before.
+ * PNG's eXIf and text chunks, the Exif and XMP items of a HEIF file (HEIC, AVIF), WebP's EXIF and
+ * XMP chunks, and GIF's comments and XMP. The pixels are never touched, so the file still decodes
+ * exactly as before.
  *
  * One Exif field is kept: a JPEG's orientation. A phone stores a portrait photo sideways and says
  * which way up it goes, and a photo without that is shown on its side. It says nothing about where
@@ -20,11 +21,127 @@ import okio.Buffer
  */
 object MediaSanitizer {
 
-    fun stripMetadata(bytes: ByteArray, mediaType: String): ByteArray = when (mediaType.lowercase()) {
-        "image/jpeg", "image/jpg" -> runCatching { stripJpeg(bytes) }.getOrNull() ?: bytes
-        "image/png" -> runCatching { stripPng(bytes) }.getOrNull() ?: bytes
-        "image/heic", "image/heif", "image/avif" -> runCatching { stripHeif(bytes) }.getOrNull() ?: bytes
-        else -> bytes
+    /**
+     * [bytes] without their metadata. The container is read off the bytes themselves, not taken
+     * from [mediaType], which is what a picker or a file's name said: a JPEG called a PNG, or a
+     * photo with no type at all, is still cleaned as what it is. [mediaType] is only the last resort.
+     */
+    fun stripMetadata(bytes: ByteArray, mediaType: String): ByteArray = when (containerOf(bytes) ?: containerOf(mediaType)) {
+        Container.JPEG -> runCatching { stripJpeg(bytes) }.getOrNull() ?: bytes
+        Container.PNG -> runCatching { stripPng(bytes) }.getOrNull() ?: bytes
+        Container.HEIF -> runCatching { stripHeif(bytes) }.getOrNull() ?: bytes
+        Container.WEBP -> runCatching { stripWebp(bytes) }.getOrNull() ?: bytes
+        Container.GIF -> runCatching { stripGif(bytes) }.getOrNull() ?: bytes
+        null -> bytes
+    }
+
+    private enum class Container { JPEG, PNG, HEIF, WEBP, GIF }
+
+    /** The container [bytes] begin as, by their signature, or null when none this knows. */
+    private fun containerOf(bytes: ByteArray): Container? {
+        fun at(index: Int, vararg expected: Int) = bytes.size >= index + expected.size && expected.indices.all { u(bytes, index + it) == expected[it] }
+        fun ascii(index: Int, text: String) = bytes.size >= index + text.length && text.indices.all { u(bytes, index + it) == text[it].code }
+        return when {
+            at(0, 0xFF, 0xD8, 0xFF) -> Container.JPEG
+            at(0, 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) -> Container.PNG
+            ascii(0, "RIFF") && ascii(8, "WEBP") -> Container.WEBP
+            ascii(0, "GIF87a") || ascii(0, "GIF89a") -> Container.GIF
+            ascii(4, "ftyp") && HEIF_BRANDS.any { ascii(8, it) } -> Container.HEIF
+            else -> null
+        }
+    }
+
+    private fun containerOf(mediaType: String): Container? = when (mediaType.lowercase()) {
+        "image/jpeg", "image/jpg" -> Container.JPEG
+        "image/png" -> Container.PNG
+        "image/heic", "image/heif", "image/avif" -> Container.HEIF
+        "image/webp" -> Container.WEBP
+        "image/gif" -> Container.GIF
+        else -> null
+    }
+
+    private val HEIF_BRANDS = listOf("heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1", "avif", "avis")
+
+    // --- WebP -----------------------------------------------------------------------------
+
+    /** WebP's `EXIF` and `XMP ` chunks, and VP8X's flags for them; RIFF's size follows. */
+    private fun stripWebp(bytes: ByteArray): ByteArray? {
+        if (bytes.size < 12) return null
+        val out = Buffer()
+        var at = 12
+        val kept = mutableListOf<ByteArray>()
+        while (at + 8 <= bytes.size) {
+            val type = bytes.copyOfRange(at, at + 4).decodeToString()
+            val size = u(bytes, at + 4) or (u(bytes, at + 5) shl 8) or (u(bytes, at + 6) shl 16) or (u(bytes, at + 7) shl 24)
+            if (size < 0) return null
+            val padded = size + (size and 1)
+            if (at + 8 + padded > bytes.size) return null
+            if (type != "EXIF" && type != "XMP ") {
+                val chunk = bytes.copyOfRange(at, at + 8 + padded)
+                // VP8X's first byte holds which optional chunks follow: EXIF 0x08, XMP 0x04.
+                if (type == "VP8X" && size >= 1) chunk[8] = (u(chunk, 8) and 0x08.inv() and 0x04.inv()).toByte()
+                kept += chunk
+            }
+            at += 8 + padded
+        }
+        val body = kept.fold(0) { total, chunk -> total + chunk.size }
+        out.write(bytes, 0, 4)
+        val riffSize = body + 4
+        out.write(byteArrayOf(riffSize.toByte(), (riffSize shr 8).toByte(), (riffSize shr 16).toByte(), (riffSize shr 24).toByte()))
+        out.write(bytes, 8, 4)
+        kept.forEach { out.write(it) }
+        return out.readByteArray()
+    }
+
+    // --- GIF ------------------------------------------------------------------------------
+
+    /** GIF's comment extensions and its XMP application extension; every image block as it is. */
+    private fun stripGif(bytes: ByteArray): ByteArray? {
+        if (bytes.size < 13) return null
+        val out = Buffer()
+        var at = 13
+        val screenFlags = u(bytes, 10)
+        if (screenFlags and 0x80 != 0) at += 3 * (1 shl ((screenFlags and 0x07) + 1))
+        if (at > bytes.size) return null
+        out.write(bytes, 0, at)
+        /** Where the sub-blocks starting at [from] end, past their zero-length terminator. */
+        fun afterSubBlocks(from: Int): Int {
+            var p = from
+            while (true) {
+                require(p < bytes.size)
+                val length = u(bytes, p)
+                p += 1
+                if (length == 0) return p
+                p += length
+            }
+        }
+        while (at < bytes.size) {
+            when (u(bytes, at)) {
+                0x3B -> {
+                    out.write(bytes, at, 1)
+                    return out.readByteArray()
+                }
+                0x21 -> {
+                    val label = u(bytes, at + 1)
+                    val end = afterSubBlocks(at + 2)
+                    val isComment = label == 0xFE
+                    val isXmp = label == 0xFF && bytes.size >= at + 14 && u(bytes, at + 2) == 11 &&
+                        bytes.copyOfRange(at + 3, at + 14).decodeToString() == "XMP DataXMP"
+                    if (!isComment && !isXmp) out.write(bytes, at, end - at)
+                    at = end
+                }
+                0x2C -> {
+                    var p = at + 10
+                    val flags = u(bytes, at + 9)
+                    if (flags and 0x80 != 0) p += 3 * (1 shl ((flags and 0x07) + 1))
+                    val end = afterSubBlocks(p + 1) // after the LZW minimum code size
+                    out.write(bytes, at, end - at)
+                    at = end
+                }
+                else -> return null
+            }
+        }
+        return null
     }
 
     // --- JPEG -----------------------------------------------------------------------------

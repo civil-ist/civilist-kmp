@@ -951,7 +951,9 @@ abstract class NostrDao(
                             if (decryptedGiftWrapPayload.kind == mobi.giza.compose.nostr.media.PeerSignals.KIND) {
                                 mobi.giza.compose.nostr.media.PeerSignals.decode(decryptedGiftWrapPayload.content)?.let { signal ->
                                     mobi.giza.compose.nostr.media.PeerSignalInbox.offerOpened(
-                                        mobi.giza.compose.nostr.media.PeerSignalWraps.Opened(decryptedGiftWrapPayload.publicKey.lowercase(), signal),
+                                        mobi.giza.compose.nostr.media.PeerSignalWraps.Opened(
+                                            decryptedGiftWrapPayload.publicKey.lowercase(), signal, decryptedGiftWrapPayload.createdAt.epochSeconds,
+                                        ),
                                     )
                                 }
                                 DisappearingMessageSweeper.dropOnArrival(

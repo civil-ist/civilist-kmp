@@ -86,6 +86,7 @@ import mobi.giza.compose.managers.PromotionManager
 import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.nostr.media.GroupMediaPolicy
 import mobi.giza.compose.nostr.media.AttachmentEpochs
+import mobi.giza.compose.nostr.media.MediaLifetimes
 import mobi.giza.compose.nostr.media.AttachmentEpochMovedException
 import mobi.giza.compose.nostr.media.AttachmentMessageReplacedException
 import com.vitorpamplona.marmot.groups.MarmotEpochMovedException
@@ -1918,6 +1919,22 @@ abstract class MarmotOutboundDao(
             signed
         }
         logger.d("groupEvent: id=${groupEvent.id.take(8)}… kind=${groupEvent.kind}")
+
+        // A message's files last as long as it does, and it lasts from when it goes out, which a
+        // queue or a re-key can make later than it was written (docs/p2p-media-webtorrent.md, D9).
+        if (pinnedEpoch != null) {
+            val goesAt = groupEvent.expiration()?.let { Instant.fromEpochSeconds(it) }
+            database.chatAttachmentDao().getByMessage(marmotInnerEvent.id).filter { it.isOwn }.forEach { attachment ->
+                database.chatAttachmentDao().setMessageExpiry(
+                    messageEventId = attachment.messageEventId,
+                    position = attachment.position,
+                    messageExpiresAt = goesAt,
+                    seedingEndsAt = attachment.seedingEndsAt?.let {
+                        Instant.fromEpochSeconds(MediaLifetimes.seedingEndsAt(groupEvent.createdAt, goesAt?.epochSeconds))
+                    },
+                )
+            }
+        }
 
         val outerEvent = NostrEvent(
             id = groupEvent.id,

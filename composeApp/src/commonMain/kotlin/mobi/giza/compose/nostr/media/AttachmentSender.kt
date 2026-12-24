@@ -36,6 +36,9 @@ object AttachmentPlans {
     fun forNip17(chatServer: String?) = AttachmentPlan(torrent = true, blossomServer = chatServer)
 }
 
+/** Where in the conversation a file goes: the message it answers, and its thread. */
+data class AttachmentReply(val eventId: HexKey?, val messageId: Long?, val threadRootEventId: HexKey?)
+
 /** A file a person chose to send. */
 class OutgoingFile(val bytes: ByteArray, val filename: String, val mediaType: String)
 
@@ -78,6 +81,8 @@ class AttachmentSender(
         policy: EncryptedMediaPolicyV2?,
         messageExpiresAt: Instant?,
         epoch: Long? = null,
+        /** The message it answers, and the thread it is in: a file keeps the place its words would have. */
+        replyTo: AttachmentReply? = null,
     ): HexKey {
         val isGroup = mediaSecret != null
         val plan = if (isGroup) {
@@ -96,10 +101,33 @@ class AttachmentSender(
         }
 
         val torrent = Torrents.build(encrypted.ciphertext, encrypted.ciphertextSha256)
-        writeFile("$directory/${torrent.name}", encrypted.ciphertext)
+        val ciphertextPath = "$directory/${torrent.name}"
         // The sender's own copy to show, the cleaned plaintext, under its hash: nothing else on
         // the device can decrypt it back once the message is gone.
         val ownCopy = "$directory/$PLAINTEXT_DIRECTORY/${encrypted.plaintextSha256.toHexKey()}"
+        // Held until the row that names them is recorded, so the sweeper does not take a file
+        // another attachment shares while this one has no row yet.
+        return MediaFileClaims.holding(listOf(ciphertextPath, ownCopy)) {
+            sendHeld(room, caption, isGroup, plan, clean, hints, encrypted, torrent, ciphertextPath, ownCopy, messageExpiresAt, epoch, replyTo)
+        }
+    }
+
+    private suspend fun sendHeld(
+        room: LocalChatRoom,
+        caption: String,
+        isGroup: Boolean,
+        plan: AttachmentPlan,
+        clean: ByteArray,
+        hints: ImageHints?,
+        encrypted: EncryptedAttachment,
+        torrent: TorrentFile,
+        ciphertextPath: String,
+        ownCopy: String,
+        messageExpiresAt: Instant?,
+        epoch: Long?,
+        replyTo: AttachmentReply?,
+    ): HexKey {
+        writeFile(ciphertextPath, encrypted.ciphertext)
         writeFile(ownCopy, clean)
 
         val uploaded = plan.blossomServer?.let { server ->
@@ -135,6 +163,7 @@ class AttachmentSender(
             torrentFile = if (infoHash != null) torrent.bytes else null,
             blossomUrl = uploaded?.url,
             blossomUploadKeyHex = uploaded?.uploadKeyHex,
+            blossomServer = uploaded?.server,
             blossomFailed = blossomFailed,
             localPath = ownCopy,
             state = ChatAttachment.State.AVAILABLE,
@@ -146,9 +175,41 @@ class AttachmentSender(
             },
         )
 
-        val messageId = if (isGroup) {
+        val messageId = try {
+            queue(room, caption, isGroup, encrypted, infoHash, uploaded, hints, record, replyTo)
+        } catch (e: Throwable) {
+            // Nothing names what was made for a message that was not queued: the torrent stops,
+            // and the Blossom copy goes. The files are the sweeper's, once nothing claims them.
+            infoHash?.let { runCatching { seeder.unseed(it.toHexKey()) } }
+            uploaded?.let { copy ->
+                runCatching { uploader?.delete(copy.server, encrypted.ciphertextSha256.toHexKey(), copy.uploadKeyHex) }
+            }
+            throw e
+        }
+
+        if (infoHash != null) {
+            seeder.register(infoHash.toHexKey(), room.chatRoom.userPublicKey, room.localParticipants.map { it.participant.participantPublicKey })
+        }
+        return messageId
+    }
+
+    private suspend fun queue(
+        room: LocalChatRoom,
+        caption: String,
+        isGroup: Boolean,
+        encrypted: EncryptedAttachment,
+        infoHash: ByteArray?,
+        uploaded: BlossomUploader.Uploaded?,
+        hints: ImageHints?,
+        record: ChatAttachment,
+        replyTo: AttachmentReply?,
+    ): HexKey =
+        if (isGroup) {
             val tag = encrypted.imetaTag(MediaLocators.forSending(infoHash, uploaded?.url), hints?.dim, hints?.thumbhash)
-            chatRepository.sendAttachmentMessage(caption, room, MARMOT_CHAT_KIND, arrayOf(tag), listOf(record))
+            chatRepository.sendAttachmentMessage(
+                caption, room, MARMOT_CHAT_KIND, arrayOf(tag), listOf(record),
+                replyToEventId = replyTo?.eventId, replyToMessageId = replyTo?.messageId, threadRootEventId = replyTo?.threadRootEventId,
+            )
         } else {
             val cipher = requireNotNull(encrypted.nip17Cipher)
             val template = ChatMessageEncryptedFileHeaderEvent.build(
@@ -167,14 +228,11 @@ class AttachmentSender(
                 },
                 thumbhash = hints?.thumbhash,
             )
-            chatRepository.sendAttachmentMessage(template.content, room, ChatMessageEncryptedFileHeaderEvent.KIND, template.tags, listOf(record))
+            chatRepository.sendAttachmentMessage(
+                template.content, room, ChatMessageEncryptedFileHeaderEvent.KIND, template.tags, listOf(record),
+                replyToEventId = replyTo?.eventId, replyToMessageId = replyTo?.messageId, threadRootEventId = replyTo?.threadRootEventId,
+            )
         }
-
-        if (infoHash != null) {
-            seeder.register(infoHash.toHexKey(), room.chatRoom.userPublicKey, room.localParticipants.map { it.participant.participantPublicKey })
-        }
-        return messageId
-    }
 
     private companion object {
         /** NIP-C7 chat, the kind a Marmot room's messages are. */

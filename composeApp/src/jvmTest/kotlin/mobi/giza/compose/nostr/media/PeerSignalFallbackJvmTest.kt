@@ -58,7 +58,7 @@ class PeerSignalFallbackJvmTest {
             activeKeyPair = me,
         )
 
-        assertEquals(PeerSignalWraps.Opened(sender.pubKey, signal), PeerSignalInbox.pollOpened())
+        assertEquals(PeerSignalWraps.Opened(sender.pubKey, signal), PeerSignalInbox.pollOpened()?.copy(createdAt = null))
         assertNull(PeerSignalInbox.pollOpened())
         assertTrue(db.giftWrapPayloadDao().observeUnsealedGiftWrapPayloads(meHex).first().isEmpty())
         assertTrue(db.chatRoomDao().getChatRoomListByUserPublicKey(meHex).isEmpty())

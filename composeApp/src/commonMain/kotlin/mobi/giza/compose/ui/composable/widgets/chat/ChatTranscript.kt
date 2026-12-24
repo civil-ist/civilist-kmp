@@ -1114,6 +1114,7 @@ fun ChatTranscript(
                                                             progress = viewModel.transferProgress,
                                                             read = viewModel::readAttachment,
                                                             onRetry = viewModel::retryAttachment,
+                                                            transfersRun = viewModel.canSendFiles,
                                                         )
                                                     }
 

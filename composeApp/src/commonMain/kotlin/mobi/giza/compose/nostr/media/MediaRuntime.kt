@@ -4,6 +4,9 @@ import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.sha2.sha256
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.pluginOrNull
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.isSuccess
@@ -43,7 +46,7 @@ import okio.Path.Companion.toPath
 /** What the chat screen asks of file transfers. Null in a preview, and wherever no runtime runs. */
 interface AttachmentTransfers {
     /** Sends [file] into [room] with [caption], and returns its message's id. Throws [AttachmentSender.CannotSend] with a reason. */
-    suspend fun send(room: LocalChatRoom, file: OutgoingFile, caption: String): HexKey
+    suspend fun send(room: LocalChatRoom, file: OutgoingFile, caption: String, replyTo: AttachmentReply? = null): HexKey
 
     /** Asks for an attachment that could not be fetched again. */
     suspend fun retry(attachment: ChatAttachment)
@@ -125,7 +128,7 @@ class MediaRuntime(
         }
     }
 
-    override suspend fun send(room: LocalChatRoom, file: OutgoingFile, caption: String): HexKey {
+    override suspend fun send(room: LocalChatRoom, file: OutgoingFile, caption: String, replyTo: AttachmentReply?): HexKey {
         // Encrypted-media-v2 references carry no size, so a receiver cannot hold back a large file
         // before fetching it. Giza sends nothing it would not fetch automatically (D10).
         if (!MediaLifetimes.fetchesAutomatically(file.bytes.size.toLong())) {
@@ -158,6 +161,7 @@ class MediaRuntime(
             policy = group?.currentGroupState()?.encryptedMedia,
             messageExpiresAt = messageExpiresAt?.let(Instant::fromEpochSeconds),
             epoch = secret?.first,
+            replyTo = replyTo,
         )
     }
 
@@ -245,22 +249,29 @@ class MediaRuntime(
                 attachments.setState(attachment.messageEventId, attachment.position, ChatAttachment.State.UNAVAILABLE, null)
                 return
             }
-            AttachmentFetcher(
-                seeder = engine,
-                fetchTorrent = { infoHash, dir, webSeeds -> engine.fetch(infoHash, dir, webSeeds) },
-                httpGet = ::httpGet,
-                readFile = ::readFile,
-                writeFile = ::writeFile,
-                directory = directory,
-                attachments = attachments,
-                now = now,
-            ).fetch(attachment, context)
+            // Held until the row says they are this attachment's: another may share them, by hash.
+            val paths = listOf("$directory/${attachment.ciphertextSha256}", "$directory/files/${attachment.plaintextSha256}")
+            MediaFileClaims.holding(paths) { fetchHeld(engine, attachment, context) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             logger.w("Could not fetch $attachment: ${e.message}")
             attachments.setState(attachment.messageEventId, attachment.position, ChatAttachment.State.UNAVAILABLE, null)
         }
+    }
+
+    private suspend fun fetchHeld(engine: MediaTransferEngine, attachment: ChatAttachment, context: FetchContext) {
+            AttachmentFetcher(
+                seeder = engine,
+                fetchTorrent = { infoHash, dir, webSeeds -> engine.fetch(infoHash, dir, webSeeds, maxBytes = MediaLifetimes.AUTO_FETCH_MAX_BYTES) },
+                httpGet = ::httpGet,
+                readFile = ::readFile,
+                writeFile = ::writeFile,
+                directory = directory,
+                attachments = attachments,
+                now = now,
+                stopTorrent = { engine.stopTorrent(it, deleteFiles = true) },
+            ).fetch(attachment, context)
     }
 
     /** Who sent it, who may talk about its torrent, what the group allows, and the keys to try. */
@@ -321,8 +332,14 @@ class MediaRuntime(
             database.giftWrapPayloadDao().getById(attachment.messageEventId)?.publicKey
     }
 
+    /**
+     * A Blossom copy, through [http], which is the hardened client in the app: `https` to public
+     * hosts only, redirects checked, and no more read than the auto-fetch limit.
+     */
     private suspend fun httpGet(url: String): ByteArray? {
-        val response = http.get(url)
+        val response = http.get(url) {
+            if (http.pluginOrNull(HttpTimeout) != null) timeout { requestTimeoutMillis = BLOSSOM_FETCH_TIMEOUT_MILLIS }
+        }
         return if (response.status.isSuccess()) response.readRawBytes() else null
     }
 
@@ -345,6 +362,9 @@ class MediaRuntime(
     companion object {
         /** NIP-17's file message. */
         const val FILE_MESSAGE_KIND = 15
+
+        /** A whole fetch of a Blossom copy, at most the auto-fetch limit. */
+        const val BLOSSOM_FETCH_TIMEOUT_MILLIS = 120_000L
 
         /** How often a file that found no source is asked for again. */
         val RETRY_EVERY: Duration = 10.minutes

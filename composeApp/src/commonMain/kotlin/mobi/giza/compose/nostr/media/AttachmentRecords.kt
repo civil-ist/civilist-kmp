@@ -42,7 +42,7 @@ object AttachmentRecords {
                     thumbhash = reference.thumbhash,
                     epoch = epoch,
                     infoHash = MediaLocators.infoHashOf(reference)?.toHexKey(),
-                    blossomUrl = reference.locators.firstOrNull { it.kind == MediaLocators.BLOSSOM_V1 }?.value,
+                    blossomUrl = reference.locators.firstOrNull { it.kind == MediaLocators.BLOSSOM_V1 }?.value?.let(::fetchableUrlOrNull),
                     sentAt = sentAt,
                     messageExpiresAt = messageExpiresAt,
                 )
@@ -70,7 +70,7 @@ object AttachmentRecords {
         val infoHash = (tag("magnet") ?: content.takeIf { it.startsWith("magnet:") })
             ?.let(Torrents::infoHashOf)?.toHexKey()
             ?: tag("i")?.lowercase()?.takeIf { it.length == Torrents.INFO_HASH_LENGTH * 2 }
-        val blossomUrl = content.takeIf { it.startsWith("https://") }
+        val blossomUrl = content.takeIf { it.startsWith("https://") }?.let(::fetchableUrlOrNull)
         if (infoHash == null && blossomUrl == null) return null
 
         return ChatAttachment(
@@ -92,4 +92,11 @@ object AttachmentRecords {
             messageExpiresAt = messageExpiresAt,
         )
     }
+
+    /**
+     * A peer-named URL, kept only when it is one the app would fetch remote media from: `https`, a
+     * public host, no credentials, within the length the policy allows. Anything else is dropped
+     * as it is recorded, and the file is fetched from its other sources or not at all.
+     */
+    private fun fetchableUrlOrNull(url: String): String? = mobi.giza.compose.network.RemoteMediaPolicy.validateRemoteMediaUrlOrNull(url)
 }

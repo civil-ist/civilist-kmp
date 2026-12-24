@@ -138,11 +138,12 @@ class DatabaseChatRepository(
     private val scope: CoroutineScope,
     private val activeIdentity: StateFlow<Identity?> = MutableStateFlow(null),
     /**
-     * Given the files of a room deleted by hand, to take their torrents, files and Blossom copies
-     * with them (docs/p2p-media-webtorrent.md, D9). Returns at once: the work runs where leaving
-     * the screen does not cancel it. Nothing by default, where no runtime runs.
+     * Takes the files of a room deleted by hand with it: their torrents, files and Blossom copies
+     * (docs/p2p-media-webtorrent.md, D9). Returns how many it kept, to be tried again by the
+     * sweeper. Called in [scope], so leaving the screen does not cut it short. Keeps everything
+     * by default, where no runtime runs.
      */
-    private val onAttachmentsDeleted: (List<mobi.giza.compose.database.model.ChatAttachment>) -> Unit = {},
+    private val onAttachmentsDeleted: suspend (List<mobi.giza.compose.database.model.ChatAttachment>) -> Int = { it.size },
 ): mobi.giza.compose.repository.ChatRepository {
     val logger = Logger.withTag(TAG)
 
@@ -1177,9 +1178,19 @@ class DatabaseChatRepository(
         messageType: Kind,
         extraTags: Array<Array<String>>,
         attachments: List<mobi.giza.compose.database.model.ChatAttachment>,
+        replyToEventId: HexKey?,
+        replyToMessageId: Long?,
+        threadRootEventId: HexKey?,
     ): HexKey = database.useWriterConnection { transactor ->
         transactor.immediateTransaction {
-            val id = queueChatMessage(text, localChatRoom, messageType, null, null, null, null, extraTags)
+            val id = queueChatMessage(
+                text, localChatRoom, messageType,
+                directMessageRecipientPublicKey = null,
+                threadRootEventId = threadRootEventId,
+                replyToEventId = replyToEventId,
+                replyToMessageId = replyToMessageId,
+                extraTags = extraTags,
+            )
             attachments.forEach { database.chatAttachmentDao().upsert(it.copy(messageEventId = id)) }
             id
         }
@@ -2050,8 +2061,9 @@ class DatabaseChatRepository(
             )
         )
         // The room stays as a hidden row; what its files left on this device and on servers goes.
-        // The sweeper finds the same rows again if the app stops before this finishes.
-        onAttachmentsDeleted(database.chatAttachmentDao().getByChatRoomId(chatRoom.id))
+        // The rows go only once their files have, and the sweeper finds them again otherwise.
+        val attachments = database.chatAttachmentDao().getByChatRoomId(chatRoom.id)
+        if (attachments.isNotEmpty()) scope.launch { onAttachmentsDeleted(attachments) }
 
         onCompletion.invoke()
     }
@@ -2060,11 +2072,18 @@ class DatabaseChatRepository(
         chatRoom: ChatRoom,
         onCompletion: () -> Unit
     ) {
-        // Read before the delete, which takes the rows with it: what they point at is not in the database.
+        // Hidden first, so the sweeper can find its files again if this stops part way; then its
+        // files go, while their rows still say where they are; then the room, and the rows with it.
+        // A room whose files would not all go stays hidden, for the sweeper to finish.
+        database.chatRoomDao().upsert(chatRoom.copy(deletedAt = chatRoom.deletedAt ?: Clock.System.now()))
         val attachments = database.chatAttachmentDao().getByChatRoomId(chatRoom.id)
-        database.chatRoomDao().delete(chatRoom)
-        database.scrubFreedPages()
-        onAttachmentsDeleted(attachments)
+        val kept = if (attachments.isEmpty()) 0 else scope.async { onAttachmentsDeleted(attachments) }.await()
+        if (kept == 0) {
+            database.chatRoomDao().delete(chatRoom)
+            database.scrubFreedPages()
+        } else {
+            logger.w { "Kept ${chatRoom.id.take(8)}… hidden: $kept of its files are still to go" }
+        }
 
         onCompletion.invoke()
     }

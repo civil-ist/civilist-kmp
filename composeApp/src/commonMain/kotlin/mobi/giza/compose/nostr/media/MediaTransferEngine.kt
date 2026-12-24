@@ -16,6 +16,9 @@ interface TorrentSeeder {
 
     /** Seeds [torrentFile] from [directory], which holds its ciphertext. Returns the infohash. */
     suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String
+
+    /** Stops seeding [infoHashHex], when what it was for came to nothing. */
+    suspend fun unseed(infoHashHex: String) {}
 }
 
 /**
@@ -65,8 +68,10 @@ class MediaTransferEngine(
     override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String =
         requireTransport().seed(torrentFile, directory, webSeeds)
 
-    suspend fun fetch(infoHashHex: String, directory: String, webSeeds: List<String>) =
-        requireTransport().fetch(infoHashHex, directory, webSeeds)
+    suspend fun fetch(infoHashHex: String, directory: String, webSeeds: List<String>, maxBytes: Long? = null) =
+        requireTransport().fetch(infoHashHex, directory, webSeeds, maxBytes)
+
+    override suspend fun unseed(infoHashHex: String) = stopTorrent(infoHashHex, deleteFiles = false)
 
     suspend fun stopTorrent(infoHashHex: String, deleteFiles: Boolean) {
         transport?.stop(infoHashHex, deleteFiles)

@@ -44,6 +44,11 @@ class NostrPeerSignalRelay(
     override suspend fun sendOffer(signal: PeerSignal): Boolean {
         val at = now()
         val target = mutex.withLock {
+            // Rounds long over are forgotten, so a torrent no longer fetched leaves nothing behind.
+            roundStartedAt.entries.filter { at - it.value >= ROUND_SECONDS * 12 }.forEach { stale ->
+                roundStartedAt.remove(stale.key)
+                roundOffers.remove(stale.key)
+            }
             val started = roundStartedAt[signal.infoHashHex]
             if (started == null || at - started >= ROUND_SECONDS) {
                 roundStartedAt[signal.infoHashHex] = at
@@ -80,9 +85,15 @@ class NostrPeerSignalRelay(
      */
     suspend fun receiveOpened(opened: PeerSignalWraps.Opened): Boolean {
         val signal = opened.signal
+        val at = now()
+        // A signal lasts minutes (D4). One older than that, or from the future, is a replay or a
+        // clock nobody should act on: the connection it set up is long gone, or not yet anyone's.
+        opened.createdAt?.let { createdAt ->
+            if (at - createdAt > PeerSignals.LIFETIME_SECONDS || createdAt - at > CLOCK_SLACK_SECONDS) return false
+        }
         val allowed = mutex.withLock {
             val may = router.mayTalkAbout(signal.infoHashHex, opened.senderPublicKey)
-            if (may && signal.type == PeerSignal.Type.OFFER) router.rememberOffer(signal.offerIdHex, opened.senderPublicKey)
+            if (may && signal.type == PeerSignal.Type.OFFER) router.rememberOffer(signal.offerIdHex, opened.senderPublicKey, at)
             may
         }
         if (!allowed) return false
@@ -92,5 +103,8 @@ class NostrPeerSignalRelay(
     private companion object {
         /** Offers libtorrent makes within this long of each other are one round. */
         const val ROUND_SECONDS = 5L
+
+        /** How far ahead of this device's clock a signal may say it was made. */
+        const val CLOCK_SLACK_SECONDS = 60L
     }
 }

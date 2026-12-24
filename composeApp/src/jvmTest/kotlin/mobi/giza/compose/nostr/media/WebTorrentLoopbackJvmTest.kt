@@ -13,6 +13,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeout
 
 /**
@@ -93,6 +95,65 @@ class WebTorrentLoopbackJvmTest {
             fetcher.close()
             pair.seeder.stop()
             pair.fetcher.stop()
+        }
+    }
+
+    // --- Found in review -------------------------------------------------------------------
+
+    @Test
+    fun `a torrent larger than the fetcher takes is stopped once its metadata arrives`(): Unit = runBlocking {
+        val pair = Pair()
+        pair.seeder = LoopbackTracker(pair.relayFor({ pair.seeder }, { pair.fetcher }), announceIntervalSeconds = 5)
+        pair.fetcher = LoopbackTracker(pair.relayFor({ pair.fetcher }, { pair.seeder }), announceIntervalSeconds = 5)
+        val seederUrl = pair.seeder.start()
+        val fetcherUrl = pair.fetcher.start()
+
+        val ciphertext = Random(8).nextBytes(300_000)
+        val torrent = Torrents.build(ciphertext, sha256(ciphertext))
+        val seederDir = File(directory, "seeder").apply { mkdirs() }
+        val fetcherDir = File(directory, "fetcher").apply { mkdirs() }
+        File(seederDir, torrent.name).writeBytes(ciphertext)
+
+        val seeder = LibtorrentTransport(seederUrl, scope = scope, listenInterfaces = LOOPBACK_ONLY)
+        val fetcher = LibtorrentTransport(fetcherUrl, scope = scope, listenInterfaces = LOOPBACK_ONLY)
+        try {
+            seeder.seed(torrent.bytes, seederDir.absolutePath)
+            val refused = kotlin.test.assertFailsWith<TorrentTooLargeException> {
+                withTimeout(90_000) { fetcher.fetch(torrent.infoHashHex, fetcherDir.absolutePath, maxBytes = 100_000) }
+            }
+            assertTrue(refused.bytes == 300_000L)
+            assertTrue(fetcher.status().none { it.infoHashHex == torrent.infoHashHex }, "the torrent stayed in the session")
+        } finally {
+            seeder.close()
+            fetcher.close()
+            pair.seeder.stop()
+            pair.fetcher.stop()
+        }
+    }
+
+    @Test
+    fun `stopping a fetch ends it as stopped - not as a cancellation - and a second fetch adds nothing`(): Unit = runBlocking {
+        val tracker = LoopbackTracker(object : PeerSignalRelay {
+            override suspend fun sendOffer(signal: PeerSignal) = false
+            override suspend fun sendAnswer(signal: PeerSignal, toPeerIdHex: String) = Unit
+        })
+        val transport = LibtorrentTransport(tracker.start(), scope = scope, listenInterfaces = LOOPBACK_ONLY)
+        val infoHash = "ab".repeat(20)
+        val dir = File(directory, "nowhere").apply { mkdirs() }
+        try {
+            val first = async { runCatching { transport.fetch(infoHash, dir.absolutePath) } }
+            val second = async { runCatching { transport.fetch(infoHash, dir.absolutePath) } }
+            delay(1_000)
+            assertTrue(transport.status().count { it.infoHashHex == infoHash } == 1, "the torrent was added twice")
+            transport.stop(infoHash, deleteFiles = true)
+
+            listOf(first, second).forEach { fetch ->
+                val failure = withTimeout(10_000) { fetch.await() }.exceptionOrNull()
+                assertTrue(failure is TorrentStoppedException, "ended as $failure")
+            }
+        } finally {
+            transport.close()
+            tracker.stop()
         }
     }
 }

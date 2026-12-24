@@ -46,12 +46,16 @@ class AttachmentSenderJvmTest {
             seeded += torrentFile to webSeeds
             return ""
         }
+        val unseeded = mutableListOf<String>()
+        override suspend fun unseed(infoHashHex: String) {
+            unseeded += infoHashHex
+        }
     }
 
-    private class Queued(val text: String, val kind: Kind, val tags: Array<Array<String>>)
+    private class Queued(val text: String, val kind: Kind, val tags: Array<Array<String>>, val replyTo: AttachmentReply? = null)
 
     /** Queues the message, and records its attachments into [attachments] as the repository does, in one go. */
-    private class Chat(val attachments: Attachments = Attachments()) : ChatRepository by ChatRepository.NO_OP_CHAT_REPOSITORY {
+    private class Chat(val attachments: Attachments = Attachments(), val fails: Boolean = false) : ChatRepository by ChatRepository.NO_OP_CHAT_REPOSITORY {
         val queued = mutableListOf<Queued>()
         override suspend fun sendAttachmentMessage(
             text: String,
@@ -59,9 +63,13 @@ class AttachmentSenderJvmTest {
             messageType: Kind,
             extraTags: Array<Array<String>>,
             attachments: List<ChatAttachment>,
+            replyToEventId: HexKey?,
+            replyToMessageId: Long?,
+            threadRootEventId: HexKey?,
         ): HexKey {
+            if (fails) error("the queue is full")
             val id = "e".repeat(64)
-            queued += Queued(text, messageType, extraTags)
+            queued += Queued(text, messageType, extraTags, AttachmentReply(replyToEventId, replyToMessageId, threadRootEventId))
             attachments.forEach { this.attachments.upsert(it.copy(messageEventId = id)) }
             return id
         }
@@ -76,6 +84,15 @@ class AttachmentSenderJvmTest {
         override suspend fun getInDeletedRooms() = emptyList<ChatAttachment>()
         override suspend fun countByCiphertext(ciphertextSha256: String) = rows.count { it.ciphertextSha256 == ciphertextSha256 }
         override suspend fun countByLocalPath(localPath: String) = rows.count { it.localPath == localPath }
+        override suspend fun countOthersByCiphertext(ciphertextSha256: String, messageEventId: HexKey, position: Int) =
+            rows.count { it.ciphertextSha256 == ciphertextSha256 && !(it.messageEventId == messageEventId && it.position == position) }
+        override suspend fun countOthersByLocalPath(localPath: String, messageEventId: HexKey, position: Int) =
+            rows.count { it.localPath == localPath && !(it.messageEventId == messageEventId && it.position == position) }
+        override suspend fun countOthersByInfoHash(infoHash: String, messageEventId: HexKey, position: Int) =
+            rows.count { it.infoHash == infoHash && !(it.messageEventId == messageEventId && it.position == position) }
+        override suspend fun markRemovalStarted(messageEventId: HexKey, position: Int, at: Instant) = 0
+        override suspend fun getRemovalStarted() = emptyList<ChatAttachment>()
+        override suspend fun setMessageExpiry(messageEventId: HexKey, position: Int, messageExpiresAt: Instant?, seedingEndsAt: Instant?) = Unit
         override suspend fun getByMessage(messageEventId: HexKey) = rows.filter { it.messageEventId == messageEventId }
         override suspend fun getByInfoHash(infoHash: String) = rows.filter { it.infoHash == infoHash }
         override suspend fun getSeeding(now: Instant) = rows
@@ -206,5 +223,30 @@ class AttachmentSenderJvmTest {
         assertEquals(AttachmentPlan(false, "https://blossom.example/"), AttachmentPlans.forGroup(policy(MediaLocators.BLOSSOM_V1), null))
         assertNull(AttachmentPlans.forGroup(null, null))
         assertEquals(AttachmentPlan(true, "https://mine.example"), AttachmentPlans.forNip17("https://mine.example"))
+    }
+
+    // --- Found in review -------------------------------------------------------------------
+
+    @Test
+    fun `a file keeps the place its message would have - its reply and its thread`() = runBlocking {
+        val chat = Chat()
+        val replyTo = AttachmentReply(eventId = "a".repeat(64), messageId = 7, threadRootEventId = "b".repeat(64))
+        sender(Seeder(), chat).send(
+            room(), OutgoingFile(photo, "photo.bin", "application/octet-stream"), "",
+            mediaSecret, policy(MediaLocators.WEBTORRENT_V1, MediaLocators.BLOSSOM_V1), messageExpiresAt = null, replyTo = replyTo,
+        )
+        assertEquals(replyTo, chat.queued.single().replyTo)
+    }
+
+    @Test
+    fun `a message that could not be queued takes back its torrent`() = runBlocking<Unit> {
+        val seeder = Seeder()
+        kotlin.test.assertFailsWith<IllegalStateException> {
+            sender(seeder, Chat(fails = true)).send(
+                room(), OutgoingFile(photo, "photo.bin", "application/octet-stream"), "",
+                mediaSecret, policy(MediaLocators.WEBTORRENT_V1, MediaLocators.BLOSSOM_V1), messageExpiresAt = null,
+            )
+        }
+        assertEquals(1, seeder.unseeded.size, "a torrent for a message never sent is still seeded")
     }
 }

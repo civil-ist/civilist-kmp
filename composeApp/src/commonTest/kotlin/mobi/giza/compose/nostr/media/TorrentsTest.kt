@@ -57,7 +57,7 @@ class TorrentsTest {
     }
 
     @Test
-    fun `the torrent names no tracker, is not private, and hides the filename`() {
+    fun `the torrent names no tracker - is not private - and hides the filename`() {
         @Suppress("UNCHECKED_CAST")
         val file = Bencode.decode(Torrents.build(ciphertext, sha256(ciphertext)).bytes) as Map<String, Any>
         assertEquals(setOf("info"), file.keys)
@@ -69,7 +69,7 @@ class TorrentsTest {
     }
 
     @Test
-    fun `a magnet URI names only the infohash, and reads back`() {
+    fun `a magnet URI names only the infohash - and reads back`() {
         val torrent = Torrents.build(ciphertext, sha256(ciphertext))
         assertEquals("magnet:?xt=urn:btih:d54c6fd2d929b4b17310323aec5d2c149dfc4b6e", torrent.magnetUri)
         assertContentEquals(torrent.infoHash, Torrents.infoHashOf(torrent.magnetUri))

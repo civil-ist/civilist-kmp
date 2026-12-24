@@ -38,6 +38,7 @@ object ThumbHash {
 
     /** The width over the height the hash was made from, roughly: what to reserve before anything is drawn. */
     fun approximateAspectRatio(hash: ByteArray): Float {
+        require(hash.size >= 5)
         val header = hash[3].u()
         val hasAlpha = hash[2].u() and 0x80 != 0
         val isLandscape = hash[4].u() and 0x80 != 0
@@ -46,8 +47,13 @@ object ThumbHash {
         return lx.toFloat() / ly
     }
 
-    /** [hash] drawn, at most 32 pixels on its longer side; null when it is too short to be one. */
+    /**
+     * [hash] drawn, at most 32 pixels on its longer side; null when it is too short to be one, or
+     * when its header says a side of nothing. A peer writes the hash, and a header whose layout
+     * nibble is 0 makes a ratio of 0 or infinity, which would draw a bitmap of no pixels.
+     */
     fun toRgba(hash: ByteArray): Image? = runCatching { decodeOrThrow(hash) }.getOrNull()
+        ?.takeIf { it.width > 0 && it.height > 0 && it.width <= 32 && it.height <= 32 && it.rgba.size == it.width * it.height * 4 }
 
     private fun decodeOrThrow(hash: ByteArray): Image {
         require(hash.size >= 5)

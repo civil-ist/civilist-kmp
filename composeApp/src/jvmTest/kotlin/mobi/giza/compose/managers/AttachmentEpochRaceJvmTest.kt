@@ -143,8 +143,8 @@ class AttachmentEpochRaceJvmTest {
     }
 
     /** The relay's OK on the newest commit the app put on the wire, which the stand-in then applies: the epoch moves. */
-    private suspend fun aCommitLands() {
-        chatRepository.promoteMember(room(), member.hex)
+    private suspend fun aCommitLands(commit: suspend () -> Unit = { chatRepository.promoteMember(room(), member.hex) }) {
+        commit()
         val event = db.nostrEventDao().getMLSGroupEvents(since = Instant.fromEpochSeconds(0), limit = 50)
             .filter { it.kind == GroupEvent.KIND }
             .filter { db.marmotCommitResultDao().getMarmotCommitRequestById(it.id) != null }
@@ -223,5 +223,37 @@ class AttachmentEpochRaceJvmTest {
 
         assertNull(rekeyer.rekey(id))
         assertNotNull(db.marmotInnerEventDao().getById(id))
+    }
+
+    // --- Found in review -------------------------------------------------------------------
+
+    @Test
+    fun `a message that goes out takes the expiry it went out with`() = runBlocking<Unit> {
+        roomWithMember()
+        val id = sendFile()
+        sendQueued(id)
+
+        val wire = db.nostrEventDao().getNostrEventById(db.marmotInnerEventDao().getById(id)!!.marmotGroupEventId!!)!!
+        val attachment = db.chatAttachmentDao().getByMessage(id).single()
+        assertEquals(
+            mobi.giza.compose.nostr.media.MediaLifetimes.seedingEndsAt(wire.createdAt.epochSeconds, null),
+            attachment.seedingEndsAt?.epochSeconds,
+            "the seeding end is still the one made when the file was written",
+        )
+    }
+
+    @Test
+    fun `re-keying obeys the group's policy as it now stands`() = runBlocking<Unit> {
+        roomWithMember()
+        val id = sendFile()
+        // The commit that moves the epoch is the one that turns peer-to-peer files off.
+        aCommitLands { chatRepository.setPeerToPeerFiles(room(), allowed = false) }
+        assertFailsWith<AttachmentEpochMovedException> { sendQueued(id) }
+
+        // No server to copy to, and the torrent no longer allowed: nowhere to go, so nothing is
+        // queued in place of the first, rather than a message carrying a locator the group refuses.
+        assertFailsWith<IllegalStateException> { rekeyer.rekey(id) }
+        assertNotNull(db.marmotInnerEventDao().getById(id))
+        assertNull(db.marmotInnerEventDao().getById(id)!!.marmotGroupEventId)
     }
 }

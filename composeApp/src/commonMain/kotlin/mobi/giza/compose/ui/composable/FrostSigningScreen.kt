@@ -140,6 +140,7 @@ import mobi.giza.compose.ui.theme.spacing
 import mobi.giza.compose.ui.view.model.FrostSigningViewModel
 import mobi.giza.compose.ui.view.state.FrostSigningUIState
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.marmot.groups.currentGroupState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import org.jetbrains.compose.resources.stringResource
 
@@ -269,6 +270,7 @@ fun FrostSigningScreen(
                             signsAs = state.signsAs,
                             signsAsPubKey = state.signsAsPubKey,
                             nip34Previews = state.nip34Previews,
+                            currentMediaPolicy = { state.localChatRoom.chatRoom.toMlsGroup()?.currentGroupState()?.encryptedMedia },
                             onRefreshNip34 = { frostSigningViewModel.refreshNip34Context() },
                             onRawInspectionVisibilityChanged = { eventId, visible ->
                                 if (visible) visibleRawInspectionIds[eventId] = true
@@ -556,6 +558,8 @@ private fun WhatIsBeingSigned(
     signsAs: String? = null,
     signsAsPubKey: HexKey? = null,
     nip34Previews: Map<HexKey, Nip34RepositoryState.Nip34SigningPreview> = emptyMap(),
+    /** The group's media policy as it stands, for a change to it to be said as on or off. */
+    currentMediaPolicy: (() -> com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2?)? = null,
     onRefreshNip34: () -> Unit = {},
     onRawInspectionVisibilityChanged: (HexKey, Boolean) -> Unit = { _, _ -> },
     onNotify: (String) -> Unit = {},
@@ -604,6 +608,7 @@ private fun WhatIsBeingSigned(
 
             OneThingBeingSigned(
                 event = event,
+                currentMediaPolicy = currentMediaPolicy,
                 nip34Preview = nip34Previews[event.id],
                 onRefreshNip34 = onRefreshNip34,
                 onRawInspectionVisibilityChanged = onRawInspectionVisibilityChanged,
@@ -636,12 +641,13 @@ internal fun fullTagText(tag: List<String>): String = JsonArray(tag.map(::JsonPr
 @Composable
 private fun OneThingBeingSigned(
     event: Event,
+    currentMediaPolicy: (() -> com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2?)? = null,
     nip34Preview: Nip34RepositoryState.Nip34SigningPreview? = null,
     onRefreshNip34: () -> Unit = {},
     onRawInspectionVisibilityChanged: (HexKey, Boolean) -> Unit = { _, _ -> },
     onNotify: (String) -> Unit = {},
 ) {
-    val summary = ProposedEvent.summarize(event)
+    val summary = ProposedEvent.summarize(event, currentMediaPolicy = currentMediaPolicy)
     val inspection = remember(event.id) { ProposedEvent.inspect(event) }
     val hasStructuredNip34 = nip34Preview != null
     val mandatoryRaw = if (event.kind == Nip34RepositoryState.KIND_REPO_STATE) {

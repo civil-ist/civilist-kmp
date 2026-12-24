@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 71,
-    "identityHash": "abe4d06163f85d817d933449c2728396",
+    "identityHash": "9a6f214fc2a604f0eeee1bc6fc5978da",
     "entities": [
       {
         "tableName": "BroadcastNostrEventReceipt",
@@ -917,7 +917,7 @@
       },
       {
         "tableName": "ChatAttachment",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`messageEventId` TEXT NOT NULL, `position` INTEGER NOT NULL, `chatRoomId` TEXT NOT NULL, `isOwn` INTEGER NOT NULL, `scheme` TEXT NOT NULL, `mediaType` TEXT NOT NULL, `filename` TEXT NOT NULL, `plaintextSha256` TEXT NOT NULL, `ciphertextSha256` TEXT NOT NULL, `nonceHex` TEXT NOT NULL, `dim` TEXT, `thumbhash` TEXT, `epoch` INTEGER, `infoHash` TEXT, `torrentFile` BLOB, `blossomUrl` TEXT, `blossomUploadKeyHex` TEXT, `blossomFailed` INTEGER NOT NULL, `localPath` TEXT, `state` TEXT NOT NULL, `sentAt` INTEGER NOT NULL, `seedingEndsAt` INTEGER, `messageExpiresAt` INTEGER, PRIMARY KEY(`messageEventId`, `position`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`messageEventId` TEXT NOT NULL, `position` INTEGER NOT NULL, `chatRoomId` TEXT NOT NULL, `isOwn` INTEGER NOT NULL, `scheme` TEXT NOT NULL, `mediaType` TEXT NOT NULL, `filename` TEXT NOT NULL, `plaintextSha256` TEXT NOT NULL, `ciphertextSha256` TEXT NOT NULL, `nonceHex` TEXT NOT NULL, `dim` TEXT, `thumbhash` TEXT, `epoch` INTEGER, `infoHash` TEXT, `torrentFile` BLOB, `blossomUrl` TEXT, `blossomUploadKeyHex` TEXT, `blossomServer` TEXT, `removalStartedAt` INTEGER, `blossomFailed` INTEGER NOT NULL, `localPath` TEXT, `state` TEXT NOT NULL, `sentAt` INTEGER NOT NULL, `seedingEndsAt` INTEGER, `messageExpiresAt` INTEGER, PRIMARY KEY(`messageEventId`, `position`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "messageEventId",
@@ -1013,6 +1013,16 @@
             "fieldPath": "blossomUploadKeyHex",
             "columnName": "blossomUploadKeyHex",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "blossomServer",
+            "columnName": "blossomServer",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "removalStartedAt",
+            "columnName": "removalStartedAt",
+            "affinity": "INTEGER"
           },
           {
             "fieldPath": "blossomFailed",
@@ -9103,7 +9113,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'abe4d06163f85d817d933449c2728396')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9a6f214fc2a604f0eeee1bc6fc5978da')"
     ]
   }
 }

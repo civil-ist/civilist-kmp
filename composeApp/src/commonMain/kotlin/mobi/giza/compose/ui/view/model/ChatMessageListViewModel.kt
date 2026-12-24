@@ -1,5 +1,7 @@
 package mobi.giza.compose.ui.view.model
 
+import com.vitorpamplona.marmot.groups.currentGroupState
+
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.input.TextFieldState
@@ -74,7 +76,7 @@ class ChatMessageListViewModel(
     var isSendingFile: Boolean by mutableStateOf(false)
         private set
 
-    /** Whether files can be sent here: they run, and the room is still open to messages. */
+    /** Whether files can be sent from this screen: they run in this build, for this identity. */
     val canSendFiles: Boolean get() = transfers != null
 
     /**
@@ -534,7 +536,7 @@ class ChatMessageListViewModel(
                             } else {
                                 local.items.firstNotNullOfOrNull { item ->
                                     Event.fromJsonOrNull(item.unsignedEventJson)
-                                        ?.let { ProposedEvent.summarize(it) }
+                                        ?.let { ProposedEvent.summarize(it, currentMediaPolicy = { localChatRoom.chatRoom.toMlsGroup()?.currentGroupState()?.encryptedMedia }) }
                                 }
                             },
                             eventCount = local.items.size
@@ -718,18 +720,37 @@ class ChatMessageListViewModel(
      * Sends [file] with what is in the composer as its caption. [onDone] gets null once it is
      * queued, or the reason it could not be sent.
      */
-    fun sendFile(file: mobi.giza.compose.nostr.media.OutgoingFile, textFieldState: TextFieldState, onDone: (String?) -> Unit) {
+    fun sendFile(
+        file: mobi.giza.compose.nostr.media.OutgoingFile,
+        textFieldState: TextFieldState,
+        /** The thread it is sent in, from the thread's own composer; null in the room's. */
+        threadRootEventId: HexKey? = null,
+        onDone: (String?) -> Unit,
+    ) {
         val transfers = transfers ?: return onDone(null)
         if (isSendingFile) return
+        // A file is keyed for the whole group (encrypted-media-v2), so one sent to one member
+        // would be one every member can open: it is refused rather than sent where it was not
+        // meant to go.
+        if (threadRootEventId == null && directMessageRecipient != null) return onDone(FILES_ARE_NOT_PRIVATE)
+        val replyTarget = if (threadRootEventId == null) replyingToMessage else null
+        val replyTo = mobi.giza.compose.nostr.media.AttachmentReply(
+            eventId = replyTarget?.let { ChatReactions.targetEventIdFor(it.chatMessage) },
+            messageId = replyTarget?.chatMessage?.id,
+            threadRootEventId = threadRootEventId?.let { ChatThreads.normalizeEventIdOrNull(it) },
+        ).takeIf { it.eventId != null || it.threadRootEventId != null }
         isSendingFile = true
         val caption = textFieldState.text.toString().trim()
         viewModelScope.launch(Dispatchers.IO) {
-            val failure = runCatching { transfers.send(localChatRoom, file, caption) }
+            val failure = runCatching { transfers.send(localChatRoom, file, caption, replyTo) }
                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else logger.w(throwable = it) { "Could not send a file" } }
                 .exceptionOrNull()
             withContext(Dispatchers.Main) {
                 isSendingFile = false
-                if (failure == null) textFieldState.clearText()
+                if (failure == null) {
+                    textFieldState.clearText()
+                    if (replyTarget != null && replyingToMessage?.chatMessage?.id == replyTarget.chatMessage.id) replyingToMessage = null
+                }
                 onDone(failure?.let { it.message ?: it::class.simpleName ?: "Unknown error" })
             }
         }
@@ -976,6 +997,9 @@ class ChatMessageListViewModel(
 
     companion object {
         const val TAG = "ChatMessageListViewModel"
+
+        /** Why a file cannot go to one member: a reason, as a send's failure is. */
+        const val FILES_ARE_NOT_PRIVATE = "a file cannot be sent privately to one member yet"
 
         /** How often the screen asks the engine how its transfers are going. */
         private const val TRANSFER_POLL_MILLIS = 2_000L

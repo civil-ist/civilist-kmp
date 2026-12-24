@@ -5,6 +5,10 @@ import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nipB7Blossom.BlossomAuthorizationEvent
 import io.ktor.client.HttpClient
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.plugins.timeout
+import io.ktor.client.plugins.pluginOrNull
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.delete
 import io.ktor.client.request.header
 import io.ktor.client.request.put
@@ -34,8 +38,13 @@ class BlossomUploader(
     /** For tests against a local server only; a real server is always `https`. */
     private val allowLoopbackCleartext: Boolean = false,
 ) {
-    /** A copy on a server: [url] goes in the `blossom-v1` locator, [uploadKeyHex] into [mobi.giza.compose.database.model.ChatAttachment]. */
-    data class Uploaded(val url: String, val uploadKeyHex: String)
+    /**
+     * A copy on a server: [url] goes in the `blossom-v1` locator, and [server] and [uploadKeyHex]
+     * into [mobi.giza.compose.database.model.ChatAttachment], to delete it from where it was put.
+     * The descriptor's [url] may name another host, a CDN in front of the server, and is not
+     * where a delete goes.
+     */
+    data class Uploaded(val url: String, val uploadKeyHex: String, val server: String)
 
     class UploadFailed(message: String) : Exception(message)
 
@@ -52,6 +61,7 @@ class BlossomUploader(
             expiration = nowSeconds() + AUTH_LIFETIME_SECONDS,
         )
         val response = http.put("$root/upload") {
+            transferTimeout()
             header(HttpHeaders.Authorization, auth.toAuthorizationHeader())
             contentType(ContentType.Application.OctetStream)
             setBody(ciphertext)
@@ -64,7 +74,7 @@ class BlossomUploader(
         if (returnedHash?.lowercase() != hash) throw UploadFailed("$root stored a different blob: $returnedHash")
         val url = descriptor["url"]?.jsonPrimitive?.contentOrNull ?: "$root/$hash"
         requireAllowed(url)
-        return Uploaded(url, key.privKey!!.toHexKey())
+        return Uploaded(url, key.privKey!!.toHexKey(), root)
     }
 
     /** Deletes the copy at [server] (BUD-02 `DELETE /<sha256>`), with the key that uploaded it. Whether the server agreed. */
@@ -80,6 +90,11 @@ class BlossomUploader(
         return runCatching {
             http.delete("$root/$ciphertextSha256Hex") { header(HttpHeaders.Authorization, auth.toAuthorizationHeader()) }.status.isSuccess()
         }.getOrDefault(false)
+    }
+
+    /** A file of up to the auto-fetch limit takes longer than a page: the request may run this long. */
+    private fun HttpRequestBuilder.transferTimeout() {
+        if (http.pluginOrNull(HttpTimeout) != null) timeout { requestTimeoutMillis = TRANSFER_TIMEOUT_MILLIS }
     }
 
     private fun serverRoot(server: String): String {
@@ -98,6 +113,9 @@ class BlossomUploader(
     private companion object {
         /** Some servers refuse a token that lives longer than a minute (quartz notes Buzz's strict mode). */
         const val AUTH_LIFETIME_SECONDS = 60L
+
+        /** A whole transfer of a file Giza sends or fetches, at most 25 MB. */
+        const val TRANSFER_TIMEOUT_MILLIS = 120_000L
         val json = Json { ignoreUnknownKeys = true }
     }
 }

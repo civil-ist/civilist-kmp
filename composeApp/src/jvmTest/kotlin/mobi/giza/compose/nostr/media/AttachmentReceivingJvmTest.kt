@@ -46,6 +46,15 @@ class AttachmentReceivingJvmTest {
         override suspend fun getInDeletedRooms() = emptyList<ChatAttachment>()
         override suspend fun countByCiphertext(ciphertextSha256: String) = rows.count { it.ciphertextSha256 == ciphertextSha256 }
         override suspend fun countByLocalPath(localPath: String) = rows.count { it.localPath == localPath }
+        override suspend fun countOthersByCiphertext(ciphertextSha256: String, messageEventId: HexKey, position: Int) =
+            rows.count { it.ciphertextSha256 == ciphertextSha256 && !(it.messageEventId == messageEventId && it.position == position) }
+        override suspend fun countOthersByLocalPath(localPath: String, messageEventId: HexKey, position: Int) =
+            rows.count { it.localPath == localPath && !(it.messageEventId == messageEventId && it.position == position) }
+        override suspend fun countOthersByInfoHash(infoHash: String, messageEventId: HexKey, position: Int) =
+            rows.count { it.infoHash == infoHash && !(it.messageEventId == messageEventId && it.position == position) }
+        override suspend fun markRemovalStarted(messageEventId: HexKey, position: Int, at: Instant) = 0
+        override suspend fun getRemovalStarted() = emptyList<ChatAttachment>()
+        override suspend fun setMessageExpiry(messageEventId: HexKey, position: Int, messageExpiresAt: Instant?, seedingEndsAt: Instant?) = Unit
         override suspend fun getByMessage(messageEventId: HexKey) = rows
         override suspend fun getByInfoHash(infoHash: String) = rows
         override suspend fun getSeeding(now: Instant) = rows
@@ -162,5 +171,65 @@ class AttachmentReceivingJvmTest {
             .fetch(record, context(AttachmentKeys.Group(listOf(secret)), allowed = setOf(MediaLocators.BLOSSOM_V1)))
         assertEquals(ChatAttachment.State.AVAILABLE, state)
         assertTrue(!torrentTried)
+    }
+
+    // --- Found in review -------------------------------------------------------------------
+
+    @Test
+    fun `a peer-named URL to a private host - or not over https - is dropped as it is recorded`() {
+        val sent = AttachmentCrypto.encryptForGroup(photo, secret, "image/jpeg", "photo.jpg")
+        listOf(
+            "http://blossom.example/x", "https://127.0.0.1/x", "https://localhost/x", "https://10.0.0.5/x",
+            "https://192.168.1.1/x", "https://[::1]/x", "https://user:pass@blossom.example/x",
+        ).forEach { url ->
+            val tags = arrayOf(sent.imetaTag(MediaLocators.forSending(null, url)))
+            val record = AttachmentRecords.fromGroupMessage("e".repeat(64), "c".repeat(64), tags, epoch = 7, sentAt = sentAt).single()
+            assertNull(record.blossomUrl, "kept $url")
+        }
+    }
+
+    @Test
+    fun `a torrent that fails falls back to Blossom - gives libtorrent no web seeds - and is stopped`() = runBlocking {
+        val (record, ciphertext) = groupAttachment()
+        val seeder = Seeder(); val attachments = Attachments()
+        val seedsGiven = mutableListOf<List<String>>()
+        val stopped = mutableListOf<String>()
+        val state = AttachmentFetcher(
+            seeder = seeder,
+            fetchTorrent = { _, _, webSeeds -> seedsGiven += webSeeds; throw TorrentTooLargeException("x", 99, 1) },
+            httpGet = { url -> if (url == record.blossomUrl) ciphertext else null },
+            readFile = { files[it] },
+            writeFile = { path, bytes -> files[path] = bytes },
+            directory = "/media",
+            attachments = attachments,
+            torrentTimeout = 200.milliseconds,
+            now = { sentAt },
+            stopTorrent = { stopped += it },
+        ).fetch(record, context(AttachmentKeys.Group(listOf(secret))))
+
+        assertEquals(ChatAttachment.State.AVAILABLE, state)
+        assertEquals(listOf(emptyList()), seedsGiven, "a peer's URL went to libtorrent as a web seed")
+        assertEquals(listOf(record.infoHash), stopped, "the torrent given up on was left in the session")
+    }
+
+    @Test
+    fun `a torrent that times out is stopped too - so a retry starts clean`() = runBlocking {
+        val (record, _) = groupAttachment()
+        val stopped = mutableListOf<String>()
+        val state = AttachmentFetcher(
+            seeder = Seeder(),
+            fetchTorrent = { _, _, _ -> kotlinx.coroutines.awaitCancellation() },
+            httpGet = { null },
+            readFile = { files[it] },
+            writeFile = { path, bytes -> files[path] = bytes },
+            directory = "/media",
+            attachments = Attachments(),
+            torrentTimeout = 100.milliseconds,
+            now = { sentAt },
+            stopTorrent = { stopped += it },
+        ).fetch(record, context(AttachmentKeys.Group(listOf(secret))))
+
+        assertEquals(ChatAttachment.State.UNAVAILABLE, state)
+        assertEquals(listOf(record.infoHash), stopped)
     }
 }

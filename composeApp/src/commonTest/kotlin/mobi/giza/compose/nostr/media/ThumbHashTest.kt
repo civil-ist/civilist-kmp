@@ -49,7 +49,7 @@ class ThumbHashTest {
     }
 
     @Test
-    fun `the same hash reads unpadded, and as hex`() {
+    fun `the same hash reads unpadded - and as hex`() {
         val vector = vectors[1]
         val bytes = Base64.decode(vector.hash)
         listOf(vector.hash.trimEnd('='), bytes.toHexKey()).forEach { text ->
@@ -69,6 +69,14 @@ class ThumbHashTest {
         listOf("", "   ", "!!!!", "AAAA", "x".repeat(200)).forEach { assertNull(ThumbHash.decode(it), it) }
         // A header promising more coefficients than it carries.
         assertNull(ThumbHash.toRgba(Base64.decode(vectors[0].hash).copyOf(8)))
+    }
+
+    /** Found in review: a layout nibble of 0 made a ratio of 0 or infinity, and a bitmap of no pixels. */
+    @Test
+    fun `a header that says a side of nothing draws nothing`() {
+        assertNull(ThumbHash.toRgba(ByteArray(25)), "portrait with no width")
+        assertNull(ThumbHash.toRgba(ByteArray(25).also { it[4] = 0x80.toByte() }), "landscape with no height")
+        assertNull(ThumbHash.decode(Base64.encode(ByteArray(25))))
     }
 
     // --- The encoder ----------------------------------------------------------------------
@@ -104,14 +112,14 @@ class ThumbHashTest {
     }
 
     @Test
-    fun `what it encodes decodes again, the same shape`() {
+    fun `what it encodes decodes again - the same shape`() {
         val hash = ThumbHash.encode(100, 60, pattern(100, 60, alpha = false))
         val image = assertNotNull(ThumbHash.decode(ThumbHash.toText(hash)))
         assertEquals(32 to 18, image.width to image.height)
     }
 
     @Test
-    fun `an image too large to encode, or the wrong number of bytes, is refused`() {
+    fun `an image too large to encode - or the wrong number of bytes - is refused`() {
         kotlin.test.assertFailsWith<IllegalArgumentException> { ThumbHash.encode(101, 10, ByteArray(101 * 10 * 4)) }
         kotlin.test.assertFailsWith<IllegalArgumentException> { ThumbHash.encode(10, 10, ByteArray(10)) }
     }

@@ -30,7 +30,7 @@ class MediaLocatorsTest {
     )
 
     @Test
-    fun `the torrent locator comes first, and the imeta tag round trips through marmot-kmp`() {
+    fun `the torrent locator comes first - and the imeta tag round trips through marmot-kmp`() {
         val locators = MediaLocators.forSending(infoHash, blossomUrl)
         assertEquals(listOf(MediaLocators.WEBTORRENT_V1, MediaLocators.BLOSSOM_V1), locators.map { it.kind })
 
@@ -45,14 +45,14 @@ class MediaLocatorsTest {
     }
 
     @Test
-    fun `an attachment needs a torrent, a Blossom copy, or both`() {
+    fun `an attachment needs a torrent - a Blossom copy - or both`() {
         assertEquals(1, MediaLocators.forSending(infoHash, null).size)
         assertEquals(1, MediaLocators.forSending(null, blossomUrl).size)
         assertFailsWith<IllegalArgumentException> { MediaLocators.forSending(null, null) }
     }
 
     @Test
-    fun `a White Noise tag with only Blossom has no torrent, and is fetched from Blossom`() {
+    fun `a White Noise tag with only Blossom has no torrent - and is fetched from Blossom`() {
         val whiteNoise = reference(listOf(MediaLocatorV2(MediaLocators.BLOSSOM_V1, blossomUrl)))
         assertNull(MediaLocators.infoHashOf(whiteNoise))
         assertEquals(
@@ -62,7 +62,7 @@ class MediaLocatorsTest {
     }
 
     @Test
-    fun `the fetch order is torrent with web seeds, then Blossom, then the group's fallback`() {
+    fun `the fetch order is torrent with web seeds - then Blossom - then the group's fallback`() {
         val both = reference(MediaLocators.forSending(infoHash, blossomUrl))
         val order = MediaSources.fetchOrder(
             both,
@@ -81,7 +81,7 @@ class MediaLocatorsTest {
     }
 
     @Test
-    fun `a locator kind the group has not allowed is skipped, and a NIP-17 room allows every kind`() {
+    fun `a locator kind the group has not allowed is skipped - and a NIP-17 room allows every kind`() {
         val torrentOnly = reference(MediaLocators.forSending(infoHash, null))
         assertEquals(emptyList(), MediaSources.fetchOrder(torrentOnly, setOf(MediaLocators.BLOSSOM_V1), emptyList()))
         assertEquals(
@@ -91,13 +91,13 @@ class MediaLocatorsTest {
     }
 
     @Test
-    fun `a kind-15 message's content is the Blossom URL when there is one, else the magnet`() {
+    fun `a kind-15 message's content is the Blossom URL when there is one - else the magnet`() {
         assertEquals(blossomUrl, MediaLocators.nip17ContentUrl(infoHash, blossomUrl))
         assertEquals(Torrents.magnetUri(infoHash), MediaLocators.nip17ContentUrl(infoHash, null))
     }
 
     @Test
-    fun `seeding ends at the message's expiry or the cap, whichever is first`() {
+    fun `seeding ends at the message's expiry or the cap - whichever is first`() {
         val sentAt = 1_800_000_000L
         assertEquals(sentAt + DAY, MediaLifetimes.seedingEndsAt(sentAt, sentAt + DAY))
         assertEquals(sentAt + MediaLifetimes.SEEDING_CAP_SECONDS, MediaLifetimes.seedingEndsAt(sentAt, null))

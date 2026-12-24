@@ -491,6 +491,9 @@ interface ChatRepository {
         messageType: Kind,
         extraTags: Array<Array<String>>,
         attachments: List<mobi.giza.compose.database.model.ChatAttachment> = emptyList(),
+        replyToEventId: HexKey? = null,
+        replyToMessageId: Long? = null,
+        threadRootEventId: HexKey? = null,
     ): HexKey = throw UnsupportedOperationException("this repository cannot send attachments")
 
     /** As above, with the link preview made while it was written. docs/link-previews.md, Phase 5. */

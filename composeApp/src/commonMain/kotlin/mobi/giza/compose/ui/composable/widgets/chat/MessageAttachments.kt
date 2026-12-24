@@ -52,6 +52,7 @@ import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.could_not_save_file
 import mobi.giza.compose.resources.file_did_not_match
 import mobi.giza.compose.resources.file_fetching
+import mobi.giza.compose.resources.file_not_in_this_version
 import mobi.giza.compose.resources.file_peers_connected
 import mobi.giza.compose.resources.file_saved
 import mobi.giza.compose.resources.file_server_copy
@@ -81,6 +82,8 @@ internal fun MessageAttachments(
     read: suspend (ChatAttachment) -> ByteArray?,
     onRetry: (ChatAttachment) -> Unit,
     modifier: Modifier = Modifier,
+    /** Whether files are fetched in this build: with the feature off, nothing will fetch one. */
+    transfersRun: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     val notify = rememberNotifier(scope)
@@ -102,6 +105,7 @@ internal fun MessageAttachments(
         attachments.forEach { attachment ->
             AttachmentItem(
                 attachment = attachment,
+                transfersRun = transfersRun,
                 progress = attachment.infoHash?.let { progress[it] },
                 read = read,
                 onRetry = { onRetry(attachment) },
@@ -120,6 +124,7 @@ internal fun MessageAttachments(
 @Composable
 private fun AttachmentItem(
     attachment: ChatAttachment,
+    transfersRun: Boolean,
     progress: TorrentProgress?,
     read: suspend (ChatAttachment) -> ByteArray?,
     onRetry: () -> Unit,
@@ -139,7 +144,10 @@ private fun AttachmentItem(
                     if (attachment.mediaType.startsWith("image/")) ImagePreview(attachment, read)
                     FileRow(attachment, onSave)
                 }
-                ChatAttachment.State.PENDING, ChatAttachment.State.FETCHING -> {
+                ChatAttachment.State.PENDING, ChatAttachment.State.FETCHING -> if (!transfersRun) {
+                    if (attachment.mediaType.startsWith("image/")) ThumbHashPreview(attachment)
+                    StatusRow(Icons.Default.CloudOff, stringResource(Res.string.file_not_in_this_version), attachment.filename)
+                } else {
                     if (attachment.mediaType.startsWith("image/")) ThumbHashPreview(attachment)
                     StatusRow(Icons.Default.HourglassEmpty, stringResource(Res.string.file_fetching), attachment.filename)
                     val total = progress?.bytesTotal ?: 0L
@@ -196,8 +204,11 @@ private fun ImagePreview(attachment: ChatAttachment, read: suspend (ChatAttachme
 @Composable
 private fun ThumbHashPreview(attachment: ChatAttachment) {
     val thumbhash = attachment.thumbhash ?: return
-    val preview = remember(thumbhash) { ThumbHash.decode(thumbhash)?.toImageBitmap() } ?: return
-    val ratio = remember(attachment.dim, preview) { aspectRatioOf(attachment.dim) ?: (preview.width.toFloat() / preview.height) }
+    // A hint from a peer: one that does not decode, or will not draw, draws nothing.
+    val preview = remember(thumbhash) { runCatching { ThumbHash.decode(thumbhash)?.toImageBitmap() }.getOrNull() } ?: return
+    val ratio = remember(attachment.dim, preview) {
+        (aspectRatioOf(attachment.dim) ?: (preview.width.toFloat() / preview.height)).takeIf { it.isFinite() && it > 0f }
+    } ?: return
     Image(
         bitmap = preview,
         contentDescription = Decorative,

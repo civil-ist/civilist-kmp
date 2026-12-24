@@ -40,7 +40,7 @@ class PeerSignalsTest {
     }
 
     @Test
-    fun `the rumor expires in minutes, and a stamp keeps that expiry`() {
+    fun `the rumor expires in minutes - and a stamp keeps that expiry`() {
         val createdAt = 1_800_000_000L
         val tags = PeerSignals.rumorTags(createdAt)
         assertEquals(createdAt + PeerSignals.LIFETIME_SECONDS, DisappearingMessages.expirationOf(tags, createdAt))

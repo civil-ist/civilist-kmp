@@ -1586,7 +1586,8 @@ private fun LazyListScope.hubSections(
                         val suggestions by remember(room.userPublicKey) {
                             chatRepository.observeBlossomServersOf(room.userPublicKey)
                         }.collectAsState(initial = emptyList())
-                        val http = remember { io.ktor.client.HttpClient() }
+                        // The hardened client: a typed address is anyone's, loopback and the LAN included.
+                        val http = remember { mobi.giza.compose.network.SafeRemoteMediaHttpClient.createBlossomClient() }
                         androidx.compose.runtime.DisposableEffect(http) { onDispose { http.close() } }
                         FileServerDialog(
                             current = fileServer,

@@ -12,11 +12,13 @@ The engine is libtorrent 2.1, through the Kotlin Multiplatform bindings in `libt
 runs in the app's process on every platform. libtorrent finds WebRTC peers only through WebSocket
 trackers, so Giza runs one inside the app on loopback, and that tracker relays offers over Nostr.
 
-Written against `c38186f6` on 2026-12-23. **Partly built**, on `claude/heuristic-bhaskara-f0f284`:
-Phase 0's desk checks and its three build checks, Phases 1 and 2, the engine and tracker of
-Phase 3, and Phase 4's signalling over Nostr, including the DM relay publisher and
-subscription. Phases 5 to 9 are not built. The libtorrent-kmp work is on its `webtorrent-libtorrent-2.1` branch, pushed to
-civil-ist/libtorrent-kmp, which `.gitmodules` tracks until it is merged.
+Written against `c38186f6` on 2026-12-23, and since merged with `giza` at `7e2a1525`. **Built to
+Phase 8**, on `claude/heuristic-bhaskara-f0f284` (civil-ist/giza-kmp#152): Phases 0 to 8, with
+Phase 9's first device runs, on emulators and a phone on one Wi-Fi. Still open: Phase 0's checks
+that need real relays or other networks, a device on another network, and White Noise. The
+libtorrent-kmp work is on its `webtorrent-libtorrent-2.1` branch, pushed to
+civil-ist/libtorrent-kmp, which `.gitmodules` tracks until it is merged. The section [after
+review](#after-review) says what the first review round changed.
 Phase 0 is a set of checks whose answers
 can change the plan.
 
@@ -219,8 +221,10 @@ upload uses BUD-02, with an authorization signed by a throwaway key (quartz's
 `BlossomAuthorizationEvent`), as White Noise does. The Blossom URL then appears twice:
 
 - as the `blossom-v1` locator, for clients that do not speak WebTorrent;
-- as the torrent's web seed. A Giza receiver downloads from peers and the server at the same
-  time, and finishes even when no peer is online.
+- as the torrent's web seed, on the sender's own device, which uploaded it there. A receiver does
+  not give libtorrent a peer-named URL as a web seed: libtorrent would fetch it natively, past the
+  checks every other fetch of one goes through. A receiver fetches from peers first, and from the
+  Blossom copy through those checks if no peer has it (after review).
 
 libtorrent-kmp already wraps web seeds (`AddTorrentParams` and `TorrentHandle` both add a URL
 seed). A web seed needs the server to honour HTTP range requests. libtorrent is a native client,
@@ -945,3 +949,45 @@ OkHttp. libtorrent's own loopback tracker is native and is not affected.
 - **Cellular data and battery,** for receivers who fetch at once and then seed.
 - **The spec moves.** Phase 0 found two generations of the media format in clients that were
   months apart. A spec change after this is built means following it in marmot-kmp and here.
+
+## After review
+
+The first review round (three reviewers, all REQUEST_CHANGES, against `e5d1629c`) found these,
+and this branch now does them. What each reviewer asked is in civil-ist/giza-kmp#152.
+
+- **A peer-named URL is fetched safely.** Every Blossom fetch, upload and delete goes through
+  `SafeRemoteMediaHttpClient.createBlossomClient()`: `https` to public hosts, DNS pinned, redirects
+  checked, a byte ceiling at the auto-fetch limit and timeouts. A `blossom-v1` locator or kind-15
+  URL that is not one is dropped as it is recorded. The server check uses the same client.
+- **The 25 MB limit holds on receive.** A torrent's size is checked in libtorrent's alert pump,
+  when its metadata arrives and again as it finishes; past the limit it is removed with what of it
+  arrived. A Blossom copy is cut off at the limit by the client.
+- **Torrent lifecycle.** A stopped fetch fails with `TorrentStoppedException` rather than a
+  cancellation, which had ended `MediaRuntime`'s fetch loop. A torrent the fetcher gives up on, by
+  timeout, error or size, is stopped before the next source, and any failure of the torrent falls
+  back to Blossom. A fetch of a torrent already in the session waits on it rather than adding it
+  twice.
+- **ThumbHash.** A header whose layout nibble is 0 made a bitmap of no pixels; such a hash now
+  decodes to nothing, and the preview draws nothing for a hint it cannot use.
+- **Deletion.** A room deleted outright is hidden first, its files go while their rows still say
+  where they are, and the room goes once none is left. A file that will not delete keeps its row
+  for the next sweep, and a Blossom server that refuses a delete is asked again for a week. Files
+  being written for an attachment not yet recorded are claimed (`MediaFileClaims`), so the sweeper
+  does not take a file another chat shares under its writer, and files no row names are swept
+  after an hour. A delete goes to the server the copy was uploaded to, kept as
+  `ChatAttachment.blossomServer`, not the host a descriptor's URL names.
+- **A file's message keeps its audience.** A reply and a thread carry to the file's message. A file
+  cannot go privately to one member yet: it is keyed for the whole group, so the composer refuses
+  rather than sending it to everyone.
+- **Expiry follows the message.** A queued group message's files take the expiry it went out with,
+  which a queue or a re-key can make later than when it was written.
+- **A re-key obeys the policy as it stands.** The files encrypted again go where the group's policy
+  now allows, and a file with nowhere to go is not sent with a locator the group refuses.
+- **The signing summary says on or off.** With the group's current policy, the signing screen and
+  the proposal lists say "Turns peer-to-peer files on" or "off".
+- **Smaller ones.** Peer signals older than their lifetime are not acted on, and offers waiting for
+  an answer are bounded. The loopback tracker caps its frames. The sanitizer reads a picture's
+  container off its bytes rather than its stated type, and clears WebP's and GIF's metadata too.
+  A release build shows a file it cannot fetch as such, not as fetching. Test names in common code
+  no longer carry commas, for Kotlin/Native; `giza` has eight of its own.
+

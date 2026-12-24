@@ -8,6 +8,9 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.CancellationException
 import mobi.giza.compose.database.dao.ChatAttachmentDao
 import mobi.giza.compose.database.model.ChatAttachment
 
@@ -40,8 +43,8 @@ class FetchContext(
  * Fetches, checks, decrypts and stores an attachment, then serves it. docs/p2p-media-webtorrent.md,
  * D10 and Phase 6.
  *
- * Sources in D10's order: the torrent, with every Blossom URL beside it as a web seed; then each
- * Blossom URL; then the group's default endpoints. Whatever arrives must hash to the message's
+ * Sources in D10's order: the torrent, from peers; then each Blossom URL; then the group's default
+ * endpoints, these through the hardened client the app fetches remote media with. Whatever arrives must hash to the message's
  * `ciphertext_sha256` before it is decrypted, and decrypt to its `plaintext_sha256`. A receiver
  * that got the file serves it too: libtorrent already seeds a torrent it fetched, and a file that
  * came from Blossom is made into the same torrent (it is deterministic) and seeded when its
@@ -57,6 +60,8 @@ class AttachmentFetcher(
     private val attachments: ChatAttachmentDao,
     private val torrentTimeout: Duration = TORRENT_TIMEOUT,
     private val now: () -> Instant = { kotlin.time.Clock.System.now() },
+    /** Ends a torrent this fetch gave up on, with whatever of it arrived, so a retry starts clean. */
+    private val stopTorrent: suspend (infoHashHex: String) -> Unit = {},
 ) {
     suspend fun fetch(attachment: ChatAttachment, context: FetchContext): ChatAttachment.State {
         attachments.setState(attachment.messageEventId, attachment.position, ChatAttachment.State.FETCHING, null)
@@ -74,14 +79,34 @@ class AttachmentFetcher(
         var ciphertext: ByteArray? = null
         if (torrentAllowed) {
             seeder.register(attachment.infoHash!!, context.sender, context.members)
-            val done = withTimeoutOrNull(torrentTimeout) { fetchTorrent(attachment.infoHash, directory, blossomUrls) }
+            // From peers only. The Blossom URLs are a peer's to name, and libtorrent would fetch a
+            // web seed natively, past the checks every other fetch of one goes through; they are
+            // tried below, through those checks, if the torrent does not come.
+            val done = try {
+                withTimeoutOrNull(torrentTimeout) { fetchTorrent(attachment.infoHash, directory, emptyList()) }
+            } catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                null
+            } catch (_: Throwable) {
+                // An error, a torrent too large to take, or one stopped: the next source is tried.
+                null
+            }
             if (done != null) {
                 ciphertext = readFile("$directory/${attachment.ciphertextSha256}")?.takeIf { matches(attachment, it) }
                 viaTorrent = ciphertext != null
             }
+            if (!viaTorrent) runCatching { stopTorrent(attachment.infoHash) }.onFailure { if (it is CancellationException) throw it }
         }
         if (ciphertext == null) {
-            ciphertext = blossomUrls.firstNotNullOfOrNull { url -> runCatching { httpGet(url) }.getOrNull()?.takeIf { matches(attachment, it) } }
+            ciphertext = blossomUrls.firstNotNullOfOrNull { url ->
+                try {
+                    httpGet(url)?.takeIf { matches(attachment, it) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
+                }
+            }
         }
         if (ciphertext == null) {
             attachments.setState(attachment.messageEventId, attachment.position, ChatAttachment.State.UNAVAILABLE, null)

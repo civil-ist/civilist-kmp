@@ -38,14 +38,14 @@ class PeerSignalWrapsJvmTest {
         assertEquals(createdAt + PeerSignals.LIFETIME_SECONDS, DisappearingMessages.expirationOf(wrap.tags, createdAt))
 
         val opened = PeerSignalWraps.open(wrap, bob)
-        assertEquals(PeerSignalWraps.Opened(alice.pubKey, offer), opened)
+        assertEquals(PeerSignalWraps.Opened(alice.pubKey, offer), opened?.copy(createdAt = null))
     }
 
     @Test
     fun `the stored fallback is a kind-1059 wrap that opens the same way`() = runBlocking {
         val wrap = PeerSignalWraps.wrap(alice, bob.pubKey, offer, createdAt, ephemeral = false)
         assertEquals(GiftWrapEvent.KIND, wrap.kind)
-        assertEquals(PeerSignalWraps.Opened(alice.pubKey, offer), PeerSignalWraps.open(wrap, bob))
+        assertEquals(PeerSignalWraps.Opened(alice.pubKey, offer), PeerSignalWraps.open(wrap, bob)?.copy(createdAt = null))
     }
 
     @Test
@@ -80,8 +80,38 @@ class PeerSignalWrapsJvmTest {
         assertTrue(router.mayTalkAbout(offer.infoHashHex, bob.pubKey))
         assertFalse(router.mayTalkAbout(offer.infoHashHex, mallory.pubKey))
 
-        router.rememberOffer(offer.offerIdHex, bob.pubKey)
+        router.rememberOffer(offer.offerIdHex, bob.pubKey, now = 1_800_000_000)
         assertEquals(bob.pubKey, router.answerTargetFor(offer.offerIdHex))
         assertNull(router.answerTargetFor(offer.offerIdHex))
+    }
+
+    // --- Found in review -------------------------------------------------------------------
+
+    @Test
+    fun `offers waiting for an answer are bounded - by age and by count`() {
+        val router = PeerSignalRouter()
+        router.rememberOffer("old", bob.pubKey, now = createdAt)
+        router.rememberOffer("new", bob.pubKey, now = createdAt + PeerSignals.LIFETIME_SECONDS + 1)
+        assertNull(router.answerTargetFor("old"), "an offer outlived its signal")
+        assertEquals(bob.pubKey, router.answerTargetFor("new"))
+
+        repeat(PeerSignalRouter.MAX_PENDING_OFFERS + 10) { router.rememberOffer("o$it", bob.pubKey, now = createdAt) }
+        assertNull(router.answerTargetFor("o0"), "the oldest was kept past the cap")
+        assertEquals(bob.pubKey, router.answerTargetFor("o${PeerSignalRouter.MAX_PENDING_OFFERS + 9}"))
+    }
+
+    @Test
+    fun `a signal older than its lifetime - or from the future - is not acted on`() = runBlocking {
+        val router = PeerSignalRouter()
+        router.register(offer.infoHashHex, sender = alice.pubKey, members = listOf(bob.pubKey), now = createdAt)
+        val relay = NostrPeerSignalRelay(bob, router, WrapPublisher { _, _ -> true }, now = { createdAt })
+
+        relay.receiveOpened(PeerSignalWraps.Opened(alice.pubKey, offer, createdAt - PeerSignals.LIFETIME_SECONDS - 1))
+        relay.receiveOpened(PeerSignalWraps.Opened(alice.pubKey, offer.copy(offerIdHex = "aa".repeat(10)), createdAt + 3_600))
+        assertNull(router.answerTargetFor(offer.offerIdHex), "a stale offer was taken")
+        assertNull(router.answerTargetFor("aa".repeat(10)), "an offer from the future was taken")
+
+        relay.receiveOpened(PeerSignalWraps.Opened(alice.pubKey, offer, createdAt - 10))
+        assertEquals(alice.pubKey, router.answerTargetFor(offer.offerIdHex))
     }
 }

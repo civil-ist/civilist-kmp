@@ -63,6 +63,33 @@ interface ChatAttachmentDao {
     @Query("SELECT COUNT(*) FROM ChatAttachment WHERE localPath = :localPath")
     suspend fun countByLocalPath(localPath: String): Int
 
+    /** How many attachments other than one, and not themselves going, name [ciphertextSha256]. */
+    @Query("SELECT COUNT(*) FROM ChatAttachment WHERE ciphertextSha256 = :ciphertextSha256 AND removalStartedAt IS NULL AND NOT (messageEventId = :messageEventId AND position = :position)")
+    suspend fun countOthersByCiphertext(ciphertextSha256: String, messageEventId: HexKey, position: Int): Int
+
+    /** How many attachments other than one, and not themselves going, keep their file at [localPath]. */
+    @Query("SELECT COUNT(*) FROM ChatAttachment WHERE localPath = :localPath AND removalStartedAt IS NULL AND NOT (messageEventId = :messageEventId AND position = :position)")
+    suspend fun countOthersByLocalPath(localPath: String, messageEventId: HexKey, position: Int): Int
+
+    /** How many attachments other than one, and not themselves going, are served by the torrent [infoHash]. */
+    @Query("SELECT COUNT(*) FROM ChatAttachment WHERE infoHash = :infoHash AND removalStartedAt IS NULL AND NOT (messageEventId = :messageEventId AND position = :position)")
+    suspend fun countOthersByInfoHash(infoHash: String, messageEventId: HexKey, position: Int): Int
+
+    /** Marks an attachment as going, at [at], unless it already is: its files no longer count as used. */
+    @Query("UPDATE ChatAttachment SET removalStartedAt = :at WHERE messageEventId = :messageEventId AND position = :position AND removalStartedAt IS NULL")
+    suspend fun markRemovalStarted(messageEventId: HexKey, position: Int, at: Instant): Int
+
+    /** Attachments that began to go and are still here, their Blossom copy not yet deleted. */
+    @Query("SELECT * FROM ChatAttachment WHERE removalStartedAt IS NOT NULL")
+    suspend fun getRemovalStarted(): List<ChatAttachment>
+
+    /**
+     * The expiry the carrying message went out with, once it did: a queued message can go out
+     * later than it was written, and its files last as long as it does (D9).
+     */
+    @Query("UPDATE ChatAttachment SET messageExpiresAt = :messageExpiresAt, seedingEndsAt = :seedingEndsAt WHERE messageEventId = :messageEventId AND position = :position")
+    suspend fun setMessageExpiry(messageEventId: HexKey, position: Int, messageExpiresAt: Instant?, seedingEndsAt: Instant?)
+
     @Query("DELETE FROM ChatAttachment WHERE messageEventId = :messageEventId AND position = :position")
     suspend fun delete(messageEventId: HexKey, position: Int)
 

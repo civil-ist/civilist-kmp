@@ -27,7 +27,8 @@ import mobi.giza.compose.nostr.MarmotDirectMessage
  */
 object PeerSignalWraps {
 
-    data class Opened(val senderPublicKey: HexKey, val signal: PeerSignal)
+    /** A signal and who sealed it; [createdAt] is the rumor's, for freshness, where it was read. */
+    data class Opened(val senderPublicKey: HexKey, val signal: PeerSignal, val createdAt: Long? = null)
 
     suspend fun wrap(
         signer: NostrSigner,
@@ -81,7 +82,7 @@ object PeerSignalWraps {
         // The seal's signer is the author; a rumor claiming anyone else is not believed.
         if (rumor.kind != PeerSignals.KIND || rumor.pubKey != seal.pubKey) return null
         val signal = PeerSignals.decode(rumor.content) ?: return null
-        return Opened(seal.pubKey, signal)
+        return Opened(seal.pubKey, signal, rumor.createdAt)
     }
 }
 
@@ -103,7 +104,9 @@ class PeerSignalRouter(
     }
 
     private val torrents = mutableMapOf<String, Torrent>()
-    private val offerSenders = mutableMapOf<String, HexKey>()
+
+    /** Who made each offer still waiting for its answer, and when. Bounded: by age, and by count. */
+    private val offerSenders = LinkedHashMap<String, Pair<HexKey, Long>>()
 
     /** Remembers that [infoHashHex] came from [sender] in a chat with [members] (the sender among them or not). */
     fun register(infoHashHex: String, sender: HexKey, members: Collection<HexKey>, now: Long) {
@@ -135,15 +138,27 @@ class PeerSignalRouter(
         return publicKey == torrent.sender || publicKey in torrent.others
     }
 
-    fun rememberOffer(offerIdHex: String, from: HexKey) {
-        offerSenders[offerIdHex] = from
+    /**
+     * Remembers who made [offerIdHex], to answer them. An offer lives as long as its signal does
+     * ([PeerSignals.LIFETIME_SECONDS]), and at most [MAX_PENDING_OFFERS] wait at once: a member
+     * offering faster than answers go cannot grow this without end.
+     */
+    fun rememberOffer(offerIdHex: String, from: HexKey, now: Long) {
+        val cutoff = now - PeerSignals.LIFETIME_SECONDS
+        offerSenders.entries.removeAll { it.value.second < cutoff }
+        offerSenders.remove(offerIdHex)
+        offerSenders[offerIdHex] = from to now
+        while (offerSenders.size > MAX_PENDING_OFFERS) offerSenders.remove(offerSenders.keys.first())
     }
 
     /** Who to send the answer to [offerIdHex] to; forgotten once asked, since an offer has one answer. */
-    fun answerTargetFor(offerIdHex: String): HexKey? = offerSenders.remove(offerIdHex)
+    fun answerTargetFor(offerIdHex: String): HexKey? = offerSenders.remove(offerIdHex)?.first
 
     companion object {
         const val ASK_OTHERS_AFTER_SECONDS = 20L
         const val OTHERS_PER_ROUND = 3
+
+        /** Offers waiting for an answer at once, from everyone: libtorrent makes a handful a round. */
+        const val MAX_PENDING_OFFERS = 256
     }
 }

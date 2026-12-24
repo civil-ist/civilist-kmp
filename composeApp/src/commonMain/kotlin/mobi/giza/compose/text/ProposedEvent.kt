@@ -2,6 +2,9 @@ package mobi.giza.compose.text
 
 import com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.toHexKey
+import com.vitorpamplona.crypto.sha2.sha256
+import mobi.giza.compose.nostr.media.GroupMediaPolicy
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
@@ -97,7 +100,16 @@ object ProposedEvent {
      */
     val WALLET = Summary(label = "A wallet's to sign", detail = WalletRefusal.REASON)
 
-    fun summarize(event: Event, nameOf: (HexKey) -> String? = { null }): Summary = when (event.kind) {
+    /**
+     * [currentMediaPolicy] is the group's media policy as it stands, where the caller knows the
+     * group: a statement names a changed setting by the hash of its new value, and with the
+     * current one a peer-to-peer files change can be said as on or off. Null where it is unknown.
+     */
+    fun summarize(
+        event: Event,
+        nameOf: (HexKey) -> String? = { null },
+        currentMediaPolicy: (() -> EncryptedMediaPolicyV2?)? = null,
+    ): Summary = when (event.kind) {
         // The one thing a group signs that is about the group rather than about
         // its work, and the only one a member sees before the room has done
         // anything. Shown as the path and the ceremony rather than as the key:
@@ -154,7 +166,7 @@ object ProposedEvent {
                     change.adds.takeIf { it.isNotEmpty() }?.joinToString(prefix = "Adds ") { name(it.account) },
                     change.removes.takeIf { it.isNotEmpty() }?.joinToString(prefix = "Removes ") { name(it) },
                     change.admins?.joinToString(prefix = "Admins afterwards: ") { name(it) },
-                    "Changes how files are shared".takeIf { mediaPolicy },
+                    change.components[EncryptedMediaPolicyV2.COMPONENT_ID]?.let { mediaPolicyChange(it, currentMediaPolicy) },
                     "Changes its settings".takeIf { otherSettings },
                 ).joinToString(" · ")
             )
@@ -358,4 +370,20 @@ object ProposedEvent {
 
     private fun tagValue(tags: Array<Array<String>>, name: String): String? =
         tags.firstOrNull { it.size >= 2 && it[0] == name }?.get(1)?.takeIf { it.isNotBlank() }
+
+    /**
+     * What a change to the media policy whose new value hashes to [digest] does: turns
+     * peer-to-peer files on or off when it is the one this device would make from the policy as it
+     * stands (docs/p2p-media-webtorrent.md, D6), and otherwise only that it changes how files are
+     * shared. The member's device checks the commit says what its statement says before asking.
+     */
+    private fun mediaPolicyChange(digest: String, currentMediaPolicy: (() -> EncryptedMediaPolicyV2?)?): String {
+        val now = runCatching { currentMediaPolicy?.invoke() }.getOrNull()
+        if (currentMediaPolicy != null) {
+            fun hashOf(allowed: Boolean) = GroupMediaPolicy.change(now, allowed)?.let { sha256(it).toHexKey() }
+            if (digest.equals(hashOf(true), ignoreCase = true)) return "Turns peer-to-peer files on"
+            if (digest.equals(hashOf(false), ignoreCase = true)) return "Turns peer-to-peer files off"
+        }
+        return "Changes how files are shared"
+    }
 }
