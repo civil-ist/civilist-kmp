@@ -244,19 +244,41 @@ class GizaRuntime(
     }
 
     /**
+     * Files in chat, for the identity running (docs/p2p-media-webtorrent.md, Phase 8): the
+     * transfer engine, sending, and fetching what arrives. Kept beside the database, in the app's
+     * own storage.
+     */
+    val media: mobi.giza.compose.nostr.media.MediaRuntime by lazy {
+        val root = mobi.giza.compose.database.builder.PlatformDatabaseBuilder.getDatabaseKeyDirectory(gizaGlobal.platformContext)
+        mobi.giza.compose.nostr.media.MediaRuntime(
+            database = auxDatabaseManager.auxDatabase,
+            chatRepository = chatRepository,
+            publishTransport = { synchronization.relaysSocketManager },
+            directory = root.resolve(MEDIA_DIRECTORY).toString(),
+            scope = ioScope,
+            http = io.ktor.client.HttpClient(),
+        )
+    }
+
+    /** [media], running for whichever identity is active. Started on first read, beside [disappearing]. */
+    val files: Job by lazy {
+        ioScope.launch { media.run(activeIdentity) }
+    }
+
+    /**
      * What a file in chat leaves behind when its message expires or its seeding ends
-     * (docs/p2p-media-webtorrent.md, Phase 7), swept on the disappearing-messages clock. No engine
-     * is wired to the runtime yet, so there is no torrent to stop and no ciphertext directory; the
-     * decrypted files, this device's Blossom copies and the rows still go.
+     * (docs/p2p-media-webtorrent.md, Phase 7), swept on the disappearing-messages clock: the
+     * torrent the engine runs, the ciphertext it seeds and the decrypted file, this device's
+     * Blossom copies, and the rows.
      */
     private val attachmentSweeper: mobi.giza.compose.nostr.media.AttachmentSweeper by lazy {
         val uploader = mobi.giza.compose.nostr.media.BlossomUploader(io.ktor.client.HttpClient())
         mobi.giza.compose.nostr.media.AttachmentSweeper(
             attachments = auxDatabaseManager.auxDatabase.chatAttachmentDao(),
-            directory = null,
+            directory = media.directory,
             deleteFile = { path -> okio.FileSystem.SYSTEM.delete(with(okio.Path.Companion) { path.toPath() }, mustExist = false) },
             deleteBlossom = uploader::delete,
-            stopTorrent = null,
+            stopTorrent = media::stopTorrent,
         )
     }
 
@@ -306,6 +328,9 @@ class GizaRuntime(
 
     companion object {
         private const val TAG = "GizaRuntime"
+
+        /** Where files in chat are kept, under the app's own storage. */
+        private const val MEDIA_DIRECTORY = "media"
 
         @OptIn(ExperimentalAtomicApi::class)
         private val instance = ProcessSingleton<GizaRuntime>()

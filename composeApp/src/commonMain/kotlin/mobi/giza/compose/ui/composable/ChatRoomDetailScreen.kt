@@ -139,6 +139,12 @@ import mobi.giza.compose.resources.allow_peer_to_peer_files
 import mobi.giza.compose.resources.allow_peer_to_peer_files_supporting
 import mobi.giza.compose.resources.allow_peer_to_peer_files_supporting_signed
 import mobi.giza.compose.resources.peer_to_peer_files_changed
+import androidx.compose.material.icons.filled.Cloud
+import mobi.giza.compose.nostr.media.BlossomServerCheck
+import mobi.giza.compose.ui.composable.widgets.chat.FileServerDialog
+import mobi.giza.compose.resources.file_server
+import mobi.giza.compose.resources.file_server_none
+import mobi.giza.compose.resources.file_server_saved
 import mobi.giza.compose.resources.disband_group
 import mobi.giza.compose.resources.disband_group_confirm_title
 import mobi.giza.compose.resources.disband_group_explainer
@@ -1444,6 +1450,47 @@ private fun LazyListScope.hubSections(
                         )
                     },
                 )
+
+                // This person's own file server for this chat, or peer to peer only (D8), with what
+                // peer to peer costs said where it is chosen (D12). docs/p2p-media-webtorrent.md, Phase 8.
+                if (ExperimentalFeatures.peerToPeerMedia && room.leftGroupAt == null) {
+                    val fileServerScope = rememberCoroutineScope()
+                    val fileServerSaved = stringResource(Res.string.file_server_saved)
+                    val notifyFileServer = rememberNotifier(fileServerScope)
+                    var fileServer by rememberSaveable(room.id) { mutableStateOf(room.blossomServerUrl) }
+                    var showFileServer by remember { mutableStateOf(false) }
+                    var suggestions by remember { mutableStateOf(emptyList<String>()) }
+                    SectionDivider()
+                    DetailNavRow(
+                        icon = Icons.Default.Cloud,
+                        headline = stringResource(Res.string.file_server),
+                        supporting = fileServer ?: stringResource(Res.string.file_server_none),
+                        onClick = {
+                            fileServerScope.launch {
+                                suggestions = chatRepository.blossomServersOf(room.userPublicKey)
+                                showFileServer = true
+                            }
+                        },
+                    )
+                    if (showFileServer) {
+                        val http = remember { io.ktor.client.HttpClient() }
+                        androidx.compose.runtime.DisposableEffect(http) { onDispose { http.close() } }
+                        FileServerDialog(
+                            current = fileServer,
+                            suggestions = suggestions,
+                            check = { address -> BlossomServerCheck.check(address, http) },
+                            onSave = { url ->
+                                showFileServer = false
+                                fileServer = url
+                                fileServerScope.launch {
+                                    chatRepository.setChatRoomBlossomServer(room.id, url)
+                                    notifyFileServer(fileServerSaved)
+                                }
+                            },
+                            onDismiss = { showFileServer = false },
+                        )
+                    }
+                }
 
                 // The group's signed media policy, not this device's preference: every member
                 // reads the same answer, and only an admin changes it. docs/p2p-media-webtorrent.md, D6.

@@ -21,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import mobi.giza.compose.database.model.ChatMessage
@@ -55,8 +56,31 @@ class ChatMessageListViewModel(
     val chatRepository: ChatRepository,
     val frostSigningRepository: FrostSigningRepository,
     val dkgRepository: DkgRepository,
+    /** Files in chat, or null where none run: a preview, or the feature off (docs/p2p-media-webtorrent.md, Phase 8). */
+    val transfers: mobi.giza.compose.nostr.media.AttachmentTransfers? = null,
 ): ViewModel() {
     val logger = Logger.withTag(TAG)
+
+    /** Each message's files, by the message's event id ([ChatReactions.targetEventIdFor]), in their order. */
+    var attachmentsByEventId: Map<HexKey, List<mobi.giza.compose.database.model.ChatAttachment>> by mutableStateOf(emptyMap())
+        private set
+
+    /** What each running torrent is doing, by infohash: peers, and how far a fetch has got (D13). */
+    var transferProgress: Map<String, mobi.giza.compose.nostr.media.TorrentProgress> by mutableStateOf(emptyMap())
+        private set
+
+    /** Whether a file is being sent from this screen, so the composer can say so and not take a second. */
+    var isSendingFile: Boolean by mutableStateOf(false)
+        private set
+
+    /** Whether files can be sent here: they run, and the room is still open to messages. */
+    val canSendFiles: Boolean get() = transfers != null
+
+    /**
+     * Whether this person has sent a file in this chat: until they have, the composer says what
+     * peer to peer costs before the picker opens (D12).
+     */
+    val hasSentAFileHere: Boolean get() = attachmentsByEventId.values.any { files -> files.any { it.isOwn } }
     var chatMessageListUIState: ChatMessageListUIState by mutableStateOf(initialChatMessageListUIState)
         private set
 
@@ -371,6 +395,7 @@ class ChatMessageListViewModel(
         observeParticipants()
         observeChatRoomFeed()
         observeReactions()
+        observeAttachments()
         observeNip17RumorAliases()
         observeProposalsAwaitingYou()
         observeCeremoniesAwaitingYou()
@@ -581,6 +606,57 @@ class ChatMessageListViewModel(
         emojiPickerTargetMessage = null
     }
 
+    private fun observeAttachments() {
+        viewModelScope.launch(Dispatchers.IO) {
+            chatRepository.observeChatAttachments(localChatRoom.chatRoom.id)
+                .distinctUntilChanged()
+                .collect { rows -> attachmentsByEventId = rows.groupBy { it.messageEventId.lowercase() } }
+        }
+        val transfers = transfers ?: return
+        // The engine has no stream of its own, so the screen asks while it is open, and only
+        // while something is moving or being served.
+        viewModelScope.launch(Dispatchers.IO) {
+            while (true) {
+                val busy = attachmentsByEventId.values.any { files ->
+                    files.any { it.state == mobi.giza.compose.database.model.ChatAttachment.State.FETCHING || it.seedingEndsAt != null }
+                }
+                transferProgress = if (busy) runCatching { transfers.progress() }.getOrDefault(emptyMap()) else emptyMap()
+                kotlinx.coroutines.delay(TRANSFER_POLL_MILLIS)
+            }
+        }
+    }
+
+    /**
+     * Sends [file] with what is in the composer as its caption. [onDone] gets null once it is
+     * queued, or the reason it could not be sent.
+     */
+    fun sendFile(file: mobi.giza.compose.nostr.media.OutgoingFile, textFieldState: TextFieldState, onDone: (String?) -> Unit) {
+        val transfers = transfers ?: return onDone(null)
+        if (isSendingFile) return
+        isSendingFile = true
+        val caption = textFieldState.text.toString().trim()
+        viewModelScope.launch(Dispatchers.IO) {
+            val failure = runCatching { transfers.send(localChatRoom, file, caption) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else logger.w(throwable = it) { "Could not send a file" } }
+                .exceptionOrNull()
+            withContext(Dispatchers.Main) {
+                isSendingFile = false
+                if (failure == null) textFieldState.clearText()
+                onDone(failure?.let { it.message ?: it::class.simpleName ?: "Unknown error" })
+            }
+        }
+    }
+
+    /** Asks again for a file no source had. */
+    fun retryAttachment(attachment: mobi.giza.compose.database.model.ChatAttachment) {
+        val transfers = transfers ?: return
+        viewModelScope.launch(Dispatchers.IO) { transfers.retry(attachment) }
+    }
+
+    /** The decrypted file's bytes, for saving it elsewhere; null when it is not on this device. */
+    suspend fun readAttachment(attachment: mobi.giza.compose.database.model.ChatAttachment): ByteArray? =
+        withContext(Dispatchers.IO) { transfers?.read(attachment) }
+
     private fun observeReactions() {
         if (reactionsObserver != null) return
         reactionsObserver = viewModelScope.launch(Dispatchers.IO) {
@@ -790,6 +866,9 @@ class ChatMessageListViewModel(
     companion object {
         const val TAG = "ChatMessageListViewModel"
 
+        /** How often the screen asks the engine how its transfers are going. */
+        private const val TRANSFER_POLL_MILLIS = 2_000L
+
         fun factory(
             initialChatMessageListUIState: ChatMessageListUIState = ChatMessageListUIState.Loading,
             localChatRoom: LocalChatRoom,
@@ -797,6 +876,7 @@ class ChatMessageListViewModel(
             chatRepository: ChatRepository,
             frostSigningRepository: FrostSigningRepository,
             dkgRepository: DkgRepository,
+            transfers: mobi.giza.compose.nostr.media.AttachmentTransfers? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ChatMessageListViewModel(
@@ -806,6 +886,7 @@ class ChatMessageListViewModel(
                     chatRepository = chatRepository,
                     frostSigningRepository = frostSigningRepository,
                     dkgRepository = dkgRepository,
+                    transfers = transfers,
                 )
             }
         }

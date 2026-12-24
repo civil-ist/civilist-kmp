@@ -61,6 +61,7 @@ class StayConnectedService : Service() {
             runtime.notary
             runtime.notifications
             runtime.disappearing
+            runtime.files
             if (runtime.activeIdentity.value == null) {
                 DefaultIdentity.load(runtime.phoenixGlobal)?.let { identity ->
                     activatedHere = identity

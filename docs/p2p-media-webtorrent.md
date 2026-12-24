@@ -658,7 +658,7 @@ belongs with Phase 5, which is what first gives it torrents to register.
 
 In a Marmot group, D6 decides the locators.
 
-Built on 2026-12-24, but for picking a file (Phase 8) and starting the engine with the identity:
+Built on 2026-12-24. Picking a file and starting the engine with the identity came with Phase 8:
 
 - **`MediaSanitizer`** drops JPEG's APP1 (Exif, XMP), APP13 (IPTC) and comment segments, and PNG's
   eXIf, text and time chunks, without touching the pixels. Anything it cannot parse is sent as it
@@ -724,9 +724,8 @@ Built on 2026-12-24.
   When only the seeding cap has passed, the torrent stops and its ciphertext goes, and the file
   stays with its message. A copy someone else uploaded is theirs to delete.
 - **It runs on the disappearing-messages clock**, through `DisappearingMessageSweeper.run`'s new
-  `alongside`, so it wakes when a message falls due and every hour besides. Until the engine is
-  wired to the runtime there is no torrent to stop and no ciphertext directory, and the sweeper
-  is built without them.
+  `alongside`, so it wakes when a message falls due and every hour besides. Phase 8 gave it the
+  engine's directory and torrents.
 
 A message a person deletes by hand does not yet take its attachment with it: that wants a hook
 in the delete path, not a clock.
@@ -749,12 +748,59 @@ in the delete path, not a clock.
   a governed room it says the change needs the group's signature, and the snackbar says
   "Proposed" rather than "Sent".
 
+### Phase 8: the screens
+
 - **The composer's attach button.**
 - **The attachment in a bubble,** with its states from D13.
 - **The chat's settings:** the Blossom server picker, and the disclosure from D12.
 - **The group's settings:** the switch from Phase 7 (built with Phase 7).
 - **The house rules:** strings from the catalogue in sentence case, 48dp targets, the four screen
   states, and motion from the scheme.
+
+Built on 2026-12-24, with what Phases 5 and 6 left for it: the engine started with the identity,
+and a worker for pending attachments.
+
+- **`MediaRuntime`** follows the active identity. For one that can sign, with the feature on, it
+  starts a `MediaTransferEngine` over its DM relays, seeds again what was being seeded when the app
+  stopped (the sender's kept `.torrent`, or one rebuilt from the ciphertext), and fetches each
+  pending attachment as it is recorded. A file that found no source goes back to pending every ten
+  minutes. A change of identity stops the engine before the next one starts. `GizaRuntime.files`
+  runs it beside the other engines, and the sweeper now has its directory and stops its torrents.
+- **Files live in the app's own storage,** under `media/` beside the database: ciphertext named by
+  its hash, decrypted files under `files/`. One directory for every identity on the device, since
+  only one runs at a time.
+- **Giza sends nothing over 25 MB.** Encrypted-media-v2 references carry no size, so a receiver
+  cannot hold a large file back before fetching it (D10). Capping what Giza sends at the auto-fetch
+  limit keeps D10 true between Giza devices. A larger file from another client is still fetched
+  automatically.
+- **The composer** has an attach button beside send, through FileKit's picker on Android, iOS and
+  desktop. The size is checked before the file is read. Until this person has sent a file in a
+  chat, the button first says D12's two lines, and the picker opens from there. The text in the
+  composer goes with the file as its caption.
+- **The bubble** shows each file as it stands. An image, once here, is drawn inline, and every file
+  can be saved elsewhere through FileKit's saver. While it is fetched, it says so, with progress
+  when the torrent knows the size. With no source, it says "Waiting for the sender to come online",
+  with a button to try again. A file that did not hash or decrypt to what was sent is never
+  opened, and says so. The sender also sees how many peers are connected to its torrent now, a
+  count and not a list, and whether its server copy is there or failed. The screen asks the
+  engine every two seconds while something is moving or being served. No thumbhash preview is
+  drawn yet.
+- **NIP-17 file messages are filed** as written ones are: a kind 15 creates its conversation, and
+  its line has no words of its own, on either side, since its content is the file's URL.
+- **The chat's settings** have a "File server" row, which opens a dialog. It says D12's two lines,
+  what a server changes, and suggests the person's own kind-10063 servers when this device has
+  their list. An address is saved only once `BlossomServerCheck` finds it usable: `https`, it
+  answers, and BUD-06's `HEAD /upload` does not refuse an upload. Range requests still cannot be
+  checked without a blob (Phase 0, check 8). Removing it goes back to peer to peer only.
+
+Open after Phase 8:
+
+- **A message deleted by hand** still leaves its attachment (Phase 7).
+- **The epoch race** is mitigated on the receiving side only (Phase 5).
+- **The kind-10063 list** is suggested only when this device already has it; nothing asks the
+  relays for it.
+- **iOS** builds the picker and the saver from FileKit, but nothing here was built for iOS.
+- **The thumbhash preview** from D13 is not drawn.
 
 ### Phase 9: devices
 

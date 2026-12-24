@@ -128,6 +128,7 @@ import mobi.giza.compose.ui.composable.widgets.rememberNotifier
 import mobi.giza.compose.nostr.AgentApprovals
 import mobi.giza.compose.nostr.AgentNotices
 import mobi.giza.compose.nostr.ChatMarkdown
+import mobi.giza.compose.nostr.ChatReactions
 import mobi.giza.compose.nostr.ChatReplies
 import mobi.giza.compose.nostr.ChatThreads
 import androidx.compose.runtime.LaunchedEffect
@@ -1014,11 +1015,27 @@ fun ChatTranscript(
                                                         )
                                                     }
 
-                                                    SelectionContainer {
-                                                        ChatMarkdownText(
-                                                            content = localChatMessage.chatMessage.content,
-                                                            resolveName = viewModel::nameFor,
+                                                    // The message's files (docs/p2p-media-webtorrent.md, Phase 8),
+                                                    // keyed as its reactions are: the inner event id, or the rumor's.
+                                                    val messageAttachments = ChatReactions.targetEventIdFor(localChatMessage.chatMessage)
+                                                        ?.let { viewModel.attachmentsByEventId[it] }
+                                                        .orEmpty()
+                                                    if (messageAttachments.isNotEmpty()) {
+                                                        MessageAttachments(
+                                                            attachments = messageAttachments,
+                                                            progress = viewModel.transferProgress,
+                                                            read = viewModel::readAttachment,
+                                                            onRetry = viewModel::retryAttachment,
                                                         )
+                                                    }
+
+                                                    if (messageAttachments.isEmpty() || localChatMessage.chatMessage.content.isNotBlank()) {
+                                                        SelectionContainer {
+                                                            ChatMarkdownText(
+                                                                content = localChatMessage.chatMessage.content,
+                                                                resolveName = viewModel::nameFor,
+                                                            )
+                                                        }
                                                     }
 
                                                     Row(

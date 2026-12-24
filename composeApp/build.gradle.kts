@@ -124,6 +124,7 @@ kotlin {
             implementation(libs.ktor.client.websockets)
             implementation(libs.ktor.server.cio)
             implementation(libs.ktor.server.websockets)
+            implementation(libs.filekit.dialogs.compose)
             implementation(libs.ktor.serialization.kotlinx.json)
 
 

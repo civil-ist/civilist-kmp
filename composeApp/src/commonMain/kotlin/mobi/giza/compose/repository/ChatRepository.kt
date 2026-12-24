@@ -51,6 +51,19 @@ interface ChatRepository {
     /** Mutes or unmutes [chatRoomId]: [mobi.giza.compose.database.model.ChatRoom.NOTIFICATIONS_ALL] or `…_MUTED`. */
     suspend fun setChatRoomNotifications(chatRoomId: String, notifications: String) {}
 
+    /** The files attached to [chatRoomId]'s messages, as they are sent, arrive and are fetched (docs/p2p-media-webtorrent.md, Phase 8). */
+    fun observeChatAttachments(chatRoomId: String): kotlinx.coroutines.flow.Flow<List<mobi.giza.compose.database.model.ChatAttachment>> =
+        kotlinx.coroutines.flow.flowOf(emptyList())
+
+    /**
+     * The Blossom server this person's files in [chatRoomId] are copied to, or null for peer to
+     * peer only (docs/p2p-media-webtorrent.md, D8). Their own choice, kept on this device.
+     */
+    suspend fun setChatRoomBlossomServer(chatRoomId: String, serverUrl: String?) {}
+
+    /** The servers [publicKey]'s own kind-10063 list names (BUD-03), newest list first, for the picker to suggest (D8). */
+    suspend fun blossomServersOf(publicKey: HexKey): List<String> = emptyList()
+
     suspend fun getChatRoomListByPublicKey(publicKey: String): List<LocalChatRoom>
 
     suspend fun getChatRoomByIdentifier(id: HexKey): LocalChatRoom?

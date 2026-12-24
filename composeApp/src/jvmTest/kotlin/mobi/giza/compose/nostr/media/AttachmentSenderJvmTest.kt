@@ -61,6 +61,8 @@ class AttachmentSenderJvmTest {
     private class Attachments : ChatAttachmentDao {
         val rows = mutableListOf<ChatAttachment>()
         override fun observeByChatRoomId(chatRoomId: String): Flow<List<ChatAttachment>> = emptyFlow()
+        override fun observeByState(state: ChatAttachment.State): Flow<List<ChatAttachment>> = emptyFlow()
+        override suspend fun requeueUnavailable() = 0
         override suspend fun getByMessage(messageEventId: HexKey) = rows.filter { it.messageEventId == messageEventId }
         override suspend fun getByInfoHash(infoHash: String) = rows.filter { it.infoHash == infoHash }
         override suspend fun getSeeding(now: Instant) = rows

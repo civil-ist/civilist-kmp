@@ -243,6 +243,7 @@ fun GizaNavHost(
     val synchronizationViewModel: SynchronizationViewModel = runtime.synchronization
     remember(runtime) { runtime.notifications }
     remember(runtime) { runtime.disappearing }
+    remember(runtime) { runtime.files }
 
     // TODO: Produce a synchronization UI element...
 

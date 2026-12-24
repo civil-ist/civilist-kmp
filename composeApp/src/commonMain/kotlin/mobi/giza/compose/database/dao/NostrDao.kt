@@ -885,7 +885,6 @@ abstract class NostrDao(
                             database.giftWrapPayloadDao().upsert(
                                 decryptedGiftWrapPayload
                             )
-                            recordFileMessageAttachment(decryptedGiftWrapPayload)
                             // The wrap is deleted with what it carried, and not before (Phase 4).
                             database.disappearingDao().linkWrap(giftWrapMessage.id, decryptedGiftWrapPayload.id, rumorExpiry)
 
@@ -901,7 +900,9 @@ abstract class NostrDao(
                                 kind = decryptedGiftWrapPayload.kind,
                             )
 
-                            if (decryptedGiftWrapPayload.kind == ChatMessageEvent.KIND) {
+                            // A file message (kind 15) is filed as a written one is, room and all: it
+                            // can be the first thing a conversation carries (docs/p2p-media-webtorrent.md, Phase 8).
+                            if (decryptedGiftWrapPayload.kind == ChatMessageEvent.KIND || decryptedGiftWrapPayload.kind == FILE_MESSAGE_KIND) {
                                 logger.d("chatMessageEvent: id=${decryptedGiftWrapPayload.id.take(8)}… kind=${decryptedGiftWrapPayload.kind}")
                                 // Handle normal nip-17 messages...
                                 val localChatRoom = database.chatRoomDao().findChatRoomById(
@@ -1007,6 +1008,7 @@ abstract class NostrDao(
                                     decryptedGiftWrapPayload = decryptedGiftWrapPayload,
                                     activeKeyPair = activeKeyPair
                                 )
+                                recordFileMessageAttachment(decryptedGiftWrapPayload)
 
                             } else if (decryptedGiftWrapPayload.kind == WelcomeEvent.KIND) {
 
@@ -3073,7 +3075,8 @@ abstract class NostrDao(
                 marmotInnerEventId = null,
                 chatRoomId = decryptedGiftWrapPayload.chatRoomId,
                 replyToEventId = replyToEvent,
-                content = decryptedGiftWrapPayload.content,
+                // A file message's content is its URL, which the attachment shows; the line has no words.
+                content = if (decryptedGiftWrapPayload.kind == FILE_MESSAGE_KIND) "" else decryptedGiftWrapPayload.content,
                 // The rumor's own timestamp, not the wrap's -- NIP-17 fuzzes the
                 // wrap and the seal by up to two days to frustrate correlation, and
                 // ordering the feed by that would shuffle the conversation.
@@ -3188,6 +3191,9 @@ abstract class NostrDao(
 
     companion object {
         private const val MAX_AUTO_REPLAY_EVENTS = 100
+
+        /** NIP-17's file message (quartz's `ChatMessageEncryptedFileHeaderEvent`). */
+        private const val FILE_MESSAGE_KIND = com.vitorpamplona.quartz.nip17Dm.files.ChatMessageEncryptedFileHeaderEvent.KIND
     }
 
 
@@ -3222,9 +3228,9 @@ abstract class NostrDao(
     }
 
     /**
-     * The file a NIP-17 kind-15 message carries, recorded to be fetched (Phase 6), when its room
-     * is already here: Giza files no kind-15 room of its own yet, and a row for a room that does
-     * not exist would fail the transaction.
+     * The file a NIP-17 kind-15 message carries, recorded to be fetched (Phase 6), once its room
+     * has been filed with the message. A row for a room that does not exist would fail the
+     * transaction, so one that is somehow missing is skipped.
      */
     internal suspend fun recordFileMessageAttachment(payload: mobi.giza.compose.database.model.GiftWrapPayload) {
         if (payload.kind != com.vitorpamplona.quartz.nip17Dm.files.ChatMessageEncryptedFileHeaderEvent.KIND) return

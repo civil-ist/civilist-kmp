@@ -17,6 +17,14 @@ interface ChatAttachmentDao {
     @Query("SELECT * FROM ChatAttachment WHERE chatRoomId = :chatRoomId ORDER BY sentAt ASC, messageEventId ASC, position ASC")
     fun observeByChatRoomId(chatRoomId: String): Flow<List<ChatAttachment>>
 
+    /** Attachments in [state], oldest first: the pending ones are what the runtime fetches (D10). */
+    @Query("SELECT * FROM ChatAttachment WHERE state = :state ORDER BY sentAt ASC")
+    fun observeByState(state: ChatAttachment.State): Flow<List<ChatAttachment>>
+
+    /** Those that found no source, asked for again: a sender who was offline may be back (D13). */
+    @Query("UPDATE ChatAttachment SET state = 'PENDING' WHERE state = 'UNAVAILABLE'")
+    suspend fun requeueUnavailable(): Int
+
     @Query("SELECT * FROM ChatAttachment WHERE messageEventId = :messageEventId ORDER BY position ASC")
     suspend fun getByMessage(messageEventId: HexKey): List<ChatAttachment>
 

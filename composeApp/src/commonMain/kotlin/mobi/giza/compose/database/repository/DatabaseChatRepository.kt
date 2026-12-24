@@ -109,6 +109,7 @@ import mobi.giza.compose.managers.MarmotGroupCreation
 import mobi.giza.compose.managers.SubgroupManager
 import mobi.giza.compose.nostr.ChatReactions
 import mobi.giza.compose.nostr.MarmotProfile
+import com.vitorpamplona.quartz.nip17Dm.files.ChatMessageEncryptedFileHeaderEvent
 
 /** How often the group's direct-message rounds are swept while the app runs (docs/group-threshold-ecdh.md, Phase 5). */
 private val GROUP_DM_SWEEP_INTERVAL = kotlin.time.Duration.parse("20s")
@@ -300,6 +301,21 @@ class DatabaseChatRepository(
     override suspend fun setChatRoomNotifications(chatRoomId: String, notifications: String) {
         database.notificationDao().setNotifications(chatRoomId, notifications)
     }
+
+    override fun observeChatAttachments(chatRoomId: String) = database.chatAttachmentDao().observeByChatRoomId(chatRoomId)
+
+    override suspend fun setChatRoomBlossomServer(chatRoomId: String, serverUrl: String?) {
+        database.chatRoomDao().setBlossomServerUrl(chatRoomId, serverUrl)
+    }
+
+    override suspend fun blossomServersOf(publicKey: HexKey): List<String> =
+        database.nostrEventDao().getNostrEventsByPublicKeyAndKind(publicKey = publicKey.lowercase(), kind = BLOSSOM_SERVER_LIST_KIND)
+            .maxByOrNull { it.createdAt }
+            ?.tags
+            ?.filter { it.size >= 2 && it[0] == "server" }
+            ?.map { it[1] }
+            ?.distinct()
+            .orEmpty()
 
     override suspend fun getChatRoomListByPublicKey(publicKey: String): List<LocalChatRoom> {
         return database.chatRoomDao().getChatRoomListByUserPublicKey(publicKey)
@@ -1286,7 +1302,8 @@ class DatabaseChatRepository(
 
             database.chatMessageDao().upsert(
                 ChatMessage(
-                    content = text,
+                    // A file message's content is its URL, which the attachment shows; the line has no words.
+                    content = if (messageType == ChatMessageEncryptedFileHeaderEvent.KIND) "" else text,
                     chatRoomId = localChatRoom.chatRoom.id,
                     senderPublicKey = localChatRoom.chatRoom.userPublicKey,
                     isUserMessage = true,
@@ -1904,5 +1921,8 @@ class DatabaseChatRepository(
     companion object {
         const val TAG = "DatabaseChatRepository"
         private const val MAX_CONCURRENT_SEAL_RECIPIENTS = 3
+
+        /** BUD-03's list of a person's Blossom servers. */
+        private const val BLOSSOM_SERVER_LIST_KIND = 10063
     }
 }
