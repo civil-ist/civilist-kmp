@@ -17,6 +17,7 @@ import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
@@ -349,7 +350,10 @@ class ChatMessageListViewModel(
                     "No notes room"
                 }
                 chatRepository.sendChatMessage(text = text, localChatRoom = notes)
-            }.onFailure { logger.e("Could not save to notes to self", it) }
+            }.onFailure {
+                if (it is CancellationException) throw it
+                logger.e("Could not save to notes to self", it)
+            }
             onDone(result)
         }
     }
@@ -365,7 +369,10 @@ class ChatMessageListViewModel(
         confirmingDeletionOf = null
         viewModelScope.launch(Dispatchers.IO) {
             val result = runCatching { chatRepository.deleteNoteToSelf(localChatRoom, note) }
-                .onFailure { logger.e("Could not delete note ${note.id}", it) }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    logger.e("Could not delete note ${note.id}", it)
+                }
             onDone(result)
         }
     }

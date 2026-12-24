@@ -3305,7 +3305,7 @@ abstract class NostrDao(
         val me = activeKeyPair.pubKey.toHex()
         if (!payload.publicKey.equals(me, ignoreCase = true)) return false
         if (!NotesToSelf.isNotesRoomOf(payload.chatRoomId, me)) return false
-        return payload.rumorEventId() in NotesToSelfDeletion.deletedRumorIds(database, payload.chatRoomId, me)
+        return payload.rumorEventId().lowercase() in NotesToSelfDeletion.deletedRumorIds(database, payload.chatRoomId, me)
     }
 
     /**

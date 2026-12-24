@@ -422,7 +422,7 @@ and the restore are not run here. They move to the Phase 7 device run.
   - a conversation's own half reaches a second device;
   - notes are Off under an Hour identity default, and an override still applies;
   - a note's wrap goes to the defaults plus the user's own 10050.
-  
+
   `DeliveryStatusTest` covers the arrived rule.
 
 ### Phase 3: the screens
@@ -515,7 +515,7 @@ per table, as disappearing-messages did for the sweeper).
   - a deletion that arrives first means the note is never filed;
   - a restore shows nothing, in either order;
   - the call refuses a conversation.
-  
+
   After a delete, each test checks the chat line and the payload for the words.
 
 ### Phase 5: the lock and screen privacy

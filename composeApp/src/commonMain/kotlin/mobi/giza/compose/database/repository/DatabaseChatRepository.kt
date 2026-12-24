@@ -1386,6 +1386,9 @@ class DatabaseChatRepository(
             require(chatMessage.chatRoomId == chatRoomId && chatMessage.isUserMessage) { "Not a note in $chatRoomId" }
             val payloadId = chatMessage.giftWrapPayloadId ?: return@withWriteTransaction false
             val note = database.giftWrapPayloadDao().getById(payloadId) ?: return@withWriteTransaction false
+            require(note.chatRoomId == chatRoomId && note.publicKey.equals(userPublicKey, ignoreCase = true)) {
+                "Not a note owned by $userPublicKey in $chatRoomId"
+            }
             val rumorId = note.rumorEventId()
 
             // The deletion first, so that a crash between the two leaves a note the other devices

@@ -43,12 +43,17 @@ object NotesToSelfDeletion {
      */
     suspend fun forget(database: GizaDatabase, chatRoomId: String, rumorIds: Set<HexKey>): List<Long> {
         if (rumorIds.isEmpty()) return emptyList()
+        val normalizedIds = rumorIds.mapTo(HashSet()) { it.lowercase() }
         val dao = database.disappearingDao()
         val notes = database.giftWrapPayloadDao()
             .getByChatRoomAndKinds(chatRoomId, listOf(ChatMessageEvent.KIND))
-            .filter { it.id.lowercase() in rumorIds || it.rumorEventId() in rumorIds }
+            .filter { it.id.lowercase() in normalizedIds || it.rumorEventId().lowercase() in normalizedIds }
         return notes.flatMap { note ->
-            dao.wrapEventIdsOf(note.id).forEach { wrapId -> dao.tombstone(ExpiredGiftWrap(wrapId, REMEMBERED_UNTIL)) }
+            val wrapIds = buildSet {
+                addAll(dao.wrapEventIdsOf(note.id))
+                note.giftWrapSealId?.let { sealId -> addAll(dao.wrapEventIdsOfSeal(sealId)) }
+            }
+            wrapIds.forEach { wrapId -> dao.tombstone(ExpiredGiftWrap(wrapId, REMEMBERED_UNTIL)) }
             dao.sweepPayload(note)
         }.also { if (it.isNotEmpty()) logger.i { "Deleted ${notes.size} note(s) to self" } }
     }

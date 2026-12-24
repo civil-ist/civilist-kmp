@@ -40,6 +40,7 @@ import mobi.giza.compose.repository.NostrRepository
 import mobi.giza.compose.ui.view.state.ChatRoomListUIState
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
@@ -82,7 +83,10 @@ class ChatRoomListViewModel(
     private fun ensureNotesToSelf() {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { chatRepository.createNip17ChatRoom(publicKey, emptyList()) }
-                .onFailure { logger.w("Could not stand up the notes room", it) }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    logger.w("Could not stand up the notes room", it)
+                }
         }
     }
 

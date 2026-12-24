@@ -23,21 +23,34 @@ actual fun KeepOffScreenCaptures() {
  * clear the flag from under the second.
  */
 private object SecureWindowCount {
-    private val counts = mutableMapOf<Activity, Int>()
+    private data class SecureWindowEntry(
+        val count: Int,
+        val hadSecureBefore: Boolean,
+    )
+
+    private val entries = mutableMapOf<Activity, SecureWindowEntry>()
 
     fun acquire(activity: Activity) {
-        val count = counts.getOrElse(activity) { 0 }
-        if (count == 0) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        counts[activity] = count + 1
+        val current = entries[activity]
+        if (current == null) {
+            val alreadySecure = (activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+            if (!alreadySecure) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            entries[activity] = SecureWindowEntry(count = 1, hadSecureBefore = alreadySecure)
+        } else {
+            entries[activity] = current.copy(count = current.count + 1)
+        }
     }
 
     fun release(activity: Activity) {
-        val count = (counts[activity] ?: return) - 1
-        if (count <= 0) {
-            counts.remove(activity)
-            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val current = entries[activity] ?: return
+        val nextCount = current.count - 1
+        if (nextCount <= 0) {
+            entries.remove(activity)
+            if (!current.hadSecureBefore) {
+                activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
         } else {
-            counts[activity] = count
+            entries[activity] = current.copy(count = nextCount)
         }
     }
 }
