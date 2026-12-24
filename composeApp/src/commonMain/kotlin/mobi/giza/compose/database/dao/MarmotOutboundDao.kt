@@ -2,8 +2,10 @@ package mobi.giza.compose.database.dao
 
 import mobi.giza.compose.database.repository.DeliveryReceiptSettingsStore
 import mobi.giza.compose.database.repository.DisappearingSettingsStore
+import mobi.giza.compose.database.repository.LinkPreviewSettingsStore
 import androidx.room3.Dao
 import androidx.room3.Transaction
+import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.marmot.appComponents.AccountDevicesV1
@@ -103,11 +105,20 @@ import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
 /** A queued delivery receipt lost its consent or queue row before outbound creation committed. */
 internal class DeliveryReceiptSendCancelledException : RuntimeException()
 
+/** A pre-wrapped link-preview DM raced an opt-out and must be rebuilt without its preview. */
+internal class LinkPreviewRevokedRetryException(val replacement: MarmotInnerEvent) : RuntimeException()
+
+/** A queued link-preview row was already stripped and sent cleanly. */
+internal class LinkPreviewAlreadySentException : RuntimeException()
+
 @Dao
 abstract class MarmotOutboundDao(
     private val database: GizaDatabase
 ) {
     val logger = Logger.withTag(TAG)
+
+    @kotlin.concurrent.Volatile
+    internal var beforeMarmotEncryptTxForTest: (suspend () -> Unit)? = null
 
     /**
      * Creates the MLS group OUTSIDE the SQLite transaction (so a NIP-46 remote signer's
@@ -1670,24 +1681,132 @@ abstract class MarmotOutboundDao(
         mlsGroup: MlsGroup,
         marmotInnerEvent: MarmotInnerEvent,
         nostrSignerSync: NostrSignerSync
-    ): GroupEvent {
-        val preWrapped = marmotInnerEvent.directMessageRecipientPublicKey?.let { recipient ->
-            MarmotDirectMessage.wrap(
-                signer = nostrSignerSync,
-                recipientPublicKey = recipient,
-                kind = marmotInnerEvent.kind,
-                createdAt = marmotInnerEvent.createdAt.epochSeconds,
-                tags = marmotInnerEvent.tags,
-                content = marmotInnerEvent.content,
-            )
-        }
-        return encryptAndSendMarmotInnerEvent(
+    ): GroupEvent = sendWithLinkPreviewRetry(
+        marmotInnerEvent,
+        NostrSignerInternal(nostrSignerSync.keyPair),
+    ) { candidate, preWrapped ->
+        encryptAndSendMarmotInnerEvent(
             localChatRoom = localChatRoom,
             mlsGroup = mlsGroup,
-            marmotInnerEvent = marmotInnerEvent,
+            marmotInnerEvent = candidate,
             senderPublicKey = nostrSignerSync.pubKey,
             preWrappedDirectMessage = preWrapped,
         )
+    }
+
+    internal suspend fun sendWithLinkPreviewRetry(
+        marmotInnerEvent: MarmotInnerEvent,
+        signer: NostrSigner,
+        sendAttempt: suspend (candidate: MarmotInnerEvent, preWrappedDirectMessage: GiftWrapEvent?) -> GroupEvent,
+    ): GroupEvent {
+        var candidate = resolveInnerEventBeforeWrap(marmotInnerEvent, signer.pubKey)
+            ?: throw LinkPreviewAlreadySentException()
+        for (attempt in 0 until 2) {
+            val preWrapped = candidate.directMessageRecipientPublicKey?.let { recipient ->
+                MarmotDirectMessage.wrap(
+                    signer = signer,
+                    recipientPublicKey = recipient,
+                    kind = candidate.kind,
+                    createdAt = candidate.createdAt.epochSeconds,
+                    tags = candidate.tags,
+                    content = candidate.content,
+                )
+            }
+            beforeMarmotEncryptTxForTest?.invoke()
+            try {
+                return sendAttempt(candidate, preWrapped)
+            } catch (e: LinkPreviewRevokedRetryException) {
+                if (attempt == 1) throw e
+                candidate = resolveInnerEventBeforeWrap(e.replacement, signer.pubKey)
+                    ?: throw LinkPreviewAlreadySentException()
+            }
+        }
+        error("Unreachable retry exhaustion")
+    }
+
+    private suspend fun resolveInnerEventBeforeWrap(
+        marmotInnerEvent: MarmotInnerEvent,
+        senderPublicKey: HexKey,
+    ): MarmotInnerEvent? = database.withWriteTransaction {
+        resolveMarmotInnerEventForSendInTx(marmotInnerEvent, senderPublicKey)
+    }
+
+    private suspend fun resolveMarmotInnerEventForSendInTx(
+        marmotInnerEvent: MarmotInnerEvent,
+        senderPublicKey: HexKey,
+    ): MarmotInnerEvent? {
+        val settingsStore = LinkPreviewSettingsStore(database)
+        val dbRow = database.marmotInnerEventDao().getById(marmotInnerEvent.id)
+        if (dbRow == null && LinkPreviewSettingsStore.hasPreviewTag(marmotInnerEvent.tags)) {
+            val mappedId = settingsStore.lookupStrippedReplacementIdInTx(
+                scope = LinkPreviewSettingsStore.SCOPE_MARMOT,
+                userPublicKey = marmotInnerEvent.publicKey,
+                oldId = marmotInnerEvent.id,
+            )
+            val strippedRow = mappedId?.let { database.marmotInnerEventDao().getById(it) }
+            if (mappedId != null) {
+                return if (strippedRow == null || strippedRow.marmotGroupEventId != null || strippedRow.deletedAt != null) {
+                    null
+                } else {
+                    strippedRow
+                }
+            }
+            if (!settingsStore.get(senderPublicKey).generateLinkPreviews) {
+                val strippedTags = LinkPreviewSettingsStore.stripPreviewTags(marmotInnerEvent.tags)
+                val strippedId = LinkPreviewSettingsStore.strippedRumorId(
+                    pubKey = marmotInnerEvent.publicKey,
+                    createdAt = marmotInnerEvent.createdAt.epochSeconds,
+                    kind = marmotInnerEvent.kind,
+                    tags = strippedTags,
+                    content = marmotInnerEvent.content,
+                )
+                return marmotInnerEvent.copy(id = strippedId, tags = strippedTags)
+            }
+            return marmotInnerEvent
+        }
+        val current = dbRow ?: marmotInnerEvent
+        if (
+            dbRow != null &&
+            (dbRow.marmotGroupEventId != null || dbRow.deletedAt != null) &&
+            LinkPreviewSettingsStore.hasPreviewTag(dbRow.tags)
+        ) {
+            return null
+        }
+        if (
+            LinkPreviewSettingsStore.hasPreviewTag(current.tags) &&
+            !settingsStore.get(senderPublicKey).generateLinkPreviews
+        ) {
+            if (dbRow != null) {
+                val stripped = settingsStore.stripQueuedMarmotInnerEventInTx(dbRow) ?: return null
+                return if (stripped.marmotGroupEventId != null || stripped.deletedAt != null) null else stripped
+            }
+            val strippedTags = LinkPreviewSettingsStore.stripPreviewTags(current.tags)
+            val strippedId = LinkPreviewSettingsStore.strippedRumorId(
+                pubKey = current.publicKey,
+                createdAt = current.createdAt.epochSeconds,
+                kind = current.kind,
+                tags = strippedTags,
+                content = current.content,
+            )
+            return current.copy(id = strippedId, tags = strippedTags)
+        }
+        return current
+    }
+
+    private suspend fun resolveEffectiveMarmotInnerEventInTx(
+        marmotInnerEvent: MarmotInnerEvent,
+        senderPublicKey: HexKey,
+    ): MarmotInnerEvent {
+        val resolved = resolveMarmotInnerEventForSendInTx(marmotInnerEvent, senderPublicKey)
+            ?: throw LinkPreviewAlreadySentException()
+        if (
+            resolved.directMessageRecipientPublicKey != null &&
+            (resolved.id != marmotInnerEvent.id ||
+                LinkPreviewSettingsStore.hasPreviewTag(marmotInnerEvent.tags) != LinkPreviewSettingsStore.hasPreviewTag(resolved.tags))
+        ) {
+            throw LinkPreviewRevokedRetryException(resolved)
+        }
+        return resolved
     }
 
     open suspend fun encryptAndSendMarmotInnerEvent(
@@ -1734,6 +1853,11 @@ abstract class MarmotOutboundDao(
             beforeDeliveryReceiptCreation()
         }
 
+        val effectiveInnerEvent = resolveEffectiveMarmotInnerEventInTx(
+            marmotInnerEvent = marmotInnerEvent,
+            senderPublicKey = senderPublicKey,
+        )
+
         // The room's profile decides the shape of what goes into MLS and which
         // pipeline encrypts it. See docs/marmot-v2.md, Phase 2: it is the feature
         // flag for every wire change an old build cannot read, because a
@@ -1742,9 +1866,9 @@ abstract class MarmotOutboundDao(
         // room's group is the engine's, not this function's argument.
         val isCurrentProfileRoom = localChatRoom.chatRoom.marmotProfile() == MarmotProfile.CURRENT
 
-        val plainTextBytes: ByteArray = marmotInnerEvent.directMessageRecipientPublicKey?.let { recipient ->
+        val plainTextBytes: ByteArray = effectiveInnerEvent.directMessageRecipientPublicKey?.let { recipient ->
             val wrap = requireNotNull(preWrappedDirectMessage) {
-                "Direct message ${marmotInnerEvent.id} must be pre-wrapped before entering the transaction"
+                "Direct message ${effectiveInnerEvent.id} must be pre-wrapped before entering the transaction"
             }
 
             if (isCurrentProfileRoom) {
@@ -1755,7 +1879,7 @@ abstract class MarmotOutboundDao(
                     senderPublicKey = senderPublicKey,
                     recipientPublicKey = recipient,
                     wrap = wrap,
-                    createdAt = marmotInnerEvent.createdAt.epochSeconds,
+                    createdAt = effectiveInnerEvent.createdAt.epochSeconds,
                 ).encodeToPayload()
             } else {
                 // The bare wrap, signature and all: the one shape every build in a
@@ -1766,10 +1890,10 @@ abstract class MarmotOutboundDao(
             val rumor = RumorAssembler.assembleRumor<Event>(
                 pubKey = senderPublicKey,
                 ev = EventTemplate(
-                    createdAt = marmotInnerEvent.createdAt.epochSeconds,
-                    content = marmotInnerEvent.content,
-                    tags = marmotInnerEvent.tags,
-                    kind = marmotInnerEvent.kind
+                    createdAt = effectiveInnerEvent.createdAt.epochSeconds,
+                    content = effectiveInnerEvent.content,
+                    tags = effectiveInnerEvent.tags,
+                    kind = effectiveInnerEvent.kind
                 )
             )
 
@@ -1867,10 +1991,10 @@ abstract class MarmotOutboundDao(
             signature = groupEvent.sig,
         )
 
-        if (marmotInnerEvent.kind == mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.DEAL) {
+        if (effectiveInnerEvent.kind == mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.DEAL) {
             val shouldBroadcast = mobi.giza.compose.managers.StoredSecretManager.fileDealTransport(
                 database = database,
-                innerEvent = marmotInnerEvent,
+                innerEvent = effectiveInnerEvent,
                 outerEvent = outerEvent,
                 outerGroupEvent = outerGroupEvent,
                 outerGroupEventId = groupEvent.id,
@@ -1880,15 +2004,15 @@ abstract class MarmotOutboundDao(
             database.nostrEventDao().upsert(outerEvent)
             database.marmotGroupEventDao().upsert(outerGroupEvent)
             database.marmotInnerEventDao().upsert(
-                marmotInnerEvent.copy(
+                effectiveInnerEvent.copy(
                     marmotGroupEventId = groupEvent.id,
                     // A direct message's plaintext is already on its ChatMessage row, which is
                     // the sender's only copy of it. A second one here would be cleartext left
                     // in a table that otherwise holds nothing but wire events.
-                    content = if (marmotInnerEvent.directMessageRecipientPublicKey != null) {
+                    content = if (effectiveInnerEvent.directMessageRecipientPublicKey != null) {
                         ""
                     } else {
-                        marmotInnerEvent.content
+                        effectiveInnerEvent.content
                     }
                 )
             )
@@ -1898,7 +2022,7 @@ abstract class MarmotOutboundDao(
         // differ -- the row is the rumor, the wire event is the wrap built around it --
         // and the wrap's id matches no ChatMessage, so this lookup comes back null. That
         // costs only the transcript linkage, not the send.
-        val chatMessageOrNull = database.chatMessageDao().getChatMessagesByMarmotInnerEventId(marmotInnerEvent.id)
+        val chatMessageOrNull = database.chatMessageDao().getChatMessagesByMarmotInnerEventId(effectiveInnerEvent.id)
 
         logger.d("chatMessageOrNull: id=${chatMessageOrNull?.id}")
 
@@ -1948,7 +2072,7 @@ abstract class MarmotOutboundDao(
             // sender (docs/delivery-receipts.md, D2 and D3).
             if (chatMessage.isUserMessage) {
                 val sender = senderPublicKey.lowercase()
-                val recipients = marmotInnerEvent.directMessageRecipientPublicKey
+                val recipients = effectiveInnerEvent.directMessageRecipientPublicKey
                     ?.let { listOf(it.lowercase()) }
                     ?: activeGroup?.members().orEmpty().mapNotNull { (_, leafNode) ->
                         (leafNode.credential as? Credential.Basic)?.identity?.toHexKey()?.lowercase()

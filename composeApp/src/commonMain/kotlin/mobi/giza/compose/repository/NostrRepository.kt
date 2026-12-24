@@ -155,6 +155,18 @@ interface NostrRepository {
 
     suspend fun unregisterDeliveryReceiptPublish(nostrEventId: HexKey, job: Job) = Unit
 
+    /** Atomically checks link-preview consent for preview-bearing broadcasts and registers cancellation on opt-out. */
+    suspend fun registerLinkPreviewPublish(nostrEventId: HexKey, job: Job, requestId: Long = 0L): Boolean = true
+
+    suspend fun unregisterLinkPreviewPublish(nostrEventId: HexKey, job: Job) = Unit
+
+    /**
+     * Final pre-socket consent fence for preview-bearing broadcasts. Non-preview events invoke
+     * [send] directly; preview events run [send] inside the opt-out handoff guard or throw
+     * [mobi.giza.compose.database.LinkPreviewRevokedException] if disabled/revoking.
+     */
+    suspend fun guardLinkPreviewSocketSend(nostrEventId: HexKey, requestId: Long = 0L, send: suspend () -> Unit) = send()
+
     /**
      * Move broadcasts a previous process left in "processing"/"failed" back to "pending" so an
      * interrupted or rejected publish is retried instead of stranded. Returns the row count.

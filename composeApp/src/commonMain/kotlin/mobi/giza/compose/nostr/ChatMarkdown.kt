@@ -1,5 +1,8 @@
 package mobi.giza.compose.nostr
 
+import io.ktor.http.Url
+import mobi.giza.compose.network.RemoteMediaPolicy
+
 /**
  * Pure-Kotlin, strictly linear-time (`O(n)`), dependency-free Markdown parser tailored for
  * Giza chat messages and AI agent replies (PR reviews, code snippets, bullet lists, inline code,
@@ -677,29 +680,34 @@ object ChatMarkdown {
     }
 
     internal fun isSafeHttpUrl(url: String): Boolean {
-        val trimmed = url.trim()
-        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return false
-        val lower = trimmed.lowercase()
-        return (lower.startsWith("https://") && trimmed.length > 8) ||
-            (lower.startsWith("http://") && trimmed.length > 7)
+        return extractUrlHostOrNull(url) != null
     }
 
     /**
-     * Extracts the lowercase host from a validated `http://` or `https://` URL, or null.
-     * Used to surface link destinations when a Markdown link label hides a different domain.
+     * Extracts the lowercase host from a validated `http://` or `https://` URL using Ktor's [Url]
+     * parser so host verification matches the HTTP client, rejecting embedded credentials,
+     * backslashes, control characters, and ambiguous authorities.
      */
     internal fun extractUrlHostOrNull(url: String): String? {
-        if (!isSafeHttpUrl(url)) return null
-        val afterScheme = url.substringAfter("://")
-        val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
-        val hostPort = authority.substringAfterLast('@')
-        if (hostPort.isEmpty()) return null
-        val host = if (hostPort.startsWith('[')) {
-            hostPort.substringBefore(']') + "]"
-        } else {
-            hostPort.substringBefore(':')
+        val trimmed = url.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it.code < 0x20 || it.code == 0x7f || it == '\\' }) {
+            return null
         }
-        return host.lowercase().ifEmpty { null }
+        val lower = trimmed.lowercase()
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return null
+        val afterScheme = trimmed.substringAfter("://")
+        val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        if (authority.isEmpty() || '@' in authority || !RemoteMediaPolicy.hasValidOptionalPort(authority)) return null
+        val parsed = try {
+            Url(trimmed)
+        } catch (_: Exception) {
+            return null
+        }
+        val scheme = parsed.protocol.name.lowercase()
+        if (scheme != "http" && scheme != "https") return null
+        if (parsed.user != null || parsed.password != null) return null
+        if (parsed.port !in 1..65535) return null
+        return parsed.host.trim().lowercase().ifEmpty { null }
     }
 
     private fun isWordBoundaryBefore(text: String, idx: Int): Boolean =

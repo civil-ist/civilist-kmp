@@ -314,6 +314,18 @@ abstract class ChatMessageDao {
             }
         )
     }
+
+    @Query("UPDATE ChatMessage SET giftWrapPayloadId = :newId WHERE giftWrapPayloadId = :oldId")
+    abstract suspend fun rekeyGiftWrapPayloadId(oldId: HexKey, newId: HexKey): Int
+
+    @Query("UPDATE ChatMessage SET marmotInnerEventId = :newId WHERE marmotInnerEventId = :oldId")
+    abstract suspend fun rekeyMarmotInnerEventId(oldId: HexKey, newId: HexKey): Int
+
+    @Query("DELETE FROM ChatLinkPreview WHERE giftWrapPayloadId = :payloadId")
+    abstract suspend fun deleteLinkPreviewByGiftWrapPayloadId(payloadId: HexKey): Int
+
+    @Query("DELETE FROM ChatLinkPreview WHERE marmotInnerEventId = :innerEventId")
+    abstract suspend fun deleteLinkPreviewByMarmotInnerEventId(innerEventId: HexKey): Int
 }
 
 /** The columns of a stored rumor a link preview is read from. */
