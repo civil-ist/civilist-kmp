@@ -28,8 +28,8 @@ confederation's **Signing** screen.
 This change moves posts and the charter onto the profile's path and closes the older one. The
 confederation's screen calls the result **Proposals**.
 
-Written against `4b36ce21`, on 2026-11-23, behind `ExperimentalFeatures.confederation` and
-`ExperimentalFeatures.groupInbox`, both off in release. Nothing here has run on a device. Paths
+Written against `4b36ce21`, on 2026-11-23 (originally behind `ExperimentalFeatures.confederation` and
+`ExperimentalFeatures.groupInbox`, retired in PR #155 so both are now always on). Nothing here has run on a device. Paths
 starting `K/` are under `composeApp/src/commonMain/kotlin/mobi/giza/compose/`.
 
 ---

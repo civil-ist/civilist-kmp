@@ -61,7 +61,7 @@ Both rest on one ceremony: the dealer splits a scalar with `Frost.trustedDealerK
 group signs a record of what it now holds. They differ only in what the scalar is and what
 the group may do with it afterwards.
 
-**Built, Phases 0 to 11, behind `ExperimentalFeatures.storedSecrets`**, but for rotating a stored key
+**Built, Phases 0 to 11** (originally behind `ExperimentalFeatures.storedSecrets`, retired in PR #155 so it is now always on in all builds), but for rotating a stored key
 on an admin change (D13) and the device run (Phase 12). *What the plan said, and what it turned
 out to be* records where the build chose differently. Written against `1888f0b1` on 2026-12-15.
 
@@ -513,12 +513,11 @@ What the removed admin already knew stays known, whatever the rotation does:
   partial. If they *were* a requester, they have the plaintext, and the page's history
   says so.
 
-### D14. Behind a flag
+### D14. Originally behind a flag (retired in PR #155)
 
-`ExperimentalFeatures.storedSecrets`, off in release. As the other flags' KDocs say, refusals
-still run when it is off. A device with the flag off declines a `DEAL` out loud ("This
-version of Giza can't hold stored secrets"), which fails the deal for everyone. It never
-drops one silently.
+Originally built behind `ExperimentalFeatures.storedSecrets`, off in release (where a disabled build
+declined a `DEAL` out loud with `"This version of Giza can't hold stored secrets"`). PR #155 retired
+`ExperimentalFeatures` and made stored secrets always on in all builds.
 
 Bennu peers do not know the kinds and never reply. A deal that names one waits until its
 deadline, then fails with that admin named. The dealer can deal again with that admin

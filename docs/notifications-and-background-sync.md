@@ -11,9 +11,7 @@ Needs-you classification also includes stored-secret recovery and agent approval
 can include the request's reason. Grouping is per **room and category**, and the dispatcher—not
 `NotificationPolicy`—owns the unarmed gate.
 
-`backgroundSync` is on in development and **off by default in release**, with packaged-JVM opt-in
-through `-Dgiza.experimental=true`. Notifications while the app runs are not behind that flag.
-Built/JVM-tested behavior should not be read as completed device validation on every platform. The
+Background sync and in-process notifications are **always on in all builds** (PR #155 retired `ExperimentalFeatures.backgroundSync` and `-Dgiza.experimental=true`). Built/JVM-tested behavior should not be read as completed device validation on every platform. The
 exhaustive classifier test is named `NotificationClassifierJvmTest`, not
 `NotificationClassifierTest`.
 
@@ -40,8 +38,7 @@ restart, which is why the background sync serves one profile (D6).
 
 **Built** on `claude/giza-notifications-background-sync-1a8e0b`, against `2563572e`, on
 2026-11-22, one commit per phase (`5683199c` to the commit that adds this header; Phase 10 is two).
-The background half is behind `ExperimentalFeatures.backgroundSync`, on in development builds and
-off in release; read state and notifications while the app runs are not flagged. jvmTest 1,774, all
+Originally built behind `ExperimentalFeatures.backgroundSync` (later retired and made always-on in PR #155); read state and notifications while the app runs were never flagged. jvmTest 1,774, all
 passing (1,837 after merging `giza`); `m3Audit`, `brandAudit` and `walletAudit` at their budgets; `compileDebugKotlinAndroid`
 builds and the debug manifest merges; `./gradlew check` passes. The phases are kept as written, because they are the
 reasoning. Where the build chose differently:
@@ -85,7 +82,7 @@ reasoning. Where the build chose differently:
 - **Phase 14's device run**, on every platform: nothing here has posted a notification on a phone,
   run a WorkManager period, been woken by BGTaskScheduler, or closed to a real tray.
 - **Phase 0, check 3** (iOS file protection), which needs a device.
-- **`ExperimentalFeatures.backgroundSync` stays**, as D12 says it must until the device run.
+- **`ExperimentalFeatures.backgroundSync` (retired in PR #155):** originally gated the worker, background tasks, foreground service, and tray until Phase 14's device run.
 - **Part C**, which is the owner's decision.
 
 Written against `2563572e`, on 2026-11-22. Paths starting `K/` are under
@@ -302,13 +299,12 @@ its deadline, through the same `GizaRuntime`, serially per room as they already 
 not start a ceremony, rotate a key package or propose anything. Only what the arrival already
 decided is sent.
 
-### D12. Behind a flag until the device run
+### D12. Originally behind a flag (retired in PR #155)
 
-`ExperimentalFeatures.backgroundSync`, on in development builds. It gates the worker, the
-background tasks, the foreground service and the tray. The read state, the dispatcher and
-in-process notifications are not flagged: they carry no protocol risk, and they are what makes
-the background sync worth checking on a device at all. The flag goes in Phase 14, once a device
-run says the background pass behaves.
+Originally gated by `ExperimentalFeatures.backgroundSync`, which gated the worker, the
+background tasks, the foreground service and the tray while the read state, the dispatcher and
+in-process notifications were unflagged. PR #155 retired `ExperimentalFeatures` and made background
+sync always on in all builds.
 
 ---
 
@@ -594,7 +590,7 @@ plans do. Run on an Android phone, an iPhone and a desktop:
 - reinstalling and signing in posts no notification for the history;
 - a muted room, a room on screen, and **Show message text** off all behave.
 
-Then remove `ExperimentalFeatures.backgroundSync`.
+(The historical `ExperimentalFeatures.backgroundSync` gate was subsequently retired in PR #155.)
 
 ### Phase 15 (optional): every profile on the device
 
