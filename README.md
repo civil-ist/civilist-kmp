@@ -100,13 +100,11 @@ Bennu named in the code outside a comment, unless the line is protocol and says 
 - [composeApp](./composeApp/src) is the shared app. `commonMain` holds most of the code, and
   `androidMain`, `iosMain` and `jvmMain` hold each platform's own parts.
 - [civilist-marmot-core](./civilist-marmot-core/src) is the shared Marmot protocol and verification
-  module used by both the app and the bridge: governed commits, room identity, keyed-room paths,
-  and retained-epoch checks. See [its module note](docs/marmot-core.md).
-- [civilist-agent-bridge](./civilist-agent-bridge/src) is the JVM daemon for headless Hermes profiles,
-  with Unix-socket IPC and durable profile state. See [the bridge and Hermes operations note](docs/agent-bridge-and-hermes.md).
+  module synced from `giza-kmp`: governed commits, room identity, keyed-room paths, and
+  retained-epoch checks. See [its module note](docs/marmot-core.md). The canonical headless agent
+  bridge daemon (`:giza-agent-bridge`) lives only in `giza-kmp`; see
+  [the bridge and Hermes operations note](docs/agent-bridge-and-hermes.md).
 - [iosApp](./iosApp) is the iOS entry point.
-- [civilist-agent-bridge](./civilist-agent-bridge) runs agents as group members, and
-  [civilist-marmot-core](./civilist-marmot-core) is the Marmot engine it shares with the app.
 - [lightning-kmp-app](https://github.com/kngako/lightning-kmp-app) is a submodule. civil.ist takes
   only its key and preference storage from it, and the threshold crypto (FROST, ChillDKG) from
   the bitcoin-kmp fork it carries.

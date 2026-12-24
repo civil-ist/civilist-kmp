@@ -4,14 +4,19 @@
 rules that must mean the same thing in the interactive app and the headless agent bridge. This
 note records its boundary at `27fb609e`, on 2026-12-18.
 
+> **Repository ownership note:** The duplicated `:civilist-agent-bridge` Gradle module was
+> removed from `civilist-kmp`. The canonical headless agent bridge (`:giza-agent-bridge`) lives
+> only in `giza-kmp`, while `civilist-kmp` keeps `:civilist-marmot-core` (synced from `giza-kmp`)
+> for `:composeApp`.
+
 ## Consumers and ownership
 
-`settings.gradle.kts` includes `:civilist-marmot-core` alongside `:composeApp` and
-`:civilist-agent-bridge`. Both consumers declare it directly:
+`settings.gradle.kts` in `civilist-kmp` includes `:civilist-marmot-core` alongside `:composeApp`:
 
 - `composeApp/build.gradle.kts` uses `implementation(projects.civilistMarmotCore)` for the Android,
   iOS, and desktop app;
-- `civilist-agent-bridge/build.gradle.kts` uses the same module for the JVM daemon.
+- `giza-agent-bridge/build.gradle.kts` in `giza-kmp` uses the corresponding `:giza-marmot-core`
+  module for the JVM daemon.
 
 The module exposes the pinned quartz, marmot-kmp, mls-kmp, and crypto-kmp APIs to those consumers.
 It is not another Marmot engine, persistence layer, or UI package. `MlsGroupManager` and platform
@@ -62,8 +67,8 @@ Promotion handover similarly binds the share table and key state to what the gro
 than to the proposer's claim. `GovernanceChange.of` reconstructs adds, removals, admin-policy, and
 component changes from the actual proposal list; malformed or unresolvable changes fail closed.
 
-This is also why `civilist-agent-bridge` uses core rather than maintaining a second governance
-implementation.
+This is also why the canonical agent bridge in `giza-kmp` uses the shared core rather than
+maintaining a second governance implementation.
 
 ## `KeyedRoomPathParser`: room type and derivation
 
@@ -112,6 +117,7 @@ See [marmot-v2.md](./marmot-v2.md) and [mls-skipped-keys.md](./mls-skipped-keys.
 
 If a change affects room identity, keyed-room recognition, governance authorization, event
 signatures, or retained-epoch acceptance, decide first whether both `composeApp` and
-`civilist-agent-bridge` need it. If both do, the rule belongs in `civilist-marmot-core` with tests that run
+`giza-agent-bridge` (in `giza-kmp`) need it. If both do, make the change in `giza-kmp`'s
+`:giza-marmot-core` (synced here as `civilist-marmot-core`) with tests that run
 against the shared implementation, not in a UI view model or an IPC adapter. Persistence,
 presentation, transport, and user/agent approval remain in the consumer.

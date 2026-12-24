@@ -6,7 +6,7 @@
 #   docs/scripts/brand-audit.sh           lists the lines that break either rule
 #   docs/scripts/brand-audit.sh --check   and exits 1 if there are any
 #
-# Both rules cover the parts that build or ship: composeApp, iosApp, the two modules and the
+# Both rules cover the parts that build or ship: composeApp, iosApp, civilist-marmot-core and the
 # gradle scripts. Prose (README.md, CLAUDE.md and docs/) is not checked: it explains the
 # forks, and docs/ records decisions taken while the app was Bennu and then Giza.
 #
@@ -47,7 +47,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 CHECK=0
 [[ "${1:-}" == "--check" ]] && CHECK=1
 
-PATHS=(composeApp iosApp civilist-agent-bridge civilist-marmot-core settings.gradle.kts build.gradle.kts)
+PATHS=(composeApp iosApp civilist-marmot-core settings.gradle.kts build.gradle.kts)
 
 # Reads whole files, not grep lines, because an exemption and an XML comment both span lines.
 # Prints path:line:text for every line naming $name outside a comment and outside an

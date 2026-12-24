@@ -84,7 +84,7 @@ object HermesValidation {
 
     /**
      * Validates a WSS relay origin (no credentials, path, query, or fragment).
-     * Must match the WebSocket schemes accepted by `civilist-agent-bridge`.
+     * Must match the WebSocket schemes accepted by `giza-agent-bridge` (canonical bridge in `giza-kmp`).
      */
     fun normalizeRelayOrigin(value: String): String? =
         normalizeOrigin(value, allowedSchemes = setOf("wss"), allowLoopbackHttp = false)

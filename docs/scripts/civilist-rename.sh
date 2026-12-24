@@ -5,16 +5,18 @@
 #   docs/scripts/civilist-rename.sh               moves, then rewrites
 #   docs/scripts/civilist-rename.sh --moves-only  moves only (commit 3a)
 #
-# Moves mobi/giza to ist/civil in every source set of every module, renames the two module
-# directories, the files and the Room schema directory that carry the name, and rewrites
+# Moves mobi/giza to ist/civil in every source set of every module, renames the shared
+# module directory, the files and the Room schema directory that carry the name, and rewrites
 # packages, imports, the Res package, the module paths and the Giza identifiers to match.
 #
 # Idempotent: on a tree that is already renamed it finds nothing and changes nothing. A fix
-# cherry-picked from Giza (Phase 9) arrives under mobi/giza, in giza-agent-bridge, and in
+# cherry-picked from Giza (Phase 9) arrives under mobi/giza, in giza-marmot-core, and in
 # Giza's names; re-running this over it moves and rewrites it the way the fork itself was.
+# The headless agent bridge (`:giza-agent-bridge`) lives canonically in Giza and is not
+# duplicated in civil.ist.
 #
 # It finds the source sets rather than listing them. giza-rename.sh listed six, and by the
-# time of this fork there were twelve directories across three modules.
+# time of this fork there were twelve directories across the modules.
 #
 # What it never touches: user-facing strings and the wire's display names (Phase 4 words
 # those by hand), the giza- protocol tags and at-rest domains (docs/civilist-fork.md, the
@@ -64,16 +66,15 @@ move_tree() {
     find "$from" -depth -type d -empty -delete 2>/dev/null || true
 }
 
-# The modules first, so the source sets below are found under their new names.
+# The shared module first, so the source sets below are found under its new name.
 move_tree giza-marmot-core civilist-marmot-core
-move_tree giza-agent-bridge civilist-agent-bridge
 
 # Every kotlin/mobi/giza directory git knows, in any module and any source set.
 while IFS= read -r root; do
     move_tree "$root/mobi/giza" "$root/ist/civil"
     rmdir "$root/mobi" 2>/dev/null || true
 done < <(
-    git ls-files -- 'composeApp/src' 'civilist-agent-bridge/src' 'civilist-marmot-core/src' \
+    git ls-files -- 'composeApp/src' 'civilist-marmot-core/src' \
         | sed -n 's#^\(.*/kotlin\)/mobi/giza/.*#\1#p' | sort -u
 )
 
@@ -81,7 +82,7 @@ done < <(
 while IFS= read -r -d '' file; do
     base=$(basename "$file")
     move_file "$file" "$(dirname "$file")/${base//Giza/Civilist}"
-done < <(find composeApp/src civilist-agent-bridge/src civilist-marmot-core/src \
+done < <(find composeApp/src civilist-marmot-core/src \
     -type f -name '*Giza*' -not -path '*/build/*' -print0)
 
 # Room names the schema directory after the database class's fully qualified name, so it
@@ -96,7 +97,7 @@ fi
 # The identifiers that carry the name, each as a whole word. Longer names sit in the same
 # alternation as their prefixes, and \b on both sides keeps GizaDatabase from matching
 # inside GizaDatabaseConstructor.
-IDENTS='Database|DatabaseConstructor|DatabaseJvmTest|Runtime|RuntimeJvmTest|Global|Application|App|Converters|NavHost|NavigationSuite|Theme|Shapes|SecVal|BridgeIntegrationTest'
+IDENTS='Database|DatabaseConstructor|DatabaseJvmTest|Runtime|RuntimeJvmTest|Global|Application|App|Converters|NavHost|NavigationSuite|Theme|Shapes|SecVal'
 LOWER_IDENTS='Global|Runtime|PlatformContext|MarmotCore'
 
 # Every text file git knows that still names the old packages, modules or identifiers, but
@@ -104,15 +105,14 @@ LOWER_IDENTS='Global|Runtime|PlatformContext|MarmotCore'
 # tree matches nothing. `mobi.giza` in prose with no separator after it, and giza.mobi URLs,
 # are left for a person to word.
 mapfile -t files < <(
-    git grep -lIP "mobi\.giza\.|mobi/giza/|\bGiza($IDENTS)\b|\bgiza($LOWER_IDENTS)\b|\bNotYetOnGiza\b|\bdefaultGizaDir\b|(?<!/run/)\bgiza-(agent-bridge|marmot-core)\b" \
+    git grep -lIP "mobi\.giza\.|mobi/giza/|\bGiza($IDENTS)\b|\bgiza($LOWER_IDENTS)\b|\bNotYetOnGiza\b|\bdefaultGizaDir\b|\bgiza-marmot-core\b" \
         -- . ':!lightning-kmp-app' ':!docs/giza-rebrand.md' ':!docs/civilist-fork.md' \
         ':!docs/scripts/giza-rename.sh' ':!docs/scripts/civilist-rename.sh' || true
 )
 
 if (( ${#files[@]} > 0 )); then
     # Each replacement spells civil, and every pattern looks for giza, so no output can be
-    # another pattern's input. The bridge's socket path, /run/giza-agent-bridge/, is a
-    # deployment contract with whatever connects to it, and stays.
+    # another pattern's input. `giza-agent-bridge` lives canonically in Giza and stays untouched.
     IDENTS="$IDENTS" LOWER_IDENTS="$LOWER_IDENTS" perl -pi -e '
         BEGIN { $i = $ENV{IDENTS}; $l = $ENV{LOWER_IDENTS} }
         s#mobi\.giza\.#ist.civil.#g;
@@ -121,7 +121,7 @@ if (( ${#files[@]} > 0 )); then
         s#\bgiza($l)\b#civilist$1#g;
         s#\bNotYetOnGiza\b#NotYetOnCivilist#g;
         s#\bdefaultGizaDir\b#defaultCivilistDir#g;
-        s#(?<!/run/)\bgiza-(agent-bridge|marmot-core)\b#civilist-$1#g;
+        s#\bgiza-marmot-core\b#civilist-marmot-core#g;
     ' "${files[@]}"
     echo "civilist-rename: rewrote ${#files[@]} files"
 fi

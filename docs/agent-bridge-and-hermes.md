@@ -1,9 +1,11 @@
 # Agent bridge and Hermes provisioning
 
-`civilist-agent-bridge` is the JVM daemon that runs headless Hermes agent profiles against the same
-Marmot and governance rules as Giza. `HermesProvisioningClient` is the app's separate NIP-98 HTTPS
-client for provisioning and managing those profiles. This note records the current operational
-boundary at `27fb609e`, on 2026-12-18. It contains no profile secrets or credential material.
+The canonical headless agent bridge daemon (`:giza-agent-bridge`) lives in `giza-kmp` (the
+duplicated `:civilist-agent-bridge` module was removed from `civilist-kmp`) and runs headless
+Hermes agent profiles against the same Marmot and governance rules as civil.ist.
+`HermesProvisioningClient` is the app's separate NIP-98 HTTPS client in `civilist-kmp` for
+provisioning and managing those profiles. This note records the current operational boundary at
+`27fb609e`, on 2026-12-18. It contains no profile secrets or credential material.
 
 ## Daemon entry point and CLI
 
