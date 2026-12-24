@@ -155,7 +155,7 @@ fun AddMemberToChatRoomConfirmationScreen(
                             )
 
                             Text(
-                                text = stringResource(Res.string.once_invited_will_be_able_to_receive_and, addMemberToChatRoomConfirmationUIState.localChatRoom.localParticipants.size),
+                                text = stringResource(Res.string.once_invited_will_be_able_to_receive_and, addMemberToChatRoomConfirmationUIState.localChatRoom.accountParticipants.size),
                                 textAlign = TextAlign.Center
                             )
 

@@ -1,5 +1,6 @@
 package mobi.giza.compose.ui.composable.widgets.chat
 
+import mobi.giza.compose.nostr.DeliveryReceipt
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +17,7 @@ import mobi.giza.compose.database.model.BroadcastStatus
 import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
 import mobi.giza.compose.nostr.DeliveryStatus
 import mobi.giza.compose.resources.Res
+import mobi.giza.compose.resources.notes_to_self_info_explanation
 import mobi.giza.compose.resources.message_delivered
 import mobi.giza.compose.resources.message_delivered_to_n_of_m
 import mobi.giza.compose.resources.message_info
@@ -27,6 +29,7 @@ import mobi.giza.compose.resources.message_sending
 import mobi.giza.compose.resources.message_sent
 import mobi.giza.compose.resources.recipient_cited_it
 import mobi.giza.compose.resources.recipient_reacted
+import mobi.giza.compose.resources.recipient_sent_receipt
 import mobi.giza.compose.resources.recipient_replied
 import mobi.giza.compose.resources.relay_accepted
 import mobi.giza.compose.resources.relay_no_answer
@@ -50,9 +53,10 @@ fun MessageInfoSheet(
     nameFor: (HexKey) -> String,
     onSendAgain: () -> Unit,
     onDismiss: () -> Unit,
+    isNotesToSelf: Boolean = false,
 ) {
     ModalBottomSheet(onDismiss = onDismiss) {
-        MessageInfoSheetContent(message = message, nameFor = nameFor, onSendAgain = onSendAgain)
+        MessageInfoSheetContent(message = message, nameFor = nameFor, onSendAgain = onSendAgain, isNotesToSelf = isNotesToSelf)
     }
 }
 
@@ -62,6 +66,7 @@ internal fun MessageInfoSheetContent(
     message: LocalChatMessage,
     nameFor: (HexKey) -> String,
     onSendAgain: () -> Unit,
+    isNotesToSelf: Boolean = false,
 ) {
     val status = message.deliveryStatus
     Column(
@@ -71,20 +76,23 @@ internal fun MessageInfoSheetContent(
         Text(stringResource(Res.string.message_info), style = MaterialTheme.typography.titleMedium)
 
         ListItem(
-            headlineContent = { Text(statusText(status)) },
+            headlineContent = { Text(if (isNotesToSelf) notesStatusText(status) else statusText(status)) },
             supportingContent = (status as? DeliveryStatus.Sent)?.takeIf { it.total > 1 }?.let { sent ->
                 { Text(stringResource(Res.string.message_delivered_to_n_of_m, sent.confirmed, sent.total)) }
             },
-            leadingContent = { DeliveryStatusIcon(status) },
+            leadingContent = { DeliveryStatusIcon(status, isNotesToSelf = isNotesToSelf) },
             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
         )
         if (status == DeliveryStatus.NotSent) {
             FilledTonalButton(onClick = onSendAgain) { Text(stringResource(Res.string.send_again)) }
         }
 
-        Text(stringResource(Res.string.message_info_recipients), style = MaterialTheme.typography.titleSmall)
+        // A note to self has nobody to list: where it is saved is the relays below (D6).
+        if (!isNotesToSelf) Text(stringResource(Res.string.message_info_recipients), style = MaterialTheme.typography.titleSmall)
         val legs = message.recipientLegs
-        if (legs.isEmpty()) {
+        if (isNotesToSelf) {
+            // Nothing: the relays say it all.
+        } else if (legs.isEmpty()) {
             EmptyState(message = stringResource(Res.string.message_info_no_recipients))
         } else {
             legs.forEach { (recipient, leg) ->
@@ -110,7 +118,7 @@ internal fun MessageInfoSheetContent(
         }
 
         Text(
-            stringResource(Res.string.message_info_explanation),
+            stringResource(if (isNotesToSelf) Res.string.notes_to_self_info_explanation else Res.string.message_info_explanation),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -149,6 +157,7 @@ private fun legText(leg: DeliveryStatus.Leg, confirmedByKind: Int?): String = wh
     DeliveryStatus.Leg.CONFIRMED -> when (confirmedByKind) {
         7 -> stringResource(Res.string.recipient_reacted)
         9, 14, 15 -> stringResource(Res.string.recipient_replied)
+        DeliveryReceipt.KIND -> stringResource(Res.string.recipient_sent_receipt)
         else -> stringResource(Res.string.recipient_cited_it)
     }
 }

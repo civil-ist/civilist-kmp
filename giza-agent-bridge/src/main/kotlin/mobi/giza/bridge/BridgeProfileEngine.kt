@@ -59,8 +59,10 @@ import kotlinx.serialization.json.put
 import mobi.giza.compose.extensions.QuartzLogRedaction
 import mobi.giza.compose.extensions.exporterSecret
 import mobi.giza.compose.extensions.parseEventQuietlyOrNull
+import mobi.giza.compose.managers.GIZA_ORDINARY_SUPPORTED_COMPONENTS
 import mobi.giza.compose.managers.GovernanceGate
 import mobi.giza.compose.managers.RetainedEpochAppGuard
+import mobi.giza.compose.managers.applicationSenderIdentity
 import mobi.giza.compose.managers.WelcomeBundleMatch
 import mobi.giza.compose.managers.retentionSeconds
 import mobi.giza.compose.managers.roomDescription
@@ -201,13 +203,16 @@ class BridgeProfileEngine(
                 ownerPubkey = pubkeyHex,
             )
             openedHistory = initializedHistoryStore
-            val initializedGroupManager = MlsGroupManager(initializedStateStore)
+            val initializedGroupManager = MlsGroupManager(initializedStateStore, GIZA_ORDINARY_SUPPORTED_COMPONENTS)
             stateDirLock = acquiredLock
             stateStore = initializedStateStore
             frostStore = initializedFrostStore
             historyStore = initializedHistoryStore
             groupManager = initializedGroupManager
-            inbound = MarmotInboundProcessor(initializedGroupManager, KeyPackageRotationManager())
+            inbound = MarmotInboundProcessor(
+                initializedGroupManager,
+                KeyPackageRotationManager(supportedComponents = GIZA_ORDINARY_SUPPORTED_COMPONENTS),
+            )
             outbound = MarmotOutboundProcessor(initializedGroupManager)
         } catch (t: Throwable) {
             runCatching { openedHistory?.close() }
@@ -1021,7 +1026,10 @@ class BridgeProfileEngine(
             }
         }
         val now = TimeUtils.now()
-        val bundle = CurrentProfileGroupFactory.createKeyPackage(signer)
+        val bundle = CurrentProfileGroupFactory.createKeyPackage(
+            signer = signer,
+            supportedComponents = GIZA_ORDINARY_SUPPORTED_COMPONENTS,
+        )
         val dTag = stateStore.allBundles().lastOrNull { it.matchesOwner(pubkeyHex) }?.dTag
             ?: KeyPackageUtils.generateRandomDTag()
         val template = KeyPackageEvent.buildCurrentProfileFrom(
@@ -1352,7 +1360,7 @@ class BridgeProfileEngine(
             if (encoded != null) stateStore.save(result.groupId, encoded)
 
             val currentGroup = groupManager.getGroup(routingId) ?: group
-            val senderIdentity = currentGroup.memberIdentityHex(result.senderLeafIndex)?.lowercase() ?: return result
+            val senderIdentity = currentGroup.applicationSenderIdentity(result)?.lowercase() ?: return result
             val innerEvent = MarmotAppEvent.decodeOrNull(result.innerEventJson)?.let { app ->
                 Event(app.id, app.pubKey, app.createdAt, app.kind, app.tags, app.content, "")
             } ?: parseEventQuietlyOrNull(result.innerEventJson) ?: return result

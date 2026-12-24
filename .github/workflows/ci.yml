@@ -24,9 +24,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          submodules: recursive
+          submodules: false
           fetch-depth: 2
           persist-credentials: false
+      - name: Initialize submodules via GitHub mirror
+        run: |
+          git config --global url."https://github.com/civil-ist/secp256k1-zkp.git".insteadOf "https://code.sigidli.com/frost/secp256k1-zkp.git"
+          git submodule update --init --recursive
+          git submodule status --recursive
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
@@ -56,15 +61,18 @@ jobs:
 
   live-relay:
     name: Live wok relay scenarios
-    # Soak on giza/nightly/manual runs before enabling this on pull requests.
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          submodules: recursive
+          submodules: false
           persist-credentials: false
+      - name: Initialize submodules via GitHub mirror
+        run: |
+          git config --global url."https://github.com/civil-ist/secp256k1-zkp.git".insteadOf "https://code.sigidli.com/frost/secp256k1-zkp.git"
+          git submodule update --init --recursive
+          git submodule status --recursive
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
@@ -89,8 +97,9 @@ jobs:
 
       - name: Live relay scenarios
         run: |
-          ./gradlew :giza-agent-bridge:test \
-            --tests 'mobi.giza.bridge.e2e.LiveRelayScenariosTest' \
+          ./gradlew \
+            :giza-agent-bridge:test --tests 'mobi.giza.bridge.e2e.LiveRelayScenariosTest' \
+            :composeApp:jvmTest --tests 'mobi.giza.compose.managers.MarmotDeviceGroupLiveJvmTest' \
             -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:native:buildSecp256k1LinuxArm64 \
             -x :lightning-kmp-app:lightning-kmp:bitcoin-kmp:secp256k1-kmp:jni:jvm:linux:copyJniArm64
 
@@ -99,9 +108,17 @@ jobs:
           python3 - <<'PY'
           import xml.etree.ElementTree as ET
 
-          suite = ET.parse('giza-agent-bridge/build/test-results/test/TEST-mobi.giza.bridge.e2e.LiveRelayScenariosTest.xml').getroot()
-          assert suite.attrib['tests'] == '9', suite.attrib
-          assert suite.attrib['skipped'] == '0', suite.attrib
+          bridge = ET.parse('giza-agent-bridge/build/test-results/test/TEST-mobi.giza.bridge.e2e.LiveRelayScenariosTest.xml').getroot()
+          assert bridge.attrib['tests'] == '9', bridge.attrib
+          assert bridge.attrib['skipped'] == '0', bridge.attrib
+          assert bridge.attrib['failures'] == '0', bridge.attrib
+          assert bridge.attrib['errors'] == '0', bridge.attrib
+
+          device_group = ET.parse('composeApp/build/test-results/jvmTest/TEST-mobi.giza.compose.managers.MarmotDeviceGroupLiveJvmTest.xml').getroot()
+          assert device_group.attrib['tests'] == '1', device_group.attrib
+          assert device_group.attrib['skipped'] == '0', device_group.attrib
+          assert device_group.attrib['failures'] == '0', device_group.attrib
+          assert device_group.attrib['errors'] == '0', device_group.attrib
           PY
 
       - name: Retain live test results on failure
@@ -111,7 +128,9 @@ jobs:
           name: live-wok-test-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             giza-agent-bridge/build/test-results/test/
+            composeApp/build/test-results/jvmTest/
             /tmp/giza-e2e-wok-*/wok.log
+            /tmp/giza-compose-wok-*/wok.log
           if-no-files-found: warn
           retention-days: 7
 
@@ -123,8 +142,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          submodules: recursive
+          submodules: false
           persist-credentials: false
+      - name: Initialize submodules via GitHub mirror
+        run: |
+          git config --global url."https://github.com/civil-ist/secp256k1-zkp.git".insteadOf "https://code.sigidli.com/frost/secp256k1-zkp.git"
+          git submodule update --init --recursive
+          git submodule status --recursive
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin

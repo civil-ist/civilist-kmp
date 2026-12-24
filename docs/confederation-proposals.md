@@ -1,5 +1,22 @@
 # Everything a confederation signs, decided by its groups
 
+## Current contract addendum (2026-12-18)
+
+A 30390 signing proposal binds itself to the exact accepted change with
+`["change", <9435-rumor-id>]`. The proposer emits that tag. A receiver also accepts the implicit
+form only when the vouchers identify one unambiguous change id. In either form, validation binds
+the exact confederation, event, roster, threshold, `ENDORSED` state, and sufficient valid vouchers;
+retries are isolated by change id and valid event hash.
+
+A vouched seat answers yes only if it is still a live member and this device can open its share.
+Otherwise it answers no for that seat. When every seat answers no, the device still publishes the
+all-`NO` availability and marks the attempt declined; only a person with no current role seats at
+all does not join or answer a new attempt. A running endorsed attempt times out after ten minutes
+without stage-relevant activity, with a one-minute follow-through sweep. A signed kind:0 supersedes
+another on later `created_at`, or on equal timestamps with the lexicographically smaller event id.
+`GroupNostrProfile.newestAmong` is a separate selection rule: it uses `maxWithOrNull` and chooses
+the **highest** id on an equal timestamp.
+
 A formed confederation signs three things: its profile (kind:0), its posts (kind:1) and its
 charter (9434). [confederation-profile.md](./confederation-profile.md) put the profile on a path
 where the **groups** decide. One group proposes, the others endorse or object, each by its own

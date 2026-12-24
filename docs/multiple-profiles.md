@@ -1,5 +1,14 @@
 # More than one profile on a device
 
+## Current contract addendum (2026-12-18)
+
+Remote signers are part of the current multi-profile model, not an unchanged out-of-scope item.
+NIP-46 and Android NIP-55 identities use `Identity.signer`; activation/deactivation opens and closes
+the remote subscription, and identity switching keeps that transport separate from other profiles'
+DM/outbox traffic. Their device host-key seeds are persisted encrypted in `remote-signers.dat` and
+are distinct from the remote personal signing key. See
+[group-nip46-bunker.md](./group-nip46-bunker.md).
+
 > **Since [giza-wallet-removal.md](./giza-wallet-removal.md):** No profile has a wallet attached any more: a phrase profile is a key with a recovery phrase behind it, a switch has no node to stop, and the refusal to forget one is now `PhraseAttached`.
 
 How a user holds several profiles on one device, moves between them, and adds
@@ -142,8 +151,8 @@ application, and its switching machinery came across intact and unused.
 | the notary, the sync pumps and the live subscriptions run as children of `collectLatest` over the identity, so a change cancels them — the comments say "a wallet switch" in as many words | [NotaryViewModel.kt:62](../composeApp/src/commonMain/kotlin/mobi/giza/compose/ui/view/model/NotaryViewModel.kt), [SynchronizationViewModel.kt:193](../composeApp/src/commonMain/kotlin/mobi/giza/compose/ui/view/model/SynchronizationViewModel.kt) | built |
 | the startup screen: lists, picks by `forceWalletId` / `desiredWalletId` / the default, shows `WalletsSelector` otherwise, and wraps every activation in the lock gate | [SovereignWalletStartupScreen.kt:106](../composeApp/src/commonMain/kotlin/mobi/giza/compose/ui/composable/SovereignWalletStartupScreen.kt) | built; the precedence is wrong for a switch, see below |
 | `WalletsSelector`: a current section with a divider, the others below, a *read only* label, `topContent` and `bottomContent` slots | [WalletsSelector.kt:59](../composeApp/src/commonMain/kotlin/mobi/giza/compose/ui/composable/widgets/wallet/WalletsSelector.kt) | built; shows "Default name" and a random emoji for every row |
-| `BusinessManager`: a map of running nodes by wallet id; starting one that runs returns it; `stopBusiness(walletId)` on all three platforms | [BusinessManager.kt:208](../lightning-kmp-app/library/src/androidMain/kotlin/fr/acinq/phoenix/android/BusinessManager.kt) | built; nothing in the app calls `stopBusiness` |
-| `GlobalPrefs.getDefaultWallet`, `saveDefaultWallet`, `clearDefaultWallet` | [GlobalPrefs.kt:102](../lightning-kmp-app/library/src/commonMain/kotlin/fr/acinq/phoenix/utils/preferences/GlobalPrefs.kt) | read by startup; never written by anything |
+| `BusinessManager`: a map of running nodes by wallet id; starting one that runs returns it; `stopBusiness(walletId)` on all three platforms | `BusinessManager.kt:208` | built; nothing in the app calls `stopBusiness` |
+| `GlobalPrefs.getDefaultWallet`, `saveDefaultWallet`, `clearDefaultWallet` | `GlobalPrefs.kt:102` | read by startup; never written by anything |
 | the sign-in and create tails: re-list, select, go to startup | [GizaNavHost.kt:746](../composeApp/src/commonMain/kotlin/mobi/giza/compose/ui/composable/navigation/GizaNavHost.kt), [:545](../composeApp/src/commonMain/kotlin/mobi/giza/compose/ui/composable/navigation/GizaNavHost.kt) | built; a shape that works from inside the app as well as from Landing |
 | *Change account* on the profile tab | [ActiveProfileScreen.kt:309](../composeApp/src/commonMain/kotlin/mobi/giza/compose/ui/composable/ActiveProfileScreen.kt) | `ImplementationPendingRoute` |
 | `ForgetIdentity` and `SignOutViewModel` for a read-only identity; *forget this key* for an nsec | `identity/ForgetIdentity.kt`, `NostrSecretScreen` | built; the tail lands on the selector or Landing, which is right for several profiles too |

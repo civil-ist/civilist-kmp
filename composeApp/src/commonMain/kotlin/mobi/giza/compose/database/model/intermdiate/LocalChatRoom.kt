@@ -17,6 +17,11 @@ import mobi.giza.compose.extensions.memberName
 import mobi.giza.compose.ui.composable.widgets.profile.ProfileColor
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import mobi.giza.compose.database.model.title
+import mobi.giza.compose.nostr.NotesToSelf
+import mobi.giza.compose.resources.Res
+import mobi.giza.compose.resources.notes_to_self
+import mobi.giza.compose.resources.notes_to_self_preview_empty
+import org.jetbrains.compose.resources.stringResource
 
 data class LocalChatRoom(
     @Embedded val chatRoom: ChatRoom,
@@ -49,6 +54,12 @@ data class LocalChatRoom(
     )
     val routings: List<MarmotRouting> = emptyList(),
 ) {
+    /** One active account per npub, regardless of how many MLS device leaves it holds. */
+    val accountParticipants: List<LocalParticipant>
+        get() = localParticipants
+            .filter { it.participant.deletedAt == null }
+            .distinctBy { it.participant.participantPublicKey.lowercase() }
+
     /**
      * The `h` tag to stamp on what this room sends now: its current routing id, or its
      * own id when it has none recorded. See [MarmotRouting].
@@ -63,6 +74,10 @@ data class LocalChatRoom(
     val routingIds: List<HexKey>
         get() = routings.sortedByDescending { it.activeFromEpoch }.map { it.routingId }.ifEmpty { listOf(chatRoom.id) }
 
+    /** Whether this is its owner's notes to self (docs/notes-to-self.md). */
+    val isNotesToSelf: Boolean
+        get() = NotesToSelf.isNotesToSelf(chatRoom)
+
     @Composable
     fun RenderChatRoomTitleText() {
         val title = chatRoom.title
@@ -74,15 +89,15 @@ data class LocalChatRoom(
                 overflow = TextOverflow.Ellipsis
             )
         } else {
-            if (localParticipants.size == 1) {
+            if (isNotesToSelf) {
                 Text(
-                    text = "Note to Self (${localParticipants.first().profile?.humanReadableNameOrPubkey()})",
+                    text = stringResource(Res.string.notes_to_self),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             } else {
                 // Remove the active user publicKey from participants...
-                val participantNames = localParticipants.filter { it.participant.participantPublicKey != chatRoom.userPublicKey }.map { buildAnnotatedString {
+                val participantNames = accountParticipants.filter { it.participant.participantPublicKey != chatRoom.userPublicKey }.map { buildAnnotatedString {
                     withStyle(style = SpanStyle(color = ProfileColor.fromPublicKey(it.participant.participantPublicKey))) {
                         append(it.profile?.humanReadableNameOrPubkey() ?: "unknown participant")
                     }
@@ -113,7 +128,8 @@ data class LocalChatRoom(
     @Composable
     fun RenderChatRoomLastMessageText() {
         Text(
-            text = lastChatMessagePreviewText() ?: "No messages yet",
+            text = lastChatMessagePreviewText()
+                ?: if (isNotesToSelf) stringResource(Res.string.notes_to_self_preview_empty) else "No messages yet",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -182,16 +198,21 @@ data class LocalChatRoom(
                 nameFor(lastChatMessage.directMessageRecipientPublicKey)
         }
 
-        val isGroup = chatRoom.title != null || localParticipants.count {
+        val isGroup = chatRoom.title != null || accountParticipants.count {
             it.participant.participantPublicKey != chatRoom.userPublicKey
         } > 1
 
         val preview = mobi.giza.compose.nostr.ChatMentions.replaceMentionsPlainText(
-            text = lastChatMessage.content,
+            text = mobi.giza.compose.nostr.LinkPreviews.chatListText(
+                lastChatMessage.content,
+                lastChatMessage.linkPreviewTitle,
+            ),
             resolveName = ::nameFor,
         )
 
         return when {
+            // Every note is the user's own, so "You:" would only be noise.
+            isNotesToSelf -> preview
             lastChatMessage.isUserMessage -> "You: $preview"
             isGroup -> "${nameFor(lastChatMessage.senderPublicKey)}: $preview"
             else -> preview
@@ -200,8 +221,8 @@ data class LocalChatRoom(
 
     /** "someone" for a message with no recipient -- which no direct message has. */
     private fun nameFor(publicKey: HexKey?): String =
-        publicKey?.memberName(localParticipants, chatRoom.userPublicKey) ?: "someone"
+        publicKey?.memberName(accountParticipants, chatRoom.userPublicKey) ?: "someone"
 
     override fun toString(): String =
-        "LocalChatRoom(chatRoom=$chatRoom, participants=${localParticipants.size}, routings=${routings.size})"
+        "LocalChatRoom(chatRoom=$chatRoom, participants=${accountParticipants.size}, routings=${routings.size})"
 }

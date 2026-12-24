@@ -1,6 +1,7 @@
 package mobi.giza.compose.nostr
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import kotlin.time.Instant
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
 
@@ -85,12 +86,21 @@ object ChatReplies {
         if (current.isUserMessage != previousOlder.isUserMessage) return false
         if (!current.senderPublicKey.equals(previousOlder.senderPublicKey, ignoreCase = true)) return false
         if (current.replyToEventId != null || current.replyToMessageId != null) return false
+        if (previousOlder.replyToEventId != null || previousOlder.replyToMessageId != null) return false
         if (current.threadRootEventId?.lowercase() != previousOlder.threadRootEventId?.lowercase()) return false
         val deltaSeconds = (current.createdAt - previousOlder.createdAt).inWholeSeconds
         return deltaSeconds in 0..GROUP_WINDOW_SECONDS
     }
 
-    /** Case-insensitive in-room search match over resolved message content or sender display name. */
+    /** A search match inside the room transcript, pointing to its collapsed list entry. */
+    data class SearchMatch(
+        val entryIndex: Int,
+        val entryStableKey: Long,
+        val messageId: Long,
+        val insideEarlierNoticeRun: Boolean,
+    )
+
+    /** Case-insensitive in-room search match over resolved content, a link preview's title, or the sender's name. */
     fun matchesSearchQuery(
         message: LocalChatMessage,
         query: String,
@@ -100,9 +110,102 @@ object ChatReplies {
         if (needle.isEmpty()) return false
         val resolvedText = resolveMentionsPlain(message.chatMessage.content, resolveName)
         if (resolvedText.contains(needle, ignoreCase = true)) return true
+        // What the card under the message says is part of what a reader saw there.
+        // docs/link-previews.md, Phase 6.
+        if (message.linkPreview?.title?.contains(needle, ignoreCase = true) == true) return true
         val senderName = message.profile?.humanReadableNameOrPubkey()
             ?: resolveName(message.chatMessage.senderPublicKey)
         return senderName.contains(needle, ignoreCase = true)
+    }
+
+    /**
+     * Collects matches across newest-first [entries] (both standalone messages and collapsed
+     * [AgentNotices.TranscriptDisplayEntry.AgentNoticeRun] entries), returning them in chronological
+     * oldest-first order (`1 of N` = oldest, `N of N` = newest).
+     */
+    fun findSearchMatches(
+        entries: List<AgentNotices.TranscriptDisplayEntry>,
+        query: String,
+        resolveName: (HexKey) -> String,
+    ): List<SearchMatch> {
+        if (query.trim().isEmpty() || entries.isEmpty()) return emptyList()
+        val matches = ArrayList<SearchMatch>()
+        for (entryIndex in entries.indices.reversed()) {
+            when (val entry = entries[entryIndex]) {
+                is AgentNotices.TranscriptDisplayEntry.Single -> {
+                    if (matchesSearchQuery(entry.message, query, resolveName)) {
+                        matches += SearchMatch(
+                            entryIndex = entryIndex,
+                            entryStableKey = entry.stableKey,
+                            messageId = entry.message.chatMessage.id,
+                            insideEarlierNoticeRun = false,
+                        )
+                    }
+                }
+                is AgentNotices.TranscriptDisplayEntry.AgentNoticeRun -> {
+                    for (earlierMsg in entry.earlier.asReversed()) {
+                        if (matchesSearchQuery(earlierMsg, query, resolveName)) {
+                            matches += SearchMatch(
+                                entryIndex = entryIndex,
+                                entryStableKey = entry.stableKey,
+                                messageId = earlierMsg.chatMessage.id,
+                                insideEarlierNoticeRun = true,
+                            )
+                        }
+                    }
+                    if (matchesSearchQuery(entry.latest, query, resolveName)) {
+                        matches += SearchMatch(
+                            entryIndex = entryIndex,
+                            entryStableKey = entry.stableKey,
+                            messageId = entry.latest.chatMessage.id,
+                            insideEarlierNoticeRun = false,
+                        )
+                    }
+                }
+            }
+        }
+        return matches
+    }
+
+    /** Keeps the reader anchored on [anchoredMessageId] when [matches] changes, defaulting to newest match. */
+    fun resolveSearchMatchIndex(
+        matches: List<SearchMatch>,
+        anchoredMessageId: Long?,
+    ): Int {
+        if (matches.isEmpty()) return 0
+        if (anchoredMessageId != null) {
+            val anchoredIdx = matches.indexOfFirst { it.messageId == anchoredMessageId }
+            if (anchoredIdx >= 0) return anchoredIdx
+        }
+        return matches.lastIndex
+    }
+
+    /** Steps within [matches] wrapping at both ends (`delta = -1` for older, `+1` for newer). */
+    fun stepSearchMatch(
+        matches: List<SearchMatch>,
+        currentIndex: Int,
+        delta: Int,
+    ): Int {
+        if (matches.isEmpty()) return 0
+        val safeCurrent = currentIndex.coerceIn(matches.indices)
+        return ((safeCurrent + delta) % matches.size + matches.size) % matches.size
+    }
+
+    /**
+     * Counts newly arrived visible messages since the reader left bottom, using both seen IDs and
+     * a timestamp floor so collapsed runs, deletions, and older history backfills never drift the badge.
+     */
+    fun countUnreadSinceBaseline(
+        visibleMessages: List<LocalChatMessage>,
+        baselineMessageIds: Set<Long>,
+        baselineNewestCreatedAt: Instant?,
+    ): Int {
+        if (visibleMessages.isEmpty()) return 0
+        return visibleMessages.count { item ->
+            val msg = item.chatMessage
+            msg.id !in baselineMessageIds &&
+                (baselineNewestCreatedAt == null || msg.createdAt >= baselineNewestCreatedAt)
+        }
     }
 
     private fun resolveMentionsPlain(

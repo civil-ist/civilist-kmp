@@ -564,7 +564,7 @@ phases that make them possible, and are marked as open here.
 
 ### Phase 2: storage
 
-Schema 66:
+Schema 71 (66 when it was built; `giza` took 66 to 70 for other work before this merged):
 
 - **`ChatRoom.blossomServerUrl`** (D8).
 - **An `Attachment` table,** keyed by message and position. It holds:
@@ -579,7 +579,7 @@ Schema 66:
   decrypted. A file from an epoch whose secrets have been dropped can no longer be decrypted,
   which is the spec's own rule; Phase 6 checks that retention outlasts the seeding cap.
 
-Built on 2026-12-23: schema 66, with `ChatAttachment` and `ChatAttachmentDao`, and
+Built on 2026-12-23: schema 66, now 71, with `ChatAttachment` and `ChatAttachmentDao`, and
 `ChatAttachmentMigrationJvmTest`. A NIP-17 attachment's key is not stored here: it is in the
 kind-15 message it came in.
 
@@ -749,7 +749,7 @@ Built on 2026-12-24.
 
 - **`ChatAttachment.messageExpiresAt`** keeps the carrying message's expiry: the rumor's in a
   NIP-17 room, the kind-445 event's (the group's retention) in a Marmot room, and the sender's own
-  when it sends. Schema 66 is regenerated again, still unshipped.
+  when it sends. The schema was regenerated again, still unshipped.
 - **`AttachmentSweeper`** runs two passes. When the message has expired, everything goes: the
   torrent stops and its ciphertext is deleted, the decrypted file is deleted, a Blossom copy this
   device uploaded is deleted with its stored key on the server its URL names, and the row goes.

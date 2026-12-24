@@ -53,8 +53,10 @@ object ProposedEvent {
     fun inspect(event: Event): Inspection = Inspection(
         kind = event.kind,
         createdAt = event.createdAt,
-        sanitizedContent = BunkerSanitizer.clean(event.content),
-        sanitizedTags = event.tags.map { row -> row.map(BunkerSanitizer::clean) },
+        sanitizedContent = BunkerSanitizer.escapeControlOrBidi(event.content, Int.MAX_VALUE),
+        sanitizedTags = event.tags.map { row ->
+            row.map { BunkerSanitizer.escapeControlOrBidi(it, Int.MAX_VALUE) }
+        },
         pubKey = event.pubKey,
     )
 
@@ -65,6 +67,7 @@ object ProposedEvent {
     fun hasHiddenDetails(event: Event): Boolean {
         val cleanedContent = BunkerSanitizer.clean(event.content)
         return when (event.kind) {
+            ConfederationKinds.CHARTER -> true
             GroupKeyStateEvent.KIND,
             SubgroupBirthCertificateEvent.KIND,
             GovernanceStatementEvent.KIND,
@@ -77,7 +80,7 @@ object ProposedEvent {
             TextNoteEvent.KIND ->
                 event.tags.isNotEmpty() ||
                     cleanedContent.length > 240 ||
-                    event.content.any { it == '\n' || it == '\r' }
+                    event.content != cleanedContent
 
             else -> true
         }
@@ -211,14 +214,14 @@ object ProposedEvent {
         // reads as what it is.
         ConfederationKinds.PROPOSAL -> ConfederationStatements.parseProposal(event)?.let { proposal ->
             Summary(
-                label = "A confederation, ${proposal.name}",
+                label = "A confederation, ${BunkerSanitizer.clean(proposal.name)}",
                 detail = "Proposed with ${proposal.groups.size} groups · " +
                     "${proposal.threshold} of ${proposal.groups.size} groups to act",
             )
         } ?: Summary(label = "A confederation that cannot be read", detail = "")
 
         ConfederationKinds.CHARTER -> ConfederationCharterEvent.parse(event)?.let { charter ->
-            Summary(label = "The confederation's charter", detail = "${charter.name}, naming its ${charter.groups.size} groups")
+            Summary(label = "The confederation's charter", detail = "${BunkerSanitizer.clean(charter.name)}, naming its ${charter.groups.size} groups")
         } ?: Summary(label = "A charter that cannot be read", detail = "")
 
         ConfederationKinds.ACCEPTANCE -> Summary(
@@ -226,9 +229,9 @@ object ProposedEvent {
             detail = "Shows this group's admins and threshold to the other groups",
         )
 
-        ConfederationKinds.REJECTION -> Summary(label = "Declining a confederation", detail = event.content)
+        ConfederationKinds.REJECTION -> Summary(label = "Declining a confederation", detail = BunkerSanitizer.clean(event.content))
 
-        ConfederationKinds.WITHDRAWAL -> Summary(label = "Withdrawing a confederation proposal", detail = event.content)
+        ConfederationKinds.WITHDRAWAL -> Summary(label = "Withdrawing a confederation proposal", detail = BunkerSanitizer.clean(event.content))
 
         // What makes a group's proposal for its confederation to sign something -- a profile, a
         // post, its charter -- or its endorsement of one, something the confederation can act on
@@ -283,7 +286,7 @@ object ProposedEvent {
         )
         30618 -> Summary(
             label = "Git repository state (NIP-34)",
-            detail = safeExternal(tagValue(event.tags, "d") ?: event.content, 160).orEmpty(),
+            detail = mobi.giza.compose.bunker.Nip34RepositoryState.summarizeState(event),
         )
         1617, 1618, 1619 -> Summary(
             label = when (event.kind) {

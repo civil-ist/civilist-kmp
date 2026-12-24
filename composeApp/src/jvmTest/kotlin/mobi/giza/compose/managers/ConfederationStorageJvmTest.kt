@@ -6,6 +6,7 @@ import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.Nip01Crypto
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import mobi.giza.compose.database.model.GroupSignedEvent
 import mobi.giza.compose.extensions.toHex
@@ -14,14 +15,17 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
+import mobi.giza.compose.database.dao.ConfederationCeremonyIngressLimits
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.ChatRoom
+import mobi.giza.compose.database.model.ConfederationCarry
 import mobi.giza.compose.database.model.FrostSigningSession
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Profile
@@ -99,7 +103,26 @@ class ConfederationStorageJvmTest {
         assertNull(ConfederationManager.status(db, proposal.id), "nothing to answer yet")
 
         file(agora, proposal)
-        assertEquals(ConfederationProposalState.REJECTED, ConfederationManager.status(db, proposal.id)?.state)
+        assertEquals(ConfederationProposalState.REJECTED, ConfederationManager.status(db, proposal.id, ConfederationStatementFixture.CREATED_AT + 100)?.state)
+    }
+
+    @Test
+    fun `an answer from outside the proposal is rejected once the proposal is held`() = runBlocking {
+        file(agora, proposal)
+        val answer = ConfederationStatementFixture.rejection(key(4), proposal)
+        assertFalse(file(key(4), answer))
+        assertNull(db.confederationDao().getEvent(answer.id))
+        assertEquals(ConfederationProposalState.OPEN, ConfederationManager.status(db, proposal.id, ConfederationStatementFixture.CREATED_AT + 100)?.state)
+    }
+
+    @Test
+    fun `an outside answer held before its proposal never counts or gets a line`() = runBlocking {
+        room(npub(2))
+        val answer = ConfederationStatementFixture.rejection(key(4), proposal)
+        assertTrue(file(key(4), answer))
+        file(agora, proposal)
+        assertEquals(ConfederationProposalState.OPEN, ConfederationManager.status(db, proposal.id, ConfederationStatementFixture.CREATED_AT + 100)?.state)
+        assertEquals(listOf(ChatMessage.TYPE_CONFEDERATION_PROPOSED), lines(npub(2)).map { it.messageType })
     }
 
     private suspend fun room(group: String) {
@@ -222,6 +245,113 @@ class ConfederationStorageJvmTest {
         assertEquals(2, dao.getCeremonyHeardForProposal(proposal.id).size)
     }
 
+    @Test
+    fun `heard row budgets are per proposal and global, preserve early messages, and ignore duplicates`() = runBlocking<Unit> {
+        val dao = db.confederationCeremonyDao()
+        val limits = ConfederationCeremonyIngressLimits(proposalRows = 2, proposalBytes = 100, globalRows = 3, globalBytes = 100)
+        val now = Instant.fromEpochSeconds(2_000_000_000)
+        val otherProposal = "9".repeat(64)
+        fun row(id: Char, proposalId: String = proposal.id, at: Instant) = heard(id, id, at).copy(proposalId = proposalId)
+
+        assertTrue(dao.insertCeremonyHeard(row('a', at = now), limits) > 0)
+        assertTrue(dao.insertCeremonyHeard(row('b', at = now + 1.seconds), limits) > 0)
+        assertEquals(-1L, dao.insertCeremonyHeard(row('c', at = now + 2.seconds), limits))
+        assertEquals(setOf("a".repeat(64), "b".repeat(64)), dao.getCeremonyHeardForProposal(proposal.id).map { it.id }.toSet())
+        assertEquals(2, dao.ceremonyHeardProposalCount(proposal.id))
+
+        assertEquals(-1L, dao.insertCeremonyHeard(row('a', at = now + 3.seconds).copy(eventJson = "é".repeat(100)), limits))
+        assertEquals(setOf("a".repeat(64), "b".repeat(64)), dao.getCeremonyHeardForProposal(proposal.id).map { it.id }.toSet())
+
+        assertTrue(dao.insertCeremonyHeard(row('d', otherProposal, now + 3.seconds), limits) > 0)
+        assertEquals(-1L, dao.insertCeremonyHeard(row('e', otherProposal, now + 4.seconds), limits))
+        assertEquals(3, dao.ceremonyHeardGlobalCount())
+        assertNotNull(dao.getCeremonyHeard("a".repeat(64)))
+        assertNotNull(dao.getCeremonyHeard("d".repeat(64)))
+    }
+
+    @Test
+    fun `heard byte budgets count UTF-8 and reject an individually oversized row`() = runBlocking<Unit> {
+        val dao = db.confederationCeremonyDao()
+        val limits = ConfederationCeremonyIngressLimits(proposalRows = 10, proposalBytes = 5, globalRows = 10, globalBytes = 10)
+        val now = Instant.fromEpochSeconds(2_000_000_000)
+        val otherProposal = "9".repeat(64)
+
+        assertEquals(-1L, dao.insertCeremonyHeard(heard('x', 'x', now).copy(eventJson = "ééé"), limits))
+        assertTrue(dao.insertCeremonyHeard(heard('a', 'a', now).copy(eventJson = "éé"), limits) > 0)
+        assertEquals(-1L, dao.insertCeremonyHeard(heard('b', 'b', now + 1.seconds).copy(eventJson = "éé"), limits))
+        assertEquals(4L, dao.ceremonyHeardProposalBytes(proposal.id))
+        assertTrue(dao.insertCeremonyHeard(heard('c', 'c', now + 2.seconds).copy(proposalId = otherProposal, eventJson = "éé"), limits) > 0)
+        assertEquals(-1L, dao.insertCeremonyHeard(heard('d', 'd', now + 3.seconds).copy(proposalId = "8".repeat(64), eventJson = "éé"), limits))
+        assertEquals(8L, dao.ceremonyHeardGlobalBytes())
+        assertNotNull(dao.getCeremonyHeard("a".repeat(64)))
+    }
+
+    @Test
+    fun `heard and carry eviction prefer terminal and newer unresolved rows over running and early work`() = runBlocking {
+        val dao = db.confederationCeremonyDao()
+        val limits = ConfederationCeremonyIngressLimits(proposalRows = 2, proposalBytes = 100, globalRows = 2, globalBytes = 100)
+        val now = Instant.fromEpochSeconds(2_000_000_000)
+        fun ceremony(id: Char, stage: mobi.giza.compose.database.model.ConfederationCeremonyStage) = mobi.giza.compose.database.model.ConfederationCeremony(
+            id = id.toString().repeat(64), proposalId = proposal.id, userPublicKey = npub(21), basisJson = "{}", stage = stage,
+        )
+        dao.upsert(ceremony('1', mobi.giza.compose.database.model.ConfederationCeremonyStage.DEALING))
+        dao.upsert(ceremony('2', mobi.giza.compose.database.model.ConfederationCeremonyStage.FAILED))
+        dao.upsert(ceremony('3', mobi.giza.compose.database.model.ConfederationCeremonyStage.DEALING))
+        dao.upsert(ceremony('4', mobi.giza.compose.database.model.ConfederationCeremonyStage.DEALING))
+
+        assertTrue(dao.insertCeremonyHeard(heard('a', '1', now), limits) > 0)
+        assertTrue(dao.insertCeremonyHeard(heard('b', '2', now + 1.seconds), limits) > 0)
+        assertTrue(dao.insertCeremonyHeard(heard('c', 'c', now + 2.seconds), limits) > 0)
+        assertNull(dao.getCeremonyHeard("b".repeat(64)), "the terminal ceremony is evicted first")
+        assertEquals(-1L, dao.insertCeremonyHeard(heard('d', 'd', now + 3.seconds), limits))
+        assertNotNull(dao.getCeremonyHeard("c".repeat(64)), "the earlier unresolved row wins over newer work")
+        assertTrue(dao.insertCeremonyHeard(heard('e', '3', now + 4.seconds), limits) > 0)
+        assertNull(dao.getCeremonyHeard("c".repeat(64)), "unresolved work goes before a running ceremony")
+        assertEquals(-1L, dao.insertCeremonyHeard(heard('f', '4', now + 5.seconds), limits))
+        assertEquals(setOf("a".repeat(64), "e".repeat(64)), dao.getCeremonyHeardForProposal(proposal.id).map { it.id }.toSet())
+
+        dao.getCeremonyHeardForProposal(proposal.id).forEach { dao.deleteCeremonyHeard(it.id) }
+        val carryProposal = "8".repeat(64)
+        fun carry(id: Char, at: Instant, done: Boolean = false, scope: String = ConfederationCarry.CEREMONY) = ConfederationCarry(
+            eventId = id.toString().repeat(64), groupRoomId = groups[0], direction = ConfederationCarry.OUT,
+            confederationId = carryProposal, eventJson = "{}", dueAt = at, doneAt = if (done) at else null, scope = scope,
+        )
+        assertTrue(dao.insertCarry(carry('a', now), limits) > 0)
+        assertTrue(dao.insertCarry(carry('b', now + 1.seconds, done = true), limits) > 0)
+        assertTrue(dao.insertCarry(carry('c', now + 2.seconds), limits) > 0)
+        assertNull(dao.getCarry("b".repeat(64), groups[0], ConfederationCarry.OUT), "completed work is evicted first")
+        assertEquals(-1L, dao.insertCarry(carry('d', now + 3.seconds), limits))
+        assertNotNull(dao.getCarry("a".repeat(64), groups[0], ConfederationCarry.OUT), "the earliest pending carry stays")
+        assertTrue(dao.insertCarry(carry('e', now + 4.seconds, scope = ConfederationCarry.SIGNING), limits) > 0)
+        assertEquals(2, dao.carryGlobalCount(), "signing carries do not consume ceremony budgets")
+        dao.upsert(
+            mobi.giza.compose.database.model.ConfederationCeremony(
+                id = "r".repeat(64), proposalId = carryProposal, userPublicKey = npub(21), basisJson = "{}",
+                stage = mobi.giza.compose.database.model.ConfederationCeremonyStage.DEALING,
+            )
+        )
+        assertEquals(-1L, dao.insertCarry(carry('f', now + 5.seconds), limits))
+        assertEquals(setOf("a".repeat(64), "c".repeat(64)), dao.getCarries(groups[0]).filter { it.scope == ConfederationCarry.CEREMONY }.map { it.eventId }.toSet())
+    }
+
+    @Test
+    fun `carry retention applies the signing and ceremony floors independently`() = runBlocking<Unit> {
+        val dao = db.confederationCeremonyDao()
+        val now = Instant.fromEpochSeconds(2_000_000_000)
+        val doneAt = now - (mobi.giza.compose.nostr.DisappearingMessages.SIGNING_FLOOR + 3_600).seconds
+        listOf(ConfederationCarry.SIGNING, ConfederationCarry.CEREMONY).forEachIndexed { index, scope ->
+            dao.insertCarry(
+                ConfederationCarry(
+                    eventId = (index + 1).toString().repeat(64), groupRoomId = groups[0], direction = ConfederationCarry.OUT,
+                    confederationId = proposal.id, eventJson = "", dueAt = doneAt, doneAt = doneAt, scope = scope,
+                )
+            )
+        }
+        DisappearingMessageSweeper.sweep(db, ProtocolRetention, now)
+        assertNull(dao.getCarry("1".repeat(64), groups[0], ConfederationCarry.OUT))
+        assertNotNull(dao.getCarry("2".repeat(64), groups[0], ConfederationCarry.OUT))
+    }
+
     private fun signedAnnouncement(groupKey: fr.acinq.bitcoin.PrivateKey, inboxKeyHex: String, createdAt: Long): Event {
         val pubKey = groupKey.xOnlyPublicKey().value.toHex()
         val template = InboxAnnouncement.keyTemplate(inboxKeyHex, createdAt)
@@ -318,7 +448,7 @@ class ConfederationStorageJvmTest {
         val first = signedAnnouncement(agora, npub(91), createdAt = 1_795_400_000)
         val second = signedAnnouncement(agora, npub(92), createdAt = 1_795_400_000)
         listOf(first, second).forEach { db.nostrEventDao().upsert(NostrEvent.fromEvent(it)!!) }
-        val expected = listOf(first, second).maxBy { it.id }
+        val expected = listOf(first, second).minBy { it.id }
 
         assertEquals(expected.let { InboxAnnouncement.announcedKeyOf(it) }, InboxReplies.recipientOf(db, npub(1)).encryptionKey)
     }

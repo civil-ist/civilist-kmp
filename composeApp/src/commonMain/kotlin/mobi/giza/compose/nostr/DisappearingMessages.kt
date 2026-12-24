@@ -1,5 +1,9 @@
 package mobi.giza.compose.nostr
 
+import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupKinds
+import com.vitorpamplona.marmot.features.devicePairing.MarmotDevicePairingKinds
+import com.vitorpamplona.marmot.mip02Welcome.MarmotPqWelcomeV1
+import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.rumors.Rumor
 import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
 import com.vitorpamplona.quartz.nip01Core.core.Kind
@@ -84,7 +88,7 @@ object DisappearingMessages {
 
     private val CEREMONY_KINDS: Set<Kind> =
         DkgRitualEvents.ALL + InboxKeyRitualEvents.ALL + ShareRefreshEvents.ALL +
-            ShareRepairEvents.ALL + ConfederationRitualEvents.ALL + setOf(WelcomeEvent.KIND) +
+            ShareRepairEvents.ALL + ConfederationRitualEvents.ALL + setOf(WelcomeEvent.KIND, MarmotPqWelcomeV1.KIND) +
             // A stored secret's deal waits on every holder, as a ceremony does, and a recovery
             // on t of them: neither has a resend (docs/group-stored-secrets.md, D12).
             StoredSecretEvents.MESSAGES
@@ -98,6 +102,10 @@ object DisappearingMessages {
      * useless once the connection is made or abandoned (docs/p2p-media-webtorrent.md, D4).
      */
     private val PEER_SIGNAL_KINDS: Set<Kind> = setOf(PeerSignals.KIND)
+
+    /** Hidden pairing and coordination expires on relays; confirmed-link trust stays in encrypted local storage. */
+    private val DEVICE_PROTOCOL_KINDS: Set<Kind> =
+        (MarmotDevicePairingKinds.ALL + MarmotDeviceGroupKinds.ALL + GroupEvent.KIND + DeliveryReceipt.KIND).toSet()
 
     sealed interface ExpiryClass {
         /** Something a person wrote: it follows their policy, Off included. */
@@ -115,7 +123,9 @@ object DisappearingMessages {
         in WRITTEN_KINDS -> ExpiryClass.Written
         in SIGNING_KINDS -> ExpiryClass.Protocol(SIGNING_FLOOR)
         in CEREMONY_KINDS -> ExpiryClass.Protocol(CEREMONY_FLOOR)
+        in DEVICE_PROTOCOL_KINDS -> ExpiryClass.Protocol(DAY)
         in STATEMENT_KINDS -> ExpiryClass.Protocol(ConfederationKinds.MAX_EXPIRY_SECONDS)
+        in ConfederationKinds.CHANGE_KINDS -> ExpiryClass.Protocol(ConfederationKinds.MAX_CHANGE_EXPIRY_SECONDS)
         in PEER_SIGNAL_KINDS -> ExpiryClass.Protocol(PeerSignals.LIFETIME_SECONDS)
         else -> ExpiryClass.Protocol(UNCLASSIFIED_FLOOR, classified = false)
     }
@@ -123,8 +133,14 @@ object DisappearingMessages {
     /** Whether [seconds] is a policy a person may choose: Off, or within the bounds. */
     fun isValidPolicy(seconds: Long): Boolean = seconds == OFF || seconds in MIN_SECONDS..MAX_SECONDS
 
-    /** The policy in force: the conversation's override when it has one, else the identity's default (D4). */
-    fun policyFor(roomOverride: Long?, identityDefault: Long): Long = roomOverride ?: identityDefault
+    /**
+     * The policy in force: the conversation's override when it has one, else the identity's default
+     * (D4) -- except in a note to self, whose default is Off (docs/notes-to-self.md, D4). That
+     * default is worked out rather than stored, because an override is a column on this device's
+     * row and a second device standing the room up from a wrap would not have it.
+     */
+    fun policyFor(roomOverride: Long?, identityDefault: Long, isNotesToSelf: Boolean = false): Long =
+        roomOverride ?: if (isNotesToSelf) OFF else identityDefault
 
     /**
      * The rumor's expiry, or null when it has none: a written kind under the policy Off, and

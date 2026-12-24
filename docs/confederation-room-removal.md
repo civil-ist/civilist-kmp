@@ -1,5 +1,21 @@
 # The confederation without a room of its own
 
+## Current contract addendum (2026-12-18)
+
+`confederation-proposals.md` has replaced direct per-person approval: the confederation screen
+lists Proposals, Posts, and Charter, and availability is published automatically from group
+vouchers. Availability additionally requires live seat membership and an openable share. When no
+seat qualifies, the device still publishes all-`NO` availability and marks the attempt declined;
+only a person with no current role seats at all does not join or answer a new attempt.
+
+The bridge emits **one or more** envelopes per group, scope, direction, and sweep. Each is at most
+26,000 bytes of content (`MAX_CARRIED_BYTES`) and 256 events (`MAX_CARRIED`); an individually
+oversized event remains unsent. The earlier one-wrap/12×12 ceiling is not the current rule.
+
+A kind:1 post goes to the normal publish set only. Member-group extra relay routing is currently
+supplied for kind:0, not posts. Running attempts fail after ten minutes without stage-relevant
+activity, with one-minute follow-through sweeps and the documented place/backoff rules.
+
 A plan to remove the confederation's own Marmot room: the MLS group, with id `marmotGroupId(02‖X)`,
 that one founder's device makes once the key ceremony has formed. People already reach a
 formed confederation from the place they understand it, the **Member of …** row on their
@@ -14,7 +30,7 @@ Each group's admins are the bridge between the two. When this plan is done, no d
 for a confederation, and a confederation is what it always was underneath: a key, a record,
 and the groups that hold it.
 
-Read [confederation.md](./confederation.md) (Part C: the nested signing, Phases 13 to 15),
+Read [confederation.md](./retired/confederation.md) (Part C: the nested signing, Phases 13 to 15),
 [confederation-without-coordinator.md](./confederation-without-coordinator.md) (D11, who makes the
 room), and [confederation-profile.md](./confederation-profile.md), whose D5 to D9 are the parts
 of the room this plan takes apart. Read [group-inbox.md](./group-inbox.md) for the inbox the bridge
@@ -256,9 +272,16 @@ today. confederation-profile.md's test "a role holder who is no longer an admin 
 for B's seat on B's voucher" stays true.
 
 A founder **removed** from A is no longer in A's room and hears nothing more about the
-confederation, so their seat goes quiet. This is the one change from today, where they would
-still be in the confederation's room. A group that removes someone has said that person no
-longer speaks for it, so this is the intended outcome, not a loss.
+confederation. The seat is revoked independently of any other seats its holder has: their device
+answers no for it, a device whose live MLS membership proves the removal does not accept its later
+rounds for that seat, and an already-fixed selection containing it fails so a new attempt, with a
+new id and fresh nonces, can select from the remaining seats. A person removed from one group but
+still present in another keeps signing for the other seat.
+
+This is a local, per-seat boundary. A device that does not hold A's live group state cannot prove
+an A seat's removal and still relies on the formation roster and the room transport; it does not
+fail closed on groups it cannot read. Demotion is different from removal: a demoted founder is
+still a current member and keeps the seat.
 
 Admins who joined A after formation still hold no seat. Re-seating people is governance of the
 roster, which is out of scope here as it was before (confederation.md Phase 15).

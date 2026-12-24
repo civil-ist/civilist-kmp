@@ -52,6 +52,7 @@ import mobi.giza.compose.repository.NostrRepository
 import mobi.giza.compose.ui.composable.navigation.routes.Route
 import mobi.giza.compose.ui.composable.navigation.routes.SignInRoute
 import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
 import mobi.giza.compose.ui.composable.widgets.dialogs.NewChatBottomSheetDialog
 import mobi.giza.compose.ui.composable.widgets.dialogs.StartDirectMessageToNpubOrNip05Dialog
 import mobi.giza.compose.ui.theme.GizaTheme
@@ -75,6 +76,7 @@ import mobi.giza.compose.repository.DkgRepository
 import mobi.giza.compose.repository.FrostSigningRepository
 import mobi.giza.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
 import mobi.giza.compose.ui.composable.widgets.Decorative
+import mobi.giza.compose.nostr.NotesToSelf
 import mobi.giza.compose.ui.composable.widgets.EmptyState
 import mobi.giza.compose.ui.theme.breakpoint
 import mobi.giza.compose.ui.theme.listPaneWidthFor
@@ -210,6 +212,7 @@ fun HomeScreen(
                         ) {
                             HomeScreenType.entries.forEachIndexed { index, destination ->
                                 Tab(
+                                    modifier = Modifier.testTag(UiTestTags.homeTab(destination.name)),
                                     selected = homeScreenViewModel.pagerState.currentPage == index,
                                     onClick = {
                                         scope.launch {
@@ -379,7 +382,19 @@ fun HomeScreen(
                             onNavigateToChatRoomCreation = onNavigateToChatRoomCreation,
                             onStartDirectMessageChatWithNpub = {
                                 openNpubDialog.value = true
-                            }
+                            },
+                            onOpenNotesToSelf = {
+                                // The chat list stood the room up when it opened.
+                                NotesToSelf.roomIdOrNull(activeUserPublicKey)?.let { notesRoomId ->
+                                    onOpenChatRoom(
+                                        ChatRoomMessagingRoute(
+                                            activeUserPublicKey = activeUserPublicKey,
+                                            chatRoomId = notesRoomId,
+                                            relayHint = null,
+                                        )
+                                    )
+                                }
+                            },
                         )
                     }
 
@@ -493,6 +508,7 @@ private fun NewChatButton(onClick: () -> Unit) {
             )
         },
         onClick = onClick,
+        modifier = Modifier.testTag(UiTestTags.HOME_NEW_CHAT),
     )
 }
 

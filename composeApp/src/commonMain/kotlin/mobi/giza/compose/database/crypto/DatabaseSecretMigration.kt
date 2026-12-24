@@ -12,6 +12,8 @@ import kotlin.concurrent.Volatile
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -67,6 +69,9 @@ class DatabaseSecretCipherHolder(
     private var stateEpochV2AnchorId: String? = null
 
     @Volatile
+    private var groupDmSecretAnchorId: String? = null
+
+    @Volatile
     private var ephemeralCommittedFrostDigestHex: String? = null
 
     @Volatile
@@ -105,6 +110,7 @@ class DatabaseSecretCipherHolder(
                     anchorId = DatabaseSecretKeyStore.computeMigrationAnchorId(dek)
                     v2AnchorId = DatabaseSecretKeyStore.computeV2MigrationAnchorId(dek)
                     stateEpochV2AnchorId = DatabaseSecretKeyStore.computeStateEpochV2AnchorId(dek)
+                    groupDmSecretAnchorId = DatabaseSecretKeyStore.computeGroupDmSecretMigrationAnchorId(dek)
                     migrationState = DatabaseSecretMigrationState.PENDING
                 } finally {
                     dek.fill(0)
@@ -123,6 +129,7 @@ class DatabaseSecretCipherHolder(
                         anchorId = DatabaseSecretKeyStore.computeMigrationAnchorId(loaded.dek)
                         v2AnchorId = DatabaseSecretKeyStore.computeV2MigrationAnchorId(loaded.dek)
                         stateEpochV2AnchorId = DatabaseSecretKeyStore.computeStateEpochV2AnchorId(loaded.dek)
+                        groupDmSecretAnchorId = DatabaseSecretKeyStore.computeGroupDmSecretMigrationAnchorId(loaded.dek)
                     } finally {
                         loaded.dek.fill(0)
                     }
@@ -153,6 +160,7 @@ class DatabaseSecretCipherHolder(
         anchorId = null
         v2AnchorId = null
         stateEpochV2AnchorId = null
+        groupDmSecretAnchorId = null
         ephemeralCommittedFrostDigestHex = null
         ephemeralStagedFrostDigestHex = null
         committedStateEpoch = 0L
@@ -278,6 +286,7 @@ class DatabaseSecretCipherHolder(
     private class ActiveMonotonicAdvanceContext(
         val holder: DatabaseSecretCipherHolder,
         var advanceRequested: Boolean = false,
+        var verifiedScrubRequested: Boolean = false,
     ) : AbstractCoroutineContextElement(Key) {
         companion object Key : CoroutineContext.Key<ActiveMonotonicAdvanceContext>
     }
@@ -296,18 +305,23 @@ class DatabaseSecretCipherHolder(
         database: GizaDatabase,
         shouldAdvance: (T) -> Boolean = { true },
         requireVerifiedScrubBeforeFinalize: Boolean = false,
+        allowDeferredScrubInOuterTx: Boolean = false,
         block: suspend () -> T,
     ): T {
         val activeNested = coroutineContext[ActiveMonotonicAdvanceContext]
         if (activeNested != null && activeNested.holder === this) {
-            if (requireVerifiedScrubBeforeFinalize) {
+            if (requireVerifiedScrubBeforeFinalize && !allowDeferredScrubInOuterTx) {
                 throw DatabaseSecretKeyException(
                     "Verified WAL+VACUUM scrub cannot execute inside a nested monotonic state advance",
                 )
             }
             val out = block()
-            if (shouldAdvance(out)) {
+            val nestedAdvanced = shouldAdvance(out)
+            if (nestedAdvanced) {
                 activeNested.advanceRequested = true
+            }
+            if (requireVerifiedScrubBeforeFinalize && (nestedAdvanced || activeNested.advanceRequested)) {
+                activeNested.verifiedScrubRequested = true
             }
             return out
         }
@@ -318,7 +332,7 @@ class DatabaseSecretCipherHolder(
             ?: throw DatabaseSecretKeyException("Database state epoch anchor is not initialized")
         return database.useWriterConnection { transactor ->
             val insideOuterTx = transactor.inTransaction()
-            if (insideOuterTx && requireVerifiedScrubBeforeFinalize) {
+            if (insideOuterTx && requireVerifiedScrubBeforeFinalize && !allowDeferredScrubInOuterTx) {
                 throw DatabaseSecretKeyException(
                     "Verified WAL+VACUUM scrub cannot execute inside an enclosing database transaction",
                 )
@@ -378,7 +392,7 @@ class DatabaseSecretCipherHolder(
                             if (shouldAdvance(res) || advanceCtx.advanceRequested) {
                                 committedStateEpoch += 1L
                             }
-                            if (requireVerifiedScrubBeforeFinalize) {
+                            if (requireVerifiedScrubBeforeFinalize || advanceCtx.verifiedScrubRequested) {
                                 verifyWalTruncateAndVacuumUnderWriterLock(transactor)
                             }
                             res
@@ -392,12 +406,15 @@ class DatabaseSecretCipherHolder(
 
                 val persistentSource = keySource
                 if (!insideOuterTx) {
-                    flushPendingStateEpochCommitUnderWriterLock(
-                        database = database,
-                        transactor = transactor,
-                        activeCipher = activeCipher,
-                        currentAnchorId = currentAnchorId,
-                    )
+                    coroutineContext.ensureActive()
+                    withContext(NonCancellable) {
+                        flushPendingStateEpochCommitUnderWriterLock(
+                            database = database,
+                            transactor = transactor,
+                            activeCipher = activeCipher,
+                            currentAnchorId = currentAnchorId,
+                        )
+                    }
                 }
                 val baseEpoch = committedStateEpoch
                 val targetEpoch = baseEpoch + 1L
@@ -425,21 +442,92 @@ class DatabaseSecretCipherHolder(
                     val postDigest = DatabaseStateEpochAuth.computeFrostStateDigest(transactor)
                     val frostChanged = !postDigest.contentEquals(preDigest)
                     val advanceEpoch = shouldAdvance(out) || advanceCtx.advanceRequested
-                    if (advanceEpoch) {
-                        // Stage [baseEpoch, targetEpoch] in platform storage ONLY after block()
-                        // succeeds and requests an advance, immediately before writing targetEpoch
-                        // into SQLite so no-ops and pre-write failures never leave a pending epoch.
-                        if (stagedStateEpoch != targetEpoch) {
-                            beginPlatformStateEpochAdvance(
-                                anchorId = currentAnchorId,
-                                committedEpoch = baseEpoch,
-                                nextEpoch = targetEpoch,
-                                dir = persistentSource.directory,
-                                keyName = persistentSource.keyName,
+                    coroutineContext.ensureActive()
+                    withContext(NonCancellable) {
+                        if (advanceEpoch) {
+                            // Stage [baseEpoch, targetEpoch] in platform storage ONLY after block()
+                            // succeeds and requests an advance, immediately before writing targetEpoch
+                            // into SQLite so no-ops and pre-write failures never leave a pending epoch.
+                            if (requireVerifiedScrubBeforeFinalize || advanceCtx.verifiedScrubRequested) {
+                                pendingVerifiedScrubAndVacuumBeforeFinalize = true
+                            }
+                            if (stagedStateEpoch != targetEpoch) {
+                                beginPlatformStateEpochAdvance(
+                                    anchorId = currentAnchorId,
+                                    committedEpoch = baseEpoch,
+                                    nextEpoch = targetEpoch,
+                                    dir = persistentSource.directory,
+                                    keyName = persistentSource.keyName,
+                                )
+                                stagedStateEpoch = targetEpoch
+                            }
+                            if (dbRow.epoch != targetEpoch || frostChanged) {
+                                val nextMac = DatabaseStateEpochAuth.computeMac(
+                                    activeCipher,
+                                    currentAnchorId,
+                                    targetEpoch,
+                                    postDigest,
+                                )
+                                database.databaseStateEpochDao().upsert(
+                                    DatabaseStateEpoch(
+                                        id = DatabaseStateEpoch.SINGLETON_ID,
+                                        epoch = targetEpoch,
+                                        stateMac = nextMac,
+                                    ),
+                                )
+                            }
+                        } else if (frostChanged) {
+                            val resealedMac = DatabaseStateEpochAuth.computeMac(
+                                activeCipher,
+                                currentAnchorId,
+                                dbRow.epoch,
+                                postDigest,
                             )
-                            stagedStateEpoch = targetEpoch
+                            database.databaseStateEpochDao().upsert(
+                                DatabaseStateEpoch(
+                                    id = DatabaseStateEpoch.SINGLETON_ID,
+                                    epoch = dbRow.epoch,
+                                    stateMac = resealedMac,
+                                ),
+                            )
                         }
-                        if (dbRow.epoch != targetEpoch || frostChanged) {
+                    }
+                    return@withLock out
+                }
+
+                coroutineContext.ensureActive()
+                val out = withContext(NonCancellable) {
+                    var shouldFinalizeEpoch = false
+                    val txOut = transactor.immediateTransaction {
+                        val dbRow = database.databaseStateEpochDao().get()
+                            ?: throw DatabaseStateRollbackException("DatabaseStateEpoch row missing during state advance")
+                        val preDigest = DatabaseStateEpochAuth.computeFrostStateDigest(transactor)
+                        if (!DatabaseStateEpochAuth.verifyMac(activeCipher, currentAnchorId, dbRow.epoch, preDigest, dbRow.stateMac)) {
+                            throw DatabaseStateRollbackException("DatabaseStateEpoch MAC verification failed during state advance")
+                        }
+                        if (dbRow.epoch != baseEpoch) {
+                            throw DatabaseStateRollbackException(
+                                "Live database state epoch mismatch: dbEpoch=${dbRow.epoch}, expected=$baseEpoch",
+                            )
+                        }
+                        val result = withContext(advanceCtx) { block() }
+                        val postDigest = DatabaseStateEpochAuth.computeFrostStateDigest(transactor)
+                        val frostChanged = !postDigest.contentEquals(preDigest)
+                        val advanceEpoch = shouldAdvance(result) || advanceCtx.advanceRequested
+                        if (advanceEpoch) {
+                            // Stage [baseEpoch, targetEpoch] in platform storage ONLY after block()
+                            // succeeds and immediately before writing DatabaseStateEpoch + SQLite COMMIT,
+                            // minimizing the ambiguous crash window and preventing no-op/exception churn.
+                            if (stagedStateEpoch != targetEpoch) {
+                                beginPlatformStateEpochAdvance(
+                                    anchorId = currentAnchorId,
+                                    committedEpoch = baseEpoch,
+                                    nextEpoch = targetEpoch,
+                                    dir = persistentSource.directory,
+                                    keyName = persistentSource.keyName,
+                                )
+                                stagedStateEpoch = targetEpoch
+                            }
                             val nextMac = DatabaseStateEpochAuth.computeMac(
                                 activeCipher,
                                 currentAnchorId,
@@ -453,110 +541,50 @@ class DatabaseSecretCipherHolder(
                                     stateMac = nextMac,
                                 ),
                             )
-                        }
-                    } else if (frostChanged) {
-                        val resealedMac = DatabaseStateEpochAuth.computeMac(
-                            activeCipher,
-                            currentAnchorId,
-                            dbRow.epoch,
-                            postDigest,
-                        )
-                        database.databaseStateEpochDao().upsert(
-                            DatabaseStateEpoch(
-                                id = DatabaseStateEpoch.SINGLETON_ID,
-                                epoch = dbRow.epoch,
-                                stateMac = resealedMac,
-                            ),
-                        )
-                    }
-                    return@withLock out
-                }
-
-                var shouldFinalizeEpoch = false
-                val out = transactor.immediateTransaction {
-                    val dbRow = database.databaseStateEpochDao().get()
-                        ?: throw DatabaseStateRollbackException("DatabaseStateEpoch row missing during state advance")
-                    val preDigest = DatabaseStateEpochAuth.computeFrostStateDigest(transactor)
-                    if (!DatabaseStateEpochAuth.verifyMac(activeCipher, currentAnchorId, dbRow.epoch, preDigest, dbRow.stateMac)) {
-                        throw DatabaseStateRollbackException("DatabaseStateEpoch MAC verification failed during state advance")
-                    }
-                    if (dbRow.epoch != baseEpoch) {
-                        throw DatabaseStateRollbackException(
-                            "Live database state epoch mismatch: dbEpoch=${dbRow.epoch}, expected=$baseEpoch",
-                        )
-                    }
-                    val result = withContext(advanceCtx) { block() }
-                    val postDigest = DatabaseStateEpochAuth.computeFrostStateDigest(transactor)
-                    val frostChanged = !postDigest.contentEquals(preDigest)
-                    val advanceEpoch = shouldAdvance(result) || advanceCtx.advanceRequested
-                    if (advanceEpoch) {
-                        // Stage [baseEpoch, targetEpoch] in platform storage ONLY after block()
-                        // succeeds and immediately before writing DatabaseStateEpoch + SQLite COMMIT,
-                        // minimizing the ambiguous crash window and preventing no-op/exception churn.
-                        if (stagedStateEpoch != targetEpoch) {
-                            beginPlatformStateEpochAdvance(
-                                anchorId = currentAnchorId,
-                                committedEpoch = baseEpoch,
-                                nextEpoch = targetEpoch,
-                                dir = persistentSource.directory,
-                                keyName = persistentSource.keyName,
+                            shouldFinalizeEpoch = true
+                        } else if (frostChanged) {
+                            val resealedMac = DatabaseStateEpochAuth.computeMac(
+                                activeCipher,
+                                currentAnchorId,
+                                baseEpoch,
+                                postDigest,
                             )
-                            stagedStateEpoch = targetEpoch
+                            database.databaseStateEpochDao().upsert(
+                                DatabaseStateEpoch(
+                                    id = DatabaseStateEpoch.SINGLETON_ID,
+                                    epoch = baseEpoch,
+                                    stateMac = resealedMac,
+                                ),
+                            )
                         }
-                        val nextMac = DatabaseStateEpochAuth.computeMac(
-                            activeCipher,
-                            currentAnchorId,
-                            targetEpoch,
-                            postDigest,
-                        )
-                        database.databaseStateEpochDao().upsert(
-                            DatabaseStateEpoch(
-                                id = DatabaseStateEpoch.SINGLETON_ID,
-                                epoch = targetEpoch,
-                                stateMac = nextMac,
-                            ),
-                        )
-                        shouldFinalizeEpoch = true
-                    } else if (frostChanged) {
-                        val resealedMac = DatabaseStateEpochAuth.computeMac(
-                            activeCipher,
-                            currentAnchorId,
-                            baseEpoch,
-                            postDigest,
-                        )
-                        database.databaseStateEpochDao().upsert(
-                            DatabaseStateEpoch(
-                                id = DatabaseStateEpoch.SINGLETON_ID,
-                                epoch = baseEpoch,
-                                stateMac = resealedMac,
-                            ),
+                        result
+                    }
+                    // Only reached after SQLite COMMIT succeeded without throwing.
+                    if (requireVerifiedScrubBeforeFinalize || advanceCtx.verifiedScrubRequested) {
+                        // Keep platform in pending [C, C+1] (do NOT retire C) until verified WAL
+                        // truncation + VACUUM + WAL truncation complete. If an active reader blocks
+                        // truncation or the process crashes here, platform stays [C, C+1] with
+                        // dbEpoch == C+1 so both in-process retries and cold reopen (`verifyOrInitializeOnOpen`)
+                        // enforce verified WAL+VACUUM scrubbing before retiring C (M13 / Kimi-P1 #1).
+                        pendingVerifiedScrubAndVacuumBeforeFinalize = true
+                        try {
+                            verifyWalTruncateAndVacuumUnderWriterLock(transactor)
+                            pendingVerifiedScrubAndVacuumBeforeFinalize = false
+                        } catch (err: Throwable) {
+                            pendingFlushFailure = true
+                            throw err
+                        }
+                    }
+                    if (shouldFinalizeEpoch) {
+                        finalizePlatformEpochLocked(
+                            persistentSource = persistentSource,
+                            currentAnchorId = currentAnchorId,
+                            targetEpoch = targetEpoch,
                         )
                     }
-                    result
+                    txOut
                 }
-                // Only reached after SQLite COMMIT succeeded without throwing.
-                if (requireVerifiedScrubBeforeFinalize) {
-                    // Keep platform in pending [C, C+1] (do NOT retire C) until verified WAL
-                    // truncation + VACUUM + WAL truncation complete. If an active reader blocks
-                    // truncation or the process crashes here, platform stays [C, C+1] with
-                    // dbEpoch == C+1 so both in-process retries and cold reopen (`verifyOrInitializeOnOpen`)
-                    // enforce verified WAL+VACUUM scrubbing before retiring C (M13 / Kimi-P1 #1).
-                    pendingVerifiedScrubAndVacuumBeforeFinalize = true
-                    try {
-                        verifyWalTruncateAndVacuumUnderWriterLock(transactor)
-                        pendingVerifiedScrubAndVacuumBeforeFinalize = false
-                    } catch (err: Throwable) {
-                        pendingFlushFailure = true
-                        throw err
-                    }
-                }
-                if (shouldFinalizeEpoch) {
-                    finalizePlatformEpochLocked(
-                        persistentSource = persistentSource,
-                        currentAnchorId = currentAnchorId,
-                        targetEpoch = targetEpoch,
-                    )
-                }
+                coroutineContext.ensureActive()
                 out
             }
         }
@@ -647,11 +675,11 @@ class DatabaseSecretCipherHolder(
      *   invalidated, and the database is never left in an ambiguous `[N, N+1]` state on disk;
      *   returns `false` to indicate the outer transaction rolled back.
      */
-    suspend fun flushPendingStateEpochCommit(database: GizaDatabase): Boolean {
+    suspend fun flushPendingStateEpochCommit(database: GizaDatabase): Boolean = withContext(NonCancellable) {
         if (keySource !is DatabaseSecretKeySource.PlatformKeyStore) {
-            if (ephemeralStagedFrostDigestHex == null) return true
+            if (ephemeralStagedFrostDigestHex == null) return@withContext true
             ensureReady(database)
-            return database.useWriterConnection { transactor ->
+            return@withContext database.useWriterConnection { transactor ->
                 if (transactor.inTransaction()) return@useWriterConnection false
                 stateEpochMutex.withLock {
                     val stagedHex = ephemeralStagedFrostDigestHex ?: return@withLock true
@@ -675,10 +703,10 @@ class DatabaseSecretCipherHolder(
                 }
             }
         }
-        if (stagedStateEpoch == null) return true
+        if (stagedStateEpoch == null) return@withContext true
         val activeCipher = ensureReady(database)
-        val currentAnchorId = anchorId ?: return false
-        return database.useWriterConnection { transactor ->
+        val currentAnchorId = anchorId ?: return@withContext false
+        database.useWriterConnection { transactor ->
             if (transactor.inTransaction()) return@useWriterConnection false
             stateEpochMutex.withLock {
                 flushPendingStateEpochCommitUnderWriterLock(
@@ -716,6 +744,7 @@ class DatabaseSecretCipherHolder(
                         throw err
                     }
                 }
+                pendingVerifiedScrubAndVacuumBeforeFinalize = false
                 finalizePlatformEpochLocked(
                     persistentSource = persistentSource,
                     currentAnchorId = currentAnchorId,
@@ -750,6 +779,7 @@ class DatabaseSecretCipherHolder(
                         ),
                     )
                 }
+                pendingVerifiedScrubAndVacuumBeforeFinalize = false
                 finalizePlatformEpochLocked(
                     persistentSource = persistentSource,
                     currentAnchorId = currentAnchorId,
@@ -783,10 +813,12 @@ class DatabaseSecretCipherHolder(
                         "Ephemeral DEK missing state-epoch v2 anchor id"
                     }
                     val migrated = DatabaseSecretMigration.migrateLegacyPlaintextRows(connection, activeCipher)
+                    val migratedGroupDm = DatabaseSecretMigration.migrateGroupDmPlaintextRows(connection, activeCipher)
                     val backfilledFrost = DatabaseSecretMigration.backfillFrostSigningSessionAuth(connection, activeCipher)
-                    if (migrated > 0 || backfilledFrost > 0) {
+                    if (migrated > 0 || migratedGroupDm > 0 || backfilledFrost > 0) {
                         logger.i(
-                            "Encrypted $migrated legacy plaintext row(s) and sealed $backfilledFrost FROST session(s) in ephemeral database",
+                            "Encrypted $migrated legacy and $migratedGroupDm Group DM plaintext row(s); " +
+                                "sealed $backfilledFrost FROST session(s) in ephemeral database",
                         )
                     }
                     DatabaseStateEpochAuth.verifyAllFrostSessionsRawOrThrow(connection, activeCipher)
@@ -829,11 +861,14 @@ class DatabaseSecretCipherHolder(
                             val reloadedV2AnchorId = DatabaseSecretKeyStore.computeV2MigrationAnchorId(reloaded.dek)
                             val reloadedStateEpochV2AnchorId =
                                 DatabaseSecretKeyStore.computeStateEpochV2AnchorId(reloaded.dek)
+                            val reloadedGroupDmSecretAnchorId =
+                                DatabaseSecretKeyStore.computeGroupDmSecretMigrationAnchorId(reloaded.dek)
                             if (cipher == null) {
                                 cipher = DatabaseSecretCipher(reloaded.dek)
                                 anchorId = reloadedAnchorId
                                 v2AnchorId = reloadedV2AnchorId
                                 stateEpochV2AnchorId = reloadedStateEpochV2AnchorId
+                                groupDmSecretAnchorId = reloadedGroupDmSecretAnchorId
                                 migrationState = reloaded.migrationState
                                 loadedFormatVersion = reloaded.formatVersion
                             } else {
@@ -844,6 +879,7 @@ class DatabaseSecretCipherHolder(
                                 }
                                 v2AnchorId = reloadedV2AnchorId
                                 stateEpochV2AnchorId = reloadedStateEpochV2AnchorId
+                                groupDmSecretAnchorId = reloadedGroupDmSecretAnchorId
                                 migrationState = reloaded.migrationState
                                 loadedFormatVersion = reloaded.formatVersion
                             }
@@ -900,6 +936,7 @@ class DatabaseSecretCipherHolder(
                         keySource = source,
                     )
                 }
+                upgradeGroupDmSecretsAfterStateVerification(connection, source)
                 stagedStateEpoch = null
                 pendingFlushFailure = false
                 pendingVerifiedScrubAndVacuumBeforeFinalize = false
@@ -945,8 +982,8 @@ class DatabaseSecretCipherHolder(
                         "Unauthenticated FROST signing session detected in encryption-complete database",
                     )
                 }
-                if (appId != DatabaseSecretMigration.COMPLETE_APPLICATION_ID) {
-                    DatabaseSecretMigration.stampCompleteApplicationId(connection)
+                if (!DatabaseSecretMigration.isV2OrLaterApplicationId(appId)) {
+                    DatabaseSecretMigration.stampV2CompleteApplicationId(connection)
                 }
                 if (!isMigrationCompleteAnchored(currentAnchorId, source.directory, source.keyName)) {
                     recordMigrationCompleteAnchor(currentAnchorId, source.directory, source.keyName)
@@ -986,7 +1023,7 @@ class DatabaseSecretCipherHolder(
                 // stamped, zero plaintext rows, zero unauthenticated FROST sessions, crash between
                 // recording v2 anchor and sealing COMPLETE_V2) may finish sealing COMPLETE_V2.
                 if (v2Anchored) {
-                    if (appId != DatabaseSecretMigration.COMPLETE_APPLICATION_ID || hasPlaintext || hasUnauthFrost) {
+                    if (!DatabaseSecretMigration.isV2OrLaterApplicationId(appId) || hasPlaintext || hasUnauthFrost) {
                         throw DatabaseSecretKeyException(
                             "Refusing downgraded v1 COMPLETE key state: v2 security upgrade already anchored",
                         )
@@ -1011,7 +1048,7 @@ class DatabaseSecretCipherHolder(
                     return
                 }
 
-                if (appId == DatabaseSecretMigration.COMPLETE_APPLICATION_ID) {
+                if (DatabaseSecretMigration.isV2OrLaterApplicationId(appId)) {
                     // DB was already stamped GZE2 before crashing prior to recording v2 anchor /
                     // sealing COMPLETE_V2: require zero plaintext and zero unauthenticated FROST rows
                     // and NEVER re-run backfill.
@@ -1060,7 +1097,9 @@ class DatabaseSecretCipherHolder(
                                 "and authenticated $backfilledFrost FROST signing session(s)",
                         )
                     }
-                    DatabaseSecretMigration.stampCompleteApplicationId(connection)
+                    if (appId != DatabaseSecretMigration.COMPLETE_APPLICATION_ID) {
+                        DatabaseSecretMigration.stampV2CompleteApplicationId(connection)
+                    }
                 }
                 // Record v1 & v2 platform anchors FIRST before writing COMPLETE_V2 so even a crash
                 // immediately after sealing cannot leave v2 unanchored against COMPLETE(v1) + GZE1 rollback.
@@ -1095,7 +1134,7 @@ class DatabaseSecretCipherHolder(
             val appId = DatabaseSecretMigration.readApplicationId(connection)
             val v1Anchored = isMigrationCompleteAnchored(currentAnchorId, source.directory, source.keyName)
             val v2Anchored = isMigrationCompleteAnchored(currentV2AnchorId, source.directory, source.keyName)
-            val isV2Completed = appId == DatabaseSecretMigration.COMPLETE_APPLICATION_ID || v2Anchored
+            val isV2Completed = DatabaseSecretMigration.isV2OrLaterApplicationId(appId) || v2Anchored
             val isV1OnlyCompleted = !isV2Completed &&
                 (appId == DatabaseSecretMigration.COMPLETE_APPLICATION_ID_V1 || v1Anchored)
 
@@ -1106,7 +1145,7 @@ class DatabaseSecretCipherHolder(
                 // migration or FROST MAC backfill under a PENDING key file. Reject any plaintext
                 // or unauthenticated FROST session (including tampered FROST rows with stateAuthMac = NULL
                 // and zero plaintext injection).
-                if (hasPlaintext || hasUnauthFrost || appId != DatabaseSecretMigration.COMPLETE_APPLICATION_ID) {
+                if (hasPlaintext || hasUnauthFrost || !DatabaseSecretMigration.isV2OrLaterApplicationId(appId)) {
                     throw DatabaseSecretKeyException(
                         "Refusing PENDING replay against v2-completed database: unexpected plaintext, " +
                             "unauthenticated FROST session, or downgraded application_id",
@@ -1172,7 +1211,7 @@ class DatabaseSecretCipherHolder(
                 if (migratedFramed > 0) {
                     logger.i("Completed resumed v56->v57 migration for $migratedFramed legacy framedCommitBytes row(s)")
                 }
-                DatabaseSecretMigration.stampCompleteApplicationId(connection)
+                DatabaseSecretMigration.stampV2CompleteApplicationId(connection)
                 if (!v1Anchored) {
                     recordMigrationCompleteAnchor(currentAnchorId, source.directory, source.keyName)
                 }
@@ -1229,7 +1268,7 @@ class DatabaseSecretCipherHolder(
                 logger.i("Completed resumed at-rest encryption migration for $migrated row(s)")
             }
 
-            DatabaseSecretMigration.stampCompleteApplicationId(connection)
+            DatabaseSecretMigration.stampV2CompleteApplicationId(connection)
             recordMigrationCompleteAnchor(currentAnchorId, source.directory, source.keyName)
             recordMigrationCompleteAnchor(currentV2AnchorId, source.directory, source.keyName)
 
@@ -1257,7 +1296,9 @@ class DatabaseSecretCipherHolder(
         val missingKeyAppId = DatabaseSecretMigration.readApplicationId(connection)
         if (
             DatabaseSecretMigration.hasAnyEncryptedSecretRow(connection) ||
+            DatabaseSecretMigration.hasAnyEncryptedGroupDmSecretRow(connection) ||
             missingKeyAppId == DatabaseSecretMigration.COMPLETE_APPLICATION_ID ||
+            missingKeyAppId == DatabaseSecretMigration.COMPLETE_APPLICATION_ID_V2 ||
             missingKeyAppId == DatabaseSecretMigration.COMPLETE_APPLICATION_ID_V1
         ) {
             throw DatabaseSecretKeyException(
@@ -1273,6 +1314,7 @@ class DatabaseSecretCipherHolder(
             val freshAnchorId = DatabaseSecretKeyStore.computeMigrationAnchorId(freshDek)
             val freshV2AnchorId = DatabaseSecretKeyStore.computeV2MigrationAnchorId(freshDek)
             val freshStateEpochV2AnchorId = DatabaseSecretKeyStore.computeStateEpochV2AnchorId(freshDek)
+            val freshGroupDmSecretAnchorId = DatabaseSecretKeyStore.computeGroupDmSecretMigrationAnchorId(freshDek)
             val freshCipher = DatabaseSecretCipher(freshDek)
             if (hasLegacyPlaintext) {
                 // Persist PENDING durably before touching any DB row so a mid-migration crash
@@ -1287,6 +1329,7 @@ class DatabaseSecretCipherHolder(
                 anchorId = freshAnchorId
                 v2AnchorId = freshV2AnchorId
                 stateEpochV2AnchorId = freshStateEpochV2AnchorId
+                groupDmSecretAnchorId = freshGroupDmSecretAnchorId
                 migrationState = DatabaseSecretMigrationState.PENDING
                 loadedFormatVersion = DatabaseSecretKeyStore.VERSION_V2.toInt()
 
@@ -1305,7 +1348,7 @@ class DatabaseSecretCipherHolder(
                     logger.i("Migrated $migrated legacy plaintext secret row(s) to at-rest encryption")
                 }
 
-                DatabaseSecretMigration.stampCompleteApplicationId(connection)
+                DatabaseSecretMigration.stampV2CompleteApplicationId(connection)
                 recordMigrationCompleteAnchor(freshAnchorId, source.directory, source.keyName)
                 recordMigrationCompleteAnchor(freshV2AnchorId, source.directory, source.keyName)
 
@@ -1329,13 +1372,14 @@ class DatabaseSecretCipherHolder(
                     migrationState = DatabaseSecretMigrationState.COMPLETE_V2,
                     keyName = source.keyName,
                 )
-                DatabaseSecretMigration.stampCompleteApplicationId(connection)
+                DatabaseSecretMigration.stampV2CompleteApplicationId(connection)
                 recordMigrationCompleteAnchor(freshAnchorId, source.directory, source.keyName)
                 recordMigrationCompleteAnchor(freshV2AnchorId, source.directory, source.keyName)
                 cipher = freshCipher
                 anchorId = freshAnchorId
                 v2AnchorId = freshV2AnchorId
                 stateEpochV2AnchorId = freshStateEpochV2AnchorId
+                groupDmSecretAnchorId = freshGroupDmSecretAnchorId
                 migrationState = DatabaseSecretMigrationState.COMPLETE_V2
                 loadedFormatVersion = DatabaseSecretKeyStore.VERSION_V2.toInt()
             }
@@ -1346,10 +1390,71 @@ class DatabaseSecretCipherHolder(
                 anchorId = null
                 v2AnchorId = null
                 stateEpochV2AnchorId = null
+                groupDmSecretAnchorId = null
             }
             throw err
         } finally {
             freshDek.fill(0)
+        }
+    }
+
+    /** Explicit GZE2 -> GZE3 generation, run only after DEK and monotonic state are authenticated. */
+    private fun upgradeGroupDmSecretsAfterStateVerification(
+        connection: SQLiteConnection,
+        source: DatabaseSecretKeySource.PlatformKeyStore,
+    ) {
+        val activeCipher = requireCipher()
+        val currentGroupAnchorId = requireNotNull(groupDmSecretAnchorId) { "Group DM migration anchor is not initialized" }
+        val appId = DatabaseSecretMigration.readApplicationId(connection)
+        val hasPlaintext = DatabaseSecretMigration.hasAnyPlaintextGroupDmSecretRow(connection)
+        val hasEncrypted = DatabaseSecretMigration.hasAnyEncryptedGroupDmSecretRow(connection)
+        val anchored = isMigrationCompleteAnchored(currentGroupAnchorId, source.directory, source.keyName)
+        DatabaseSecretMigration.validateNoMalformedGroupDmEncryptedRows(connection)
+
+        when (appId) {
+            DatabaseSecretMigration.COMPLETE_APPLICATION_ID -> {
+                if (hasPlaintext) {
+                    throw DatabaseSecretDecryptionException(
+                        "Unexpected plaintext Group DM secret row detected in GZE3 database",
+                    )
+                }
+                if (hasEncrypted) {
+                    DatabaseSecretMigration.verifyCipherMatchesExistingGroupDmEncryptedRow(connection, activeCipher)
+                }
+                // Coherent crash after stamping GZE3 but before recording its anchor.
+                if (!anchored) {
+                    recordMigrationCompleteAnchor(currentGroupAnchorId, source.directory, source.keyName)
+                }
+                return
+            }
+
+            DatabaseSecretMigration.COMPLETE_APPLICATION_ID_V2 -> {
+                if (anchored) {
+                    throw DatabaseSecretKeyException(
+                        "Refusing GZE2 downgrade after Group DM secret encryption was anchored",
+                    )
+                }
+                if (hasPlaintext && hasEncrypted) {
+                    throw DatabaseSecretKeyException(
+                        "Refusing mixed plaintext/encrypted Group DM rows during GZE3 upgrade",
+                    )
+                }
+                if (hasEncrypted) {
+                    DatabaseSecretMigration.verifyCipherMatchesExistingGroupDmEncryptedRow(connection, activeCipher)
+                }
+                val migrated = DatabaseSecretMigration.migrateGroupDmPlaintextRows(connection, activeCipher)
+                // Always scrub, including post-commit and empty/deleted-row crash states.
+                scrubAfterMigration(connection)
+                DatabaseSecretMigration.stampCompleteApplicationId(connection)
+                // Stamp first: GZE2 + anchor is always treated as a hostile downgrade.
+                recordMigrationCompleteAnchor(currentGroupAnchorId, source.directory, source.keyName)
+                if (migrated > 0) logger.i("Encrypted $migrated Group DM plaintext row(s) during GZE3 upgrade")
+                return
+            }
+
+            else -> throw DatabaseSecretKeyException(
+                "Unexpected application_id $appId during Group DM secret encryption upgrade",
+            )
         }
     }
 
@@ -1395,8 +1500,14 @@ object DatabaseSecretMigration {
     /** Legacy v56 `PRAGMA application_id` marker (`"GZE1"`). */
     const val COMPLETE_APPLICATION_ID_V1: Long = 0x475A4531L
 
-    /** Current v57+ `PRAGMA application_id` marker (`"GZE2"`). */
-    const val COMPLETE_APPLICATION_ID: Long = 0x475A4532L
+    /** Base v57+ `PRAGMA application_id` marker (`"GZE2"`). */
+    const val COMPLETE_APPLICATION_ID_V2: Long = 0x475A4532L
+
+    /** Current marker (`"GZE3"`): base V2 plus Group DM rumor/partial encryption. */
+    const val COMPLETE_APPLICATION_ID: Long = 0x475A4533L
+
+    internal fun isV2OrLaterApplicationId(applicationId: Long): Boolean =
+        applicationId == COMPLETE_APPLICATION_ID_V2 || applicationId == COMPLETE_APPLICATION_ID
 
     private const val BLOB_MAGIC_LEN: Int = 8
     private const val BLOB_MAGIC_HEX: String = DatabaseSecretCipher.BLOB_MAGIC_HEX
@@ -1499,6 +1610,23 @@ object DatabaseSecretMigration {
         ),
     )
 
+    /**
+     * Post-V2 Group DM encryption generation. Kept separate so an existing GZE2/COMPLETE_V2
+     * profile can migrate these formerly clear columns explicitly instead of failing V2 checks.
+     */
+    internal val GROUP_DM_TEXT_TABLE_SPECS: List<TextTableSpec> = listOf(
+        TextTableSpec(
+            table = "GroupDmMessage",
+            pkColumns = listOf(PkColumn("chatRoomId"), PkColumn("rumorId")),
+            secretColumns = listOf("rumorJson"),
+        ),
+        TextTableSpec(
+            table = "GroupEcdhPartial",
+            pkColumns = listOf(PkColumn("roundId"), PkColumn("participantId", isInteger = true)),
+            secretColumns = listOf("partial"),
+        ),
+    )
+
     internal val BLOB_TABLE_SPECS: List<BlobTableSpec> = listOf(
         BlobTableSpec(
             table = "MarmotRetainedEpochSecret",
@@ -1520,12 +1648,31 @@ object DatabaseSecretMigration {
             pkColumns = listOf(PkColumn("id")),
             secretColumns = listOf("preCommitExporterSecret", "framedCommitBytes", "rejectedObligationBytes"),
         ),
+        BlobTableSpec(
+            table = "MarmotDeviceGroupBlob",
+            pkColumns = listOf(PkColumn("ownerPublicKey"), PkColumn("name")),
+            secretColumns = listOf("bytes"),
+        ),
+        BlobTableSpec(
+            table = "MarmotDeviceGroupState",
+            pkColumns = listOf(PkColumn("ownerPublicKey"), PkColumn("nostrGroupId")),
+            secretColumns = listOf("state", "senderRatchet", "convergenceWindow"),
+        ),
+        BlobTableSpec(
+            table = "MarmotDeviceGroupRetainedEpoch",
+            pkColumns = listOf(PkColumn("ownerPublicKey"), PkColumn("nostrGroupId"), PkColumn("epoch", isInteger = true)),
+            secretColumns = listOf("record"),
+        ),
     )
 
     internal fun readApplicationId(connection: SQLiteConnection): Long =
         connection.prepare("PRAGMA application_id").use { stmt ->
             if (stmt.step()) stmt.getLong(0) else 0L
         }
+
+    internal fun stampV2CompleteApplicationId(connection: SQLiteConnection) {
+        connection.execSQL("PRAGMA application_id = $COMPLETE_APPLICATION_ID_V2")
+    }
 
     internal fun stampCompleteApplicationId(connection: SQLiteConnection) {
         connection.execSQL("PRAGMA application_id = $COMPLETE_APPLICATION_ID")
@@ -1576,6 +1723,15 @@ object DatabaseSecretMigration {
         return false
     }
 
+    internal fun hasAnyEncryptedGroupDmSecretRow(connection: SQLiteConnection): Boolean {
+        for (spec in GROUP_DM_TEXT_TABLE_SPECS) {
+            if (!tableExists(connection, spec.table)) continue
+            val where = spec.secretColumns.joinToString(" OR ") { col -> textEncryptedLikeExpr(col) }
+            if (existsQuery(connection, "SELECT 1 FROM `${spec.table}` WHERE $where LIMIT 1")) return true
+        }
+        return false
+    }
+
     fun hasAnyPlaintextSecretRow(connection: SQLiteConnection): Boolean {
         for (spec in TEXT_TABLE_SPECS) {
             if (!tableExists(connection, spec.table)) continue
@@ -1590,6 +1746,15 @@ object DatabaseSecretMigration {
             if (existsQuery(connection, "SELECT 1 FROM `${spec.table}` WHERE $where LIMIT 1")) {
                 return true
             }
+        }
+        return false
+    }
+
+    internal fun hasAnyPlaintextGroupDmSecretRow(connection: SQLiteConnection): Boolean {
+        for (spec in GROUP_DM_TEXT_TABLE_SPECS) {
+            if (!tableExists(connection, spec.table)) continue
+            val where = spec.secretColumns.joinToString(" OR ") { col -> textPlaintextExpr(col) }
+            if (existsQuery(connection, "SELECT 1 FROM `${spec.table}` WHERE $where LIMIT 1")) return true
         }
         return false
     }
@@ -1917,6 +2082,33 @@ object DatabaseSecretMigration {
      * SQLite storage class) with a mismatched storage class (`CAST(... AS BLOB/TEXT)`), truncation,
      * corruption, or unsupported version byte.
      */
+    internal fun verifyCipherMatchesExistingGroupDmEncryptedRow(
+        connection: SQLiteConnection,
+        cipher: DatabaseSecretCipher,
+    ) {
+        for (spec in GROUP_DM_TEXT_TABLE_SPECS) {
+            if (!tableExists(connection, spec.table)) continue
+            val selectCols = (spec.pkColumns.map { it.name } + spec.secretColumns).joinToString(", ") { "`$it`" }
+            val whereEnc = spec.secretColumns.joinToString(" OR ") { col -> textEncryptedLikeExpr(col) }
+            connection.prepare("SELECT $selectCols FROM `${spec.table}` WHERE $whereEnc LIMIT 1").use { stmt ->
+                if (!stmt.step()) return@use
+                val pks = spec.pkColumns.mapIndexed { i, pk ->
+                    if (pk.isInteger) PkValue.Integer(stmt.getLong(i)) else PkValue.Text(stmt.getText(i))
+                }
+                val rowKey = pks.joinToString(":") { it.asRowKeySegment() }
+                for (idx in spec.secretColumns.indices) {
+                    val colIdx = spec.pkColumns.size + idx
+                    if (stmt.isNull(colIdx)) continue
+                    val raw = stmt.getText(colIdx)
+                    if (DatabaseSecretCipher.isEncryptedText(raw)) {
+                        cipher.decryptText(raw, spec.table, spec.secretColumns[idx], rowKey)
+                        return
+                    }
+                }
+            }
+        }
+    }
+
     internal fun validateNoMalformedEncryptedRows(connection: SQLiteConnection) {
         for (spec in TEXT_TABLE_SPECS) {
             if (!tableExists(connection, spec.table)) continue
@@ -1969,6 +2161,56 @@ object DatabaseSecretMigration {
                     }
                 }
             }
+        }
+    }
+
+    internal fun validateNoMalformedGroupDmEncryptedRows(connection: SQLiteConnection) {
+        for (spec in GROUP_DM_TEXT_TABLE_SPECS) {
+            if (!tableExists(connection, spec.table)) continue
+            val selectCols = spec.secretColumns.joinToString(", ") { col -> "typeof(`$col`), `$col`" }
+            val whereSuspicious = spec.secretColumns.joinToString(" OR ") { col ->
+                "(${textEncryptedLikeExpr(col)} OR (`$col` IS NOT NULL AND typeof(`$col`) != 'text'))"
+            }
+            connection.prepare("SELECT $selectCols FROM `${spec.table}` WHERE $whereSuspicious").use { stmt ->
+                while (stmt.step()) {
+                    for (i in spec.secretColumns.indices) {
+                        val colType = stmt.getText(i * 2)
+                        if (colType == "null") continue
+                        if (colType != "text") {
+                            throw DatabaseSecretDecryptionException(
+                                "Unexpected SQLite storage class '$colType' in ${spec.table}.${spec.secretColumns[i]}",
+                            )
+                        }
+                        val value = stmt.getText(i * 2 + 1)
+                        if (DatabaseSecretCipher.hasEncryptedTextPrefix(value) && !DatabaseSecretCipher.isEncryptedText(value)) {
+                            throw DatabaseSecretDecryptionException(
+                                "Malformed or unsupported encrypted text envelope in ${spec.table}.${spec.secretColumns[i]}",
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun migrateGroupDmPlaintextRows(
+        connection: SQLiteConnection,
+        cipher: DatabaseSecretCipher,
+    ): Int {
+        validateNoMalformedGroupDmEncryptedRows(connection)
+        if (!hasAnyPlaintextGroupDmSecretRow(connection)) return 0
+        var migratedCount = 0
+        connection.execSQL("BEGIN IMMEDIATE")
+        try {
+            for (spec in GROUP_DM_TEXT_TABLE_SPECS) {
+                if (!tableExists(connection, spec.table)) continue
+                migratedCount += migrateTextTable(connection, spec, cipher)
+            }
+            connection.execSQL("COMMIT")
+            return migratedCount
+        } catch (err: Throwable) {
+            runCatching { connection.execSQL("ROLLBACK") }
+            throw err
         }
     }
 

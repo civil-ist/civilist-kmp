@@ -78,8 +78,8 @@ object GroupEcdhManager {
 
         internal fun partial(point: PublicKey): PublicKey = EcdhPartial.compute(secretShare, point)
 
-        internal fun proof(point: PublicKey, partial: PublicKey): Dleq.Proof =
-            Dleq.prove(secretShare, publicShares[myId], point, partial, Dleq.context(roomId, generation, myId), RandomInstance.bytes(32))
+        internal fun proof(point: PublicKey, partial: PublicKey, purpose: EcdhPurpose): Dleq.Proof =
+            Dleq.prove(secretShare, publicShares[myId], point, partial, Dleq.context(roomId, generation, myId, purpose), RandomInstance.bytes(32))
 
         internal fun seal(plaintext: String): AdminSeal.Sealed =
             AdminSeal.seal(plaintext, hostSecret, admins.filterKeys { it != userPublicKey }.values.map { it.second })
@@ -165,7 +165,8 @@ object GroupEcdhManager {
         ref: HexKey? = null,
         evidence: Event? = null,
     ): GroupEcdhRound {
-        val id = GroupEcdhPayload.roundId(context.roomId, context.generation, point)
+        requireNotNull(ThresholdEcdh.pointOf(point)) { "Invalid ECDH peer point" }
+        val id = GroupEcdhPayload.roundId(context.roomId, context.generation, point, purpose, ref)
         database.groupDmDao().insertRound(
             GroupEcdhRound(
                 id = id, chatRoomId = context.roomId, generation = context.generation, point = point.lowercase(),
@@ -212,6 +213,11 @@ object GroupEcdhManager {
 
         val sealed = AdminSeal.Sealed(innerEvent.content, AdminSeal.parseSlots(innerEvent.tags))
         val payload = context.open(sealed, senderHost)?.let(GroupEcdhPayload::decode) ?: return
+        if (payload.version != GroupEcdhPayload.VERSION) {
+            // Retire legacy v1 messages cleanly without verifying under v2 context or blaming honest peers.
+            logger.w { "Ignoring legacy GroupEcdhPayload v${payload.version} from $senderId in ${context.roomId.take(8)}" }
+            return
+        }
         if (payload.from != senderId) return
         // Partials of two generations never combine, and this device answers only with its
         // active share. A sender behind or ahead restarts its rounds when it catches up.
@@ -236,7 +242,8 @@ object GroupEcdhManager {
         item: GroupEcdhPayload.Item,
     ): GroupEcdhRound? {
         val dao = database.groupDmDao()
-        val roundId = GroupEcdhPayload.roundId(context.roomId, context.generation, item.point)
+        val point = ThresholdEcdh.pointOf(item.point) ?: return null
+        val roundId = GroupEcdhPayload.roundId(context.roomId, context.generation, item.point, item.purpose, item.ref)
         dao.insertRound(
             GroupEcdhRound(
                 id = roundId, chatRoomId = context.roomId, generation = context.generation, point = item.point,
@@ -244,10 +251,10 @@ object GroupEcdhManager {
             )
         )
         val round = dao.getRound(roundId) ?: return null
+        if (round.purpose != item.purpose || round.ref != item.ref) return null
         if (round.evidenceJson == null && item.evidence != null) dao.upsertRound(round.copy(evidenceJson = item.evidence.toJson()))
 
-        val point = ThresholdEcdh.pointOf(item.point) ?: return null
-        val verified = Dleq.verify(publicShare, point, item.partial, Dleq.context(context.roomId, context.generation, senderId), item.proof)
+        val verified = Dleq.verify(publicShare, point, item.partial, Dleq.context(context.roomId, context.generation, senderId, item.purpose), item.proof)
         val inserted = dao.insertPartial(
             GroupEcdhPartial(
                 roundId = roundId, participantId = senderId, senderPublicKey = sender,
@@ -302,16 +309,29 @@ object GroupEcdhManager {
 
     private suspend fun restartOverTaken(database: GizaDatabase, context: RoomContext) {
         val dao = database.groupDmDao()
-        dao.getOpenRounds(context.roomId).filter { it.generation != context.generation }.forEach { stale ->
+        dao.getOpenRounds(context.roomId).forEach { stale ->
+            val expectedId = GroupEcdhPayload.roundId(
+                context.roomId,
+                context.generation,
+                stale.point,
+                stale.purpose,
+                stale.ref,
+            )
+            if (stale.generation == context.generation && stale.id == expectedId) return@forEach
             dao.upsertRound(stale.copy(state = GroupEcdhRoundState.FAILED))
-            if (stale.generation < context.generation) {
-                dao.insertRound(
-                    stale.copy(
-                        id = GroupEcdhPayload.roundId(context.roomId, context.generation, stale.point),
-                        generation = context.generation, state = GroupEcdhRoundState.OPEN,
-                        partialSentAt = null, openedAt = Clock.System.now(), combinedAt = null,
+            if (stale.generation <= context.generation && ThresholdEcdh.pointOf(stale.point) != null) {
+                if (dao.getRound(expectedId) == null) {
+                    dao.insertRound(
+                        stale.copy(
+                            id = expectedId,
+                            generation = context.generation,
+                            state = GroupEcdhRoundState.OPEN,
+                            partialSentAt = null,
+                            openedAt = Clock.System.now(),
+                            combinedAt = null,
+                        )
                     )
-                )
+                }
             }
         }
     }
@@ -352,7 +372,7 @@ object GroupEcdhManager {
         val items = rounds.mapNotNull { (round, evidence) ->
             val point = ThresholdEcdh.pointOf(round.point) ?: return@mapNotNull null
             val partial = context.partial(point)
-            val proof = context.proof(point, partial)
+            val proof = context.proof(point, partial, round.purpose)
             val have = (dao.getPartials(round.id).filter { it.verified }.map { it.participantId } + context.myId).distinct().sorted()
             round to GroupEcdhPayload.Item(
                 point = round.point, purpose = round.purpose,

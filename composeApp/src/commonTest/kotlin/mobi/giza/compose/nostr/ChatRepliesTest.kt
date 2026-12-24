@@ -131,6 +131,20 @@ class ChatRepliesTest {
                 previousOlder = older,
             )
         )
+        val olderQuoted = message(id = 1, sender = aliceHex, replyToEventId = targetHex, createdAtEpochSec = 1000)
+        assertFalse(
+            ChatReplies.isGroupedContinuation(
+                current = message(id = 2, sender = aliceHex, createdAtEpochSec = 1100),
+                previousOlder = olderQuoted,
+            )
+        )
+        val olderQuotedByRowId = message(id = 1, sender = aliceHex, replyToMessageId = 99L, createdAtEpochSec = 1000)
+        assertFalse(
+            ChatReplies.isGroupedContinuation(
+                current = message(id = 2, sender = aliceHex, createdAtEpochSec = 1100),
+                previousOlder = olderQuotedByRowId,
+            )
+        )
         assertFalse(
             ChatReplies.isGroupedContinuation(
                 current = message(id = 2, sender = aliceHex, threadRootEventId = rootHex, createdAtEpochSec = 1100),
@@ -177,5 +191,61 @@ class ChatRepliesTest {
 
         val candidates = EmojiCatalog.searchShortcodes(active.query, limit = 8)
         assertTrue(candidates.any { it.emoji == "🚀" })
+
+        val midToken = assertNotNull(EmojiCatalog.activeShortcodeQuery("hi :rocket", cursor = 7))
+        assertEquals("roc", midToken.query)
+        assertEquals(3, midToken.startIndex)
+        assertEquals(10, midToken.endIndexExclusive)
+
+        val closedMidToken = assertNotNull(EmojiCatalog.activeShortcodeQuery("hi :rocket:", cursor = 7))
+        assertEquals("roc", closedMidToken.query)
+        assertEquals(11, closedMidToken.endIndexExclusive)
+    }
+
+    @Test
+    fun `search matches notice runs keeps chronological cursor and steps cleanly`() {
+        val newestMsg = LocalChatMessage(chatMessage = message(id = 10L, content = "deploy check ok", createdAtEpochSec = 300), profile = null)
+        val runLatest = LocalChatMessage(chatMessage = message(id = 8L, content = "retry check", createdAtEpochSec = 250, messageType = ChatMessage.TYPE_AGENT_PROGRESS), profile = null)
+        val runEarlier = LocalChatMessage(chatMessage = message(id = 7L, content = "initial check", createdAtEpochSec = 200, messageType = ChatMessage.TYPE_AGENT_PROGRESS), profile = null)
+        val oldestMsg = LocalChatMessage(chatMessage = message(id = 5L, content = "start check", createdAtEpochSec = 100), profile = null)
+
+        val entries = listOf(
+            AgentNotices.TranscriptDisplayEntry.Single(newestMsg),
+            AgentNotices.TranscriptDisplayEntry.AgentNoticeRun(latest = runLatest, earlier = listOf(runEarlier)),
+            AgentNotices.TranscriptDisplayEntry.Single(oldestMsg),
+        )
+        val matches = ChatReplies.findSearchMatches(entries, "check") { "Alice" }
+        assertEquals(listOf(5L, 7L, 8L, 10L), matches.map { it.messageId })
+        assertFalse(matches[0].insideEarlierNoticeRun)
+        assertTrue(matches[1].insideEarlierNoticeRun)
+        assertFalse(matches[2].insideEarlierNoticeRun)
+
+        // Default anchor picks newest (10L), stepping Previous goes older (8L), anchored survives new arrival.
+        assertEquals(3, ChatReplies.resolveSearchMatchIndex(matches, null))
+        val prevIdx = ChatReplies.stepSearchMatch(matches, 3, delta = -1)
+        assertEquals(2, prevIdx)
+        val nextIdx = ChatReplies.stepSearchMatch(matches, prevIdx, delta = +1)
+        assertEquals(3, nextIdx)
+
+        val arrivalNewest = LocalChatMessage(chatMessage = message(id = 11L, content = "new check", createdAtEpochSec = 400), profile = null)
+        val updatedEntries = listOf(AgentNotices.TranscriptDisplayEntry.Single(arrivalNewest)) + entries
+        val updatedMatches = ChatReplies.findSearchMatches(updatedEntries, "check") { "Alice" }
+        assertEquals(2, ChatReplies.resolveSearchMatchIndex(updatedMatches, anchoredMessageId = 8L))
+    }
+
+    @Test
+    fun `countUnreadSinceBaseline handles notice runs deletions and backfill`() {
+        val m1 = LocalChatMessage(chatMessage = message(id = 1L, createdAtEpochSec = 100), profile = null)
+        val m2 = LocalChatMessage(chatMessage = message(id = 2L, createdAtEpochSec = 200), profile = null)
+        val baselineIds = setOf(1L, 2L)
+        val floor = Instant.fromEpochSeconds(200)
+
+        val newerNotice1 = LocalChatMessage(chatMessage = message(id = 3L, createdAtEpochSec = 210, messageType = ChatMessage.TYPE_AGENT_PROGRESS), profile = null)
+        val newerNotice2 = LocalChatMessage(chatMessage = message(id = 4L, createdAtEpochSec = 220, messageType = ChatMessage.TYPE_AGENT_PROGRESS), profile = null)
+        val olderBackfill = LocalChatMessage(chatMessage = message(id = 99L, createdAtEpochSec = 50), profile = null)
+
+        // Even if baseline m2 expires/leaves the list and older backfill arrives, only id 3 and 4 count.
+        val visible = listOf(newerNotice2, newerNotice1, m1, olderBackfill)
+        assertEquals(2, ChatReplies.countUnreadSinceBaseline(visible, baselineIds, floor))
     }
 }

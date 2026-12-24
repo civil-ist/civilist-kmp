@@ -406,9 +406,18 @@ object DatabaseStateRollbackRecovery {
             connection.execSQL("DELETE FROM `MarmotSenderRatchet`")
         }
 
-        val clearedRetainedSecrets = countQuery("SELECT COUNT(*) FROM `MarmotRetainedEpochSecret`")
+        val clearedRetainedSecrets = countQuery("SELECT COUNT(*) FROM `MarmotRetainedEpochSecret`") +
+            countQuery("SELECT COUNT(*) FROM `MarmotDeviceGroupRetainedEpoch`")
         if (clearedRetainedSecrets > 0) {
             connection.execSQL("DELETE FROM `MarmotRetainedEpochSecret`")
+            connection.execSQL("DELETE FROM `MarmotDeviceGroupRetainedEpoch`")
+        }
+
+        val quarantinedDeviceGroups = countQuery("SELECT COUNT(*) FROM `MarmotDeviceGroupState`") +
+            countQuery("SELECT COUNT(*) FROM `MarmotDeviceGroupBlob`")
+        if (quarantinedDeviceGroups > 0) {
+            connection.execSQL("DELETE FROM `MarmotDeviceGroupState`")
+            connection.execSQL("DELETE FROM `MarmotDeviceGroupBlob`")
         }
 
         val clearedPublishObligations = countQuery("SELECT COUNT(*) FROM `MarmotPublishObligation`")
@@ -426,7 +435,7 @@ object DatabaseStateRollbackRecovery {
         }
 
         return MlsQuarantineCounts(
-            quarantinedRooms = quarantinedRooms,
+            quarantinedRooms = quarantinedRooms + quarantinedDeviceGroups,
             clearedSenderRatchets = clearedSenderRatchets,
             clearedRetainedSecrets = clearedRetainedSecrets,
             clearedPublishObligations = clearedPublishObligations + clearedRejectedObligations,

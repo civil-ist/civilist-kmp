@@ -36,6 +36,7 @@ import mobi.giza.compose.nostr.frost.GovernanceCarrierEvent
 import mobi.giza.compose.nostr.frost.GovernanceChange
 import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
 import mobi.giza.compose.nostr.frost.OwnCommitEvent
+import com.vitorpamplona.marmot.appComponents.AccountDevicesV1
 import com.vitorpamplona.marmot.appComponents.GroupLifecycleV1
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
 import com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2
@@ -79,10 +80,19 @@ object GovernanceManager {
      * a member's leave already pooled rides along (D6). The copy's policy is Marmot's,
      * so a commit every peer would refuse is refused here.
      */
-    suspend fun prepare(live: MlsGroup, routingId: HexKey, propose: (MlsGroup) -> Unit): Prepared {
+    suspend fun prepare(live: MlsGroup, routingId: HexKey, propose: (MlsGroup) -> Unit): Prepared =
+        prepare(live, routingId, sweepPool = true, propose = propose)
+
+    suspend fun prepare(
+        live: MlsGroup,
+        routingId: HexKey,
+        sweepPool: Boolean,
+        propose: (MlsGroup) -> Unit,
+    ): Prepared {
         val prior = live.saveState()
+        val copyState = if (sweepPool || prior.pendingProposals.isEmpty()) prior else prior.copy(pendingProposals = emptyList())
         val recorder = GovernanceGate.RecordingPolicy()
-        val copy = MlsGroup.restore(prior, recorder)
+        val copy = MlsGroup.restore(copyState, recorder)
         propose(copy)
         val result = copy.commit()
         val (_, proposals, _) = checkNotNull(recorder.seen) { "The commit was built without being checked" }
@@ -123,6 +133,7 @@ object GovernanceManager {
         thenRotateWithout: HexKey? = null,
         promotionOfferId: HexKey? = null,
         alsoSign: List<EventTemplate<Event>> = emptyList(),
+        sweepPool: Boolean = true,
         propose: (MlsGroup) -> Unit,
     ): String {
         val engine = database.marmotEngine
@@ -135,9 +146,15 @@ object GovernanceManager {
             throw MarmotCommitPendingException("An earlier change to this room is still waiting for a relay to accept it; try again in a moment")
         }
 
-        val prepared = prepare(live, routingId, propose)
-        // A disband ends the group, so no admin invariants apply to what it leaves behind.
-        // Only an actual DISBANDED lifecycle state counts (not enablingDisbanding writing ACTIVE).
+        val prepared = prepare(live, routingId, sweepPool = sweepPool, propose = propose)
+        check(
+            !GovernanceGate.hasPartialAccountRemoval(live.view(), prepared.proposals, prepared.change, prepared.postDisbanded),
+        ) {
+            "A whole-account removal cannot leave a device behind"
+        }
+        // A disband ends the group, so neither admin invariants nor a post-change share
+        // rotation apply to what it leaves behind. Only an actual DISBANDED lifecycle
+        // state counts (not enablingDisbanding writing ACTIVE).
         if (!prepared.postDisbanded) {
             check(prepared.postMembers.containsAll(prepared.postAdmins)) {
                 "Every admin must be a current member of the group"
@@ -147,11 +164,11 @@ object GovernanceManager {
                     "A group with a shared key needs at least $floor admins. Make someone else an admin first"
                 }
             }
+            // Admin changes and rotations take turns, and a change that owes a rotation
+            // has to owe one the group can run. docs/admin-change-rotation.md, Phase 3.
+            AdminGovernance.sharesRefusal(database, localChatRoom, prepared.change, live.currentAdminIdentitiesSet())
+                ?.let { throw IllegalStateException(it) }
         }
-        // Admin changes and rotations take turns, and a change that owes a rotation
-        // has to owe one the group can run. docs/admin-change-rotation.md, Phase 3.
-        AdminGovernance.sharesRefusal(database, localChatRoom, prepared.change, live.currentAdminIdentitiesSet())
-            ?.let { throw IllegalStateException(it) }
 
         // The statement leads; anything signed with it -- a promotion's key state --
         // is one decision by one quorum, so it is one batch.
@@ -452,7 +469,7 @@ object GovernanceManager {
             }
             onCommitConfirmed?.invoke()
         }
-        sendEnvelope(
+        return sendEnvelope(
             database = database,
             chatRoomId = currentProposal.chatRoomId,
             routingId = routingId,
@@ -468,14 +485,17 @@ object GovernanceManager {
             shouldPrepare = {
                 database.governanceProposalDao().getById(currentProposal.id)?.stage == GovernanceProposalStage.SIGNING
             },
-            beforeCommit = {
+            beforeCommit = { carrierEventId ->
                 val current = database.governanceProposalDao().getById(currentProposal.id) ?: currentProposal
                 database.governanceProposalDao().upsert(
-                    current.copy(stage = GovernanceProposalStage.PUBLISHED, updatedAt = Clock.System.now())
+                    current.copy(
+                        commitEventId = carrierEventId,
+                        stage = GovernanceProposalStage.PUBLISHED,
+                        updatedAt = Clock.System.now(),
+                    )
                 )
             },
         )
-        return true
     }
 
     /**
@@ -495,10 +515,14 @@ object GovernanceManager {
         engine.awaitSettled(routingId)
         val live = engine.groupFor(routingId) ?: return
         val prepared = prepare(live, routingId) { }
-        // Only non-admin members' own leaves are ever exempt (MIP-03), and they must
-        // preserve post-commit admin membership and floor invariants.
-        check(GovernanceChange.isExempt(live.view(), prepared.proposals) && prepared.change == GovernanceChange()) {
-            "Only a member's own leave can be committed without the group's signature"
+        // D6 self-leave and the narrowly validated account-internal device operation are
+        // the only unsigned-by-the-room shapes. Preserve admin membership and floor invariants.
+        val accountInternal = GovernanceGate.inspect(live, prepared.commitEvent)
+            ?.let(GovernanceGate::isAccountInternalDeviceChange) == true
+        check(
+            (GovernanceChange.isExempt(live.view(), prepared.proposals) && prepared.change == GovernanceChange()) || accountInternal,
+        ) {
+            "Only a member's own leave or validated account-internal device change can be committed without the group's signature"
         }
         if (!prepared.postDisbanded) {
             check(prepared.postMembers.containsAll(prepared.postAdmins)) {
@@ -555,8 +579,8 @@ object GovernanceManager {
         relays: List<String>,
         onConfirmed: (suspend () -> Unit)? = null,
         shouldPrepare: (suspend () -> Boolean)? = null,
-        beforeCommit: (suspend () -> Unit)? = null,
-    ) {
+        beforeCommit: (suspend (HexKey) -> Unit)? = null,
+    ): Boolean {
         val engine = database.marmotEngine
         val payload = MarmotAppEvent.build(
             pubKey = me,
@@ -565,7 +589,7 @@ object GovernanceManager {
             createdAt = Clock.System.now().epochSeconds,
             tags = carrierTags,
         ).encodeToPayload()
-        engine.prepareEnvelopeObligation(
+        return engine.prepareEnvelopeObligation(
             routingId = routingId,
             staged = staged,
             payload = payload,
@@ -591,16 +615,20 @@ object GovernanceManager {
                     commitRow.copy(id = carrier.id, obligationId = obligation.obligationId, createdAt = Instant.fromEpochSeconds(carrier.createdAt))
                 )
                 database.broadcastNostrEventRequestDao().insert(relays.map { BroadcastNostrEventRequest(nostrEventId = carrier.id, relayURL = it) })
-                beforeCommit?.invoke()
+                beforeCommit?.invoke(carrier.id)
             },
-        )
+        ) != null
     }
 
     // --- The changes, as the proposals a copy of the group is given ----------------
 
     /** Removing the member at [leafIndex], and their admin entry in the same commit when [admins] names [member]. */
-    fun removal(leafIndex: Int, member: HexKey, admins: Set<HexKey>): (MlsGroup) -> Unit = { copy ->
-        copy.proposeRemove(leafIndex)
+    fun removal(leafIndex: Int, member: HexKey, admins: Set<HexKey>): (MlsGroup) -> Unit =
+        removal(listOf(leafIndex), member, admins)
+
+    /** Removing every leaf of one account, never just its first matching leaf. */
+    fun removal(leafIndices: Collection<Int>, member: HexKey, admins: Set<HexKey>): (MlsGroup) -> Unit = { copy ->
+        leafIndices.distinct().sorted().forEach(copy::proposeRemove)
         if (member in admins) {
             copy.proposeAppDataUpdate(AdminPolicyV1.COMPONENT_ID, AdminPolicyV1.ofHex(admins - member).encode())
         }
@@ -639,6 +667,18 @@ object GovernanceManager {
             "The group already says this"
         }
         group.proposeAppDataUpdate(EncryptedMediaPolicyV2.COMPONENT_ID, policy)
+    }
+
+    /** Requiring `marmot.group.account-devices.v1` (`0x800d`) and clearing any stale GroupContext entry for it. */
+    val enablingAccountDevices: (MlsGroup) -> Unit = { copy ->
+        check(!AccountDevicesV1.isRequired(copy.extensions)) { "This group already requires multi-device support" }
+        val dictionary = copy.appDataDictionary()
+        val required = ComponentsList.supportedOrRequired(dictionary).toMutableSet()
+        required.add(AccountDevicesV1.COMPONENT_ID)
+        copy.proposeAppDataUpdate(ComponentsList.APP_COMPONENTS_ID, ComponentsList.encode(required))
+        if (dictionary.contains(AccountDevicesV1.COMPONENT_ID)) {
+            copy.proposeAppDataRemoval(AccountDevicesV1.COMPONENT_ID)
+        }
     }
 
     private suspend fun announce(database: GizaDatabase, chatRoomId: String, me: HexKey, content: String) {

@@ -1,5 +1,22 @@
 package mobi.giza.compose.ui.composable.widgets.chat
 
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import mobi.giza.compose.ui.composable.widgets.EmptyState
+import mobi.giza.compose.resources.notes_to_self_empty
+import mobi.giza.compose.resources.could_not_save_to_notes_to_self
+import mobi.giza.compose.resources.saved_to_notes_to_self
+import mobi.giza.compose.resources.save_to_notes_to_self
+import mobi.giza.compose.nostr.NotesToSelf
+import androidx.compose.material.icons.filled.EditNote
+import mobi.giza.compose.ui.composable.ClipboardExpiry
+import mobi.giza.compose.resources.cancel
+import mobi.giza.compose.resources.notes_to_self_delete
+import mobi.giza.compose.resources.notes_to_self_delete_body
+import mobi.giza.compose.resources.notes_to_self_delete_title
+import mobi.giza.compose.resources.notes_to_self_could_not_delete
+import mobi.giza.compose.resources.notes_to_self_deleted
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import mobi.giza.compose.ui.composable.DisappearsIcon
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.foundation.BorderStroke
@@ -105,6 +122,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import mobi.giza.compose.resources.quoted_message_has_link_preview
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -113,6 +134,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import kotlin.time.Duration
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
@@ -135,6 +158,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.coroutines.delay
 import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.agent_notice_hide_earlier_updates
@@ -226,6 +250,32 @@ fun ChatTranscript(
     val nothingToSendAgainNotice = stringResource(Res.string.nothing_to_send_again)
     val couldNotSendAgainNotice = stringResource(Res.string.could_not_send_again)
     val reactionErrorNotice = stringResource(Res.string.could_not_update_reaction)
+    val savedToNotesNotice = stringResource(Res.string.saved_to_notes_to_self)
+    val couldNotSaveToNotesNotice = stringResource(Res.string.could_not_save_to_notes_to_self)
+    val noteDeletedNotice = stringResource(Res.string.notes_to_self_deleted)
+    val couldNotDeleteNoteNotice = stringResource(Res.string.notes_to_self_could_not_delete)
+
+    // A deleted note is gone from every device; the ciphertext on the relays is not, and the
+    // dialog says so rather than promise more (docs/notes-to-self.md, D8).
+    if (viewModel.confirmingDeletionOf != null) {
+        AlertDialog(
+            onDismissRequest = { viewModel.askToDelete(null) },
+            title = { Text(stringResource(Res.string.notes_to_self_delete_title)) },
+            text = { Text(stringResource(Res.string.notes_to_self_delete_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteConfirmedNote { result ->
+                            notify(if (result.getOrDefault(false)) noteDeletedNotice else couldNotDeleteNoteNotice)
+                        }
+                    }
+                ) { Text(stringResource(Res.string.notes_to_self_delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.askToDelete(null) }) { Text(stringResource(Res.string.cancel)) }
+            },
+        )
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -243,6 +293,7 @@ fun ChatTranscript(
                         .firstOrNull { it.chatMessage.id == shownId }
                         ?.let { shown ->
                             MessageInfoSheet(
+                                isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
                                 message = shown,
                                 nameFor = { viewModel.nameFor(it) },
                                 onSendAgain = {
@@ -261,7 +312,8 @@ fun ChatTranscript(
 
                 val listState = rememberLazyListState()
                 var highlightedMessageId by remember { mutableStateOf<Long?>(null) }
-                LaunchedEffect(highlightedMessageId) {
+                var highlightNonce by remember { mutableIntStateOf(0) }
+                LaunchedEffect(highlightedMessageId, highlightNonce) {
                     if (highlightedMessageId != null) {
                         delay(1500)
                         highlightedMessageId = null
@@ -294,6 +346,7 @@ fun ChatTranscript(
                         newestFirst = true,
                     )
                 }
+                val expandedNoticeRuns = remember { mutableStateMapOf<Long, Boolean>() }
                 val entryIndexByMessageId = remember(collapsedMainEntries) {
                     buildMap {
                         collapsedMainEntries.forEachIndexed { entryIndex, entry ->
@@ -314,33 +367,32 @@ fun ChatTranscript(
                     viewModel.searchQuery,
                     viewModel.participants,
                 ) {
-                    val query = viewModel.searchQuery.trim()
-                    if (!viewModel.isSearchOpen || query.isEmpty()) {
+                    if (!viewModel.isSearchOpen) {
                         emptyList()
                     } else {
-                        collapsedMainEntries.mapIndexedNotNull { entryIndex, entry ->
-                            val single = entry as? AgentNotices.TranscriptDisplayEntry.Single
-                                ?: return@mapIndexedNotNull null
-                            if (ChatReplies.matchesSearchQuery(single.message, query, viewModel::nameFor)) {
-                                entryIndex to single.message.chatMessage.id
-                            } else {
-                                null
-                            }
-                        }
+                        ChatReplies.findSearchMatches(
+                            entries = collapsedMainEntries,
+                            query = viewModel.searchQuery,
+                            resolveName = viewModel::nameFor,
+                        )
                     }
                 }
-                var activeMatchCursor by remember(viewModel.searchQuery, viewModel.isSearchOpen) {
-                    mutableIntStateOf(0)
+                var anchoredSearchMessageId by remember(viewModel.searchQuery, viewModel.isSearchOpen) {
+                    mutableStateOf<Long?>(null)
                 }
-                val safeMatchCursor = if (searchMatches.isEmpty()) {
-                    0
-                } else {
-                    activeMatchCursor.coerceIn(searchMatches.indices)
-                }
-                val activeSearchMatchMessageId = searchMatches.getOrNull(safeMatchCursor)?.second
-                LaunchedEffect(viewModel.isSearchOpen, searchMatches, safeMatchCursor) {
-                    val target = searchMatches.getOrNull(safeMatchCursor) ?: return@LaunchedEffect
-                    listState.animateScrollToItem(leadingHeaderCount + target.first)
+                val safeMatchCursor = ChatReplies.resolveSearchMatchIndex(
+                    matches = searchMatches,
+                    anchoredMessageId = anchoredSearchMessageId,
+                )
+                val activeSearchMatch = searchMatches.getOrNull(safeMatchCursor)
+                val activeSearchMatchMessageId = activeSearchMatch?.messageId
+                LaunchedEffect(viewModel.isSearchOpen, activeSearchMatch, leadingHeaderCount) {
+                    val target = activeSearchMatch ?: return@LaunchedEffect
+                    anchoredSearchMessageId = target.messageId
+                    if (target.insideEarlierNoticeRun) {
+                        expandedNoticeRuns[target.entryStableKey] = true
+                    }
+                    listState.animateScrollToItem(leadingHeaderCount + target.entryIndex)
                 }
 
                 val isScrolledUp by remember {
@@ -348,24 +400,33 @@ fun ChatTranscript(
                         listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
                     }
                 }
-                val newestStableKey = collapsedMainEntries.firstOrNull()?.stableKey
-                var baselineKeyWhileAtBottom by remember { mutableStateOf(newestStableKey) }
-                val unreadWhileScrolledUp by remember(collapsedMainEntries, isScrolledUp, baselineKeyWhileAtBottom) {
+                var baselineInitialized by remember { mutableStateOf(false) }
+                var baselineMessageIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+                var baselineNewestCreatedAt by remember { mutableStateOf<Instant?>(null) }
+                val unreadWhileScrolledUp by remember(
+                    visibleMainMessages,
+                    isScrolledUp,
+                    baselineInitialized,
+                    baselineMessageIds,
+                    baselineNewestCreatedAt,
+                ) {
                     derivedStateOf {
-                        if (!isScrolledUp) {
+                        if (!isScrolledUp || !baselineInitialized) {
                             0
                         } else {
-                            val baseline = baselineKeyWhileAtBottom ?: return@derivedStateOf 0
-                            val idx = collapsedMainEntries.indexOfFirst { it.stableKey == baseline }
-                            if (idx > 0) idx else if (idx == 0 || collapsedMainEntries.isEmpty()) 0 else 1
+                            ChatReplies.countUnreadSinceBaseline(
+                                visibleMessages = visibleMainMessages,
+                                baselineMessageIds = baselineMessageIds,
+                                baselineNewestCreatedAt = baselineNewestCreatedAt,
+                            )
                         }
                     }
                 }
-                LaunchedEffect(isScrolledUp, newestStableKey) {
-                    if (!isScrolledUp) {
-                        baselineKeyWhileAtBottom = newestStableKey
-                    } else if (baselineKeyWhileAtBottom == null) {
-                        baselineKeyWhileAtBottom = newestStableKey
+                LaunchedEffect(isScrolledUp, visibleMainMessages) {
+                    if (!isScrolledUp || !baselineInitialized) {
+                        baselineMessageIds = visibleMainMessages.mapTo(mutableSetOf()) { it.chatMessage.id }
+                        baselineNewestCreatedAt = visibleMainMessages.maxOfOrNull { it.chatMessage.createdAt }
+                        baselineInitialized = true
                     }
                 }
 
@@ -377,12 +438,14 @@ fun ChatTranscript(
                         activeMatchIndex = safeMatchCursor,
                         onPreviousMatch = {
                             if (searchMatches.isNotEmpty()) {
-                                activeMatchCursor = (safeMatchCursor + 1) % searchMatches.size
+                                val prevIdx = ChatReplies.stepSearchMatch(searchMatches, safeMatchCursor, delta = -1)
+                                anchoredSearchMessageId = searchMatches[prevIdx].messageId
                             }
                         },
                         onNextMatch = {
                             if (searchMatches.isNotEmpty()) {
-                                activeMatchCursor = (safeMatchCursor - 1 + searchMatches.size) % searchMatches.size
+                                val nextIdx = ChatReplies.stepSearchMatch(searchMatches, safeMatchCursor, delta = +1)
+                                anchoredSearchMessageId = searchMatches[nextIdx].messageId
                             }
                         },
                         onClose = viewModel::closeSearch,
@@ -399,7 +462,15 @@ fun ChatTranscript(
                     verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.space125)
                 ) {
 
-                    if (chatRoomDetailMessageListUIState.chatMessageList.isEmpty()) {
+                    if (chatRoomDetailMessageListUIState.chatMessageList.isEmpty() && viewModel.localChatRoom.isNotesToSelf) {
+                        // Says what notes to self are and where they live, before the first one
+                        // (docs/notes-to-self.md, D5). No more than that: it promises nothing a
+                        // relay that forgets would break.
+                        EmptyState(
+                            message = stringResource(Res.string.notes_to_self_empty),
+                            icon = Icons.Default.Lock,
+                        )
+                    } else if (chatRoomDetailMessageListUIState.chatMessageList.isEmpty()) {
                         Spacer(
                             modifier = Modifier.height(MaterialTheme.spacing.space250)
                         )
@@ -445,7 +516,6 @@ fun ChatTranscript(
                             delay(waitMs)
                             nowEpochSec = Clock.System.now().epochSeconds
                         }
-                        val expandedNoticeRuns = remember { mutableStateMapOf<Long, Boolean>() }
 
                         Box(modifier = Modifier.fillMaxWidth()) {
                         LazyColumn(
@@ -529,7 +599,19 @@ fun ChatTranscript(
                             ) { entryIndex, entry ->
                                 if (entry is AgentNotices.TranscriptDisplayEntry.AgentNoticeRun) {
                                     val expanded = expandedNoticeRuns[entry.stableKey] == true
-                                    Column(modifier = Modifier.padding(top = MaterialTheme.spacing.space100)) {
+                                    val isNoticeRunSearchMatch = activeSearchMatch?.entryStableKey == entry.stableKey
+                                    Surface(
+                                        modifier = Modifier.padding(top = MaterialTheme.spacing.space100),
+                                        shape = RoundedCornerShape(MaterialTheme.spacing.space75),
+                                        border = if (isNoticeRunSearchMatch) {
+                                            BorderStroke(
+                                                MaterialTheme.spacing.space25,
+                                                MaterialTheme.colorScheme.primary,
+                                            )
+                                        } else {
+                                            null
+                                        },
+                                    ) {
                                         AgentNoticeRunRow(
                                             run = entry,
                                             expanded = expanded,
@@ -833,7 +915,11 @@ fun ChatTranscript(
                                             content = localChatMessage.chatMessage.content,
                                             resolveName = viewModel::nameFor,
                                         )
-                                        clipboardManager.setText(AnnotatedString(plain))
+                                        copyChatText(
+                                            clipboardManager = clipboardManager,
+                                            text = plain,
+                                            isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
+                                        )
                                         viewModel.openMessageActions(null)
                                         coroutineScope.launch {
                                             snackbarHostState.currentSnackbarData?.dismiss()
@@ -1000,6 +1086,7 @@ fun ChatTranscript(
                                                             entryIndexByMessageId[target.chatMessage.id]?.let { targetEntryIndex ->
                                                                 {
                                                                     highlightedMessageId = target.chatMessage.id
+                                                                    highlightNonce++
                                                                     coroutineScope.launch {
                                                                         listState.animateScrollToItem(leadingHeaderCount + targetEntryIndex)
                                                                     }
@@ -1012,6 +1099,7 @@ fun ChatTranscript(
                                                             previewText = quoteSnippet,
                                                             accentColor = quoteAccentColor,
                                                             onClick = onJumpToQuote,
+                                                            hasLinkPreview = quotedMessage?.linkPreview != null,
                                                         )
                                                     }
 
@@ -1029,13 +1117,25 @@ fun ChatTranscript(
                                                         )
                                                     }
 
+                                                    // A file message with no caption has no words of its own to show.
                                                     if (messageAttachments.isEmpty() || localChatMessage.chatMessage.content.isNotBlank()) {
-                                                        SelectionContainer {
-                                                            ChatMarkdownText(
-                                                                content = localChatMessage.chatMessage.content,
-                                                                resolveName = viewModel::nameFor,
-                                                            )
-                                                        }
+                                                        ChatMessageBody(
+                                                            content = localChatMessage.chatMessage.content,
+                                                            resolveName = viewModel::nameFor,
+                                                            isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
+                                                            onCopyText = { text ->
+                                                                copyChatText(
+                                                                    clipboardManager = clipboardManager,
+                                                                    text = text,
+                                                                    isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
+                                                                )
+                                                            },
+                                                        )
+                                                    }
+                                                    // docs/link-previews.md, Phase 4: the preview its sender carried, never fetched here.
+                                                    localChatMessage.linkPreview?.let { preview ->
+                                                        val uriHandler = LocalUriHandler.current
+                                                        LinkPreviewCard(preview = preview, onOpen = { uriHandler.openUri(preview.url) })
                                                     }
 
                                                     Row(
@@ -1051,7 +1151,10 @@ fun ChatTranscript(
                                                         )
                                                         localChatMessage.chatMessage.expiresAt?.let { DisappearsIcon(it) }
                                                         if (localChatMessage.chatMessage.isUserMessage) {
-                                                            DeliveryStatusIcon(localChatMessage.deliveryStatus)
+                                                            DeliveryStatusIcon(
+                                                                localChatMessage.deliveryStatus,
+                                                                isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
+                                                            )
                                                         }
 
                                                     }
@@ -1131,6 +1234,43 @@ fun ChatTranscript(
                                                             Icon(Icons.Default.Info, contentDescription = Decorative)
                                                         },
                                                         onClick = { viewModel.openDeliveryInfo(localChatMessage.chatMessage.id) },
+                                                    )
+                                                }
+                                                if (NotesToSelf.canSaveToNotes(
+                                                        isInNotesRoom = viewModel.localChatRoom.isNotesToSelf,
+                                                        messageType = localChatMessage.chatMessage.messageType,
+                                                        content = localChatMessage.chatMessage.content,
+                                                        isOwn = localChatMessage.chatMessage.isUserMessage,
+                                                        expires = localChatMessage.chatMessage.expiresAt != null,
+                                                    )
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(stringResource(Res.string.save_to_notes_to_self))
+                                                        },
+                                                        leadingIcon = {
+                                                            Icon(Icons.Default.EditNote, contentDescription = Decorative)
+                                                        },
+                                                        onClick = {
+                                                            val plain = formatChatMessageForClipboard(
+                                                                content = localChatMessage.chatMessage.content,
+                                                                resolveName = viewModel::nameFor,
+                                                            )
+                                                            viewModel.saveToNotes(plain) { result ->
+                                                                notify(if (result.isSuccess) savedToNotesNotice else couldNotSaveToNotesNotice)
+                                                            }
+                                                        },
+                                                    )
+                                                }
+                                                if (viewModel.localChatRoom.isNotesToSelf && localChatMessage.chatMessage.isUserMessage) {
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(stringResource(Res.string.notes_to_self_delete))
+                                                        },
+                                                        leadingIcon = {
+                                                            Icon(Icons.Default.Delete, contentDescription = Decorative)
+                                                        },
+                                                        onClick = { viewModel.askToDelete(localChatMessage.chatMessage) },
                                                     )
                                                 }
                                                 if (canReplyPrivately) {
@@ -1848,6 +1988,7 @@ private fun QuotedReplyCard(
     previewText: String,
     accentColor: androidx.compose.ui.graphics.Color,
     onClick: (() -> Unit)?,
+    hasLinkPreview: Boolean = false,
 ) {
     val shape = RoundedCornerShape(MaterialTheme.spacing.space75)
     val containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
@@ -1875,13 +2016,28 @@ private fun QuotedReplyCard(
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
-                Text(
-                    text = previewText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // The quoted message carries a link preview, which the quote does not
+                    // repeat, so the icon says so out loud (docs/link-previews.md, Phase 6).
+                    if (hasLinkPreview) {
+                        Icon(
+                            Icons.Default.Link,
+                            contentDescription = stringResource(Res.string.quoted_message_has_link_preview),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Text(
+                        text = previewText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         }
     }
@@ -1899,6 +2055,46 @@ private fun QuotedReplyCard(
             color = containerColor,
         ) {
             content()
+        }
+    }
+}
+
+internal fun copyChatText(
+    clipboardManager: ClipboardManager,
+    text: String,
+    isNotesToSelf: Boolean,
+    expiryAfter: Duration = ClipboardExpiry.DEFAULT_AFTER,
+    expiryScope: CoroutineScope = ClipboardExpiry.defaultScope,
+) {
+    clipboardManager.setText(AnnotatedString(text))
+    // A note to self is where people keep what they would not
+    // leave lying on a clipboard (docs/notes-to-self.md, D9).
+    if (isNotesToSelf) {
+        ClipboardExpiry.clearLater(clipboardManager, text, after = expiryAfter, scope = expiryScope)
+    }
+}
+
+@Composable
+internal fun ChatMessageBody(
+    content: String,
+    resolveName: (HexKey) -> String,
+    isNotesToSelf: Boolean,
+    onCopyText: (String) -> Unit,
+) {
+    if (isNotesToSelf) {
+        // No SelectionContainer: selection/keyboard copy would bypass ClipboardExpiry.clearLater.
+        ChatMarkdownText(
+            content = content,
+            resolveName = resolveName,
+            onCopyText = onCopyText,
+        )
+    } else {
+        SelectionContainer {
+            ChatMarkdownText(
+                content = content,
+                resolveName = resolveName,
+                onCopyText = onCopyText,
+            )
         }
     }
 }

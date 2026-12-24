@@ -28,7 +28,8 @@ private const val CHAT_ROOM_WITH_LAST_MESSAGE =
         "lastMessage.content AS lastMessage_content, " +
         "lastMessage.messageType AS lastMessage_messageType, " +
         "lastMessage.directMessageRecipientPublicKey AS lastMessage_directMessageRecipientPublicKey, " +
-        "lastMessage.createdAt AS lastMessage_createdAt " +
+        "lastMessage.createdAt AS lastMessage_createdAt, " +
+        "lastPreview.title AS lastMessage_linkPreviewTitle " +
         "FROM ChatRoom " +
         "LEFT JOIN ChatMessage AS lastMessage ON lastMessage.id = COALESCE((" +
         "SELECT id FROM ChatMessage " +
@@ -39,7 +40,11 @@ private const val CHAT_ROOM_WITH_LAST_MESSAGE =
         "SELECT id FROM ChatMessage " +
         "WHERE chatRoomId = ChatRoom.id AND deletedAt IS NULL " +
         "ORDER BY createdAt DESC, id DESC LIMIT 1" +
-        ")) "
+        ")) " +
+        // The last line's link preview, for a line that is nothing but its link
+        // (docs/link-previews.md, Phase 6). Keyed by the rumor, as the preview is.
+        "LEFT JOIN ChatLinkPreview AS lastPreview " +
+        "ON lastPreview.id = COALESCE(lastMessage.marmotInnerEventId, lastMessage.giftWrapPayloadId) "
 
 private const val ORDER_BY_LAST_ACTIVITY =
     "ORDER BY COALESCE(lastMessage.createdAt, ChatRoom.createdAt) DESC, ChatRoom.createdAt DESC"
@@ -103,11 +108,20 @@ interface ChatRoomDao {
     @Query("SELECT id FROM ChatRoom WHERE mlsGroupState IS NOT NULL AND deletedAt IS NULL AND leftGroupAt IS NULL")
     suspend fun getChatRoomIdsWithMlsState(): List<String>
 
+    @Query("SELECT id FROM ChatRoom WHERE LOWER(userPublicKey) = LOWER(:ownerPublicKey) AND mlsGroupState IS NOT NULL AND deletedAt IS NULL AND leftGroupAt IS NULL")
+    suspend fun getChatRoomIdsWithMlsStateForOwner(ownerPublicKey: String): List<String>
+
     @Query("SELECT mlsGroupState FROM ChatRoom WHERE id = :id")
     suspend fun getMlsGroupState(id: String): String?
 
     @Query("SELECT COUNT(*) > 0 FROM ChatRoom WHERE id = :id")
     suspend fun exists(id: String): Boolean
+
+    @Query("SELECT COUNT(*) > 0 FROM ChatRoom WHERE id = :id AND LOWER(userPublicKey) = LOWER(:ownerPublicKey) AND deletedAt IS NULL AND leftGroupAt IS NULL")
+    suspend fun isActiveRoomForOwner(id: String, ownerPublicKey: String): Boolean
+
+    @Query("SELECT * FROM ChatRoom WHERE id = :id LIMIT 1")
+    suspend fun getChatRoomByIdIncludingDeleted(id: String): ChatRoom?
 
     @Query("UPDATE ChatRoom SET mlsGroupState = :mlsGroupState WHERE id = :id")
     suspend fun updateMlsGroupState(id: String, mlsGroupState: String?)

@@ -49,6 +49,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +81,7 @@ import mobi.giza.compose.resources.thread_title
 import mobi.giza.compose.resources.view_reactions
 import mobi.giza.compose.resources.you
 import mobi.giza.compose.ui.composable.ChatMessageComposer
+import mobi.giza.compose.ui.composable.widgets.UiTestTags
 import mobi.giza.compose.ui.composable.dismissKeyboardOnTap
 import mobi.giza.compose.ui.composable.rememberDismissKeyboard
 import mobi.giza.compose.ui.composable.widgets.Decorative
@@ -399,6 +401,7 @@ fun ChatThreadPanel(
                     viewModel = viewModel,
                     activeUserPublicKey = activeUserPublicKey,
                     textFieldState = threadTextFieldState,
+                    linkPreviews = viewModel.threadLinkPreviewComposer,
                     directMessageRecipient = null,
                     placeholderText = stringResource(Res.string.thread_reply_placeholder),
                     onSend = {
@@ -407,6 +410,9 @@ fun ChatThreadPanel(
                             textFieldState = threadTextFieldState,
                         )
                     },
+                    inputTestTag = UiTestTags.THREAD_COMPOSER_INPUT,
+                    sendTestTag = UiTestTags.THREAD_SEND_BUTTON,
+                    emojiTestTag = UiTestTags.THREAD_EMOJI_BUTTON,
                 )
             }
         }
@@ -524,6 +530,11 @@ private fun ThreadMessageCard(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
+                        // docs/link-previews.md, Phase 4: the preview its sender carried, never fetched here.
+                        localChatMessage.linkPreview?.let { preview ->
+                            val uriHandler = LocalUriHandler.current
+                            LinkPreviewCard(preview = preview, onOpen = { uriHandler.openUri(preview.url) })
+                        }
                     }
                 }
             } else {
@@ -566,6 +577,11 @@ private fun ThreadMessageCard(
                                     content = localChatMessage.chatMessage.content,
                                     resolveName = viewModel::nameFor,
                                 )
+                            }
+                            // docs/link-previews.md, Phase 4: the preview its sender carried, never fetched here.
+                            localChatMessage.linkPreview?.let { preview ->
+                                val uriHandler = LocalUriHandler.current
+                                LinkPreviewCard(preview = preview, onOpen = { uriHandler.openUri(preview.url) })
                             }
 
                             Text(

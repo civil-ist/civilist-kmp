@@ -81,7 +81,7 @@ class ShippedProfileUpgradeJvmTest {
      * (docs/group-name-braces.md, Phase 3), so the upgrade crosses nineteen generated migrations
      * and the file has to come out at the last.
      */
-    private val current = 66
+    private val current = 71
 
     private val directory: File = Files.createTempDirectory("giza-shipped-profile").toFile()
     private val file: File = File(directory, "aux.db")
@@ -273,6 +273,12 @@ class ShippedProfileUpgradeJvmTest {
             expected.forEach { (table, entity) ->
                 assertEquals(entity.columns(), connection.columnsOf(table), "the columns of $table")
                 assertEquals(entity.indexNames(), connection.indexNamesOf(table), "the indices of $table")
+            }
+            listOf("MarmotDeviceGroupBlob", "MarmotDeviceGroupState", "MarmotDeviceGroupRetainedEpoch").forEach { table ->
+                connection.prepare("SELECT COUNT(*) FROM `$table`").use { statement ->
+                    assertTrue(statement.step())
+                    assertEquals(0L, statement.getLong(0), "the migration fabricated $table rows")
+                }
             }
         }
     }

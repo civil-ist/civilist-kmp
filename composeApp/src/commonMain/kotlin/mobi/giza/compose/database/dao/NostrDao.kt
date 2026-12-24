@@ -1,6 +1,7 @@
 package mobi.giza.compose.database.dao
 
 import mobi.giza.compose.managers.DisappearingMessageSweeper
+import mobi.giza.compose.managers.applicationSenderIdentity
 import mobi.giza.compose.managers.ConfederationFormation
 import androidx.room3.Dao
 import androidx.room3.Transaction
@@ -55,6 +56,7 @@ import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.database.GENESIS_AT
 import mobi.giza.compose.database.model.BroadcastNostrEventRequest
 import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.database.model.ChatMessageNostrEventRelation
 import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.Connection
@@ -119,6 +121,8 @@ import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
 import mobi.giza.compose.managers.GroupEcdhManager
 import mobi.giza.compose.managers.GroupDmReceiver
 import mobi.giza.compose.nostr.frost.FrostSigningEvents
+import mobi.giza.compose.nostr.NotesToSelf
+import mobi.giza.compose.managers.NotesToSelfDeletion
 
 data class StoreNostrEventOutcome(
     val pendingDirectMessage: PendingMarmotDirectMessage? = null,
@@ -138,6 +142,7 @@ abstract class NostrDao(
     internal var beforeProtocolDispatchForTest: ((Event) -> Unit)? = null
     internal var afterProtocolDispatchForTest: ((Event) -> Unit)? = null
     internal var beforeAutoReplaySweepForTest: ((String) -> Unit)? = null
+    internal var autoReplayCandidatesForTest: ((List<HexKey>) -> Unit)? = null
 
     val profileEventKinds = arrayOf(
         MetadataEvent.KIND,
@@ -312,9 +317,22 @@ abstract class NostrDao(
         return opened
     }
 
+    private suspend inline fun <T> runWithMarmotStateTransition(
+        eventKind: Int,
+        crossinline block: suspend () -> T,
+    ): T {
+        val engine = database.marmotEngine
+        if (!engine.isActive) return block()
+        val touchesMarmot = eventKind == GroupEvent.KIND ||
+            eventKind == GiftWrapEvent.KIND ||
+            eventKind == WelcomeEvent.KIND
+        if (!touchesMarmot) return block()
+        engine.ensureRestored()
+        return engine.withStateTransition { block() }
+    }
+
     /** One wrap, indexed again, in a transaction of its own; see [reopenInbox]. */
-    @Transaction
-    open suspend fun reopenGiftWrap(nostrEvent: NostrEvent, relayURL: String, activeKeyPair: KeyPair) {
+    suspend fun reopenGiftWrap(nostrEvent: NostrEvent, relayURL: String, activeKeyPair: KeyPair) {
         reopenGiftWrap(
             nostrEvent = nostrEvent,
             relayURL = relayURL,
@@ -326,8 +344,26 @@ abstract class NostrDao(
     }
 
     /** Remote-signer-safe overload of [reopenGiftWrap] accepting a wrap decrypted outside the transaction. */
+    suspend fun reopenGiftWrap(
+        nostrEvent: NostrEvent,
+        relayURL: String,
+        activeKeyPair: KeyPair,
+        preOpened: PreOpenedGiftWrap?,
+        hostKeySeed: ByteArray?,
+        signer: NostrSigner?,
+    ) = runWithMarmotStateTransition(GiftWrapEvent.KIND) {
+        reopenGiftWrapTx(
+            nostrEvent = nostrEvent,
+            relayURL = relayURL,
+            activeKeyPair = activeKeyPair,
+            preOpened = preOpened,
+            hostKeySeed = hostKeySeed,
+            signer = signer,
+        )
+    }
+
     @Transaction
-    open suspend fun reopenGiftWrap(
+    open suspend fun reopenGiftWrapTx(
         nostrEvent: NostrEvent,
         relayURL: String,
         activeKeyPair: KeyPair,
@@ -347,8 +383,7 @@ abstract class NostrDao(
         )
     }
 
-    @Transaction
-    open suspend fun storeNostrEvent(
+    suspend fun storeNostrEvent(
         nostrEvent: NostrEvent,
         relayURL: String,
         synchronizationRelayURLs: List<String>,
@@ -372,8 +407,30 @@ abstract class NostrDao(
      * gift wrap was already unsealed outside the SQLite transaction via NIP-46, so no network
      * or user-approval wait happens while holding the DB write lock.
      */
+    suspend fun storeNostrEvent(
+        nostrEvent: NostrEvent,
+        relayURL: String,
+        synchronizationRelayURLs: List<String>,
+        level: Int,
+        activeKeyPair: KeyPair,
+        preOpened: PreOpenedGiftWrap?,
+        hostKeySeed: ByteArray?,
+        signer: NostrSigner?,
+    ): PendingMarmotDirectMessage? = runWithMarmotStateTransition(nostrEvent.kind) {
+        storeNostrEventTx(
+            nostrEvent = nostrEvent,
+            relayURL = relayURL,
+            synchronizationRelayURLs = synchronizationRelayURLs,
+            level = level,
+            activeKeyPair = activeKeyPair,
+            preOpened = preOpened,
+            hostKeySeed = hostKeySeed,
+            signer = signer,
+        )
+    }
+
     @Transaction
-    open suspend fun storeNostrEvent(
+    open suspend fun storeNostrEventTx(
         nostrEvent: NostrEvent,
         relayURL: String,
         synchronizationRelayURLs: List<String>,
@@ -397,8 +454,30 @@ abstract class NostrDao(
      * Same transactional store as [storeNostrEvent], also returning any deferred remote
      * direct messages unlocked by auto-replaying out-of-order events after an epoch advance.
      */
+    suspend fun storeNostrEventWithOutcome(
+        nostrEvent: NostrEvent,
+        relayURL: String,
+        synchronizationRelayURLs: List<String>,
+        level: Int,
+        activeKeyPair: KeyPair,
+        preOpened: PreOpenedGiftWrap?,
+        hostKeySeed: ByteArray?,
+        signer: NostrSigner?,
+    ): StoreNostrEventOutcome = runWithMarmotStateTransition(nostrEvent.kind) {
+        storeNostrEventWithOutcomeTx(
+            nostrEvent = nostrEvent,
+            relayURL = relayURL,
+            synchronizationRelayURLs = synchronizationRelayURLs,
+            level = level,
+            activeKeyPair = activeKeyPair,
+            preOpened = preOpened,
+            hostKeySeed = hostKeySeed,
+            signer = signer,
+        )
+    }
+
     @Transaction
-    open suspend fun storeNostrEventWithOutcome(
+    open suspend fun storeNostrEventWithOutcomeTx(
         nostrEvent: NostrEvent,
         relayURL: String,
         synchronizationRelayURLs: List<String>,
@@ -882,6 +961,18 @@ abstract class NostrDao(
                                 return@let
                             }
 
+                            // A note to self whose deletion reached this device first, as a restore
+                            // or a slow relay can arrange: never filed, and its wrap remembered so
+                            // no later sync opens it either (docs/notes-to-self.md, D8).
+                            if (isDeletedNoteToSelf(decryptedGiftWrapPayload, activeKeyPair)) {
+                                database.disappearingDao().dropOnArrival(
+                                    nostrEvent.id,
+                                    dropAfter = NotesToSelfDeletion.REMEMBERED_UNTIL,
+                                    tombstoneUntil = NotesToSelfDeletion.REMEMBERED_UNTIL,
+                                )
+                                return@let
+                            }
+
                             database.giftWrapPayloadDao().upsert(
                                 decryptedGiftWrapPayload
                             )
@@ -1006,7 +1097,8 @@ abstract class NostrDao(
                                 // and dropped, and the feed reads ChatMessage.
                                 persistInboundChatMessage(
                                     decryptedGiftWrapPayload = decryptedGiftWrapPayload,
-                                    activeKeyPair = activeKeyPair
+                                    activeKeyPair = activeKeyPair,
+                                    wrapEventId = nostrEvent.id,
                                 )
                                 recordFileMessageAttachment(decryptedGiftWrapPayload)
 
@@ -1021,6 +1113,10 @@ abstract class NostrDao(
                                     sig = ""
                                 )
                                 logger.d("welcomeEvent: id=${welcomeEvent.id.take(8)}…")
+                                if (database.marmotEngine.manager?.deviceGroups?.isReservedForLink(welcomeEvent.keyPackageEventId()) == true) {
+                                    logger.w("Refusing to index a reserved device-link Welcome as an ordinary room")
+                                    return StoreNostrEventOutcome()
+                                }
 
                                 val welcomeBytes = Base64.decode(
                                     welcomeEvent.welcomeBase64()
@@ -1353,6 +1449,18 @@ abstract class NostrDao(
                                     senderPublicKey = decryptedGiftWrapPayload.publicKey,
                                     tags = decryptedGiftWrapPayload.tags,
                                 )
+                                // The user deleting a note to self on another device (D8). Only
+                                // the owner's own kind 5, in their own notes room, deletes a note.
+                                val me = activeKeyPair.pubKey.toHex()
+                                if (decryptedGiftWrapPayload.publicKey.equals(me, ignoreCase = true) &&
+                                    NotesToSelf.isNotesRoomOf(decryptedGiftWrapPayload.chatRoomId, me)
+                                ) {
+                                    NotesToSelfDeletion.forget(
+                                        database = database,
+                                        chatRoomId = decryptedGiftWrapPayload.chatRoomId,
+                                        rumorIds = NotesToSelf.deletedIds(decryptedGiftWrapPayload.tags),
+                                    )
+                                }
                                 logger.d("Deletion: id=${decryptedGiftWrapPayload.id.take(8)}… applied")
                             } else {
                                 logger.w("Unsupported event: id=${decryptedGiftWrapPayload.id.take(8)}… kind=${decryptedGiftWrapPayload.kind}")
@@ -1735,6 +1843,9 @@ abstract class NostrDao(
         val priorState = mlsGroup.saveState()
         val priorOuterKeys = listOf(mlsGroup.exporterSecret()) + engine.groupManager.retainedExporterSecrets(routingId)
 
+        val accountInternalDeviceChange = GovernanceGate.isBareCommit(groupEvent, priorOuterKeys) &&
+            GovernanceGate.inspect(mlsGroup, groupEvent)?.let(GovernanceGate::isAccountInternalDeviceChange) == true
+
         // Through the engine, not the processor: an application message is the one
         // result that moves state the library writes nothing for, and the engine is
         // where that write is. The processor names the group by its address; every
@@ -1766,6 +1877,7 @@ abstract class NostrDao(
             priorAdmins = priorAdmins,
             priorIncarnations = priorIncarnations,
             commitMembershipDelta = commitMembershipDelta,
+            accountInternalDeviceChange = accountInternalDeviceChange,
             hostKeySeed = hostKeySeed,
             signer = signer,
         )
@@ -1895,6 +2007,7 @@ abstract class NostrDao(
         priorAdmins: Set<HexKey>? = null,
         priorIncarnations: Map<HexKey, String>? = null,
         commitMembershipDelta: Set<HexKey> = emptySet(),
+        accountInternalDeviceChange: Boolean = false,
         hostKeySeed: ByteArray? = null,
         signer: NostrSigner? = null,
     ): PendingMarmotDirectMessage? {
@@ -1908,6 +2021,7 @@ abstract class NostrDao(
                     priorAdmins = priorAdmins,
                     priorIncarnations = priorIncarnations,
                     commitMembershipDelta = commitMembershipDelta,
+                    accountInternalDeviceChange = accountInternalDeviceChange,
                 )
             }
             // A member's standalone proposal -- their SelfRemove -- sits in the
@@ -1925,10 +2039,10 @@ abstract class NostrDao(
             }
         }
 
-        // Who sent it comes from the MLS frame, not the payload. An application
-        // message advances no epoch, so the leaf is resolved against this tree.
+        // Who sent it comes from the MLS frame, not the payload. A former epoch's leaf is
+        // resolved against that epoch's tree because a current leaf may hold someone else.
         val senderIdentity = (groupEventResult as? GroupEventResult.ApplicationMessage)
-            ?.let { mlsGroup.memberIdentityHex(it.senderLeafIndex) }
+            ?.let { mlsGroup.applicationSenderIdentity(it) }
         val pendingDirectMessage = pendingRemoteDirectMessage(
             groupEvent = groupEvent,
             groupEventResult = groupEventResult,
@@ -1949,6 +2063,7 @@ abstract class NostrDao(
         if (chatMessage != null) {
             logger.d("chatMessage: id=${chatMessage.id} type=${chatMessage.messageType}")
             persistMarmotChatMessage(chatMessage)
+            oweMarmotReceipt(chatMessage, activeKeyPair)
         }
 
         // A member's message citing one of ours shows they have it (docs/delivery-receipts.md,
@@ -2383,6 +2498,32 @@ abstract class NostrDao(
         )?.let { persistMarmotChatMessage(it) }
     }
 
+    /**
+     * Notes whether a member asked for receipts, and owes one for their message if it asked
+     * (docs/delivery-receipts.md, R2, R4 and R6): a chat message, or a direct message to us that
+     * opened. Only an application message on the selected branch is filed, so only that is
+     * acknowledged. The ask is on the inner event, or on the rumor for a direct message, and either
+     * is the row's `MarmotInnerEvent`.
+     */
+    private suspend fun oweMarmotReceipt(chatMessage: ChatMessage, activeKeyPair: KeyPair) {
+        val innerEventId = chatMessage.marmotInnerEventId ?: return
+        val filed = database.chatMessageDao().getChatMessagesByMarmotInnerEventId(innerEventId) ?: return
+        val innerEvent = database.marmotInnerEventDao().getById(innerEventId) ?: return
+        // An unreadable direct message still points at its wrap or envelope. Those transport tags
+        // say nothing about the sender's latest ask; only a successfully opened rumor may update it.
+        if (
+            filed.messageType == ChatMessage.TYPE_DIRECT_MESSAGE &&
+            (innerEvent.kind == GiftWrapEvent.KIND || innerEvent.kind == MarmotDirectMessage.ENVELOPE_KIND)
+        ) return
+        mobi.giza.compose.managers.DeliveryReceipts.noteAsk(database, filed, innerEvent.tags)
+        mobi.giza.compose.managers.DeliveryReceipts.owe(
+            database = database,
+            userPublicKey = activeKeyPair.pubKey.toHex(),
+            chatMessage = filed,
+            tags = innerEvent.tags,
+        )
+    }
+
     private suspend fun persistMarmotChatMessage(chatMessage: ChatMessage) {
         val existing = chatMessage.marmotGroupEventId?.let {
             database.chatMessageDao().getChatMessagesByMarmotGroupEventId(it)
@@ -2433,8 +2574,22 @@ abstract class NostrDao(
      * advance, returning any deferred remote direct messages unlocked by the sweep so callers
      * complete NIP-46 decryption outside SQLite transactions and locks.
      */
+    suspend fun autoReplayUnresolvedMarmotGroupEvents(
+        chatRoomId: String,
+        activeKeyPair: KeyPair,
+        hostKeySeed: ByteArray? = null,
+        signer: NostrSigner? = null,
+    ): List<PendingMarmotDirectMessage> = runWithMarmotStateTransition(GroupEvent.KIND) {
+        autoReplayUnresolvedMarmotGroupEventsTx(
+            chatRoomId = chatRoomId,
+            activeKeyPair = activeKeyPair,
+            hostKeySeed = hostKeySeed,
+            signer = signer,
+        )
+    }
+
     @Transaction
-    open suspend fun autoReplayUnresolvedMarmotGroupEvents(
+    open suspend fun autoReplayUnresolvedMarmotGroupEventsTx(
         chatRoomId: String,
         activeKeyPair: KeyPair,
         hostKeySeed: ByteArray? = null,
@@ -2452,15 +2607,19 @@ abstract class NostrDao(
         hostKeySeed: ByteArray? = null,
         signer: NostrSigner? = null,
     ): List<PendingMarmotDirectMessage> {
-        val unresolvedIds = database.chatMessageDao().getUnresolvedOuterMarmotGroupEventIds(
+        val userPublicKey = activeKeyPair.pubKey.toHex()
+        val hasAnyUnresolved = database.chatMessageDao().getUntriedUnresolvedOuterMarmotGroupEvents(
             chatRoomId = chatRoomId,
             unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
-            limit = MAX_AUTO_REPLAY_EVENTS,
-        )
-        if (unresolvedIds.isEmpty()) return emptyList()
+            limit = 1,
+        ).isNotEmpty() || database.chatMessageDao().getTriedUnresolvedOuterMarmotGroupEvents(
+            chatRoomId = chatRoomId,
+            unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+            limit = 1,
+        ).isNotEmpty()
+        if (!hasAnyUnresolved) return emptyList()
         beforeAutoReplaySweepForTest?.invoke(chatRoomId)
 
-        val userPublicKey = activeKeyPair.pubKey.toHex()
         val chatRoom = database.chatRoomDao().findChatRoomById(chatRoomId)?.chatRoom ?: return emptyList()
         val routingIds = database.marmotRoutingDao().findByChatRoomId(chatRoomId).map { it.routingId }.ifEmpty { listOf(chatRoomId) }
 
@@ -2487,14 +2646,44 @@ abstract class NostrDao(
             else -> MarmotInboundManager.forgetPendingCommits(chatRoomId)
         }
 
-        val remainingUnresolvedIds = database.chatMessageDao().getUnresolvedOuterMarmotGroupEventIds(
+        val untriedNewest = database.chatMessageDao().getUntriedUnresolvedOuterMarmotGroupEvents(
             chatRoomId = chatRoomId,
             unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
             limit = MAX_AUTO_REPLAY_EVENTS,
         )
-        if (remainingUnresolvedIds.isEmpty()) return emptyList()
+        val untriedOldest = database.chatMessageDao().getOldestUntriedUnresolvedOuterMarmotGroupEvents(
+            chatRoomId = chatRoomId,
+            unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+            limit = MAX_AUTO_REPLAY_EVENTS,
+        )
+        val tried = database.chatMessageDao().getTriedUnresolvedOuterMarmotGroupEvents(
+            chatRoomId = chatRoomId,
+            unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+            limit = MAX_AUTO_REPLAY_EVENTS,
+        )
+        val selected = LinkedHashMap<HexKey, UnresolvedOuterMarmotEvent>(MAX_AUTO_REPLAY_EVENTS)
+        fun addUpTo(rows: List<UnresolvedOuterMarmotEvent>, count: Int) {
+            var added = 0
+            for (row in rows) {
+                if (selected.size >= MAX_AUTO_REPLAY_EVENTS || added >= count) break
+                if (row.marmotGroupEventId !in selected) {
+                    selected[row.marmotGroupEventId] = row
+                    added += 1
+                }
+            }
+        }
+        addUpTo(untriedNewest, MAX_AUTO_REPLAY_EVENTS / 4)
+        addUpTo(untriedOldest, MAX_AUTO_REPLAY_EVENTS / 4)
+        addUpTo(tried, MAX_AUTO_REPLAY_EVENTS / 2)
+        addUpTo(untriedNewest, MAX_AUTO_REPLAY_EVENTS)
+        addUpTo(untriedOldest, MAX_AUTO_REPLAY_EVENTS)
+        addUpTo(tried, MAX_AUTO_REPLAY_EVENTS)
+        val selectedRows = selected.values.toList()
+        if (selectedRows.isEmpty()) return emptyList()
 
-        val candidates = remainingUnresolvedIds
+        val candidates = selectedRows
+            .map { it.marmotGroupEventId }
+            .distinct()
             .chunked(500)
             .flatMap { chunk -> database.nostrEventDao().getNostrEventsByIds(chunk) }
             .distinctBy { it.id }
@@ -2508,10 +2697,37 @@ abstract class NostrDao(
             }
             .sortedWith(CommitOrdering.comparator)
 
-        if (candidates.isEmpty()) return emptyList()
+        val candidateIds = candidates.map { it.id }.toSet()
+        val unindexableIds = selectedRows.map { it.marmotGroupEventId }.filterNot { it in candidateIds }
+
+        suspend fun rotateAttempted(ids: Collection<HexKey>) {
+            if (ids.isEmpty()) return
+            val maxUpdated = database.chatMessageDao().getMaxUnresolvedOuterMarmotUpdatedAt(
+                chatRoomId = chatRoomId,
+                unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+            )
+            val nextStamp = Instant.fromEpochSeconds(
+                maxOf(Clock.System.now().epochSeconds, (maxUpdated?.epochSeconds ?: 0L) + 1L)
+            )
+            ids.toList().distinct().chunked(500).forEach { chunk ->
+                database.chatMessageDao().markUnresolvedOuterMarmotEventsAttempted(
+                    chatRoomId = chatRoomId,
+                    marmotGroupEventIds = chunk,
+                    unresolvedTypes = ChatMessage.UNRESOLVED_MARMOT_TYPES,
+                    attemptedAt = nextStamp,
+                )
+            }
+        }
+
+        autoReplayCandidatesForTest?.invoke(candidates.map { it.id })
+        if (candidates.isEmpty()) {
+            rotateAttempted(unindexableIds)
+            return emptyList()
+        }
 
         val deferredDirectMessages = mutableListOf<PendingMarmotDirectMessage>()
         val deferredEventIds = mutableSetOf<HexKey>()
+        val attemptedIds = mutableSetOf<HexKey>()
 
         MarmotReindexSweep.run(
             stored = candidates.size,
@@ -2528,6 +2744,7 @@ abstract class NostrDao(
                         return@replay
                     }
                 }
+                attemptedIds.add(groupEvent.id)
                 if (replayStoredProtocolMarkerIfPresent(groupEvent.id, chatRoomId, activeKeyPair, hostKeySeed, signer)) {
                     return@replay
                 }
@@ -2547,6 +2764,7 @@ abstract class NostrDao(
                 groupEvent.id !in deferredEventIds && isUnresolvedMarmotGroupEvent(groupEvent.id)
             },
         )
+        rotateAttempted(attemptedIds + unindexableIds)
         return deferredDirectMessages
     }
 
@@ -2634,8 +2852,7 @@ abstract class NostrDao(
             MarmotProfile.CURRENT -> {
                 val engine = database.marmotEngine
                 routingIds.forEach { routingId ->
-                    engine.groupFor(routingId)
-                    engine.inbound.resolveConvergence(routingId)
+                    engine.resolveConvergenceNow(routingId)
                 }
                 // Replay any already-decrypted governance envelopes stored in
                 // MarmotInnerEvent whose commit was previously blocked (e.g. a bare
@@ -3025,51 +3242,68 @@ abstract class NostrDao(
     /**
      * Files an arriving NIP-17 chat message so it shows up in the room's feed.
      *
-     * The feed reads ChatMessage, and until now nothing wrote one for an inbound
-     * gift wrap: the payload was decrypted, stored, used to build the room, and then
-     * dropped. Members could send to each other and see their own words -- written
-     * locally by `sendChatMessage` -- while everything they were sent stayed
-     * invisible. MLS rooms were never affected, since that path builds its rows
-     * through `ChatMessage.fromGroupEventResult`.
-     *
      * Two arrivals are deliberately not filed:
      *
-     * A message already filed. Relays redeliver and negentropy re-syncs, and the
-     * same gift wrap yields the same payload id each time, so the payload id is what
-     * makes a second delivery a no-op rather than a second line in the chat --
-     * ChatMessage.id is autogenerated and would happily take a duplicate.
+     * - A message already filed under this payload id (`giftWrapPayloadId == payload.id`), or
+     * - A duplicate copy (own-account or peer-authored) whose canonical `rumorEventId()` was
+     *   already stored on send or via another gift wrap / seal for the same rumor.
      *
-     * Our own words coming back. `sealGiftWrapPayload` wraps a copy to every
-     * participant including the sender, so a message returns to the device that sent
-     * it, and `sendChatMessage` already wrote that row on the way out. The two copies
-     * cannot be matched on the payload id -- the outbound row is keyed on the rumor's
-     * hash and the inbound one on the seal's -- so the sender is matched instead.
-     * The cost is that a second install of the same identity will not pick up
-     * messages sent from the first; that needs the inbound payload keyed on the rumor
-     * it came from, which is a change to identity for every kind, not just this one.
+     * Own-account arrivals imported from another device of the same identity are filed with
+     * `isUserMessage = true` so sent history reconciles cleanly without unread noise. A note to
+     * self -- whose every message is the user's own -- depends on exactly this
+     * (docs/notes-to-self.md, D3). Such a line is linked to [wrapEventId], the wrap it arrived
+     * in, when that is known: it is how the line's tick knows a relay holds it, with no send
+     * attempt on this device (D6).
      */
-    private suspend fun persistInboundChatMessage(
+    internal suspend fun persistInboundChatMessage(
         decryptedGiftWrapPayload: GiftWrapPayload,
-        activeKeyPair: KeyPair
+        activeKeyPair: KeyPair,
+        wrapEventId: HexKey? = null,
     ) {
-        if (database.chatMessageDao().getChatMessagesByGiftWrapPayloadId(decryptedGiftWrapPayload.id) != null) {
+        if (database.chatMessageDao().getChatMessageByRoomAndGiftWrapPayloadId(
+                decryptedGiftWrapPayload.chatRoomId,
+                decryptedGiftWrapPayload.id,
+            ) != null
+        ) {
             logger.d("Chat message for payload ${decryptedGiftWrapPayload.id} is already filed")
             return
         }
 
-        if (decryptedGiftWrapPayload.publicKey == activeKeyPair.pubKey.toHex()) {
-            logger.d("Payload ${decryptedGiftWrapPayload.id} is our own message coming back; already stored on send")
+        val isOwnAccount = decryptedGiftWrapPayload.publicKey.equals(activeKeyPair.pubKey.toHex(), ignoreCase = true)
+        val canonicalRumorId = decryptedGiftWrapPayload.rumorEventId()
+        if (!canonicalRumorId.equals(decryptedGiftWrapPayload.id, ignoreCase = true) &&
+            database.chatMessageDao().getChatMessageByRoomAndGiftWrapPayloadId(
+                decryptedGiftWrapPayload.chatRoomId,
+                canonicalRumorId,
+            ) != null
+        ) {
+            logger.d("Chat message for canonical rumor $canonicalRumorId is already filed")
+            return
+        }
+
+        val duplicateFiled = database.giftWrapPayloadDao()
+            .getFiledSameRumorCandidates(
+                chatRoomId = decryptedGiftWrapPayload.chatRoomId,
+                kind = decryptedGiftWrapPayload.kind,
+                publicKey = decryptedGiftWrapPayload.publicKey,
+                createdAt = decryptedGiftWrapPayload.createdAt,
+                content = decryptedGiftWrapPayload.content,
+                excludeId = decryptedGiftWrapPayload.id,
+            )
+            .any { existing -> existing.rumorEventId().equals(canonicalRumorId, ignoreCase = true) }
+        if (duplicateFiled) {
+            logger.d("Chat message for duplicate gift wrap rumor $canonicalRumorId is already filed")
             return
         }
 
         val replyToEvent = mobi.giza.compose.nostr.ChatReplies
             .extractReplyTargetEventId(decryptedGiftWrapPayload.tags, allowUnmarked = true)
-            ?.takeUnless { it.equals(decryptedGiftWrapPayload.rumorEventId(), ignoreCase = true) }
+            ?.takeUnless { it.equals(canonicalRumorId, ignoreCase = true) }
 
-        database.chatMessageDao().upsert(
+        val chatMessageId = database.chatMessageDao().upsert(
             ChatMessage(
                 senderPublicKey = decryptedGiftWrapPayload.publicKey,
-                isUserMessage = false,
+                isUserMessage = isOwnAccount,
                 giftWrapPayloadId = decryptedGiftWrapPayload.id,
                 marmotGroupEventId = null,
                 marmotInnerEventId = null,
@@ -3084,6 +3318,21 @@ abstract class NostrDao(
                 expiresAt = decryptedGiftWrapPayload.expiresAt,
             )
         )
+
+        if (isOwnAccount && wrapEventId != null && database.nostrEventDao().getNostrEventById(wrapEventId) != null) {
+            database.chatMessageNostrEventRelationDao().upsert(
+                ChatMessageNostrEventRelation(chatMessageId = chatMessageId, nostrEventId = wrapEventId)
+            )
+        }
+    }
+
+    /** Whether [payload] is a note to self of the active user's that they have since deleted (D8). */
+    private suspend fun isDeletedNoteToSelf(payload: GiftWrapPayload, activeKeyPair: KeyPair): Boolean {
+        if (payload.kind != ChatMessageEvent.KIND) return false
+        val me = activeKeyPair.pubKey.toHex()
+        if (!payload.publicKey.equals(me, ignoreCase = true)) return false
+        if (!NotesToSelf.isNotesRoomOf(payload.chatRoomId, me)) return false
+        return payload.rumorEventId().lowercase() in NotesToSelfDeletion.deletedRumorIds(database, payload.chatRoomId, me)
     }
 
     /**

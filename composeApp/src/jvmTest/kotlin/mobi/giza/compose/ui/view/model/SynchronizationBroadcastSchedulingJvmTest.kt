@@ -10,7 +10,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -29,10 +31,13 @@ import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.BroadcastNostrEventRequest
 import mobi.giza.compose.database.model.BroadcastStatus
+import mobi.giza.compose.database.model.MarmotGroupEvent
+import mobi.giza.compose.database.model.MarmotInnerEvent
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Relay
 import mobi.giza.compose.database.repository.DatabaseChatRepository
 import mobi.giza.compose.database.repository.DatabaseNostrRepository
+import mobi.giza.compose.database.repository.DeliveryReceiptSettingsStore
 import mobi.giza.compose.identity.Identity
 import mobi.giza.compose.identity.IdentityKind
 import mobi.giza.compose.identity.toWalletId
@@ -42,6 +47,7 @@ import mobi.giza.compose.network.sockets.NostrSocketClientFactory
 import mobi.giza.compose.network.sockets.SocketConnectionClosedCallback
 import mobi.giza.compose.network.sockets.SocketConnectionOpenedCallback
 import mobi.giza.compose.network.sockets.SocketConnectionReopenedCallback
+import mobi.giza.compose.nostr.DeliveryReceipt
 import mobi.giza.compose.nostr.normalizedRelayComparisonKey
 import mobi.giza.compose.repository.NostrRepository
 import mobi.giza.compose.repository.RelayRepository
@@ -54,6 +60,8 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
@@ -681,5 +689,136 @@ class SynchronizationBroadcastSchedulingJvmTest {
         awaitStatus(req2, BroadcastStatus.PUBLISHED)
         awaitStatus(req3, BroadcastStatus.PUBLISHED)
         assertEquals(listOf(id1, id2, id3), claimedOrder.toList())
+    }
+
+    @Test
+    fun `cancelled opt-out under contention still cancels the publisher before relay handoff`(): Unit = runBlocking {
+        val user = identity("2c".repeat(32), "receipt-opt-out-test")
+        val relayUrl = "wss://receipt-opt-out.example/"
+        val activeIdentity = MutableStateFlow<Identity?>(null)
+        val connectGate = CompletableDeferred<Unit>()
+        val connectEntered = CompletableDeferred<Unit>()
+        val connectExited = CompletableDeferred<Unit>()
+        val eventSent = AtomicBoolean(false)
+
+        val observations = Channel<String>(Channel.UNLIMITED)
+        val relayRepository = object : RelayRepository {
+            override suspend fun observePublicKeyRelays(publicKey: String): Flow<List<Relay>> = flow {
+                emit(listOf(Relay(publicKey = publicKey, type = "user", url = relayUrl, read = true, write = true)))
+                observations.send(publicKey)
+            }
+        }
+        val socketFactory = object : NostrSocketClientFactory {
+            override fun create(
+                wssUrl: String,
+                incomingCompressionEnabled: Boolean,
+                onSocketConnectionOpened: SocketConnectionOpenedCallback?,
+                onSocketConnectionClosed: SocketConnectionClosedCallback?,
+                onSocketConnectionReopened: SocketConnectionReopenedCallback?,
+            ): NostrSocketClient = TestSocketClient(
+                socketUrl = wssUrl,
+                connectGate = connectGate,
+                onOpened = onSocketConnectionOpened,
+                onConnectEntered = { connectEntered.complete(Unit) },
+                onConnectExited = { connectExited.complete(Unit) },
+                onEventSent = { _, _ -> eventSent.set(true) },
+            )
+        }
+
+        val nostrRepository = DatabaseNostrRepository(db, repoScope, activeIdentity)
+        val chatRepository = DatabaseChatRepository(db, repoScope, activeIdentity)
+        SynchronizationViewModel(
+            activeIdentityStateFlow = activeIdentity,
+            nostrRepository = nostrRepository,
+            chatRepository = chatRepository,
+            relayRepository = relayRepository,
+            scope = vmScope,
+            nostrSocketClientFactory = socketFactory,
+        )
+
+        val groupEventId = "ab".repeat(32)
+        val innerEventId = "cd".repeat(32)
+        val now = Clock.System.now()
+        db.nostrEventDao().upsert(
+            NostrEvent(
+                id = groupEventId,
+                pubKey = user.nostrPublicKey,
+                kind = MarmotGroupEvent.KIND,
+                tags = emptyArray(),
+                content = "encrypted",
+                sig = "0".repeat(128),
+                createdAt = now,
+            )
+        )
+        db.marmotGroupEventDao().upsert(
+            MarmotGroupEvent(
+                id = groupEventId,
+                userPublicKey = user.nostrPublicKey,
+                publicKey = user.nostrPublicKey,
+                chatRoomId = "receipt-room",
+                signature = "0".repeat(128),
+                encryptedContent = "encrypted",
+                expiresAt = null,
+                createdAt = now,
+            )
+        )
+        db.marmotInnerEventDao().upsert(
+            MarmotInnerEvent(
+                id = innerEventId,
+                publicKey = user.nostrPublicKey,
+                marmotGroupEventId = groupEventId,
+                tags = emptyArray(),
+                content = "",
+                chatRoomId = "receipt-room",
+                kind = DeliveryReceipt.KIND,
+                createdAt = now,
+            )
+        )
+        val requestId = seedBroadcast(groupEventId, user.nostrPublicKey, relayUrl, createdAt = now)
+
+        activeIdentity.value = user
+        withTimeout(10_000) {
+            assertEquals(user.nostrPublicKey, observations.receive())
+            connectEntered.await()
+        }
+
+        val settings = DeliveryReceiptSettingsStore(db)
+        val contentionStarted = CompletableDeferred<Unit>()
+        val releaseRegistry = CompletableDeferred<Unit>()
+        val contention = async(Dispatchers.Default) {
+            db.deliveryReceiptDispatchRegistry.register(
+                eventId = "ef".repeat(32),
+                sender = user.nostrPublicKey,
+                job = Job(),
+                isEnabled = {
+                    contentionStarted.complete(Unit)
+                    releaseRegistry.await()
+                    true
+                },
+            )
+        }
+        try {
+            withTimeout(10_000) { contentionStarted.await() }
+            val saveJob = async(Dispatchers.Default) { settings.save(user.nostrPublicKey, false) }
+            withTimeout(10_000) {
+                while (settings.isEnabled(user.nostrPublicKey)) delay(20)
+            }
+            // Cancel while the post-commit revocation is waiting behind the contending registration.
+            saveJob.cancel()
+            releaseRegistry.complete(Unit)
+            withTimeout(10_000) { contention.await() }
+            // The connection remains paused: only cooperative cancellation can reach this finally.
+            withTimeout(10_000) { connectExited.await() }
+            saveJob.join()
+            connectGate.complete(Unit)
+            vmJob.cancel()
+            vmJob.join()
+        } finally {
+            releaseRegistry.complete(Unit)
+            connectGate.complete(Unit)
+        }
+
+        assertFalse(eventSent.get(), "the cancelled receipt reached the relay")
+        assertNull(db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(requestId))
     }
 }

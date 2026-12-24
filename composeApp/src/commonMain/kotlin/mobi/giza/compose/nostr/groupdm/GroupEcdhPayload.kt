@@ -22,7 +22,7 @@ import mobi.giza.compose.extensions.toHex
  * docs/group-threshold-ecdh.md):
  *
  * ```
- * {"v":1,"generation":g,"from":id,"items":[{"point","purpose","ref"?,"evidence"?,"partial","proof","have"}, …]}
+ * {"v":2,"generation":g,"from":id,"items":[{"point","purpose","ref"?,"evidence"?,"partial","proof","have"}, …]}
  * ```
  *
  * [Item.have] is the participant ids whose partials the sender already holds for that round.
@@ -41,6 +41,7 @@ class GroupEcdhPayload(
     val generation: Int,
     val from: Int,
     val items: List<Item>,
+    val version: Int = VERSION,
 ) {
     class Item(
         val point: HexKey,
@@ -55,7 +56,7 @@ class GroupEcdhPayload(
     fun encode(): String = json.encodeToString(JsonElement.serializer(), toJson())
 
     private fun toJson(): JsonObject = buildJsonObject {
-        put("v", VERSION)
+        put("v", version)
         put("generation", generation)
         put("from", from)
         put("items", buildJsonArray {
@@ -74,19 +75,24 @@ class GroupEcdhPayload(
     }
 
     companion object {
-        const val VERSION = 1
+        const val LEGACY_VERSION = 1
+        const val VERSION = 2
 
         private val json = Json
 
-        /** A round: its id commits to the room, the generation and the point (D11). */
-        fun roundId(room: HexKey, generation: Int, point: HexKey): HexKey =
-            Crypto.sha256(room.hexToByteArray() + "$generation".encodeToByteArray() + point.hexToByteArray()).toHex()
+        /** A round commits to room, generation, purpose, point and (for wrap/seal) its evidence ref. */
+        fun roundId(room: HexKey, generation: Int, point: HexKey, purpose: EcdhPurpose, ref: HexKey? = null): HexKey =
+            Crypto.sha256(
+                room.hexToByteArray() + "$generation".encodeToByteArray() + point.hexToByteArray() +
+                    purpose.wire.encodeToByteArray() + (ref?.hexToByteArray() ?: ByteArray(0))
+            ).toHex()
 
         private fun isHex(value: String, length: Int) = value.length == length && value.all { it in "0123456789abcdef" }
 
         fun decode(text: String): GroupEcdhPayload? = runCatching {
             val root = json.parseToJsonElement(text) as? JsonObject ?: return null
-            if ((root["v"] as? JsonPrimitive)?.takeIf { !it.isString }?.int != VERSION) return null
+            val version = (root["v"] as? JsonPrimitive)?.takeIf { !it.isString }?.int
+                ?.takeIf { it == VERSION || it == LEGACY_VERSION } ?: return null
             val generation = (root["generation"] as? JsonPrimitive)?.takeIf { !it.isString }?.int?.takeIf { it >= 0 } ?: return null
             val from = (root["from"] as? JsonPrimitive)?.takeIf { !it.isString }?.int?.takeIf { it >= 0 } ?: return null
             val items = (root["items"] as? JsonArray)?.map { element ->
@@ -108,7 +114,7 @@ class GroupEcdhPayload(
                 Item(point, purpose, ref, evidence, partial, proof, have)
             } ?: return null
             if (items.isEmpty()) return null
-            GroupEcdhPayload(generation, from, items).takeIf { it.encode() == text }
+            GroupEcdhPayload(generation, from, items, version).takeIf { it.encode() == text }
         }.getOrNull()
     }
 }

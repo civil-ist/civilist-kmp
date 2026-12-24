@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Instant
+import mobi.giza.compose.bunker.BunkerSanitizer
 import mobi.giza.compose.extensions.toFormattedTimeAndDateString
 import mobi.giza.compose.nostr.confederation.ConfederationChangeAnswer
 import mobi.giza.compose.nostr.confederation.ConfederationChangeState
@@ -165,9 +166,9 @@ fun ConfederationChangeScreen(
                     verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
                 ) {
                     val change = current.status.change
-                    val nameOf = { key: HexKey -> current.names[key] ?: key.take(12) }
+                    val nameOf = { key: HexKey -> BunkerSanitizer.clean(current.names[key] ?: key.take(12)) }
 
-                    Text(text = ConfederationName.display(current.confederationName), style = MaterialTheme.typography.headlineSmall)
+                    Text(text = ConfederationName.display(BunkerSanitizer.clean(current.confederationName)), style = MaterialTheme.typography.headlineSmall)
                     Text(
                         text = stringResource(Res.string.proposal_overline, proposalKindLabel(change.kind), changeStateLabel(current.status)),
                         style = MaterialTheme.typography.labelLarge,
@@ -193,7 +194,7 @@ fun ConfederationChangeScreen(
                         )
                         !change.isProfile -> ListItem(
                             leadingContent = { Icon(proposalIcon(change.kind), contentDescription = Decorative) },
-                            headlineContent = { Text(change.event.content) },
+                            headlineContent = { Text(BunkerSanitizer.clean(change.event.content)) },
                         )
                     }
                     current.differences.forEach { field ->
@@ -204,11 +205,11 @@ fun ConfederationChangeScreen(
                             supportingContent = {
                                 Column {
                                     Text(
-                                        text = stringResource(Res.string.profile_field_was, field.before ?: empty),
+                                        text = stringResource(Res.string.profile_field_was, field.before?.let(BunkerSanitizer::clean) ?: empty),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    Text(text = stringResource(Res.string.profile_field_becomes, field.after ?: empty))
+                                    Text(text = stringResource(Res.string.profile_field_becomes, field.after?.let(BunkerSanitizer::clean) ?: empty))
                                 }
                             },
                         )
@@ -240,7 +241,7 @@ fun ConfederationChangeScreen(
                                             ConfederationChangeAnswer.OBJECTED -> Res.string.answer_objected
                                             ConfederationChangeAnswer.WAITING -> Res.string.answer_waiting
                                         }
-                                    ) + (current.status.answers[group]?.reason?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "")
+                                    ) + (current.status.answers[group]?.reason?.takeIf { it.isNotBlank() }?.let { ": ${BunkerSanitizer.clean(it)}" } ?: "")
                                 )
                             },
                         )

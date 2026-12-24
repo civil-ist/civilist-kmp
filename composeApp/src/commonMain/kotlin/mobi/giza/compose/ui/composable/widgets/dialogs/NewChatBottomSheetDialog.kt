@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Diversity2
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,6 +35,8 @@ import org.jetbrains.compose.resources.stringResource
 import mobi.giza.compose.resources.close
 import mobi.giza.compose.resources.create_new_chat
 import mobi.giza.compose.resources.direct_message_via_npub
+import mobi.giza.compose.resources.notes_to_self
+import mobi.giza.compose.ui.composable.widgets.Decorative
 import mobi.giza.compose.resources.start_a_group_chat
 
 
@@ -45,7 +48,8 @@ fun NewChatBottomSheetDialog(
     onSetShowBottomSheetUpdate: (Boolean) -> Unit,
     onNavigateToRoute: (Route) -> Unit,
     onNavigateToChatRoomCreation: () -> Unit,
-    onStartDirectMessageChatWithNpub: () -> Unit
+    onStartDirectMessageChatWithNpub: () -> Unit,
+    onOpenNotesToSelf: () -> Unit,
 ) {
 
     ModalBottomSheet(
@@ -65,6 +69,30 @@ fun NewChatBottomSheetDialog(
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.bodyLarge
             )
+            // Here as well as pinned in the list, for whoever looks for it among the ways to start
+            // writing (docs/notes-to-self.md, D10).
+            Card(
+                onClick = {
+                    scope.launch { sheetState.hide() }.invokeOnCompletion {
+                        onSetShowBottomSheetUpdate.invoke(false)
+                        onOpenNotesToSelf.invoke()
+                    }
+                }
+            ) {
+                ListItem(
+                    leadingContent = {
+                        // The headline says "Notes to self" immediately beside it.
+                        Icon(Icons.Default.EditNote, contentDescription = Decorative)
+                    },
+                    headlineContent = {
+                        Text(stringResource(Res.string.notes_to_self))
+                    },
+                    trailingContent = {
+                        Icon(Icons.Default.ChevronRight, contentDescription = Decorative)
+                    }
+                )
+            }
+
             Card(
                 onClick = {
                     scope.launch { sheetState.hide() }.invokeOnCompletion {

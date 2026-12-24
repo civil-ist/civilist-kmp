@@ -24,10 +24,10 @@ composeMultiplatform = "1.12.2"
 # This and the three below are `strictly`: gradle otherwise resolves to the highest version anything
 # asks for, so a library asking for a newer quartz or crypto would move it silently. Strict, the
 # catalog is the resolved graph. docs/quartz-mls-marmot-update.md, D3.
-cryptoKmp = { strictly = "2.1.1" }
+cryptoKmp = { strictly = "2.2.0" }
 datastorePreferences = "1.3.0"
 kermit = "2.2.0"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 kotlinx-coroutines = "1.11.0"
 kotlinx-datetime = "0.8.0"
 kotlinxSerialization = "1.13.0"
@@ -35,14 +35,14 @@ ksp = "2.3.14"
 ktor = "3.6.1"
 # Marmot (MIP-00..05), the three processors, convergence, the publish gate, the app
 # components and the KeyPackage managers (vitorpamplona/marmot-kmp). This is quartz's
-# former `marmot` package: 2.3.0 dropped the engine and kept only the event classes.
-# See docs/marmot-kmp.md. On Nostr + Blossom from 2.3.0, whose source is 2.2.1's.
-marmot = { strictly = "2.3.0" }
+# former `marmot` package: quartz keeps only the event classes. 3.6.0 brings post-quantum
+# Marmot / MDK interop and builds against MLS 1.7.0 and quartz 2.38.0.
+# See docs/marmot-kmp.md. On Nostr + Blossom.
+marmot = { strictly = "3.6.0" }
 # The RFC 9420 MLS engine (vitorpamplona/mls-kmp), which is quartz's former `marmot.mls`
-# package. The version marmot 2.3.0 was built against, and named here so the catalog says
-# which engine reads the group state on every device. 1.4.0 is tagged but not released
-# (docs/quartz-mls-marmot-update.md, Phase 0).
-mls = { strictly = "1.3.1" }
+# package. The version marmot 3.6.0 was built against, and named here so the catalog says
+# which engine reads the group state on every device (docs/quartz-mls-marmot-update.md).
+mls = { strictly = "1.7.0" }
 material3 = "1.12.0-alpha03"
 # The version the pinned material3 itself resolves: its material3-adaptive-navigation-suite
 # pom asks for adaptive 1.2.0, at 1.10.0-alpha05 and still at 1.12.0-alpha03 and 1.13.0-rc01.
@@ -56,14 +56,14 @@ navigationCompose = "2.10.0"
 jna = "5.6.0"
 okio = "3.18.2"
 qrose = "1.3.1"
-# Exact version marmot 2.3.0 was compiled and tested against. 2.20.1 only changed two files in
-# quartz's in-process relay server (unused by the app or marmot-kmp's main source), and 2.20.1's
-# iOS Blossom blobs return HTTP 404 on nostr.download, whereas 2.20.0's blobs are live across all
-# five targets (root, jvm, android, iosarm64, iossimulatorarm64). docs/quartz-mls-marmot-update.md.
-quartz = { strictly = "2.20.0" }
+# Exact version marmot 3.6.0 was compiled and tested against. The lock records every target as it
+# is resolved (root, jvm, android, iosarm64, iossimulatorarm64), with older releases retained as
+# history. docs/quartz-mls-marmot-update.md.
+quartz = { strictly = "2.38.0" }
 room3 = "3.0.3"
 sqldelight = "2.3.2"
 sqlite = "2.7.1"
+zxingAndroidEmbedded = "4.3.0"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
@@ -126,6 +126,7 @@ vitorpamplona-crypto = { module = "com.vitorpamplona.crypto:crypto", version.ref
 vitorpamplona-marmot = { module = "com.vitorpamplona.marmot:marmot", version.ref = "marmot" }
 vitorpamplona-mls = { module = "com.vitorpamplona.mls:mls", version.ref = "mls" }
 vitorpamplona-quartz = { module = "com.vitorpamplona.quartz:quartz", version.ref = "quartz" }
+zxing-android-embedded = { module = "com.journeyapps:zxing-android-embedded", version.ref = "zxingAndroidEmbedded" }
 
 [plugins]
 androidApplication = { id = "com.android.application", version.ref = "agp" }

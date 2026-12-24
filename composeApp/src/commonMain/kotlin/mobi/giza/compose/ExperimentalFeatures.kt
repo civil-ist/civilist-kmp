@@ -99,6 +99,20 @@ object ExperimentalFeatures {
      */
     val peerToPeerMedia: Boolean
         get() = peerToPeerMediaOverride ?: isDevelopmentBuild()
+
+    /** Set only by internal device-group dogfooding. Off in every build unless explicitly enabled. */
+    var deviceGroupsOverride: Boolean? = null
+
+    val deviceGroups: Boolean
+        get() = deviceGroupsOverride == true
+
+    /**
+     * Controls whether the internal Linked devices dogfooding surface is reachable.
+     * Off in release builds unless explicitly overridden; even when true in development builds,
+     * individual profiles remain off by default until opted in via [DeviceGroupOptInStore].
+     */
+    val deviceGroupsDogfoodUi: Boolean
+        get() = deviceGroupsOverride ?: isDevelopmentBuild()
 }
 
 /** Whether this is a debug or development build of the app, rather than a release. */

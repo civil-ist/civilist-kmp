@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 66,
-    "identityHash": "83b9efae8d2e2a2318e3053404f3a228",
+    "identityHash": "6874328527bb013aa87a1713f88abf02",
     "entities": [
       {
         "tableName": "BroadcastNostrEventReceipt",
@@ -772,198 +772,6 @@
         ]
       },
       {
-        "tableName": "ChatAttachment",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`messageEventId` TEXT NOT NULL, `position` INTEGER NOT NULL, `chatRoomId` TEXT NOT NULL, `isOwn` INTEGER NOT NULL, `scheme` TEXT NOT NULL, `mediaType` TEXT NOT NULL, `filename` TEXT NOT NULL, `plaintextSha256` TEXT NOT NULL, `ciphertextSha256` TEXT NOT NULL, `nonceHex` TEXT NOT NULL, `dim` TEXT, `thumbhash` TEXT, `epoch` INTEGER, `infoHash` TEXT, `torrentFile` BLOB, `blossomUrl` TEXT, `blossomUploadKeyHex` TEXT, `blossomFailed` INTEGER NOT NULL, `localPath` TEXT, `state` TEXT NOT NULL, `sentAt` INTEGER NOT NULL, `seedingEndsAt` INTEGER, `messageExpiresAt` INTEGER, PRIMARY KEY(`messageEventId`, `position`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
-        "fields": [
-          {
-            "fieldPath": "messageEventId",
-            "columnName": "messageEventId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "position",
-            "columnName": "position",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "chatRoomId",
-            "columnName": "chatRoomId",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "isOwn",
-            "columnName": "isOwn",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "scheme",
-            "columnName": "scheme",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "mediaType",
-            "columnName": "mediaType",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "filename",
-            "columnName": "filename",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "plaintextSha256",
-            "columnName": "plaintextSha256",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "ciphertextSha256",
-            "columnName": "ciphertextSha256",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "nonceHex",
-            "columnName": "nonceHex",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "dim",
-            "columnName": "dim",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "thumbhash",
-            "columnName": "thumbhash",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "epoch",
-            "columnName": "epoch",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "infoHash",
-            "columnName": "infoHash",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "torrentFile",
-            "columnName": "torrentFile",
-            "affinity": "BLOB"
-          },
-          {
-            "fieldPath": "blossomUrl",
-            "columnName": "blossomUrl",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "blossomUploadKeyHex",
-            "columnName": "blossomUploadKeyHex",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "blossomFailed",
-            "columnName": "blossomFailed",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "localPath",
-            "columnName": "localPath",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "state",
-            "columnName": "state",
-            "affinity": "TEXT",
-            "notNull": true
-          },
-          {
-            "fieldPath": "sentAt",
-            "columnName": "sentAt",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "seedingEndsAt",
-            "columnName": "seedingEndsAt",
-            "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "messageExpiresAt",
-            "columnName": "messageExpiresAt",
-            "affinity": "INTEGER"
-          }
-        ],
-        "primaryKey": {
-          "autoGenerate": false,
-          "columnNames": [
-            "messageEventId",
-            "position"
-          ]
-        },
-        "indices": [
-          {
-            "name": "index_ChatAttachment_chatRoomId",
-            "unique": false,
-            "columnNames": [
-              "chatRoomId"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_ChatAttachment_chatRoomId` ON `${TABLE_NAME}` (`chatRoomId`)"
-          },
-          {
-            "name": "index_ChatAttachment_infoHash",
-            "unique": false,
-            "columnNames": [
-              "infoHash"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_ChatAttachment_infoHash` ON `${TABLE_NAME}` (`infoHash`)"
-          },
-          {
-            "name": "index_ChatAttachment_seedingEndsAt",
-            "unique": false,
-            "columnNames": [
-              "seedingEndsAt"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_ChatAttachment_seedingEndsAt` ON `${TABLE_NAME}` (`seedingEndsAt`)"
-          },
-          {
-            "name": "index_ChatAttachment_messageExpiresAt",
-            "unique": false,
-            "columnNames": [
-              "messageExpiresAt"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_ChatAttachment_messageExpiresAt` ON `${TABLE_NAME}` (`messageExpiresAt`)"
-          }
-        ],
-        "foreignKeys": [
-          {
-            "table": "ChatRoom",
-            "onDelete": "CASCADE",
-            "onUpdate": "NO ACTION",
-            "columns": [
-              "chatRoomId"
-            ],
-            "referencedColumns": [
-              "id"
-            ]
-          }
-        ]
-      },
-      {
         "tableName": "ChatReaction",
         "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`eventId` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `targetEventId` TEXT NOT NULL, `reactorPublicKey` TEXT NOT NULL, `emoji` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `expiresAt` INTEGER, PRIMARY KEY(`eventId`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
@@ -1061,7 +869,7 @@
       },
       {
         "tableName": "ChatRoom",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `userPublicKey` TEXT NOT NULL, `subject` TEXT, `description` TEXT, `mlsGroupState` TEXT, `initialGiftWrapPayloadId` TEXT, `leftGroupAt` INTEGER, `joinedGroupAt` INTEGER, `chronicleRequestedAt` INTEGER, `parentChatRoomId` TEXT, `lastReadMessageId` INTEGER, `notifications` TEXT NOT NULL DEFAULT 'all', `disappearingMessageSecs` INTEGER, `disappearingNoticeShownAt` INTEGER, `blossomServerUrl` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `savedAt` INTEGER NOT NULL, `viewedAt` INTEGER, `deletedAt` INTEGER, PRIMARY KEY(`id`), FOREIGN KEY(`userPublicKey`) REFERENCES `Profile`(`publicKey`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`initialGiftWrapPayloadId`) REFERENCES `GiftWrapPayload`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `userPublicKey` TEXT NOT NULL, `subject` TEXT, `description` TEXT, `mlsGroupState` TEXT, `initialGiftWrapPayloadId` TEXT, `leftGroupAt` INTEGER, `joinedGroupAt` INTEGER, `chronicleRequestedAt` INTEGER, `parentChatRoomId` TEXT, `lastReadMessageId` INTEGER, `notifications` TEXT NOT NULL DEFAULT 'all', `disappearingMessageSecs` INTEGER, `disappearingNoticeShownAt` INTEGER, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `savedAt` INTEGER NOT NULL, `viewedAt` INTEGER, `deletedAt` INTEGER, PRIMARY KEY(`id`), FOREIGN KEY(`userPublicKey`) REFERENCES `Profile`(`publicKey`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`initialGiftWrapPayloadId`) REFERENCES `GiftWrapPayload`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -1136,11 +944,6 @@
             "fieldPath": "disappearingNoticeShownAt",
             "columnName": "disappearingNoticeShownAt",
             "affinity": "INTEGER"
-          },
-          {
-            "fieldPath": "blossomServerUrl",
-            "columnName": "blossomServerUrl",
-            "affinity": "TEXT"
           },
           {
             "fieldPath": "createdAt",
@@ -3234,7 +3037,7 @@
       },
       {
         "tableName": "GroupDmMessage",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`rumorId` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `conversationId` TEXT NOT NULL, `senderPublicKey` TEXT NOT NULL, `rumorJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `outgoing` INTEGER NOT NULL, `wrapId` TEXT, `signingSessionId` TEXT, `readAt` INTEGER, `filedAt` INTEGER NOT NULL, `expiresAt` INTEGER, PRIMARY KEY(`rumorId`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`rumorId` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `conversationId` TEXT NOT NULL, `senderPublicKey` TEXT NOT NULL, `rumorJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `outgoing` INTEGER NOT NULL, `wrapId` TEXT, `signingSessionId` TEXT, `readAt` INTEGER, `filedAt` INTEGER NOT NULL, `expiresAt` INTEGER, PRIMARY KEY(`chatRoomId`, `rumorId`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "rumorId",
@@ -3308,6 +3111,7 @@
         "primaryKey": {
           "autoGenerate": false,
           "columnNames": [
+            "chatRoomId",
             "rumorId"
           ]
         },
@@ -3443,8 +3247,103 @@
         ]
       },
       {
+        "tableName": "GroupDmScrubJob",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`chatRoomId` TEXT NOT NULL, `rumorId` TEXT NOT NULL, `wrapId` TEXT, `signingSessionId` TEXT, `expiresAt` INTEGER, `reason` TEXT NOT NULL, `generation` INTEGER NOT NULL, `artifactsDeletedAt` INTEGER, `storageScrubbedAt` INTEGER, PRIMARY KEY(`chatRoomId`, `rumorId`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "chatRoomId",
+            "columnName": "chatRoomId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rumorId",
+            "columnName": "rumorId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wrapId",
+            "columnName": "wrapId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "signingSessionId",
+            "columnName": "signingSessionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "expiresAt",
+            "columnName": "expiresAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "reason",
+            "columnName": "reason",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "generation",
+            "columnName": "generation",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "artifactsDeletedAt",
+            "columnName": "artifactsDeletedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "storageScrubbedAt",
+            "columnName": "storageScrubbedAt",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "chatRoomId",
+            "rumorId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_GroupDmScrubJob_signingSessionId",
+            "unique": false,
+            "columnNames": [
+              "signingSessionId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_GroupDmScrubJob_signingSessionId` ON `${TABLE_NAME}` (`signingSessionId`)"
+          },
+          {
+            "name": "index_GroupDmScrubJob_storageScrubbedAt",
+            "unique": false,
+            "columnNames": [
+              "storageScrubbedAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_GroupDmScrubJob_storageScrubbedAt` ON `${TABLE_NAME}` (`storageScrubbedAt`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "ChatRoom",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "chatRoomId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
         "tableName": "GroupDmWrap",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `wrapJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `state` TEXT NOT NULL, `sealJson` TEXT, `receivedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `chatRoomId` TEXT NOT NULL, `wrapJson` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `state` TEXT NOT NULL, `sealJson` TEXT, `rumorId` TEXT, `receivedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`chatRoomId`) REFERENCES `ChatRoom`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -3479,6 +3378,11 @@
           {
             "fieldPath": "sealJson",
             "columnName": "sealJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "rumorId",
+            "columnName": "rumorId",
             "affinity": "TEXT"
           },
           {
@@ -8586,7 +8490,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '83b9efae8d2e2a2318e3053404f3a228')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '6874328527bb013aa87a1713f88abf02')"
     ]
   }
 }

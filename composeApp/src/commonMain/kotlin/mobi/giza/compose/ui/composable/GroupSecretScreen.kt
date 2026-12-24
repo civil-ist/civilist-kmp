@@ -49,6 +49,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -63,9 +64,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import kotlinx.coroutines.launch
+import mobi.giza.compose.bunker.GroupBunkerManager
 import mobi.giza.compose.database.model.types.StoredSecretRecoveryState
 import mobi.giza.compose.database.model.types.StoredSecretState
 import mobi.giza.compose.extensions.toFormattedTimeAndDateString
+import mobi.giza.compose.managers.MarmotGroupName
 import mobi.giza.compose.managers.StoredSecretRecoveryManager
 import mobi.giza.compose.nostr.storedsecret.StoredSecretType
 import mobi.giza.compose.repository.ChatRepository
@@ -74,9 +78,12 @@ import mobi.giza.compose.repository.NostrRepository
 import mobi.giza.compose.repository.StoredSecretRepository
 import mobi.giza.compose.resources.Res
 import mobi.giza.compose.resources.copy_npub
+import mobi.giza.compose.resources.group_bunker_stored_secret_description
+import mobi.giza.compose.resources.group_bunker_title_short
 import mobi.giza.compose.resources.npub_copied
 import mobi.giza.compose.resources.stored_secret_answer_sent
 import mobi.giza.compose.resources.stored_secret_approve_request
+import mobi.giza.compose.resources.stored_secret_bunker_missing_share
 import mobi.giza.compose.resources.stored_secret_copied
 import mobi.giza.compose.resources.stored_secret_copy
 import mobi.giza.compose.resources.stored_secret_decline_request
@@ -149,6 +156,7 @@ fun GroupSecretScreen(
     nostrRepository: NostrRepository,
     frostSigningRepository: FrostSigningRepository,
     storedSecretRepository: StoredSecretRepository,
+    groupBunkerManager: GroupBunkerManager? = null,
     onNavigateToRoute: (Route) -> Unit,
     onNavigateBack: () -> Unit,
 ) {
@@ -182,6 +190,13 @@ fun GroupSecretScreen(
     }
 
     val title = (viewModel.uiState as? GroupSecretUIState.Loaded)?.secret?.label ?: stringResource(Res.string.stored_secret_title)
+    val groupName by produceState<String?>(initialValue = null, chatRoomId) {
+        value = runCatching {
+            chatRepository.getChatRoomByIdentifier(chatRoomId)?.chatRoom?.subject
+                ?.takeIf { it.isNotBlank() }
+                ?.let(MarmotGroupName::display)
+        }.getOrNull()
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(LocalSnackbarHostState.current) },
@@ -204,7 +219,16 @@ fun GroupSecretScreen(
                     modifier = Modifier.fillMaxSize().padding(padding).readableContent(),
                 )
 
-                is GroupSecretUIState.Loaded -> LazyColumn(
+                is GroupSecretUIState.Loaded -> {
+                    if (groupBunkerManager != null && state.secret.type == StoredSecretType.NSEC) {
+                        val bunkerAllowed = state.secret.state == StoredSecretState.HELD && state.canPropose
+                        LaunchedEffect(chatRoomId, secretId, bunkerAllowed) {
+                            if (!bunkerAllowed) {
+                                groupBunkerManager.stopBunker(chatRoomId, signAs = secretId)
+                            }
+                        }
+                    }
+                    LazyColumn(
                     modifier = Modifier.fillMaxSize().padding(padding).readableContent(),
                     contentPadding = PaddingValues(MaterialTheme.spacing.screenMargin),
                     verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sectionGap),
@@ -221,6 +245,34 @@ fun GroupSecretScreen(
                                     OutlinedButton(onClick = {
                                         onNavigateToRoute(ProposeGroupEventRoute(activeUserPublicKey, chatRoomId, relayHint = null, signAs = secretId))
                                     }) { Text(stringResource(Res.string.stored_secret_propose_event)) }
+                                }
+                            }
+                            if (groupBunkerManager != null) {
+                                item(key = "remote-signer-bunker") {
+                                    mobi.giza.compose.ui.composable.widgets.RemoteSignerBunkerCard(
+                                        chatRoomId = chatRoomId,
+                                        groupName = groupName,
+                                        groupBunkerManager = groupBunkerManager,
+                                        signAs = secretId,
+                                        identityLabel = state.secret.label,
+                                        signingPubKeyHex = state.secret.npub,
+                                        title = stringResource(Res.string.group_bunker_title_short),
+                                        description = stringResource(
+                                            Res.string.group_bunker_stored_secret_description,
+                                            state.secret.label,
+                                        ),
+                                    )
+                                }
+                            }
+                        } else if (state.secret.state == StoredSecretState.HELD) {
+                            item(key = "remote-signer-missing-share") {
+                                Card {
+                                    Text(
+                                        text = stringResource(Res.string.stored_secret_bunker_missing_share),
+                                        modifier = Modifier.padding(MaterialTheme.spacing.containerPadding),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
@@ -284,7 +336,8 @@ fun GroupSecretScreen(
                     if (state.secret.state == StoredSecretState.HELD) {
                         item(key = "retire") {
                             var asking by remember { mutableStateOf(false) }
-                            val notify = rememberNotifier(rememberCoroutineScope())
+                            val retireScope = rememberCoroutineScope()
+                            val notify = rememberNotifier(retireScope)
                             val asked = stringResource(Res.string.stored_secret_retire_asked)
                             val failed = stringResource(Res.string.something_went_wrong)
                             if (asking) {
@@ -296,6 +349,9 @@ fun GroupSecretScreen(
                                         TextButton(
                                             onClick = {
                                                 asking = false
+                                                retireScope.launch {
+                                                    groupBunkerManager?.stopBunker(chatRoomId, signAs = secretId)
+                                                }
                                                 viewModel.retire { session ->
                                                     notify(if (session != null) asked else failed)
                                                     session?.let { onNavigateToRoute(FrostSigningRoute(activeUserPublicKey, chatRoomId, it)) }
@@ -316,6 +372,7 @@ fun GroupSecretScreen(
                             ) { Text(stringResource(Res.string.stored_secret_retire)) }
                         }
                     }
+                }
                 }
             }
         }

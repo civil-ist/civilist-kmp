@@ -1,12 +1,26 @@
 package mobi.giza.compose.database.dao
 
 import androidx.room3.Dao
+import androidx.room3.Insert
+import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
 import androidx.room3.Transaction
 import androidx.room3.Upsert
+import co.touchlab.kermit.Logger
+import com.vitorpamplona.quartz.nip17Dm.messages.ChatMessageEvent
+import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
+import kotlin.time.Instant
+import mobi.giza.compose.database.model.ChatLinkPreview
 import mobi.giza.compose.database.model.ChatMessage
+import mobi.giza.compose.nostr.LinkPreviews
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.Flow
+
+data class UnresolvedOuterMarmotEvent(
+    val marmotGroupEventId: HexKey,
+    val createdAt: Instant,
+    val id: Long,
+)
 
 /**
  * The room's transcript, newest first -- the order the feed's `reverseLayout` draws from the
@@ -30,20 +44,30 @@ private const val TRANSCRIPT =
     "SELECT * FROM ChatMessage WHERE chatRoomId = :chatRoomId ORDER BY createdAt DESC, id DESC"
 
 @Dao
-interface ChatMessageDao {
+abstract class ChatMessageDao {
     @Transaction
     @Query(TRANSCRIPT)
-    fun observeChatMessagesByChatRoomId(chatRoomId: String): Flow<List<mobi.giza.compose.database.model.intermdiate.LocalChatMessage>>
+    abstract fun observeChatMessagesByChatRoomId(chatRoomId: String): Flow<List<mobi.giza.compose.database.model.intermdiate.LocalChatMessage>>
 
     @Transaction
     @Query(TRANSCRIPT)
-    suspend fun getChatMessagesByChatRoomId(chatRoomId: String): List<mobi.giza.compose.database.model.intermdiate.LocalChatMessage>
+    abstract suspend fun getChatMessagesByChatRoomId(chatRoomId: String): List<mobi.giza.compose.database.model.intermdiate.LocalChatMessage>
 
     @Query("SELECT * FROM ChatMessage WHERE giftWrapPayloadId = :giftWrapPayloadId ORDER BY createdAt DESC")
-    suspend fun getChatMessagesByGiftWrapPayloadId(giftWrapPayloadId: HexKey): ChatMessage?
+    abstract suspend fun getChatMessagesByGiftWrapPayloadId(giftWrapPayloadId: HexKey): ChatMessage?
+
+    @Query(
+        "SELECT * FROM ChatMessage WHERE chatRoomId = :chatRoomId " +
+            "AND LOWER(giftWrapPayloadId) = LOWER(:giftWrapPayloadId) " +
+            "ORDER BY createdAt DESC LIMIT 1"
+    )
+    abstract suspend fun getChatMessageByRoomAndGiftWrapPayloadId(
+        chatRoomId: String,
+        giftWrapPayloadId: HexKey,
+    ): ChatMessage?
 
     @Query("SELECT * FROM ChatMessage WHERE marmotInnerEventId = :marmotInnerEventId ORDER BY createdAt DESC")
-    suspend fun getChatMessagesByMarmotInnerEventId(marmotInnerEventId: HexKey): ChatMessage?
+    abstract suspend fun getChatMessagesByMarmotInnerEventId(marmotInnerEventId: HexKey): ChatMessage?
 
     /**
      * The messages this device sent in [chatRoomId] whose protocol id -- the NIP-17 rumor id, or
@@ -54,10 +78,10 @@ interface ChatMessageDao {
         "SELECT * FROM ChatMessage WHERE chatRoomId = :chatRoomId AND isUserMessage = 1 " +
             "AND (giftWrapPayloadId IN (:protocolIds) OR marmotInnerEventId IN (:protocolIds))"
     )
-    suspend fun getOwnMessagesByProtocolIds(chatRoomId: String, protocolIds: List<HexKey>): List<ChatMessage>
+    abstract suspend fun getOwnMessagesByProtocolIds(chatRoomId: String, protocolIds: List<HexKey>): List<ChatMessage>
 
     @Query("SELECT * FROM ChatMessage WHERE marmotGroupEventId = :marmotGroupEventId ORDER BY createdAt DESC")
-    suspend fun getChatMessagesByMarmotGroupEventId(marmotGroupEventId: HexKey): ChatMessage?
+    abstract suspend fun getChatMessagesByMarmotGroupEventId(marmotGroupEventId: HexKey): ChatMessage?
 
     /** Deferred remote direct messages, including the metadata needed to reopen them after a restart. */
     @Query(
@@ -65,17 +89,26 @@ interface ChatMessageDao {
             "AND marmotGroupEventId IS NOT NULL AND marmotInnerEventId IS NOT NULL " +
             "AND directMessageRecipientPublicKey IS NOT NULL ORDER BY createdAt ASC, id ASC"
     )
-    suspend fun getUnresolvedDirectMessages(unresolvedTypes: Collection<String>): List<ChatMessage>
+    abstract suspend fun getUnresolvedDirectMessages(unresolvedTypes: Collection<String>): List<ChatMessage>
 
     /** How many times one system line has been written, so a redelivery does not write it again. */
     @Query(
         "SELECT COUNT(*) FROM ChatMessage WHERE chatRoomId = :chatRoomId AND messageType = :messageType " +
             "AND senderPublicKey = :senderPublicKey AND content = :content"
     )
-    suspend fun countLines(chatRoomId: String, messageType: String, senderPublicKey: HexKey, content: String): Int
+    abstract suspend fun countLines(chatRoomId: String, messageType: String, senderPublicKey: HexKey, content: String): Int
+
+    @Query("SELECT * FROM ChatMessage WHERE frostSigningSessionId = :sessionId ORDER BY id ASC")
+    abstract suspend fun getLinesForSigningSession(sessionId: String): List<ChatMessage>
+
+    @Query("SELECT COUNT(*) FROM ChatMessage WHERE frostSigningSessionId = :sessionId AND messageType = :messageType")
+    abstract suspend fun countSessionLines(sessionId: String, messageType: String): Int
+
+    @Query("SELECT COUNT(*) FROM ChatMessage WHERE chatRoomId = :chatRoomId AND frostSigningSessionId = :sessionId AND messageType = :messageType")
+    abstract suspend fun countSessionRoomLines(chatRoomId: String, sessionId: String, messageType: String): Int
 
     @Query("SELECT COUNT(*) FROM ChatMessage WHERE chatRoomId = :chatRoomId AND senderPublicKey = :senderPublicKey")
-    suspend fun countChatMessagesBySenderPublicKey(chatRoomId: HexKey, senderPublicKey: HexKey): Int
+    abstract suspend fun countChatMessagesBySenderPublicKey(chatRoomId: HexKey, senderPublicKey: HexKey): Int
 
     /**
      * The room's group events that already have something to show for them.
@@ -92,7 +125,7 @@ interface ChatMessageDao {
             "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
             "AND messageType NOT IN (:unresolvedTypes)"
     )
-    suspend fun getResolvedMarmotGroupEventIds(
+    abstract suspend fun getResolvedMarmotGroupEventIds(
         chatRoomId: String,
         unresolvedTypes: Collection<String>
     ): List<HexKey>
@@ -102,23 +135,78 @@ interface ChatMessageDao {
             "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
             "AND messageType IN (:unresolvedTypes)"
     )
-    suspend fun getUnresolvedMarmotGroupEventIds(
+    abstract suspend fun getUnresolvedMarmotGroupEventIds(
         chatRoomId: String,
         unresolvedTypes: Collection<String>,
     ): List<HexKey>
 
     @Query(
-        "SELECT DISTINCT marmotGroupEventId FROM ChatMessage " +
+        "SELECT MAX(updatedAt) FROM ChatMessage " +
+            "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
+            "AND messageType IN (:unresolvedTypes) " +
+            "AND NOT (marmotInnerEventId IS NOT NULL AND directMessageRecipientPublicKey IS NOT NULL)"
+    )
+    abstract suspend fun getMaxUnresolvedOuterMarmotUpdatedAt(
+        chatRoomId: String,
+        unresolvedTypes: Collection<String>,
+    ): Instant?
+
+    @Query(
+        "SELECT marmotGroupEventId, createdAt, id FROM ChatMessage " +
             "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
             "AND messageType IN (:unresolvedTypes) " +
             "AND NOT (marmotInnerEventId IS NOT NULL AND directMessageRecipientPublicKey IS NOT NULL) " +
+            "AND updatedAt <= createdAt " +
             "ORDER BY createdAt DESC, id DESC LIMIT :limit"
     )
-    suspend fun getUnresolvedOuterMarmotGroupEventIds(
+    abstract suspend fun getUntriedUnresolvedOuterMarmotGroupEvents(
         chatRoomId: String,
         unresolvedTypes: Collection<String>,
         limit: Int,
-    ): List<HexKey>
+    ): List<UnresolvedOuterMarmotEvent>
+
+    @Query(
+        "SELECT marmotGroupEventId, createdAt, id FROM ChatMessage " +
+            "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
+            "AND messageType IN (:unresolvedTypes) " +
+            "AND NOT (marmotInnerEventId IS NOT NULL AND directMessageRecipientPublicKey IS NOT NULL) " +
+            "AND updatedAt <= createdAt " +
+            "ORDER BY id ASC LIMIT :limit"
+    )
+    abstract suspend fun getOldestUntriedUnresolvedOuterMarmotGroupEvents(
+        chatRoomId: String,
+        unresolvedTypes: Collection<String>,
+        limit: Int,
+    ): List<UnresolvedOuterMarmotEvent>
+
+    @Query(
+        "SELECT marmotGroupEventId, createdAt, id FROM ChatMessage " +
+            "WHERE chatRoomId = :chatRoomId AND marmotGroupEventId IS NOT NULL " +
+            "AND messageType IN (:unresolvedTypes) " +
+            "AND NOT (marmotInnerEventId IS NOT NULL AND directMessageRecipientPublicKey IS NOT NULL) " +
+            "AND updatedAt > createdAt " +
+            "ORDER BY updatedAt ASC, id ASC LIMIT :limit"
+    )
+    abstract suspend fun getTriedUnresolvedOuterMarmotGroupEvents(
+        chatRoomId: String,
+        unresolvedTypes: Collection<String>,
+        limit: Int,
+    ): List<UnresolvedOuterMarmotEvent>
+
+    @Query(
+        "UPDATE ChatMessage " +
+            "SET updatedAt = CASE WHEN :attemptedAt > createdAt THEN :attemptedAt ELSE createdAt + 1 END " +
+            "WHERE chatRoomId = :chatRoomId " +
+            "AND marmotGroupEventId IN (:marmotGroupEventIds) " +
+            "AND messageType IN (:unresolvedTypes) " +
+            "AND NOT (marmotInnerEventId IS NOT NULL AND directMessageRecipientPublicKey IS NOT NULL)"
+    )
+    abstract suspend fun markUnresolvedOuterMarmotEventsAttempted(
+        chatRoomId: String,
+        marmotGroupEventIds: List<HexKey>,
+        unresolvedTypes: Collection<String>,
+        attemptedAt: Instant,
+    ): Int
 
     @Query(
         "SELECT DISTINCT cm.chatRoomId FROM ChatMessage cm " +
@@ -128,7 +216,7 @@ interface ChatMessageDao {
             "AND cm.messageType IN (:unresolvedTypes) " +
             "AND NOT (cm.marmotInnerEventId IS NOT NULL AND cm.directMessageRecipientPublicKey IS NOT NULL)"
     )
-    suspend fun getChatRoomIdsWithUnresolvedOuterMarmotEvents(
+    abstract suspend fun getChatRoomIdsWithUnresolvedOuterMarmotEvents(
         userPublicKey: HexKey,
         unresolvedTypes: Collection<String>,
     ): List<String>
@@ -139,7 +227,7 @@ interface ChatMessageDao {
             "AND marmotInnerEventId IS NULL " +
             "AND directMessageRecipientPublicKey IS NULL"
     )
-    suspend fun deleteUnresolvedByMarmotGroupEventId(
+    abstract suspend fun deleteUnresolvedByMarmotGroupEventId(
         marmotGroupEventId: HexKey,
         unresolvedTypes: Collection<String>,
     ): Int
@@ -150,12 +238,89 @@ interface ChatMessageDao {
             "AND messageType IN (:unresolvedTypes) " +
             "AND directMessageRecipientPublicKey IS NULL"
     )
-    suspend fun deleteProtocolFailureMarkerByMarmotGroupEventId(
+    abstract suspend fun deleteProtocolFailureMarkerByMarmotGroupEventId(
         marmotGroupEventId: HexKey,
         marmotInnerEventId: HexKey,
         unresolvedTypes: Collection<String>,
     ): Int
 
+    /** Writes the line and nothing else. Call [upsert], which also files its link preview. */
     @Upsert
-    suspend fun upsert(chatMessage: mobi.giza.compose.database.model.ChatMessage): Long
+    abstract suspend fun upsertRow(chatMessage: ChatMessage): Long
+
+    /**
+     * Writes a chat line, and files the link preview its rumor carries, if a receiver should
+     * show it. docs/link-previews.md, Phase 3.
+     *
+     * Every one of the thirty-odd places that makes a chat line comes through here, and every
+     * line carrying somebody's words points at a stored rumor, which is written before the line
+     * is. Filing the preview here rather than at each of them is what keeps a new write site, a
+     * reindex or a reconciliation from leaving one out.
+     */
+    @Transaction
+    open suspend fun upsert(chatMessage: ChatMessage): Long {
+        val rowId = upsertRow(chatMessage)
+        fileLinkPreview(chatMessage)
+        return rowId
+    }
+
+    @Query("SELECT id, kind, tags, content, createdAt FROM MarmotInnerEvent WHERE id = :id")
+    abstract suspend fun getMarmotInnerLinkPreviewSource(id: HexKey): LinkPreviewSource?
+
+    @Query("SELECT id, kind, tags, content, createdAt FROM GiftWrapPayload WHERE id = :id")
+    abstract suspend fun getGiftWrapLinkPreviewSource(id: HexKey): LinkPreviewSource?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM ChatLinkPreview WHERE id = :id)")
+    abstract suspend fun hasLinkPreview(id: HexKey): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    abstract suspend fun insertLinkPreview(preview: ChatLinkPreview): Long
+
+    @Query("SELECT * FROM ChatLinkPreview WHERE id = :id")
+    abstract suspend fun getLinkPreview(id: HexKey): ChatLinkPreview?
+
+    /**
+     * The preview [chatMessage]'s rumor carries, filed once and only if [LinkPreviews] accepts
+     * it for the words it came with (D5). A line updated again files nothing new.
+     */
+    protected open suspend fun fileLinkPreview(chatMessage: ChatMessage) {
+        if (chatMessage.messageType != ChatMessage.TYPE_MESSAGE &&
+            chatMessage.messageType != ChatMessage.TYPE_DIRECT_MESSAGE
+        ) {
+            return
+        }
+        val innerId = chatMessage.marmotInnerEventId
+        val payloadId = chatMessage.giftWrapPayloadId
+        val source = when {
+            innerId != null -> getMarmotInnerLinkPreviewSource(innerId)
+            payloadId != null -> getGiftWrapLinkPreviewSource(payloadId)
+            else -> null
+        } ?: return
+        if (source.kind != ChatEvent.KIND && source.kind != ChatMessageEvent.KIND) return
+        if (source.tags.none { it.firstOrNull() == LinkPreviews.TAG }) return
+        if (hasLinkPreview(source.id)) return
+
+        val parsed = LinkPreviews.parseTag(source.tags)
+        val accepted = parsed?.let { LinkPreviews.acceptForMessage(it, source.content, source.createdAt.epochSeconds) }
+        if (accepted == null) {
+            Logger.withTag("ChatMessageDao").i { "Dropped the link preview on ${source.id.take(8)}…: it does not belong to its message" }
+            return
+        }
+        insertLinkPreview(
+            if (innerId != null) {
+                ChatLinkPreview.of(accepted, marmotInnerEventId = source.id)
+            } else {
+                ChatLinkPreview.of(accepted, giftWrapPayloadId = source.id)
+            }
+        )
+    }
 }
+
+/** The columns of a stored rumor a link preview is read from. */
+data class LinkPreviewSource(
+    val id: HexKey,
+    val kind: Int,
+    val tags: Array<Array<String>>,
+    val content: String,
+    val createdAt: Instant,
+)

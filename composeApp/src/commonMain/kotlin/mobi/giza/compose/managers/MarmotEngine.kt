@@ -5,10 +5,15 @@ import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.GroupEventResult
 import com.vitorpamplona.marmot.MarmotInboundProcessor
 import com.vitorpamplona.marmot.MarmotOutboundProcessor
+import com.vitorpamplona.marmot.client.MarmotIngestResult
+import com.vitorpamplona.marmot.client.MarmotManager
+import com.vitorpamplona.marmot.client.ingestWelcome
 import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.MlsGroupManager
+import com.vitorpamplona.marmot.groups.MlsGroupStateStore
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageRotationManager
 import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
+import com.vitorpamplona.marmot.protocolCore.ConvergenceResolution
 import com.vitorpamplona.marmot.protocolCore.LocalOutboundGate
 import com.vitorpamplona.marmot.protocolCore.MarmotPublishGate
 import com.vitorpamplona.marmot.protocolCore.MarmotPublishObligation
@@ -17,24 +22,32 @@ import com.vitorpamplona.mls.group.MlsGroup
 import com.vitorpamplona.mls.group.MlsGroupState
 import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.mls.messages.CommitResult
+import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import mobi.giza.compose.PlatformLock
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.GovernanceProposalStage
 import mobi.giza.compose.database.model.MarmotCommitResult
@@ -71,12 +84,10 @@ import mobi.giza.compose.extensions.exporterSecret
  * and matched by reference since Phase 1, and the processor reads the rotation
  * manager only on its own Welcome path, which the app does not use.
  *
- * Prior-epoch application messages are rejected by [RetainedEpochAppGuard] rather than
- * falling through to `marmot-kmp`'s `tryDecryptWithRetainedEpoch`, which decrypts using
- * symmetric `RetainedEpochSecrets` without verifying the sender's `FramedContentTBS`
- * signature. Re-enabling prior-epoch application decryption requires upstream
- * `mls-kmp`/`marmot-kmp` to retain past group context and leaf signature keys and verify
- * the full `FramedContentTBS`.
+ * Prior-epoch application messages use mls-kmp's verified former-epoch path, which checks
+ * the full `FramedContentTBS` against the epoch's own tree and GroupContext and binds the
+ * inner author to the sender leaf's identity in that epoch. [RetainedEpochAppGuard] adds
+ * current-epoch probing and convergence-context checks around that path.
  *
  * The other one is closed. The secret tree's skipped keys reach the state the
  * manager would save -- mls-kmp carries them, which quartz's engine did not -- and
@@ -94,57 +105,174 @@ import mobi.giza.compose.extensions.exporterSecret
 class MarmotEngine(
     private val database: GizaDatabase,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    internal val deviceStores: DeviceGroupStores? = null,
+    managerFactory: (MlsGroupStateStore, RoomPublishObligationStore) -> MarmotManager? = { _, _ -> null },
+    private val restorePreflight: (suspend () -> Unit)? = null,
 ) {
     private val logger = Logger.withTag("MarmotEngine")
 
-    val store = RoomMlsGroupStateStore(database)
-    val groupManager = MlsGroupManager(store)
-    val inbound = MarmotInboundProcessor(groupManager, KeyPackageRotationManager())
-    val outbound = MarmotOutboundProcessor(groupManager)
+    private val lifecycleLock = PlatformLock()
+
+    @kotlin.concurrent.Volatile
+    private var active = true
+    private var admittedDeviceGroupPublishes = 0
+    private var publishDrainSignal: CompletableDeferred<Unit>? = null
+    private var pendingDeviceGroupContinuationJob: Job? = null
+    private var pendingDeviceGroupContinuationRearm = false
+    private var convergenceSettlerJob: Job? = null
+    private var convergenceSettlerRearm = false
+
+    @kotlin.concurrent.Volatile
+    internal var deviceGroupContinuationRetryMsForTest: Long = DEVICE_GROUP_CONTINUATION_RETRY_MS
+    @kotlin.concurrent.Volatile
+    internal var beforeDrainExitCheckForTest: (suspend () -> Unit)? = null
+    @kotlin.concurrent.Volatile
+    internal var convergenceSettleTickMsForTest: Long = SETTLE_TICK_MS
+    @kotlin.concurrent.Volatile
+    internal var beforeSettleDueConvergenceForTest: (suspend () -> Unit)? = null
+
+    internal val isActive: Boolean
+        get() = active
+
+    private val roomStore = RoomMlsGroupStateStore(database) { active }
+    val store: EngineMlsGroupStateStore = deviceStores?.let {
+        RoutedMlsGroupStateStore(
+            database = database,
+            ownerPublicKey = it.ownerPublicKey,
+            rooms = roomStore,
+            devices = it.mls,
+            active = { active },
+            onMaterializeJoinedRoom = { routingId, stateBytes ->
+                SiblingRoomMaterializer.materialize(
+                    database = database,
+                    ownerPublicKey = it.ownerPublicKey,
+                    routingId = routingId,
+                    stateBytes = stateBytes,
+                )
+            },
+            onMigrateMisfiledRoom = { routingId, stateBytes ->
+                it.migrateMisfiledOrdinaryGroup(routingId, stateBytes)
+            },
+        )
+    } ?: roomStore
+    private val obligationStore = RoomPublishObligationStore(database) { active }
+    // The factory receives these exact stores, so an injected manager cannot write through another pair.
+    internal val manager = managerFactory(store, obligationStore)
+    val groupManager = manager?.groupManager ?: MlsGroupManager(store, GIZA_ORDINARY_SUPPORTED_COMPONENTS)
+    val inbound = manager?.inboundProcessor ?: MarmotInboundProcessor(
+        groupManager,
+        KeyPackageRotationManager(supportedComponents = GIZA_ORDINARY_SUPPORTED_COMPONENTS),
+    )
+    val outbound = manager?.outboundProcessor ?: MarmotOutboundProcessor(groupManager)
 
     /**
      * Publish-before-apply for the commits this device makes: a commit is prepared
      * on a clone, recorded durably, broadcast, and installed only when a relay in its
      * scope has accepted it. See [RoomPublishObligationStore] and Phase 6.
      */
-    val gate = MarmotPublishGate(groupManager, RoomPublishObligationStore(database))
+    val gate = manager?.publishGate ?: MarmotPublishGate(groupManager, obligationStore)
+
+    @kotlin.concurrent.Volatile
+    private var initializedRouter: DeviceGroupRouter? = null
+    internal val deviceGroupRouter: DeviceGroupRouter? by lazy {
+        manager?.let { DeviceGroupRouter(this, database, it.publisher, deviceStores).also { router -> initializedRouter = router } }
+    }
 
     private val restoreMutex = Mutex()
+    private val postRestoreMutex = Mutex()
+    internal var beforeEvictRejectedForTest: (suspend (String) -> Unit)? = null
+
+    private class ActiveStateTransitionContext(
+        val engine: MarmotEngine,
+    ) : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<ActiveStateTransitionContext>
+    }
 
     /**
-     * Serializes live MLS state transitions ([processGroupEvent], [prepareGatedCommit],
-     * [prepareEnvelopeObligation], [confirmPublished], [discardRejected], [recoverRejectedCommit],
-     * and convergence settlement) under a strict global lock order:
-     * `Room writer connection -> stateTransitionMutex -> stateEpochMutex`.
+     * Serializes live MLS state transitions ([processGroupEvent], [processDeviceGroupEvent],
+     * [ingestWelcomeWithMaterializationRecovery], [prepareGatedCommit], [prepareEnvelopeObligation],
+     * [confirmPublished], [discardRejected], [recoverRejectedCommit], and convergence settlement)
+     * under a single unified global lock order:
+     * `postRestoreMutex -> DeviceGroupRouter.mutex -> sideEffectsMutex -> stateTransitionMutex ->
+     * {MarmotPublishGate -> MlsGroupManager -> Room writer (out-of-tx) |
+     *  Room writer -> MlsGroupManager (inside outer @Transaction)} -> stateMutationMutex -> stateEpochMutex`.
      *
-     * Always acquire via [withStateTransitionLock] so callers already inside a Room `@Transaction`
-     * (such as `NostrDao.storeNostrEvent` and `MarmotOutboundDao` commit staging) never ABBA-deadlock
-     * against out-of-transaction confirmations (`confirmPublished` / `recoverRejectedCommit`) that
-     * persist state through `RoomMlsGroupStateStore` / `RoomPublishObligationStore`.
+     * Out-of-transaction callers NEVER acquire Room's single SQLite writer connection before
+     * `stateTransitionMutex` / `MlsGroupManager`; outer Room `@Transaction` entry points
+     * (`NostrDao`, `MarmotOutboundDao`) acquire `stateTransitionMutex` via [withStateTransition]
+     * strictly BEFORE opening their SQLite transaction and re-enter via [ActiveStateTransitionContext].
      */
     private val stateTransitionMutex = Mutex()
 
     /**
      * Serializes post-commit side effects (`applyConfirmedCommitSideEffects` and follow-up step
      * execution) strictly BEFORE [withStateTransitionLock] (`broadcastStatusMutex ->
-     * sideEffectsMutex -> Room writer -> stateTransitionMutex -> stateEpochMutex`) so direct
-     * concurrent `replayConfirmedSideEffects` calls are single-flight.
+     * sideEffectsMutex -> stateTransitionMutex -> ...`) so direct concurrent
+     * `replayConfirmedSideEffects` calls are single-flight.
      */
     private val sideEffectsMutex = Mutex()
+    internal var afterStateTransitionEntryCheckForTest: (() -> Unit)? = null
+    internal var afterSideEffectsEntryCheckForTest: (() -> Unit)? = null
+    internal var beforeSaveHiddenApplicationMessageForTest: (suspend (String) -> Unit)? = null
 
-    private suspend fun <T> withStateTransitionLock(block: suspend () -> T): T =
-        database.useWriterConnection {
+    private suspend fun <T> withStateTransitionLock(block: suspend () -> T): T {
+        check(active) { "The profile's Marmot engine has been retired" }
+        afterStateTransitionEntryCheckForTest?.invoke()
+        val activeNested = coroutineContext[ActiveStateTransitionContext]
+        if (activeNested != null && activeNested.engine === this) {
+            return block()
+        }
+        return try {
             stateTransitionMutex.withLock {
-                block()
+                check(active) { "The profile's Marmot engine has been retired" }
+                withContext(ActiveStateTransitionContext(this)) {
+                    block()
+                }
+            }
+        } finally {
+            withContext(NonCancellable) {
+                if (active && scope.isActive && inbound.openConvergencePasses().isNotEmpty()) {
+                    settleLater()
+                }
             }
         }
+    }
 
-    private suspend fun <T> withStateTransitionLockContext(block: suspend (inOuterTx: Boolean) -> T): T =
-        database.useWriterConnection { transactor ->
+    private suspend fun <T> withStateTransitionLockContext(block: suspend (inOuterTx: Boolean) -> T): T {
+        check(active) { "The profile's Marmot engine has been retired" }
+        val activeNested = coroutineContext[ActiveStateTransitionContext]
+        if (activeNested != null && activeNested.engine === this) {
+            val inOuterTx = database.useWriterConnection { it.inTransaction() }
+            return block(inOuterTx)
+        }
+        return try {
             stateTransitionMutex.withLock {
-                block(transactor.inTransaction())
+                check(active) { "The profile's Marmot engine has been retired" }
+                withContext(ActiveStateTransitionContext(this)) {
+                    val inOuterTx = database.useWriterConnection { it.inTransaction() }
+                    block(inOuterTx)
+                }
+            }
+        } finally {
+            withContext(NonCancellable) {
+                if (active && scope.isActive && inbound.openConvergencePasses().isNotEmpty()) {
+                    settleLater()
+                }
             }
         }
+    }
+
+    private suspend fun <T> withSideEffectsLock(block: suspend () -> T): T {
+        check(active) { "The profile's Marmot engine has been retired" }
+        afterSideEffectsEntryCheckForTest?.invoke()
+        return sideEffectsMutex.withLock {
+            check(active) { "The profile's Marmot engine has been retired" }
+            block()
+        }
+    }
+
+    internal suspend fun <T> withSideEffectsForTest(block: suspend () -> T): T =
+        withSideEffectsLock(block)
 
     /**
      * Reconciles `gate`'s in-memory pending obligations AND outbound gates (`DISBANDING` /
@@ -274,10 +402,89 @@ class MarmotEngine(
             }
         }
     }
+    @kotlin.concurrent.Volatile
     private var restored = false
 
+    @kotlin.concurrent.Volatile
+    private var postRestoreComplete = false
+
+    internal var beforeEnvelopePreparationRecheckForTest: (suspend () -> Unit)? = null
+
+    /**
+     * Runs [block] serialized against live MLS state transitions ([processGroupEvent],
+     * [processDeviceGroupEvent], [prepareGatedCommit], [confirmPublished], etc.) under the
+     * unified global lock order:
+     * `postRestoreMutex -> DeviceGroupRouter.mutex -> sideEffectsMutex -> stateTransitionMutex ->
+     * {MarmotPublishGate -> MlsGroupManager -> Room writer (out-of-tx) |
+     *  Room writer -> MlsGroupManager (inside outer @Transaction)} -> stateMutationMutex -> stateEpochMutex`.
+     */
+    internal suspend fun <T> withStateTransition(block: suspend () -> T): T =
+        withStateTransitionLock { block() }
+
     internal fun cancelForWipe() {
+        lifecycleLock.withLock {
+            active = false
+            pendingDeviceGroupContinuationRearm = false
+            convergenceSettlerRearm = false
+        }
         scope.cancel()
+    }
+
+    /** Cancels engine work and waits for in-flight restore, transition, and router work to exit. */
+    internal suspend fun awaitDrained() {
+        val waitForPublishes = lifecycleLock.withLock {
+            active = false
+            pendingDeviceGroupContinuationRearm = false
+            convergenceSettlerRearm = false
+            if (admittedDeviceGroupPublishes > 0) {
+                publishDrainSignal ?: CompletableDeferred<Unit>().also { publishDrainSignal = it }
+            } else {
+                null
+            }
+        }
+        scope.coroutineContext[Job]?.cancelAndJoin()
+        waitForPublishes?.await()
+        restoreMutex.withLock {}
+        postRestoreMutex.withLock {}
+        sideEffectsMutex.withLock {}
+        stateTransitionMutex.withLock {}
+        initializedRouter?.awaitIdle()
+    }
+
+    /**
+     * Atomically checks [active], records an in-flight device-group publication, and executes
+     * [onAdmitted] under [lifecycleLock] so [cancelForWipe] and [awaitDrained] are strictly
+     * linearizable against pairing publication admission across threads.
+     */
+    internal suspend fun <T> withAdmittedDeviceGroupPublish(
+        onAdmitted: () -> Unit,
+        publish: suspend () -> T,
+    ): T {
+        lifecycleLock.withLock {
+            check(active) { "The profile's Marmot engine has been retired" }
+            admittedDeviceGroupPublishes += 1
+            try {
+                onAdmitted()
+            } catch (t: Throwable) {
+                releaseDeviceGroupPublishLocked()
+                throw t
+            }
+        }
+        return try {
+            publish()
+        } finally {
+            lifecycleLock.withLock {
+                releaseDeviceGroupPublishLocked()
+            }
+        }
+    }
+
+    private fun releaseDeviceGroupPublishLocked() {
+        admittedDeviceGroupPublishes -= 1
+        if (admittedDeviceGroupPublishes == 0 && !active) {
+            publishDrainSignal?.complete(Unit)
+            publishDrainSignal = null
+        }
     }
 
     /**
@@ -287,15 +494,64 @@ class MarmotEngine(
      * retained, so a restored group is tracked before its first inbound commit.
      */
     suspend fun ensureRestored() {
+        check(active) { "The profile's Marmot engine has been retired" }
+        if (restored && (manager == null || postRestoreComplete)) return
+        val insideOuterTx = database.useWriterConnection { it.inTransaction() }
+        if (restored && insideOuterTx) return
+        database.drainRetiredEngines(excluding = this)
+        check(active) { "The profile's Marmot engine has been retired" }
         restoreMutex.withLock {
-            if (restored) return
-            groupManager.restoreAll()
-            groupManager.activeGroupIds().forEach { inbound.trackGroup(it) }
-            // After the groups: an obligation restored names states of a group the
-            // manager has to hold already.
-            gate.restore()
-            restored = true
-            logger.d("Restored ${groupManager.activeGroupIds().size} group(s)")
+            check(active) { "The profile's Marmot engine has been retired" }
+            if (!restored) {
+                if (restorePreflight != null) {
+                    restorePreflight.invoke()
+                } else {
+                    deviceStores?.preflightRecovery(allowCanonicalizationWrite = !insideOuterTx)
+                }
+                groupManager.restoreAll()
+                val activeGroups = groupManager.activeGroupIds()
+                if (manager != null) {
+                    val expectedGroups = store.listGroups()
+                    check(expectedGroups.all { it in activeGroups }) {
+                        "Marmot restore skipped one or more persisted groups"
+                    }
+                    manager.subscriptionManager.syncWithGroupManager(activeGroups)
+                }
+                activeGroups.forEach { inbound.trackGroup(it) }
+                // After the groups: an obligation restored names states of a group the
+                // manager has to hold already.
+                gate.restore()
+                if (manager != null) {
+                    manager.keyPackageRotationManager.restoreFromStore()
+                    manager.deviceGroups?.start()
+                }
+                check(active) { "The profile's Marmot engine has been retired" }
+                restored = true
+                logger.d("Restored ${groupManager.activeGroupIds().size} group(s)")
+            }
+        }
+        if (manager != null && !postRestoreComplete && !insideOuterTx) {
+            postRestoreMutex.withLock {
+                check(active) { "The profile's Marmot engine has been retired" }
+                if (!postRestoreComplete) {
+                    if (restorePreflight == null) {
+                        deviceStores?.preflightRecovery(allowCanonicalizationWrite = true)
+                    }
+                    // Ordinary-room retries belong to Giza's owner-stamped broadcast reconciliation.
+                    // Retry only this owner's hidden groups here, never another profile's obligations.
+                    deviceStores?.mls?.listGroups()?.forEach { groupId ->
+                        withStateTransitionLock {
+                            manager.retryPendingPublishObligations(onlyGroupId = groupId)
+                        }
+                    }
+                    deviceGroupRouter?.flushPendingInboundLinkWelcomes()
+                    deviceGroupRouter?.flushPendingWelcomes()
+                    deviceGroupRouter?.flushPendingAppEvents()
+                    deviceGroupRouter?.flushPendingSiblingWelcomes()
+                    deviceGroupRouter?.completePendingFirstCommit()
+                    postRestoreComplete = true
+                }
+            }
         }
     }
 
@@ -309,12 +565,15 @@ class MarmotEngine(
     suspend fun groupFor(routingId: HexKey): MlsGroup? {
         ensureRestored()
         groupManager.getGroup(routingId)?.let { return it }
-        val bytes = store.load(routingId) ?: return null
-        val group = MlsGroup.restore(MlsGroupState.decodeTls(bytes), MarmotGroupPolicy)
-        applySenderRatchetRecord(routingId, group)
-        groupManager.adoptGroup(routingId, group)
-        inbound.trackGroup(routingId)
-        return group
+        return withStateTransitionLock {
+            groupManager.getGroup(routingId)?.let { return@withStateTransitionLock it }
+            val bytes = store.load(routingId) ?: return@withStateTransitionLock null
+            val group = MlsGroup.restore(MlsGroupState.decodeTls(bytes), MarmotGroupPolicy)
+            applySenderRatchetRecord(routingId, group)
+            groupManager.adoptGroup(routingId, group)
+            inbound.trackGroup(routingId)
+            group
+        }
     }
 
     /**
@@ -384,7 +643,77 @@ class MarmotEngine(
             val result = RetainedEpochAppGuard.processGroupEventVerified(groupManager, inbound, groupEvent)
             if (result is GroupEventResult.ApplicationMessage) {
                 val encoded = groupManager.readGroup(result.groupId) { it.saveState().encodeTls() }
-                if (encoded != null) store.save(result.groupId, encoded, advanceRollbackEpoch = false)
+                if (encoded != null) {
+                    check(active) { "The profile's Marmot engine has been retired" }
+                    store.save(result.groupId, encoded, advanceRollbackEpoch = false)
+                }
+            }
+            result
+        }
+    }
+
+    /** Processes one hidden device-group event through the engine guard while atomically staging any application sidecar. */
+    internal suspend fun processDeviceGroupEvent(
+        groupEvent: GroupEvent,
+        beforeSaveApplicationMessage: (suspend (GroupEventResult.ApplicationMessage) -> Boolean)? = null,
+    ): GroupEventResult {
+        mobi.giza.compose.extensions.QuartzLogRedaction.install()
+        ensureRestored()
+        return withStateTransitionLock {
+            val activeManager = manager
+            val targetGroupId = groupEvent.groupId()
+            val echoedObligation = if (activeManager != null && targetGroupId != null) {
+                gate.pendingFor(targetGroupId).firstOrNull { obligation ->
+                    try {
+                        Event.fromJson(obligation.outboundBytes.decodeToString()).id == groupEvent.id
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+            } else {
+                null
+            }
+            if (echoedObligation != null) {
+                return@withStateTransitionLock checkNotNull(activeManager).processGroupEvent(groupEvent)
+            }
+            val result = RetainedEpochAppGuard.processGroupEventVerified(groupManager, inbound, groupEvent)
+            if (result is GroupEventResult.ApplicationMessage) {
+                val encoded = groupManager.readGroup(result.groupId) { it.saveState().encodeTls() }
+                if (encoded != null) {
+                    beforeSaveHiddenApplicationMessageForTest?.invoke(result.groupId)
+                    check(active) { "The profile's Marmot engine has been retired" }
+                    if (beforeSaveApplicationMessage != null) {
+                        if (store is RoutedMlsGroupStateStore) {
+                            store.saveAtomicWith(result.groupId, encoded, advanceRollbackEpoch = false) {
+                                beforeSaveApplicationMessage(result)
+                            }
+                        } else {
+                            database.withMonotonicStateAdvance(shouldAdvance = { it }) {
+                                val didSidecar = beforeSaveApplicationMessage(result)
+                                store.save(result.groupId, encoded, advanceRollbackEpoch = false)
+                                didSidecar
+                            }
+                        }
+                    } else {
+                        store.save(result.groupId, encoded, advanceRollbackEpoch = false)
+                    }
+                } else if (beforeSaveApplicationMessage != null) {
+                    beforeSaveApplicationMessage(result)
+                }
+            }
+            if (result is GroupEventResult.CommitPending && result.forkDetected) {
+                settleLater()
+            }
+            when (result) {
+                is GroupEventResult.ApplicationMessage ->
+                    activeManager?.subscriptionManager?.updateGroupSince(result.groupId, groupEvent.createdAt)
+                is GroupEventResult.CommitProcessed ->
+                    activeManager?.subscriptionManager?.updateGroupSince(result.groupId, groupEvent.createdAt)
+                is GroupEventResult.ProposalStaged ->
+                    activeManager?.subscriptionManager?.updateGroupSince(result.groupId, groupEvent.createdAt)
+                else -> Unit
             }
             result
         }
@@ -540,6 +869,9 @@ class MarmotEngine(
             var preparedObligationId: HexKey? = null
             val prepared = try {
                 database.withMonotonicStateAdvance(shouldAdvance = { it != null }) {
+                    if (shouldPrepare != null) {
+                        beforeEnvelopePreparationRecheckForTest?.invoke()
+                    }
                     if (shouldPrepare != null && !shouldPrepare()) {
                         return@withMonotonicStateAdvance null
                     }
@@ -1260,7 +1592,7 @@ class MarmotEngine(
     private suspend fun applyConfirmedCommitSideEffects(
         obligation: MarmotPublishObligation,
         allowFollowUp: Boolean,
-    ) = sideEffectsMutex.withLock {
+    ) = withSideEffectsLock {
         // The room follows the state it just gained -- a member removed, a group
         // disbanded -- without a caption for what this device asked for itself,
         // which was written when it asked. A disband that has a step left takes it.
@@ -1270,18 +1602,17 @@ class MarmotEngine(
         // ONLY AFTER room lookup, membership reconciliation, continueDisband, and step() itself
         // succeed so a transient failure never drops the required second step.
         val chatRoomId = database.marmotRoutingDao().chatRoomIdFor(obligation.groupId)
-        val localChatRoom = database.chatRoomDao().findChatRoomById(chatRoomId) ?: return@withLock
-        val group = groupManager.getGroup(obligation.groupId) ?: return@withLock
+        val localChatRoom = database.chatRoomDao().findChatRoomById(chatRoomId) ?: return@withSideEffectsLock
+        val group = groupManager.getGroup(obligation.groupId) ?: return@withSideEffectsLock
         val priorIncarnations = runCatching {
             PromotionManager.allMemberIncarnations(MlsGroup.restore(obligation.priorState))
         }.getOrNull()
-        val commitMembershipDelta = if (
-            GovernanceGate.isValidFramedCommit(
-                priorState = obligation.priorState,
-                framedCommitBytes = obligation.outboundBytes,
-                pendingState = obligation.pendingState,
-            )
-        ) {
+        val validCommit = GovernanceGate.isValidFramedCommit(
+            priorState = obligation.priorState,
+            framedCommitBytes = obligation.outboundBytes,
+            pendingState = obligation.pendingState,
+        )
+        val commitMembershipDelta = if (validCommit) {
             GovernanceGate.commitMembershipDelta(
                 priorState = obligation.priorState,
                 framedCommitBytes = obligation.outboundBytes,
@@ -1289,16 +1620,28 @@ class MarmotEngine(
         } else {
             emptySet()
         }
+        val accountInternalDeviceChange = if (validCommit) {
+            GovernanceGate.isAccountInternalDeviceCommit(
+                priorState = obligation.priorState,
+                framedCommitBytes = obligation.outboundBytes,
+                pendingState = obligation.pendingState,
+            )
+        } else {
+            false
+        }
         MarmotInboundManager.processGroupMembershipChanges(
             database, localChatRoom, group, announceAdditions = false,
             priorAdmins = MarmotGroupPolicy.adminIdentitiesIn(obligation.priorState.groupContext.extensions),
             priorIncarnations = priorIncarnations,
             commitMembershipDelta = commitMembershipDelta,
+            accountInternalDeviceChange = accountInternalDeviceChange,
         )
+        check(active) { "The profile's Marmot engine has been retired" }
         database.marmotOutboundDao().continueDisband(localChatRoom)
         if (allowFollowUp) {
             val step = peekFollowUpForObligation(obligation.obligationId)
             if (step != null) {
+                check(active) { "The profile's Marmot engine has been retired" }
                 try {
                     step()
                 } catch (t: Throwable) {
@@ -1354,6 +1697,147 @@ class MarmotEngine(
         }
     }
 
+    /** Evicts any in-memory group whose store materialization failed closed, preserving prior valid persisted state. */
+    suspend fun evictRejectedMaterializations(): Set<String> {
+        if (!active) return emptySet()
+        val routedStore = store as? RoutedMlsGroupStateStore ?: return emptySet()
+        val initialRejected = routedStore.snapshotRejectedMaterializations()
+        if (initialRejected.isEmpty()) return emptySet()
+        beforeEvictRejectedForTest?.let { hook ->
+            for (routingId in initialRejected.keys) {
+                hook(routingId)
+            }
+        }
+        return withStateTransitionLock {
+            val rejected = routedStore.snapshotRejectedMaterializations()
+            if (rejected.isEmpty()) return@withStateTransitionLock emptySet()
+            val evicted = linkedSetOf<String>()
+            val ownDeviceGroupId = manager?.deviceGroups?.deviceGroupNostrId()?.lowercase()
+            for ((routingId, snapshotRejection) in rejected) {
+                val rejectionToEvict = routedStore.withStateMutationLock {
+                    val rejection = routedStore.currentRejectedMaterialization(routingId)
+                    if (rejection == null || rejection.generation != snapshotRejection.generation) {
+                        return@withStateMutationLock null
+                    }
+                    if (!rejection.forceEvict && ownDeviceGroupId != null && routingId.equals(ownDeviceGroupId, ignoreCase = true)) {
+                        routedStore.clearRejectedMaterialization(routingId, expectedGeneration = rejection.generation)
+                        return@withStateMutationLock null
+                    }
+                    if (!rejection.forceEvict) {
+                        val shouldSkip = try {
+                            routedStore.hasValidStoredDeviceGroupState(routingId) ||
+                                routedStore.activeOwnRoomExists(routingId)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            logger.w("Failed to verify materialization status for $routingId: ${t.message}", t)
+                            return@withStateMutationLock null
+                        }
+                        if (shouldSkip) {
+                            routedStore.clearRejectedMaterialization(routingId, expectedGeneration = rejection.generation)
+                            return@withStateMutationLock null
+                        }
+                    }
+                    rejection.preWelcomeSnapshot?.let { snap ->
+                        val reverted = try {
+                            database.withMonotonicStateAdvance {
+                                val prior = snap.priorRow
+                                if (prior != null) {
+                                    if (prior.userPublicKey.equals(routedStore.ownerPublicKey, ignoreCase = true)) {
+                                        database.chatRoomDao().upsert(prior)
+                                        if (prior.mlsGroupState == null) {
+                                            database.marmotSenderRatchetDao().deleteForChatRoomId(snap.roomId)
+                                            database.marmotRetainedEpochSecretDao().deleteForChatRoomId(snap.roomId)
+                                        }
+                                    }
+                                } else {
+                                    val current = database.chatRoomDao().getChatRoomByIdIncludingDeleted(snap.roomId)
+                                    if (current != null && current.userPublicKey.equals(routedStore.ownerPublicKey, ignoreCase = true)) {
+                                        val revertAt = Clock.System.now()
+                                        database.chatRoomDao().upsert(
+                                            current.copy(
+                                                mlsGroupState = null,
+                                                deletedAt = revertAt,
+                                                updatedAt = revertAt,
+                                            ),
+                                        )
+                                        database.marmotSenderRatchetDao().deleteForChatRoomId(snap.roomId)
+                                        database.marmotRetainedEpochSecretDao().deleteForChatRoomId(snap.roomId)
+                                    }
+                                }
+                            }
+                            true
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            logger.w("Failed to revert half-materialized room ${snap.roomId.take(8)}…: ${t.message}", t)
+                            false
+                        }
+                        if (!reverted) return@withStateMutationLock null
+                    }
+                    rejection
+                } ?: continue
+
+                val evictionCtx = RoutedMlsGroupStateStore.RejectedEvictionContext(
+                    routingId = routingId,
+                    expectedGeneration = rejectionToEvict.generation,
+                    allowReAdopt = !rejectionToEvict.forceEvict,
+                )
+                try {
+                    withContext(evictionCtx) {
+                        groupManager.removeGroupState(routingId)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (t: Throwable) {
+                    logger.w("Failed to evict unmaterialized group $routingId: ${t.message}", t)
+                    continue
+                }
+                if (evictionCtx.staleEviction) {
+                    try {
+                        groupFor(routingId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        logger.w("Failed to re-adopt group $routingId after stale eviction: ${t.message}", t)
+                    }
+                    continue
+                }
+                evicted += routingId
+                if (evictionCtx.foundPersistedRoom) {
+                    try {
+                        groupFor(routingId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (t: Throwable) {
+                        logger.w("Failed to re-adopt rematerialized room $routingId: ${t.message}", t)
+                    }
+                }
+            }
+            evicted
+        }
+    }
+
+    internal suspend fun ingestWelcomeWithMaterializationRecovery(welcome: WelcomeEvent): MarmotIngestResult {
+        ensureRestored()
+        return withStateTransitionLock {
+            val activeManager = checkNotNull(manager) { "MarmotManager is required to ingest a Welcome" }
+            evictRejectedMaterializations()
+            try {
+                withContext(
+                    SiblingRoomMaterializer.JoinTimestampContext(Instant.fromEpochSeconds(welcome.createdAt)) +
+                        RoutedMlsGroupStateStore.WelcomeMaterializationContext(),
+                ) {
+                    activeManager.ingestWelcome(welcome)
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    evictRejectedMaterializations()
+                }
+            }
+        }
+    }
+
     /**
      * Wait for [routingId]'s convergence pass, if one is open, to settle.
      *
@@ -1368,12 +1852,60 @@ class MarmotEngine(
      * and is tried again. The bound is short because most callers hold a Room
      * transaction while they wait.
      */
+    private suspend fun applySettledResolutionFollowThroughLocked(resolution: ConvergenceResolution) {
+        logger.i(
+            "Convergence for ${resolution.groupId.take(8)}…: ${resolution.status}, epoch ${resolution.canonicalEpoch}" +
+                if (resolution.rewound) " -- REWOUND, the state that was canonical lost" else "",
+        )
+        val activeManager = manager ?: return
+        try {
+            activeManager.syncGroupSystemRows(resolution.groupId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Could not derive the settled state of ${resolution.groupId}", t)
+        }
+        if (resolution.rewound) {
+            activeManager.deviceGroups?.onDeviceGroupRewound(resolution.groupId)
+        }
+        val outcome = activeManager.resolveDisbandRequest(resolution.groupId)
+        if (outcome != MarmotManager.DisbandResolution.NOT_REQUESTED) {
+            logger.d("Disband request for ${resolution.groupId.take(8)}… settled as $outcome")
+        }
+    }
+
+    private suspend fun settleDueConvergenceLocked(): List<ConvergenceResolution> {
+        beforeSettleDueConvergenceForTest?.invoke()
+        val resolutions = inbound.settleDueConvergence()
+        resolutions.forEach { resolution ->
+            applySettledResolutionFollowThroughLocked(resolution)
+        }
+        return resolutions
+    }
+
+    internal suspend fun resolveConvergenceNow(routingId: HexKey): ConvergenceResolution? {
+        ensureRestored()
+        return withStateTransitionLock {
+            groupFor(routingId)
+            beforeSettleDueConvergenceForTest?.invoke()
+            inbound.resolveConvergence(routingId)?.also { resolution ->
+                applySettledResolutionFollowThroughLocked(resolution)
+            }
+        }
+    }
+
     suspend fun awaitSettled(routingId: HexKey) {
         repeat(MAX_SETTLE_WAIT_TICKS) {
             if (inbound.convergenceStatus(routingId).allowsOutboundWork) return
             delay(SETTLE_TICK_MS)
-            runCatching { withStateTransitionLock { inbound.settleDueConvergence() } }
-                .onFailure { logger.e("Convergence tick failed", it) }
+            runCatching { withStateTransitionLock { settleDueConvergenceLocked() } }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    if (it is mobi.giza.compose.security.DatabaseStateRollbackException) throw it
+                    logger.e("Convergence tick failed", it)
+                }
         }
         if (!inbound.convergenceStatus(routingId).allowsOutboundWork) {
             throw MarmotConvergencePendingException(
@@ -1387,29 +1919,152 @@ class MarmotEngine(
      *
      * Inbound traffic is only an opportunistic tick: a group that goes quiet
      * mid-pass has nothing else to drive it to its cutoff, so this loop runs at the
-     * quiescence window until the processor reports no open pass. A resolution that
-     * rewound canonical state is logged and nothing more for now -- see
-     * docs/marmot-v2.md, Phase 5, on why the transcript is not yet corrected.
+     * quiescence window under [withStateTransitionLock] until the processor reports no open pass.
      */
-    fun settleLater(): Job = scope.launch {
-        while (true) {
-            delay(SETTLE_TICK_MS)
-            val resolutions = runCatching { withStateTransitionLock { inbound.settleDueConvergence() } }
-                .onFailure { logger.e("Convergence tick failed", it) }
-                .getOrDefault(emptyList())
-            resolutions.forEach { resolution ->
-                logger.i(
-                    "Convergence for ${resolution.groupId.take(8)}…: ${resolution.status}, epoch ${resolution.canonicalEpoch}" +
-                        if (resolution.rewound) " -- REWOUND, the state that was canonical lost" else ""
-                )
+    fun settleLater(): Job = lifecycleLock.withLock {
+        if (!active || !scope.isActive) return@withLock Job().apply { complete() }
+        val existing = convergenceSettlerJob
+        if (existing?.isActive == true) {
+            convergenceSettlerRearm = true
+            return@withLock existing
+        }
+        launchConvergenceSettlerLocked()
+    }
+
+    private fun launchConvergenceSettlerLocked(): Job {
+        convergenceSettlerRearm = false
+        val job = scope.launch {
+            var abortedOnRollback = false
+            try {
+                while (active) {
+                    lifecycleLock.withLock {
+                        convergenceSettlerRearm = false
+                    }
+                    delay(convergenceSettleTickMsForTest.coerceAtLeast(1L))
+                    if (!active) return@launch
+                    try {
+                        withStateTransitionLock { settleDueConvergenceLocked() }
+                    } catch (e: CancellationException) {
+                        if (!coroutineContext.isActive || !active) {
+                            throw e
+                        }
+                        logger.w("Convergence tick hit dependency cancellation; retrying: ${e.message}", e)
+                    } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                        abortedOnRollback = true
+                        logger.e("Convergence settler aborted on rollback detection", e)
+                        return@launch
+                    } catch (t: Throwable) {
+                        logger.e("Convergence tick failed", t)
+                    }
+                    if (inbound.openConvergencePasses().isEmpty()) {
+                        val shouldExit = lifecycleLock.withLock {
+                            if (convergenceSettlerRearm && active) {
+                                convergenceSettlerRearm = false
+                                false
+                            } else {
+                                convergenceSettlerJob = null
+                                true
+                            }
+                        }
+                        if (shouldExit) return@launch
+                    }
+                }
+            } finally {
+                val hasOpenPasses = if (!abortedOnRollback && active && scope.isActive) {
+                    withContext(NonCancellable) { inbound.openConvergencePasses().isNotEmpty() }
+                } else {
+                    false
+                }
+                lifecycleLock.withLock {
+                    if (convergenceSettlerJob === coroutineContext[Job]) {
+                        convergenceSettlerJob = null
+                        if (!abortedOnRollback && active && scope.isActive &&
+                            (convergenceSettlerRearm || hasOpenPasses)
+                        ) {
+                            launchConvergenceSettlerLocked()
+                        } else {
+                            convergenceSettlerRearm = false
+                        }
+                    }
+                }
             }
-            if (inbound.openConvergencePasses().isEmpty()) return@launch
+        }
+        convergenceSettlerJob = job
+        return job
+    }
+
+    internal fun schedulePendingDeviceGroupContinuationDrain() {
+        lifecycleLock.withLock {
+            if (!active || !scope.isActive) return@withLock
+            if (pendingDeviceGroupContinuationJob?.isActive == true) {
+                pendingDeviceGroupContinuationRearm = true
+                return@withLock
+            }
+            val router = deviceGroupRouter ?: return@withLock
+            launchPendingDeviceGroupContinuationDrainLocked(router)
+        }
+    }
+
+    private fun launchPendingDeviceGroupContinuationDrainLocked(router: DeviceGroupRouter) {
+        pendingDeviceGroupContinuationRearm = false
+        pendingDeviceGroupContinuationJob = scope.launch {
+            var abortedOnRollback = false
+            try {
+                while (active) {
+                    delay(deviceGroupContinuationRetryMsForTest.coerceAtLeast(1L))
+                    lifecycleLock.withLock {
+                        pendingDeviceGroupContinuationRearm = false
+                    }
+                    val remaining = try {
+                        router.drainPendingContinuations()
+                    } catch (e: CancellationException) {
+                        if (!coroutineContext.isActive || !active) {
+                            throw e
+                        }
+                        logger.w("Device-group continuation drain hit dependency cancellation; retrying: ${e.message}", e)
+                        true
+                    } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                        abortedOnRollback = true
+                        logger.e("Device-group continuation drain aborted on rollback detection", e)
+                        return@launch
+                    } catch (t: Throwable) {
+                        logger.w("Device-group continuation drain failed; retrying: ${t.message}", t)
+                        true
+                    }
+                    if (!remaining) {
+                        beforeDrainExitCheckForTest?.invoke()
+                        val shouldExit = lifecycleLock.withLock {
+                            if (pendingDeviceGroupContinuationRearm && active) {
+                                pendingDeviceGroupContinuationRearm = false
+                                false
+                            } else {
+                                pendingDeviceGroupContinuationJob = null
+                                true
+                            }
+                        }
+                        if (shouldExit) return@launch
+                    }
+                }
+            } finally {
+                lifecycleLock.withLock {
+                    if (pendingDeviceGroupContinuationJob === coroutineContext[Job]) {
+                        pendingDeviceGroupContinuationJob = null
+                        if (abortedOnRollback || !active || !scope.isActive) {
+                            pendingDeviceGroupContinuationRearm = false
+                        } else if (pendingDeviceGroupContinuationRearm) {
+                            deviceGroupRouter?.let { launchPendingDeviceGroupContinuationDrainLocked(it) }
+                        }
+                    }
+                }
+            }
         }
     }
 
     companion object {
         /** The convergence policy's quiescence window: a pass may settle after one quiet second. */
         const val SETTLE_TICK_MS = 1_000L
+
+        private const val DEVICE_GROUP_CONTINUATION_RETRY_MS = 15_000L
 
         /** How many ticks [awaitSettled] gives a pass before handing the wait back to the queue. */
         const val MAX_SETTLE_WAIT_TICKS = 3

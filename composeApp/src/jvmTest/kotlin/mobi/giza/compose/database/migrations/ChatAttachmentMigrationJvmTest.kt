@@ -24,8 +24,8 @@ import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatAttachment
 
 /**
- * Verifies AutoMigration(65 -> 66) adds the `ChatAttachment` table and the nullable
- * `ChatRoom.blossomServerUrl` on a v65 DB, keeping existing rooms and messages, and that an
+ * Verifies AutoMigration(70 -> 71) adds the `ChatAttachment` table and the nullable
+ * `ChatRoom.blossomServerUrl` on a v70 DB, keeping existing rooms and messages, and that an
  * attachment can be stored and read back afterwards (docs/p2p-media-webtorrent.md, Phase 2).
  */
 class ChatAttachmentMigrationJvmTest {
@@ -50,17 +50,17 @@ class ChatAttachmentMigrationJvmTest {
     private val user = "f".repeat(64)
     private val roomId = "c".repeat(64)
 
-    private fun writeV65WithMessage() {
+    private fun writeV70WithMessage() {
         BundledSQLiteDriver().open(file.absolutePath).use { connection ->
-            entities(65).forEach { entity ->
+            entities(70).forEach { entity ->
                 val table = entity["tableName"]!!.jsonPrimitive.content
                 connection.execSQL(entity["createSql"]!!.jsonPrimitive.content.replace("\${TABLE_NAME}", table))
                 entity["indices"]?.jsonArray.orEmpty().forEach { index ->
                     connection.execSQL(index.jsonObject["createSql"]!!.jsonPrimitive.content.replace("\${TABLE_NAME}", table))
                 }
             }
-            schema(65)["setupQueries"]!!.jsonArray.forEach { connection.execSQL(it.jsonPrimitive.content) }
-            connection.execSQL("PRAGMA user_version = 65")
+            schema(70)["setupQueries"]!!.jsonArray.forEach { connection.execSQL(it.jsonPrimitive.content) }
+            connection.execSQL("PRAGMA user_version = 70")
 
             insert(connection, "NostrEvent", mapOf("id" to "e".repeat(64), "pubKey" to user, "tags" to "[]"))
             insert(connection, "Profile", mapOf("publicKey" to user, "nostrEventId" to "e".repeat(64)))
@@ -72,14 +72,14 @@ class ChatAttachmentMigrationJvmTest {
                     "senderPublicKey" to user,
                     "isUserMessage" to 1L,
                     "chatRoomId" to roomId,
-                    "content" to "existing v65 message",
+                    "content" to "existing v70 message",
                 ),
             )
         }
     }
 
     private fun insert(connection: SQLiteConnection, table: String, values: Map<String, Any?>) {
-        val entity = entities(65).single { it["tableName"]!!.jsonPrimitive.content == table }
+        val entity = entities(70).single { it["tableName"]!!.jsonPrimitive.content == table }
         val filled = LinkedHashMap<String, Any?>()
         entity["fields"]!!.jsonArray.map { it.jsonObject }.forEach { field ->
             val column = field["columnName"]!!.jsonPrimitive.content
@@ -114,14 +114,14 @@ class ChatAttachmentMigrationJvmTest {
     }
 
     @Test
-    fun `migrates v65 to v66, keeps rooms and messages, and stores an attachment`() = runBlocking {
-        writeV65WithMessage()
+    fun `migrates v70 to v71, keeps rooms and messages, and stores an attachment`() = runBlocking {
+        writeV70WithMessage()
 
         val db = getRoomDatabase(Room.databaseBuilder<GizaDatabase>(name = file.absolutePath))
         try {
             val loaded = db.chatMessageDao().getChatMessagesByChatRoomId(roomId)
             assertEquals(1, loaded.size)
-            assertEquals("existing v65 message", loaded.single().chatMessage.content)
+            assertEquals("existing v70 message", loaded.single().chatMessage.content)
 
             val room = db.chatRoomDao().findChatRoomById(roomId)?.chatRoom
             assertNull(room?.blossomServerUrl)

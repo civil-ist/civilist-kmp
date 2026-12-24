@@ -1,5 +1,15 @@
 # Signing in with an nsec
 
+## Current contract addendum (2026-12-18)
+
+NIP-46 and Android NIP-55 remote signers are now implemented alongside local nsec sign-in.
+`RemoteSignerPool` supports `bunker://` and `nostrconnect://`; Android uses `Nip55AndroidBridge`.
+The notary consumes the unified `Identity.signer` rather than requiring a raw local key at every
+call site. ChillDKG and related host-key operations use a separate device seed persisted encrypted
+in `remote-signers.dat`, not a raw key requested from the remote signer. See
+[group-nip46-bunker.md](./group-nip46-bunker.md); the remote-signer out-of-scope section below is
+preserved as the original design analysis.
+
 > **Since [giza-wallet-removal.md](./giza-wallet-removal.md):** No profile has a node behind it any more, and a recovery phrase derives its key through `PhraseKeys` rather than the node's key manager. Where this note says a seed is a wallet, read it as history.
 
 How a user who already has a nostr key gets it onto this device, why that key can
@@ -133,8 +143,8 @@ the only way in.
 | a `SignInToProfileViewModel` that parses `nsec1…`/`npub1…`/`nostr:` with quartz's `Nip19Parser` and calls `signInToProfile`; a `SignInToProfileUIState` with `InputPrompt`, `ConfirmNsecSignIn(nsec, hexKey)`, `ConfirmNpubSignIn`, `Error`; a `SignInToProfileFormState` | [SignInToProfileViewModel.kt](../composeApp/src/commonMain/kotlin/mobi/giza/compose/ui/view/model/SignInToProfileViewModel.kt) | built, unreferenced — and it **drops the nsec on the floor**; nothing ever stored it |
 | `String.extractKeyPairFromPrivateKeyOrThrow()` — hex or bech32 in, `(nsec, npub)` out, `InvalidNostrPrivateKeyException` otherwise | [Credentials.kt:60](../composeApp/src/commonMain/kotlin/mobi/giza/compose/extensions/Credentials.kt) | built |
 | strings: `enter_the_nsec_or_npub_read_only_that_you`, `sign_in_to_nsec`, `sign_in_with_an_npub`, `be_sure_to_keep_this_nsec_safe`, `sign_in_to_torch_via_nsec_or_remote_signer` | `strings.xml` | present, unused |
-| `ActiveWallet.business` is already `PhoenixBusiness?` | [Wallet.kt:50](../lightning-kmp-app/library/src/commonMain/kotlin/fr/acinq/phoenix/data/Wallet.kt) | nullable today |
-| `keyStoreEncryption` / `keyStoreDecryption` — public `expect` functions with android, jvm and ios actuals, parameterised by key alias | [KeyStoreFunctions.kt](../lightning-kmp-app/library/src/commonMain/kotlin/fr/acinq/phoenix/security/KeyStoreFunctions.kt) | usable as-is |
+| `ActiveWallet.business` is already `PhoenixBusiness?` | `Wallet.kt:50` | nullable today |
+| `keyStoreEncryption` / `keyStoreDecryption` — public `expect` functions with android, jvm and ios actuals, parameterised by key alias | `KeyStoreFunctions.kt` | usable as-is |
 | `platformWriteSeed(…, isRestoringWallet = …)` — the seed writer already has a restore flag | [NavigationViewModel.android.kt:64](../composeApp/src/androidMain/kotlin/mobi/giza/compose/ui/view/model/NavigationViewModel.android.kt) | built; recovery-phrase sign-in is nearly free once a screen exists |
 | `SignInToProfileScreen` | [SignInScreen.kt](../composeApp/src/commonMain/kotlin/mobi/giza/compose/ui/composable/SignInScreen.kt) | a sentence saying sign in is not available |
 
@@ -149,10 +159,10 @@ Four things, in dependency order.
 **The at-rest store is shaped for words.** `seed.dat` is
 `EncryptedSeed.V2.MultipleSeed`: the platform keystore's AES over a JSON
 `Map<nodeIdHash, List<word>>`
-([EncryptedSeed.kt:60](../lightning-kmp-app/library/src/commonMain/kotlin/fr/acinq/phoenix/security/EncryptedSeed.kt)),
+(`EncryptedSeed.kt:60`),
 and `SeedManager.loadAndDecrypt` runs `MnemonicCode.toSeed` on every entry and
 builds a `LocalKeyManager` from it to learn the wallet id
-([SeedManager.kt:48](../lightning-kmp-app/library/src/commonMain/kotlin/fr/acinq/phoenix/managers/SeedManager.kt)).
+(`SeedManager.kt:48`).
 A 32-byte key has no place in that shape, and the [appendix](#extending-encryptedseed-with-a-version-4-payload)
 says why it should not be given one.
 
@@ -403,7 +413,7 @@ than copying it — the diff will show whether that is one function or two.
 `Failure.FileNotFound`, `SerializationError`, `KeyStoreFailure(cause)`,
 `DecryptionError(cause)`, `FileUnreadable` — and the exception mapping is the
 one `gracefulMultiSeedDecryption` does per platform
-([TechnicalExtensions.android.kt:17](../lightning-kmp-app/library/src/androidMain/kotlin/fr/acinq/phoenix/utils/extensions/TechnicalExtensions.android.kt)):
+(`TechnicalExtensions.android.kt:17`):
 `SerializationException`/`IllegalArgumentException` → serialization,
 `KeyStoreException` → keystore, else → decryption. Those three `inline` actuals
 are typed on `DecryptSeedResult`; rather than three more, pull the classification
@@ -841,7 +851,7 @@ honest error it would show. Instead:
   `Credentials.kt` already has the encoder.
 - **The backup flags reuse.** `isManualSeedBackupDone` and
   `isSeedLossDisclaimerRead` live in the per-id `InternalPrefs`
-  ([InternalPrefs.kt:66](../lightning-kmp-app/library/src/commonMain/kotlin/fr/acinq/phoenix/utils/preferences/InternalPrefs.kt)),
+  (`InternalPrefs.kt:66`),
   so `showSeedBackupNotice` already means "this identity's secret is not backed
   up" for whichever secret it is. The screens say "phrase" in three strings;
   those become kind-aware or neutral ("recovery information", which the cloud

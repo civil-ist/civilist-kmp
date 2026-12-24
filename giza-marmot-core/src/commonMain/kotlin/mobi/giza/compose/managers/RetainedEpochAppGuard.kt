@@ -20,44 +20,32 @@ import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.extensions.exporterSecret
 
 /**
- * Guards [MarmotInboundProcessor.processGroupEvent] against unverified retained-epoch
- * `APPLICATION` decryption, including across same-epoch convergence branch switches
- * and concurrent epoch advances.
+ * Guards [MarmotInboundProcessor.processGroupEvent] against convergence-context and sender
+ * confusion without disabling legitimate former-epoch messages.
  *
- * `MlsGroupManager.tryDecryptWithRetainedEpoch` in `marmot-kmp` decrypts prior-epoch (or
- * retained losing-branch) `PRIVATE_MESSAGE` `APPLICATION` frames using only symmetric
- * `RetainedEpochSecrets` without verifying the sender's `FramedContentTBS` signature.
- * Furthermore, `MarmotInboundProcessor.processGroupEvent` calls `convergence.settleIfDue`
- * before decryption, which can install a winning branch B and retain losing branch A
- * between a pre-inbound probe and post-inbound author binding.
+ * mls-kmp 1.5.0+ verifies a former epoch's complete `FramedContentTBS` against that epoch's
+ * tree and GroupContext; marmot-kmp 3.3.0+ also authenticates the inner author against the
+ * identity the sender leaf held then. Giza therefore delegates former-epoch delivery to that
+ * verified path rather than retaining the older blanket rejection.
  *
- * Until upstream `mls-kmp`/`marmot-kmp` snapshots the past group context and leaf
- * signature keys and verifies the complete `FramedContentTBS` on retained epochs, this
- * guard enforces:
+ * The remaining race is the current epoch: `MarmotInboundProcessor.processGroupEvent` can
+ * settle a convergence pass while it reads, changing which branch is canonical between a
+ * pre-inbound probe and post-inbound attribution. This guard enforces:
  * 1. Reference-counted per-group serialization across settlement, canonical snapshot/probe,
  *    inbound processing, and post-inbound canonical-context verification.
- * 2. Due convergence passes are settled via [MarmotInboundProcessor.settleDueConvergence]
- *    *before* snapshotting canonical state (failing closed on non-cancellation settlement
- *    errors) so both losing-branch rejections and winning-branch verifications run against
- *    the post-settlement canonical group.
- * 3. Outer layers that only open with a retained exporter secret and carry an
- *    `APPLICATION` private message are rejected before reaching `MarmotInboundProcessor`.
- * 4. Outer layers that open with the canonical exporter secret and carry an `APPLICATION`
- *    private message must match the canonical epoch and pass a non-mutating
- *    `MlsGroup.decrypt` probe (verifying `FramedContentTBS` and capturing the verified
- *    `senderLeafIndex`) before reaching `MarmotInboundProcessor`.
- * 5. Post-inbound, **every** `ApplicationMessage` result must have been verified by the
- *    pre-inbound probe (`probedSenderLeafIndex != null`) against the exact same live
- *    canonical group context (`epoch`, `exporterSecret`, `treeHash`,
- *    `confirmedTranscriptHash`) and matching `senderLeafIndex`. Any unprobed or
- *    context-changed `ApplicationMessage` fails closed — eliminating both same-epoch
- *    convergence swaps and mixed-outer/retained-inner concurrent advance attacks.
- * 6. `COMMIT`, `PROPOSAL`, and convergence candidate-branch events (which
- *    `MarmotConvergenceEngine` decrypts via full `MlsGroup.decrypt`) continue unaffected.
+ * 2. Due convergence passes settle before snapshotting canonical state, failing closed on
+ *    non-cancellation settlement errors.
+ * 3. A current-epoch `APPLICATION` frame must pass a non-mutating `MlsGroup.decrypt` probe
+ *    against the canonical snapshot before reaching the inbound processor.
+ * 4. A former-epoch result is accepted only through the verified former-epoch path. A
+ *    current-epoch result must match the probed sender and the exact unchanged canonical
+ *    context (`epoch`, `exporterSecret`, `treeHash`, `confirmedTranscriptHash`).
+ * 5. `COMMIT`, `PROPOSAL`, and candidate-branch results continue unaffected. In particular,
+ *    `AppMessageOnCandidateBranch` is not a delivery and must not be rendered as one.
  */
 object RetainedEpochAppGuard {
     const val REJECTION_REASON =
-        "Prior-epoch application messages are disabled pending sender signature verification"
+        "Application message failed sender, epoch, or convergence-context verification"
 
     private class GroupLockEntry(
         val mutex: Mutex = Mutex(),
@@ -138,6 +126,7 @@ object RetainedEpochAppGuard {
 
             val encryptedContent = groupEvent.encryptedContent()
             var probedSenderLeafIndex: Int? = null
+            var outerPrivateEpoch: Long? = null
 
             val currentOuterBytes = runCatching {
                 GroupEventEncryption.decrypt(encryptedContent, snapshot.exporterSecret)
@@ -146,42 +135,43 @@ object RetainedEpochAppGuard {
             if (currentOuterBytes != null) {
                 val privApp = decodePrivateApplicationOrNull(currentOuterBytes)
                 if (privApp != null) {
-                    if (privApp.epoch != snapshot.epoch) {
+                    outerPrivateEpoch = privApp.epoch
+                    if (privApp.epoch > snapshot.epoch) {
                         return@withGroupLock GroupEventResult.Error(groupId, REJECTION_REASON)
                     }
-
-                    val probeResult = runCatching {
-                        MlsGroup.restore(snapshot.state, MarmotGroupPolicy).decrypt(currentOuterBytes)
-                    }
-
-                    if (probeResult.isSuccess) {
-                        probedSenderLeafIndex = probeResult.getOrThrow().senderLeafIndex
-                    } else {
-                        val failure = probeResult.exceptionOrNull()
-                        if (failure !is StaleGenerationException) {
-                            return@withGroupLock GroupEventResult.Error(groupId, REJECTION_REASON)
+                    if (privApp.epoch == snapshot.epoch) {
+                        val probeResult = runCatching {
+                            MlsGroup.restore(snapshot.state, MarmotGroupPolicy).decrypt(currentOuterBytes)
                         }
-                        // A consumed generation is expected when a previously processed
-                        // current-epoch event is redelivered. Only pass through to let
-                        // inbound's dedup table answer Duplicate if no retained epoch
-                        // shares the current exporter secret (which could only happen
-                        // from a crash-stale retained row).
-                        val hasMatchingRetainedKey = groupManager.retainedExporterSecrets(groupId)
-                            .any { it.contentEquals(snapshot.exporterSecret) }
-                        if (hasMatchingRetainedKey) {
-                            return@withGroupLock GroupEventResult.Error(groupId, REJECTION_REASON)
+
+                        if (probeResult.isSuccess) {
+                            probedSenderLeafIndex = probeResult.getOrThrow().senderLeafIndex
+                        } else {
+                            val failure = probeResult.exceptionOrNull()
+                            if (failure !is StaleGenerationException) {
+                                return@withGroupLock GroupEventResult.Error(groupId, REJECTION_REASON)
+                            }
+                            // A consumed generation is expected when a previously processed
+                            // current-epoch event is redelivered. Only pass through to let
+                            // inbound's dedup table answer Duplicate if no retained epoch
+                            // shares the current exporter secret (which could only happen
+                            // from a crash-stale retained row).
+                            val hasMatchingRetainedKey = groupManager.retainedExporterSecrets(groupId)
+                                .any { it.contentEquals(snapshot.exporterSecret) }
+                            if (hasMatchingRetainedKey) {
+                                return@withGroupLock GroupEventResult.Error(groupId, REJECTION_REASON)
+                            }
                         }
                     }
+                    // An older frame takes mls-kmp's verified former-epoch path below.
                 }
-            } else {
+            }
+            if (outerPrivateEpoch == null) {
                 for (retainedKey in groupManager.retainedExporterSecrets(groupId)) {
-                    val retainedOuterBytes = runCatching {
+                    val retainedBytes = runCatching {
                         GroupEventEncryption.decrypt(encryptedContent, retainedKey)
                     }.getOrNull() ?: continue
-
-                    if (decodePrivateApplicationOrNull(retainedOuterBytes) != null) {
-                        return@withGroupLock GroupEventResult.Error(groupId, REJECTION_REASON)
-                    }
+                    outerPrivateEpoch = decodePrivateApplicationOrNull(retainedBytes)?.epoch ?: continue
                     break
                 }
             }
@@ -191,16 +181,25 @@ object RetainedEpochAppGuard {
             if (result is GroupEventResult.ApplicationMessage) {
                 val postSnapshot = snapshotGroup(groupManager, result.groupId)
                     ?: return@withGroupLock GroupEventResult.Error(result.groupId, REJECTION_REASON)
+                // FramedContent.epoch is sender-controlled. It must agree with the outer
+                // PrivateMessage header we actually opened, not merely claim an older epoch.
+                if (result.epoch != outerPrivateEpoch) {
+                    return@withGroupLock GroupEventResult.Error(result.groupId, REJECTION_REASON)
+                }
 
-                // Fail closed unless the pre-inbound FramedContentTBS signature probe
-                // verified this exact ApplicationMessage against the same canonical group
-                // context that remains active post-inbound.
-                val verifiedSameCanonicalContext =
-                    probedSenderLeafIndex != null &&
-                        postSnapshot.sameContextAs(snapshot) &&
+                val verified =
+                    if (result.epoch < snapshot.epoch) {
+                        // decryptFormerEpoch verified the complete sender signature against the
+                        // epoch's own tree and GroupContext, and decryptAndAttribute checked the
+                        // inner author against that leaf's identity in the same epoch.
+                        true
+                    } else {
                         result.epoch == snapshot.epoch &&
-                        result.senderLeafIndex == probedSenderLeafIndex
-                if (!verifiedSameCanonicalContext) {
+                            probedSenderLeafIndex != null &&
+                            postSnapshot.sameContextAs(snapshot) &&
+                            result.senderLeafIndex == probedSenderLeafIndex
+                    }
+                if (!verified) {
                     return@withGroupLock GroupEventResult.Error(result.groupId, REJECTION_REASON)
                 }
             }
