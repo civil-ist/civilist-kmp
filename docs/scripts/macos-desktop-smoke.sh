@@ -17,7 +17,7 @@ done
 # Live scenarios must use disposable wok, never an inherited external relay.
 unset CIVILIST_E2E_RELAY
 
-./gradlew :composeApp:jvmTest --console=plain
+./gradlew :composeApp:cleanJvmTest :composeApp:jvmTest --console=plain
 ./gradlew :composeApp:createDistributable :composeApp:packageDmg --console=plain
 
 python3 -E - <<'PY'

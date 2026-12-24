@@ -101,12 +101,14 @@ IDENTS='Database|DatabaseConstructor|DatabaseJvmTest|Runtime|RuntimeJvmTest|Glob
 LOWER_IDENTS='Global|Runtime|PlatformContext|MarmotCore'
 
 # Every text file git knows that still names the old packages, modules or identifiers, but
-# for the four that name them on purpose. The pattern is the replacements' own, so a renamed
+# for the files that name them on purpose (fork history, rename scripts, and prose docs that
+# describe canonical Giza counterparts). The pattern is the replacements' own, so a renamed
 # tree matches nothing. `mobi.giza` in prose with no separator after it, and giza.mobi URLs,
 # are left for a person to word.
 mapfile -t files < <(
     git grep -lIP "mobi\.giza\.|mobi/giza/|\bGiza($IDENTS)\b|\bgiza($LOWER_IDENTS)\b|\bNotYetOnGiza\b|\bdefaultGizaDir\b|\bgiza-marmot-core\b" \
-        -- . ':!lightning-kmp-app' ':!docs/giza-rebrand.md' ':!docs/civilist-fork.md' \
+        -- . ':!lightning-kmp-app' ':!CLAUDE.md' ':!docs/giza-rebrand.md' ':!docs/civilist-fork.md' \
+        ':!docs/agent-bridge-and-hermes.md' ':!docs/e2e-harness.md' ':!docs/marmot-core.md' \
         ':!docs/scripts/giza-rename.sh' ':!docs/scripts/civilist-rename.sh' || true
 )
 
