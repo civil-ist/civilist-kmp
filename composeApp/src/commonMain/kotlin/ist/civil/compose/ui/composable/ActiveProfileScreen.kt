@@ -3,6 +3,9 @@ package ist.civil.compose.ui.composable
 import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.ui.composable.navigation.routes.DevicesRoute
 import ist.civil.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
+import androidx.compose.material.icons.filled.Link
+import ist.civil.compose.resources.link_previews
+import ist.civil.compose.ui.composable.navigation.routes.LinkPreviewSettingsRoute
 import ist.civil.compose.ui.composable.navigation.routes.DeliveryReceiptsRoute
 import ist.civil.compose.ui.composable.navigation.routes.HermesProfilesRoute
 import ist.civil.compose.resources.disappearing_messages
@@ -418,6 +421,29 @@ fun ActiveProfileScreen(
                                     )
 
                                     Text(stringResource(Res.string.disappearing_messages))
+                                }
+                            }
+
+                            // Whether what this profile writes carries a preview of its first
+                            // link. docs/link-previews.md, Phase 5.
+                            if (canSign) item {
+                                TextButton(
+                                    onClick = {
+                                        onNavigateToRoute.invoke(
+                                            LinkPreviewSettingsRoute(activeUserPublicKey = activeUserPublicKey)
+                                        )
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Default.Link,
+                                        contentDescription = Decorative
+                                    )
+
+                                    Spacer(
+                                        modifier = Modifier.width(MaterialTheme.spacing.space125)
+                                    )
+
+                                    Text(stringResource(Res.string.link_previews))
                                 }
                             }
 

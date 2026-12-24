@@ -43,6 +43,7 @@ object UiTestTags {
     const val RETRY_DEVICES_BUTTON = "retry-devices-button"
     const val COMPLETE_LOCAL_UNLINK_BUTTON = "complete-local-unlink-button"
     const val LINK_CONSENT_CHECKBOX = "link-consent-checkbox"
+    const val CHAT_ROOM_MULTI_DEVICE_ROW = "chat-room-multi-device-row"
     const val LINK_CONFIRM_BUTTON = "link-confirm-button"
     const val LINK_MISMATCH_BUTTON = "link-mismatch-button"
     const val LINK_CANCEL_BUTTON = "link-cancel-button"

@@ -19,12 +19,15 @@ import kotlinx.coroutines.launch
  * platform's to clear.
  */
 object ClipboardExpiry {
+    internal val DEFAULT_AFTER: Duration = 60.seconds
     private val processScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    internal val defaultScope: CoroutineScope
+        get() = processScope
 
     fun clearLater(
         clipboard: ClipboardManager,
         text: String,
-        after: Duration = 60.seconds,
+        after: Duration = DEFAULT_AFTER,
         scope: CoroutineScope = processScope,
     ) {
         scope.launch {

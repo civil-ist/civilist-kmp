@@ -12,6 +12,9 @@ import ist.civil.compose.ui.composable.navigation.routes.DeliveryReceiptsRoute
 import ist.civil.compose.ui.composable.DeliveryReceiptsScreen
 import ist.civil.compose.database.repository.DeliveryReceiptSettingsStore
 import ist.civil.compose.ui.composable.DisappearingMessagesScreen
+import ist.civil.compose.database.repository.LinkPreviewSettingsStore
+import ist.civil.compose.ui.composable.navigation.routes.LinkPreviewSettingsRoute
+import ist.civil.compose.ui.composable.LinkPreviewSettingsScreen
 import ist.civil.compose.ui.composable.navigation.routes.HermesProfilesRoute
 import ist.civil.compose.ui.composable.HermesProfilesScreen
 import ist.civil.compose.ui.view.model.HermesProfilesViewModel
@@ -1063,6 +1066,14 @@ fun CivilistNavHost(
                 DeliveryReceiptsScreen(
                     activeUserPublicKey = route.activeUserPublicKey,
                     store = remember(runtime) { DeliveryReceiptSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<LinkPreviewSettingsRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<LinkPreviewSettingsRoute>()
+                LinkPreviewSettingsScreen(
+                    activeUserPublicKey = route.activeUserPublicKey,
+                    store = remember(runtime) { LinkPreviewSettingsStore(runtime.auxDatabaseManager.auxDatabase) },
                     onNavigateBack = { navController.popBackStack() },
                 )
             }

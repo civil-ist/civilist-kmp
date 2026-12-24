@@ -2,13 +2,17 @@ package ist.civil.compose.database.repository
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
+import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.model.DisappearingSetting
 import ist.civil.compose.nostr.DisappearingMessages
+import ist.civil.compose.nostr.NotesToSelf
 
 /**
  * How long what a person writes lasts: their default, and a conversation's override.
@@ -47,13 +51,50 @@ class DisappearingSettingsStore(private val database: CivilistDatabase) {
 
     /** The policy a message queued now in [chatRoomId] by [userPublicKey] is stamped with. */
     suspend fun policyFor(chatRoomId: String, userPublicKey: HexKey): Long =
-        DisappearingMessages.policyFor(database.disappearingDao().getRoomOverride(chatRoomId), defaultFor(userPublicKey))
+        DisappearingMessages.policyFor(
+            roomOverride = database.disappearingDao().getRoomOverride(chatRoomId),
+            identityDefault = defaultFor(userPublicKey),
+            isNotesToSelf = isNotesToSelf(chatRoomId, userPublicKey),
+        )
+
+    /** [policyFor] as it changes, for the screens: the hourglass, the notice, the setting. */
+    fun observePolicy(chatRoomId: String, userPublicKey: HexKey): Flow<Long> =
+        combine(observeOverride(chatRoomId), observeDefault(userPublicKey)) { override, default ->
+            DisappearingMessages.policyFor(override, default, isNotesToSelf(chatRoomId, userPublicKey))
+        }
+
+    /** What "follow the default" means in [chatRoomId]: Off in a note to self, else the identity's. */
+    fun observeRoomDefault(chatRoomId: String, userPublicKey: HexKey): Flow<Long> =
+        if (isNotesToSelf(chatRoomId, userPublicKey)) flowOf(DisappearingMessages.OFF) else observeDefault(userPublicKey)
+
+    /**
+     * Whether [chatRoomId] is [userPublicKey]'s notes to self (docs/notes-to-self.md, D4). By id:
+     * a Marmot room's id is its group's and never this derivation, and this is asked before a
+     * message's row exists, so there may be no room row worth reading yet.
+     */
+    fun isNotesToSelf(chatRoomId: String, userPublicKey: HexKey): Boolean =
+        NotesToSelf.isNotesRoomOf(chatRoomId, userPublicKey)
 
     /**
      * [tags] with the rumor's expiry under the room's policy: what every producer of a NIP-17
      * `GiftWrapPayload` calls *before* it hashes the rumor's id, since the tag is one of the fields
      * the id covers. docs/disappearing-messages.md, Phase 3.
      */
-    suspend fun stamp(chatRoomId: String, userPublicKey: HexKey, kind: Kind, createdAt: Long, tags: Array<Array<String>>): Array<Array<String>> =
-        DisappearingMessages.stamp(kind, createdAt, policyFor(chatRoomId, userPublicKey), tags)
+    suspend fun stamp(
+        chatRoomId: String,
+        userPublicKey: HexKey,
+        kind: Kind,
+        createdAt: Long,
+        tags: Array<Array<String>>,
+    ): Array<Array<String>> {
+        // A notes-room deletion record must never expire, even when the notes room has a finite
+        // disappearing override: otherwise an offline device or fresh restore can keep or re-file
+        // an earlier permanent note after the kind-5 expires (docs/notes-to-self.md, D8).
+        val policy = if (kind == DeletionRequestEvent.KIND && isNotesToSelf(chatRoomId, userPublicKey)) {
+            DisappearingMessages.OFF
+        } else {
+            policyFor(chatRoomId, userPublicKey)
+        }
+        return DisappearingMessages.stamp(kind, createdAt, policy, tags)
+    }
 }

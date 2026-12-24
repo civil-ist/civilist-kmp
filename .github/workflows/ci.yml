@@ -24,9 +24,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          submodules: recursive
+          submodules: false
           fetch-depth: 2
           persist-credentials: false
+      - name: Initialize submodules via GitHub mirror
+        run: |
+          git config --global url."https://github.com/civil-ist/secp256k1-zkp.git".insteadOf "https://code.sigidli.com/frost/secp256k1-zkp.git"
+          git submodule update --init --recursive
+          git submodule status --recursive
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
@@ -61,8 +66,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          submodules: recursive
+          submodules: false
           persist-credentials: false
+      - name: Initialize submodules via GitHub mirror
+        run: |
+          git config --global url."https://github.com/civil-ist/secp256k1-zkp.git".insteadOf "https://code.sigidli.com/frost/secp256k1-zkp.git"
+          git submodule update --init --recursive
+          git submodule status --recursive
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
@@ -132,8 +142,13 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          submodules: recursive
+          submodules: false
           persist-credentials: false
+      - name: Initialize submodules via GitHub mirror
+        run: |
+          git config --global url."https://github.com/civil-ist/secp256k1-zkp.git".insteadOf "https://code.sigidli.com/frost/secp256k1-zkp.git"
+          git submodule update --init --recursive
+          git submodule status --recursive
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin

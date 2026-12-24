@@ -3,6 +3,8 @@ package ist.civil.compose.database.repository
 import androidx.room3.withWriteTransaction
 import ist.civil.compose.repository.GroupMadeHere
 import ist.civil.compose.repository.AdminRoom
+import ist.civil.compose.nostr.NotesToSelf
+import ist.civil.compose.managers.NotesToSelfDeletion
 import ist.civil.compose.nostr.DisappearingMessages
 import ist.civil.compose.nostr.GroupPost
 import ist.civil.compose.nostr.GroupNostrProfile
@@ -24,6 +26,7 @@ import ist.civil.compose.nostr.DeliveryReceipt
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.crypto.verify
 import ist.civil.compose.ui.view.model.matchesSigningRequest
+import ist.civil.compose.managers.AccountDevicesActivationResult
 import ist.civil.compose.managers.AdminGovernance
 import ist.civil.compose.managers.GovernanceGate
 import ist.civil.compose.managers.PromotionManager
@@ -512,6 +515,12 @@ class DatabaseChatRepository(
         return database.chatMessageDao().observeChatMessagesByChatRoomId(chatRoomId)
     }
 
+    override fun observeChatPreferences(userPublicKey: HexKey): Flow<ist.civil.compose.database.model.ChatPreferences> =
+        LinkPreviewSettingsStore(database).observe(userPublicKey)
+
+    override suspend fun answerLinkPreviewNotice(userPublicKey: HexKey, turnOff: Boolean) =
+        LinkPreviewSettingsStore(database).answerNotice(userPublicKey, turnOff)
+
     override fun observeNip17RumorAliasesByChatRoomId(chatRoomId: String): Flow<Map<HexKey, HexKey>> =
         database.giftWrapPayloadDao()
             .observeFiledByChatRoomAndKind(chatRoomId, ChatMessageEvent.KIND)
@@ -711,15 +720,25 @@ class DatabaseChatRepository(
         }
     }
 
-    private fun nip17ReceiverTags(localChatRoom: LocalChatRoom): List<Array<String>> =
-        localChatRoom.localParticipants
-            .filter { !it.participant.participantPublicKey.equals(localChatRoom.chatRoom.userPublicKey, ignoreCase = true) }
-            .map { localParticipant ->
-                PTag.assemble(
-                    localParticipant.participant.participantPublicKey,
-                    localParticipant.participant.relayHint?.let { NormalizedRelayUrl(it) },
-                )
-            }
+    /**
+     * The `p` tags of a NIP-17 rumor in [localChatRoom]: everyone but the sender, or the sender
+     * alone in a note to self (docs/notes-to-self.md, D2).
+     */
+    private fun nip17ReceiverTags(localChatRoom: LocalChatRoom): List<Array<String>> {
+        val participants = localChatRoom.localParticipants.map { it.participant }
+        return NotesToSelf.receiverKeys(
+            memberPublicKeys = participants.map { it.participantPublicKey },
+            userPublicKey = localChatRoom.chatRoom.userPublicKey,
+        ).map { publicKey ->
+            PTag.assemble(
+                publicKey,
+                participants
+                    .firstOrNull { it.participantPublicKey.equals(publicKey, ignoreCase = true) }
+                    ?.relayHint
+                    ?.let { NormalizedRelayUrl(it) },
+            )
+        }
+    }
 
     private suspend fun nextUniqueMarmotEvent(
         pubKey: HexKey,
@@ -1089,6 +1108,26 @@ class DatabaseChatRepository(
         threadRootEventId: HexKey?,
         replyToEventId: HexKey?,
         replyToMessageId: Long?,
+    ) = sendChatMessage(
+        text = text,
+        localChatRoom = localChatRoom,
+        messageType = messageType,
+        directMessageRecipientPublicKey = directMessageRecipientPublicKey,
+        threadRootEventId = threadRootEventId,
+        replyToEventId = replyToEventId,
+        replyToMessageId = replyToMessageId,
+        linkPreview = null,
+    )
+
+    override suspend fun sendChatMessage(
+        text: String,
+        localChatRoom: LocalChatRoom,
+        messageType: Kind,
+        directMessageRecipientPublicKey: HexKey?,
+        threadRootEventId: HexKey?,
+        replyToEventId: HexKey?,
+        replyToMessageId: Long?,
+        linkPreview: ist.civil.compose.nostr.LinkPreviews.LinkPreview?,
     ) {
         logger.d("sendChatMessage: room=${localChatRoom.chatRoom.id.take(8)}… kind=$messageType dm=${directMessageRecipientPublicKey != null}")
         val mlsGroup = localChatRoom.chatRoom.toMlsGroup()
@@ -1141,7 +1180,7 @@ class DatabaseChatRepository(
             }
             val effectiveReplyToMessageId = if (directMessageRecipient == null) replyToMessageId else null
 
-            val marmotInnerEventTags = (directMessageRecipient?.let { recipient ->
+            val marmotInnerEventBaseTags = (directMessageRecipient?.let { recipient ->
                 arrayOf(
                     PTag.assemble(
                         recipient.participantPublicKey,
@@ -1161,6 +1200,16 @@ class DatabaseChatRepository(
                         }
                     )
                 )).withReceiptRequest()
+
+            // The preview goes on before the id is hashed, so it is signed with the message,
+            // and only if it is still for the text's first link. docs/link-previews.md, D2.
+            // Its own row is filed from these tags when the line is upserted (Phase 3).
+            val marmotInnerEventTags = ist.civil.compose.nostr.LinkPreviews.withPreview(
+                baseTags = marmotInnerEventBaseTags,
+                content = text,
+                preview = linkPreview,
+                createdAt = createdAt,
+            )
 
             // For a direct message the queued row IS the rumor the wrap will carry, so
             // this id is the one the recipient arrives at after unwrapping -- and, on the
@@ -1212,14 +1261,9 @@ class DatabaseChatRepository(
             )
         } else {
             // Send GiftWrapMessage
-            val receiverTags = localChatRoom.localParticipants.filter { participant ->
-                participant.participant.participantPublicKey != localChatRoom.chatRoom.userPublicKey // TODO: Allow this where it's notes to self...
-            }.map { localParticipant ->
-                PTag.assemble(
-                    localParticipant.participant.participantPublicKey,
-                    localParticipant.participant.relayHint?.let { NormalizedRelayUrl(it) }
-                )
-            }
+            // Everyone but the sender, or the sender alone in a note to self
+            // (docs/notes-to-self.md, D2).
+            val receiverTags = nip17ReceiverTags(localChatRoom)
             val canonicalReplyToEventId = if (directMessageRecipientPublicKey == null) {
                 replyToEventId?.let { id ->
                     database.giftWrapPayloadDao().getById(id)?.rumorEventId()
@@ -1238,14 +1282,51 @@ class DatabaseChatRepository(
                 ).toTypedArray()
 
             val createdAt = Clock.System.now().epochSeconds
-            // The expiry is one of the rumor's tags, so it goes on before the id is hashed: the
-            // payload id is the id the recipient arrives at. docs/disappearing-messages.md, D4.
-            val tags = DisappearingSettingsStore(database).stamp(
+            val disappearingStore = DisappearingSettingsStore(database)
+            val expiryProbe = disappearingStore.stamp(
                 chatRoomId = localChatRoom.chatRoom.id,
                 userPublicKey = localChatRoom.chatRoom.userPublicKey,
                 kind = messageType,
                 createdAt = createdAt,
-                tags = baseTags,
+                tags = emptyArray(),
+            )
+            val rumorExpiryBytes = expiryProbe.sumOf { ist.civil.compose.nostr.LinkPreviews.serializedTagBytes(it) + 1 }
+            val hasExpiry = expiryProbe.isNotEmpty()
+            val maxWrapExpiryBytes = if (hasExpiry) {
+                ist.civil.compose.nostr.LinkPreviews.serializedTagBytes(
+                    arrayOf(DisappearingMessages.TAG, (createdAt + 1_000_000_000L).toString())
+                ) + 1
+            } else {
+                0
+            }
+            val wrapParticipants =
+                localChatRoom.localParticipants.map { it.participant } +
+                    database.participantDao().findParticipantsByChatRoomId(localChatRoom.chatRoom.id)
+            val maxOuterPTagBytes = wrapParticipants
+                .maxOfOrNull { p ->
+                    val pTag = PTag.assemble(
+                        p.participantPublicKey,
+                        p.relayHint?.let { runCatching { NormalizedRelayUrl(it) }.getOrNull() },
+                    )
+                    ist.civil.compose.nostr.LinkPreviews.serializedTagBytes(pTag) + 1
+                } ?: 0
+            val maxOuterWrapTagsBytes = maxOuterPTagBytes + maxWrapExpiryBytes
+            // The expiry is one of the rumor's tags, so it goes on before the id is hashed: the
+            // payload id is the id the recipient arrives at. docs/disappearing-messages.md, D4.
+            val tags = disappearingStore.stamp(
+                chatRoomId = localChatRoom.chatRoom.id,
+                userPublicKey = localChatRoom.chatRoom.userPublicKey,
+                kind = messageType,
+                createdAt = createdAt,
+                // The preview before the expiry, both before the hash. docs/link-previews.md, D2.
+                tags = ist.civil.compose.nostr.LinkPreviews.withPreview(
+                    baseTags = baseTags,
+                    content = text,
+                    preview = linkPreview,
+                    createdAt = createdAt,
+                    extraReservedRumorBytes = rumorExpiryBytes,
+                    budgetBytes = ist.civil.compose.nostr.LinkPreviews.nip17RumorBudgetBytes(maxOuterWrapTagsBytes),
+                ),
             )
             val giftWrapPayloadId = EventHasher.hashId(
                 pubKey = localChatRoom.chatRoom.userPublicKey,
@@ -1296,6 +1377,42 @@ class DatabaseChatRepository(
     override suspend fun observeUnsealedGiftWrapPayloads(publicKey: HexKey): Flow<List<GiftWrapPayload>> {
         return database.giftWrapPayloadDao().observeUnsealedGiftWrapPayloads(publicKey)
     }
+
+    override suspend fun deleteNoteToSelf(localChatRoom: LocalChatRoom, chatMessage: ChatMessage): Boolean =
+        database.withWriteTransaction {
+            val chatRoomId = localChatRoom.chatRoom.id
+            val userPublicKey = localChatRoom.chatRoom.userPublicKey
+            require(localChatRoom.isNotesToSelf) { "Only a note to self is deleted this way" }
+            require(chatMessage.chatRoomId == chatRoomId && chatMessage.isUserMessage) { "Not a note in $chatRoomId" }
+            val payloadId = chatMessage.giftWrapPayloadId ?: return@withWriteTransaction false
+            val note = database.giftWrapPayloadDao().getById(payloadId) ?: return@withWriteTransaction false
+            require(note.chatRoomId == chatRoomId && note.publicKey.equals(userPublicKey, ignoreCase = true)) {
+                "Not a note owned by $userPublicKey in $chatRoomId"
+            }
+            val rumorId = note.rumorEventId()
+
+            // The deletion first, so that a crash between the two leaves a note the other devices
+            // will still delete rather than one this device forgot and they keep.
+            val (createdAt, stampedTags, deletionId) = nextUniqueNip17Event(
+                chatRoomId = chatRoomId,
+                pubKey = userPublicKey,
+                kind = DeletionRequestEvent.KIND,
+                baseTags = NotesToSelf.deletionTags(userPublicKey, rumorId),
+                content = "",
+            )
+            database.giftWrapPayloadDao().upsert(
+                GiftWrapPayload(
+                    id = deletionId,
+                    kind = DeletionRequestEvent.KIND,
+                    tags = stampedTags,
+                    createdAt = Instant.fromEpochSeconds(createdAt),
+                    content = "",
+                    chatRoomId = chatRoomId,
+                    publicKey = userPublicKey,
+                )
+            )
+            NotesToSelfDeletion.forget(database, chatRoomId, setOf(rumorId)).isNotEmpty()
+        }
 
     override suspend fun sendAgain(chatMessageId: Long): Int = database.withWriteTransaction {
         val now = Clock.System.now()
@@ -1845,6 +1962,9 @@ class DatabaseChatRepository(
     override suspend fun disbandChatRoom(localChatRoom: LocalChatRoom) {
         database.marmotOutboundDao().disband(localChatRoom)
     }
+
+    override suspend fun activateAccountDevices(localChatRoom: LocalChatRoom): AccountDevicesActivationResult =
+        database.marmotOutboundDao().activateAccountDevices(localChatRoom)
 
     override suspend fun softDeleteChatRoom(
         chatRoom: ChatRoom,

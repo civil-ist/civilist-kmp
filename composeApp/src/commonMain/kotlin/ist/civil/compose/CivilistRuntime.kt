@@ -132,7 +132,9 @@ class CivilistRuntime(
                         keyPackageStore = stores.keyPackageRotation,
                         publisher = DeviceGroupMarmotPublisher(synchronization.relaysSocketManager),
                         publishObligationStore = obligations,
-                        scope = engineScope,
+                        // MarmotEngine owns the single convergence settler on engineScope under stateTransitionMutex
+                        // so background settlement can never bypass the unified lock order.
+                        scope = null,
                         deviceGroupConfig = MarmotDeviceGroupConfig(
                             trustStore = stores.trust,
                             privateKeyPackageStore = stores.privateKeyPackages,

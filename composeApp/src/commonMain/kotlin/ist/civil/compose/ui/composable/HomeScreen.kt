@@ -76,6 +76,7 @@ import ist.civil.compose.repository.DkgRepository
 import ist.civil.compose.repository.FrostSigningRepository
 import ist.civil.compose.ui.composable.navigation.routes.ChatRoomMessagingRoute
 import ist.civil.compose.ui.composable.widgets.Decorative
+import ist.civil.compose.nostr.NotesToSelf
 import ist.civil.compose.ui.composable.widgets.EmptyState
 import ist.civil.compose.ui.theme.breakpoint
 import ist.civil.compose.ui.theme.listPaneWidthFor
@@ -384,7 +385,19 @@ fun HomeScreen(
                             onNavigateToChatRoomCreation = onNavigateToChatRoomCreation,
                             onStartDirectMessageChatWithNpub = {
                                 openNpubDialog.value = true
-                            }
+                            },
+                            onOpenNotesToSelf = {
+                                // The chat list stood the room up when it opened.
+                                NotesToSelf.roomIdOrNull(activeUserPublicKey)?.let { notesRoomId ->
+                                    onOpenChatRoom(
+                                        ChatRoomMessagingRoute(
+                                            activeUserPublicKey = activeUserPublicKey,
+                                            chatRoomId = notesRoomId,
+                                            relayHint = null,
+                                        )
+                                    )
+                                }
+                            },
                         )
                     }
 

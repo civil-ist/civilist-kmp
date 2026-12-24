@@ -1,65 +1,309 @@
 package ist.civil.compose.managers
 
+import androidx.room3.useWriterConnection
 import com.vitorpamplona.marmot.groups.MlsGroupStateStore
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import ist.civil.compose.PlatformLock
 import ist.civil.compose.database.CivilistDatabase
+import ist.civil.compose.database.model.ChatRoom
 
 /** Routes ordinary rooms and one owner's hidden device groups through the engine's single manager. */
 class RoutedMlsGroupStateStore(
     private val database: CivilistDatabase,
+    internal val ownerPublicKey: String,
     private val rooms: RoomMlsGroupStateStore,
     private val devices: MlsGroupStateStore,
     private val active: () -> Boolean,
+    private val onMaterializeJoinedRoom: (suspend (routingId: String, stateBytes: ByteArray) -> Boolean)? = null,
+    private val onMigrateMisfiledRoom: (suspend (routingId: String, stateBytes: ByteArray) -> Boolean)? = null,
 ) : EngineMlsGroupStateStore {
+    internal class WelcomeMaterializationContext : AbstractCoroutineContextElement(Key) {
+        private val lock = PlatformLock()
+        private val snapshots = linkedMapOf<String, PreWelcomeRoomSnapshot>()
+
+        @kotlin.concurrent.Volatile
+        var enteredStorePersist: Boolean = false
+
+        @kotlin.concurrent.Volatile
+        var permanentlyRefused: Boolean = false
+
+        internal data class PreWelcomeRoomSnapshot(
+            val roomId: String,
+            val priorRow: ChatRoom?,
+        )
+
+        fun recordBeforeSave(routingId: String, roomId: String, priorRow: ChatRoom?) {
+            val key = routingId.lowercase()
+            lock.withLock {
+                if (key !in snapshots) {
+                    snapshots[key] = PreWelcomeRoomSnapshot(roomId = roomId, priorRow = priorRow)
+                }
+            }
+        }
+
+        fun snapshotFor(routingId: String): PreWelcomeRoomSnapshot? = lock.withLock {
+            snapshots[routingId.lowercase()]
+        }
+
+        companion object Key : CoroutineContext.Key<WelcomeMaterializationContext>
+    }
+
+    internal data class RejectedMaterialization(
+        val generation: Long,
+        val forceEvict: Boolean,
+        val preWelcomeSnapshot: WelcomeMaterializationContext.PreWelcomeRoomSnapshot? = null,
+    )
+
+    internal class RejectedEvictionContext(
+        val routingId: String,
+        val expectedGeneration: Long,
+        val allowReAdopt: Boolean,
+    ) : AbstractCoroutineContextElement(Key) {
+        @kotlin.concurrent.Volatile
+        var foundPersistedRoom: Boolean = false
+        @kotlin.concurrent.Volatile
+        var staleEviction: Boolean = false
+
+        companion object Key : CoroutineContext.Key<RejectedEvictionContext>
+    }
+
+    private val stateMutationMutex = Mutex()
+    private val rejectedLock = PlatformLock()
+    private var generationCounter = 0L
+    private val rejectedGenerations = linkedMapOf<String, RejectedMaterialization>()
+    internal var beforeMaterializeForTest: ((String) -> Unit)? = null
+    internal var beforeAuxiliaryWriteForTest: ((String) -> Unit)? = null
+    internal var afterSidecarBeforeMlsSaveForTest: ((String) -> Unit)? = null
+    internal var beforeEnterStorePersistForTest: ((String) -> Unit)? = null
+
+    internal suspend fun <T> withStateMutationLock(block: suspend () -> T): T =
+        database.useWriterConnection {
+            stateMutationMutex.withLock { block() }
+        }
+
+    internal fun currentRejectedMaterialization(routingId: String): RejectedMaterialization? = rejectedLock.withLock {
+        rejectedGenerations[routingId.lowercase()]
+    }
+
+    internal fun snapshotRejectedMaterializations(): Map<String, RejectedMaterialization> = rejectedLock.withLock {
+        if (rejectedGenerations.isEmpty()) emptyMap() else rejectedGenerations.toMap()
+    }
+
+    private fun recordRejectedMaterialization(
+        routingId: String,
+        forceEvict: Boolean = false,
+        preWelcomeSnapshot: WelcomeMaterializationContext.PreWelcomeRoomSnapshot? = null,
+    ) {
+        val key = routingId.lowercase()
+        rejectedLock.withLock {
+            val existing = rejectedGenerations[key]
+            rejectedGenerations[key] = RejectedMaterialization(
+                generation = ++generationCounter,
+                forceEvict = forceEvict || (existing?.forceEvict == true),
+                preWelcomeSnapshot = preWelcomeSnapshot ?: existing?.preWelcomeSnapshot,
+            )
+        }
+    }
+
+    internal fun clearRejectedMaterialization(routingId: String, expectedGeneration: Long? = null) {
+        val key = routingId.lowercase()
+        rejectedLock.withLock {
+            if (expectedGeneration == null) {
+                ++generationCounter
+                rejectedGenerations.remove(key)
+            } else if (rejectedGenerations[key]?.generation == expectedGeneration) {
+                rejectedGenerations.remove(key)
+            }
+        }
+    }
+
     private fun checkActive() = check(active()) { "The profile's Marmot engine has been retired" }
 
-    private suspend fun roomExists(id: String): Boolean =
-        database.chatRoomDao().exists(database.marmotRoutingDao().chatRoomIdFor(id))
+    internal suspend fun activeOwnRoomExists(id: String): Boolean =
+        database.chatRoomDao().isActiveRoomForOwner(database.marmotRoutingDao().chatRoomIdFor(id), ownerPublicKey)
 
     private suspend fun deviceExists(id: String): Boolean {
         val target = id.lowercase()
         return devices.listGroups().any { it.lowercase() == target }
     }
 
-    private suspend fun route(id: String): MlsGroupStateStore {
+    internal suspend fun hasValidStoredDeviceGroupState(id: String): Boolean =
+        deviceExists(id) && devices.load(id)?.let(SiblingRoomMaterializer::isDeviceGroupMlsState) == true
+
+    private suspend fun readRoute(id: String): MlsGroupStateStore? {
         checkActive()
-        val room = roomExists(id)
+        val room = activeOwnRoomExists(id)
         val device = deviceExists(id)
         check(!(room && device)) { "Group $id has both room and hidden device state" }
-        return if (device) devices else rooms
+        return when {
+            device -> devices
+            room -> rooms
+            else -> null
+        }
     }
 
     private suspend fun writeRoute(id: String): MlsGroupStateStore {
         checkActive()
-        val room = roomExists(id)
+        val room = activeOwnRoomExists(id)
         val device = deviceExists(id)
         check(!(room && device)) { "Group $id has both room and hidden device state" }
-        return if (device || !room) devices else rooms
+        return when {
+            device -> devices
+            room -> rooms
+            else -> error("Refusing auxiliary write for unowned or unmaterialized group $id")
+        }
     }
 
     suspend fun isStoredDeviceGroup(id: String): Boolean {
         checkActive()
-        val room = roomExists(id)
+        val room = activeOwnRoomExists(id)
         val device = deviceExists(id)
         check(!(room && device)) { "Group $id has both room and hidden device state" }
         return device
     }
 
-    override suspend fun save(nostrGroupId: String, state: ByteArray) = writeRoute(nostrGroupId).save(nostrGroupId, state)
+    override suspend fun save(nostrGroupId: String, state: ByteArray) {
+        save(nostrGroupId, state, advanceRollbackEpoch = true)
+    }
 
     override suspend fun save(nostrGroupId: String, state: ByteArray, advanceRollbackEpoch: Boolean) {
-        when (val target = writeRoute(nostrGroupId)) {
-            rooms -> rooms.save(nostrGroupId, state, advanceRollbackEpoch)
-            else -> target.save(nostrGroupId, state)
+        try {
+            beforeEnterStorePersistForTest?.invoke(nostrGroupId)
+            withStateMutationLock {
+                saveUnlocked(nostrGroupId, state, advanceRollbackEpoch)
+            }
+        } catch (t: Throwable) {
+            if (!SiblingRoomMaterializer.isDeviceGroupMlsState(state)) {
+                recordRejectedMaterialization(nostrGroupId, forceEvict = false)
+            }
+            throw t
         }
     }
 
-    override suspend fun load(nostrGroupId: String): ByteArray? = route(nostrGroupId).load(nostrGroupId)
+    internal suspend fun saveAtomicWith(
+        nostrGroupId: String,
+        state: ByteArray,
+        advanceRollbackEpoch: Boolean,
+        beforeSaveInTransaction: suspend () -> Boolean,
+    ): Boolean = withStateMutationLock {
+        database.withMonotonicStateAdvance(
+            shouldAdvance = { didSidecar -> advanceRollbackEpoch || didSidecar },
+        ) {
+            val didSidecar = beforeSaveInTransaction()
+            afterSidecarBeforeMlsSaveForTest?.invoke(nostrGroupId)
+            saveUnlocked(nostrGroupId, state, advanceRollbackEpoch)
+            didSidecar
+        }
+    }
 
-    override suspend fun delete(nostrGroupId: String) = route(nostrGroupId).delete(nostrGroupId)
+    private suspend fun saveUnlocked(nostrGroupId: String, state: ByteArray, advanceRollbackEpoch: Boolean) {
+        checkActive()
+        coroutineContext[WelcomeMaterializationContext]?.enteredStorePersist = true
+        val activeRoom = activeOwnRoomExists(nostrGroupId)
+        val device = deviceExists(nostrGroupId)
+        val isDeviceState = SiblingRoomMaterializer.isDeviceGroupMlsState(state)
+        if (device && !isDeviceState) {
+            val migrated = try {
+                beforeMaterializeForTest?.invoke(nostrGroupId)
+                onMigrateMisfiledRoom?.invoke(nostrGroupId, state) == true &&
+                    activeOwnRoomExists(nostrGroupId) &&
+                    !deviceExists(nostrGroupId)
+            } catch (e: CancellationException) {
+                recordRejectedMaterialization(nostrGroupId, forceEvict = true)
+                throw e
+            } catch (t: Throwable) {
+                recordRejectedMaterialization(nostrGroupId, forceEvict = true)
+                throw t
+            }
+            if (!migrated) {
+                coroutineContext[WelcomeMaterializationContext]?.permanentlyRefused = true
+                recordRejectedMaterialization(nostrGroupId, forceEvict = true)
+                error("Refusing to leave ordinary room $nostrGroupId in hidden device storage")
+            }
+            clearRejectedMaterialization(nostrGroupId)
+            return
+        }
+        check(!(activeRoom && device)) { "Group $nostrGroupId has both room and hidden device state" }
+        when {
+            device -> {
+                (devices as? EngineMlsGroupStateStore)?.save(nostrGroupId, state, advanceRollbackEpoch)
+                    ?: devices.save(nostrGroupId, state)
+                clearRejectedMaterialization(nostrGroupId)
+            }
+            activeRoom -> {
+                rooms.save(nostrGroupId, state, advanceRollbackEpoch)
+                clearRejectedMaterialization(nostrGroupId)
+            }
+            isDeviceState -> {
+                (devices as? EngineMlsGroupStateStore)?.save(nostrGroupId, state, advanceRollbackEpoch)
+                    ?: devices.save(nostrGroupId, state)
+                clearRejectedMaterialization(nostrGroupId)
+            }
+            else -> {
+                val materialized = try {
+                    beforeMaterializeForTest?.invoke(nostrGroupId)
+                    onMaterializeJoinedRoom?.invoke(nostrGroupId, state) == true && activeOwnRoomExists(nostrGroupId)
+                } catch (e: CancellationException) {
+                    recordRejectedMaterialization(nostrGroupId, forceEvict = true)
+                    throw e
+                } catch (t: Throwable) {
+                    recordRejectedMaterialization(nostrGroupId, forceEvict = true)
+                    throw t
+                }
+                if (!materialized) {
+                    coroutineContext[WelcomeMaterializationContext]?.permanentlyRefused = true
+                    recordRejectedMaterialization(nostrGroupId, forceEvict = true)
+                    error("Refusing to persist joined room $nostrGroupId without an ordinary ChatRoom row")
+                }
+                clearRejectedMaterialization(nostrGroupId)
+            }
+        }
+    }
+
+    override suspend fun load(nostrGroupId: String): ByteArray? = readRoute(nostrGroupId)?.load(nostrGroupId)
+
+    override suspend fun delete(nostrGroupId: String) {
+        checkActive()
+        val evictionCtx = coroutineContext[RejectedEvictionContext]
+        if (evictionCtx != null && evictionCtx.routingId.equals(nostrGroupId, ignoreCase = true)) {
+            val isStale = stateMutationMutex.withLock {
+                val currentRejection = currentRejectedMaterialization(nostrGroupId)
+                if (currentRejection == null || currentRejection.generation != evictionCtx.expectedGeneration) {
+                    evictionCtx.staleEviction = true
+                    true
+                } else {
+                    clearRejectedMaterialization(nostrGroupId, expectedGeneration = evictionCtx.expectedGeneration)
+                    false
+                }
+            }
+            if (!isStale && evictionCtx.allowReAdopt && activeOwnRoomExists(nostrGroupId)) {
+                evictionCtx.foundPersistedRoom = true
+            }
+            return
+        }
+        withStateMutationLock {
+            checkActive()
+            val room = activeOwnRoomExists(nostrGroupId)
+            val device = deviceExists(nostrGroupId)
+            check(!(room && device)) { "Group $nostrGroupId has both room and hidden device state" }
+            clearRejectedMaterialization(nostrGroupId)
+            when {
+                device -> devices.delete(nostrGroupId)
+                room -> rooms.delete(nostrGroupId)
+            }
+        }
+    }
 
     override suspend fun listGroups(): List<String> {
         checkActive()
-        val roomGroups = rooms.listGroups()
+        val roomGroups = database.chatRoomDao()
+            .getChatRoomIdsWithMlsStateForOwner(ownerPublicKey)
+            .map { chatRoomId -> database.marmotRoutingDao().activeRoutingIdFor(chatRoomId) }
         val deviceGroups = devices.listGroups()
         val roomSet = roomGroups.mapTo(hashSetOf()) { it.lowercase() }
         val duplicate = deviceGroups.any { it.lowercase() in roomSet }
@@ -67,18 +311,41 @@ class RoutedMlsGroupStateStore(
         return (roomGroups + deviceGroups).distinct()
     }
 
-    override suspend fun saveRetainedEpochs(nostrGroupId: String, retainedSecrets: List<ByteArray>) =
-        writeRoute(nostrGroupId).saveRetainedEpochs(nostrGroupId, retainedSecrets)
+    private suspend fun <T> runAuxiliaryWrite(
+        nostrGroupId: String,
+        block: suspend (MlsGroupStateStore) -> T,
+    ): T = withStateMutationLock {
+        try {
+            coroutineContext[WelcomeMaterializationContext]?.enteredStorePersist = true
+            beforeAuxiliaryWriteForTest?.invoke(nostrGroupId)
+            block(writeRoute(nostrGroupId))
+        } catch (t: Throwable) {
+            coroutineContext[WelcomeMaterializationContext]?.let { welcomeCtx ->
+                recordRejectedMaterialization(
+                    routingId = nostrGroupId,
+                    forceEvict = true,
+                    preWelcomeSnapshot = welcomeCtx.snapshotFor(nostrGroupId),
+                )
+            }
+            throw t
+        }
+    }
 
-    override suspend fun loadRetainedEpochs(nostrGroupId: String): List<ByteArray> = route(nostrGroupId).loadRetainedEpochs(nostrGroupId)
+    override suspend fun saveRetainedEpochs(nostrGroupId: String, retainedSecrets: List<ByteArray>) =
+        runAuxiliaryWrite(nostrGroupId) { it.saveRetainedEpochs(nostrGroupId, retainedSecrets) }
+
+    override suspend fun loadRetainedEpochs(nostrGroupId: String): List<ByteArray> =
+        readRoute(nostrGroupId)?.loadRetainedEpochs(nostrGroupId).orEmpty()
 
     override suspend fun saveSenderRatchet(nostrGroupId: String, state: ByteArray): Boolean =
-        writeRoute(nostrGroupId).saveSenderRatchet(nostrGroupId, state)
+        runAuxiliaryWrite(nostrGroupId) { it.saveSenderRatchet(nostrGroupId, state) }
 
-    override suspend fun loadSenderRatchet(nostrGroupId: String): ByteArray? = route(nostrGroupId).loadSenderRatchet(nostrGroupId)
+    override suspend fun loadSenderRatchet(nostrGroupId: String): ByteArray? =
+        readRoute(nostrGroupId)?.loadSenderRatchet(nostrGroupId)
 
     override suspend fun saveConvergenceWindow(nostrGroupId: String, window: ByteArray): Boolean =
-        writeRoute(nostrGroupId).saveConvergenceWindow(nostrGroupId, window)
+        runAuxiliaryWrite(nostrGroupId) { it.saveConvergenceWindow(nostrGroupId, window) }
 
-    override suspend fun loadConvergenceWindow(nostrGroupId: String): ByteArray? = route(nostrGroupId).loadConvergenceWindow(nostrGroupId)
+    override suspend fun loadConvergenceWindow(nostrGroupId: String): ByteArray? =
+        readRoute(nostrGroupId)?.loadConvergenceWindow(nostrGroupId)
 }

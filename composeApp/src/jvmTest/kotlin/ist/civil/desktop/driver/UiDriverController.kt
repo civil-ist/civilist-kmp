@@ -27,7 +27,20 @@ class UiDriverController(
     private val onQuitRequested: () -> Unit = { surface.requestClose() },
 ) {
 
-    fun handle(request: DriverRequest): DriverResponse = runCatching {
+    fun handle(request: DriverRequest): DriverResponse {
+        val (response, afterFlush) = handleRequest(request)
+        afterFlush?.invoke()
+        return response
+    }
+
+    internal fun handleRequest(request: DriverRequest): Pair<DriverResponse, (() -> Unit)?> {
+        if (request.cmd.lowercase() == "quit") {
+            return DriverResponse(ok = true) to onQuitRequested
+        }
+        return handleNonQuit(request) to null
+    }
+
+    private fun handleNonQuit(request: DriverRequest): DriverResponse = runCatching {
         when (request.cmd.lowercase()) {
             "ping" -> ping()
             "tree" -> tree(unmerged = request.unmerged)
@@ -38,7 +51,6 @@ class UiDriverController(
             "wait" -> waitFor(request)
             "screenshot" -> screenshot(request)
             "unlock" -> unlock(request)
-            "quit" -> quit()
             else -> DriverResponse(ok = false, error = "Unknown command: '${request.cmd}'")
         }
     }.getOrElse { err ->
@@ -303,11 +315,6 @@ class UiDriverController(
             Thread.sleep(pollMs)
         }
         error("Timed out after ${timeoutMs}ms waiting for PassphraseGate to unlock")
-    }
-
-    private fun quit(): DriverResponse {
-        onQuitRequested()
-        return DriverResponse(ok = true)
     }
 
     private data class LiveNode(
