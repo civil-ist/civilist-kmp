@@ -24,6 +24,7 @@ import fr.acinq.phoenix.managers.DataStoreManager
 import fr.acinq.phoenix.utils.preferences.UserPrefs
 import fr.acinq.phoenix.utils.preferences.UserWalletMetadata
 import fr.acinq.phoenix.utils.preferences.getByWalletIdOrDefault
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import mobi.giza.compose.identity.Identity
 import mobi.giza.compose.identity.IdentityKind
@@ -44,6 +45,8 @@ import mobi.giza.compose.resources.preparing_profiles
 import mobi.giza.compose.resources.remote_signer_repair_required
 import mobi.giza.compose.resources.unlock_to_continue
 import mobi.giza.compose.ui.view.state.StartupChoice
+import mobi.giza.compose.ui.view.state.StorageIntegrityFailure
+import mobi.giza.compose.ui.view.state.classifyStorageIntegrityFailure
 
 @Composable
 fun SovereignWalletStartupScreen(
@@ -56,6 +59,7 @@ fun SovereignWalletStartupScreen(
     onNavigateToSignIn: () -> Unit,
     onNavigateToCreateProfile: () -> Unit,
     forceWalletId: WalletId?,
+    onStorageIntegrityError: (StorageIntegrityFailure) -> Unit = {},
 ) {
     val sovereignWalletStartupViewModel = viewModel<mobi.giza.compose.ui.view.model.SovereignWalletStartupViewModel>(
         factory = mobi.giza.compose.ui.view.model.SovereignWalletStartupViewModel.factory(
@@ -70,6 +74,12 @@ fun SovereignWalletStartupScreen(
     // but this screen. An intro screen has to be a step inside this flow, not a detour around it.
 
     val listWalletState by sovereignWalletViewModel.listWalletState.collectAsState()
+    var storageIntegrityFailure by remember { mutableStateOf<StorageIntegrityFailure?>(null) }
+
+    storageIntegrityFailure?.let { failure ->
+        StorageIntegrityErrorScreen(failure = failure)
+        return
+    }
 
     Box(
         modifier = Modifier
@@ -122,9 +132,17 @@ fun SovereignWalletStartupScreen(
                         LoadingDataIndicator(
                             text = stringResource(Res.string.opening_profile)
                         )
-                        LaunchedEffect(Unit) {
-                            sovereignWalletViewModel.loadSovereignData(activeIdentity.id)
-                            onSuccessfulStartup.invoke()
+                        LaunchedEffect(activeIdentity.id) {
+                            try {
+                                sovereignWalletViewModel.loadSovereignData(activeIdentity.id)
+                                onSuccessfulStartup.invoke()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                val failure = classifyStorageIntegrityFailure(e) ?: throw e
+                                storageIntegrityFailure = failure
+                                onStorageIntegrityError(failure)
+                            }
                         }
                     }
                     else -> {
@@ -148,6 +166,10 @@ fun SovereignWalletStartupScreen(
                                     val profiles by rememberProfilesOf(
                                         publicKeys = availableIdentities.values.map { it.nostrPublicKey },
                                         nostrRepository = nostrRepository,
+                                        onStorageIntegrityError = { failure ->
+                                            storageIntegrityFailure = failure
+                                            onStorageIntegrityError(failure)
+                                        },
                                     )
                                     mobi.giza.compose.ui.composable.widgets.wallet.WalletsSelector(
                                         wallets = availableIdentities,
