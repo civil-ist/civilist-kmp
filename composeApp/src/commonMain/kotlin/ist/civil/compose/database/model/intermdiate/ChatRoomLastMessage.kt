@@ -22,6 +22,8 @@ data class ChatRoomLastMessage(
     val messageType: String,
     val directMessageRecipientPublicKey: HexKey?,
     val createdAt: Instant,
+    /** The title of the line's link preview, if it carries one (docs/link-previews.md, Phase 6). */
+    val linkPreviewTitle: String? = null,
 ) {
     override fun toString(): String =
         "ChatRoomLastMessage(sender=${senderPublicKey.take(8)}…, type=$messageType, content=<redacted len=${content.length}>, createdAt=$createdAt)"

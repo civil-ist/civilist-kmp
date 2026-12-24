@@ -215,13 +215,10 @@ private fun runWindowedDriver(
                     isUnlocked = { unlockedState.get() },
                     currentRoute = { routeState.get() },
                     onQuitRequested = {
-                        Thread {
-                            Thread.sleep(40)
-                            javax.swing.SwingUtilities.invokeLater {
-                                serverRef.getAndSet(null)?.close()
-                                exitApplication()
-                            }
-                        }.apply { isDaemon = true }.start()
+                        javax.swing.SwingUtilities.invokeLater {
+                            serverRef.getAndSet(null)?.close()
+                            exitApplication()
+                        }
                     },
                 )
                 val server = UiDriverServer(socketPath = socketPath, controller = controller)

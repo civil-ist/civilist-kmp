@@ -129,16 +129,21 @@ class UiDriverServer(
             while (running.get()) {
                 val line = reader.readLine() ?: break
                 if (line.isBlank()) continue
-                val response = runCatching {
+                val (response, afterFlush) = runCatching {
                     val request = json.decodeFromString(DriverRequest.serializer(), line)
-                    controller.handle(request)
+                    controller.handleRequest(request)
                 }.getOrElse { err ->
-                    DriverResponse(ok = false, error = "Invalid request: ${err.message}")
+                    DriverResponse(ok = false, error = "Invalid request: ${err.message}") to null
                 }
                 val encoded = json.encodeToString(DriverResponse.serializer(), response)
                 writer.write(encoded)
                 writer.newLine()
                 writer.flush()
+                if (afterFlush != null) {
+                    runCatching { ch.shutdownOutput() }
+                    afterFlush.invoke()
+                    break
+                }
             }
         }
     }

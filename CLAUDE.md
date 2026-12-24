@@ -259,6 +259,15 @@ A new kind gets a class in `DisappearingMessages.classOf`, with the reason for i
 week. A session that reads its rounds back from `GiftWrapPayload` answers in `ProtocolRetention`,
 or the sweeper will delete them once they expire. Seals stay untagged.
 
+## Engineering & architecture rules
+
+- **No feature flags for implemented features:** Features ship always on. Do not add `ExperimentalFeatures` gates, `isDevelopmentBuild()` feature switches, or flag-off vs. flag-on test pairs. Unfinished work stays on a branch; user-optional behavior uses a normal user preference, never a build flag.
+- **No speculative modules:** Put code in Kotlin packages inside `:composeApp`. Do not create a new Gradle module or git submodule unless an external consumer or separate deployable binary requires it.
+- **Keep `CivilistDatabase` 1:1 with `GizaDatabase`:** Do not add civil.ist-only Room schema versions to `CivilistDatabase`. Put civil.ist-only product tables (e.g., Asset Register) in a separate `CivilistProductDatabase`.
+- **Small, reviewable PRs:** Split multi-phase work into focused slices (e.g., protocol/DB, then UI) rather than 10k+ LOC PRs that stall in review.
+- **Fast, parallel-safe tests (keep security rigor):** Keep fail-closed validation, crypto invariants, and targeted adversarial tests. Do not use real wall-clock `delay()` / `Thread.sleep()` waits or mutable global test overrides in JVM unit tests; use virtual time (`runTest`) or injected clocks.
+- **Concise docs:** Keep design notes and plans tight and scannable.
+
 ## Checking your work
 
 ```bash

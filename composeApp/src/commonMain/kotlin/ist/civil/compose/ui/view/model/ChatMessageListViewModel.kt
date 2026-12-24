@@ -17,12 +17,15 @@ import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import ist.civil.compose.CivilistRuntime
 import ist.civil.compose.database.model.ChatMessage
 import ist.civil.compose.database.model.NegentropySynchronizeRequest
 import ist.civil.compose.database.model.Participant
@@ -81,6 +84,10 @@ class ChatMessageListViewModel(
     var deliveryInfoFor: Long? by mutableStateOf(null)
         private set
 
+    /** The note to self waiting on the person to confirm its deletion (docs/notes-to-self.md, D8). */
+    var confirmingDeletionOf: ChatMessage? by mutableStateOf(null)
+        private set
+
     /** The root `marmotInnerEventId` of the currently open Slack-style thread pane, or null. */
     var activeThreadRootEventId: HexKey? by mutableStateOf(null)
         private set
@@ -100,6 +107,57 @@ class ChatMessageListViewModel(
     /** Message for which the inline quoted-reply composer banner is active, or null. */
     var replyingToMessage: LocalChatMessage? by mutableStateOf(null)
         private set
+
+    /**
+     * The preview of the first link in the draft, made by this device and sent inside the
+     * message. docs/link-previews.md, D9. Nothing is fetched unless the identity generates
+     * previews and the platform can fetch them safely (D7, D8).
+     */
+    val linkPreviewComposer = ist.civil.compose.ui.view.state.LinkPreviewComposer(
+        scope = viewModelScope,
+        fetch = { url -> ist.civil.compose.network.LinkPreviewFetcher.shared.fetch(url) },
+    )
+
+    /** The thread pane's own, so a draft in each keeps its own preview (Phase 6). */
+    val threadLinkPreviewComposer = ist.civil.compose.ui.view.state.LinkPreviewComposer(
+        scope = viewModelScope,
+        fetch = { url -> ist.civil.compose.network.LinkPreviewFetcher.shared.fetch(url) },
+    )
+
+    /** Whether the one-time notice that the site sees this device's IP address is still due (D7). */
+    var linkPreviewNoticeDue: Boolean by mutableStateOf(false)
+        private set
+
+    init {
+        viewModelScope.launch {
+            chatRepository.observeChatPreferences(localChatRoom.chatRoom.userPublicKey).collect { preferences ->
+                val canFetch = ist.civil.compose.network.LinkPreviewFetcher.availability() ==
+                    ist.civil.compose.network.LinkPreviewFetcher.Availability.Available
+                linkPreviewComposer.setEnabled(preferences.generateLinkPreviews && canFetch)
+                threadLinkPreviewComposer.setEnabled(preferences.generateLinkPreviews && canFetch)
+                linkPreviewNoticeDue = !preferences.linkPreviewNoticeAnswered
+            }
+        }
+    }
+
+    /** The notice's two buttons: *Turn off* ([turnOff]) or *OK*. Either way it is not shown again. */
+    fun answerLinkPreviewNotice(turnOff: Boolean) {
+        linkPreviewNoticeDue = false
+        if (turnOff) {
+            linkPreviewComposer.setEnabled(false)
+            threadLinkPreviewComposer.setEnabled(false)
+        }
+        val persistenceScope = CivilistRuntime.current()?.ioScope ?: viewModelScope
+        persistenceScope.launch(Dispatchers.IO + NonCancellable) {
+            try {
+                chatRepository.answerLinkPreviewNotice(localChatRoom.chatRoom.userPublicKey, turnOff)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Logger.w(t) { "Failed to persist link preview notice decision" }
+            }
+        }
+    }
 
     /** Session-recent emojis picked in this conversation, newest first. */
     var recentEmojis: List<String> by mutableStateOf(emptyList())
@@ -289,6 +347,45 @@ class ChatMessageListViewModel(
      * Sends a message's refused copies again, the same signed event (docs/delivery-receipts.md,
      * D7), and tells [onDone] how many attempts were queued or any failure.
      */
+    /**
+     * Writes [text] as a new note to self (docs/notes-to-self.md, D11). The words only: a reply tag
+     * would point at a message in another room, which the notes room can never resolve.
+     */
+    fun saveToNotes(text: String, onDone: (Result<Unit>) -> Unit) {
+        openMessageActionsFor = null
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val notes = checkNotNull(chatRepository.createNip17ChatRoom(localChatRoom.chatRoom.userPublicKey, emptyList())) {
+                    "No notes room"
+                }
+                chatRepository.sendChatMessage(text = text, localChatRoom = notes)
+            }.onFailure {
+                if (it is CancellationException) throw it
+                logger.e("Could not save to notes to self", it)
+            }
+            onDone(result)
+        }
+    }
+
+    fun askToDelete(chatMessage: ChatMessage?) {
+        confirmingDeletionOf = chatMessage
+        openMessageActionsFor = null
+    }
+
+    /** Deletes the note being confirmed, on this device and, by a kind 5, on the user's others. */
+    fun deleteConfirmedNote(onDone: (Result<Boolean>) -> Unit) {
+        val note = confirmingDeletionOf ?: return
+        confirmingDeletionOf = null
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching { chatRepository.deleteNoteToSelf(localChatRoom, note) }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    logger.e("Could not delete note ${note.id}", it)
+                }
+            onDone(result)
+        }
+    }
+
     fun sendAgain(chatMessageId: Long, onDone: (Result<Int>) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             val result = runCatching { chatRepository.sendAgain(chatMessageId) }
@@ -668,6 +765,27 @@ class ChatMessageListViewModel(
                 )
             }
 
+            if (localChatRoom.isNotesToSelf) {
+                // A note to self is kept, so it can be older than anything the inbox's bound
+                // reaches on a new device (docs/notes-to-self.md, Phase 0, check 6).
+                val userPublicKey = localChatRoom.chatRoom.userPublicKey
+                val historyFilter = Nip17Filters.history(userPublicKey)
+                nostrRepository.queueNegentropySynchronizeRequest(
+                    chatRepository.getDmRelaysForPublicKey(userPublicKey).map { relay ->
+                        NegentropySynchronizeRequest(
+                            id = NegentropySynchronizeRequest.computeId(
+                                relayURL = relay.url,
+                                synchronizationFilter = historyFilter,
+                            ),
+                            purpose = "notes-history",
+                            synchronizationFilter = historyFilter,
+                            relayURL = relay.url,
+                            level = 0,
+                        )
+                    }
+                )
+            }
+
             if (localChatRoom.chatRoom.mlsGroupState == null) {
                 localChatRoom.localParticipants.filter { it.participant.participantPublicKey != localChatRoom.chatRoom.userPublicKey }.forEach { recipients ->
 
@@ -724,26 +842,23 @@ class ChatMessageListViewModel(
             // second message cannot inherit the first one's audience or quoted reply.
             val recipient = directMessageRecipient
             val replyTarget = if (recipient == null) replyingToMessage else null
+            // Only a preview that is ready, and still for the text's first link. Sending
+            // never waits for one (docs/link-previews.md, D9).
+            val linkPreview = linkPreviewComposer.previewFor(text)
             textFieldState.clearText()
             directMessageRecipient = null
             replyingToMessage = null
+            linkPreviewComposer.clear()
 
             viewModelScope.launch(Dispatchers.IO) {
-                if (replyTarget != null) {
-                    chatRepository.sendChatMessage(
-                        text = text,
-                        localChatRoom = localChatRoom,
-                        directMessageRecipientPublicKey = recipient?.participantPublicKey,
-                        replyToEventId = ChatReactions.targetEventIdFor(replyTarget.chatMessage),
-                        replyToMessageId = replyTarget.chatMessage.id,
-                    )
-                } else {
-                    chatRepository.sendChatMessage(
-                        text = text,
-                        localChatRoom = localChatRoom,
-                        directMessageRecipientPublicKey = recipient?.participantPublicKey,
-                    )
-                }
+                chatRepository.sendChatMessage(
+                    text = text,
+                    localChatRoom = localChatRoom,
+                    directMessageRecipientPublicKey = recipient?.participantPublicKey,
+                    replyToEventId = replyTarget?.let { ChatReactions.targetEventIdFor(it.chatMessage) },
+                    replyToMessageId = replyTarget?.chatMessage?.id,
+                    linkPreview = linkPreview,
+                )
             }
         }
     }
@@ -752,7 +867,9 @@ class ChatMessageListViewModel(
         val normalizedRoot = ChatThreads.normalizeEventIdOrNull(rootEventId) ?: return
         if (textFieldState.text.isNotBlank()) {
             val text = textFieldState.text.toString()
+            val linkPreview = threadLinkPreviewComposer.previewFor(text)
             textFieldState.clearText()
+            threadLinkPreviewComposer.clear()
 
             viewModelScope.launch(Dispatchers.IO) {
                 chatRepository.sendChatMessage(
@@ -760,6 +877,9 @@ class ChatMessageListViewModel(
                     localChatRoom = localChatRoom,
                     directMessageRecipientPublicKey = null,
                     threadRootEventId = normalizedRoot,
+                    replyToEventId = null,
+                    replyToMessageId = null,
+                    linkPreview = linkPreview,
                 )
             }
         }

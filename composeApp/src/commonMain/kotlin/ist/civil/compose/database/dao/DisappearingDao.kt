@@ -88,6 +88,17 @@ abstract class DisappearingDao {
     @Query("UPDATE ChatRoom SET initialGiftWrapPayloadId = NULL WHERE initialGiftWrapPayloadId = :payloadId")
     abstract suspend fun releaseRoomsFrom(payloadId: HexKey): Int
 
+    /** The wrap events [deleteWrapsOf] would delete, for whoever has to remember them first. */
+    @Query("SELECT nostrEventId FROM GiftWrapMessage WHERE giftWrapPayloadId = :payloadId")
+    abstract suspend fun wrapEventIdsOf(payloadId: HexKey): List<HexKey>
+
+    /** Legacy wraps linked only via [GiftWrapSeal], before wraps carried `giftWrapPayloadId`. */
+    @Query(
+        "SELECT GiftWrapMessage.nostrEventId FROM GiftWrapMessage " +
+            "JOIN GiftWrapSeal ON GiftWrapSeal.giftWrapMessageId = GiftWrapMessage.id WHERE GiftWrapSeal.id = :sealId"
+    )
+    abstract suspend fun wrapEventIdsOfSeal(sealId: HexKey): List<HexKey>
+
     /** Every wrap this device sealed or opened for [payloadId]: one per recipient when it sent it. */
     @Query("DELETE FROM NostrEvent WHERE id IN (SELECT nostrEventId FROM GiftWrapMessage WHERE giftWrapPayloadId = :payloadId)")
     abstract suspend fun deleteWrapsOf(payloadId: HexKey): Int

@@ -17,6 +17,11 @@ import ist.civil.compose.extensions.memberName
 import ist.civil.compose.ui.composable.widgets.profile.ProfileColor
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import ist.civil.compose.database.model.title
+import ist.civil.compose.nostr.NotesToSelf
+import ist.civil.compose.resources.Res
+import ist.civil.compose.resources.notes_to_self
+import ist.civil.compose.resources.notes_to_self_preview_empty
+import org.jetbrains.compose.resources.stringResource
 
 data class LocalChatRoom(
     @Embedded val chatRoom: ChatRoom,
@@ -69,6 +74,10 @@ data class LocalChatRoom(
     val routingIds: List<HexKey>
         get() = routings.sortedByDescending { it.activeFromEpoch }.map { it.routingId }.ifEmpty { listOf(chatRoom.id) }
 
+    /** Whether this is its owner's notes to self (docs/notes-to-self.md). */
+    val isNotesToSelf: Boolean
+        get() = NotesToSelf.isNotesToSelf(chatRoom)
+
     @Composable
     fun RenderChatRoomTitleText() {
         val title = chatRoom.title
@@ -80,9 +89,9 @@ data class LocalChatRoom(
                 overflow = TextOverflow.Ellipsis
             )
         } else {
-            if (accountParticipants.size == 1) {
+            if (isNotesToSelf) {
                 Text(
-                    text = "Note to Self (${accountParticipants.first().profile?.humanReadableNameOrPubkey()})",
+                    text = stringResource(Res.string.notes_to_self),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -119,7 +128,8 @@ data class LocalChatRoom(
     @Composable
     fun RenderChatRoomLastMessageText() {
         Text(
-            text = lastChatMessagePreviewText() ?: "No messages yet",
+            text = lastChatMessagePreviewText()
+                ?: if (isNotesToSelf) stringResource(Res.string.notes_to_self_preview_empty) else "No messages yet",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -193,11 +203,16 @@ data class LocalChatRoom(
         } > 1
 
         val preview = ist.civil.compose.nostr.ChatMentions.replaceMentionsPlainText(
-            text = lastChatMessage.content,
+            text = ist.civil.compose.nostr.LinkPreviews.chatListText(
+                lastChatMessage.content,
+                lastChatMessage.linkPreviewTitle,
+            ),
             resolveName = ::nameFor,
         )
 
         return when {
+            // Every note is the user's own, so "You:" would only be noise.
+            isNotesToSelf -> preview
             lastChatMessage.isUserMessage -> "You: $preview"
             isGroup -> "${nameFor(lastChatMessage.senderPublicKey)}: $preview"
             else -> preview

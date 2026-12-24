@@ -167,8 +167,10 @@ class MarmotDeviceGroupLiveJvmTest {
                 factory = { database ->
                     var isEngineActive: () -> Boolean = { true }
                     val stores = DeviceGroupStores(database, owner) { isEngineActive() }
+                    val engineScope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
                     MarmotEngine(
                         database = database,
+                        scope = engineScope,
                         deviceStores = stores,
                         managerFactory = { store, obligations ->
                             MarmotManager(
@@ -178,7 +180,7 @@ class MarmotDeviceGroupLiveJvmTest {
                                 keyPackageStore = stores.keyPackageRotation,
                                 publisher = publisher,
                                 publishObligationStore = obligations,
-                                scope = scope,
+                                scope = null,
                                 deviceGroupConfig = stores.config(listOf(relayUrl)),
                             ).also { manager = it }
                         },

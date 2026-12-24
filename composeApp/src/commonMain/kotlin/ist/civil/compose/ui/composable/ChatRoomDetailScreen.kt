@@ -33,8 +33,12 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.HourglassBottom
+import ist.civil.compose.resources.notes_to_self_empty
+import ist.civil.compose.resources.notes_to_self_storage_supporting
+import ist.civil.compose.resources.notes_to_self_storage
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mail
@@ -102,6 +106,7 @@ import ist.civil.compose.database.model.intermdiate.LocalParticipant
 import ist.civil.compose.database.model.types.ShareStanding
 import ist.civil.compose.extensions.inComparableGroups
 import ist.civil.compose.extensions.toFormattedTimeAndDateString
+import ist.civil.compose.managers.AccountDevicesActivationResult
 import ist.civil.compose.managers.MarmotGroupCreation
 import ist.civil.compose.managers.MarmotGroupName
 import ist.civil.compose.managers.SubgroupManager
@@ -163,6 +168,22 @@ import ist.civil.compose.resources.let_anyone_on_nostr_write_to_the_group_privat
 import ist.civil.compose.resources.member_of_confederation
 import ist.civil.compose.resources.member_removal_requested
 import ist.civil.compose.resources.members_count
+import ist.civil.compose.resources.multi_device_enable_action
+import ist.civil.compose.resources.multi_device_enable_confirm_body
+import ist.civil.compose.resources.multi_device_enable_confirm_body_governed
+import ist.civil.compose.resources.multi_device_enable_confirm_title
+import ist.civil.compose.resources.multi_device_enable_failed
+import ist.civil.compose.resources.multi_device_enabled_snackbar
+import ist.civil.compose.resources.multi_device_propose_action
+import ist.civil.compose.resources.multi_device_proposed_snackbar
+import ist.civil.compose.resources.multi_device_support
+import ist.civil.compose.resources.multi_device_support_active
+import ist.civil.compose.resources.multi_device_support_device_limit
+import ist.civil.compose.resources.multi_device_support_eligible
+import ist.civil.compose.resources.multi_device_support_eligible_governed
+import ist.civil.compose.resources.multi_device_support_legacy
+import ist.civil.compose.resources.multi_device_support_members_not_ready
+import ist.civil.compose.resources.multi_device_support_not_admin
 import ist.civil.compose.resources.mute_notifications
 import ist.civil.compose.resources.mute_notifications_supporting
 import ist.civil.compose.resources.n_confederation_proposals
@@ -267,6 +288,8 @@ import ist.civil.compose.ui.composable.widgets.LocalSnackbarHostState
 import ist.civil.compose.ui.composable.widgets.NavigateBackButton
 import ist.civil.compose.ui.composable.widgets.QrCodeScannerSheet
 import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
+import ist.civil.compose.ui.composable.widgets.UiTestTags
+import ist.civil.compose.ui.view.state.MultiDeviceRoomStatus
 import ist.civil.compose.ui.composable.widgets.dialogs.ModalBottomSheet
 import ist.civil.compose.ui.composable.widgets.dialogs.NostrConnectApprovalDialog
 import ist.civil.compose.ui.composable.widgets.dialogs.PasteNostrConnectDialog
@@ -354,6 +377,10 @@ fun ChatRoomDetailScreen(
     val rotationHeldAfterRemoval = stringResource(Res.string.rotation_held_after_removal)
     val foundersInvited = stringResource(Res.string.founding_members_invited)
     val foundersHaveNoKeyPackage = stringResource(Res.string.founding_members_have_no_key_package)
+    val multiDeviceEnabledSnackbar = stringResource(Res.string.multi_device_enabled_snackbar)
+    val multiDeviceProposedSnackbar = stringResource(Res.string.multi_device_proposed_snackbar)
+    val multiDeviceEnableFailed = stringResource(Res.string.multi_device_enable_failed)
+    var confirmingMultiDeviceEnable by remember { mutableStateOf<MultiDeviceRoomStatus.EligibleForAdmin?>(null) }
 
     chatRoomDetailViewModel.rotationOffer?.let { offer ->
         AlertDialog(
@@ -428,6 +455,18 @@ fun ChatRoomDetailScreen(
                 }
             }
             is ChatRoomDetailUIState.Loaded -> {
+                // A room of one has nothing to govern: no members, no keys, no ceremonies. What is
+                // left is how long notes last and where they are kept (docs/notes-to-self.md, D7).
+                if (chatRoomDetailUIState.localChatRoom.isNotesToSelf) {
+                    NotesToSelfDetail(
+                        localChatRoom = chatRoomDetailUIState.localChatRoom,
+                        onOpenDisappearing = {
+                            onNavigateToRoute.invoke(DisappearingMessagesRoute(activeUserPublicKey, chatRoomId))
+                        },
+                        onNavigateBack = onNavigateBack,
+                    )
+                    return@ScreenStateTransition
+                }
                 var confirmingAdminChange by remember { mutableStateOf<Pair<MemberAction, HexKey>?>(null) }
                 var isLeavingAsAdmin by remember { mutableStateOf(false) }
                 var pendingDangerAction by remember { mutableStateOf<DangerAction?>(null) }
@@ -532,6 +571,58 @@ fun ChatRoomDetailScreen(
                 val isMarmot = chatRoomDetailUIState.localChatRoom.chatRoom.mlsGroupState != null
                 val room = chatRoomDetailUIState.localChatRoom.chatRoom
                 val actionPending = chatRoomDetailViewModel.isActionPending.value
+                confirmingMultiDeviceEnable?.let { eligible ->
+                    AlertDialog(
+                        onDismissRequest = { confirmingMultiDeviceEnable = null },
+                        title = { Text(stringResource(Res.string.multi_device_enable_confirm_title)) },
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (eligible.governed) {
+                                        Res.string.multi_device_enable_confirm_body_governed
+                                    } else {
+                                        Res.string.multi_device_enable_confirm_body
+                                    }
+                                )
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(
+                                enabled = !actionPending,
+                                onClick = {
+                                    confirmingMultiDeviceEnable = null
+                                    chatRoomDetailViewModel.activateAccountDevices(
+                                        localChatRoom = chatRoomDetailUIState.localChatRoom,
+                                        onDone = { outcome ->
+                                            notify(
+                                                when (outcome) {
+                                                    AccountDevicesActivationResult.ACTIVATED -> multiDeviceEnabledSnackbar
+                                                    AccountDevicesActivationResult.PROPOSED_FOR_QUORUM -> multiDeviceProposedSnackbar
+                                                }
+                                            )
+                                        },
+                                        onFailed = { failure -> notify(failure ?: multiDeviceEnableFailed) },
+                                    )
+                                },
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (eligible.governed) {
+                                            Res.string.multi_device_propose_action
+                                        } else {
+                                            Res.string.multi_device_enable_action
+                                        }
+                                    )
+                                )
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { confirmingMultiDeviceEnable = null }) {
+                                Text(stringResource(Res.string.not_now))
+                            }
+                        },
+                    )
+                }
                 val shareStandingByKey = remember(chatRoomDetailUIState.shares) {
                     chatRoomDetailUIState.shares?.members?.associate { it.publicKey to it.standing }.orEmpty()
                 }
@@ -668,6 +759,8 @@ fun ChatRoomDetailScreen(
                                     groupBunkerManager = groupBunkerManager,
                                     reindexState = chatRoomDetailViewModel.reindexState,
                                     onReindex = chatRoomDetailViewModel::reindexMarmotGroupEvents,
+                                    canEnableMultiDevice = identityCanSign && !actionPending,
+                                    onEnableMultiDevice = { confirmingMultiDeviceEnable = it },
                                     onShowSigningKey = { isShowingGroupKeyState = true },
                                     onNavigateToRoute = onNavigateToRoute,
                                     onLeaveClicked = onLeaveClicked,
@@ -752,6 +845,8 @@ fun ChatRoomDetailScreen(
                                     groupBunkerManager = groupBunkerManager,
                                     reindexState = chatRoomDetailViewModel.reindexState,
                                     onReindex = chatRoomDetailViewModel::reindexMarmotGroupEvents,
+                                    canEnableMultiDevice = identityCanSign && !actionPending,
+                                    onEnableMultiDevice = { confirmingMultiDeviceEnable = it },
                                     onShowSigningKey = { isShowingGroupKeyState = true },
                                     onNavigateToRoute = onNavigateToRoute,
                                     onLeaveClicked = onLeaveClicked,
@@ -998,6 +1093,8 @@ private fun LazyListScope.hubSections(
     groupBunkerManager: GroupBunkerManager?,
     reindexState: ChatRoomDetailViewModel.ReindexState,
     onReindex: () -> Unit,
+    canEnableMultiDevice: Boolean,
+    onEnableMultiDevice: (MultiDeviceRoomStatus.EligibleForAdmin) -> Unit,
     onShowSigningKey: () -> Unit,
     onNavigateToRoute: (Route) -> Unit,
     onLeaveClicked: () -> Unit,
@@ -1486,6 +1583,17 @@ private fun LazyListScope.hubSections(
                     )
                 }
 
+                if (ExperimentalFeatures.deviceGroupsDogfoodUi &&
+                    uiState.multiDeviceStatus !is MultiDeviceRoomStatus.NotApplicable
+                ) {
+                    SectionDivider()
+                    MultiDeviceSupportRow(
+                        status = uiState.multiDeviceStatus,
+                        canAct = canEnableMultiDevice,
+                        onEnableClicked = onEnableMultiDevice,
+                    )
+                }
+
                 if (isMarmot) {
                     SectionDivider()
                     ReindexMarmotGroupEventsRow(
@@ -1709,6 +1817,59 @@ private fun DangerConfirmationDialog(
     )
 }
 
+/**
+ * The notes room's details: its disappearing setting and the one fact worth knowing about where
+ * notes live (docs/notes-to-self.md, D5 and D7). Every group action is absent rather than disabled,
+ * because none of them has a meaning in a room of one.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NotesToSelfDetail(
+    localChatRoom: LocalChatRoom,
+    onOpenDisappearing: () -> Unit,
+    onNavigateBack: () -> Unit,
+) {
+    Scaffold(
+        snackbarHost = { SnackbarHost(LocalSnackbarHostState.current) },
+        topBar = {
+            TopAppBar(
+                title = { localChatRoom.RenderChatRoomTitleText() },
+                navigationIcon = { NavigateBackButton(onNavigateBack) },
+            )
+        },
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .padding(innerPadding)
+                .readableContent()
+                .padding(vertical = MaterialTheme.spacing.sectionGap),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap),
+        ) {
+            DetailSectionCard {
+                DetailNavRow(
+                    icon = Icons.Default.HourglassBottom,
+                    headline = stringResource(Res.string.disappearing_messages),
+                    supporting = stringResource(Res.string.disappearing_messages_room_supporting),
+                    onClick = onOpenDisappearing,
+                )
+                SectionDivider()
+                DetailNavRow(
+                    icon = Icons.Default.Lock,
+                    headline = stringResource(Res.string.notes_to_self_storage),
+                    supporting = stringResource(Res.string.notes_to_self_storage_supporting),
+                    onClick = null,
+                )
+            }
+            Text(
+                text = stringResource(Res.string.notes_to_self_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = MaterialTheme.spacing.compactPadding),
+            )
+        }
+    }
+}
+
 @Composable
 private fun DetailSectionHeader(
     title: String,
@@ -1810,6 +1971,61 @@ private fun DetailDangerRow(
         },
         headlineContent = {
             Text(text = headline)
+        },
+    )
+}
+
+@Composable
+private fun MultiDeviceSupportRow(
+    status: MultiDeviceRoomStatus,
+    canAct: Boolean,
+    onEnableClicked: (MultiDeviceRoomStatus.EligibleForAdmin) -> Unit,
+) {
+    val eligible = status as? MultiDeviceRoomStatus.EligibleForAdmin
+    val clickable = eligible != null && canAct
+    val supporting = when (status) {
+        MultiDeviceRoomStatus.NotApplicable -> null
+        MultiDeviceRoomStatus.Active -> stringResource(Res.string.multi_device_support_active)
+        MultiDeviceRoomStatus.LegacyUnsynchronized -> stringResource(Res.string.multi_device_support_legacy)
+        is MultiDeviceRoomStatus.EligibleForAdmin -> if (status.governed) {
+            stringResource(Res.string.multi_device_support_eligible_governed)
+        } else {
+            stringResource(Res.string.multi_device_support_eligible)
+        }
+        is MultiDeviceRoomStatus.Unavailable -> when (status.reason) {
+            MultiDeviceRoomStatus.Unavailable.Reason.NOT_ADMIN ->
+                stringResource(Res.string.multi_device_support_not_admin)
+            MultiDeviceRoomStatus.Unavailable.Reason.MEMBERS_NOT_READY ->
+                stringResource(Res.string.multi_device_support_members_not_ready)
+            MultiDeviceRoomStatus.Unavailable.Reason.DEVICE_LIMIT_EXCEEDED ->
+                stringResource(Res.string.multi_device_support_device_limit)
+        }
+    }
+
+    ListItem(
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier
+            .testTag(UiTestTags.CHAT_ROOM_MULTI_DEVICE_ROW)
+            .let { base ->
+                if (clickable && eligible != null) {
+                    base.minimumInteractiveComponentSize().clickable { onEnableClicked(eligible) }
+                } else {
+                    base
+                }
+            },
+        leadingContent = {
+            Icon(Icons.Default.Devices, contentDescription = Decorative)
+        },
+        trailingContent = if (clickable) {
+            { Icon(Icons.Default.ChevronRight, contentDescription = Decorative) }
+        } else {
+            null
+        },
+        headlineContent = {
+            Text(stringResource(Res.string.multi_device_support))
+        },
+        supportingContent = supporting?.let { text ->
+            { Text(text) }
         },
     )
 }

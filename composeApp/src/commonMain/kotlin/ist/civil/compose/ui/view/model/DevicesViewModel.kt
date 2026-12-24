@@ -33,6 +33,8 @@ import ist.civil.compose.ui.view.state.DeviceGroupOperations
 import ist.civil.compose.ui.view.state.DevicesUIState
 import ist.civil.compose.ui.view.state.RuntimeDeviceGroupGateway
 
+private const val DEFAULT_NEW_DEVICE_LABEL = "Linked device"
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class DevicesViewModel(
     private val profilePublicKey: String,
@@ -273,7 +275,7 @@ class DevicesViewModel(
             feedback.value = DeviceActionFeedback.AUTH_CONTEXT_CHANGED
             return@runSingleFlight false
         }
-        val resolvedLabel = label.trim().ifBlank { defaultDeviceLabel() }
+        val resolvedLabel = label.trim().ifBlank { DEFAULT_NEW_DEVICE_LABEL }
         ops.confirmExistingDevice(sessionId, resolvedLabel)
     }
 

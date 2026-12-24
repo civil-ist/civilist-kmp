@@ -23,6 +23,7 @@ import ist.civil.compose.database.model.Participant
 import ist.civil.compose.database.model.intermdiate.LocalChatMessage
 import ist.civil.compose.database.model.intermdiate.LocalChatRoom
 import ist.civil.compose.database.model.types.MarmotReindexReport
+import ist.civil.compose.managers.AccountDevicesActivationResult
 import ist.civil.compose.managers.MarmotGroupCreation
 import ist.civil.compose.managers.SubgroupManager
 import ist.civil.compose.nostr.GroupNostrProfile
@@ -159,6 +160,16 @@ interface ChatRepository {
      * queued; zero when there was nothing to send again. A fake repository has nothing to send.
      */
     suspend fun sendAgain(chatMessageId: Long): Int = 0
+
+    /**
+     * Deletes [chatMessage], a note in the notes room [localChatRoom], from this device and -- by a
+     * kind 5 to the author -- from every other device of the user's (docs/notes-to-self.md, D8).
+     * Returns false when there was nothing to delete. A fake repository deletes nothing.
+     */
+    suspend fun deleteNoteToSelf(
+        localChatRoom: ist.civil.compose.database.model.intermdiate.LocalChatRoom,
+        chatMessage: ist.civil.compose.database.model.ChatMessage,
+    ): Boolean = false
 
     /**
      * The group's inbox as its row on the group's screen shows it, or null where this device
@@ -447,6 +458,33 @@ interface ChatRepository {
         threadRootEventId = threadRootEventId,
     )
 
+    /** As above, with the link preview made while it was written. docs/link-previews.md, Phase 5. */
+    suspend fun sendChatMessage(
+        text: String,
+        localChatRoom: LocalChatRoom,
+        messageType: Kind = ChatMessageEvent.KIND,
+        directMessageRecipientPublicKey: HexKey? = null,
+        threadRootEventId: HexKey? = null,
+        replyToEventId: HexKey?,
+        replyToMessageId: Long?,
+        linkPreview: ist.civil.compose.nostr.LinkPreviews.LinkPreview?,
+    ) = sendChatMessage(
+        text = text,
+        localChatRoom = localChatRoom,
+        messageType = messageType,
+        directMessageRecipientPublicKey = directMessageRecipientPublicKey,
+        threadRootEventId = threadRootEventId,
+        replyToEventId = replyToEventId,
+        replyToMessageId = replyToMessageId,
+    )
+
+    /** An identity's link preview setting. docs/link-previews.md, D7. */
+    fun observeChatPreferences(userPublicKey: HexKey): Flow<ist.civil.compose.database.model.ChatPreferences> =
+        kotlinx.coroutines.flow.flowOf(ist.civil.compose.database.model.ChatPreferences(userPublicKey))
+
+    /** Answers the one-time link preview notice; [turnOff] turns previews off as it does. */
+    suspend fun answerLinkPreviewNotice(userPublicKey: HexKey, turnOff: Boolean) = Unit
+
     /** Maps canonical NIP-59 rumor IDs -> local stored `GiftWrapPayload.id` for inbound NIP-17 chat lines. */
     fun observeNip17RumorAliasesByChatRoomId(chatRoomId: String): Flow<Map<HexKey, HexKey>> =
         kotlinx.coroutines.flow.flowOf(emptyMap())
@@ -628,6 +666,12 @@ interface ChatRepository {
      * new group.
      */
     suspend fun disbandChatRoom(localChatRoom: LocalChatRoom)
+
+    /**
+     * Enables `marmot.group.account-devices.v1` (`0x800d`) for an eligible current-profile room,
+     * either directly by commit or via a governance quorum proposal when governed.
+     */
+    suspend fun activateAccountDevices(localChatRoom: LocalChatRoom): AccountDevicesActivationResult
 
     suspend fun softDeleteChatRoom(
         chatRoom: ChatRoom,
@@ -868,6 +912,9 @@ interface ChatRepository {
             override suspend fun askToBeRepaired(localChatRoom: LocalChatRoom): String? = null
 
             override suspend fun disbandChatRoom(localChatRoom: LocalChatRoom) = Unit
+
+            override suspend fun activateAccountDevices(localChatRoom: LocalChatRoom): AccountDevicesActivationResult =
+                AccountDevicesActivationResult.ACTIVATED
 
             override suspend fun softDeleteChatRoom(
                 chatRoom: ChatRoom,

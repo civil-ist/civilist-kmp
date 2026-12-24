@@ -36,6 +36,7 @@ import ist.civil.compose.nostr.frost.GovernanceCarrierEvent
 import ist.civil.compose.nostr.frost.GovernanceChange
 import ist.civil.compose.nostr.frost.GovernanceStatementEvent
 import ist.civil.compose.nostr.frost.OwnCommitEvent
+import com.vitorpamplona.marmot.appComponents.AccountDevicesV1
 import com.vitorpamplona.marmot.appComponents.GroupLifecycleV1
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
 import com.vitorpamplona.mls.components.ComponentsList
@@ -77,10 +78,19 @@ object GovernanceManager {
      * a member's leave already pooled rides along (D6). The copy's policy is Marmot's,
      * so a commit every peer would refuse is refused here.
      */
-    suspend fun prepare(live: MlsGroup, routingId: HexKey, propose: (MlsGroup) -> Unit): Prepared {
+    suspend fun prepare(live: MlsGroup, routingId: HexKey, propose: (MlsGroup) -> Unit): Prepared =
+        prepare(live, routingId, sweepPool = true, propose = propose)
+
+    suspend fun prepare(
+        live: MlsGroup,
+        routingId: HexKey,
+        sweepPool: Boolean,
+        propose: (MlsGroup) -> Unit,
+    ): Prepared {
         val prior = live.saveState()
+        val copyState = if (sweepPool || prior.pendingProposals.isEmpty()) prior else prior.copy(pendingProposals = emptyList())
         val recorder = GovernanceGate.RecordingPolicy()
-        val copy = MlsGroup.restore(prior, recorder)
+        val copy = MlsGroup.restore(copyState, recorder)
         propose(copy)
         val result = copy.commit()
         val (_, proposals, _) = checkNotNull(recorder.seen) { "The commit was built without being checked" }
@@ -121,6 +131,7 @@ object GovernanceManager {
         thenRotateWithout: HexKey? = null,
         promotionOfferId: HexKey? = null,
         alsoSign: List<EventTemplate<Event>> = emptyList(),
+        sweepPool: Boolean = true,
         propose: (MlsGroup) -> Unit,
     ): String {
         val engine = database.marmotEngine
@@ -133,7 +144,7 @@ object GovernanceManager {
             throw MarmotCommitPendingException("An earlier change to this room is still waiting for a relay to accept it; try again in a moment")
         }
 
-        val prepared = prepare(live, routingId, propose)
+        val prepared = prepare(live, routingId, sweepPool = sweepPool, propose = propose)
         check(
             !GovernanceGate.hasPartialAccountRemoval(live.view(), prepared.proposals, prepared.change, prepared.postDisbanded),
         ) {
@@ -641,6 +652,18 @@ object GovernanceManager {
         copy.proposeAppDataUpdate(ComponentsList.APP_COMPONENTS_ID, ComponentsList.encode(required))
         if (dictionary[GroupLifecycleV1.COMPONENT_ID] == null) {
             copy.proposeAppDataUpdate(GroupLifecycleV1.COMPONENT_ID, GroupLifecycleV1.ACTIVE.encode())
+        }
+    }
+
+    /** Requiring `marmot.group.account-devices.v1` (`0x800d`) and clearing any stale GroupContext entry for it. */
+    val enablingAccountDevices: (MlsGroup) -> Unit = { copy ->
+        check(!AccountDevicesV1.isRequired(copy.extensions)) { "This group already requires multi-device support" }
+        val dictionary = copy.appDataDictionary()
+        val required = ComponentsList.supportedOrRequired(dictionary).toMutableSet()
+        required.add(AccountDevicesV1.COMPONENT_ID)
+        copy.proposeAppDataUpdate(ComponentsList.APP_COMPONENTS_ID, ComponentsList.encode(required))
+        if (dictionary.contains(AccountDevicesV1.COMPONENT_ID)) {
+            copy.proposeAppDataRemoval(AccountDevicesV1.COMPONENT_ID)
         }
     }
 

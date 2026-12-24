@@ -53,13 +53,18 @@ sealed interface DeliveryStatus {
          *   (its kind 445). Null for NIP-17, where each recipient has a wrap of their own.
          * @param acceptedEventIds the events of this message a relay has acknowledged.
          * @param attempts every relay attempt queued for this message, the sender's own copy included.
+         * @param arrivedFromRelay the message reached this device in a wrap from a relay rather than
+         *   being sent from it: written on another device of the user's. A relay holding it is
+         *   all a tick can say then (docs/notes-to-self.md, D3 and D6).
          */
         fun of(
             recipients: List<Recipient>,
             sharedEventId: HexKey?,
             acceptedEventIds: Set<HexKey>,
             attempts: List<Attempt>,
+            arrivedFromRelay: Boolean = false,
         ): DeliveryStatus {
+            if (arrivedFromRelay && attempts.isEmpty() && recipients.isEmpty()) return Sent(confirmed = 0, total = 0)
             if (recipients.isEmpty()) {
                 return when {
                     acceptedEventIds.isNotEmpty() -> Sent(confirmed = 0, total = 0)

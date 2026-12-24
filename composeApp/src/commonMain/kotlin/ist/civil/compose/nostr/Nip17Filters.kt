@@ -57,7 +57,18 @@ object Nip17Filters {
         limit = limit,
     )
 
+    /**
+     * The inbox reaching much further back, for the notes room (docs/notes-to-self.md, Phase 0,
+     * check 6). [inbox]'s bound is right for conversations, which expire after a day by default,
+     * but it gives a new device only the newest 50 wraps a relay holds, counting every
+     * conversation -- and a note to self is kept. The relay cannot tell a note's wrap from any
+     * other, so the only way to reach old notes is to ask for more of the inbox.
+     */
+    fun history(publicKey: HexKey) = inbox(publicKey, limit = HISTORY_LIMIT)
+
     const val DEFAULT_LIMIT = 50
+
+    const val HISTORY_LIMIT = 1_000
 
     const val DEFAULT_LIVE_LIMIT = 100
 }

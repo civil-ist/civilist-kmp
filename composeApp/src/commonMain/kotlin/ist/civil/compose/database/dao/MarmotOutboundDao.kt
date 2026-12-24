@@ -2,16 +2,20 @@ package ist.civil.compose.database.dao
 
 import ist.civil.compose.database.repository.DeliveryReceiptSettingsStore
 import ist.civil.compose.database.repository.DisappearingSettingsStore
+import ist.civil.compose.database.repository.LinkPreviewSettingsStore
 import androidx.room3.Dao
 import androidx.room3.Transaction
+import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
+import com.vitorpamplona.marmot.appComponents.AccountDevicesV1
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
 import com.vitorpamplona.marmot.appComponents.AppComponentIds
 import com.vitorpamplona.marmot.appComponents.GroupProfileV1
 import com.vitorpamplona.marmot.appComponents.GroupLifecycleV1
 import com.vitorpamplona.mls.components.ComponentsList
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
+import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.MlsGroupManager
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
 import com.vitorpamplona.marmot.groups.currentGroupState
@@ -21,12 +25,15 @@ import com.vitorpamplona.marmot.mip01Groups.MarmotGroupData
 import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
 import com.vitorpamplona.marmot.protocolCore.LocalOutboundGate
 import com.vitorpamplona.mls.group.MlsGroup
+import com.vitorpamplona.mls.group.MlsGroupState
 import com.vitorpamplona.mls.messages.CommitResult
+import com.vitorpamplona.mls.messages.MlsKeyPackage
 import com.vitorpamplona.mls.tree.Credential
 import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -54,6 +61,7 @@ import ist.civil.compose.database.model.ChatMessageNostrEventRelation
 import ist.civil.compose.database.model.ChatMessageRecipient
 import ist.civil.compose.database.model.ChatRoom
 import ist.civil.compose.database.model.GiftWrapPayload
+import ist.civil.compose.database.model.GovernanceProposalStage
 import ist.civil.compose.database.model.MarmotCommitResult
 import ist.civil.compose.database.model.MarmotGroupEvent
 import ist.civil.compose.database.model.MarmotInnerEvent
@@ -64,12 +72,14 @@ import ist.civil.compose.database.model.MarmotRouting
 import ist.civil.compose.database.model.NostrEvent
 import ist.civil.compose.database.model.Participant
 import ist.civil.compose.database.model.intermdiate.LocalChatRoom
+import ist.civil.compose.database.model.types.FrostSigningStage
 import ist.civil.compose.exceptions.MarmotCommitPendingException
 import ist.civil.compose.exceptions.MarmotKeyPackageProfileException
 import ist.civil.compose.exceptions.MarmotMissingChatGroupException
 import ist.civil.compose.extensions.exporterSecret
 import ist.civil.compose.extensions.shortened
 import ist.civil.compose.extensions.toHex
+import ist.civil.compose.managers.AccountDevicesActivationResult
 import ist.civil.compose.managers.AdminFlags
 import ist.civil.compose.managers.AdminGovernance
 import ist.civil.compose.managers.ShareRefreshManager
@@ -79,6 +89,7 @@ import ist.civil.compose.managers.GovernanceGate
 import ist.civil.compose.managers.GovernanceManager
 import ist.civil.compose.managers.GovernanceMarker
 import ist.civil.compose.managers.ChronicleManager
+import ist.civil.compose.managers.CIVILIST_ORDINARY_SUPPORTED_COMPONENTS
 import ist.civil.compose.managers.MarmotGroupFactory
 import ist.civil.compose.managers.MarmotInboundManager
 import ist.civil.compose.managers.MarmotInboundManager.EPOCH_RETENTION_WINDOW
@@ -89,15 +100,25 @@ import ist.civil.compose.nostr.MarmotDelivery
 import ist.civil.compose.nostr.MarmotDirectMessage
 import ist.civil.compose.nostr.MarmotProfile
 import ist.civil.compose.nostr.Relays
+import ist.civil.compose.nostr.frost.GovernanceStatementEvent
 
 /** A queued delivery receipt lost its consent or queue row before outbound creation committed. */
 internal class DeliveryReceiptSendCancelledException : RuntimeException()
+
+/** A pre-wrapped link-preview DM raced an opt-out and must be rebuilt without its preview. */
+internal class LinkPreviewRevokedRetryException(val replacement: MarmotInnerEvent) : RuntimeException()
+
+/** A queued link-preview row was already stripped and sent cleanly. */
+internal class LinkPreviewAlreadySentException : RuntimeException()
 
 @Dao
 abstract class MarmotOutboundDao(
     private val database: CivilistDatabase
 ) {
     val logger = Logger.withTag(TAG)
+
+    @kotlin.concurrent.Volatile
+    internal var beforeMarmotEncryptTxForTest: (suspend () -> Unit)? = null
 
     /**
      * Creates the MLS group OUTSIDE the SQLite transaction (so a NIP-46 remote signer's
@@ -116,6 +137,10 @@ abstract class MarmotOutboundDao(
     ): String {
         val userPublicKey = creator.pubKey.toHexKey()
         val nostrGroupId = RandomInstance.bytes(32).toHexKey()
+        if (profile == MarmotProfile.CURRENT) {
+            database.marmotEngine.ensureRestored()
+        }
+        val engineManager = database.marmotEngine.manager
         val created = MarmotGroupFactory.create(
             creator = creator,
             roomId = nostrGroupId,
@@ -125,10 +150,10 @@ abstract class MarmotOutboundDao(
             relays = relays,
             profile = profile,
             signer = signer,
+            supportedComponents = (engineManager?.supportedComponents ?: CIVILIST_ORDINARY_SUPPORTED_COMPONENTS)
+                .filterNot { it == AppComponentIds.NOSTR_WELCOME_WRAP_KEY_V1 },
+            leafComponents = { key -> engineManager?.deviceGroups?.ownTagComponents(key).orEmpty() },
         )
-        if (profile == MarmotProfile.CURRENT) {
-            database.marmotEngine.ensureRestored()
-        }
         return runWithGateRollbackOnFailure {
             persistCreatedMlsDirectMessageChatRoom(
                 nostrGroupId = nostrGroupId,
@@ -261,20 +286,41 @@ abstract class MarmotOutboundDao(
             MarmotProfile.CURRENT -> database.marmotEngine.groupFor(localChatRoom.routingId)
         }
 
-    private suspend inline fun <T> runWithGateRollbackOnFailure(block: () -> T): T =
-        try {
-            block()
-        } catch (t: Throwable) {
-            withContext(NonCancellable) {
-                runCatching { database.marmotEngine.reconcileGateWithStore() }
+    private suspend inline fun <T> runWithGateRollbackOnFailure(crossinline block: suspend () -> T): T {
+        val engine = database.marmotEngine
+        return if (engine.isActive) {
+            engine.ensureRestored()
+            engine.withStateTransition {
+                try {
+                    block()
+                } catch (t: Throwable) {
+                    withContext(NonCancellable) {
+                        runCatching { engine.reconcileGateWithStore() }
+                    }
+                    throw t
+                } finally {
+                    withContext(NonCancellable) {
+                        database.flushPendingStateEpochCommit()
+                        database.flushPendingWalScrubIfNeeded()
+                    }
+                }
             }
-            throw t
-        } finally {
-            withContext(NonCancellable) {
-                database.flushPendingStateEpochCommit()
-                database.flushPendingWalScrubIfNeeded()
+        } else {
+            try {
+                block()
+            } catch (t: Throwable) {
+                withContext(NonCancellable) {
+                    runCatching { engine.reconcileGateWithStore() }
+                }
+                throw t
+            } finally {
+                withContext(NonCancellable) {
+                    database.flushPendingStateEpochCommit()
+                    database.flushPendingWalScrubIfNeeded()
+                }
             }
         }
+    }
 
     suspend fun inviteMemberToChatRoom(
         localChatRoom: LocalChatRoom,
@@ -437,7 +483,7 @@ abstract class MarmotOutboundDao(
             }
         )
 
-        peers.forEach { (peerPublicKey, peerKeyPackage) ->
+        val decodedKeyPackages = peers.map { (peerPublicKey, peerKeyPackage) ->
             val keyPackage = KeyPackageUtils.decodeKeyPackage(peerKeyPackage.tlsEncodedMarmotKeyPackage)
 
             val credential = keyPackage.leafNode.credential
@@ -445,11 +491,8 @@ abstract class MarmotOutboundDao(
             require(credential.identity.toHexKey() == peerPublicKey) {
                 "KeyPackage credential identity does not match memberPubKey"
             }
-            if (!MarmotGroupFactory.leafFits(mlsGroup, keyPackage)) {
-                throw MarmotKeyPackageProfileException(
-                    "${memberName(peerPublicKey)}'s key package is from an older Marmot profile; ask them to update"
-                )
-            }
+            requireLeafFits(mlsGroup, peerPublicKey, keyPackage)
+            keyPackage
         }
 
         val commitResult = when (localChatRoom.chatRoom.marmotProfile()) {
@@ -459,10 +502,20 @@ abstract class MarmotOutboundDao(
                 // for this room. Installing here rather than on a relay's OK is what
                 // docs/marmot-v2.md Phase 6 changes.
                 val manager = database.marmotEngine.groupManager
-                val staged = manager.stageAddMembers(
-                    nostrGroupId = localChatRoom.routingId,
-                    keyPackagesBytes = peers.map { (_, peerKeyPackage) -> peerKeyPackage.tlsEncodedMarmotKeyPackage },
-                )
+                val keyPackagesBytes = peers.map { (_, peerKeyPackage) -> peerKeyPackage.tlsEncodedMarmotKeyPackage }
+                val staged = if (mlsGroup.epoch == 0L && mlsGroup.members().size == 1) {
+                    val requireAccountDevices = MarmotGroupFactory.foundingRequiresAccountDevices(mlsGroup, decodedKeyPackages)
+                    manager.stageFoundingAdd(
+                        nostrGroupId = localChatRoom.routingId,
+                        keyPackagesBytes = keyPackagesBytes,
+                        requireAccountDevices = requireAccountDevices,
+                    )
+                } else {
+                    manager.stageAddMembers(
+                        nostrGroupId = localChatRoom.routingId,
+                        keyPackagesBytes = keyPackagesBytes,
+                    )
+                }
                 manager.installState(localChatRoom.routingId, staged.pendingState)
                 staged.result
             }
@@ -717,11 +770,7 @@ abstract class MarmotOutboundDao(
         // numbers. Refused here first with a reason the member can act on: in a
         // current-profile room a leaf from an older build is the one failure that
         // is theirs to fix.
-        if (!MarmotGroupFactory.leafFits(mlsGroup, keyPackage)) {
-            throw MarmotKeyPackageProfileException(
-                "${memberName(peerPublicKey)}'s key package is from an older Marmot profile; ask them to update"
-            )
-        }
+        requireLeafFits(mlsGroup, peerPublicKey, keyPackage)
 
         // Say so now, not when the Welcome eventually goes out. On the deferred path
         // that is a relay round trip away and may never happen at all, and until this
@@ -770,7 +819,16 @@ abstract class MarmotOutboundDao(
                     relays = relays,
                     installImmediately = true,
                 ) { manager, id ->
-                    manager.stageAddMember(id, peerKeyPackage.tlsEncodedMarmotKeyPackage)
+                    val live = manager.getGroup(id) ?: mlsGroup
+                    if (live.epoch == 0L) {
+                        manager.stageFoundingAdd(
+                            nostrGroupId = id,
+                            keyPackagesBytes = listOf(peerKeyPackage.tlsEncodedMarmotKeyPackage),
+                            requireAccountDevices = MarmotGroupFactory.foundingRequiresAccountDevices(live, listOf(keyPackage)),
+                        )
+                    } else {
+                        manager.stageAddMember(id, peerKeyPackage.tlsEncodedMarmotKeyPackage)
+                    }
                 }
                 result.welcomeBytes?.let { welcomeBytes ->
                     deliveryWelcome(
@@ -1244,6 +1302,92 @@ abstract class MarmotOutboundDao(
         }
     }
 
+    private suspend fun requireLeafFits(
+        mlsGroup: MlsGroup,
+        peerPublicKey: HexKey,
+        keyPackage: MlsKeyPackage,
+    ) {
+        if (!MarmotGroupFactory.leafFits(mlsGroup, keyPackage)) {
+            throw MarmotKeyPackageProfileException(
+                "${memberName(peerPublicKey)}'s key package is from an older Marmot profile or missing required features; ask them to update"
+            )
+        }
+    }
+
+    /**
+     * Makes an eligible existing current-profile room require `marmot.group.account-devices.v1`
+     * (`0x800d`). For governed rooms this opens a governance signing proposal; otherwise it
+     * publishes the gated commit directly.
+     */
+    suspend fun activateAccountDevices(localChatRoom: LocalChatRoom): AccountDevicesActivationResult =
+        runWithGateRollbackOnFailure { activateAccountDevicesTx(localChatRoom) }
+
+    @Transaction
+    open suspend fun activateAccountDevicesTx(localChatRoom: LocalChatRoom): AccountDevicesActivationResult {
+        require(localChatRoom.chatRoom.marmotProfile() == MarmotProfile.CURRENT) {
+            "Only a current-profile room can enable multi-device support"
+        }
+        require(localChatRoom.chatRoom.leftGroupAt == null) { "You have left this group" }
+        val engine = database.marmotEngine
+        val routingId = localChatRoom.routingId
+        val group = engine.groupFor(routingId)
+            ?: throw MarmotMissingChatGroupException("No live group for ${localChatRoom.chatRoom.id}")
+        require(!group.currentGroupState().isDisbanded) { "This group has been disbanded" }
+        require(group.isLocalAdmin()) { "Only an admin can enable multi-device support" }
+        engine.groupManager.accountDevicesActivationBlocker(routingId)?.let { blocker ->
+            throw IllegalStateException("Cannot enable multi-device support: $blocker")
+        }
+
+        if (GovernanceGate.isGoverned(group)) {
+            val pendingActivation = database.governanceProposalDao().getForRoom(localChatRoom.chatRoom.id).any { proposal ->
+                if (proposal.epoch != group.epoch || proposal.stage != GovernanceProposalStage.SIGNING) {
+                    return@any false
+                }
+                val session = database.frostSigningSessionDao().getSessionById(proposal.frostSigningSessionId)
+                if (session?.stage == FrostSigningStage.FAILED) {
+                    return@any false
+                }
+                val isActivationStatement = database.frostSigningSessionDao().getItems(proposal.frostSigningSessionId).any { item ->
+                    val parsed = Event.fromJsonOrNull(item.unsignedEventJson)?.let { GovernanceStatementEvent.parse(it) }
+                    parsed != null &&
+                        parsed.change.adds.isEmpty() &&
+                        parsed.change.removes.isEmpty() &&
+                        parsed.change.admins == null &&
+                        parsed.change.components.keys == setOf(ComponentsList.APP_COMPONENTS_ID)
+                }
+                if (!isActivationStatement) return@any false
+                val pendingGroup = runCatching {
+                    MlsGroup.restore(
+                        MlsGroupState.decodeTls(proposal.pendingStateHex.hexToByteArray()),
+                        MarmotGroupPolicy,
+                    )
+                }.getOrNull() ?: return@any false
+                AccountDevicesV1.isRequired(pendingGroup.extensions)
+            }
+            check(!pendingActivation) {
+                "A multi-device support proposal is already waiting for the group to sign"
+            }
+            GovernanceManager.propose(
+                database = database,
+                localChatRoom = localChatRoom,
+                userPublicKey = localChatRoom.chatRoom.userPublicKey,
+                sweepPool = false,
+                propose = GovernanceManager.enablingAccountDevices,
+            )
+            return AccountDevicesActivationResult.PROPOSED_FOR_QUORUM
+        }
+
+        if (!engine.canPrepareLocalCommit(routingId)) {
+            throw MarmotCommitPendingException(
+                "An earlier change to this room is still waiting for a relay to accept it; try again in a moment"
+            )
+        }
+        publishGatedCommit(localChatRoom) { manager, id ->
+            manager.stageRequireAccountDevices(id)
+        }
+        return AccountDevicesActivationResult.ACTIVATED
+    }
+
     /**
      * Disbands a current-profile room, as an admin.
      *
@@ -1537,24 +1681,132 @@ abstract class MarmotOutboundDao(
         mlsGroup: MlsGroup,
         marmotInnerEvent: MarmotInnerEvent,
         nostrSignerSync: NostrSignerSync
-    ): GroupEvent {
-        val preWrapped = marmotInnerEvent.directMessageRecipientPublicKey?.let { recipient ->
-            MarmotDirectMessage.wrap(
-                signer = nostrSignerSync,
-                recipientPublicKey = recipient,
-                kind = marmotInnerEvent.kind,
-                createdAt = marmotInnerEvent.createdAt.epochSeconds,
-                tags = marmotInnerEvent.tags,
-                content = marmotInnerEvent.content,
-            )
-        }
-        return encryptAndSendMarmotInnerEvent(
+    ): GroupEvent = sendWithLinkPreviewRetry(
+        marmotInnerEvent,
+        NostrSignerInternal(nostrSignerSync.keyPair),
+    ) { candidate, preWrapped ->
+        encryptAndSendMarmotInnerEvent(
             localChatRoom = localChatRoom,
             mlsGroup = mlsGroup,
-            marmotInnerEvent = marmotInnerEvent,
+            marmotInnerEvent = candidate,
             senderPublicKey = nostrSignerSync.pubKey,
             preWrappedDirectMessage = preWrapped,
         )
+    }
+
+    internal suspend fun sendWithLinkPreviewRetry(
+        marmotInnerEvent: MarmotInnerEvent,
+        signer: NostrSigner,
+        sendAttempt: suspend (candidate: MarmotInnerEvent, preWrappedDirectMessage: GiftWrapEvent?) -> GroupEvent,
+    ): GroupEvent {
+        var candidate = resolveInnerEventBeforeWrap(marmotInnerEvent, signer.pubKey)
+            ?: throw LinkPreviewAlreadySentException()
+        for (attempt in 0 until 2) {
+            val preWrapped = candidate.directMessageRecipientPublicKey?.let { recipient ->
+                MarmotDirectMessage.wrap(
+                    signer = signer,
+                    recipientPublicKey = recipient,
+                    kind = candidate.kind,
+                    createdAt = candidate.createdAt.epochSeconds,
+                    tags = candidate.tags,
+                    content = candidate.content,
+                )
+            }
+            beforeMarmotEncryptTxForTest?.invoke()
+            try {
+                return sendAttempt(candidate, preWrapped)
+            } catch (e: LinkPreviewRevokedRetryException) {
+                if (attempt == 1) throw e
+                candidate = resolveInnerEventBeforeWrap(e.replacement, signer.pubKey)
+                    ?: throw LinkPreviewAlreadySentException()
+            }
+        }
+        error("Unreachable retry exhaustion")
+    }
+
+    private suspend fun resolveInnerEventBeforeWrap(
+        marmotInnerEvent: MarmotInnerEvent,
+        senderPublicKey: HexKey,
+    ): MarmotInnerEvent? = database.withWriteTransaction {
+        resolveMarmotInnerEventForSendInTx(marmotInnerEvent, senderPublicKey)
+    }
+
+    private suspend fun resolveMarmotInnerEventForSendInTx(
+        marmotInnerEvent: MarmotInnerEvent,
+        senderPublicKey: HexKey,
+    ): MarmotInnerEvent? {
+        val settingsStore = LinkPreviewSettingsStore(database)
+        val dbRow = database.marmotInnerEventDao().getById(marmotInnerEvent.id)
+        if (dbRow == null && LinkPreviewSettingsStore.hasPreviewTag(marmotInnerEvent.tags)) {
+            val mappedId = settingsStore.lookupStrippedReplacementIdInTx(
+                scope = LinkPreviewSettingsStore.SCOPE_MARMOT,
+                userPublicKey = marmotInnerEvent.publicKey,
+                oldId = marmotInnerEvent.id,
+            )
+            val strippedRow = mappedId?.let { database.marmotInnerEventDao().getById(it) }
+            if (mappedId != null) {
+                return if (strippedRow == null || strippedRow.marmotGroupEventId != null || strippedRow.deletedAt != null) {
+                    null
+                } else {
+                    strippedRow
+                }
+            }
+            if (!settingsStore.get(senderPublicKey).generateLinkPreviews) {
+                val strippedTags = LinkPreviewSettingsStore.stripPreviewTags(marmotInnerEvent.tags)
+                val strippedId = LinkPreviewSettingsStore.strippedRumorId(
+                    pubKey = marmotInnerEvent.publicKey,
+                    createdAt = marmotInnerEvent.createdAt.epochSeconds,
+                    kind = marmotInnerEvent.kind,
+                    tags = strippedTags,
+                    content = marmotInnerEvent.content,
+                )
+                return marmotInnerEvent.copy(id = strippedId, tags = strippedTags)
+            }
+            return marmotInnerEvent
+        }
+        val current = dbRow ?: marmotInnerEvent
+        if (
+            dbRow != null &&
+            (dbRow.marmotGroupEventId != null || dbRow.deletedAt != null) &&
+            LinkPreviewSettingsStore.hasPreviewTag(dbRow.tags)
+        ) {
+            return null
+        }
+        if (
+            LinkPreviewSettingsStore.hasPreviewTag(current.tags) &&
+            !settingsStore.get(senderPublicKey).generateLinkPreviews
+        ) {
+            if (dbRow != null) {
+                val stripped = settingsStore.stripQueuedMarmotInnerEventInTx(dbRow) ?: return null
+                return if (stripped.marmotGroupEventId != null || stripped.deletedAt != null) null else stripped
+            }
+            val strippedTags = LinkPreviewSettingsStore.stripPreviewTags(current.tags)
+            val strippedId = LinkPreviewSettingsStore.strippedRumorId(
+                pubKey = current.publicKey,
+                createdAt = current.createdAt.epochSeconds,
+                kind = current.kind,
+                tags = strippedTags,
+                content = current.content,
+            )
+            return current.copy(id = strippedId, tags = strippedTags)
+        }
+        return current
+    }
+
+    private suspend fun resolveEffectiveMarmotInnerEventInTx(
+        marmotInnerEvent: MarmotInnerEvent,
+        senderPublicKey: HexKey,
+    ): MarmotInnerEvent {
+        val resolved = resolveMarmotInnerEventForSendInTx(marmotInnerEvent, senderPublicKey)
+            ?: throw LinkPreviewAlreadySentException()
+        if (
+            resolved.directMessageRecipientPublicKey != null &&
+            (resolved.id != marmotInnerEvent.id ||
+                LinkPreviewSettingsStore.hasPreviewTag(marmotInnerEvent.tags) != LinkPreviewSettingsStore.hasPreviewTag(resolved.tags))
+        ) {
+            throw LinkPreviewRevokedRetryException(resolved)
+        }
+        return resolved
     }
 
     open suspend fun encryptAndSendMarmotInnerEvent(
@@ -1601,6 +1853,11 @@ abstract class MarmotOutboundDao(
             beforeDeliveryReceiptCreation()
         }
 
+        val effectiveInnerEvent = resolveEffectiveMarmotInnerEventInTx(
+            marmotInnerEvent = marmotInnerEvent,
+            senderPublicKey = senderPublicKey,
+        )
+
         // The room's profile decides the shape of what goes into MLS and which
         // pipeline encrypts it. See docs/marmot-v2.md, Phase 2: it is the feature
         // flag for every wire change an old build cannot read, because a
@@ -1609,9 +1866,9 @@ abstract class MarmotOutboundDao(
         // room's group is the engine's, not this function's argument.
         val isCurrentProfileRoom = localChatRoom.chatRoom.marmotProfile() == MarmotProfile.CURRENT
 
-        val plainTextBytes: ByteArray = marmotInnerEvent.directMessageRecipientPublicKey?.let { recipient ->
+        val plainTextBytes: ByteArray = effectiveInnerEvent.directMessageRecipientPublicKey?.let { recipient ->
             val wrap = requireNotNull(preWrappedDirectMessage) {
-                "Direct message ${marmotInnerEvent.id} must be pre-wrapped before entering the transaction"
+                "Direct message ${effectiveInnerEvent.id} must be pre-wrapped before entering the transaction"
             }
 
             if (isCurrentProfileRoom) {
@@ -1622,7 +1879,7 @@ abstract class MarmotOutboundDao(
                     senderPublicKey = senderPublicKey,
                     recipientPublicKey = recipient,
                     wrap = wrap,
-                    createdAt = marmotInnerEvent.createdAt.epochSeconds,
+                    createdAt = effectiveInnerEvent.createdAt.epochSeconds,
                 ).encodeToPayload()
             } else {
                 // The bare wrap, signature and all: the one shape every build in a
@@ -1633,10 +1890,10 @@ abstract class MarmotOutboundDao(
             val rumor = RumorAssembler.assembleRumor<Event>(
                 pubKey = senderPublicKey,
                 ev = EventTemplate(
-                    createdAt = marmotInnerEvent.createdAt.epochSeconds,
-                    content = marmotInnerEvent.content,
-                    tags = marmotInnerEvent.tags,
-                    kind = marmotInnerEvent.kind
+                    createdAt = effectiveInnerEvent.createdAt.epochSeconds,
+                    content = effectiveInnerEvent.content,
+                    tags = effectiveInnerEvent.tags,
+                    kind = effectiveInnerEvent.kind
                 )
             )
 
@@ -1734,10 +1991,10 @@ abstract class MarmotOutboundDao(
             signature = groupEvent.sig,
         )
 
-        if (marmotInnerEvent.kind == ist.civil.compose.nostr.storedsecret.StoredSecretEvents.DEAL) {
+        if (effectiveInnerEvent.kind == ist.civil.compose.nostr.storedsecret.StoredSecretEvents.DEAL) {
             val shouldBroadcast = ist.civil.compose.managers.StoredSecretManager.fileDealTransport(
                 database = database,
-                innerEvent = marmotInnerEvent,
+                innerEvent = effectiveInnerEvent,
                 outerEvent = outerEvent,
                 outerGroupEvent = outerGroupEvent,
                 outerGroupEventId = groupEvent.id,
@@ -1747,15 +2004,15 @@ abstract class MarmotOutboundDao(
             database.nostrEventDao().upsert(outerEvent)
             database.marmotGroupEventDao().upsert(outerGroupEvent)
             database.marmotInnerEventDao().upsert(
-                marmotInnerEvent.copy(
+                effectiveInnerEvent.copy(
                     marmotGroupEventId = groupEvent.id,
                     // A direct message's plaintext is already on its ChatMessage row, which is
                     // the sender's only copy of it. A second one here would be cleartext left
                     // in a table that otherwise holds nothing but wire events.
-                    content = if (marmotInnerEvent.directMessageRecipientPublicKey != null) {
+                    content = if (effectiveInnerEvent.directMessageRecipientPublicKey != null) {
                         ""
                     } else {
-                        marmotInnerEvent.content
+                        effectiveInnerEvent.content
                     }
                 )
             )
@@ -1765,7 +2022,7 @@ abstract class MarmotOutboundDao(
         // differ -- the row is the rumor, the wire event is the wrap built around it --
         // and the wrap's id matches no ChatMessage, so this lookup comes back null. That
         // costs only the transcript linkage, not the send.
-        val chatMessageOrNull = database.chatMessageDao().getChatMessagesByMarmotInnerEventId(marmotInnerEvent.id)
+        val chatMessageOrNull = database.chatMessageDao().getChatMessagesByMarmotInnerEventId(effectiveInnerEvent.id)
 
         logger.d("chatMessageOrNull: id=${chatMessageOrNull?.id}")
 
@@ -1815,7 +2072,7 @@ abstract class MarmotOutboundDao(
             // sender (docs/delivery-receipts.md, D2 and D3).
             if (chatMessage.isUserMessage) {
                 val sender = senderPublicKey.lowercase()
-                val recipients = marmotInnerEvent.directMessageRecipientPublicKey
+                val recipients = effectiveInnerEvent.directMessageRecipientPublicKey
                     ?.let { listOf(it.lowercase()) }
                     ?: activeGroup?.members().orEmpty().mapNotNull { (_, leafNode) ->
                         (leafNode.credential as? Credential.Basic)?.identity?.toHexKey()?.lowercase()

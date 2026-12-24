@@ -4,9 +4,12 @@ import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.groups.MlsGroupStateStore
 import com.vitorpamplona.mls.codec.TlsReader
 import com.vitorpamplona.mls.codec.TlsWriter
+import com.vitorpamplona.mls.group.MlsGroupState
 import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.mls.group.RetainedEpochSecrets
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.model.MarmotRetainedEpochSecret
 import ist.civil.compose.database.model.MarmotSenderRatchet
@@ -35,6 +38,17 @@ import ist.civil.compose.extensions.toHex
  *
  * See docs/marmot-v2.md, Phase 5.
  */
+/** Raised when a persisted sender-ratchet row fails TLS decoding and cannot be safely applied. */
+internal class MalformedSenderRatchetException(
+    val routingId: String,
+) : IllegalArgumentException("Malformed sender ratchet record for $routingId")
+
+/** Raised when a persisted ChatRoom.mlsGroupState blob is non-hex or undecodable legacy TLS state. */
+internal class UnreadableMlsGroupStateException(
+    val routingId: String,
+    cause: Throwable,
+) : IllegalArgumentException("Unreadable MLS group state record for $routingId", cause)
+
 interface EngineMlsGroupStateStore : MlsGroupStateStore {
     suspend fun save(nostrGroupId: String, state: ByteArray, advanceRollbackEpoch: Boolean)
 }
@@ -79,11 +93,34 @@ class RoomMlsGroupStateStore(
         }
     }
 
-    override suspend fun load(nostrGroupId: String): ByteArray? =
-        database.chatRoomDao().getMlsGroupState(chatRoomIdFor(nostrGroupId))?.hexToByteArray()
+    override suspend fun load(nostrGroupId: String): ByteArray? {
+        val scopedCtx = coroutineContext[RoutedMlsGroupStateStore.ScopedRestoreContext]
+        return try {
+            val stateHex = database.chatRoomDao().getMlsGroupState(chatRoomIdFor(nostrGroupId)) ?: return null
+            val bytes = try {
+                stateHex.hexToByteArray().also {
+                    if (scopedCtx != null) {
+                        MlsGroupState.decodeTls(it)
+                    }
+                }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                throw UnreadableMlsGroupStateException(nostrGroupId, t)
+            }
+            scopedCtx?.recordStateLoaded(nostrGroupId)
+            bytes
+        } catch (t: Throwable) {
+            scopedCtx?.recordFailure(nostrGroupId, t)
+            throw t
+        }
+    }
 
     override suspend fun delete(nostrGroupId: String) {
         checkActive()
+        val inMemoryEvictionCtx = coroutineContext[RoutedMlsGroupStateStore.InMemoryEvictionContext]
+        if (inMemoryEvictionCtx != null && inMemoryEvictionCtx.routingId.equals(nostrGroupId, ignoreCase = true)) {
+            return
+        }
         val chatRoomId = chatRoomIdFor(nostrGroupId)
         database.withMonotonicStateAdvance {
             database.chatRoomDao().updateMlsGroupState(chatRoomId, null)
@@ -96,10 +133,12 @@ class RoomMlsGroupStateStore(
         database.scrubFreedPages()
     }
 
-    override suspend fun listGroups(): List<String> =
-        database.chatRoomDao().getChatRoomIdsWithMlsState().map { chatRoomId ->
+    override suspend fun listGroups(): List<String> {
+        coroutineContext[RoutedMlsGroupStateStore.ScopedRestoreContext]?.groupIds?.let { return it.toList() }
+        return database.chatRoomDao().getChatRoomIdsWithMlsState().map { chatRoomId ->
             database.marmotRoutingDao().activeRoutingIdFor(chatRoomId)
         }
+    }
 
     override suspend fun saveRetainedEpochs(nostrGroupId: String, retainedSecrets: List<ByteArray>) {
         checkActive()
@@ -135,21 +174,30 @@ class RoomMlsGroupStateStore(
         database.scrubFreedPages()
     }
 
-    override suspend fun loadRetainedEpochs(nostrGroupId: String): List<ByteArray> =
-        database.marmotRetainedEpochSecretDao()
-            .getMarmotRetainedEpochSecretForChatRoomId(chatRoomIdFor(nostrGroupId))
-            .sortedBy { it.epoch }
-            .map { row ->
-                val writer = TlsWriter()
-                RetainedEpochSecrets(
-                    epoch = row.epoch,
-                    senderDataSecret = row.senderDataSecret,
-                    encryptionSecret = row.encryptionSecret,
-                    leafCount = row.leafCount,
-                    exporterSecret = row.exporterSecret,
-                ).encodeTls(writer)
-                writer.toByteArray()
-            }
+    override suspend fun loadRetainedEpochs(nostrGroupId: String): List<ByteArray> {
+        val scopedCtx = coroutineContext[RoutedMlsGroupStateStore.ScopedRestoreContext]
+        return try {
+            val rows = database.marmotRetainedEpochSecretDao()
+                .getMarmotRetainedEpochSecretForChatRoomId(chatRoomIdFor(nostrGroupId))
+                .sortedBy { it.epoch }
+                .map { row ->
+                    val writer = TlsWriter()
+                    RetainedEpochSecrets(
+                        epoch = row.epoch,
+                        senderDataSecret = row.senderDataSecret,
+                        encryptionSecret = row.encryptionSecret,
+                        leafCount = row.leafCount,
+                        exporterSecret = row.exporterSecret,
+                    ).encodeTls(writer)
+                    writer.toByteArray()
+                }
+            scopedCtx?.recordRetainedLoaded(nostrGroupId, rows.size)
+            rows
+        } catch (t: Throwable) {
+            scopedCtx?.recordFailure(nostrGroupId, t)
+            throw t
+        }
+    }
 
     /**
      * The sender ratchet position as its own row, which is the whole point: a send
@@ -206,6 +254,20 @@ class RoomMlsGroupStateStore(
      * manager adopts the group, because adopting persists and would otherwise write
      * the restored state's older position over this one.
      */
-    override suspend fun loadSenderRatchet(nostrGroupId: String): ByteArray? =
-        database.marmotSenderRatchetDao().forChatRoomId(chatRoomIdFor(nostrGroupId))?.record
+    override suspend fun loadSenderRatchet(nostrGroupId: String): ByteArray? {
+        val scopedCtx = coroutineContext[RoutedMlsGroupStateStore.ScopedRestoreContext]
+        return try {
+            val bytes = database.marmotSenderRatchetDao().forChatRoomId(chatRoomIdFor(nostrGroupId))?.record
+            if (bytes != null) {
+                if (OwnSenderRatchet.decodeTlsOrNull(bytes) == null) {
+                    throw MalformedSenderRatchetException(nostrGroupId)
+                }
+            }
+            scopedCtx?.recordRatchetLoaded(nostrGroupId)
+            bytes
+        } catch (t: Throwable) {
+            scopedCtx?.recordFailure(nostrGroupId, t)
+            throw t
+        }
+    }
 }

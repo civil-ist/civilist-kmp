@@ -159,6 +159,21 @@ class ChatThreadsJvmTest {
             ) {
                 sentCalls += SentCall(text, directMessageRecipientPublicKey, threadRootEventId)
             }
+
+            // The composer sends through the overload that carries a link preview
+            // (docs/link-previews.md, Phase 5); a delegated default would skip the override above.
+            override suspend fun sendChatMessage(
+                text: String,
+                localChatRoom: LocalChatRoom,
+                messageType: Kind,
+                directMessageRecipientPublicKey: HexKey?,
+                threadRootEventId: HexKey?,
+                replyToEventId: HexKey?,
+                replyToMessageId: Long?,
+                linkPreview: ist.civil.compose.nostr.LinkPreviews.LinkPreview?,
+            ) {
+                sentCalls += SentCall(text, directMessageRecipientPublicKey, threadRootEventId)
+            }
         }
         val room = LocalChatRoom(
             chatRoom = ChatRoom(

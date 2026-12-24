@@ -150,6 +150,20 @@ class RelaysSocketManager(
         )
     }
 
+    @Throws(ist.civil.compose.exceptions.NostrPublishException::class, kotlin.coroutines.cancellation.CancellationException::class)
+    internal suspend fun publishEvent(
+        nostrEvent: ist.civil.compose.database.model.NostrEvent,
+        relays: Set<ist.civil.compose.network.dto.RelayDTO>,
+        wrapSocketSend: (suspend (suspend () -> Unit) -> Unit)?,
+    ): Flow<NostrPublishResult> {
+        logger.d("publishEvent: id=${nostrEvent.id.take(8)}… kind=${nostrEvent.kind}")
+        return relayPool.publishEvent(
+            nostrEvent = nostrEvent,
+            relays = relays,
+            wrapSocketSend = wrapSocketSend,
+        )
+    }
+
     override suspend fun reconnectAll() = relayPool.reconnectAll()
 
     fun tryConnectingToAllRelays() {
