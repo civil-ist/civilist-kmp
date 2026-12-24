@@ -7,6 +7,7 @@ import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
 import com.vitorpamplona.marmot.appComponents.AppComponentIds
+import com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2
 import com.vitorpamplona.marmot.appComponents.GroupProfileV1
 import com.vitorpamplona.marmot.appComponents.GroupLifecycleV1
 import com.vitorpamplona.mls.components.ComponentsList
@@ -74,6 +75,7 @@ import mobi.giza.compose.managers.AdminGovernance
 import mobi.giza.compose.managers.ShareRefreshManager
 import mobi.giza.compose.managers.PromotionManager
 import mobi.giza.compose.ExperimentalFeatures
+import mobi.giza.compose.nostr.media.GroupMediaPolicy
 import mobi.giza.compose.managers.GovernanceGate
 import mobi.giza.compose.managers.GovernanceManager
 import mobi.giza.compose.managers.GovernanceMarker
@@ -1224,6 +1226,45 @@ abstract class MarmotOutboundDao(
         publishGatedCommit(localChatRoom, onConfirmed = onConfirmed) { manager, id ->
             val live = manager.getGroup(id) ?: throw MarmotMissingChatGroupException("No live group for $id")
             manager.stageAppDataUpdate(id, AdminPolicyV1.COMPONENT_ID, AdminPolicyV1.ofHex(change(live.currentAdminIdentities())).encode())
+        }
+    }
+
+    /**
+     * Turns "Allow peer-to-peer files" on or off for a current-profile room this device
+     * administers: `webtorrent-v1` added to or taken off the group's media policy (`0x800b`),
+     * everything else on it kept. docs/p2p-media-webtorrent.md, D6 and Phase 7.
+     *
+     * The setting is signed group state, so the change is a commit. In a governed room it is
+     * proposed for the group's signature, as every change to such a room is, and lands when
+     * the quorum signs; anywhere else it goes through the publish gate as an admin's commit.
+     * Nothing happens when the group already says [allowed]. The policy is read again from
+     * the state the commit is built on, so a change that landed in between is kept.
+     */
+    suspend fun setPeerToPeerFiles(localChatRoom: LocalChatRoom, allowed: Boolean) =
+        runWithGateRollbackOnFailure { setPeerToPeerFilesTx(localChatRoom, allowed) }
+
+    @Transaction
+    open suspend fun setPeerToPeerFilesTx(localChatRoom: LocalChatRoom, allowed: Boolean) {
+        require(localChatRoom.chatRoom.marmotProfile() == MarmotProfile.CURRENT) { "Only a current-profile room has a media policy" }
+        val group = database.marmotEngine.groupFor(localChatRoom.routingId)
+            ?: throw MarmotMissingChatGroupException("No live group for ${localChatRoom.chatRoom.id}")
+        check(group.isLocalAdmin()) { "Only an admin can change whether this group allows peer-to-peer files" }
+        if (GroupMediaPolicy.allowsPeerToPeerFiles(group.currentGroupState().encryptedMedia) == allowed) return
+
+        if (GovernanceGate.isGoverned(group)) {
+            GovernanceManager.propose(
+                database, localChatRoom, localChatRoom.chatRoom.userPublicKey,
+                propose = GovernanceManager.peerToPeerFiles(allowed),
+            )
+            return
+        }
+
+        publishGatedCommit(localChatRoom) { manager, id ->
+            val live = manager.getGroup(id) ?: throw MarmotMissingChatGroupException("No live group for $id")
+            val policy = checkNotNull(GroupMediaPolicy.change(live.currentGroupState().encryptedMedia, allowed)) {
+                "The group already says this"
+            }
+            manager.stageAppDataUpdate(id, EncryptedMediaPolicyV2.COMPONENT_ID, policy)
         }
     }
 

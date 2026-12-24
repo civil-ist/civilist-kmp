@@ -1,5 +1,6 @@
 package mobi.giza.compose.text
 
+import com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
@@ -137,13 +138,21 @@ object ProposedEvent {
         GovernanceStatementEvent.KIND -> GovernanceStatementEvent.parse(event)?.let { statement ->
             val name = { key: HexKey -> nameOf(key) ?: key.take(8) }
             val change = statement.change
+            // The statement names a changed setting by its component and the hash of its new
+            // value, so the media policy (docs/p2p-media-webtorrent.md, D6) is named for what it
+            // governs; whether it turns peer-to-peer files on or off is the commit's, which this
+            // device has checked matches the statement before asking.
+            val mediaPolicy = change.components.containsKey(EncryptedMediaPolicyV2.COMPONENT_ID)
+            val otherSettings = change.components.keys.any { it != EncryptedMediaPolicyV2.COMPONENT_ID }
+            val membership = change.adds.isNotEmpty() || change.removes.isNotEmpty() || change.admins != null
             Summary(
-                label = "A change to who is in this group",
+                label = if (membership || change.components.isEmpty()) "A change to who is in this group" else "A change to this group's settings",
                 detail = listOfNotNull(
                     change.adds.takeIf { it.isNotEmpty() }?.joinToString(prefix = "Adds ") { name(it.account) },
                     change.removes.takeIf { it.isNotEmpty() }?.joinToString(prefix = "Removes ") { name(it) },
                     change.admins?.joinToString(prefix = "Admins afterwards: ") { name(it) },
-                    "Changes its settings".takeIf { change.components.isNotEmpty() },
+                    "Changes how files are shared".takeIf { mediaPolicy },
+                    "Changes its settings".takeIf { otherSettings },
                 ).joinToString(" · ")
             )
         } ?: Summary(label = "A change to this group that cannot be read", detail = "")

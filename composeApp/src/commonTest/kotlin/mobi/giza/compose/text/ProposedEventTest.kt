@@ -79,6 +79,27 @@ class ProposedEventTest {
         assertEquals("Removes Carol · Admins afterwards: Bob", summary.detail)
     }
 
+    /** docs/p2p-media-webtorrent.md, D6: the file setting is named, not lumped with the rest. */
+    @Test
+    fun `a change to the media policy says it is about files`() {
+        val bob = "b".repeat(64)
+        fun summary(components: Map<Int, String>) = ProposedEvent.summarize(
+            event(
+                GovernanceStatementEvent.KIND,
+                tags = GovernanceStatementEvent.assembleTags("1".repeat(64), 4, GovernanceChange(components = components), bob),
+            )
+        )
+
+        val media = summary(mapOf(0x800b to "d".repeat(64)))
+        assertEquals("A change to this group's settings", media.label)
+        assertEquals("Changes how files are shared", media.detail)
+
+        assertEquals(
+            "Changes how files are shared · Changes its settings",
+            summary(mapOf(0x800b to "d".repeat(64), 0x800c to "e".repeat(64))).detail,
+        )
+    }
+
     @Test
     fun `a wallet's kind is said as one not as a number`() {
         listOf(30331, 30334, 30337, 30355, 30363).forEach { kind ->

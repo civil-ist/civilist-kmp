@@ -38,6 +38,8 @@ import mobi.giza.compose.nostr.frost.GovernanceStatementEvent
 import mobi.giza.compose.nostr.frost.OwnCommitEvent
 import com.vitorpamplona.marmot.appComponents.GroupLifecycleV1
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
+import com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2
+import mobi.giza.compose.nostr.media.GroupMediaPolicy
 import com.vitorpamplona.mls.components.ComponentsList
 
 /**
@@ -625,6 +627,18 @@ object GovernanceManager {
         if (dictionary[GroupLifecycleV1.COMPONENT_ID] == null) {
             copy.proposeAppDataUpdate(GroupLifecycleV1.COMPONENT_ID, GroupLifecycleV1.ACTIVE.encode())
         }
+    }
+
+    /**
+     * "Allow peer-to-peer files" set to [allowed]: the group's media policy with `webtorrent-v1`
+     * added or taken off, the rest of it kept, read from the state the commit is built on.
+     * docs/p2p-media-webtorrent.md, D6.
+     */
+    fun peerToPeerFiles(allowed: Boolean): (MlsGroup) -> Unit = { group ->
+        val policy = checkNotNull(GroupMediaPolicy.change(group.currentGroupState().encryptedMedia, allowed)) {
+            "The group already says this"
+        }
+        group.proposeAppDataUpdate(EncryptedMediaPolicyV2.COMPONENT_ID, policy)
     }
 
     private suspend fun announce(database: GizaDatabase, chatRoomId: String, me: HexKey, content: String) {

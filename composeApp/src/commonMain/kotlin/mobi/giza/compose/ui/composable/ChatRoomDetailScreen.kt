@@ -135,6 +135,10 @@ import mobi.giza.compose.resources.direct_message_detail
 import mobi.giza.compose.resources.direct_message_functionality_will_be_here
 import mobi.giza.compose.resources.disappearing_messages
 import mobi.giza.compose.resources.disappearing_messages_room_supporting
+import mobi.giza.compose.resources.allow_peer_to_peer_files
+import mobi.giza.compose.resources.allow_peer_to_peer_files_supporting
+import mobi.giza.compose.resources.allow_peer_to_peer_files_supporting_signed
+import mobi.giza.compose.resources.peer_to_peer_files_changed
 import mobi.giza.compose.resources.disband_group
 import mobi.giza.compose.resources.disband_group_confirm_title
 import mobi.giza.compose.resources.disband_group_explainer
@@ -327,6 +331,7 @@ fun ChatRoomDetailScreen(
     val adminChangeRequested = stringResource(Res.string.admin_change_requested)
     val steppingDownToLeave = stringResource(Res.string.stepping_down_to_leave)
     val changeProposed = stringResource(Res.string.change_proposed)
+    val peerToPeerFilesChanged = stringResource(Res.string.peer_to_peer_files_changed)
     val stepDownRequested = stringResource(Res.string.step_down_requested)
     val adminOfferSent = stringResource(Res.string.admin_offer_sent)
     val promotionAccepted = stringResource(Res.string.promotion_accepted)
@@ -341,6 +346,14 @@ fun ChatRoomDetailScreen(
     val rotationHeldAfterRemoval = stringResource(Res.string.rotation_held_after_removal)
     val foundersInvited = stringResource(Res.string.founding_members_invited)
     val foundersHaveNoKeyPackage = stringResource(Res.string.founding_members_have_no_key_package)
+
+    // "Allow peer-to-peer files": a commit, or in a governed room a proposal for the group's
+    // signature, so what is said afterwards is which one it was. docs/p2p-media-webtorrent.md, D6.
+    val onPeerToPeerFilesChange: (ChatRoomDetailUIState.Loaded, Boolean) -> Unit = { state, allowed ->
+        chatRoomDetailViewModel.setPeerToPeerFiles(state.localChatRoom, allowed) { failure ->
+            notify(failure ?: if (state.settingsNeedGroupSignature) changeProposed else peerToPeerFilesChanged)
+        }
+    }
 
     chatRoomDetailViewModel.rotationOffer?.let { offer ->
         AlertDialog(
@@ -660,6 +673,7 @@ fun ChatRoomDetailScreen(
                                     onLeaveClicked = onLeaveClicked,
                                     onDisbandClicked = { pendingDangerAction = DangerAction.DISBAND },
                                     onDeleteClicked = { pendingDangerAction = DangerAction.DELETE },
+                                    onPeerToPeerFilesChange = onPeerToPeerFilesChange,
                                 )
                             }
 
@@ -744,6 +758,7 @@ fun ChatRoomDetailScreen(
                                     onLeaveClicked = onLeaveClicked,
                                     onDisbandClicked = { pendingDangerAction = DangerAction.DISBAND },
                                     onDeleteClicked = { pendingDangerAction = DangerAction.DELETE },
+                                    onPeerToPeerFilesChange = onPeerToPeerFilesChange,
                                     membersBetweenGovernanceAndPreferences = {
                                         membersSection(
                                             activeUserPublicKey = activeUserPublicKey,
@@ -990,6 +1005,7 @@ private fun LazyListScope.hubSections(
     onLeaveClicked: () -> Unit,
     onDisbandClicked: () -> Unit,
     onDeleteClicked: () -> Unit,
+    onPeerToPeerFilesChange: (ChatRoomDetailUIState.Loaded, Boolean) -> Unit,
     membersBetweenGovernanceAndPreferences: (LazyListScope.() -> Unit)? = null,
 ) {
     if (isMarmot) {
@@ -1428,6 +1444,34 @@ private fun LazyListScope.hubSections(
                         )
                     },
                 )
+
+                // The group's signed media policy, not this device's preference: every member
+                // reads the same answer, and only an admin changes it. docs/p2p-media-webtorrent.md, D6.
+                uiState.peerToPeerFiles?.let { allowed ->
+                    SectionDivider()
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.minimumInteractiveComponentSize().clickable(enabled = uiState.canGovern) {
+                            onPeerToPeerFilesChange(uiState, !allowed)
+                        },
+                        headlineContent = { Text(stringResource(Res.string.allow_peer_to_peer_files)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(
+                                    if (uiState.settingsNeedGroupSignature) Res.string.allow_peer_to_peer_files_supporting_signed
+                                    else Res.string.allow_peer_to_peer_files_supporting
+                                )
+                            )
+                        },
+                        trailingContent = {
+                            androidx.compose.material3.Switch(
+                                checked = allowed,
+                                onCheckedChange = null,
+                                enabled = uiState.canGovern,
+                            )
+                        },
+                    )
+                }
 
                 if (!isMarmot) {
                     SectionDivider()

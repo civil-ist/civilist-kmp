@@ -3,6 +3,9 @@ package mobi.giza.compose.managers
 import androidx.room3.Room
 import androidx.room3.useWriterConnection
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
+import mobi.giza.compose.nostr.media.GroupMediaPolicy
+import com.vitorpamplona.marmot.groups.currentGroupState
+import com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.marmot.groups.currentAdminIdentities
 import com.vitorpamplona.marmot.groups.isLocalAdmin
@@ -287,6 +290,46 @@ class GovernanceGateJvmTest {
         MarmotStandIn.storeInApp(db, user, carrier)
         assertEquals(epoch + 1, appGroup().epoch)
         assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).isEmpty())
+    }
+
+    /** docs/p2p-media-webtorrent.md, D6: the file setting is signed group state, changed as any other is. */
+    @Test
+    fun `the group signs peer-to-peer files on, and the change lands here and at Dana's alike`() = runBlocking {
+        governedRoom()
+        appIsAdmin()
+        val epoch = appGroup().epoch
+        assertFalse(GroupMediaPolicy.allowsPeerToPeerFiles(appGroup().currentGroupState().encryptedMedia))
+
+        val (proposal, signed) = appProposes(GovernanceManager.peerToPeerFiles(allowed = true))
+        val statement = assertNotNull(GovernanceStatementEvent.parse(signed))
+        assertEquals(setOf(EncryptedMediaPolicyV2.COMPONENT_ID), statement.change.components.keys, "the statement does not name the media policy")
+        assertTrue(statement.change.adds.isEmpty() && statement.change.removes.isEmpty() && statement.change.admins == null)
+        assertEquals(epoch, appGroup().epoch, "the commit was applied before it was signed")
+
+        GovernanceManager.publish(db, proposal, signed)
+        val carrier = lastCarrier()
+
+        assertEquals(epoch + 1, appGroup().epoch)
+        assertEquals(GroupMediaPolicy.withPeerToPeerFiles(null, true), appGroup().currentGroupState().encryptedMedia)
+
+        val carried = assertIs<com.vitorpamplona.marmot.GroupEventResult.ApplicationMessage>(dana.inbound.processGroupEvent(carrier))
+        val danaStatement = assertNotNull(GovernanceCarrierEvent.statementOf(Event.fromJson(carried.innerEventJson)))
+        dana.inbound.processGroupEvent(assertNotNull(mobi.giza.compose.nostr.frost.GovernanceEvents.innerCommitOf(danaStatement)))
+        assertEquals(appGroup().currentGroupState().encryptedMedia, dana.manager.getGroup(routingId)!!.currentGroupState().encryptedMedia)
+    }
+
+    @Test
+    fun `a statement that turns peer-to-peer files on cannot be passed off as a different policy`() = runBlocking<Unit> {
+        governedRoom()
+        appIsAdmin()
+        val prepared = GovernanceManager.prepare(appGroup(), routingId, GovernanceManager.peerToPeerFiles(allowed = true))
+        val other = GroupMediaPolicy.withPeerToPeerFiles(null, true).copy(
+            defaultBlobEndpoints = listOf(com.vitorpamplona.marmot.appComponents.BlobStoreEndpointV2("blossom-v1", "https://elsewhere.example/")),
+        )
+        val lying = prepared.change.copy(
+            components = mapOf(EncryptedMediaPolicyV2.COMPONENT_ID to com.vitorpamplona.crypto.sha2.sha256(other.encode()).toHexKey()),
+        )
+        assertFalse(GovernanceStatementEvent.authorises(statement(prepared.commitEvent, prepared.change, prepared.epoch), roomId, prepared.epoch, lying))
     }
 
     @Test

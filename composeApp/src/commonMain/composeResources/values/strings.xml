@@ -966,6 +966,10 @@
     <string name="show_message_text">Show message text</string>
     <string name="show_message_text_supporting">Off, a notification says only that a message arrived</string>
     <string name="mute_notifications">Mute notifications</string>
+    <string name="allow_peer_to_peer_files">Allow peer-to-peer files</string>
+    <string name="allow_peer_to_peer_files_supporting">Members send files to each other directly, and see each other\'s IP address. Off, files go through a server</string>
+    <string name="allow_peer_to_peer_files_supporting_signed">Members send files to each other directly, and see each other\'s IP address. Changing it needs the group\'s signature</string>
+    <string name="peer_to_peer_files_changed">Sent; it takes effect once a relay accepts it</string>
     <string name="mute_notifications_supporting">Unread messages are still counted</string>
     <string name="background_sync">Background sync</string>
     <string name="background_last_checked">Last checked while closed: %1$s</string>

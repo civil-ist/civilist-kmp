@@ -626,6 +626,13 @@ interface ChatRepository {
     suspend fun askToBeRepaired(localChatRoom: LocalChatRoom): String?
 
     /**
+     * Turns "Allow peer-to-peer files" on or off, as an admin: a commit, proposed for the
+     * group's signature in a governed room. Unsupported by default.
+     */
+    suspend fun setPeerToPeerFiles(localChatRoom: LocalChatRoom, allowed: Boolean): Unit =
+        throw UnsupportedOperationException("This repository cannot change a group's media policy")
+
+    /**
      * Disbands a current-profile room this device administers. Absorbing: once the
      * disband commit is applied nobody rejoins, and a replacement conversation is a
      * new group.

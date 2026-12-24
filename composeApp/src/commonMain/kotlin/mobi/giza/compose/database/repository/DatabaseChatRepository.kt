@@ -1852,6 +1852,10 @@ class DatabaseChatRepository(
         }.exceptionOrNull()?.let { it.message ?: it::class.simpleName ?: "Unknown error" }
     }
 
+    override suspend fun setPeerToPeerFiles(localChatRoom: LocalChatRoom, allowed: Boolean) {
+        database.marmotOutboundDao().setPeerToPeerFiles(localChatRoom, allowed)
+    }
+
     override suspend fun disbandChatRoom(localChatRoom: LocalChatRoom) {
         database.marmotOutboundDao().disband(localChatRoom)
     }

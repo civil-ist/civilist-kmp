@@ -230,9 +230,19 @@ honours range requests, that the URL is `https`, and that the server accepts an 
 ### D6. A Marmot group has to allow `webtorrent-v1`
 
 Receivers skip a locator kind that the group's policy does not list, so this only works in a group
-whose `allowed_locator_kinds` includes `webtorrent-v1`. Adding it is an `AppDataUpdate` to the
-policy component, committed by an admin, by the same path admin changes already take
-(`stageAppDataUpdate`). The policy's default endpoints stay Blossom ones.
+whose `allowed_locator_kinds` includes `webtorrent-v1`. That is the group's "Allow peer-to-peer
+files" setting: signed group state in the MLS GroupContext, read the same way by every member,
+never a column on one device.
+
+- **On by default.** A new current-profile group carries the policy from epoch 0, with
+  `webtorrent-v1` first and the spec's reference Blossom endpoint behind it. Epoch 0 then requires
+  `0x800b`, so a joiner's KeyPackage has to advertise it; Giza's and marmot-kmp's do. marmot-kmp
+  leaves the component out of epoch 0 by default, to match the reference implementation, so this
+  is a deliberate difference.
+- **Changed by a commit.** An `AppDataUpdate` to the policy component that adds or removes the
+  kind and keeps everything else. In a governed room the commit is proposed for the group's
+  signature, like every other change there. In any other room an admin commits it through the
+  publish gate (`stageAppDataUpdate`). The policy's default endpoints stay Blossom ones.
 
 In a group that has not allowed it, Giza sends the file to Blossom: to the sender's server for
 that chat, and failing that, to the group's first default endpoint. The composer says so before
@@ -703,7 +713,7 @@ Built on 2026-12-24, but for the worker that drains pending rows into the fetche
 - **An admin can turn on "Allow peer-to-peer files"** for a group, which proposes the policy
   component with `webtorrent-v1` added.
 
-Lifetimes built on 2026-12-24; the group-policy switch is not built.
+Built on 2026-12-24.
 
 - **`ChatAttachment.messageExpiresAt`** keeps the carrying message's expiry: the rumor's in a
   NIP-17 room, the kind-445 event's (the group's retention) in a Marmot room, and the sender's own
@@ -721,10 +731,28 @@ Lifetimes built on 2026-12-24; the group-policy switch is not built.
 A message a person deletes by hand does not yet take its attachment with it: that wants a hook
 in the delete path, not a clock.
 
+- **"Allow peer-to-peer files" is signed group state, on by default** (D6). `GroupMediaPolicy`
+  reads and changes it: whether `webtorrent-v1` is on the group's `0x800b` policy.
+  `MarmotGroupFactory` gives a new current-profile group `GroupMediaPolicy.NEW_GROUP` at epoch 0
+  while the feature flag is on, and nothing, as before, while it is off.
+- **`MarmotOutboundDao.setPeerToPeerFiles`** is the change, for an admin only. In a governed
+  room it goes through `GovernanceManager.propose` with `GovernanceManager.peerToPeerFiles`, and
+  the statement names component `0x800b` with the hash of the new policy, so a member's device
+  declines a commit that sets a different one. In any other room it is a gated commit. The policy
+  is read again from the state the commit is built on. A group with no policy gets the reference
+  one the first time it is turned on.
+- **The signing screen says it is about files.** `ProposedEvent` calls a change to `0x800b`
+  "Changes how files are shared", and a statement that only changes settings "A change to this
+  group's settings".
+- **The group's screen has the switch** in its preferences, while the feature is on and the room
+  is a current-profile one. Every member sees the group's answer; only an admin can change it. In
+  a governed room it says the change needs the group's signature, and the snackbar says
+  "Proposed" rather than "Sent".
+
 - **The composer's attach button.**
 - **The attachment in a bubble,** with its states from D13.
 - **The chat's settings:** the Blossom server picker, and the disclosure from D12.
-- **The group's settings:** the switch from Phase 7.
+- **The group's settings:** the switch from Phase 7 (built with Phase 7).
 - **The house rules:** strings from the catalogue in sentence case, 48dp targets, the four screen
   states, and motion from the scheme.
 
