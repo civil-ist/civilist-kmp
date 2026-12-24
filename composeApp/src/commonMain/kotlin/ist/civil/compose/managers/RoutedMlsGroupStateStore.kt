@@ -426,8 +426,8 @@ class RoutedMlsGroupStateStore(
             beforeLoadSenderRatchetForTest?.invoke(nostrGroupId)
             val bytes = readRoute(nostrGroupId)?.loadSenderRatchet(nostrGroupId)
             if (bytes != null) {
-                require(com.vitorpamplona.mls.group.OwnSenderRatchet.decodeTlsOrNull(bytes) != null) {
-                    "Malformed sender ratchet record for $nostrGroupId"
+                if (com.vitorpamplona.mls.group.OwnSenderRatchet.decodeTlsOrNull(bytes) == null) {
+                    throw MalformedSenderRatchetException(nostrGroupId)
                 }
             }
             scopedCtx?.recordRatchetLoaded(nostrGroupId)

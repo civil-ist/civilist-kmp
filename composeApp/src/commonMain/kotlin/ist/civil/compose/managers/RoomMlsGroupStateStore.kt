@@ -36,6 +36,11 @@ import ist.civil.compose.extensions.toHex
  *
  * See docs/marmot-v2.md, Phase 5.
  */
+/** Raised when a persisted sender-ratchet row fails TLS decoding and cannot be safely applied. */
+internal class MalformedSenderRatchetException(
+    val routingId: String,
+) : IllegalArgumentException("Malformed sender ratchet record for $routingId")
+
 interface EngineMlsGroupStateStore : MlsGroupStateStore {
     suspend fun save(nostrGroupId: String, state: ByteArray, advanceRollbackEpoch: Boolean)
 }
@@ -238,8 +243,8 @@ class RoomMlsGroupStateStore(
         return try {
             val bytes = database.marmotSenderRatchetDao().forChatRoomId(chatRoomIdFor(nostrGroupId))?.record
             if (bytes != null) {
-                require(OwnSenderRatchet.decodeTlsOrNull(bytes) != null) {
-                    "Malformed sender ratchet record for $nostrGroupId"
+                if (OwnSenderRatchet.decodeTlsOrNull(bytes) == null) {
+                    throw MalformedSenderRatchetException(nostrGroupId)
                 }
             }
             scopedCtx?.recordRatchetLoaded(nostrGroupId)

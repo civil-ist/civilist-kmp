@@ -5771,20 +5771,94 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             assertTrue(dev2.engine.groupManager.retainedExporterSecrets(routingId).any { it.contentEquals(epoch0Exporter) })
             assertContentEquals(delayedPlaintext, assertNotNull(dev2.engine.groupManager.decryptOrNull(routingId, delayedCiphertext)).content)
 
-            // (b) Malformed sender-ratchet bytes persisted in DB must fail closed on BOTH routed
-            // and non-routed RoomMlsGroupStateStore cold-start ensureRestored() calls.
+            // (b) Malformed sender-ratchet bytes on ONE room must isolate only that room while
+            // healthy rooms restore, decrypt, and subscribe cleanly on BOTH routed and non-routed
+            // engines, and in-app leaveChatRoom() must clean up the isolated room without bricking.
+            val healthyRoomId = "e5".repeat(32)
+            val healthyCreated = MarmotGroupFactory.create(
+                creator = creator,
+                roomId = healthyRoomId,
+                name = "Healthy Room Alongside Malformed",
+                description = null,
+                adminPublicKeys = listOf(owner),
+                relays = listOf("wss://relay.invalid"),
+                profile = MarmotProfile.CURRENT,
+            )
+            val healthyRoutingId = healthyCreated.routingId
+            val healthyEpoch0Bytes = healthyCreated.group.saveState().encodeTls()
+            assertTrue(SiblingRoomMaterializer.materialize(dev2.db, owner, healthyRoutingId, healthyEpoch0Bytes))
+            val healthyEpoch0Sender = MlsGroup.restore(MlsGroupState.decodeTls(healthyEpoch0Bytes), MarmotGroupPolicy)
+            val healthyDelayedPlaintext = "delayed-epoch-0-healthy-sibling".encodeToByteArray()
+            val healthyDelayedCiphertext = healthyEpoch0Sender.encrypt(healthyDelayedPlaintext)
+
+            assertNotNull(dev2.engine.groupFor(healthyRoutingId))
+            val healthyEpoch0Exporter = dev2.engine.groupManager.exporterSecret(healthyRoutingId)
+            dev2.engine.groupManager.commit(healthyRoutingId)
+            dev2.engine.groupManager.encryptForSend(healthyRoutingId, """{"kind":9,"content":"advance-healthy-ratchet"}""".encodeToByteArray())
+            val healthyExpectedGen = assertNotNull(dev2.engine.groupManager.getGroup(healthyRoutingId)!!.exportOwnSenderRatchet()).applicationGeneration
+
+            // Corrupt ONLY the first room's sender-ratchet row.
             dev2.db.marmotSenderRatchetDao().upsert(validRatchetRow.copy(record = byteArrayOf(0x01, 0x02, 0x03)))
             dev2.db.close()
             databases.remove(dev2.db)
 
             val dev3 = Device(creator, dbDir = dbDir)
-            assertTrue(runCatching { dev3.engine.ensureRestored() }.isFailure)
-            assertNull(dev3.engine.groupManager.getGroup(routingId), "routed cold-start must evict group with malformed ratchet bytes")
+            dev3.engine.ensureRestored()
+            assertNotNull(dev3.engine.groupManager.getGroup(healthyRoutingId))
+            assertEquals(
+                healthyExpectedGen,
+                assertNotNull(dev3.engine.groupManager.getGroup(healthyRoutingId)!!.exportOwnSenderRatchet()).applicationGeneration,
+            )
+            assertTrue(dev3.engine.groupManager.retainedExporterSecrets(healthyRoutingId).any { it.contentEquals(healthyEpoch0Exporter) })
+            assertContentEquals(healthyDelayedPlaintext, assertNotNull(dev3.engine.groupManager.decryptOrNull(healthyRoutingId, healthyDelayedCiphertext)).content)
+            assertTrue(dev3.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(healthyRoutingId))
+
+            assertTrue(dev3.engine.isIsolatedMalformedGroup(routingId), "routed cold-start must isolate malformed room")
+            assertNull(dev3.engine.groupManager.getGroup(routingId), "routed cold-start must evict malformed room")
+            assertNull(dev3.engine.groupFor(routingId), "groupFor must stay null for isolated malformed room")
+            assertFalse(dev3.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(routingId))
 
             val nonRoutedScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val nonRoutedEngine = MarmotEngine(database = dev3.db, scope = nonRoutedScope)
-            assertTrue(runCatching { nonRoutedEngine.ensureRestored() }.isFailure)
-            assertNull(nonRoutedEngine.groupManager.getGroup(routingId), "non-routed cold-start must evict group with malformed ratchet bytes")
+            try {
+                val nonRoutedEngine = MarmotEngine(database = dev3.db, scope = nonRoutedScope)
+                nonRoutedEngine.ensureRestored()
+                assertNotNull(nonRoutedEngine.groupManager.getGroup(healthyRoutingId))
+                assertEquals(
+                    healthyExpectedGen,
+                    assertNotNull(nonRoutedEngine.groupManager.getGroup(healthyRoutingId)!!.exportOwnSenderRatchet()).applicationGeneration,
+                )
+                assertTrue(nonRoutedEngine.isIsolatedMalformedGroup(routingId), "non-routed cold-start must isolate malformed room")
+                assertNull(nonRoutedEngine.groupManager.getGroup(routingId), "non-routed cold-start must evict malformed room")
+                assertNull(nonRoutedEngine.groupFor(routingId))
+            } finally {
+                nonRoutedScope.cancel()
+            }
+
+            // In-app leaveChatRoom() on the isolated malformed room must succeed, drop local broken state,
+            // set leftGroupAt (unlocking deletion), clear isolation, and leave healthy room intact across restart.
+            val badLocalRoom = assertNotNull(dev3.db.chatRoomDao().findChatRoomById(roomId))
+            val chatRepo = ist.civil.compose.database.repository.DatabaseChatRepository(
+                database = dev3.db,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            )
+            var leftCompleted = false
+            chatRepo.leaveChatRoom(badLocalRoom) { leftCompleted = true }
+            assertTrue(leftCompleted)
+            assertFalse(dev3.engine.isIsolatedMalformedGroup(routingId))
+            assertNotNull(assertNotNull(dev3.db.chatRoomDao().findChatRoomById(roomId)).chatRoom.leftGroupAt)
+            assertNull(dev3.db.marmotSenderRatchetDao().forChatRoomId(roomId))
+            assertNull(dev3.db.chatRoomDao().getMlsGroupState(roomId))
+
+            dev3.db.close()
+            databases.remove(dev3.db)
+            val dev4 = Device(creator, dbDir = dbDir)
+            dev4.engine.ensureRestored()
+            assertFalse(dev4.engine.store.listGroups().contains(routingId))
+            assertNotNull(dev4.engine.groupManager.getGroup(healthyRoutingId))
+            assertEquals(
+                healthyExpectedGen,
+                assertNotNull(dev4.engine.groupManager.getGroup(healthyRoutingId)!!.exportOwnSenderRatchet()).applicationGeneration,
+            )
         } finally {
             JvmKeyStore.lock()
             dbDir.deleteRecursively()

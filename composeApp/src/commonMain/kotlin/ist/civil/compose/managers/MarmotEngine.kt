@@ -413,12 +413,44 @@ class MarmotEngine(
 
     private val pendingPostRestoreQuarantinedGroupIds = linkedSetOf<HexKey>()
     private val pendingPostRestoreReloadGroupIds = linkedSetOf<HexKey>()
+    private val isolatedMalformedLock = PlatformLock()
+    private val isolatedMalformedGroupIds = linkedSetOf<HexKey>()
     @kotlin.concurrent.Volatile
     private var pendingPostRestoreSubscriptionSync: Boolean = false
 
     internal var beforeEnvelopePreparationRecheckForTest: (suspend () -> Unit)? = null
     internal var beforePostRestoreGroupReloadForTest: ((HexKey) -> Unit)? = null
     internal var beforePostRestoreSubscriptionSyncForTest: (() -> Unit)? = null
+
+    internal fun isIsolatedMalformedGroup(routingId: HexKey): Boolean = isolatedMalformedLock.withLock {
+        routingId.lowercase() in isolatedMalformedGroupIds
+    }
+
+    private fun isolateMalformedGroup(routingId: HexKey, cause: Throwable) {
+        isolatedMalformedLock.withLock {
+            isolatedMalformedGroupIds += routingId.lowercase()
+        }
+        logger.e("Isolating group $routingId due to malformed sender ratchet; healthy groups remain active", cause)
+    }
+
+    /**
+     * Drops local MLS state, retained epochs, and malformed sender-ratchet rows for an isolated
+     * group so the user can leave/delete it in-app without sending from a stale ratchet generation.
+     */
+    internal suspend fun dropIsolatedMalformedGroupState(routingId: HexKey) {
+        withStateTransitionLock {
+            if (groupManager.getGroup(routingId) != null) {
+                withContext(NonCancellable + RoutedMlsGroupStateStore.InMemoryEvictionContext(routingId)) {
+                    groupManager.removeGroupState(routingId)
+                }
+            }
+            store.delete(routingId)
+            isolatedMalformedLock.withLock {
+                isolatedMalformedGroupIds -= routingId.lowercase()
+            }
+            manager?.subscriptionManager?.syncWithGroupManager(groupManager.activeGroupIds())
+        }
+    }
 
     /**
      * Runs [block] serialized against live MLS state transitions ([processGroupEvent],
@@ -523,10 +555,10 @@ class MarmotEngine(
                         preflightWriteCompleted = true
                     }
                 }
-                restoreGroupsVerified(targetGroupIds = null)
+                restoreGroupsVerified(targetGroupIds = null, isolateMalformed = true)
                 val activeGroups = groupManager.activeGroupIds()
                 if (manager != null) {
-                    val expectedGroups = store.listGroups()
+                    val expectedGroups = store.listGroups().filterNot { isIsolatedMalformedGroup(it) }
                     check(expectedGroups.all { it in activeGroups }) {
                         "Marmot restore skipped one or more persisted groups"
                     }
@@ -556,7 +588,9 @@ class MarmotEngine(
                         preflightWriteCompleted = true
                     }
                     val activeIds = groupManager.activeGroupIds()
-                    store.listGroups().filterNotTo(pendingPostRestoreReloadGroupIds) { it in activeIds }
+                    store.listGroups().filterNotTo(pendingPostRestoreReloadGroupIds) {
+                        it in activeIds || isIsolatedMalformedGroup(it)
+                    }
                     if (pendingPostRestoreQuarantinedGroupIds.isNotEmpty() || pendingPostRestoreReloadGroupIds.isNotEmpty()) {
                         pendingPostRestoreSubscriptionSync = true
                     }
@@ -579,7 +613,11 @@ class MarmotEngine(
                             }
                             for (groupId in pendingPostRestoreReloadGroupIds.toList()) {
                                 if (groupManager.getGroup(groupId) == null) {
-                                    restoreGroupFromStore(groupId)
+                                    try {
+                                        restoreGroupFromStore(groupId)
+                                    } catch (e: MalformedSenderRatchetException) {
+                                        isolateMalformedGroup(groupId, e)
+                                    }
                                 } else {
                                     inbound.trackGroup(groupId)
                                 }
@@ -630,8 +668,14 @@ class MarmotEngine(
      * secrets for [targetGroupIds] (or every persisted group when `null`). Evicts any partially
      * loaded group on error/incompleteness so stale generations or missing recovery windows can
      * never remain active in memory.
+     *
+     * When [isolateMalformed] is true (cold-start restore), a permanently malformed sender-ratchet
+     * row isolates only that affected group while healthy groups finish restoring and syncing.
      */
-    private suspend fun restoreGroupsVerified(targetGroupIds: Set<HexKey>?) {
+    private suspend fun restoreGroupsVerified(
+        targetGroupIds: Set<HexKey>?,
+        isolateMalformed: Boolean = false,
+    ) {
         val expectedIds = targetGroupIds ?: store.listGroups().toSet()
         val restoreCtx = RoutedMlsGroupStateStore.ScopedRestoreContext(groupIds = targetGroupIds)
         var firstFailure: Throwable? = null
@@ -658,6 +702,10 @@ class MarmotEngine(
                         groupManager.removeGroupState(groupId)
                     }
                 }
+                if (isolateMalformed && groupFailure is MalformedSenderRatchetException) {
+                    isolateMalformedGroup(groupId, groupFailure)
+                    continue
+                }
                 if (firstFailure == null) {
                     firstFailure = groupFailure ?: IllegalStateException("Marmot restore incomplete for $groupId")
                 }
@@ -668,17 +716,24 @@ class MarmotEngine(
 
     private suspend fun restoreGroupFromStore(groupId: HexKey) {
         beforePostRestoreGroupReloadForTest?.invoke(groupId)
-        restoreGroupsVerified(targetGroupIds = setOf(groupId))
+        restoreGroupsVerified(targetGroupIds = setOf(groupId), isolateMalformed = false)
         inbound.trackGroup(groupId)
     }
 
     suspend fun groupFor(routingId: HexKey): MlsGroup? {
         ensureRestored()
+        if (isIsolatedMalformedGroup(routingId)) return null
         groupManager.getGroup(routingId)?.let { return it }
         return withStateTransitionLock {
+            if (isIsolatedMalformedGroup(routingId)) return@withStateTransitionLock null
             groupManager.getGroup(routingId)?.let { return@withStateTransitionLock it }
             if (store.load(routingId) == null) return@withStateTransitionLock null
-            restoreGroupFromStore(routingId)
+            try {
+                restoreGroupFromStore(routingId)
+            } catch (e: MalformedSenderRatchetException) {
+                isolateMalformedGroup(routingId, e)
+                return@withStateTransitionLock null
+            }
             groupManager.getGroup(routingId)
         }
     }

@@ -1134,6 +1134,7 @@ class LinkPreviewSendJvmTest {
                     assertTrue(optOutFinished.isCompleted, "$label: opt-out must complete once sendEVENT exits")
                     assertFalse(store.get(senderHex).generateLinkPreviews)
                 } finally {
+                    allowSendExit.complete(Unit)
                     db.linkPreviewDispatchRegistry.onOptOutAwaitingHandoffsForTest = null
                 }
             }
@@ -1319,16 +1320,14 @@ class LinkPreviewSendJvmTest {
 
             val seeded = db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests()
             assertTrue(seeded.size >= 2)
-            seeded.forEach { r ->
-                db.broadcastNostrEventRequestDao().upsert(r.copy(relayURL = relayUrl, status = BroadcastStatus.PENDING))
-            }
             val nip17Req = seeded.first { db.giftWrapPayloadDao().getByWrapNostrEventId(it.nostrEventId).isNotEmpty() }
             val marmotReq = seeded.first { db.marmotInnerEventDao().getByMarmotGroupEventId(it.nostrEventId).isNotEmpty() }
+            // Clear all seeded rows so each transport runs cleanly through the live VM one at a time.
+            db.broadcastNostrEventRequestDao().deleteUnfinishedByNostrEventIds(seeded.map { it.nostrEventId })
 
-            // Direct guard check: even after opt-out -> re-enable, a deleted request id is rejected.
-            val pausedBeforeRegister = CompletableDeferred<Long>()
-            val releaseRegister = CompletableDeferred<Unit>()
-            val exitedReqId = CompletableDeferred<Long>()
+            var pausedBeforeRegister = CompletableDeferred<Long>()
+            var releaseRegister = CompletableDeferred<Unit>()
+            var exitedReqId = CompletableDeferred<Long>()
             val sentIds = Collections.synchronizedList(mutableListOf<String>())
             val socketFactory = object : NostrSocketClientFactory {
                 override fun create(
@@ -1391,26 +1390,39 @@ class LinkPreviewSendJvmTest {
             // Start identity pumping only AFTER both deterministic hooks are installed.
             activeIdentityFlow.value = identity
 
-            // Wait until a real worker has claimed a row (PROCESSING) and paused strictly BEFORE registerLinkPreviewPublish.
-            val claimedReqId = withTimeout(10_000) { pausedBeforeRegister.await() }
-            assertEquals(BroadcastStatus.PROCESSING, db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(claimedReqId)?.status)
+            // Exercise the full stale-claimed-worker race independently for BOTH NIP-17 and Marmot.
+            val deletedReqIds = mutableListOf<Pair<String, Long>>()
+            listOf("NIP-17" to nip17Req, "Marmot" to marmotReq).forEach { (label, seedReq) ->
+                pausedBeforeRegister = CompletableDeferred()
+                releaseRegister = CompletableDeferred()
+                exitedReqId = CompletableDeferred()
+                store.setGenerate(senderHex, true)
+                val insertedReqId = db.broadcastNostrEventRequestDao().upsert(
+                    seedReq.copy(id = 0L, relayURL = relayUrl, status = BroadcastStatus.PENDING),
+                )
+                deletedReqIds += seedReq.nostrEventId to insertedReqId
 
-            // Opt out (deletes pending/processing preview broadcasts) and immediately re-enable previews.
-            store.setGenerate(senderHex, false)
-            assertEquals(emptyList(), db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests())
-            store.setGenerate(senderHex, true)
+                val claimedReqId = withTimeout(10_000) { pausedBeforeRegister.await() }
+                assertEquals(insertedReqId, claimedReqId, "$label: expected exact seeded request to be claimed")
+                assertEquals(BroadcastStatus.PROCESSING, db.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(claimedReqId)?.status)
 
-            // Release the stale claimed worker: registration MUST refuse it because its exact PROCESSING row is gone.
-            releaseRegister.complete(Unit)
-            assertEquals(claimedReqId, withTimeout(10_000) { exitedReqId.await() })
-            assertEquals(emptyList(), sentIds, "stale claimed worker must NEVER send after opt-out -> re-enable")
-            assertEquals(emptyList(), db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests())
+                // Opt out (deletes pending/processing preview broadcasts) and immediately re-enable previews.
+                store.setGenerate(senderHex, false)
+                assertEquals(emptyList(), db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests())
+                store.setGenerate(senderHex, true)
+
+                // Release the stale claimed worker: registration MUST refuse it because its exact PROCESSING row is gone.
+                releaseRegister.complete(Unit)
+                assertEquals(claimedReqId, withTimeout(10_000) { exitedReqId.await() })
+                assertEquals(emptyList(), sentIds, "$label: stale claimed worker must NEVER send after opt-out -> re-enable")
+                assertEquals(emptyList(), db.broadcastNostrEventRequestDao().getAllBroadcastNostrEventRequests())
+            }
 
             // Verify direct socket guard ALSO rejects both NIP-17 and Marmot deleted request IDs after re-enable.
-            listOf(nip17Req, marmotReq).forEach { req ->
+            deletedReqIds.forEach { (eventId, deletedReqId) ->
                 val threw = runCatching {
-                    nostrRepo.guardLinkPreviewSocketSend(req.nostrEventId, requestId = req.id) {
-                        sentIds.add("direct-${req.nostrEventId}")
+                    nostrRepo.guardLinkPreviewSocketSend(eventId, requestId = deletedReqId) {
+                        sentIds.add("direct-$eventId")
                     }
                 }.exceptionOrNull()
                 assertIs<LinkPreviewRevokedException>(threw)

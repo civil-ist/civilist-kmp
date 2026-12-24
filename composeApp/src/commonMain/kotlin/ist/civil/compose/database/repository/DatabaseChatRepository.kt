@@ -1756,6 +1756,16 @@ class DatabaseChatRepository(
         // A legacy room, or one this device holds no state for, is left the way it
         // always was: the flag, and a line.
         if (localChatRoom.chatRoom.marmotProfile() == MarmotProfile.CURRENT && localChatRoom.chatRoom.leftGroupAt == null) {
+            val engine = database.marmotEngine
+            engine.ensureRestored()
+            if (engine.isIsolatedMalformedGroup(localChatRoom.routingId)) {
+                engine.dropIsolatedMalformedGroupState(localChatRoom.routingId)
+                database.chatRoomDao().findChatRoomById(localChatRoom.chatRoom.id)?.let { fresh ->
+                    database.chatRoomDao().upsert(fresh.chatRoom.copy(leftGroupAt = Clock.System.now()))
+                }
+                onCompletion.invoke()
+                return
+            }
             database.marmotOutboundDao().leave(localChatRoom)
             onCompletion.invoke()
             return
