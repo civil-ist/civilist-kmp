@@ -192,9 +192,11 @@ The notes room reuses `ChatRoomMessagingScreen`, but a room of one has nothing t
 
 Notes are meant to be kept, so a person needs a way to remove one.
 
-- **Delete** in a note's menu writes a kind 5 rumor `["e", <rumor id>]` into the notes room, with
-  the room's policy (kind 5 is already `Written` in `DisappearingMessages.classOf`). The device
-  deletes the note right away, the same hard delete the sweeper does (disappearing-messages D6).
+- **Delete** in a note's menu writes a kind 5 rumor `["e", <rumor id>]` into the notes room;
+  `DisappearingSettingsStore.stamp` forces `DisappearingMessages.OFF` for `DeletionRequestEvent.KIND`
+  in Notes to self even when a finite room override is set, so deletion records never expire ahead
+  of earlier permanent notes. The device deletes the note right away, the same hard delete the
+  sweeper does (disappearing-messages D6).
 - Every other device that receives the kind 5 does the same delete. A deletion that arrives
   before the note does leaves a tombstone, so the note is never filed when it arrives later. The
   same applies when a restored device syncs the wrap again. This reuses `ExpiredGiftWrap`, or a
@@ -473,7 +475,8 @@ reached from a fixture, and the room works in the two-pane layout.
 ### Phase 4: delete a note
 
 - `NotesToSelf.deletionTags(rumorId)`, and the kind 5 send through the normal path. Its expiry
-  comes from `policyFor`, so it is kept as long as the notes are.
+  is forced to `Off` in the notes room even under a finite room override, so deletion records never
+  expire ahead of earlier permanent notes.
 - The receiver deletes the note through the sweeper's existing hard-delete routine, so every
   table D6 of disappearing-messages lists goes with it.
 - A rumor-id tombstone stops a note from being filed again on a later sync or a restore. A
@@ -491,8 +494,9 @@ per table, as disappearing-messages did for the sweeper).
 
 **Built.**
 
-- **Different from the plan: no tombstone keyed on the rumor id.** The kind 5 is kept like any
-  note, because its policy is the notes room's, Off by default. Its row is the record that the note
+- **Different from the plan: no tombstone keyed on the rumor id.** `DisappearingSettingsStore.stamp`
+  always stamps notes-room kind 5 records with `DisappearingMessages.OFF` even if a finite override
+  is set on the room. Its row is the record that the note
   was deleted. `NotesToSelfDeletion.deletedRumorIds` reads it back, and a device restored from the
   recovery code fetches it with the notes. There is no new table and no migration.
 - A deleted note's wraps are added to the existing `ExpiredGiftWrap` until 9999-12-31
@@ -553,7 +557,9 @@ What is built:
     view, and this was written on Linux, where the iOS target cannot be compiled. Shipping
     untested iOS code would risk breaking the iOS build.
   - Desktop has nothing to call.
-- Copying a note goes through `ClipboardExpiry.clearLater`, as `GroupSecretScreen` does.
+- Both message copy and fenced code-block copy go through `ClipboardExpiry.clearLater`
+  (process-scoped, so it still clears after immediate navigation), and note bodies omit
+  `SelectionContainer` so selection/keyboard copy cannot bypass expiry.
 - Notes never notify (Phase 2), so no text reaches the notification shade.
 - Checked: `compileDebugKotlinAndroid` and `compileKotlinJvm`. Blocking an Android screenshot is a
   device check and moves to Phase 7.
