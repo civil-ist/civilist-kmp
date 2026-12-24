@@ -8,8 +8,8 @@ import okio.Buffer
  *
  * Only containers whose metadata sits in self-describing segments a parser can skip without
  * decoding the image: JPEG's APP1 (Exif, XMP) and APP13 (IPTC) segments and its comments, and
- * PNG's eXIf and text chunks. The pixels are never touched, so the file still decodes exactly as
- * before.
+ * PNG's eXIf and text chunks, and the Exif and XMP items of a HEIF file (HEIC, AVIF). The pixels
+ * are never touched, so the file still decodes exactly as before.
  *
  * One Exif field is kept: a JPEG's orientation. A phone stores a portrait photo sideways and says
  * which way up it goes, and a photo without that is shown on its side. It says nothing about where
@@ -23,6 +23,7 @@ object MediaSanitizer {
     fun stripMetadata(bytes: ByteArray, mediaType: String): ByteArray = when (mediaType.lowercase()) {
         "image/jpeg", "image/jpg" -> runCatching { stripJpeg(bytes) }.getOrNull() ?: bytes
         "image/png" -> runCatching { stripPng(bytes) }.getOrNull() ?: bytes
+        "image/heic", "image/heif", "image/avif" -> runCatching { stripHeif(bytes) }.getOrNull() ?: bytes
         else -> bytes
     }
 
@@ -149,6 +150,169 @@ object MediaSanitizer {
         }
         return null
     }
+
+    // --- HEIF (HEIC, AVIF) ------------------------------------------------------------------
+
+    /**
+     * A HEIF file's Exif and XMP, cleared where they lie. They are items: `iinf` says which item is
+     * which, and `iloc` where each item's bytes are, as offsets into the file or into `idat`. An
+     * item cannot be cut out without moving every offset after it, so its bytes are overwritten
+     * instead, to the same length: an Exif with no fields, and XMP that is only whitespace. Every
+     * offset stays good and the image's own bytes are not touched. Its turn is `irot` and its
+     * mirror `imir`, properties of the image rather than Exif, so the photo still stands as it did.
+     *
+     * Null, and so the file goes as it is, when the boxes do not parse or an item's bytes are
+     * somewhere this does not follow: in another item, or to the end of an unnamed length.
+     */
+    private fun stripHeif(bytes: ByteArray): ByteArray? {
+        val top = boxesIn(bytes, 0, bytes.size)
+        if (top.firstOrNull()?.type != "ftyp") return null
+        val meta = top.singleOrNull { it.type == "meta" } ?: return null
+        val inMeta = boxesIn(bytes, meta.body + 4, meta.end) // meta is a full box
+        val iinf = inMeta.singleOrNull { it.type == "iinf" } ?: return null
+        val iloc = inMeta.singleOrNull { it.type == "iloc" } ?: return null
+        val idat = inMeta.singleOrNull { it.type == "idat" }
+
+        val metadataItems = itemsIn(bytes, iinf).filterValues { it.isMetadata }
+        if (metadataItems.isEmpty()) return bytes
+        val locations = locationsIn(bytes, iloc)
+        val out = bytes.copyOf()
+        for ((id, item) in metadataItems) {
+            val extents = locations[id] ?: return null
+            val ranges = extents.map { extent ->
+                val origin = when (extent.method) {
+                    0 -> 0L
+                    1 -> (idat ?: return null).body.toLong()
+                    else -> return null
+                }
+                val start = origin + extent.offset
+                if (extent.length <= 0 || start < 0 || start + extent.length > bytes.size) return null
+                start.toInt() until (start + extent.length).toInt()
+            }
+            val total = ranges.sumOf { it.last - it.first + 1 }
+            val replacement = if (item.type == "Exif") emptyExifItem(total) else ByteArray(total) { 0x20 }
+            var at = 0
+            for (range in ranges) {
+                replacement.copyInto(out, range.first, at, at + (range.last - range.first + 1))
+                at += range.last - range.first + 1
+            }
+        }
+        return out
+    }
+
+    private class Box(val type: String, val body: Int, val end: Int)
+
+    /** The boxes between [start] and [end], each with where its contents begin and where it ends. */
+    private fun boxesIn(bytes: ByteArray, start: Int, end: Int): List<Box> {
+        val boxes = mutableListOf<Box>()
+        var at = start
+        while (at + 8 <= end) {
+            var size = u32(bytes, at)
+            val type = bytes.copyOfRange(at + 4, at + 8).decodeToString()
+            var header = 8
+            if (size == 1L) {
+                size = (u32(bytes, at + 8) shl 32) or u32(bytes, at + 12)
+                header = 16
+            } else if (size == 0L) {
+                size = (end - at).toLong()
+            }
+            require(size >= header && at + size <= end) { "a box runs past its parent" }
+            boxes += Box(type, at + header, (at + size).toInt())
+            at += size.toInt()
+        }
+        return boxes
+    }
+
+    private class Item(val type: String, val contentType: String?) {
+        /** Exif, or XMP: a `mime` item whose content type is RDF/XML. */
+        val isMetadata: Boolean
+            get() = type == "Exif" || (type == "mime" && contentType?.lowercase()?.let { "rdf+xml" in it || "xmp" in it } == true)
+    }
+
+    /** `iinf`'s items, by id: version 2 and 3 `infe` entries, which are what HEIF writes. */
+    private fun itemsIn(bytes: ByteArray, iinf: Box): Map<Long, Item> {
+        val version = u(bytes, iinf.body)
+        val countSize = if (version == 0) 2 else 4
+        val entriesStart = iinf.body + 4 + countSize
+        return boxesIn(bytes, entriesStart, iinf.end).filter { it.type == "infe" }.mapNotNull { infe ->
+            val infeVersion = u(bytes, infe.body)
+            if (infeVersion < 2) return@mapNotNull null
+            var at = infe.body + 4
+            val id = if (infeVersion == 2) u16(bytes, at).toLong().also { at += 2 } else u32(bytes, at).also { at += 4 }
+            at += 2 // item_protection_index
+            val type = bytes.copyOfRange(at, at + 4).decodeToString()
+            at += 4
+            val contentType = if (type == "mime") {
+                at = skipString(bytes, at, infe.end) // item_name
+                val end = indexOfZero(bytes, at, infe.end)
+                bytes.copyOfRange(at, end).decodeToString()
+            } else {
+                null
+            }
+            id to Item(type, contentType)
+        }.toMap()
+    }
+
+    private class Extent(val method: Int, val offset: Long, val length: Long)
+
+    /** `iloc`'s extents, by item id, with the base offset folded into each. */
+    private fun locationsIn(bytes: ByteArray, iloc: Box): Map<Long, List<Extent>> {
+        val version = u(bytes, iloc.body)
+        var at = iloc.body + 4
+        val offsetSize = u(bytes, at) shr 4
+        val lengthSize = u(bytes, at) and 15
+        val baseOffsetSize = u(bytes, at + 1) shr 4
+        val indexSize = if (version == 1 || version == 2) u(bytes, at + 1) and 15 else 0
+        at += 2
+        fun read(size: Int): Long {
+            var value = 0L
+            repeat(size) { value = (value shl 8) or u(bytes, at + it).toLong() }
+            at += size
+            return value
+        }
+        val count = if (version < 2) read(2) else read(4)
+        val locations = mutableMapOf<Long, List<Extent>>()
+        repeat(count.toInt()) {
+            val id = if (version < 2) read(2) else read(4)
+            val method = if (version == 1 || version == 2) (read(2) and 15).toInt() else 0
+            read(2) // data_reference_index
+            val base = read(baseOffsetSize)
+            val extents = read(2)
+            locations[id] = List(extents.toInt()) {
+                if (indexSize > 0) read(indexSize)
+                Extent(method, base + read(offsetSize), read(lengthSize))
+            }
+            require(at <= iloc.end) { "iloc runs past its box" }
+        }
+        return locations
+    }
+
+    /**
+     * An Exif item, [length] bytes, that says nothing: the four-byte offset to its TIFF header,
+     * then a header and an IFD with no entries, then zeros to the length.
+     */
+    private fun emptyExifItem(length: Int): ByteArray {
+        val empty = byteArrayOf(
+            0, 0, 0, 0, // the TIFF header follows at once
+            0x4D, 0x4D, 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08, // "MM", 42, IFD0 at 8
+            0x00, 0x00, // no entries
+            0x00, 0x00, 0x00, 0x00, // no next IFD
+        )
+        return if (length >= empty.size) empty + ByteArray(length - empty.size) else ByteArray(length)
+    }
+
+    private fun indexOfZero(bytes: ByteArray, from: Int, end: Int): Int {
+        var at = from
+        while (at < end && bytes[at] != 0.toByte()) at++
+        return at
+    }
+
+    private fun skipString(bytes: ByteArray, from: Int, end: Int): Int = (indexOfZero(bytes, from, end) + 1).coerceAtMost(end)
+
+    private fun u16(bytes: ByteArray, at: Int) = (u(bytes, at) shl 8) or u(bytes, at + 1)
+
+    private fun u32(bytes: ByteArray, at: Int): Long =
+        (u(bytes, at).toLong() shl 24) or (u(bytes, at + 1).toLong() shl 16) or (u(bytes, at + 2).toLong() shl 8) or u(bytes, at + 3).toLong()
 
     private fun u(bytes: ByteArray, index: Int) = bytes[index].toInt() and 0xff
 }

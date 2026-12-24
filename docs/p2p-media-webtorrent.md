@@ -669,6 +669,15 @@ Built on 2026-12-24. Picking a file and starting the engine with the identity ca
   `ImageHintsOf` makes the size and preview of the photo as it is shown: where the platform's
   decoder hands over the stored pixels, as Android's does, it turns them by the orientation
   itself. `PhotoOrientationJvmTest` checks all eight turns against Skia's.
+- **HEIC, HEIF and AVIF are cleared too** (after Phase 8; before, they went with their metadata,
+  and an iPhone's photos are HEIC). Their Exif and XMP are items, found through `iinf` and
+  `iloc`, in `mdat` or in `idat`. An item cannot be cut out without moving every offset after it,
+  so its bytes are overwritten where they lie, to the same length: an Exif with no fields, and
+  XMP that is only whitespace. Nothing else in the file changes. The photo's turn is its `irot`
+  property, not Exif, so it still stands as it did. A file whose boxes do not parse, or whose
+  metadata sits somewhere this does not follow, goes as it is, as an unparseable JPEG does. Tried
+  once on an iPhone 11 HEIC: its phone model, times and XMP went, its image bytes stayed. It was
+  not decoded afterwards: there is no HEIC decoder here.
 - **`AttachmentCrypto`** wraps marmot-kmp's encrypted-media-v2 for a Marmot room, canonicalizing
   the media type first, and an AES-GCM key made for one file for a NIP-17 room.
 - **`MediaSecrets`** derives the media secret from the live group for the current epoch, and from
