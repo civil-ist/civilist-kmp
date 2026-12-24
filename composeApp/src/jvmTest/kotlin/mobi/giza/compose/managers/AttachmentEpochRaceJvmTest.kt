@@ -83,11 +83,11 @@ class AttachmentEpochRaceJvmTest {
     private val stopped = mutableListOf<String>()
 
     private val seeder = object : TorrentSeeder {
-        override suspend fun register(infoHashHex: String, sender: HexKey, members: Collection<HexKey>) = Unit
+        override suspend fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>) = Unit
         override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>) = ""
     }
 
-    private val sender = AttachmentSender(seeder, "/media", { path, bytes -> files[path] = bytes }, uploader = null, chatRepository)
+    private val sender = AttachmentSender(seeder, "/media", { path, bytes -> files[path] = bytes }, copies = null, chatRepository)
 
     private val rekeyer = AttachmentRekeyer(
         database = db,
@@ -95,7 +95,7 @@ class AttachmentEpochRaceJvmTest {
         directory = "/media",
         readFile = { files[it] },
         writeFile = { path, bytes -> files[path] = bytes },
-        upload = null,
+        copies = null,
         sweeper = AttachmentSweeper(db.chatAttachmentDao(), "/media", { files.remove(it) }, deleteBlossom = null, stopTorrent = { stopped += it }),
         groupFor = { db.marmotEngine.groupFor(it) },
     )
@@ -256,4 +256,24 @@ class AttachmentEpochRaceJvmTest {
         assertNotNull(db.marmotInnerEventDao().getById(id))
         assertNull(db.marmotInnerEventDao().getById(id)!!.marmotGroupEventId)
     }
+
+    @Test
+    fun `a file in a message still queued is not swept on its provisional times`() = runBlocking<Unit> {
+        roomWithMember()
+        val id = sendFile()
+        val dao = db.chatAttachmentDao()
+        val row = dao.getByMessage(id).single()
+        // Written with times from when it was queued, long past by the time it goes.
+        val longAgo = kotlin.time.Instant.fromEpochSeconds(1)
+        dao.setMessageExpiry(row.messageEventId, row.position, longAgo, longAgo)
+        val sweeper = AttachmentSweeper(dao, "/media", { files.remove(it) }, deleteBlossom = null, stopTorrent = { stopped += it })
+
+        sweeper.sweep(kotlin.time.Clock.System.now())
+        assertNotNull(dao.getByMessage(id).singleOrNull(), "a queued message lost its file before it went")
+        assertTrue(dao.getSeeding(kotlin.time.Clock.System.now()).any { it.messageEventId == id }, "not seeded again after a restart while queued")
+
+        sendQueued(id)
+        assertTrue(dao.getByMessage(id).single().messageExpiresAt != longAgo, "the send did not give it its real times")
+    }
 }
+

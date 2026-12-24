@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,6 +84,14 @@ class ChatMessageListViewModel(
      * Whether this person has sent a file in this chat: until they have, the composer says what
      * peer to peer costs before the picker opens (D12).
      */
+    /** [message]'s files, keyed as its reactions are: the inner event id, or the rumor's. */
+    fun attachmentsOf(message: LocalChatMessage): List<mobi.giza.compose.database.model.ChatAttachment> =
+        ChatReactions.targetEventIdFor(message.chatMessage)?.let { attachmentsByEventId[it.lowercase()] }.orEmpty()
+
+    /** Whether [message] is files with no words of its own, which have nothing to show but the files. */
+    fun isFileMessageWithoutCaption(message: LocalChatMessage): Boolean =
+        message.chatMessage.content.isBlank() && attachmentsOf(message).isNotEmpty()
+
     val hasSentAFileHere: Boolean get() = attachmentsByEventId.values.any { files -> files.any { it.isOwn } }
     var chatMessageListUIState: ChatMessageListUIState by mutableStateOf(initialChatMessageListUIState)
         private set
@@ -740,7 +749,11 @@ class ChatMessageListViewModel(
             threadRootEventId = threadRootEventId?.let { ChatThreads.normalizeEventIdOrNull(it) },
         ).takeIf { it.eventId != null || it.threadRootEventId != null }
         isSendingFile = true
-        val caption = textFieldState.text.toString().trim()
+        // The caption is taken now, and the field cleared now: an upload takes a while, and what
+        // is typed meanwhile is the next message, not this one's caption to be wiped with it.
+        val draft = textFieldState.text.toString()
+        val caption = draft.trim()
+        textFieldState.clearText()
         viewModelScope.launch(Dispatchers.IO) {
             val failure = runCatching { transfers.send(localChatRoom, file, caption, replyTo) }
                 .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else logger.w(throwable = it) { "Could not send a file" } }
@@ -748,8 +761,10 @@ class ChatMessageListViewModel(
             withContext(Dispatchers.Main) {
                 isSendingFile = false
                 if (failure == null) {
-                    textFieldState.clearText()
                     if (replyTarget != null && replyingToMessage?.chatMessage?.id == replyTarget.chatMessage.id) replyingToMessage = null
+                } else if (textFieldState.text.isEmpty()) {
+                    // Not sent: the caption comes back, unless something new was typed over it.
+                    textFieldState.setTextAndPlaceCursorAtEnd(draft)
                 }
                 onDone(failure?.let { it.message ?: it::class.simpleName ?: "Unknown error" })
             }

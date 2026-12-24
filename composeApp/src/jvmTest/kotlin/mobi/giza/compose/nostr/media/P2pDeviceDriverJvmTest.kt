@@ -144,7 +144,7 @@ class P2pDeviceDriverJvmTest {
             File(dir, torrent.name).writeBytes(file)
 
             val engine = hostEngine(relay, host, dir)
-            engine.register(torrent.infoHashHex, sender = host.pubKey.toHexKey(), members = listOf(host.pubKey.toHexKey(), device.pubKey.toHexKey()))
+            engine.register(torrent.infoHashHex, chatRoomId = "device-harness", sender = host.pubKey.toHexKey(), members = listOf(host.pubKey.toHexKey(), device.pubKey.toHexKey()))
             engine.seed(torrent.bytes, dir.absolutePath, emptyList())
 
             adb(devices[0], "reverse", "tcp:${relay.port}", "tcp:${relay.port}")

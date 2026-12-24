@@ -1407,6 +1407,12 @@ abstract class MarmotOutboundDao(
         if (GroupMediaPolicy.allowsPeerToPeerFiles(group.currentGroupState().encryptedMedia) == allowed) return
 
         if (GovernanceGate.isGoverned(group)) {
+            // One change to the setting waits for the group's signature at a time: a second
+            // tap would start a second signing session for the same epoch, and only one of
+            // them could ever land.
+            check(!mediaChangeAwaitsSignature(localChatRoom, group)) {
+                "A change to peer-to-peer files is already waiting for the group's signature"
+            }
             GovernanceManager.propose(
                 database, localChatRoom, localChatRoom.chatRoom.userPublicKey,
                 propose = GovernanceManager.peerToPeerFiles(allowed),
@@ -1421,6 +1427,26 @@ abstract class MarmotOutboundDao(
             }
             manager.stageAppDataUpdate(id, EncryptedMediaPolicyV2.COMPONENT_ID, policy)
         }
+    }
+
+    /**
+     * Whether a change to [localChatRoom]'s media policy, proposed at [group]'s epoch, is still
+     * waiting for the group's signature: a proposal whose pending state sets the media component
+     * to other than it now says.
+     */
+    private suspend fun mediaChangeAwaitsSignature(localChatRoom: LocalChatRoom, group: MlsGroup): Boolean {
+        val now = group.currentGroupState().encryptedMedia?.encode()
+        return database.governanceProposalDao().getForRoom(localChatRoom.chatRoom.id)
+            .filter { it.stage == GovernanceProposalStage.SIGNING && it.epoch == group.epoch }
+            .any { proposal ->
+                val pending = runCatching {
+                    MlsGroup.restore(
+                        MlsGroupState.decodeTls(proposal.pendingStateHex.hexToByteArray()),
+                        com.vitorpamplona.marmot.groups.MarmotGroupPolicy,
+                    ).currentGroupState().encryptedMedia?.encode()
+                }.getOrNull()
+                pending != null && !pending.contentEquals(now)
+            }
     }
 
     /**

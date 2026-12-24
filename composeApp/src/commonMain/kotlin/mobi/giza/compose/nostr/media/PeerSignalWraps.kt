@@ -93,13 +93,15 @@ object PeerSignalWraps {
  * have passed with the torrent still wanted, each round also goes to up to [othersPerRound] other
  * members of the chat, in turn, since any of them may have fetched it and be seeding. An answer
  * goes back to whoever made the offer it answers, which the router remembers when the offer
- * arrives. Only the people a torrent was registered with may offer or answer for it.
+ * arrives. Only the people a torrent was registered with may offer or answer for it, and of
+ * those, only the ones still in its chat: a caller passes the chat's members as they are now, so
+ * that someone removed from a group since stops being offered to or heard from at once.
  */
 class PeerSignalRouter(
     private val askOthersAfterSeconds: Long = ASK_OTHERS_AFTER_SECONDS,
     private val othersPerRound: Int = OTHERS_PER_ROUND,
 ) {
-    private class Torrent(val sender: HexKey, val others: List<HexKey>, val registeredAt: Long) {
+    private class Torrent(val chatRoomId: String, val sender: HexKey, val others: List<HexKey>, val registeredAt: Long) {
         var nextOther = 0
     }
 
@@ -108,33 +110,46 @@ class PeerSignalRouter(
     /** Who made each offer still waiting for its answer, and when. Bounded: by age, and by count. */
     private val offerSenders = LinkedHashMap<String, Pair<HexKey, Long>>()
 
-    /** Remembers that [infoHashHex] came from [sender] in a chat with [members] (the sender among them or not). */
-    fun register(infoHashHex: String, sender: HexKey, members: Collection<HexKey>, now: Long) {
-        torrents[infoHashHex] = Torrent(sender, members.filter { it != sender }.distinct(), now)
+    /** Remembers that [infoHashHex] came from [sender] in [chatRoomId], with [members] (the sender among them or not). */
+    fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>, now: Long) {
+        torrents[infoHashHex] = Torrent(chatRoomId, sender, members.filter { it != sender }.distinct(), now)
     }
+
+    /** The chat [infoHashHex] was registered in, whose members as they are now decide who hears of it. */
+    fun chatRoomOf(infoHashHex: String): String? = torrents[infoHashHex]?.chatRoomId
 
     fun forget(infoHashHex: String) {
         torrents.remove(infoHashHex)
     }
 
-    /** Who this round of [offerCount] offers for [infoHashHex] goes to, one offer each. */
-    fun targetsFor(infoHashHex: String, offerCount: Int, now: Long): List<HexKey> {
+    /**
+     * Who this round of [offerCount] offers for [infoHashHex] goes to, one offer each, of those
+     * still in [currentMembers] when it is given.
+     */
+    fun targetsFor(infoHashHex: String, offerCount: Int, now: Long, currentMembers: Set<HexKey>? = null): List<HexKey> {
         val torrent = torrents[infoHashHex] ?: return emptyList()
         if (offerCount <= 0) return emptyList()
-        val targets = mutableListOf(torrent.sender)
-        if (now - torrent.registeredAt >= askOthersAfterSeconds && torrent.others.isNotEmpty()) {
-            val count = minOf(othersPerRound, offerCount - 1, torrent.others.size)
+        val stillIn = { key: HexKey -> currentMembers == null || key.lowercase() in currentMembers }
+        val targets = mutableListOf<HexKey>()
+        if (stillIn(torrent.sender)) targets += torrent.sender
+        val others = torrent.others.filter(stillIn)
+        if (now - torrent.registeredAt >= askOthersAfterSeconds && others.isNotEmpty()) {
+            val count = minOf(othersPerRound, offerCount - targets.size, others.size)
             repeat(count) {
-                targets += torrent.others[torrent.nextOther % torrent.others.size]
+                targets += others[torrent.nextOther % others.size]
                 torrent.nextOther++
             }
         }
         return targets
     }
 
-    /** Whether [publicKey] may offer or answer for [infoHashHex]: the sender or a member. */
-    fun mayTalkAbout(infoHashHex: String, publicKey: HexKey): Boolean {
+    /**
+     * Whether [publicKey] may offer or answer for [infoHashHex]: its sender or a member it was
+     * registered with, and, when [currentMembers] is given, one still in the chat.
+     */
+    fun mayTalkAbout(infoHashHex: String, publicKey: HexKey, currentMembers: Set<HexKey>? = null): Boolean {
         val torrent = torrents[infoHashHex] ?: return false
+        if (currentMembers != null && publicKey.lowercase() !in currentMembers) return false
         return publicKey == torrent.sender || publicKey in torrent.others
     }
 
@@ -144,11 +159,16 @@ class PeerSignalRouter(
      * offering faster than answers go cannot grow this without end.
      */
     fun rememberOffer(offerIdHex: String, from: HexKey, now: Long) {
-        val cutoff = now - PeerSignals.LIFETIME_SECONDS
-        offerSenders.entries.removeAll { it.value.second < cutoff }
+        prune(now)
         offerSenders.remove(offerIdHex)
         offerSenders[offerIdHex] = from to now
         while (offerSenders.size > MAX_PENDING_OFFERS) offerSenders.remove(offerSenders.keys.first())
+    }
+
+    /** Forgets offers older than their signal's lifetime. */
+    fun prune(now: Long) {
+        val cutoff = now - PeerSignals.LIFETIME_SECONDS
+        offerSenders.entries.removeAll { it.value.second < cutoff }
     }
 
     /** Who to send the answer to [offerIdHex] to; forgotten once asked, since an offer has one answer. */

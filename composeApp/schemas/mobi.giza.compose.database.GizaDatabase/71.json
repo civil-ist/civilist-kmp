@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 71,
-    "identityHash": "9a6f214fc2a604f0eeee1bc6fc5978da",
+    "identityHash": "1c4a3cfa31a07fce872b7622c1ab5e7f",
     "entities": [
       {
         "tableName": "BroadcastNostrEventReceipt",
@@ -1114,6 +1114,66 @@
             "referencedColumns": [
               "id"
             ]
+          }
+        ]
+      },
+      {
+        "tableName": "MediaCleanup",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`server` TEXT NOT NULL, `ciphertextSha256` TEXT NOT NULL, `uploadKeyHex` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `nextAttemptAt` INTEGER NOT NULL, `attempts` INTEGER NOT NULL, PRIMARY KEY(`server`, `ciphertextSha256`))",
+        "fields": [
+          {
+            "fieldPath": "server",
+            "columnName": "server",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ciphertextSha256",
+            "columnName": "ciphertextSha256",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "uploadKeyHex",
+            "columnName": "uploadKeyHex",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nextAttemptAt",
+            "columnName": "nextAttemptAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "attempts",
+            "columnName": "attempts",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "server",
+            "ciphertextSha256"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_MediaCleanup_nextAttemptAt",
+            "unique": false,
+            "columnNames": [
+              "nextAttemptAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_MediaCleanup_nextAttemptAt` ON `${TABLE_NAME}` (`nextAttemptAt`)"
           }
         ]
       },
@@ -9113,7 +9173,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '9a6f214fc2a604f0eeee1bc6fc5978da')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '1c4a3cfa31a07fce872b7622c1ab5e7f')"
     ]
   }
 }

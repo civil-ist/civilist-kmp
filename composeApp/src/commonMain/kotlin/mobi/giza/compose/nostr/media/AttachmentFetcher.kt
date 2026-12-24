@@ -11,6 +11,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import mobi.giza.compose.database.dao.ChatAttachmentDao
 import mobi.giza.compose.database.model.ChatAttachment
 
@@ -78,7 +80,7 @@ class AttachmentFetcher(
         var viaTorrent = false
         var ciphertext: ByteArray? = null
         if (torrentAllowed) {
-            seeder.register(attachment.infoHash!!, context.sender, context.members)
+            seeder.register(attachment.infoHash!!, attachment.chatRoomId, context.sender, context.members)
             // From peers only. The Blossom URLs are a peer's to name, and libtorrent would fetch a
             // web seed natively, past the checks every other fetch of one goes through; they are
             // tried below, through those checks, if the torrent does not come.
@@ -113,9 +115,29 @@ class AttachmentFetcher(
             return ChatAttachment.State.UNAVAILABLE
         }
 
+        // From here a torrent may be seeding for this attachment; if anything fails before the row
+        // says so, it is stopped, so nothing seeds what no row will ever end.
+        var seeding = viaTorrent
+        try {
+            return finish(attachment, context, ciphertext, viaTorrent, torrentAllowed) { seeding = true }
+        } catch (e: Throwable) {
+            if (seeding) withContext(NonCancellable) { attachment.infoHash?.let { runCatching { seeder.unseed(it) } } }
+            throw e
+        }
+    }
+
+    private suspend fun finish(
+        attachment: ChatAttachment,
+        context: FetchContext,
+        ciphertext: ByteArray,
+        viaTorrent: Boolean,
+        torrentAllowed: Boolean,
+        startedSeeding: () -> Unit,
+    ): ChatAttachment.State {
         val plaintext = decrypt(ciphertext, attachment, context.keys)
         if (plaintext == null) {
             attachments.setState(attachment.messageEventId, attachment.position, ChatAttachment.State.FAILED, null)
+            if (viaTorrent) attachment.infoHash?.let { seeder.unseed(it) }
             return ChatAttachment.State.FAILED
         }
 
@@ -123,27 +145,36 @@ class AttachmentFetcher(
         writeFile(path, plaintext)
 
         // Serve it on. A torrent fetched is already being seeded; one that came from Blossom is
-        // seeded when rebuilding it gives the infohash the message named.
+        // seeded when rebuilding it gives the infohash the message named, with no web seed: the
+        // URLs are a peer's to name, and libtorrent would fetch them past the checks (D5).
         var seeding = viaTorrent
         if (!viaTorrent && torrentAllowed) {
             val rebuilt = Torrents.build(ciphertext, sha256(ciphertext))
             if (rebuilt.infoHashHex == attachment.infoHash) {
                 writeFile("$directory/${rebuilt.name}", ciphertext)
-                seeder.seed(rebuilt.bytes, directory, blossomUrls)
+                seeder.seed(rebuilt.bytes, directory, emptyList())
+                startedSeeding()
                 seeding = true
             }
         }
-        attachments.upsert(
-            attachment.copy(
-                state = ChatAttachment.State.AVAILABLE,
-                localPath = path,
-                seedingEndsAt = if (seeding) {
-                    Instant.fromEpochSeconds(MediaLifetimes.seedingEndsAt(now().epochSeconds, context.messageExpiresAt?.epochSeconds))
-                } else {
-                    null
-                },
-            ),
+        val recorded = attachments.markFetched(
+            messageEventId = attachment.messageEventId,
+            position = attachment.position,
+            localPath = path,
+            seedingEndsAt = if (seeding) {
+                Instant.fromEpochSeconds(MediaLifetimes.seedingEndsAt(now().epochSeconds, context.messageExpiresAt?.epochSeconds))
+            } else {
+                null
+            },
+            state = ChatAttachment.State.AVAILABLE,
         )
+        if (recorded == 0) {
+            // Deleted, or expired and swept, while it was fetched. Nothing is put back: the torrent
+            // stops, and its files, which no row names now, go to the orphan sweep once this
+            // fetch lets go of them. Not deleted here, since another chat may have the same file.
+            if (seeding) attachment.infoHash?.let { seeder.unseed(it) }
+            return ChatAttachment.State.UNAVAILABLE
+        }
         return ChatAttachment.State.AVAILABLE
     }
 

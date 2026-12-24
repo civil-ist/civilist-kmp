@@ -32,13 +32,16 @@ class AttachmentReceivingJvmTest {
     private class Seeder : TorrentSeeder {
         val seeded = mutableListOf<ByteArray>()
         val registered = mutableListOf<String>()
-        override suspend fun register(infoHashHex: String, sender: HexKey, members: Collection<HexKey>) { registered += infoHashHex }
+        override suspend fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>) { registered += infoHashHex }
         override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String { seeded += torrentFile; return "" }
+        val unseeded = mutableListOf<String>()
+        override suspend fun unseed(infoHashHex: String) { unseeded += infoHashHex }
     }
 
-    private class Attachments : ChatAttachmentDao {
+    /** Holds [recorded] as the database would, the rows a fetch then finishes. */
+    private class Attachments(vararg recorded: ChatAttachment) : ChatAttachmentDao {
         val states = mutableListOf<ChatAttachment.State>()
-        val rows = mutableListOf<ChatAttachment>()
+        val rows = recorded.toMutableList()
         override fun observeByChatRoomId(chatRoomId: String): Flow<List<ChatAttachment>> = emptyFlow()
         override fun observeByState(state: ChatAttachment.State): Flow<List<ChatAttachment>> = emptyFlow()
         override suspend fun requeueUnavailable() = 0
@@ -64,6 +67,16 @@ class AttachmentReceivingJvmTest {
         override suspend fun upsert(attachment: ChatAttachment) { rows += attachment }
         override suspend fun insertIfAbsent(attachment: ChatAttachment) { if (rows.none { it.messageEventId == attachment.messageEventId && it.position == attachment.position }) rows += attachment }
         override suspend fun setState(messageEventId: HexKey, position: Int, state: ChatAttachment.State, localPath: String?) { states += state }
+
+        /** Rows deleted, or begun to be, while a fetch ran: the database's update finds nothing. */
+        val gone = mutableSetOf<Pair<HexKey, Int>>()
+        override suspend fun markFetched(messageEventId: HexKey, position: Int, localPath: String, seedingEndsAt: Instant?, state: ChatAttachment.State): Int {
+            if (messageEventId to position in gone) return 0
+            val row = rows.firstOrNull { it.messageEventId == messageEventId && it.position == position } ?: return 0
+            rows.removeAll { it.messageEventId == messageEventId && it.position == position }
+            rows += row.copy(state = state, localPath = localPath, seedingEndsAt = seedingEndsAt)
+            return 1
+        }
         override suspend fun stopSeeding(messageEventId: HexKey, position: Int) = Unit
         override suspend fun deleteByMessage(messageEventId: HexKey) = 0
     }
@@ -127,7 +140,7 @@ class AttachmentReceivingJvmTest {
     @Test
     fun `fetched over the torrent, checked, and opened under the epoch before the message's`() = runBlocking {
         val (record, ciphertext) = groupAttachment()
-        val seeder = Seeder(); val attachments = Attachments()
+        val seeder = Seeder(); val attachments = Attachments(record)
         val state = fetcher(seeder, attachments, torrent = { files["/media/${record.ciphertextSha256}"] = ciphertext }, http = { null })
             .fetch(record, context(AttachmentKeys.Group(listOf(ByteArray(32), secret))))
 
@@ -142,7 +155,7 @@ class AttachmentReceivingJvmTest {
     @Test
     fun `no peer in time falls back to Blossom, and the file is then seeded as the same torrent`() = runBlocking {
         val (record, ciphertext) = groupAttachment()
-        val seeder = Seeder(); val attachments = Attachments()
+        val seeder = Seeder(); val attachments = Attachments(record)
         val state = fetcher(seeder, attachments, torrent = { awaitCancellation() }, http = { url -> ciphertext.takeIf { url == record.blossomUrl } })
             .fetch(record, context(AttachmentKeys.Group(listOf(secret))))
 
@@ -154,11 +167,11 @@ class AttachmentReceivingJvmTest {
     @Test
     fun `bytes that do not hash right are unavailable, and bytes that do not open have failed`() = runBlocking {
         val (record, ciphertext) = groupAttachment()
-        val unavailable = fetcher(Seeder(), Attachments(), torrent = { awaitCancellation() }, http = { ByteArray(10) })
+        val unavailable = fetcher(Seeder(), Attachments(record), torrent = { awaitCancellation() }, http = { ByteArray(10) })
             .fetch(record, context(AttachmentKeys.Group(listOf(secret))))
         assertEquals(ChatAttachment.State.UNAVAILABLE, unavailable)
 
-        val failed = fetcher(Seeder(), Attachments(), torrent = { awaitCancellation() }, http = { ciphertext })
+        val failed = fetcher(Seeder(), Attachments(record), torrent = { awaitCancellation() }, http = { ciphertext })
             .fetch(record, context(AttachmentKeys.Group(listOf(ByteArray(32)))))
         assertEquals(ChatAttachment.State.FAILED, failed)
     }
@@ -167,7 +180,7 @@ class AttachmentReceivingJvmTest {
     fun `a locator kind the group does not allow is never tried`() = runBlocking {
         val (record, ciphertext) = groupAttachment()
         var torrentTried = false
-        val state = fetcher(Seeder(), Attachments(), torrent = { torrentTried = true }, http = { ciphertext })
+        val state = fetcher(Seeder(), Attachments(record), torrent = { torrentTried = true }, http = { ciphertext })
             .fetch(record, context(AttachmentKeys.Group(listOf(secret)), allowed = setOf(MediaLocators.BLOSSOM_V1)))
         assertEquals(ChatAttachment.State.AVAILABLE, state)
         assertTrue(!torrentTried)
@@ -191,7 +204,7 @@ class AttachmentReceivingJvmTest {
     @Test
     fun `a torrent that fails falls back to Blossom - gives libtorrent no web seeds - and is stopped`() = runBlocking {
         val (record, ciphertext) = groupAttachment()
-        val seeder = Seeder(); val attachments = Attachments()
+        val seeder = Seeder(); val attachments = Attachments(record)
         val seedsGiven = mutableListOf<List<String>>()
         val stopped = mutableListOf<String>()
         val state = AttachmentFetcher(
@@ -223,7 +236,7 @@ class AttachmentReceivingJvmTest {
             readFile = { files[it] },
             writeFile = { path, bytes -> files[path] = bytes },
             directory = "/media",
-            attachments = Attachments(),
+            attachments = Attachments(record),
             torrentTimeout = 100.milliseconds,
             now = { sentAt },
             stopTorrent = { stopped += it },
@@ -232,4 +245,20 @@ class AttachmentReceivingJvmTest {
         assertEquals(ChatAttachment.State.UNAVAILABLE, state)
         assertEquals(listOf(record.infoHash), stopped)
     }
+
+    @Test
+    fun `a fetch that finishes after its attachment was deleted puts nothing back`() = runBlocking {
+        val (record, ciphertext) = groupAttachment()
+        val seeder = Seeder(); val attachments = Attachments(record)
+        attachments.gone += record.messageEventId to record.position
+        attachments.rows.clear()
+
+        val state = fetcher(seeder, attachments, torrent = { files["/media/${record.ciphertextSha256}"] = ciphertext }, http = { null })
+            .fetch(record, context(AttachmentKeys.Group(listOf(secret))))
+
+        assertEquals(ChatAttachment.State.UNAVAILABLE, state)
+        assertTrue(attachments.rows.isEmpty(), "the deleted attachment came back")
+        assertEquals(listOf(record.infoHash), seeder.unseeded, "a torrent for a deleted attachment is still seeded")
+    }
 }
+

@@ -100,14 +100,14 @@ class P2pTransferDeviceRole {
             when (role) {
                 "seed" -> {
                     File(directory, torrent.name).writeBytes(file)
-                    engine.register(torrent.infoHashHex, sender = myKey, members = listOf(myKey, peer))
+                    engine.register(torrent.infoHashHex, chatRoomId = "device-harness", sender = myKey, members = listOf(myKey, peer))
                     engine.seed(torrent.bytes, directory.absolutePath, emptyList())
                     delay(args.getString("p2pSeconds")!!.toLong().seconds)
                 }
                 "fetch" -> {
                     val infoHash = args.getString("p2pInfoHash")!!
                     assertEquals(torrent.infoHashHex, infoHash, "the driver and this device made different files")
-                    engine.register(infoHash, sender = peer, members = listOf(peer, myKey))
+                    engine.register(infoHash, chatRoomId = "device-harness", sender = peer, members = listOf(peer, myKey))
                     try {
                         withTimeout(args.getString("p2pSeconds")!!.toLong().seconds) { engine.fetch(infoHash, directory.absolutePath, emptyList()) }
                     } catch (_: TimeoutCancellationException) {

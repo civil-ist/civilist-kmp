@@ -13,6 +13,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
@@ -75,6 +78,10 @@ class TorrentStoppedException(val infoHashHex: String) : IllegalStateException("
  * The session finds peers only through WebRTC, signalled by the [trackerUrl] that every torrent
  * names: the DHT, local peer discovery, UPnP and NAT-PMP are off. libtorrent is driven from one
  * coroutine that waits on its alert queue, and every other call is made from the IO dispatcher.
+ *
+ * libtorrent-kmp forbids closing the session while any other call on it is running, so every call
+ * goes through [native]: [close] shuts that door, waits for the calls already through it, stops
+ * the alert coroutine, fails every fetch still waiting, and only then closes the session.
  */
 class LibtorrentTransport(
     private val trackerUrl: String,
@@ -105,6 +112,24 @@ class LibtorrentTransport(
     private val caps = mutableMapOf<String, Long>()
     private val finished = mutableMapOf<String, CompletableDeferred<Unit>>()
     private val alerts: Job = scope.launch(Dispatchers.IO) { pumpAlerts() }
+
+    /** Calls on [session] under way, and whether [close] has shut the door on new ones. */
+    private val gate = Mutex()
+    private var closed = false
+    private val inFlight = MutableStateFlow(0)
+
+    /** Runs [block] on the session, on the IO dispatcher, unless the transport is closing. */
+    private suspend fun <T> native(block: () -> T): T {
+        gate.withLock {
+            if (closed) throw TorrentStoppedException("session")
+            inFlight.value += 1
+        }
+        try {
+            return withContext(Dispatchers.IO) { block() }
+        } finally {
+            withContext(NonCancellable) { gate.withLock { inFlight.value -= 1 } }
+        }
+    }
 
     private suspend fun pumpAlerts() {
         // The pump's own job, not [scope]: close() cancels this coroutine and joins it, and the
@@ -141,6 +166,7 @@ class LibtorrentTransport(
      */
     private suspend fun refuseIfTooLarge(infoHash: String): Boolean {
         val cap = mutex.withLock { caps[infoHash] } ?: return false
+        // On the alert coroutine, which close() joins before it closes the session.
         val size = session.findTorrent(InfoHash.fromHex(infoHash))?.use { it.status().totalWanted } ?: return false
         if (size <= cap) return false
         mutex.withLock {
@@ -152,7 +178,7 @@ class LibtorrentTransport(
     }
 
     override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String =
-        withContext(Dispatchers.IO) {
+        native {
             AddTorrentParams.fromTorrentBytes(torrentFile).use { params ->
                 params.savePath = directory
                 params.flags = TorrentFlags.Default
@@ -170,7 +196,7 @@ class LibtorrentTransport(
         // own, or fetched before -- is done; one still arriving is awaited where it is.
         // One step, so two fetches of one torrent cannot both find it missing and both add it.
         val done = adding.withLock {
-            val existing = withContext(Dispatchers.IO) {
+            val existing = native {
                 session.findTorrent(InfoHash.fromHex(infoHashHex))?.use { it.status().isSeeding }
             }
             if (existing == true) return
@@ -180,7 +206,7 @@ class LibtorrentTransport(
                 finished.getOrPut(infoHashHex) { CompletableDeferred() }
             }
             if (existing == null) {
-                withContext(Dispatchers.IO) {
+                native {
                     AddTorrentParams.fromMagnet(Torrents.magnetUri(infoHash)).use { params ->
                         params.savePath = directory
                         params.flags = TorrentFlags.Default
@@ -200,12 +226,12 @@ class LibtorrentTransport(
             caps.remove(infoHashHex)
             finished.remove(infoHashHex)
         }?.completeExceptionally(TorrentStoppedException(infoHashHex))
-        withContext(Dispatchers.IO) {
+        native {
             session.findTorrent(InfoHash.fromHex(infoHashHex))?.use { session.removeTorrent(it, deleteFiles) }
         }
     }
 
-    override suspend fun status(): List<TorrentProgress> = withContext(Dispatchers.IO) {
+    override suspend fun status(): List<TorrentProgress> = native {
         session.torrents().map { handle ->
             handle.use {
                 val status = it.status()
@@ -221,8 +247,19 @@ class LibtorrentTransport(
     }
 
     override suspend fun close() {
-        alerts.cancelAndJoin()
-        withContext(Dispatchers.IO) { session.close() }
+        withContext(NonCancellable) {
+            val first = gate.withLock { if (closed) false else { closed = true; true } }
+            if (!first) return@withContext
+            inFlight.first { it == 0 }
+            alerts.cancelAndJoin()
+            // Nothing will finish a fetch now: each one waiting is told so, not left suspended.
+            val waiting = mutex.withLock {
+                caps.clear()
+                finished.toMap().also { finished.clear() }
+            }
+            waiting.forEach { (infoHash, done) -> done.completeExceptionally(TorrentStoppedException(infoHash)) }
+            withContext(Dispatchers.IO) { session.close() }
+        }
     }
 
     private companion object {

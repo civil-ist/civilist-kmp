@@ -11,8 +11,8 @@ import kotlinx.coroutines.sync.withLock
 
 /** What sending needs of the engine: register who may talk about a torrent, and seed it. */
 interface TorrentSeeder {
-    /** Remembers that [infoHashHex] came from [sender] in a chat with [members] (D4). */
-    suspend fun register(infoHashHex: String, sender: HexKey, members: Collection<HexKey>)
+    /** Remembers that [infoHashHex] came from [sender] in [chatRoomId], with [members] (D4). */
+    suspend fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>)
 
     /** Seeds [torrentFile] from [directory], which holds its ciphertext. Returns the infohash. */
     suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String
@@ -36,10 +36,12 @@ class MediaTransferEngine(
     private val scope: CoroutineScope,
     private val stunServer: String? = null,
     private val now: () -> Long = { kotlin.time.Clock.System.now().epochSeconds },
+    /** A chat's members as they are now, for the relay to check each signal against. */
+    currentMembers: suspend (chatRoomId: String) -> Set<HexKey>? = { null },
 ) : TorrentSeeder {
 
     private val router = PeerSignalRouter()
-    private val relay = NostrPeerSignalRelay(signer, router, publisher, now)
+    private val relay = NostrPeerSignalRelay(signer, router, publisher, now, currentMembers)
     private val tracker = LoopbackTracker(relay)
     private val mutex = Mutex()
     private var transport: LibtorrentTransport? = null
@@ -61,8 +63,8 @@ class MediaTransferEngine(
         tracker.stop()
     }
 
-    override suspend fun register(infoHashHex: String, sender: HexKey, members: Collection<HexKey>) {
-        router.register(infoHashHex, sender, members, now())
+    override suspend fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>) {
+        router.register(infoHashHex, chatRoomId, sender, members, now())
     }
 
     override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String =
@@ -75,7 +77,7 @@ class MediaTransferEngine(
 
     suspend fun stopTorrent(infoHashHex: String, deleteFiles: Boolean) {
         transport?.stop(infoHashHex, deleteFiles)
-        router.forget(infoHashHex)
+        relay.forget(infoHashHex)
     }
 
     suspend fun status(): List<TorrentProgress> = transport?.status().orEmpty()

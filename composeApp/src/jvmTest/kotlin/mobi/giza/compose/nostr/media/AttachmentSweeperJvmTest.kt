@@ -40,6 +40,7 @@ class AttachmentSweeperJvmTest {
         deleteFile = { deleted += it },
         deleteBlossom = { server, hash, key -> blossomDeletes += Triple(server, hash, key); true },
         stopTorrent = if (withEngine) { infoHash -> stopped += infoHash } else null,
+        cleanups = db.mediaCleanupDao(),
     )
 
     private suspend fun room() {
@@ -193,21 +194,66 @@ class AttachmentSweeperJvmTest {
     }
 
     @Test
-    fun `a server that refuses the delete is asked again - and then let go`() = runBlocking {
+    fun `a server that refuses the delete keeps the key - and is asked again for as long as it takes`() = runBlocking {
         room()
         val gone = attachment('e', own = true, expires = now, seedingEnds = null)
         db.chatAttachmentDao().upsert(gone)
+        var refuse = true
         var asked = 0
-        val refusing = AttachmentSweeper(db.chatAttachmentDao(), "/media", { deleted += it }, { _, _, _ -> asked++; false }, null)
+        val refusing = AttachmentSweeper(
+            db.chatAttachmentDao(), "/media", { deleted += it }, { _, _, _ -> asked++; !refuse }, null,
+            cleanups = db.mediaCleanupDao(),
+        )
 
         refusing.sweep(now)
-        assertEquals(1, db.chatAttachmentDao().getByMessage(gone.messageEventId).size, "gave up on the copy at once")
-        assertTrue(deleted.contains("/media/files/e"), "the plaintext waited on the server")
+        assertTrue(db.chatAttachmentDao().getByMessage(gone.messageEventId).isEmpty(), "the row waited on the server")
+        assertTrue(deleted.contains("/media/files/e"))
+        val kept = db.mediaCleanupDao().getAll().single()
+        assertEquals(gone.blossomUploadKeyHex, kept.uploadKeyHex, "the key that can delete the copy went with the row")
 
-        refusing.sweep(now + kotlin.time.Duration.parse("1d"))
+        // Further apart each time, and never given up.
+        refusing.sweep(now + kotlin.time.Duration.parse("30m"))
+        assertEquals(1, asked, "asked again before its time")
+        refusing.sweep(now + kotlin.time.Duration.parse("1h"))
         assertEquals(2, asked)
-        refusing.sweep(now + kotlin.time.Duration.parse("8d"))
-        assertTrue(db.chatAttachmentDao().getByMessage(gone.messageEventId).isEmpty(), "asked for ever")
+        refusing.sweep(now + kotlin.time.Duration.parse("60d"))
+        assertEquals(3, asked)
+        assertEquals(3, db.mediaCleanupDao().getAll().single().attempts)
+
+        refuse = false
+        refusing.sweep(now + kotlin.time.Duration.parse("90d"))
+        assertTrue(db.mediaCleanupDao().getAll().isEmpty())
+    }
+
+    @Test
+    fun `with nowhere to keep the key - the row stays and is asked again`() = runBlocking {
+        room()
+        val gone = attachment('e', own = true, expires = now, seedingEnds = null)
+        db.chatAttachmentDao().upsert(gone)
+        val refusing = AttachmentSweeper(db.chatAttachmentDao(), "/media", { deleted += it }, { _, _, _ -> false }, null)
+
+        refusing.sweep(now)
+        refusing.sweep(now + kotlin.time.Duration.parse("365d"))
+        assertEquals(1, db.chatAttachmentDao().getByMessage(gone.messageEventId).size, "the key was let go")
+    }
+
+    @Test
+    fun `an upload no row names is deleted - and one a row names is left to the row`() = runBlocking {
+        room()
+        val owned = attachment('e', own = true, expires = null, seedingEnds = null).copy(blossomServer = "https://blossom.example")
+        db.chatAttachmentDao().upsert(owned)
+        fun record(hash: String) = mobi.giza.compose.database.model.MediaCleanup(
+            server = "https://blossom.example", ciphertextSha256 = hash, uploadKeyHex = "1".repeat(64),
+            createdAt = now, nextAttemptAt = now,
+        )
+        db.mediaCleanupDao().upsert(record(owned.ciphertextSha256))
+        db.mediaCleanupDao().upsert(record("f".repeat(64)))
+        db.mediaCleanupDao().upsert(record("d".repeat(64)).copy(nextAttemptAt = now + kotlin.time.Duration.parse("1h")))
+
+        sweeper().sweep(now)
+
+        assertEquals(listOf("f".repeat(64)), blossomDeletes.map { it.second }, "a send's copy was deleted under it, or the orphan was not")
+        assertEquals(listOf("d".repeat(64)), db.mediaCleanupDao().getAll().map { it.ciphertextSha256 }, "a send still under way lost its record")
     }
 
     @Test

@@ -454,10 +454,17 @@ class ChatRoomDetailViewModel(
      * it could not be; the screen reads the group again either way.
      */
     fun setPeerToPeerFiles(localChatRoom: LocalChatRoom, allowed: Boolean, onDone: (String?) -> Unit) {
+        // A tap while the last one is still on its way would propose the same change twice.
+        if (isActionPending.value) return
+        isActionPending.value = true
         viewModelScope.launch(Dispatchers.IO) {
-            val failure = runCatching { chatRepository.setPeerToPeerFiles(localChatRoom, allowed) }
-                .onFailure { if (it is CancellationException) throw it }
-                .exceptionOrNull()
+            val failure = try {
+                runCatching { chatRepository.setPeerToPeerFiles(localChatRoom, allowed) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .exceptionOrNull()
+            } finally {
+                isActionPending.value = false
+            }
             viewModelScope.launch(Dispatchers.Main) { onDone(failure?.let { it.message ?: it::class.simpleName ?: "Unknown error" }) }
             initiateChatRoomDetail()
         }

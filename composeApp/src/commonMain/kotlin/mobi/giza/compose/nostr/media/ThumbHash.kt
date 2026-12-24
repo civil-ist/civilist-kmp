@@ -26,14 +26,20 @@ object ThumbHash {
     /**
      * [text] as it travels in an `imeta` tag, decoded, or null when it is none. The spec leaves the
      * encoding open; base64 is what is sent, with or without padding, and hex is accepted too.
+     *
+     * Every hex digit is a base64 character too, so text of hex digits alone, of even length, is
+     * read as hex: base64 that happens to be only hex digits is vanishingly unlikely at a hash's
+     * length (each character has a 22-in-64 chance), and hex read as base64 is a wrong picture.
      */
-    fun decode(text: String): Image? {
+    fun decode(text: String): Image? = bytesOf(text)?.let(::toRgba)
+
+    /** The hash's bytes from [text], by the rule [decode] gives; null when it is neither. */
+    fun bytesOf(text: String): ByteArray? {
         val trimmed = text.trim()
         if (trimmed.isEmpty() || trimmed.length > 2 * MAX_BYTES) return null
-        val bytes = runCatching { Base64.withPadding(Base64.PaddingOption.ABSENT_OPTIONAL).decode(trimmed) }.getOrNull()
-            ?: Torrents.hexToBytes(trimmed)
-            ?: return null
-        return toRgba(bytes)
+        val looksHex = trimmed.length % 2 == 0 && trimmed.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+        if (looksHex) return Torrents.hexToBytes(trimmed.lowercase())
+        return runCatching { Base64.withPadding(Base64.PaddingOption.ABSENT_OPTIONAL).decode(trimmed) }.getOrNull()
     }
 
     /** The width over the height the hash was made from, roughly: what to reserve before anything is drawn. */

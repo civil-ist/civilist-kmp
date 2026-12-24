@@ -420,6 +420,23 @@ fun ChatThreadPanel(
     }
 }
 
+/**
+ * A thread message's files (docs/p2p-media-webtorrent.md, Phase 8): a file sent as a reply in a
+ * thread lives only here, since the transcript leaves thread replies to this panel.
+ */
+@Composable
+private fun ThreadMessageFiles(localChatMessage: LocalChatMessage, viewModel: ChatMessageListViewModel) {
+    val attachments = viewModel.attachmentsOf(localChatMessage)
+    if (attachments.isEmpty()) return
+    MessageAttachments(
+        attachments = attachments,
+        progress = viewModel.transferProgress,
+        read = viewModel::readAttachment,
+        onRetry = viewModel::retryAttachment,
+        transfersRun = viewModel.canSendFiles,
+    )
+}
+
 @Composable
 private fun ThreadMessageCard(
     localChatMessage: LocalChatMessage,
@@ -524,12 +541,15 @@ private fun ThreadMessageCard(
                             }
                         }
 
-                        SelectionContainer {
-                            ChatMarkdownText(
-                                content = localChatMessage.chatMessage.content,
-                                resolveName = viewModel::nameFor,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                        ThreadMessageFiles(localChatMessage, viewModel)
+                        if (!viewModel.isFileMessageWithoutCaption(localChatMessage)) {
+                            SelectionContainer {
+                                ChatMarkdownText(
+                                    content = localChatMessage.chatMessage.content,
+                                    resolveName = viewModel::nameFor,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                         // docs/link-previews.md, Phase 4: the preview its sender carried, never fetched here.
                         localChatMessage.linkPreview?.let { preview ->
@@ -573,11 +593,14 @@ private fun ThreadMessageCard(
                                 overflow = TextOverflow.Ellipsis,
                             )
 
-                            SelectionContainer {
-                                ChatMarkdownText(
-                                    content = localChatMessage.chatMessage.content,
-                                    resolveName = viewModel::nameFor,
-                                )
+                            ThreadMessageFiles(localChatMessage, viewModel)
+                            if (!viewModel.isFileMessageWithoutCaption(localChatMessage)) {
+                                SelectionContainer {
+                                    ChatMarkdownText(
+                                        content = localChatMessage.chatMessage.content,
+                                        resolveName = viewModel::nameFor,
+                                    )
+                                }
                             }
                             // docs/link-previews.md, Phase 4: the preview its sender carried, never fetched here.
                             localChatMessage.linkPreview?.let { preview ->

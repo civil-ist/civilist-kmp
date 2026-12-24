@@ -76,8 +76,8 @@ class WebTorrentOverNostrJvmTest {
 
         // What each device knows from the chat: Alice sent the file in a chat with Bob.
         val members = listOf(alice.pubKey, bob.pubKey)
-        aliceRouter.register(torrent.infoHashHex, sender = alice.pubKey, members = members, now = now())
-        bobRouter.register(torrent.infoHashHex, sender = alice.pubKey, members = members, now = now())
+        aliceRouter.register(torrent.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = members, now = now())
+        bobRouter.register(torrent.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = members, now = now())
 
         val aliceTorrents = LibtorrentTransport(aliceTracker.start(), scope = scope, listenInterfaces = "127.0.0.1:0")
         val bobTorrents = LibtorrentTransport(bobTracker.start(), scope = scope, listenInterfaces = "127.0.0.1:0")

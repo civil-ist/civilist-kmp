@@ -22,6 +22,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.test.assertNull
+import kotlin.test.assertNotNull
 import kotlinx.coroutines.runBlocking
 
 /** docs/p2p-media-webtorrent.md, D5 and D9: the Blossom copy, against a local stand-in server. */
@@ -95,4 +97,51 @@ class BlossomUploaderJvmTest {
         }
         blossom.server.stop(0, 0)
     }
+
+    private class Cleanups : mobi.giza.compose.database.dao.MediaCleanupDao {
+        val rows = mutableMapOf<Pair<String, String>, mobi.giza.compose.database.model.MediaCleanup>()
+        override suspend fun upsert(cleanup: mobi.giza.compose.database.model.MediaCleanup) { rows[cleanup.server to cleanup.ciphertextSha256] = cleanup }
+        override suspend fun delete(server: String, ciphertextSha256: String) { rows.remove(server to ciphertextSha256) }
+        override suspend fun getDue(now: kotlin.time.Instant) = rows.values.filter { it.nextAttemptAt <= now }
+        override suspend fun getAll() = rows.values.toList()
+        override suspend fun countLiveOwners(server: String, ciphertextSha256: String) = 0
+    }
+
+    /** Found in review: a send that failed after its upload lost the key that could delete the copy. */
+    @Test
+    fun `a copy is recorded with its key before it goes up - and the record goes once a row names it`() = runBlocking {
+        val blossom = FakeBlossom()
+        blossom.server.start(wait = false)
+        HttpClient(ClientCIO).use { http ->
+            val root = "http://127.0.0.1:${blossom.port()}"
+            val cleanups = Cleanups()
+            val copies = BlossomCopies(BlossomUploader(http, allowLoopbackCleartext = true), cleanups)
+
+            val kept = assertNotNull(copies.upload(root, ciphertext, hash))
+            assertEquals(kept.uploadKeyHex, cleanups.rows.values.single().uploadKeyHex, "the key was not kept while the copy was nobody's")
+            copies.kept(kept, hash.toHexKey())
+            assertTrue(cleanups.rows.isEmpty())
+
+            val other = Random(6).nextBytes(100)
+            val otherHash = sha256(other)
+            val discarded = assertNotNull(copies.upload(root, other, otherHash))
+            copies.discard(discarded, otherHash.toHexKey())
+            assertTrue(cleanups.rows.isEmpty() && !blossom.blobs.containsKey(otherHash.toHexKey()), "a copy for a message never sent stayed up")
+        }
+        blossom.server.stop(0, 0)
+    }
+
+    @Test
+    fun `an upload that fails keeps its record - since the server may have stored it all the same`() = runBlocking {
+        val blossom = FakeBlossom(lie = true)
+        blossom.server.start(wait = false)
+        HttpClient(ClientCIO).use { http ->
+            val cleanups = Cleanups()
+            val copies = BlossomCopies(BlossomUploader(http, allowLoopbackCleartext = true), cleanups)
+            assertNull(copies.upload("http://127.0.0.1:${blossom.port()}", ciphertext, hash))
+            assertEquals(hash.toHexKey(), cleanups.rows.values.single().ciphertextSha256)
+        }
+        blossom.server.stop(0, 0)
+    }
 }
+

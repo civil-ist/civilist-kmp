@@ -39,7 +39,7 @@ class AttachmentSenderJvmTest {
     private class Seeder : TorrentSeeder {
         val seeded = mutableListOf<Pair<ByteArray, List<String>>>()
         val registered = mutableListOf<Triple<String, HexKey, Collection<HexKey>>>()
-        override suspend fun register(infoHashHex: String, sender: HexKey, members: Collection<HexKey>) {
+        override suspend fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>) {
             registered += Triple(infoHashHex, sender, members)
         }
         override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String {
@@ -57,6 +57,18 @@ class AttachmentSenderJvmTest {
     /** Queues the message, and records its attachments into [attachments] as the repository does, in one go. */
     private class Chat(val attachments: Attachments = Attachments(), val fails: Boolean = false) : ChatRepository by ChatRepository.NO_OP_CHAT_REPOSITORY {
         val queued = mutableListOf<Queued>()
+        val captions = mutableListOf<Pair<String, AttachmentReply>>()
+        override suspend fun sendChatMessage(
+            text: String,
+            localChatRoom: LocalChatRoom,
+            messageType: Kind,
+            directMessageRecipientPublicKey: HexKey?,
+            threadRootEventId: HexKey?,
+            replyToEventId: HexKey?,
+            replyToMessageId: Long?,
+        ) {
+            captions += text to AttachmentReply(replyToEventId, replyToMessageId, threadRootEventId)
+        }
         override suspend fun sendAttachmentMessage(
             text: String,
             localChatRoom: LocalChatRoom,
@@ -102,6 +114,7 @@ class AttachmentSenderJvmTest {
         override suspend fun upsert(attachment: ChatAttachment) { rows += attachment }
         override suspend fun insertIfAbsent(attachment: ChatAttachment) { if (rows.none { it.messageEventId == attachment.messageEventId && it.position == attachment.position }) rows += attachment }
         override suspend fun setState(messageEventId: HexKey, position: Int, state: ChatAttachment.State, localPath: String?) = Unit
+        override suspend fun markFetched(messageEventId: HexKey, position: Int, localPath: String, seedingEndsAt: Instant?, state: ChatAttachment.State) = 0
         override suspend fun stopSeeding(messageEventId: HexKey, position: Int) = Unit
         override suspend fun deleteByMessage(messageEventId: HexKey) = 0
     }
@@ -119,7 +132,7 @@ class AttachmentSenderJvmTest {
     private val written = mutableMapOf<String, ByteArray>()
     private fun sender(seeder: Seeder, chat: Chat, hints: ImageHints? = null) =
         AttachmentSender(
-            seeder, "/media", { path, bytes -> written[path] = bytes }, uploader = null, chat, now = { sentAt },
+            seeder, "/media", { path, bytes -> written[path] = bytes }, copies = null, chat, now = { sentAt },
             describeImage = hints?.let { h -> { _, mediaType -> h.takeIf { mediaType.startsWith("image/") } } },
         )
 
@@ -249,4 +262,21 @@ class AttachmentSenderJvmTest {
         }
         assertEquals(1, seeder.unseeded.size, "a torrent for a message never sent is still seeded")
     }
+
+    /** Found in review: a kind-15 message's content is its URL, and the caption was dropped. */
+    @Test
+    fun `a private chat's file keeps its caption - as the message after it`() = runBlocking {
+        val chat = Chat()
+        val replyTo = AttachmentReply(eventId = "a".repeat(64), messageId = 7, threadRootEventId = null)
+        sender(Seeder(), chat).send(
+            room(), OutgoingFile(photo, "photo.bin", "application/octet-stream"), "look at this",
+            mediaSecret = null, policy = null, messageExpiresAt = null, replyTo = replyTo,
+        )
+        assertEquals(listOf("look at this" to replyTo), chat.captions)
+
+        chat.captions.clear()
+        sender(Seeder(), chat).send(room(), OutgoingFile(photo, "photo.bin", "application/octet-stream"), "  ", null, null, null)
+        assertTrue(chat.captions.isEmpty(), "an empty caption went as a message of its own")
+    }
 }
+

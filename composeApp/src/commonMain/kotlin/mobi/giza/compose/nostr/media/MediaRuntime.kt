@@ -82,6 +82,7 @@ class MediaRuntime(
 ) : AttachmentTransfers {
     private val logger = Logger.withTag("MediaRuntime")
     private val uploader = BlossomUploader(http)
+    private val copies by lazy { BlossomCopies(uploader, database.mediaCleanupDao(), now) }
     private val attachments get() = database.chatAttachmentDao()
     private val mutex = Mutex()
     private var engine: MediaTransferEngine? = null
@@ -97,6 +98,7 @@ class MediaRuntime(
                 publisher = DmRelayWrapPublisher(publishTransport(), relaysFor = { DmRelayWrapPublisher.dmRelaysOf(database, it) }),
                 directory = directory,
                 scope = scope,
+                currentMembers = ::currentMembersOf,
             )
             try {
                 started.start()
@@ -149,7 +151,7 @@ class MediaRuntime(
             seeder = engine,
             directory = directory,
             writeFile = ::writeFile,
-            uploader = uploader,
+            copies = copies,
             chatRepository = chatRepository,
             now = now,
             describeImage = ImageHintsOf::of,
@@ -179,6 +181,13 @@ class MediaRuntime(
         mutex.withLock { engine }?.stopTorrent(infoHashHex, deleteFiles = false)
     }
 
+    /**
+     * [chatRoomId]'s members as they are now: those a commit removed are deleted, or marked
+     * deleted, as it is applied. An empty set for a room that is gone, so nobody is heard from.
+     */
+    private suspend fun currentMembersOf(chatRoomId: String): Set<HexKey> =
+        database.chatRoomDao().findChatRoomById(chatRoomId)?.let(::membersOf).orEmpty().map { it.lowercase() }.toSet()
+
     private suspend fun engineFor(publicKey: HexKey): MediaTransferEngine? =
         mutex.withLock { engine?.takeIf { userPublicKey.equals(publicKey, ignoreCase = true) } }
 
@@ -195,7 +204,7 @@ class MediaRuntime(
                 val ciphertext = readFile("$directory/${attachment.ciphertextSha256}") ?: return@runCatching
                 val torrent = attachment.torrentFile ?: Torrents.build(ciphertext, sha256(ciphertext)).bytes
                 val sender = if (attachment.isOwn) me else senderOf(attachment) ?: return@runCatching
-                engine.register(infoHash, sender, room.localParticipants.map { it.participant.participantPublicKey })
+                engine.register(infoHash, attachment.chatRoomId, sender, membersOf(room))
                 engine.seed(torrent, directory, listOfNotNull(attachment.blossomUrl))
             }.onFailure {
                 if (it is CancellationException) throw it
@@ -215,12 +224,13 @@ class MediaRuntime(
             directory = directory,
             readFile = ::readFile,
             writeFile = ::writeFile,
-            upload = uploader::upload,
+            copies = copies,
             sweeper = AttachmentSweeper(
                 attachments = attachments,
                 directory = directory,
                 deleteFile = ::deleteFile,
                 deleteBlossom = uploader::delete,
+                cleanups = database.mediaCleanupDao(),
                 stopTorrent = { engine.stopTorrent(it, deleteFiles = false) },
             ),
             groupFor = { database.marmotEngine.groupFor(it) },
@@ -277,7 +287,7 @@ class MediaRuntime(
     /** Who sent it, who may talk about its torrent, what the group allows, and the keys to try. */
     private suspend fun contextFor(room: LocalChatRoom, attachment: ChatAttachment): FetchContext? {
         val sender = senderOf(attachment) ?: return null
-        val members = room.localParticipants.map { it.participant.participantPublicKey }
+        val members = membersOf(room)
         return when (attachment.scheme) {
             ChatAttachment.Scheme.ENCRYPTED_MEDIA_V2 -> {
                 val group = groupOf(room) ?: return null
@@ -370,3 +380,10 @@ class MediaRuntime(
         val RETRY_EVERY: Duration = 10.minutes
     }
 }
+
+/**
+ * Who is in [room] now, by Nostr key: its participants but those a commit marked removed. The
+ * list a torrent is registered with, and the one each signal is checked against.
+ */
+internal fun membersOf(room: LocalChatRoom): List<HexKey> =
+    room.localParticipants.filter { it.participant.deletedAt == null }.map { it.participant.participantPublicKey }.distinct()

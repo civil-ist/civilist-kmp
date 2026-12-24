@@ -58,7 +58,7 @@ class PeerSignalWrapsJvmTest {
     fun `offers go to the sender first, and to other members once a round has waited`() {
         val router = PeerSignalRouter(askOthersAfterSeconds = 20, othersPerRound = 2)
         val members = listOf(alice.pubKey, bob.pubKey, mallory.pubKey, "c".repeat(64))
-        router.register(offer.infoHashHex, sender = alice.pubKey, members = members, now = createdAt)
+        router.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = members, now = createdAt)
 
         assertEquals(listOf(alice.pubKey), router.targetsFor(offer.infoHashHex, offerCount = 4, now = createdAt + 5))
         assertEquals(
@@ -75,7 +75,7 @@ class PeerSignalWrapsJvmTest {
     @Test
     fun `only the chat's people may talk about a torrent, and an answer goes back to its offerer once`() {
         val router = PeerSignalRouter()
-        router.register(offer.infoHashHex, sender = alice.pubKey, members = listOf(bob.pubKey), now = createdAt)
+        router.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = listOf(bob.pubKey), now = createdAt)
         assertTrue(router.mayTalkAbout(offer.infoHashHex, alice.pubKey))
         assertTrue(router.mayTalkAbout(offer.infoHashHex, bob.pubKey))
         assertFalse(router.mayTalkAbout(offer.infoHashHex, mallory.pubKey))
@@ -103,7 +103,7 @@ class PeerSignalWrapsJvmTest {
     @Test
     fun `a signal older than its lifetime - or from the future - is not acted on`() = runBlocking {
         val router = PeerSignalRouter()
-        router.register(offer.infoHashHex, sender = alice.pubKey, members = listOf(bob.pubKey), now = createdAt)
+        router.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = listOf(bob.pubKey), now = createdAt)
         val relay = NostrPeerSignalRelay(bob, router, WrapPublisher { _, _ -> true }, now = { createdAt })
 
         relay.receiveOpened(PeerSignalWraps.Opened(alice.pubKey, offer, createdAt - PeerSignals.LIFETIME_SECONDS - 1))
@@ -114,4 +114,36 @@ class PeerSignalWrapsJvmTest {
         relay.receiveOpened(PeerSignalWraps.Opened(alice.pubKey, offer, createdAt - 10))
         assertEquals(alice.pubKey, router.answerTargetFor(offer.offerIdHex))
     }
+
+    @Test
+    fun `someone removed from the group is neither written to nor heard from - whatever the torrent was registered with`() = runBlocking {
+        val router = PeerSignalRouter(askOthersAfterSeconds = 0)
+        router.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = listOf(alice.pubKey, bob.pubKey), now = createdAt)
+        val inRoom = mutableSetOf(alice.pubKey, bob.pubKey, mallory.pubKey)
+        val sentTo = mutableListOf<String>()
+        val relay = NostrPeerSignalRelay(
+            mallory, router, WrapPublisher { _, to -> sentTo += to; true }, now = { createdAt },
+            currentMembers = { room -> if (room == "room") inRoom.toSet() else null },
+        )
+
+        // Bob offers while still a member; then a commit removes him.
+        relay.receiveOpened(PeerSignalWraps.Opened(bob.pubKey, offer, createdAt))
+        inRoom -= bob.pubKey
+
+        relay.sendAnswer(offer.copy(type = PeerSignal.Type.ANSWER), toPeerIdHex = offer.peerIdHex)
+        assertTrue(sentTo.isEmpty(), "an answer, with this device's addresses, went to someone removed")
+
+        repeat(2) { relay.sendOffer(offer.copy(offerIdHex = "3$it".repeat(20))) }
+        assertEquals(listOf(alice.pubKey), sentTo, "an offer went to someone removed")
+
+        relay.receiveOpened(PeerSignalWraps.Opened(bob.pubKey, offer.copy(offerIdHex = "44".repeat(20)), createdAt))
+        assertNull(router.answerTargetFor("44".repeat(20)), "someone removed was heard from")
+
+        // The sender too, once removed, hears of the torrent no more.
+        inRoom -= alice.pubKey
+        sentTo.clear()
+        relay.sendOffer(offer.copy(offerIdHex = "55".repeat(20)))
+        assertTrue(sentTo.isEmpty())
+    }
 }
+

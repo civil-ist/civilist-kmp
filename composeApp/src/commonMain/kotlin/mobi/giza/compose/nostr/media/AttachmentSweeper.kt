@@ -4,7 +4,9 @@ import co.touchlab.kermit.Logger
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import mobi.giza.compose.database.dao.ChatAttachmentDao
+import mobi.giza.compose.database.dao.MediaCleanupDao
 import mobi.giza.compose.database.model.ChatAttachment
+import mobi.giza.compose.database.model.MediaCleanup
 
 /**
  * Ends what an attachment leaves behind when its time is up. docs/p2p-media-webtorrent.md, D9 and
@@ -23,8 +25,10 @@ import mobi.giza.compose.database.model.ChatAttachment
  *   is deleted, and the file stays for as long as its message does.
  *
  * [stopTorrent] is null when no engine is running, which is when nothing is being seeded anyway.
- * A Blossom server that refuses or cannot be reached is not retried here: its copy is ciphertext,
- * and the next sweep has nothing left to point at it.
+ * A Blossom copy a server will not delete yet is kept in [cleanups] with its key, and asked about
+ * again, further apart each time, for as long as it takes: the row can go with its files without
+ * the key going with it. The same pass deletes a copy recorded there that no live row names, which
+ * is what a send or a re-key that failed after its upload leaves.
  */
 class AttachmentSweeper(
     private val attachments: ChatAttachmentDao,
@@ -38,6 +42,8 @@ class AttachmentSweeper(
      * the sweeper is not to look for files no row names.
      */
     private val listFiles: (suspend (directory: String) -> List<Pair<String, Long>>)? = null,
+    /** Blossom copies still to delete; null where there is no database to keep them in. */
+    private val cleanups: MediaCleanupDao? = null,
 ) {
     private val logger = Logger.withTag("AttachmentSweeper")
 
@@ -75,10 +81,11 @@ class AttachmentSweeper(
         }
 
         val orphans = sweepOrphans(now)
+        val cleanedUp = sweepCleanups(now)
         val swept = Swept(
             expired = expired.size,
             stoppedSeeding = stopped.size,
-            blossomDeleted = removal.blossomDeleted,
+            blossomDeleted = removal.blossomDeleted + cleanedUp,
             deletedWithRoom = inDeletedRooms.size,
             orphansDeleted = orphans,
         )
@@ -98,16 +105,16 @@ class AttachmentSweeper(
      * and a file being written for an attachment not yet recorded left alone ([MediaFileClaims]).
      * Then this device's Blossom copy is deleted, with its key, from the server it was put on.
      *
-     * The row goes last, and only once every file of its own is gone and its Blossom copy too.
-     * A file that would not delete keeps the row, so the next sweep tries again; a server that
-     * refuses keeps it for [BLOSSOM_RETRY_SECONDS] from when the removal began, and then lets go.
+     * The row goes last, once every file of its own is gone. A file that would not delete keeps
+     * the row, so the next sweep tries again. A Blossom copy the server would not delete goes to
+     * [cleanups] with its key, to be tried again there, and the row goes; with nowhere to keep
+     * it, the row stays and the next sweep asks again. Nothing is given up on.
      */
     suspend fun remove(gone: List<ChatAttachment>, now: Instant = kotlin.time.Clock.System.now()): Removal {
         var blossomDeleted = 0
         var kept = 0
         for (attachment in gone) {
             attachments.markRemovalStarted(attachment.messageEventId, attachment.position, now)
-            val started = attachment.removalStartedAt ?: now
             val filesGone = try {
                 deleteOwnFiles(attachment)
                 true
@@ -131,8 +138,7 @@ class AttachmentSweeper(
                 if (deleted) {
                     blossomDeleted += 1
                 } else {
-                    blossomGone = (now - started).inWholeSeconds >= BLOSSOM_RETRY_SECONDS
-                    if (blossomGone) logger.w("Gave up deleting the Blossom copy of $attachment on $server")
+                    blossomGone = keepForLater(server, attachment.ciphertextSha256, attachment.blossomUploadKeyHex, now)
                 }
             }
 
@@ -145,6 +151,59 @@ class AttachmentSweeper(
         return Removal(blossomDeleted, kept)
     }
 
+    /**
+     * Records a Blossom copy the server would not delete, to ask again later. Whether it is kept
+     * somewhere now, so that what named it can go.
+     */
+    private suspend fun keepForLater(server: String, ciphertextSha256: String, uploadKeyHex: String, now: Instant): Boolean {
+        val store = cleanups ?: return false
+        return runCatching {
+            store.upsert(
+                MediaCleanup(
+                    server = server,
+                    ciphertextSha256 = ciphertextSha256,
+                    uploadKeyHex = uploadKeyHex,
+                    createdAt = now,
+                    nextAttemptAt = Instant.fromEpochSeconds(now.epochSeconds + backoffSeconds(1)),
+                    attempts = 1,
+                ),
+            )
+        }.onFailure { if (it is CancellationException) throw it }.isSuccess
+    }
+
+    /**
+     * Blossom copies recorded and due: deleted unless a live row of this device's names one, in
+     * which case the record goes and the row's removal deletes the copy. A file a send still
+     * claims is left for the next pass. Returns the copies deleted.
+     */
+    private suspend fun sweepCleanups(now: Instant): Int {
+        val store = cleanups ?: return 0
+        val delete = deleteBlossom ?: return 0
+        var deleted = 0
+        for (cleanup in runCatching { store.getDue(now) }.getOrDefault(emptyList())) {
+            if (directory != null && MediaFileClaims.isClaimed("$directory/${cleanup.ciphertextSha256}")) continue
+            if (store.countLiveOwners(cleanup.server, cleanup.ciphertextSha256) > 0) {
+                store.delete(cleanup.server, cleanup.ciphertextSha256)
+                continue
+            }
+            val ok = try {
+                delete(cleanup.server, cleanup.ciphertextSha256, cleanup.uploadKeyHex)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                false
+            }
+            if (ok) {
+                store.delete(cleanup.server, cleanup.ciphertextSha256)
+                deleted += 1
+            } else {
+                val attempts = cleanup.attempts + 1
+                store.upsert(cleanup.copy(attempts = attempts, nextAttemptAt = Instant.fromEpochSeconds(now.epochSeconds + backoffSeconds(attempts))))
+            }
+        }
+        return deleted
+    }
+
     /** The torrent and files [attachment] has that no other attachment, not itself going, uses. Throws when one will not delete. */
     private suspend fun deleteOwnFiles(attachment: ChatAttachment) {
         val id = attachment.messageEventId
@@ -152,14 +211,19 @@ class AttachmentSweeper(
         attachment.infoHash?.let { infoHash ->
             if (attachments.countOthersByInfoHash(infoHash, id, position) == 0) stopTorrent?.invoke(infoHash)
         }
+        // Each looked at and deleted with no writer holding it: one that commits a row naming the
+        // file in between would otherwise lose the file it just wrote.
         directory?.let { dir ->
-            val ciphertext = "$dir/${attachment.ciphertextSha256}"
-            if (attachments.countOthersByCiphertext(attachment.ciphertextSha256, id, position) == 0 && !MediaFileClaims.isClaimed(ciphertext)) {
-                deleteFile(ciphertext)
+            MediaFileClaims.ifUnclaimed("$dir/${attachment.ciphertextSha256}") {
+                if (attachments.countOthersByCiphertext(attachment.ciphertextSha256, id, position) == 0) {
+                    deleteFile("$dir/${attachment.ciphertextSha256}")
+                }
             }
         }
         attachment.localPath?.let { path ->
-            if (attachments.countOthersByLocalPath(path, id, position) == 0 && !MediaFileClaims.isClaimed(path)) deleteFile(path)
+            MediaFileClaims.ifUnclaimed(path) {
+                if (attachments.countOthersByLocalPath(path, id, position) == 0) deleteFile(path)
+            }
         }
     }
 
@@ -177,13 +241,15 @@ class AttachmentSweeper(
             val name = path.substringAfterLast('/')
             if (name.length != 64 || !name.all { it in '0'..'9' || it in 'a'..'f' }) continue
             if (now.toEpochMilliseconds() - modifiedMillis < ORPHAN_AGE_SECONDS * 1000) continue
-            if (MediaFileClaims.isClaimed(path)) continue
-            val named = if (path.startsWith("$dir/$PLAINTEXT_DIRECTORY/")) {
-                attachments.countByLocalPath(path) > 0
-            } else {
-                attachments.countByCiphertext(name) > 0
+            val gone = MediaFileClaims.ifUnclaimed(path) {
+                val named = if (path.startsWith("$dir/$PLAINTEXT_DIRECTORY/")) {
+                    attachments.countByLocalPath(path) > 0
+                } else {
+                    attachments.countByCiphertext(name) > 0
+                }
+                !named && runCatching { deleteFile(path) }.isSuccess
             }
-            if (!named && runCatching { deleteFile(path) }.isSuccess) deleted += 1
+            if (gone == true) deleted += 1
         }
         return deleted
     }
@@ -193,13 +259,20 @@ class AttachmentSweeper(
         attachment.infoHash?.let { infoHash -> runCatching { stopTorrent?.invoke(infoHash) } }
         directory?.let { dir ->
             val ciphertext = "$dir/${attachment.ciphertextSha256}"
-            if (!MediaFileClaims.isClaimed(ciphertext)) runCatching { deleteFile(ciphertext) }
+            MediaFileClaims.ifUnclaimed(ciphertext) {
+                // Still seeded for another attachment, or about to be fetched for one: kept.
+                val wanted = attachments.getByInfoHash(attachment.infoHash ?: "").any { other ->
+                    other.removalStartedAt == null && !(other.messageEventId == attachment.messageEventId && other.position == attachment.position) &&
+                        (other.seedingEndsAt != null || other.state != ChatAttachment.State.AVAILABLE)
+                }
+                if (!wanted) runCatching { deleteFile(ciphertext) }
+            }
         }
     }
 
     companion object {
-        /** How long a Blossom server that refuses a delete is asked again. */
-        const val BLOSSOM_RETRY_SECONDS: Long = 7 * 24 * 3600
+        /** How long after its [attempts]th refusal a Blossom delete is tried again: an hour, doubling, at most a day. */
+        fun backoffSeconds(attempts: Int): Long = minOf(3600L shl (attempts - 1).coerceIn(0, 5), 24 * 3600L)
 
         /** How old a file no row names has to be before it goes: older than any send or fetch takes. */
         const val ORPHAN_AGE_SECONDS: Long = 3600

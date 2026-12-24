@@ -971,7 +971,8 @@ and this branch now does them. What each reviewer asked is in civil-ist/giza-kmp
   decodes to nothing, and the preview draws nothing for a hint it cannot use.
 - **Deletion.** A room deleted outright is hidden first, its files go while their rows still say
   where they are, and the room goes once none is left. A file that will not delete keeps its row
-  for the next sweep, and a Blossom server that refuses a delete is asked again for a week. Files
+  for the next sweep, and a Blossom server that refuses a delete is asked again (a later round
+  made this indefinite: see below). Files
   being written for an attachment not yet recorded are claimed (`MediaFileClaims`), so the sweeper
   does not take a file another chat shares under its writer, and files no row names are swept
   after an hour. A delete goes to the server the copy was uploaded to, kept as
@@ -990,4 +991,54 @@ and this branch now does them. What each reviewer asked is in civil-ist/giza-kmp
   container off its bytes rather than its stated type, and clears WebP's and GIF's metadata too.
   A release build shows a file it cannot fetch as such, not as fetching. Test names in common code
   no longer carry commas, for Kotlin/Native; `giza` has eight of its own.
+
+A second review, against `e918c5ce`, found three more:
+
+- **Who hears of a torrent is the chat as it is now.** A torrent's registration was a snapshot of
+  the chat's members, so someone removed from a group afterwards still got offers, with this
+  device's network addresses, and was still heard from. The relay now asks for the chat's members
+  at each offer, answer and signal received, and writes to or hears from only those still in it.
+  A participant a commit marked removed is no member, there or when a torrent is registered.
+- **A fetch does not bring back what was deleted.** A fetch finishing after its attachment was
+  deleted, or expired and swept, wrote the row back. It now updates only a row still there and not
+  being removed; otherwise it stops seeding and leaves the files to the orphan sweep.
+- **A redirect to another origin takes no credentials, and no upload.** The hardened client copied
+  a request whole on a redirect. A redirect of anything but GET or HEAD to another origin now
+  fails, and one of a GET drops the Authorization, Cookie and Proxy-Authorization headers.
+
+A third review, also against `e918c5ce`, found nine more:
+
+- **Failure-atomicity.** A Blossom copy is recorded in `MediaCleanup`, with the key that uploaded
+  it, before the upload goes; the send or re-key lets the record go once the row naming the copy
+  is committed, and the sweeper deletes the copy of any record no live row names. A send, re-key
+  or fetch that fails part way stops the torrent it started and discards the copy it put up, under
+  `NonCancellable`, so a cancelled one does too. A re-key encrypts everything first and claims every
+  path before it writes one, and undoes the copies it made unless its swap commits. The files are
+  left to the orphan sweep, since no row names them.
+- **The sweeper and a writer on one file.** Claims are a lock now: writers share a path, the
+  sweeper takes one alone or not at all (`MediaFileClaims.ifUnclaimed`), and it reads the rows and
+  deletes within that. A writer arriving meanwhile waits, then writes the file again.
+- **Queued expiry.** A group message's own files are not swept, by message expiry or seeding end,
+  while the message is still queued: their times are provisional until it goes out, when the
+  event that carries it sets them. They are seeded again after a restart while queued.
+- **Cleanup is never abandoned.** A Blossom copy the server will not delete moves to `MediaCleanup`
+  with its key, and the row goes with its files; it is asked again an hour later, doubling to a
+  day, for as long as it takes. A 404 counts as deleted.
+- **Redirects keep their deadline.** The hardened client builds the next hop with its execution
+  context, as Ktor's own redirect plugin does, so the caller's timeout and cancellation hold.
+- **Closing the session.** Every libtorrent call goes through a gate; closing shuts it, waits for
+  calls already through, stops the alert coroutine, and fails every fetch still waiting with
+  `TorrentStoppedException`, before the session closes.
+- **Signalling state.** A torrent's offer rounds go when it stops, and stale rounds and offers are
+  pruned on every signal, not only on the next offer.
+- **Thread files.** The thread panel draws a message's files, as the transcript does.
+- **One media proposal at a time.** In a governed room, a change to peer-to-peer files is refused
+  while one at the same epoch still waits for signatures, and the setting ignores a tap while the
+  last is on its way.
+
+And three smaller ones: the composer takes a file's caption and clears it when the send starts, so
+what is typed during an upload survives, and puts it back if the send fails; a NIP-17 file's
+caption goes as the message after it, since kind 15 has nowhere for words; and a ThumbHash of hex
+digits alone is read as hex, since every hex digit is a base64 character too. A file a receiver
+fetched from Blossom and seeds again names no web seed either (D5).
 

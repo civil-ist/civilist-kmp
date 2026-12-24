@@ -9,6 +9,8 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.database.GizaDatabase
@@ -33,7 +35,8 @@ class AttachmentRekeyer(
     private val directory: String,
     private val readFile: suspend (path: String) -> ByteArray?,
     private val writeFile: suspend (path: String, bytes: ByteArray) -> Unit,
-    private val upload: (suspend (server: String, ciphertext: ByteArray, ciphertextSha256: ByteArray) -> BlossomUploader.Uploaded?)?,
+    /** Where a Blossom copy is put up, recorded first so a failure cannot lose its key; null where none is. */
+    private val copies: BlossomCopies?,
     private val sweeper: AttachmentSweeper,
     private val groupFor: suspend (routingId: HexKey) -> MlsGroup?,
 ) {
@@ -56,56 +59,107 @@ class AttachmentRekeyer(
         }
         val tags = inner.tags.copyOf()
         val policy = group.currentGroupState().encryptedMedia
-        val claimed = mutableListOf<String>()
-        val replaced = old.map { attachment ->
+        // Encrypted first, in memory, so every path the new copies take is known and claimed
+        // before any of them is written: the sweeper never sees one with no row and no claim.
+        val encryptedAgain = old.map { attachment ->
             val plaintext = attachment.localPath?.let { readFile(it) }
                 ?: error("the sender's own copy of ${attachment.filename} is gone, so it cannot be encrypted again")
             val encrypted = AttachmentCrypto.encryptForGroup(plaintext, secret, attachment.mediaType, attachment.filename)
-            val torrent = Torrents.build(encrypted.ciphertext, encrypted.ciphertextSha256)
-            "$directory/${torrent.name}".let { path ->
-                claimed += path
-                writeFile(path, encrypted.ciphertext)
-            }
-
-            // Where it goes is the group's policy now, not when it was first encrypted: the epoch
-            // that moved may have turned peer-to-peer files off, or on (D6).
-            val firstServer = attachment.blossomServer ?: attachment.blossomUrl?.let { AttachmentSweeper.serverOf(it, attachment.ciphertextSha256) }
-            val plan = AttachmentPlans.forGroup(policy, firstServer ?: room.chatRoom.blossomServerUrl)
-                ?: error("the group's media policy now allows neither peer-to-peer files nor a Blossom server")
-            val uploaded = plan.blossomServer?.let { runCatching { upload?.invoke(it, encrypted.ciphertext, encrypted.ciphertextSha256) }.getOrNull() }
-            val infoHash = if (plan.torrent) {
-                seeder.seed(torrent.bytes, directory, listOfNotNull(uploaded?.url))
-                torrent.infoHash
-            } else {
-                null
-            }
-            if (infoHash == null && uploaded == null) error("${attachment.filename} has nowhere to go under the new epoch")
-
-            val index = imetaIndexes.getOrNull(attachment.position)
-                ?: error("message ${innerEventId.take(8)}… has no imeta tag for attachment ${attachment.position}")
-            tags[index] = encrypted.imetaTag(MediaLocators.forSending(infoHash, uploaded?.url), attachment.dim, attachment.thumbhash)
-            attachment.copy(
-                ciphertextSha256 = encrypted.ciphertextSha256.toHexKey(),
-                nonceHex = encrypted.nonce.toHexKey(),
-                infoHash = infoHash?.toHexKey(),
-                torrentFile = if (infoHash != null) torrent.bytes else null,
-                blossomUrl = uploaded?.url,
-                blossomUploadKeyHex = uploaded?.uploadKeyHex,
-                blossomServer = uploaded?.server,
-                blossomFailed = plan.blossomServer != null && uploaded == null,
-                epoch = epoch,
-            )
+            attachment to encrypted
         }
+        val paths = encryptedAgain.map { (_, encrypted) -> "$directory/${encrypted.ciphertextSha256.toHexKey()}" }
 
-        val newId = EventHasher.hashId(
-            pubKey = inner.publicKey,
-            createdAt = inner.createdAt.epochSeconds,
-            kind = inner.kind,
-            tags = tags,
-            content = inner.content,
+        return@withLock MediaFileClaims.holding(paths) {
+            val made = mutableListOf<ChatAttachment>()
+            var newId: HexKey? = null
+            val swapped = try {
+                encryptedAgain.forEach { (attachment, encrypted) ->
+                    made += encryptAgain(attachment, encrypted, policy, room.chatRoom.blossomServerUrl, imetaIndexes, tags, innerEventId, epoch)
+                }
+                newId = EventHasher.hashId(
+                    pubKey = inner.publicKey,
+                    createdAt = inner.createdAt.epochSeconds,
+                    kind = inner.kind,
+                    tags = tags,
+                    content = inner.content,
+                )
+                swap(innerEventId, newId, tags, old, made)
+            } catch (e: Throwable) {
+                undo(made)
+                throw e
+            }
+            if (!swapped || newId == null) {
+                // Sent while this was encrypting: the first went out after all, in its own
+                // epoch, and the new copies are what is left over.
+                undo(made)
+                return@holding null
+            }
+            // Committed: the new rows name the copies now, and their removal deletes them.
+            made.forEach { copy -> copy.blossomServer?.let { copies?.keptAt(it, copy.ciphertextSha256) } }
+            finish(room, innerEventId, newId, epoch, old, made)
+        }
+    }
+
+    /** [attachment], encrypted again as [encrypted]: written, seeded and copied where [policy] now allows, its `imeta` tag replaced in [tags]. */
+    private suspend fun encryptAgain(
+        attachment: ChatAttachment,
+        encrypted: EncryptedAttachment,
+        policy: com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2?,
+        chatServer: String?,
+        imetaIndexes: List<Int>,
+        tags: Array<Array<String>>,
+        innerEventId: HexKey,
+        epoch: Long,
+    ): ChatAttachment {
+        val torrent = Torrents.build(encrypted.ciphertext, encrypted.ciphertextSha256)
+        writeFile("$directory/${torrent.name}", encrypted.ciphertext)
+
+        // Where it goes is the group's policy now, not when it was first encrypted: the epoch
+        // that moved may have turned peer-to-peer files off, or on (D6).
+        val firstServer = attachment.blossomServer ?: attachment.blossomUrl?.let { AttachmentSweeper.serverOf(it, attachment.ciphertextSha256) }
+        val plan = AttachmentPlans.forGroup(policy, firstServer ?: chatServer)
+            ?: error("the group's media policy now allows neither peer-to-peer files nor a Blossom server")
+        val uploaded = plan.blossomServer?.let { copies?.upload(it, encrypted.ciphertext, encrypted.ciphertextSha256) }
+        // Recorded as made before anything else can fail, so a failure undoes it too.
+        var made = attachment.copy(
+            ciphertextSha256 = encrypted.ciphertextSha256.toHexKey(),
+            nonceHex = encrypted.nonce.toHexKey(),
+            infoHash = null,
+            torrentFile = null,
+            blossomUrl = uploaded?.url,
+            blossomUploadKeyHex = uploaded?.uploadKeyHex,
+            blossomServer = uploaded?.server,
+            blossomFailed = plan.blossomServer != null && uploaded == null,
+            epoch = epoch,
         )
-        val swapped = MediaFileClaims.holding(claimed) { swap(innerEventId, newId, tags, old, replaced) }
-        finish(room, innerEventId, newId, epoch, swapped, old, replaced)
+        val index = imetaIndexes.getOrNull(attachment.position)
+            ?: error("message ${innerEventId.take(8)}… has no imeta tag for attachment ${attachment.position}")
+        if (plan.torrent) {
+            seeder.seed(torrent.bytes, directory, listOfNotNull(uploaded?.url))
+            made = made.copy(infoHash = torrent.infoHash.toHexKey(), torrentFile = torrent.bytes)
+        }
+        if (made.infoHash == null && uploaded == null) {
+            undo(listOf(made))
+            error("${attachment.filename} has nowhere to go under the new epoch")
+        }
+        tags[index] = encrypted.imetaTag(MediaLocators.forSending(torrent.infoHash.takeIf { plan.torrent }, uploaded?.url), attachment.dim, attachment.thumbhash)
+        return made
+    }
+
+    /**
+     * What encrypting again made, for a message that keeps its first files after all: the torrents
+     * stop and the Blossom copies go, even under cancellation. The new ciphertext is the sweeper's,
+     * since no row names it; a copy the server will not delete now stays recorded for it too.
+     */
+    private suspend fun undo(made: List<ChatAttachment>) = withContext(NonCancellable) {
+        made.forEach { copy ->
+            copy.infoHash?.let { runCatching { seeder.unseed(it) } }
+            val server = copy.blossomServer
+            val key = copy.blossomUploadKeyHex
+            if (server != null && key != null) {
+                runCatching { copies?.discard(BlossomUploader.Uploaded(copy.blossomUrl.orEmpty(), key, server), copy.ciphertextSha256) }
+            }
+        }
     }
 
     private suspend fun swap(
@@ -136,20 +190,14 @@ class AttachmentRekeyer(
         innerEventId: HexKey,
         newId: HexKey,
         epoch: Long,
-        swapped: Boolean,
         old: List<ChatAttachment>,
         replaced: List<ChatAttachment>,
-    ): HexKey? {
-        val members = room.localParticipants.map { it.participant.participantPublicKey }
-        return if (swapped) {
-            replaced.forEach { it.infoHash?.let { infoHash -> seeder.register(infoHash, room.chatRoom.userPublicKey, members) } }
-            clearUp(old)
-            logger.i { "Encrypted the files of ${innerEventId.take(8)}… again under epoch $epoch, as ${newId.take(8)}…" }
-            newId
-        } else {
-            clearUp(replaced.map { it.copy(messageEventId = newId) })
-            null
-        }
+    ): HexKey {
+        val members = membersOf(room)
+        replaced.forEach { it.infoHash?.let { infoHash -> seeder.register(infoHash, room.chatRoom.id, room.chatRoom.userPublicKey, members) } }
+        clearUp(old)
+        logger.i { "Encrypted the files of ${innerEventId.take(8)}… again under epoch $epoch, as ${newId.take(8)}…" }
+        return newId
     }
 
     /** What [gone] left that nothing else uses: its torrent, its ciphertext, its Blossom copy. Not the sender's own copy, which the message keeps. */

@@ -408,6 +408,7 @@ class GizaRuntime(
                     modified?.let { file.toString() to it }
                 }
             },
+            cleanups = auxDatabaseManager.auxDatabase.mediaCleanupDao(),
         )
     }
 

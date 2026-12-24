@@ -32,16 +32,29 @@ interface ChatAttachmentDao {
     @Query("SELECT * FROM ChatAttachment WHERE infoHash = :infoHash")
     suspend fun getByInfoHash(infoHash: String): List<ChatAttachment>
 
-    /** What this device should still be seeding at [now] (D9). */
-    @Query("SELECT * FROM ChatAttachment WHERE infoHash IS NOT NULL AND seedingEndsAt > :now AND (isOwn = 1 OR state = 'AVAILABLE')")
+    /**
+     * What this device should still be seeding at [now] (D9): within its seeding time, or its own
+     * in a group message still queued, whose seeding time starts only when it goes out.
+     */
+    @Query(
+        "SELECT * FROM ChatAttachment WHERE infoHash IS NOT NULL AND (" +
+            "(seedingEndsAt > :now AND (isOwn = 1 OR state = 'AVAILABLE')) OR (isOwn = 1 AND $UNSENT))",
+    )
     suspend fun getSeeding(now: Instant): List<ChatAttachment>
 
-    /** Attachments whose seeding has ended, for the sweeper to stop and clear (D9). */
-    @Query("SELECT * FROM ChatAttachment WHERE seedingEndsAt IS NOT NULL AND seedingEndsAt <= :now")
+    /**
+     * Attachments whose seeding has ended, for the sweeper to stop and clear (D9). Not those of a
+     * group message still queued: their times are provisional until it goes out, when
+     * `MarmotOutboundDao` sets them from the event that carries it.
+     */
+    @Query("SELECT * FROM ChatAttachment WHERE seedingEndsAt IS NOT NULL AND seedingEndsAt <= :now AND NOT $UNSENT")
     suspend fun getSeedingEnded(now: Instant): List<ChatAttachment>
 
-    /** Attachments whose message has expired: everything of theirs goes (D9). */
-    @Query("SELECT * FROM ChatAttachment WHERE messageExpiresAt IS NOT NULL AND messageExpiresAt <= :now")
+    /**
+     * Attachments whose message has expired: everything of theirs goes (D9). Not those of a group
+     * message still queued, which a re-key or the send itself gives the times it really has.
+     */
+    @Query("SELECT * FROM ChatAttachment WHERE messageExpiresAt IS NOT NULL AND messageExpiresAt <= :now AND NOT $UNSENT")
     suspend fun getMessageExpired(now: Instant): List<ChatAttachment>
 
     /** A room's attachments, for what deleting it has to take with it. */
@@ -103,6 +116,22 @@ interface ChatAttachmentDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfAbsent(attachment: ChatAttachment)
 
+    /**
+     * Records a fetch as done, unless the row went, or began to go, while it ran: an upsert there
+     * would put back an attachment the sweeper or a deletion had just taken. Returns rows changed.
+     */
+    @Query(
+        "UPDATE ChatAttachment SET state = :state, localPath = :localPath, seedingEndsAt = :seedingEndsAt " +
+            "WHERE messageEventId = :messageEventId AND position = :position AND removalStartedAt IS NULL",
+    )
+    suspend fun markFetched(
+        messageEventId: HexKey,
+        position: Int,
+        localPath: String,
+        seedingEndsAt: Instant?,
+        state: ChatAttachment.State,
+    ): Int
+
     @Query("UPDATE ChatAttachment SET state = :state, localPath = :localPath WHERE messageEventId = :messageEventId AND position = :position")
     suspend fun setState(messageEventId: HexKey, position: Int, state: ChatAttachment.State, localPath: String?)
 
@@ -111,4 +140,11 @@ interface ChatAttachmentDao {
 
     @Query("DELETE FROM ChatAttachment WHERE messageEventId = :messageEventId")
     suspend fun deleteByMessage(messageEventId: HexKey): Int
+
+    companion object {
+        /** The attachment's group message is still queued: its inner event is not yet carried by a group event. */
+        const val UNSENT =
+            "EXISTS (SELECT 1 FROM MarmotInnerEvent WHERE MarmotInnerEvent.id = ChatAttachment.messageEventId " +
+                "AND MarmotInnerEvent.marmotGroupEventId IS NULL)"
+    }
 }

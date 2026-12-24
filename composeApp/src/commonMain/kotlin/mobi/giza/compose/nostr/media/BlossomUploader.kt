@@ -16,12 +16,18 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
+import kotlin.time.Clock
+import kotlin.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import mobi.giza.compose.database.dao.MediaCleanupDao
+import mobi.giza.compose.database.model.MediaCleanup
 
 /**
  * Uploads an attachment's ciphertext to a Blossom server, and deletes it again when its message
@@ -48,10 +54,19 @@ class BlossomUploader(
 
     class UploadFailed(message: String) : Exception(message)
 
-    suspend fun upload(server: String, ciphertext: ByteArray, ciphertextSha256: ByteArray): Uploaded {
+    /**
+     * Puts [ciphertext] on [server], authorized by [uploadKeyHex]: a key made for this one file,
+     * which the caller makes first ([newUploadKey]) to keep where a failure cannot lose it.
+     */
+    suspend fun upload(
+        server: String,
+        ciphertext: ByteArray,
+        ciphertextSha256: ByteArray,
+        uploadKeyHex: String = newUploadKey(),
+    ): Uploaded {
         val root = serverRoot(server)
         val hash = ciphertextSha256.toHexKey()
-        val key = KeyPair()
+        val key = KeyPair(privKey = requireNotNull(Torrents.hexToBytes(uploadKeyHex)) { "not a key" })
         val auth = BlossomAuthorizationEvent.createUploadAuth(
             hash = hash,
             size = ciphertext.size.toLong(),
@@ -74,8 +89,14 @@ class BlossomUploader(
         if (returnedHash?.lowercase() != hash) throw UploadFailed("$root stored a different blob: $returnedHash")
         val url = descriptor["url"]?.jsonPrimitive?.contentOrNull ?: "$root/$hash"
         requireAllowed(url)
-        return Uploaded(url, key.privKey!!.toHexKey(), root)
+        return Uploaded(url, uploadKeyHex, root)
     }
+
+    /** A fresh key for one upload, hex. */
+    fun newUploadKey(): String = KeyPair().privKey!!.toHexKey()
+
+    /** The root a copy on [server] lives under, as an upload records it. */
+    fun rootOf(server: String): String = serverRoot(server)
 
     /** Deletes the copy at [server] (BUD-02 `DELETE /<sha256>`), with the key that uploaded it. Whether the server agreed. */
     suspend fun delete(server: String, ciphertextSha256Hex: String, uploadKeyHex: String): Boolean {
@@ -88,7 +109,9 @@ class BlossomUploader(
             servers = listOf(root),
         )
         return runCatching {
-            http.delete("$root/$ciphertextSha256Hex") { header(HttpHeaders.Authorization, auth.toAuthorizationHeader()) }.status.isSuccess()
+            val status = http.delete("$root/$ciphertextSha256Hex") { header(HttpHeaders.Authorization, auth.toAuthorizationHeader()) }.status
+            // Not there is what a delete is for: a copy an upload never finished, or one gone already.
+            status.isSuccess() || status == HttpStatusCode.NotFound
         }.getOrDefault(false)
     }
 
@@ -119,3 +142,59 @@ class BlossomUploader(
         val json = Json { ignoreUnknownKeys = true }
     }
 }
+
+/**
+ * Blossom copies, put up so that a failure cannot lose the key that deletes them.
+ * docs/p2p-media-webtorrent.md, D9.
+ *
+ * [upload] records the copy in [MediaCleanup] before the PUT goes, so a send or a re-key that
+ * fails or is killed between the upload and the attachment row that names the copy leaves the
+ * key behind; the sweeper deletes a copy no live row names. [kept] lets the record go once that
+ * row is committed, and [discard] deletes a copy that was put up for nothing.
+ */
+class BlossomCopies(
+    private val uploader: BlossomUploader,
+    private val cleanups: MediaCleanupDao,
+    private val now: () -> Instant = { Clock.System.now() },
+) {
+    /** The copy on [server], or null when the upload failed. Throws only on cancellation. */
+    suspend fun upload(server: String, ciphertext: ByteArray, ciphertextSha256: ByteArray): BlossomUploader.Uploaded? {
+        val key = uploader.newUploadKey()
+        val root = runCatching { uploader.rootOf(server) }.getOrNull() ?: return null
+        val at = now()
+        cleanups.upsert(
+            MediaCleanup(
+                server = root,
+                ciphertextSha256 = ciphertextSha256.toHexKey(),
+                uploadKeyHex = key,
+                createdAt = at,
+                // Not before a send could have finished: until then, the sender decides.
+                nextAttemptAt = Instant.fromEpochSeconds(at.epochSeconds + AttachmentSweeper.ORPHAN_AGE_SECONDS),
+            ),
+        )
+        return try {
+            uploader.upload(root, ciphertext, ciphertextSha256, key)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // The record stays: a PUT that timed out may still have stored the blob.
+            null
+        }
+    }
+
+    /** [copy] is named by a committed row now, whose removal deletes it: the record goes. */
+    suspend fun kept(copy: BlossomUploader.Uploaded, ciphertextSha256Hex: String) {
+        cleanups.delete(copy.server, ciphertextSha256Hex)
+    }
+
+    /** The copy of [ciphertextSha256Hex] on [server] is named by a committed row now: the record goes. */
+    suspend fun keptAt(server: String, ciphertextSha256Hex: String) {
+        runCatching { cleanups.delete(server, ciphertextSha256Hex) }.onFailure { if (it is CancellationException) throw it }
+    }
+
+    /** Deletes [copy], put up for a message that never went; left for the sweeper if the server says no. */
+    suspend fun discard(copy: BlossomUploader.Uploaded, ciphertextSha256Hex: String) {
+        if (uploader.delete(copy.server, ciphertextSha256Hex, copy.uploadKeyHex)) cleanups.delete(copy.server, ciphertextSha256Hex)
+    }
+}
+

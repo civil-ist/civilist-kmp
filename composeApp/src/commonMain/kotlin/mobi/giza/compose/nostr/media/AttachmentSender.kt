@@ -1,10 +1,14 @@
 package mobi.giza.compose.nostr.media
 
+import co.touchlab.kermit.Logger
 import com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip17Dm.files.ChatMessageEncryptedFileHeaderEvent
 import kotlin.time.Instant
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import mobi.giza.compose.database.model.ChatAttachment
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.repository.ChatRepository
@@ -55,7 +59,8 @@ class AttachmentSender(
     private val seeder: TorrentSeeder,
     private val directory: String,
     private val writeFile: suspend (path: String, bytes: ByteArray) -> Unit,
-    private val uploader: BlossomUploader?,
+    /** Where a Blossom copy is put up, recorded first so a failure cannot lose its key; null where none is. */
+    private val copies: BlossomCopies?,
     private val chatRepository: ChatRepository,
     private val now: () -> Instant = { kotlin.time.Clock.System.now() },
     /**
@@ -127,22 +132,58 @@ class AttachmentSender(
         epoch: Long?,
         replyTo: AttachmentReply?,
     ): HexKey {
+        // The files are the sweeper's if this goes no further: no row names them, and it deletes
+        // what no row names once nothing claims it. What is not on disk is undone below.
         writeFile(ciphertextPath, encrypted.ciphertext)
         writeFile(ownCopy, clean)
 
-        val uploaded = plan.blossomServer?.let { server ->
-            runCatching { uploader?.upload(server, encrypted.ciphertext, encrypted.ciphertextSha256) }.getOrNull()
+        var uploaded: BlossomUploader.Uploaded? = null
+        var infoHash: ByteArray? = null
+        val ciphertextSha256Hex = encrypted.ciphertextSha256.toHexKey()
+        val messageId = try {
+            uploaded = plan.blossomServer?.let { server -> copies?.upload(server, encrypted.ciphertext, encrypted.ciphertextSha256) }
+            if (!plan.torrent && uploaded == null) throw CannotSend("the Blossom upload failed, and this group allows nothing else")
+            if (plan.torrent) {
+                seeder.seed(torrent.bytes, directory, listOfNotNull(uploaded?.url))
+                infoHash = torrent.infoHash
+            }
+            queueRecorded(room, caption, isGroup, plan, uploaded, infoHash, hints, encrypted, torrent, ownCopy, messageExpiresAt, epoch, replyTo)
+        } catch (e: Throwable) {
+            // Nothing names what was made for a message that was not queued: the torrent stops
+            // and the Blossom copy goes, even when the send was cancelled. A copy the server will
+            // not delete now stays recorded, for the sweeper to try again.
+            withContext(NonCancellable) {
+                infoHash?.let { runCatching { seeder.unseed(it.toHexKey()) } }
+                uploaded?.let { copy -> runCatching { copies?.discard(copy, ciphertextSha256Hex) } }
+            }
+            throw e
         }
+        // The row that names the copy is committed with the message: deleting it is that row's now.
+        uploaded?.let { copy -> runCatching { copies?.kept(copy, ciphertextSha256Hex) } }
+
+        if (infoHash != null) {
+            seeder.register(infoHash.toHexKey(), room.chatRoom.id, room.chatRoom.userPublicKey, membersOf(room))
+        }
+        sendCaptionAfter(room, isGroup, caption, replyTo)
+        return messageId
+    }
+
+    private suspend fun queueRecorded(
+        room: LocalChatRoom,
+        caption: String,
+        isGroup: Boolean,
+        plan: AttachmentPlan,
+        uploaded: BlossomUploader.Uploaded?,
+        infoHash: ByteArray?,
+        hints: ImageHints?,
+        encrypted: EncryptedAttachment,
+        torrent: TorrentFile,
+        ownCopy: String,
+        messageExpiresAt: Instant?,
+        epoch: Long?,
+        replyTo: AttachmentReply?,
+    ): HexKey {
         val blossomFailed = plan.blossomServer != null && uploaded == null
-        if (!plan.torrent && uploaded == null) throw CannotSend("the Blossom upload failed, and this group allows nothing else")
-
-        val infoHash = if (plan.torrent) {
-            seeder.seed(torrent.bytes, directory, listOfNotNull(uploaded?.url))
-            torrent.infoHash
-        } else {
-            null
-        }
-
         val sentAt = now()
         // The row this message is queued with, in the same transaction: the message's id is
         // only known once it is queued, and the repository fills it in.
@@ -175,22 +216,28 @@ class AttachmentSender(
             },
         )
 
-        val messageId = try {
-            queue(room, caption, isGroup, encrypted, infoHash, uploaded, hints, record, replyTo)
-        } catch (e: Throwable) {
-            // Nothing names what was made for a message that was not queued: the torrent stops,
-            // and the Blossom copy goes. The files are the sweeper's, once nothing claims them.
-            infoHash?.let { runCatching { seeder.unseed(it.toHexKey()) } }
-            uploaded?.let { copy ->
-                runCatching { uploader?.delete(copy.server, encrypted.ciphertextSha256.toHexKey(), copy.uploadKeyHex) }
-            }
-            throw e
-        }
+        return queue(room, caption, isGroup, encrypted, infoHash, uploaded, hints, record, replyTo)
+    }
 
-        if (infoHash != null) {
-            seeder.register(infoHash.toHexKey(), room.chatRoom.userPublicKey, room.localParticipants.map { it.participant.participantPublicKey })
+    private suspend fun sendCaptionAfter(room: LocalChatRoom, isGroup: Boolean, caption: String, replyTo: AttachmentReply?) {
+        // A kind-15 file message's content is its URL, and it has nowhere for words: the caption
+        // goes as the next message, where it is read beside the file rather than lost.
+        if (!isGroup && caption.isNotBlank()) {
+            try {
+                chatRepository.sendChatMessage(
+                    text = caption,
+                    localChatRoom = room,
+                    threadRootEventId = replyTo?.threadRootEventId,
+                    replyToEventId = replyTo?.eventId,
+                    replyToMessageId = replyTo?.messageId,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // The file went; sending it again for its caption would send it twice.
+                Logger.withTag("AttachmentSender").w("The file went, its caption did not: ${e.message}")
+            }
         }
-        return messageId
     }
 
     private suspend fun queue(

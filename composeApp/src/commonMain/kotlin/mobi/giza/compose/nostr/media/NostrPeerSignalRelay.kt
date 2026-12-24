@@ -24,12 +24,18 @@ fun interface WrapPublisher {
  * Incoming: [receive] opens a wrap from the identity's subscription, drops it unless its sealer
  * may talk about that torrent, remembers who made an offer, and hands the signal to the tracker,
  * which drops it in turn unless this device's libtorrent announced the torrent.
+ *
+ * Both ways, [currentMembers] is asked for the torrent's chat as it is at that moment, and only
+ * its members are written to or heard from. A torrent's registration is a snapshot; someone
+ * removed from the group since it was taken gets no more offers or network addresses, and what
+ * they send is dropped. Null from it means "no list to go by", and only tests give that.
  */
 class NostrPeerSignalRelay(
     private val signer: NostrSigner,
     private val router: PeerSignalRouter,
     private val publisher: WrapPublisher,
     private val now: () -> Long,
+    private val currentMembers: suspend (chatRoomId: String) -> Set<HexKey>? = { null },
 ) : PeerSignalRelay {
 
     private val mutex = Mutex()
@@ -41,14 +47,17 @@ class NostrPeerSignalRelay(
     private val roundOffers = mutableMapOf<String, Int>()
     private val roundStartedAt = mutableMapOf<String, Long>()
 
+    /** The members, lowercased, of the chat [infoHashHex] was registered in, as they are now. */
+    private suspend fun membersFor(infoHashHex: String): Set<HexKey>? {
+        val chatRoomId = mutex.withLock { router.chatRoomOf(infoHashHex) } ?: return null
+        return currentMembers(chatRoomId)?.map { it.lowercase() }?.toSet()
+    }
+
     override suspend fun sendOffer(signal: PeerSignal): Boolean {
         val at = now()
+        val members = membersFor(signal.infoHashHex)
         val target = mutex.withLock {
-            // Rounds long over are forgotten, so a torrent no longer fetched leaves nothing behind.
-            roundStartedAt.entries.filter { at - it.value >= ROUND_SECONDS * 12 }.forEach { stale ->
-                roundStartedAt.remove(stale.key)
-                roundOffers.remove(stale.key)
-            }
+            pruneLocked(at)
             val started = roundStartedAt[signal.infoHashHex]
             if (started == null || at - started >= ROUND_SECONDS) {
                 roundStartedAt[signal.infoHashHex] = at
@@ -56,13 +65,17 @@ class NostrPeerSignalRelay(
             }
             val index = roundOffers.getValue(signal.infoHashHex)
             roundOffers[signal.infoHashHex] = index + 1
-            router.targetsFor(signal.infoHashHex, offerCount = index + 1, now = at).getOrNull(index)
+            router.targetsFor(signal.infoHashHex, offerCount = index + 1, now = at, currentMembers = members).getOrNull(index)
         } ?: return false
         return send(signal, target, at)
     }
 
     override suspend fun sendAnswer(signal: PeerSignal, toPeerIdHex: String) {
-        val target = mutex.withLock { router.answerTargetFor(signal.offerIdHex) } ?: return
+        val members = membersFor(signal.infoHashHex)
+        val target = mutex.withLock {
+            pruneLocked(now())
+            router.answerTargetFor(signal.offerIdHex)?.takeIf { router.mayTalkAbout(signal.infoHashHex, it, members) }
+        } ?: return
         send(signal, target, now())
     }
 
@@ -91,13 +104,34 @@ class NostrPeerSignalRelay(
         opened.createdAt?.let { createdAt ->
             if (at - createdAt > PeerSignals.LIFETIME_SECONDS || createdAt - at > CLOCK_SLACK_SECONDS) return false
         }
+        val members = membersFor(signal.infoHashHex)
         val allowed = mutex.withLock {
-            val may = router.mayTalkAbout(signal.infoHashHex, opened.senderPublicKey)
+            pruneLocked(at)
+            val may = router.mayTalkAbout(signal.infoHashHex, opened.senderPublicKey, members)
             if (may && signal.type == PeerSignal.Type.OFFER) router.rememberOffer(signal.offerIdHex, opened.senderPublicKey, at)
             may
         }
         if (!allowed) return false
         return tracker?.deliver(signal) ?: false
+    }
+
+    /** Forgets [infoHashHex]'s rounds and who may talk about it: the torrent stopped. */
+    suspend fun forget(infoHashHex: String) = mutex.withLock {
+        roundStartedAt.remove(infoHashHex)
+        roundOffers.remove(infoHashHex)
+        router.forget(infoHashHex)
+    }
+
+    /**
+     * Rounds long over, and offers past their signal's lifetime, are forgotten on every signal
+     * either way, so a torrent no longer fetched leaves nothing behind. Under [mutex].
+     */
+    private fun pruneLocked(at: Long) {
+        roundStartedAt.entries.filter { at - it.value >= ROUND_SECONDS * 12 }.forEach { stale ->
+            roundStartedAt.remove(stale.key)
+            roundOffers.remove(stale.key)
+        }
+        router.prune(at)
     }
 
     private companion object {

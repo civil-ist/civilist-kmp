@@ -43,6 +43,7 @@ import mobi.giza.compose.database.dao.ChatMessageBroadcastNostrEventRequestRelat
 import mobi.giza.compose.database.dao.ChatMessageDao
 import mobi.giza.compose.database.dao.ChatMessageNostrEventRelationDao
 import mobi.giza.compose.database.dao.ChatAttachmentDao
+import mobi.giza.compose.database.dao.MediaCleanupDao
 import mobi.giza.compose.database.dao.ChatReactionDao
 import mobi.giza.compose.database.dao.ChatRoomDao
 import mobi.giza.compose.database.dao.ConnectionDao
@@ -111,6 +112,7 @@ import mobi.giza.compose.database.migrations.DeliveryRecipientsMigrationSpec
 import mobi.giza.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
 import mobi.giza.compose.database.model.ChatMessageNostrEventRelation
 import mobi.giza.compose.database.model.ChatAttachment
+import mobi.giza.compose.database.model.MediaCleanup
 import mobi.giza.compose.database.model.ChatReaction
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.Confederation
@@ -259,6 +261,7 @@ internal class DeliveryReceiptDispatchRegistry {
         ChatMessageRecipient::class,
         ChatMessageNostrEventRelation::class,
         ChatAttachment::class,
+        MediaCleanup::class,
         ChatReaction::class,
         ChatRoom::class,
         Confederation::class,
@@ -1167,6 +1170,8 @@ abstract class GizaDatabase: RoomDatabase() {
     abstract fun reactionDao(): ReactionDao
 
     abstract fun chatAttachmentDao(): ChatAttachmentDao
+
+    abstract fun mediaCleanupDao(): MediaCleanupDao
 
     abstract fun chatReactionDao(): ChatReactionDao
 

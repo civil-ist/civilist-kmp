@@ -1105,9 +1105,7 @@ fun ChatTranscript(
 
                                                     // The message's files (docs/p2p-media-webtorrent.md, Phase 8),
                                                     // keyed as its reactions are: the inner event id, or the rumor's.
-                                                    val messageAttachments = ChatReactions.targetEventIdFor(localChatMessage.chatMessage)
-                                                        ?.let { viewModel.attachmentsByEventId[it] }
-                                                        .orEmpty()
+                                                    val messageAttachments = viewModel.attachmentsOf(localChatMessage)
                                                     if (messageAttachments.isNotEmpty()) {
                                                         MessageAttachments(
                                                             attachments = messageAttachments,

@@ -57,6 +57,17 @@ class ThumbHashTest {
         }
     }
 
+    /** Found in review: hex whose length is a multiple of four is valid base64 too, and was read as that. */
+    @Test
+    fun `hex that is also valid base64 reads as hex`() {
+        vectors.forEach { vector ->
+            val hex = Base64.decode(vector.hash).toHexKey()
+            listOf(hex, hex.uppercase()).forEach { text ->
+                assertEquals(vector.sha256, sha256(assertNotNull(ThumbHash.decode(text), text).rgba).toHexKey(), text)
+            }
+        }
+    }
+
     @Test
     fun `the aspect ratio is the hash's`() {
         assertEquals(1.75f, ThumbHash.approximateAspectRatio(Base64.decode(vectors[0].hash)))

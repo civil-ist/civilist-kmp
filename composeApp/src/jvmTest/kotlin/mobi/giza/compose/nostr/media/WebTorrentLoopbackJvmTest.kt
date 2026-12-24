@@ -156,4 +156,29 @@ class WebTorrentLoopbackJvmTest {
             tracker.stop()
         }
     }
+
+    @Test
+    fun `closing the session fails a fetch still waiting - and refuses calls after`(): Unit = runBlocking {
+        val tracker = LoopbackTracker(object : PeerSignalRelay {
+            override suspend fun sendOffer(signal: PeerSignal) = false
+            override suspend fun sendAnswer(signal: PeerSignal, toPeerIdHex: String) = Unit
+        })
+        val transport = LibtorrentTransport(tracker.start(), scope = scope, listenInterfaces = LOOPBACK_ONLY)
+        val dir = File(directory, "closing").apply { mkdirs() }
+        try {
+            val waiting = async { runCatching { transport.fetch("cd".repeat(20), dir.absolutePath) } }
+            delay(1_000)
+            val calls = List(20) { async { runCatching { transport.status() } } }
+            transport.close()
+
+            val failure = withTimeout(10_000) { waiting.await() }.exceptionOrNull()
+            assertTrue(failure is TorrentStoppedException, "a fetch was left waiting on a closed session: $failure")
+            calls.forEach { call -> withTimeout(10_000) { call.await() } }
+            assertTrue(runCatching { transport.status() }.exceptionOrNull() is TorrentStoppedException)
+            transport.close()
+        } finally {
+            tracker.stop()
+        }
+    }
 }
+
