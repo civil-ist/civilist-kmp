@@ -590,10 +590,15 @@ class RelayPool(
         }
 
     @Throws(mobi.giza.compose.exceptions.NostrPublishException::class, kotlin.coroutines.cancellation.CancellationException::class)
-    suspend fun publishEvent(nostrEvent: mobi.giza.compose.database.model.NostrEvent, relays: Set<mobi.giza.compose.network.dto.RelayDTO> = emptySet()): Flow<NostrPublishResult> {
+    suspend fun publishEvent(
+        nostrEvent: mobi.giza.compose.database.model.NostrEvent,
+        relays: Set<mobi.giza.compose.network.dto.RelayDTO> = emptySet(),
+        wrapSocketSend: (suspend (suspend () -> Unit) -> Unit)? = null,
+    ): Flow<NostrPublishResult> {
         return handlePublishEventToRelays(
             targetRelays = relays,
             nostrEvent = nostrEvent,
+            wrapSocketSend = wrapSocketSend,
         )
     }
 
@@ -888,6 +893,7 @@ class RelayPool(
     private fun handlePublishEventToRelays(
         targetRelays: Set<mobi.giza.compose.network.dto.RelayDTO>,
         nostrEvent: mobi.giza.compose.database.model.NostrEvent,
+        wrapSocketSend: (suspend (suspend () -> Unit) -> Unit)? = null,
     ): Flow<NostrPublishResult> = channelFlow {
         val targets = acquireAndPinForPublish(targetRelays)
         val pinnedKeys = targets.pinnedClients.map { it.first }
@@ -917,7 +923,7 @@ class RelayPool(
                         with(nostrSocketClient) {
                             val sendEventResult = try {
                                 ensureSocketConnectionOrThrow()
-                                Result.success(sendEventAndAwaitOk(nostrEvent))
+                                Result.success(sendEventAndAwaitOk(nostrEvent, wrapSocketSend))
                             } catch (e: CancellationException) {
                                 // Propagate caller cancellation immediately, while surfacing an inner
                                 // per-relay PUBLISH_TIMEOUT expiry as a per-relay error result.
@@ -967,6 +973,7 @@ class RelayPool(
     @FlowPreview
     private suspend fun mobi.giza.compose.network.sockets.NostrSocketClient.sendEventAndAwaitOk(
         nostrEvent: mobi.giza.compose.database.model.NostrEvent,
+        wrapSocketSend: (suspend (suspend () -> Unit) -> Unit)? = null,
     ): mobi.giza.compose.network.sockets.NostrIncomingMessage.OkMessage = coroutineScope {
         // Register the OK waiter on the hot SharedFlow BEFORE sending the EVENT frame so a
         // synchronous or low-latency relay OK is never missed.
@@ -981,7 +988,8 @@ class RelayPool(
         }
         try {
             subscribed.await()
-            sendEVENT(nostrEvent.toNostrJsonObject())
+            val doSend: suspend () -> Unit = { sendEVENT(nostrEvent.toNostrJsonObject()) }
+            if (wrapSocketSend != null) wrapSocketSend(doSend) else doSend()
             okDeferred.await()
         } catch (t: Throwable) {
             okDeferred.cancel()

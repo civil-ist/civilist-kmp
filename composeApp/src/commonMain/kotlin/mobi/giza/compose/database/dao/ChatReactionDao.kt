@@ -53,4 +53,10 @@ interface ChatReactionDao {
 
     @Query("DELETE FROM ChatReaction WHERE expiresAt IS NOT NULL AND expiresAt <= :now")
     suspend fun deleteExpired(now: Instant): Int
+
+    @Query("UPDATE ChatReaction SET targetEventId = :newId WHERE LOWER(targetEventId) = LOWER(:oldId)")
+    suspend fun rekeyTargetEventId(oldId: HexKey, newId: HexKey): Int
+
+    @Query("UPDATE ChatReaction SET eventId = :newId WHERE LOWER(eventId) = LOWER(:oldId)")
+    suspend fun rekeyEventId(oldId: HexKey, newId: HexKey): Int
 }

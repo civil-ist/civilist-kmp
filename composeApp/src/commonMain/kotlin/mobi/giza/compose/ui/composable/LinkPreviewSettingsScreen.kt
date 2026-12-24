@@ -12,11 +12,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import mobi.giza.compose.GizaRuntime
 import mobi.giza.compose.database.model.ChatPreferences
 import mobi.giza.compose.database.repository.LinkPreviewSettingsStore
 import mobi.giza.compose.network.LinkPreviewFetcher
 import mobi.giza.compose.resources.Res
+import mobi.giza.compose.resources.could_not_save_link_preview_setting
 import mobi.giza.compose.resources.generate_link_previews
 import mobi.giza.compose.resources.generate_link_previews_supporting
 import mobi.giza.compose.resources.link_previews
@@ -25,6 +32,7 @@ import mobi.giza.compose.resources.link_previews_unavailable_proxy
 import mobi.giza.compose.ui.composable.widgets.LoadingDataIndicator
 import mobi.giza.compose.ui.composable.widgets.NavigateBackButton
 import mobi.giza.compose.ui.composable.widgets.ScreenStateTransition
+import mobi.giza.compose.ui.composable.widgets.rememberNotifier
 import mobi.giza.compose.ui.theme.readableContent
 import org.jetbrains.compose.resources.stringResource
 
@@ -49,12 +57,16 @@ fun LinkPreviewSettingsScreen(
     activeUserPublicKey: String,
     store: LinkPreviewSettingsStore,
     onNavigateBack: () -> Unit,
+    persistenceScope: CoroutineScope? = null,
 ) {
     val preferences by remember(activeUserPublicKey) { store.observe(activeUserPublicKey) }
         .collectAsState(initial = null)
     val uiState = preferences?.let { LinkPreviewSettingsUIState.Loaded(it) } ?: LinkPreviewSettingsUIState.Loading
     val availability = remember { LinkPreviewFetcher.availability() }
-    val scope = rememberCoroutineScope()
+    val compositionScope = rememberCoroutineScope()
+    val writeScope = persistenceScope ?: remember { GizaRuntime.current()?.ioScope } ?: compositionScope
+    val notify = rememberNotifier(writeScope)
+    val saveFailed = stringResource(Res.string.could_not_save_link_preview_setting)
 
     Scaffold(
         topBar = {
@@ -82,7 +94,17 @@ fun LinkPreviewSettingsScreen(
                             },
                             checked = available && state.preferences.generateLinkPreviews,
                             enabled = available,
-                        ) { on -> scope.launch { store.setGenerate(activeUserPublicKey, on) } }
+                        ) { on ->
+                            writeScope.launch(Dispatchers.IO + NonCancellable) {
+                                try {
+                                    store.setGenerate(activeUserPublicKey, on)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Throwable) {
+                                    notify(saveFailed)
+                                }
+                            }
+                        }
                     }
                 }
             }

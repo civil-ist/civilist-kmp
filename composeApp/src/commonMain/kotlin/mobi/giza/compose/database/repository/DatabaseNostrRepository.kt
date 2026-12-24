@@ -34,6 +34,7 @@ import com.vitorpamplona.quartz.nip31Alts.AltTag
 import com.vitorpamplona.quartz.nip50Search.SearchRelayListEvent
 import com.vitorpamplona.quartz.nip51Lists.relayLists.FavoriteRelayListEvent
 import mobi.giza.compose.database.GENESIS_AT
+import mobi.giza.compose.database.LinkPreviewRevokedException
 import mobi.giza.compose.database.dao.NostrEventDao
 import mobi.giza.compose.database.model.BroadcastNostrEventRequest
 import mobi.giza.compose.database.model.BroadcastStatus
@@ -63,6 +64,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -70,6 +72,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -834,6 +837,74 @@ class DatabaseNostrRepository(
 
     override suspend fun unregisterDeliveryReceiptPublish(nostrEventId: HexKey, job: Job) {
         database.deliveryReceiptDispatchRegistry.unregister(nostrEventId, job)
+    }
+
+    private suspend fun previewSenderForBroadcastEvent(nostrEventId: HexKey): HexKey? {
+        database.marmotInnerEventDao().getByMarmotGroupEventId(nostrEventId)
+            .firstOrNull { LinkPreviewSettingsStore.hasPreviewTag(it.tags) }
+            ?.let { return it.publicKey }
+        database.giftWrapPayloadDao().getByWrapNostrEventId(nostrEventId)
+            .firstOrNull { LinkPreviewSettingsStore.hasPreviewTag(it.tags) }
+            ?.let { return it.publicKey }
+        return null
+    }
+
+    private suspend fun isLinkPreviewBroadcastAuthorized(
+        sender: HexKey,
+        nostrEventId: HexKey,
+        requestId: Long,
+    ): Boolean {
+        val settingsStore = LinkPreviewSettingsStore(database)
+        if (settingsStore.isBroadcastEventRevoked(nostrEventId)) {
+            return false
+        }
+        if (!settingsStore.get(sender).generateLinkPreviews) {
+            return false
+        }
+        if (requestId != 0L) {
+            val current = database.broadcastNostrEventRequestDao().getBroadcastNostrEventRequestById(requestId)
+            if (current == null ||
+                current.status != BroadcastStatus.PROCESSING ||
+                !current.nostrEventId.equals(nostrEventId, ignoreCase = true)
+            ) {
+                return false
+            }
+        }
+        return true
+    }
+
+    override suspend fun markLinkPreviewBroadcastRevoked(nostrEventId: HexKey) {
+        LinkPreviewSettingsStore(database).recordRevokedBroadcastEventInTx(nostrEventId)
+    }
+
+    override suspend fun registerLinkPreviewPublish(nostrEventId: HexKey, job: Job, requestId: Long): Boolean {
+        if (LinkPreviewSettingsStore(database).isBroadcastEventRevoked(nostrEventId)) return false
+        val sender = previewSenderForBroadcastEvent(nostrEventId) ?: return true
+        return database.linkPreviewDispatchRegistry.register(nostrEventId, sender, job) {
+            isLinkPreviewBroadcastAuthorized(sender, nostrEventId, requestId)
+        }
+    }
+
+    override suspend fun unregisterLinkPreviewPublish(nostrEventId: HexKey, job: Job) {
+        database.linkPreviewDispatchRegistry.unregister(nostrEventId, job)
+    }
+
+    override suspend fun guardLinkPreviewSocketSend(nostrEventId: HexKey, requestId: Long, send: suspend () -> Unit) {
+        if (LinkPreviewSettingsStore(database).isBroadcastEventRevoked(nostrEventId)) {
+            throw LinkPreviewRevokedException(nostrEventId)
+        }
+        val sender = previewSenderForBroadcastEvent(nostrEventId)
+        if (sender == null) {
+            send()
+            return
+        }
+        database.linkPreviewDispatchRegistry.guardSocketSend(
+            eventId = nostrEventId,
+            sender = sender,
+            job = currentCoroutineContext().job,
+            isEnabled = { isLinkPreviewBroadcastAuthorized(sender, nostrEventId, requestId) },
+            send = send,
+        )
     }
 
     override suspend fun broadcastProcessed(

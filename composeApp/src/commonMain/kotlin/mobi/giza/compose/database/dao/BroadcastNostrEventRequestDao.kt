@@ -160,6 +160,12 @@ interface BroadcastNostrEventRequestDao {
     )
     suspend fun deleteUnfinishedByMarmotSenderAndKind(publicKey: HexKey, kind: Int): Int
 
+    @Query(
+        "DELETE FROM BroadcastNostrEventRequest WHERE status IN ('pending', 'processing', 'failed') " +
+            "AND nostrEventId IN (:nostrEventIds)"
+    )
+    suspend fun deleteUnfinishedByNostrEventIds(nostrEventIds: List<String>): Int
+
     @Insert
     suspend fun insert(broadcastNostrEventRequests: List<BroadcastNostrEventRequest>): LongArray
 }
