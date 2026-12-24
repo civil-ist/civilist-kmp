@@ -1,5 +1,6 @@
 package mobi.giza.compose.ui.composable.widgets.chat
 
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import mobi.giza.compose.ui.composable.widgets.EmptyState
 import mobi.giza.compose.resources.notes_to_self_empty
 import mobi.giza.compose.resources.could_not_save_to_notes_to_self
@@ -123,6 +124,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import mobi.giza.compose.resources.quoted_message_has_link_preview
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -132,6 +134,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import kotlin.time.Duration
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
@@ -910,10 +914,11 @@ fun ChatTranscript(
                                             content = localChatMessage.chatMessage.content,
                                             resolveName = viewModel::nameFor,
                                         )
-                                        clipboardManager.setText(AnnotatedString(plain))
-                                        // A note to self is where people keep what they would not
-                                        // leave lying on a clipboard (docs/notes-to-self.md, D9).
-                                        if (viewModel.localChatRoom.isNotesToSelf) ClipboardExpiry.clearLater(clipboardManager, plain)
+                                        copyChatText(
+                                            clipboardManager = clipboardManager,
+                                            text = plain,
+                                            isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
+                                        )
                                         viewModel.openMessageActions(null)
                                         coroutineScope.launch {
                                             snackbarHostState.currentSnackbarData?.dismiss()
@@ -1097,12 +1102,18 @@ fun ChatTranscript(
                                                         )
                                                     }
 
-                                                    SelectionContainer {
-                                                        ChatMarkdownText(
-                                                            content = localChatMessage.chatMessage.content,
-                                                            resolveName = viewModel::nameFor,
-                                                        )
-                                                    }
+                                                    ChatMessageBody(
+                                                        content = localChatMessage.chatMessage.content,
+                                                        resolveName = viewModel::nameFor,
+                                                        isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
+                                                        onCopyText = { text ->
+                                                            copyChatText(
+                                                                clipboardManager = clipboardManager,
+                                                                text = text,
+                                                                isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
+                                                            )
+                                                        },
+                                                    )
                                                     // docs/link-previews.md, Phase 4: the preview its sender carried, never fetched here.
                                                     localChatMessage.linkPreview?.let { preview ->
                                                         val uriHandler = LocalUriHandler.current
@@ -2026,6 +2037,46 @@ private fun QuotedReplyCard(
             color = containerColor,
         ) {
             content()
+        }
+    }
+}
+
+internal fun copyChatText(
+    clipboardManager: ClipboardManager,
+    text: String,
+    isNotesToSelf: Boolean,
+    expiryAfter: Duration = ClipboardExpiry.DEFAULT_AFTER,
+    expiryScope: CoroutineScope = ClipboardExpiry.defaultScope,
+) {
+    clipboardManager.setText(AnnotatedString(text))
+    // A note to self is where people keep what they would not
+    // leave lying on a clipboard (docs/notes-to-self.md, D9).
+    if (isNotesToSelf) {
+        ClipboardExpiry.clearLater(clipboardManager, text, after = expiryAfter, scope = expiryScope)
+    }
+}
+
+@Composable
+internal fun ChatMessageBody(
+    content: String,
+    resolveName: (HexKey) -> String,
+    isNotesToSelf: Boolean,
+    onCopyText: (String) -> Unit,
+) {
+    if (isNotesToSelf) {
+        // No SelectionContainer: selection/keyboard copy would bypass ClipboardExpiry.clearLater.
+        ChatMarkdownText(
+            content = content,
+            resolveName = resolveName,
+            onCopyText = onCopyText,
+        )
+    } else {
+        SelectionContainer {
+            ChatMarkdownText(
+                content = content,
+                resolveName = resolveName,
+                onCopyText = onCopyText,
+            )
         }
     }
 }

@@ -16,6 +16,7 @@ import kotlin.time.Instant
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
 import com.vitorpamplona.quartz.nip17Dm.settings.DmRelayListEvent
+import mobi.giza.compose.managers.DisappearingMessageSweeper
 import mobi.giza.compose.nostr.DeliveryStatus
 import mobi.giza.compose.nostr.DisappearingMessages
 import mobi.giza.compose.nostr.Relays
@@ -309,5 +310,76 @@ class NotesToSelfJvmTest {
 
         assertFailsWith<IllegalArgumentException> { repository(deviceA).deleteNoteToSelf(conversation, line.chatMessage) }
         assertEquals(1, deviceA.chatMessageDao().getChatMessagesByChatRoomId(conversation.chatRoom.id).size)
+    }
+
+    @Test
+    fun `deleting a permanent note under a finite notes-room override keeps a non-expiring deletion across sweep and delayed delivery`() = runBlocking {
+        val roomId = NotesToSelf.roomIdFor(user)
+        val note = writeNote(deviceA, "keep-forever-then-delete").single()
+        seedProfile(deviceB)
+        receive(deviceB, note)
+        assertTrue(holdsWords(deviceB, "keep-forever-then-delete"))
+
+        // Enable a finite disappearing override AFTER the permanent note was already written.
+        DisappearingSettingsStore(deviceA).saveOverride(roomId, DisappearingMessages.HOUR)
+        DisappearingSettingsStore(deviceB).saveOverride(roomId, DisappearingMessages.HOUR)
+
+        val deletion = deleteOnlyNote(deviceA)
+        val deletionPayloadA = deviceA.giftWrapPayloadDao()
+            .getByChatRoomAndKinds(roomId, listOf(DeletionRequestEvent.KIND))
+            .single()
+        assertNull(deletionPayloadA.expiresAt, "notes-room kind 5 must not expire under a finite override")
+        assertNull(DisappearingMessages.expirationOf(deletionPayloadA.tags, deletionPayloadA.createdAt.epochSeconds))
+        assertTrue(deletion.tags.none { it.isNotEmpty() && it[0] == "expiration" })
+
+        val later = Instant.fromEpochSeconds(deletionPayloadA.createdAt.epochSeconds + DisappearingMessages.HOUR * 2)
+        DisappearingMessageSweeper.sweep(deviceA, { _, _ -> true }, now = later)
+        assertEquals(
+            1,
+            deviceA.giftWrapPayloadDao().getByChatRoomAndKinds(roomId, listOf(DeletionRequestEvent.KIND)).size,
+            "notes-room deletion record must survive retention sweep",
+        )
+
+        // Delayed delivery to offline deviceB deletes the permanent note and stays non-expiring across sweep.
+        receive(deviceB, deletion)
+        assertFalse(holdsWords(deviceB, "keep-forever-then-delete"))
+        assertTrue(deviceB.disappearingDao().isTombstoned(note.id))
+        val deletionPayloadB = deviceB.giftWrapPayloadDao()
+            .getByChatRoomAndKinds(roomId, listOf(DeletionRequestEvent.KIND))
+            .single()
+        assertNull(deletionPayloadB.expiresAt)
+        DisappearingMessageSweeper.sweep(deviceB, { _, _ -> true }, now = later)
+        assertEquals(
+            1,
+            deviceB.giftWrapPayloadDao().getByChatRoomAndKinds(roomId, listOf(DeletionRequestEvent.KIND)).size,
+        )
+    }
+
+    @Test
+    fun `a fresh restore after a finite notes-room override window still honors the kind-5 deletion and drops the permanent note`() = runBlocking {
+        val roomId = NotesToSelf.roomIdFor(user)
+        val note = writeNote(deviceA, "restore-must-not-show").single()
+        DisappearingSettingsStore(deviceA).saveOverride(roomId, DisappearingMessages.HOUR)
+        val deletion = deleteOnlyNote(deviceA)
+        val deletionPayloadA = deviceA.giftWrapPayloadDao()
+            .getByChatRoomAndKinds(roomId, listOf(DeletionRequestEvent.KIND))
+            .single()
+        assertNull(deletionPayloadA.expiresAt)
+
+        seedProfile(deviceC)
+        DisappearingSettingsStore(deviceC).saveOverride(roomId, DisappearingMessages.HOUR)
+        receive(deviceC, deletion)
+        val later = Instant.fromEpochSeconds(deletionPayloadA.createdAt.epochSeconds + DisappearingMessages.HOUR * 2)
+        DisappearingMessageSweeper.sweep(deviceC, { _, _ -> true }, now = later)
+        assertEquals(
+            1,
+            deviceC.giftWrapPayloadDao().getByChatRoomAndKinds(roomId, listOf(DeletionRequestEvent.KIND)).size,
+        )
+
+        receive(deviceC, note)
+        assertFalse(holdsWords(deviceC, "restore-must-not-show"))
+        assertTrue(deviceC.chatMessageDao().getChatMessagesByChatRoomId(roomId).isEmpty())
+        assertTrue(deviceC.disappearingDao().isTombstoned(note.id))
+        deviceC.close()
     }
 }

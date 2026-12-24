@@ -2,6 +2,7 @@ package mobi.giza.compose.database.repository
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.Kind
+import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
@@ -79,6 +80,21 @@ class DisappearingSettingsStore(private val database: GizaDatabase) {
      * `GiftWrapPayload` calls *before* it hashes the rumor's id, since the tag is one of the fields
      * the id covers. docs/disappearing-messages.md, Phase 3.
      */
-    suspend fun stamp(chatRoomId: String, userPublicKey: HexKey, kind: Kind, createdAt: Long, tags: Array<Array<String>>): Array<Array<String>> =
-        DisappearingMessages.stamp(kind, createdAt, policyFor(chatRoomId, userPublicKey), tags)
+    suspend fun stamp(
+        chatRoomId: String,
+        userPublicKey: HexKey,
+        kind: Kind,
+        createdAt: Long,
+        tags: Array<Array<String>>,
+    ): Array<Array<String>> {
+        // A notes-room deletion record must never expire, even when the notes room has a finite
+        // disappearing override: otherwise an offline device or fresh restore can keep or re-file
+        // an earlier permanent note after the kind-5 expires (docs/notes-to-self.md, D8).
+        val policy = if (kind == DeletionRequestEvent.KIND && isNotesToSelf(chatRoomId, userPublicKey)) {
+            DisappearingMessages.OFF
+        } else {
+            policyFor(chatRoomId, userPublicKey)
+        }
+        return DisappearingMessages.stamp(kind, createdAt, policy, tags)
+    }
 }
