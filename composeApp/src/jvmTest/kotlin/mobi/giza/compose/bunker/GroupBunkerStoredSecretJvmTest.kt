@@ -42,7 +42,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.DkgSession
 import mobi.giza.compose.database.model.FrostSigningItem
 import mobi.giza.compose.database.model.FrostSigningSession
@@ -71,7 +70,6 @@ class GroupBunkerStoredSecretJvmTest {
     @AfterTest
     fun tearDown() {
         network.close()
-        ExperimentalFeatures.storedSecretsOverride = null
     }
 
     private class LoopbackClient : INostrClient by EmptyNostrClient() {
@@ -113,7 +111,6 @@ class GroupBunkerStoredSecretJvmTest {
         label: String = "Treasury",
         secretKeyPair: KeyPair = KeyPair(),
     ): Pair<StoredSecret, HexKey> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val alice = network.devices.first()
         val holders = network.devices.take(3)
         val payload = if (type == StoredSecretType.NSEC) secretKeyPair.privKey!!.toHex() else "shared-passphrase"

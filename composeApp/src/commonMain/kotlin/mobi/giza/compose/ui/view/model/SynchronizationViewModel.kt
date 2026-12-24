@@ -74,7 +74,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import mobi.giza.compose.nostr.SignInSync
 import kotlinx.coroutines.sync.withPermit
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.managers.ConfederationPublisher
 import mobi.giza.compose.managers.GroupInboxPublisher
 import mobi.giza.compose.repository.GroupInboxRepository
@@ -376,7 +375,7 @@ class SynchronizationViewModel(
                             launch(Dispatchers.IO) { liveSubscriptionManager.observe(keyPair) }
                             // Confederation events this device signed for, owed to relays
                             // until one takes them. docs/confederation.md, D9.
-                            confederationPublisher?.takeIf { ExperimentalFeatures.confederation }?.let { publisher ->
+                            confederationPublisher?.let { publisher ->
                                 launch(Dispatchers.IO) {
                                     runCatching { publisher.run() }
                                         .onFailure {
@@ -387,7 +386,7 @@ class SynchronizationViewModel(
                             }
                             // What the group's direct messages owe relays.
                             // docs/group-threshold-ecdh.md, D8 and D10.
-                            groupDmPublisher?.takeIf { ExperimentalFeatures.groupDirectMessages }?.let { publisher ->
+                            groupDmPublisher?.let { publisher ->
                                 launch(Dispatchers.IO) {
                                     runCatching { publisher.run() }
                                         .onFailure {
@@ -398,7 +397,7 @@ class SynchronizationViewModel(
                             }
                             // The group inbox's announcements and replies this device
                             // owes relays. docs/group-inbox.md, D7 and D10.
-                            groupInboxPublisher?.takeIf { ExperimentalFeatures.groupInbox }?.let { publisher ->
+                            groupInboxPublisher?.let { publisher ->
                                 launch(Dispatchers.IO) {
                                     runCatching { publisher.run() }
                                         .onFailure {

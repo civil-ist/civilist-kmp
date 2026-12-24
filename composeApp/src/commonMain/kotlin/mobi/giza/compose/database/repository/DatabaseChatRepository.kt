@@ -100,7 +100,6 @@ import mobi.giza.compose.database.model.types.ShareRefreshApprovalStep
 import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.managers.ShareGenerations
 import mobi.giza.compose.managers.ShareRepairManager
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.managers.ChronicleManager
 import mobi.giza.compose.managers.FrostSigningManager
 import mobi.giza.compose.extensions.toHex
@@ -241,48 +240,42 @@ class DatabaseChatRepository(
         launch { GovernanceFollowThrough.observe(database = database, keyPair = keyPair, hostKeySeed = hostSeed) }
         // A confederation's key ceremony this device joined, moved as far as its stored
         // messages allow, as ChillDKG's are on resume. docs/confederation.md, Phase 11.
-        if (ExperimentalFeatures.confederation) {
-            // A change to a formed confederation's profile its groups endorsed, signed by the
-            // confederation with nobody asked. docs/confederation-profile.md, D6.
-            launch { mobi.giza.compose.managers.ConfederationChangeFollowThrough.observe(database = database, keyPair = keyPair, actor = confederationActor) }
-            // Each group's admins carrying the confederation's signing between the group's room and
-            // the other groups' inboxes. docs/confederation-room-removal.md, D4.
-            launch { mobi.giza.compose.managers.ConfederationBridge.observe(database = database, keyPair = keyPair, signer = signer) }
-            confederationActor?.let { actor ->
-                val me = keyPair.pubKey.toHex()
-                // The key ceremony of a proposal every group accepted, joined with nobody asked:
-                // each group's signed acceptance already named its admins.
-                // docs/confederation-auto-join.md.
-                if (ExperimentalFeatures.groupInbox) {
-                    launch { ConfederationRitualManager.observeAndJoin(database, me, actor) }
-                }
-                launch {
-                    runCatching { ConfederationRitualManager.resumeRunning(database, me, actor) }
-                        .onFailure { logger.e("Could not resume confederation ceremonies", it) }
-                    // An attempt this device was signing in cannot survive a restart: ended out loud.
-                    runCatching { ConfederationSigningManager.resumeRunning(database, me, actor) }
-                        .onFailure { logger.e("Could not resume confederation signing", it) }
-                    // Also open any signing proposals or messages heard before this identity activated.
-                    runCatching { ConfederationSigningManager.drainHeard(database, me, actor) }
-                        .onFailure { logger.e("Could not drain heard confederation signing", it) }
-                }
+        // A change to a formed confederation's profile its groups endorsed, signed by the
+        // confederation with nobody asked. docs/confederation-profile.md, D6.
+        launch { mobi.giza.compose.managers.ConfederationChangeFollowThrough.observe(database = database, keyPair = keyPair, actor = confederationActor) }
+        // Each group's admins carrying the confederation's signing between the group's room and
+        // the other groups' inboxes. docs/confederation-room-removal.md, D4.
+        launch { mobi.giza.compose.managers.ConfederationBridge.observe(database = database, keyPair = keyPair, signer = signer) }
+        confederationActor?.let { actor ->
+            val me = keyPair.pubKey.toHex()
+            // The key ceremony of a proposal every group accepted, joined with nobody asked:
+            // each group's signed acceptance already named its admins.
+            // docs/confederation-auto-join.md.
+            launch { ConfederationRitualManager.observeAndJoin(database, me, actor) }
+            launch {
+                runCatching { ConfederationRitualManager.resumeRunning(database, me, actor) }
+                    .onFailure { logger.e("Could not resume confederation ceremonies", it) }
+                // An attempt this device was signing in cannot survive a restart: ended out loud.
+                runCatching { ConfederationSigningManager.resumeRunning(database, me, actor) }
+                    .onFailure { logger.e("Could not resume confederation signing", it) }
+                // Also open any signing proposals or messages heard before this identity activated.
+                runCatching { ConfederationSigningManager.drainHeard(database, me, actor) }
+                    .onFailure { logger.e("Could not drain heard confederation signing", it) }
             }
         }
         // The rounds that open and write a group's direct messages: restarted where a
         // refresh overtook them, owed partials sent, ready ones combined. Messages move
         // them as they arrive; this catches what a dead app or a missed message left.
         // docs/group-threshold-ecdh.md, Phase 5.
-        if (ExperimentalFeatures.groupDirectMessages) {
-            hostSeed?.let { secret ->
-                launch {
-                    while (true) {
-                        runCatching { GroupEcdhManager.sweep(database, keyPair.pubKey.toHex(), secret) }
-                            .onFailure {
-                                if (it is kotlinx.coroutines.CancellationException) throw it
-                                logger.e("Could not sweep the group's direct messages", it)
-                            }
-                        kotlinx.coroutines.delay(GROUP_DM_SWEEP_INTERVAL)
-                    }
+        hostSeed?.let { secret ->
+            launch {
+                while (true) {
+                    runCatching { GroupEcdhManager.sweep(database, keyPair.pubKey.toHex(), secret) }
+                        .onFailure {
+                            if (it is kotlinx.coroutines.CancellationException) throw it
+                            logger.e("Could not sweep the group's direct messages", it)
+                        }
+                    kotlinx.coroutines.delay(GROUP_DM_SWEEP_INTERVAL)
                 }
             }
         }
@@ -386,7 +379,6 @@ class DatabaseChatRepository(
     }
 
     override suspend fun groupDmRow(chatRoomId: String, userPublicKey: HexKey): mobi.giza.compose.ui.view.state.GroupDmRow? {
-        if (!ExperimentalFeatures.groupDirectMessages) return null
         val key = FrostSigningManager.completedKey(database, chatRoomId) ?: return null
         val receives = mobi.giza.compose.managers.GroupDmRelays.relaysOf(database, chatRoomId) != null
         val admin = RoomAdmins.of(database, chatRoomId)?.admins?.contains(userPublicKey) == true &&
@@ -402,7 +394,7 @@ class DatabaseChatRepository(
     }
 
     override suspend fun inboxSummary(localChatRoom: LocalChatRoom): mobi.giza.compose.ui.view.state.InboxRowSummary? {
-        if (!mobi.giza.compose.ExperimentalFeatures.groupInbox || localChatRoom.chatRoom.mlsGroupState == null) return null
+        if (localChatRoom.chatRoom.mlsGroupState == null) return null
         val roomId = localChatRoom.chatRoom.id
         val user = localChatRoom.chatRoom.userPublicKey
         val holds = database.inboxKeyDao().getKeys(roomId, user).any { it.secretKey != null }
@@ -427,7 +419,6 @@ class DatabaseChatRepository(
     }
 
     override suspend fun canSignAsConfederation(chatRoomId: String, confederationId: HexKey): Boolean {
-        if (!ExperimentalFeatures.confederation) return false
         val me = activeIdentity.value?.takeIf { it.canSign }?.nostrPublicKey ?: return false
         return mobi.giza.compose.managers.ConfederationProfileManager.changeProblem(database, chatRoomId, me, confederationId) == null
     }
@@ -1755,8 +1746,7 @@ class DatabaseChatRepository(
     }
 
     override suspend fun holdsShare(localChatRoom: LocalChatRoom, memberPublicKey: HexKey): Boolean =
-        ExperimentalFeatures.shareRefresh &&
-            runCatching { ShareRefreshManager.liveIdOf(database, localChatRoom, memberPublicKey) != null }.getOrDefault(false)
+        runCatching { ShareRefreshManager.liveIdOf(database, localChatRoom, memberPublicKey) != null }.getOrDefault(false)
 
     /** The key the room's Shares section is about: the one its key state names, else the one this device signs it with. */
     private suspend fun shareKeyOf(localChatRoom: LocalChatRoom): DkgSession? {
@@ -1823,8 +1813,8 @@ class DatabaseChatRepository(
         SharesSummary(
             generation = shares.generation,
             members = members,
-            pending = if (ExperimentalFeatures.shareRefresh) pending else emptyList(),
-            rotation = if (!ExperimentalFeatures.shareRefresh || shares.secretShare == null) {
+            pending = pending,
+            rotation = if (shares.secretShare == null) {
                 SharesSummary.Rotation.Unavailable
             } else {
                 when (val hold = ShareRefreshManager.rotationHold(database, localChatRoom, key)) {
@@ -1839,10 +1829,9 @@ class DatabaseChatRepository(
                     is RotationHold.Enrolling -> SharesSummary.Rotation.Held(SharesSummary.Rotation.Reason.ENROLLING, who = nameOf(hold.memberPublicKey))
                 }
             },
-            canAskToBeRepaired = ExperimentalFeatures.shareRefresh && mine?.standing == ShareStanding.STALE && !repairing,
-            running = running.takeIf { ExperimentalFeatures.shareRefresh },
-            lastFailure = refreshes.firstOrNull()?.takeIf { it.stage == ShareRefreshStage.FAILED }?.failureReason
-                ?.takeIf { ExperimentalFeatures.shareRefresh },
+            canAskToBeRepaired = mine?.standing == ShareStanding.STALE && !repairing,
+            running = running,
+            lastFailure = refreshes.firstOrNull()?.takeIf { it.stage == ShareRefreshStage.FAILED }?.failureReason,
         )
     }.getOrNull()
 
@@ -1911,7 +1900,6 @@ class DatabaseChatRepository(
     }
 
     override suspend fun rotationPreview(localChatRoom: LocalChatRoom, without: HexKey?): RotationPreview? = runCatching {
-        if (!ExperimentalFeatures.shareRefresh) return null
         val me = localChatRoom.chatRoom.userPublicKey
         val preview = ShareRefreshManager.preview(database, localChatRoom, me, without) ?: return null
         val names = localChatRoom.localParticipants.associate { it.participant.participantPublicKey to it.profile?.humanReadableNameOrPubkey() }

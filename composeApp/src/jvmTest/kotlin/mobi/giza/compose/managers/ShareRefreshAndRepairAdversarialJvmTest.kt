@@ -24,7 +24,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.ChatRoom
@@ -61,7 +60,6 @@ class ShareRefreshAndRepairAdversarialJvmTest {
 
     @BeforeTest
     fun resetOverrides() {
-        ExperimentalFeatures.shareRefreshOverride = true
         RoomAdmins.override = null
         ShareRepairManager.beforeEnrollmentEffectForTest = null
     }
@@ -69,7 +67,6 @@ class ShareRefreshAndRepairAdversarialJvmTest {
     @AfterTest
     fun closeDatabases() {
         devices.forEach { it.db.close() }
-        ExperimentalFeatures.shareRefreshOverride = null
         RoomAdmins.override = null
         ShareRepairManager.beforeEnrollmentEffectForTest = null
     }

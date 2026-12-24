@@ -4,7 +4,6 @@ import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.relay.commands.toRelay.ReqCmd
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -25,7 +24,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.ConfederationEvent
 import mobi.giza.compose.database.model.NostrEvent
@@ -53,11 +51,6 @@ class ConfederationRelayTest {
     private val keyPair = KeyPair()
     private val me = keyPair.pubKey.toHexString()
 
-    @AfterTest
-    fun reset() {
-        ExperimentalFeatures.confederationOverride = null
-    }
-
     @Test
     fun `a known confederation adds one filter for its own profile by its key`() {
         val atlas = "ab".repeat(32)
@@ -71,7 +64,6 @@ class ConfederationRelayTest {
 
     @Test
     fun `it asks every public relay for the charters that name our rooms and nothing else`() = runTest {
-        ExperimentalFeatures.confederationOverride = true
         val transport = ConfederationLiveTransport()
         val repository = FakeConfederationRepository()
         val running = start(transport, listOf(room("room-a"), room("dm", mlsGroupState = null)), repository)
@@ -89,7 +81,6 @@ class ConfederationRelayTest {
 
     @Test
     fun `a new room widens what it asks for`() = runTest {
-        ExperimentalFeatures.confederationOverride = true
         val transport = ConfederationLiveTransport()
         val rooms = MutableStateFlow(listOf(room("room-a")))
         val running = launch {
@@ -114,7 +105,6 @@ class ConfederationRelayTest {
 
     @Test
     fun `what arrives is filed as the confederation's never as a nostr event`() = runTest {
-        ExperimentalFeatures.confederationOverride = true
         val transport = ConfederationLiveTransport()
         val repository = FakeConfederationRepository()
         val nostr = ConfederationRecordingNostr()
@@ -129,18 +119,6 @@ class ConfederationRelayTest {
 
         assertEquals(listOf("ev-1"), repository.recorded.map { it.id })
         assertEquals(emptyList(), nostr.saved)
-
-        running.cancelAndJoin()
-    }
-
-    @Test
-    fun `with the feature off it asks for nothing`() = runTest {
-        ExperimentalFeatures.confederationOverride = false
-        val transport = ConfederationLiveTransport()
-        val running = start(transport, listOf(room("room-a")), FakeConfederationRepository())
-        settle()
-
-        assertTrue(transport.opened.none { it.reqCommand.subId == CONFEDERATION_SUB_ID })
 
         running.cancelAndJoin()
     }

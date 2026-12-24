@@ -82,7 +82,6 @@ import mobi.giza.compose.managers.AdminFlags
 import mobi.giza.compose.managers.AdminGovernance
 import mobi.giza.compose.managers.ShareRefreshManager
 import mobi.giza.compose.managers.PromotionManager
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.managers.GovernanceGate
 import mobi.giza.compose.managers.GovernanceManager
 import mobi.giza.compose.managers.GovernanceMarker
@@ -1261,10 +1260,9 @@ abstract class MarmotOutboundDao(
         }
     }
 
-    /** Whether [memberPublicKey] holds a live share of the room's key, with rotation on. */
+    /** Whether [memberPublicKey] holds a live share of the room's key. */
     private suspend fun holdsLiveShare(localChatRoom: LocalChatRoom, memberPublicKey: HexKey): Boolean =
-        ExperimentalFeatures.shareRefresh &&
-            runCatching { ShareRefreshManager.liveIdOf(database, localChatRoom, memberPublicKey) != null }.getOrDefault(false)
+        runCatching { ShareRefreshManager.liveIdOf(database, localChatRoom, memberPublicKey) != null }.getOrDefault(false)
 
     /** The room's live group, when this device may change who administers it. */
     private suspend fun governedGroup(localChatRoom: LocalChatRoom): MlsGroup {

@@ -621,8 +621,6 @@
     <string name="member_action_not_an_admin_body">Ask one of the group's admins: %1$s.</string>
     <string name="member_action_signatures_title">This group was made before signed changes</string>
     <string name="member_action_signatures_body">Who runs a group with a shared key changes only with the group's signature. This group was made before Giza asked for one, so its admins stay as they are. A new group can change them.</string>
-    <string name="member_action_share_rotation_title">Not in this version of Giza yet</string>
-    <string name="member_action_share_rotation_body">Changing the admins of a group with a shared key moves a share of the key, and this version of Giza can't do that yet.</string>
     <string name="member_action_not_in_group_title">%1$s isn't fully in the group</string>
     <string name="member_action_not_in_group_body">They're still being added, or they're already being removed. Try again once that has happened.</string>
     <string name="member_action_only_admin_title">%1$s is the only admin</string>
@@ -1384,7 +1382,6 @@
     <string name="device_groups_opt_in_supporting">Experimental dogfooding mode for linking your own local-secret Giza devices</string>
     <string name="device_groups_opt_in_disabled_body">Device linking is off by default for this profile. Turn it on to link another device holding your same key or review incoming link requests.</string>
     <string name="device_groups_ineligible_body">Device linking requires a local recovery phrase or nsec secret on this device. External signers and read-only profiles are not supported.</string>
-    <string name="device_groups_dogfood_unavailable">Device linking is disabled in this build.</string>
     <string name="device_group_section_this_device">This device</string>
     <string name="device_group_section_other_devices">Other devices</string>
     <string name="device_group_section_being_removed">Being removed</string>

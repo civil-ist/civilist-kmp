@@ -71,25 +71,7 @@ the [retired](./retired/) notes now.
 
 ## Experimental feature defaults
 
-Every flag below evaluates its test override first and otherwise calls `isDevelopmentBuild()`.
-Development means Android `BuildConfig.DEBUG`, iOS `Platform.isDebugBinary`, or unpackaged JVM
-execution. A packaged JVM build uses the release default unless started with
-**`-Dgiza.experimental=true`**, which opts into development behavior for all seven flags. The
-nullable overrides are for tests, not additional user-facing release switches.
-
-| `ExperimentalFeatures` flag | Development | Release default | Test override |
-|---|---|---|---|
-| `shareRefresh` | on | off by default | `shareRefreshOverride` |
-| `storedSecrets` | on | off by default | `storedSecretsOverride` |
-| `confederation` | on | off by default | `confederationOverride` |
-| `groupDirectMessages` | on | off by default | `groupDirectMessagesOverride` |
-| `groupInbox` | on | off by default | `groupInboxOverride` |
-| `backgroundSync` | on | off by default | `backgroundSyncOverride` |
-| `hermesProfiles` | on | off by default | `hermesProfilesOverride` |
-
-“Off” disables the feature's offers, listeners, and production rounds as documented for that
-subsystem. It does not suppress explicit refusals of malformed or unsupported incoming events, and
-it does not by itself prove that a development feature has completed device validation.
+`ExperimentalFeatures` has been retired: all previously flagged features (`shareRefresh`, `storedSecrets`, `confederation`, `groupDirectMessages`, `groupInbox`, `backgroundSync`, `hermesProfiles`) are always on in all builds. In-flight multi-device sync remains opt-in per profile via `DeviceGroupOptInStore`.
 
 Start with the ceremony if you are new to this area; the Marmot notes all assume it.
 Read the skipped-keys note before debugging any "the other device never got it"

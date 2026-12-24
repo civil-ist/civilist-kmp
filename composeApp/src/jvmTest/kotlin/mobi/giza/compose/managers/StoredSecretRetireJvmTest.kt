@@ -18,7 +18,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.StoredSecret
@@ -42,11 +41,9 @@ class StoredSecretRetireJvmTest {
     @AfterTest
     fun close() {
         network.close()
-        ExperimentalFeatures.storedSecretsOverride = null
     }
 
     private suspend fun held(type: StoredSecretType): StoredSecret {
-        ExperimentalFeatures.storedSecretsOverride = true
         val alice = network.all().first()
         val secret = if (type == StoredSecretType.NSEC) KeyPair().privKey!!.toHex() else "the wifi password"
         val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, type, "Retiring", secret)

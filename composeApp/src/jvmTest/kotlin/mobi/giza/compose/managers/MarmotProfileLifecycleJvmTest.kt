@@ -27,7 +27,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.IdentityTransitionCoordinator
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
@@ -89,19 +88,6 @@ class MarmotProfileLifecycleJvmTest {
                 ).also { created -> isEngineActive = { created.isActive } }
             },
         )
-    }
-
-    @Test
-    fun deviceGroupsAreOffUnlessExplicitlyEnabled() {
-        val previous = ExperimentalFeatures.deviceGroupsOverride
-        try {
-            ExperimentalFeatures.deviceGroupsOverride = null
-            assertFalse(ExperimentalFeatures.deviceGroups)
-            ExperimentalFeatures.deviceGroupsOverride = false
-            assertFalse(ExperimentalFeatures.deviceGroups)
-        } finally {
-            ExperimentalFeatures.deviceGroupsOverride = previous
-        }
     }
 
     @Test
@@ -292,7 +278,6 @@ class MarmotProfileLifecycleJvmTest {
         val coordinator = IdentityTransitionCoordinator(
             activeIdentity = activeIdentity,
             databaseProvider = { db },
-            deviceGroupsEnabled = { true },
             engineFactory = { owner, _, database ->
                 var isEngineActive: () -> Boolean = { true }
                 val stores = DeviceGroupStores(database, owner) { isEngineActive() }
@@ -460,7 +445,6 @@ class MarmotProfileLifecycleJvmTest {
         val coordinator = IdentityTransitionCoordinator(
             activeIdentity = activeIdentity,
             databaseProvider = { db },
-            deviceGroupsEnabled = { true },
             engineFactory = { owner, _, database ->
                 var isEngineActive: () -> Boolean = { true }
                 val stores = DeviceGroupStores(database, owner) { isEngineActive() }

@@ -26,7 +26,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.launch
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.NotificationLedger
 import mobi.giza.compose.notifications.BackgroundSyncSection
 import mobi.giza.compose.notifications.NotificationSettings
@@ -170,7 +169,7 @@ fun NotificationSettingsScreen(
                                     enabled = settings.enabled && settings.messages,
                                 ) { save(settings.copy(showMessageText = it)) }
                             }
-                            if (ExperimentalFeatures.backgroundSync) item { BackgroundSyncSection(state.ledger) }
+                            item { BackgroundSyncSection(state.ledger) }
                         }
                     }
                 }
