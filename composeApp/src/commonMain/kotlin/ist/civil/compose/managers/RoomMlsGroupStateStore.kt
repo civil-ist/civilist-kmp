@@ -98,7 +98,11 @@ class RoomMlsGroupStateStore(
         return try {
             val stateHex = database.chatRoomDao().getMlsGroupState(chatRoomIdFor(nostrGroupId)) ?: return null
             val bytes = try {
-                stateHex.hexToByteArray().also { MlsGroupState.decodeTls(it) }
+                stateHex.hexToByteArray().also {
+                    if (scopedCtx != null) {
+                        MlsGroupState.decodeTls(it)
+                    }
+                }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 throw UnreadableMlsGroupStateException(nostrGroupId, t)

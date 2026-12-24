@@ -5964,7 +5964,8 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
 
             // In-app leaveChatRoom() on an unreadable/legacy room must take the atomic cleanup
             // path before CURRENT/LEGACY dispatch (no sendChatMessage -> toMlsGroup() throw),
-            // clear state, set leftGroupAt, and preserve the healthy sibling and its subscription.
+            // be idempotent on retry with the original stale LocalChatRoom after a post-commit
+            // failure, clear state, set leftGroupAt, and preserve the healthy sibling and its subscription.
             val legacyLocalRoom = assertNotNull(dev4.db.chatRoomDao().findChatRoomById(legacyRoomId))
             val chatRepo4Scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             try {
@@ -5973,6 +5974,21 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
                     scope = chatRepo4Scope,
                 )
                 var legacyLeftCompleted = false
+                dev4.engine.afterLeaveIsolatedCommitForTest = { id ->
+                    if (id.equals(legacyRoomId, ignoreCase = true)) {
+                        throw IllegalStateException("injected post-commit failure")
+                    }
+                }
+                assertTrue(
+                    runCatching { chatRepo4.leaveChatRoom(legacyLocalRoom) { legacyLeftCompleted = true } }.isFailure,
+                    "post-commit failure must propagate",
+                )
+                assertFalse(legacyLeftCompleted)
+                assertNotNull(assertNotNull(dev4.db.chatRoomDao().findChatRoomById(legacyRoomId)).chatRoom.leftGroupAt)
+                assertNull(dev4.db.chatRoomDao().getMlsGroupState(legacyRoomId))
+
+                // Retry with the EXACT original stale LocalChatRoom (still carrying mlsGroupState = "00").
+                dev4.engine.afterLeaveIsolatedCommitForTest = null
                 chatRepo4.leaveChatRoom(legacyLocalRoom) { legacyLeftCompleted = true }
                 assertTrue(legacyLeftCompleted)
                 assertNotNull(assertNotNull(dev4.db.chatRoomDao().findChatRoomById(legacyRoomId)).chatRoom.leftGroupAt)
@@ -5980,6 +5996,40 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
                 assertNull(dev4.db.marmotSenderRatchetDao().forChatRoomId(legacyRoomId))
                 assertTrue(dev4.db.marmotRetainedEpochSecretDao().getMarmotRetainedEpochSecretForChatRoomId(legacyRoomId).isEmpty())
                 assertTrue(dev4.db.chatMessageDao().getChatMessagesByChatRoomId(legacyRoomId).isEmpty())
+
+                // Corruption after caching: a group already loaded in groupManager whose persisted
+                // mlsGroupState is later corrupted must still take atomic leave without throwing.
+                val cachedCorruptCreated = MarmotGroupFactory.create(
+                    creator = creator,
+                    roomId = "e9".repeat(32),
+                    name = "Cached Then Corrupted Room",
+                    description = null,
+                    adminPublicKeys = listOf(owner),
+                    relays = listOf("wss://relay.invalid"),
+                    profile = MarmotProfile.CURRENT,
+                )
+                val cachedCorruptRoutingId = cachedCorruptCreated.routingId
+                assertTrue(
+                    SiblingRoomMaterializer.materialize(
+                        dev4.db,
+                        owner,
+                        cachedCorruptRoutingId,
+                        cachedCorruptCreated.group.saveState().encodeTls(),
+                    )
+                )
+                val cachedCorruptRoomId = dev4.db.marmotRoutingDao().chatRoomIdFor(cachedCorruptRoutingId)
+                assertNotNull(dev4.engine.groupFor(cachedCorruptRoutingId))
+                assertTrue(dev4.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(cachedCorruptRoutingId))
+                dev4.db.chatRoomDao().updateMlsGroupState(cachedCorruptRoomId, "00")
+                val corruptedLocalRoom = assertNotNull(dev4.db.chatRoomDao().findChatRoomById(cachedCorruptRoomId))
+                var cachedCorruptLeft = false
+                chatRepo4.leaveChatRoom(corruptedLocalRoom) { cachedCorruptLeft = true }
+                assertTrue(cachedCorruptLeft)
+                assertNull(dev4.engine.groupManager.getGroup(cachedCorruptRoutingId))
+                assertNotNull(assertNotNull(dev4.db.chatRoomDao().findChatRoomById(cachedCorruptRoomId)).chatRoom.leftGroupAt)
+                assertNull(dev4.db.chatRoomDao().getMlsGroupState(cachedCorruptRoomId))
+                assertTrue(dev4.db.chatMessageDao().getChatMessagesByChatRoomId(cachedCorruptRoomId).isEmpty())
+                assertFalse(dev4.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(cachedCorruptRoutingId))
             } finally {
                 chatRepo4Scope.cancel()
             }
@@ -5991,9 +6041,44 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             assertTrue(dev4.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(healthyRoutingId))
 
             // Externally repairing an unreadable room's mlsGroupState clears the unreadable marker
-            // and allows groupFor() to load it cleanly.
+            // both when checked directly via leaveIsolatedOrUnreadableRoom() and when loaded via
+            // groupFor(), and lazy repair syncs subscriptions immediately.
             dev4.db.chatRoomDao().updateMlsGroupState(repairRoutingId, repairCreated.group.saveState().encodeTls().toHex())
+            assertFalse(
+                dev4.engine.leaveIsolatedOrUnreadableRoom(
+                    repairRoutingId,
+                    repairRoutingId,
+                    kotlin.time.Clock.System.now(),
+                )
+            )
+            assertNull(assertNotNull(dev4.db.chatRoomDao().findChatRoomById(repairRoutingId)).chatRoom.leftGroupAt)
+            assertNotNull(dev4.db.chatRoomDao().getMlsGroupState(repairRoutingId))
             assertNotNull(dev4.engine.groupFor(repairRoutingId))
+            assertTrue(dev4.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(repairRoutingId))
+
+            // Post-restore reload loop catches UnreadableMlsGroupStateException cleanly without
+            // failing ensureRestored(), keeping the healthy sibling active and subscribed.
+            dev4.db.close()
+            databases.remove(dev4.db)
+            val dev5 = Device(creator, dbDir = dbDir)
+            dev5.db.withWriteTransaction {
+                dev5.engine.ensureRestored()
+            }
+            val postRestoreUnreadableRoomId = "ea".repeat(32)
+            dev5.db.chatRoomDao().upsert(
+                ChatRoom(
+                    id = postRestoreUnreadableRoomId,
+                    userPublicKey = owner,
+                    subject = "Post-Restore Unreadable Room",
+                    description = null,
+                    mlsGroupState = "00",
+                )
+            )
+            dev5.engine.ensureRestored()
+            assertNull(dev5.engine.groupFor(postRestoreUnreadableRoomId))
+            assertNotNull(dev5.engine.groupManager.getGroup(healthyRoutingId))
+            assertTrue(dev5.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(healthyRoutingId))
+            assertFalse(dev5.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(postRestoreUnreadableRoomId))
         } finally {
             JvmKeyStore.lock()
             dbDir.deleteRecursively()

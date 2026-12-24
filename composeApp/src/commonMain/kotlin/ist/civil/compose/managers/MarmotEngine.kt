@@ -423,6 +423,7 @@ class MarmotEngine(
     internal var beforePostRestoreGroupReloadForTest: ((HexKey) -> Unit)? = null
     internal var beforePostRestoreSubscriptionSyncForTest: (() -> Unit)? = null
     internal var beforeLeaveIsolatedMalformedCommitForTest: ((HexKey) -> Unit)? = null
+    internal var afterLeaveIsolatedCommitForTest: ((HexKey) -> Unit)? = null
 
     internal fun isIsolatedMalformedGroup(routingId: HexKey): Boolean = isolatedMalformedLock.withLock {
         routingId.lowercase() in isolatedMalformedGroupIds
@@ -452,6 +453,17 @@ class MarmotEngine(
         logger.e("Isolating group $routingId due to malformed sender ratchet; healthy groups remain active", cause)
     }
 
+    private suspend fun loadValidatedGroupState(routingId: HexKey): ByteArray? {
+        val bytes = store.load(routingId) ?: return null
+        try {
+            MlsGroupState.decodeTls(bytes)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            throw UnreadableMlsGroupStateException(routingId, t)
+        }
+        return bytes
+    }
+
     /**
      * Atomically leaves an isolated malformed-ratchet or unreadable-state room in one SQLite
      * transaction: clears `mlsGroupState`, persists `leftGroupAt`, removes retained epochs and
@@ -467,18 +479,28 @@ class MarmotEngine(
         routingId: HexKey,
         leftAt: Instant,
     ): Boolean {
-        if (!isIsolatedMalformedGroup(routingId) &&
-            !isUnreadableStateGroup(routingId) &&
-            groupManager.getGroup(routingId) != null
-        ) {
-            return false
-        }
         return withStateTransitionLock {
+            val existingRow = database.chatRoomDao().getChatRoomByIdIncludingDeleted(chatRoomId)
+            if (existingRow != null && existingRow.leftGroupAt != null && existingRow.mlsGroupState == null) {
+                if (groupManager.getGroup(routingId) != null) {
+                    withContext(NonCancellable + RoutedMlsGroupStateStore.InMemoryEvictionContext(routingId)) {
+                        groupManager.removeGroupState(routingId)
+                    }
+                }
+                database.scrubFreedPages()
+                afterLeaveIsolatedCommitForTest?.invoke(routingId)
+                manager?.subscriptionManager?.syncWithGroupManager(groupManager.activeGroupIds())
+                isolatedMalformedLock.withLock {
+                    isolatedMalformedGroupIds -= routingId.lowercase()
+                    unreadableStateGroupIds -= routingId.lowercase()
+                }
+                return@withStateTransitionLock true
+            }
             val isIsolated = isIsolatedMalformedGroup(routingId)
             var isUnreadable = isUnreadableStateGroup(routingId)
             if (!isIsolated) {
                 isUnreadable = try {
-                    store.load(routingId)
+                    loadValidatedGroupState(routingId)
                     if (isUnreadable) clearUnreadableStateGroup(routingId)
                     false
                 } catch (e: UnreadableMlsGroupStateException) {
@@ -528,11 +550,12 @@ class MarmotEngine(
                 performAtomicLeave()
             }
             database.scrubFreedPages()
+            afterLeaveIsolatedCommitForTest?.invoke(routingId)
+            manager?.subscriptionManager?.syncWithGroupManager(groupManager.activeGroupIds())
             isolatedMalformedLock.withLock {
                 isolatedMalformedGroupIds -= routingId.lowercase()
                 unreadableStateGroupIds -= routingId.lowercase()
             }
-            manager?.subscriptionManager?.syncWithGroupManager(groupManager.activeGroupIds())
             true
         }
     }
@@ -819,7 +842,7 @@ class MarmotEngine(
             if (isIsolatedMalformedGroup(routingId)) return@withStateTransitionLock null
             groupManager.getGroup(routingId)?.let { return@withStateTransitionLock it }
             val loadedBytes = try {
-                store.load(routingId)
+                loadValidatedGroupState(routingId)
             } catch (e: UnreadableMlsGroupStateException) {
                 markUnreadableStateGroup(routingId, e)
                 return@withStateTransitionLock null
@@ -832,6 +855,7 @@ class MarmotEngine(
                 isolateMalformedGroup(routingId, e)
                 return@withStateTransitionLock null
             }
+            manager?.subscriptionManager?.syncWithGroupManager(groupManager.activeGroupIds())
             groupManager.getGroup(routingId)
         }
     }
