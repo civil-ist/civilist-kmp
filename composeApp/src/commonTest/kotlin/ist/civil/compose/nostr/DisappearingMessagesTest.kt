@@ -49,6 +49,9 @@ class DisappearingMessagesTest {
         val unclassified = knownProtocolKinds.filter { (DisappearingMessages.classOf(it) as? ExpiryClass.Protocol)?.classified == false }
         assertEquals(emptyList(), unclassified)
         DisappearingMessages.WRITTEN_KINDS.forEach { assertSame(ExpiryClass.Written, DisappearingMessages.classOf(it)) }
+        // The kinds the app signs and never sends -- an asset attestation (docs/asset-management.md)
+        // -- are never wrapped, so they need no class. Not by omission: they are not in the list.
+        assertEquals(emptyList(), knownProtocolKinds.filter { it in ist.civil.compose.nostr.LocalOnlyKinds.ALL })
     }
 
     @Test

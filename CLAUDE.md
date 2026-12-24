@@ -242,6 +242,24 @@ Bennu still has them, and a Bennu member can put one to a group civil.ist is in,
 the app's code, a lightning-kmp import, a file named for a wallet's pieces, sats in a string, or
 a phrase made from random bytes.
 
+## An asset attestation never leaves the device
+
+[docs/asset-management.md](docs/asset-management.md). A person's register of what they own is
+signed with their key as a kind 30450 and kept in `AssetAttestation`, never a `NostrEvent` row.
+`LocalOnlyKinds` names it, and every send path refuses it -- the EVENT frame builder, the relay
+pool, the gift-wrap and Marmot senders, a group signing proposal:
+
+```kotlin
+LocalOnlyKinds.refuse(kind, "a gift wrap")             // yes, first thing in a new send path
+const val ASSET_KIND = 30450                            // no -- say LocalOnlyKinds.ASSET_ATTESTATION
+```
+
+Refuse where the app sends, not in an entity's constructor: the same entities are built from what
+peers send, and a peer's 30450 must not crash the inbound path. `./gradlew check` runs
+`docs/scripts/asset-audit.sh --check`, which fails on a network import under `assets/`,
+`AssetAttestation` named outside the register's own files, and the number spelled anywhere but
+`LocalOnlyKinds`.
+
 ## Everything sent in a NIP-17 wrap expires
 
 [docs/disappearing-messages.md](docs/disappearing-messages.md). What a person writes expires

@@ -59,6 +59,7 @@ import ist.civil.compose.database.repository.DatabaseNostrRepository
 import ist.civil.compose.database.repository.DatabaseSearchRepository
 import ist.civil.compose.identity.Identity
 import ist.civil.compose.managers.AuxDatabaseManager
+import ist.civil.compose.managers.ProductDatabaseManager
 import ist.civil.compose.nostr.Relays
 import ist.civil.compose.ui.view.model.NotaryViewModel
 import ist.civil.compose.ui.view.model.SynchronizationViewModel
@@ -231,8 +232,15 @@ class CivilistRuntime(
 
     val auxDatabaseManager: AuxDatabaseManager = AuxDatabaseManager(civilistGlobal)
 
+    val productDatabaseManager: ProductDatabaseManager = ProductDatabaseManager(civilistGlobal)
+
     val nostrRepository: DatabaseNostrRepository by lazy {
-        DatabaseNostrRepository(database = auxDatabaseManager.auxDatabase, ioScope, activeIdentity = activeIdentity)
+        DatabaseNostrRepository(
+            database = auxDatabaseManager.auxDatabase,
+            scope = ioScope,
+            activeIdentity = activeIdentity,
+            productDatabaseProvider = { productDatabaseManager.productDatabase },
+        )
     }
 
     val chatRepository: DatabaseChatRepository by lazy {
@@ -261,6 +269,22 @@ class CivilistRuntime(
     val storedSecretRepository: ist.civil.compose.database.repository.DatabaseStoredSecretRepository by lazy {
         ist.civil.compose.database.repository.DatabaseStoredSecretRepository(
             database = auxDatabaseManager.auxDatabase,
+            activeIdentity = activeIdentity,
+        )
+    }
+
+    /** A person's register of assets (docs/asset-management.md). */
+    val assetRepository: ist.civil.compose.database.repository.DatabaseAssetRepository by lazy {
+        ist.civil.compose.database.repository.DatabaseAssetRepository(
+            database = productDatabaseManager.productDatabase,
+            activeIdentity = activeIdentity,
+        )
+    }
+
+    /** Signs an asset and keeps the signature on the device. Given nothing that sends. */
+    val assetAttestor: ist.civil.compose.assets.AssetAttestor by lazy {
+        ist.civil.compose.assets.AssetAttestor(
+            database = productDatabaseManager.productDatabase,
             activeIdentity = activeIdentity,
         )
     }

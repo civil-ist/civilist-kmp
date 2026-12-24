@@ -1,6 +1,9 @@
 package ist.civil.compose.network.sockets
 
+import ist.civil.compose.nostr.LocalOnlyKinds
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 
@@ -12,7 +15,12 @@ internal fun JsonObject.buildNostrREQMessage(subscriptionId: String): String {
     }.toString()
 }
 
+/**
+ * Every EVENT frame this app sends is built here, so this is where a kind that never leaves the
+ * device is refused last (docs/asset-management.md): nothing is sent, and the caller is told.
+ */
 internal fun JsonObject.buildNostrEVENTMessage(): String {
+    this["kind"]?.jsonPrimitive?.intOrNull?.let { LocalOnlyKinds.refuse(it, "a relay") }
     return buildJsonArray {
         add(NostrVerb.Outgoing.EVENT.toString())
         add(this@buildNostrEVENTMessage)

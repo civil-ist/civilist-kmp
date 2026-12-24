@@ -118,6 +118,7 @@ class DatabaseNostrRepository(
     private val database: ist.civil.compose.database.CivilistDatabase,
     private val scope: CoroutineScope,
     private val activeIdentity: StateFlow<Identity?> = MutableStateFlow(null),
+    private val productDatabaseProvider: (() -> ist.civil.compose.database.CivilistProductDatabase)? = null,
 ): ist.civil.compose.repository.NostrRepository, ist.civil.compose.repository.RelayRepository {
     companion object {
         const val TAG = "DatabaseNostrRepository"
@@ -479,6 +480,9 @@ class DatabaseNostrRepository(
     override suspend fun forgetLocalAccount(publicKey: HexKey) {
         logger.d("forgetLocalAccount: $publicKey")
         database.unsignedNostrEventDao().deleteAllForPublicKey(publicKey)
+        // The register of what the profile owns is on this device and nowhere else, so it goes
+        // with the profile (docs/asset-management.md, Phase 7).
+        productDatabaseProvider?.invoke()?.forgetOwner(publicKey)
     }
 
     /**
@@ -748,6 +752,7 @@ class DatabaseNostrRepository(
 
     override suspend fun wipeDatabase() {
         database.wipeData()
+        productDatabaseProvider?.invoke()?.wipeData()
     }
 
     override suspend fun publishNostrEvent(
