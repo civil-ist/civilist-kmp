@@ -1,7 +1,10 @@
 package mobi.giza.compose.managers
 
 import androidx.room3.useWriterConnection
+import com.vitorpamplona.marmot.groups.MarmotGroupPolicy
 import com.vitorpamplona.marmot.groups.MlsGroupStateStore
+import com.vitorpamplona.mls.group.MlsGroup
+import com.vitorpamplona.mls.group.MlsGroupState
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
@@ -72,6 +75,56 @@ class RoutedMlsGroupStateStore(
         companion object Key : CoroutineContext.Key<RejectedEvictionContext>
     }
 
+    internal class InMemoryEvictionContext(
+        val routingId: String,
+    ) : AbstractCoroutineContextElement(Key) {
+        companion object Key : CoroutineContext.Key<InMemoryEvictionContext>
+    }
+
+    internal class ScopedRestoreContext(
+        val groupIds: Set<String>? = null,
+    ) : AbstractCoroutineContextElement(Key) {
+        private val lock = PlatformLock()
+        private val loadedState = mutableSetOf<String>()
+        private val loadedRatchet = mutableSetOf<String>()
+        private val loadedRetainedCount = mutableMapOf<String, Int>()
+        private val failures = mutableMapOf<String, Throwable>()
+
+        fun recordStateLoaded(id: String) = lock.withLock {
+            loadedState += id.lowercase()
+        }
+
+        fun recordRatchetLoaded(id: String) = lock.withLock {
+            loadedRatchet += id.lowercase()
+        }
+
+        fun recordRetainedLoaded(id: String, count: Int) = lock.withLock {
+            loadedRetainedCount[id.lowercase()] = count
+        }
+
+        fun recordFailure(id: String, error: Throwable) = lock.withLock {
+            val key = id.lowercase()
+            if (key !in failures) {
+                failures[key] = error
+            }
+        }
+
+        fun failureFor(id: String): Throwable? = lock.withLock {
+            failures[id.lowercase()]
+        }
+
+        fun isComplete(id: String): Boolean = lock.withLock {
+            val key = id.lowercase()
+            key !in failures && key in loadedState && key in loadedRatchet && key in loadedRetainedCount
+        }
+
+        fun expectedRetainedCount(id: String): Int = lock.withLock {
+            loadedRetainedCount[id.lowercase()] ?: 0
+        }
+
+        companion object Key : CoroutineContext.Key<ScopedRestoreContext>
+    }
+
     private val stateMutationMutex = Mutex()
     private val rejectedLock = PlatformLock()
     private var generationCounter = 0L
@@ -80,6 +133,8 @@ class RoutedMlsGroupStateStore(
     internal var beforeAuxiliaryWriteForTest: ((String) -> Unit)? = null
     internal var afterSidecarBeforeMlsSaveForTest: ((String) -> Unit)? = null
     internal var beforeEnterStorePersistForTest: ((String) -> Unit)? = null
+    internal var beforeLoadSenderRatchetForTest: ((String) -> Unit)? = null
+    internal var beforeLoadRetainedEpochsForTest: ((String) -> Unit)? = null
 
     internal suspend fun <T> withStateMutationLock(block: suspend () -> T): T =
         database.useWriterConnection {
@@ -139,9 +194,10 @@ class RoutedMlsGroupStateStore(
         checkActive()
         val room = activeOwnRoomExists(id)
         val device = deviceExists(id)
-        check(!(room && device)) { "Group $id has both room and hidden device state" }
+        val validDevice = device && hasValidStoredDeviceGroupState(id)
+        check(!(room && validDevice)) { "Group $id has both room and hidden device state" }
         return when {
-            device -> devices
+            validDevice -> devices
             room -> rooms
             else -> null
         }
@@ -265,10 +321,35 @@ class RoutedMlsGroupStateStore(
         }
     }
 
-    override suspend fun load(nostrGroupId: String): ByteArray? = readRoute(nostrGroupId)?.load(nostrGroupId)
+    override suspend fun load(nostrGroupId: String): ByteArray? {
+        val scopedCtx = coroutineContext[ScopedRestoreContext]
+        return try {
+            val route = readRoute(nostrGroupId)
+            val bytes = route?.load(nostrGroupId)
+            if (scopedCtx != null && bytes != null && route !== rooms) {
+                try {
+                    MlsGroup.restore(MlsGroupState.decodeTls(bytes), MarmotGroupPolicy)
+                } catch (t: Throwable) {
+                    if (t is CancellationException) throw t
+                    throw UnreadableMlsGroupStateException(nostrGroupId, t)
+                }
+            }
+            if (bytes != null) {
+                scopedCtx?.recordStateLoaded(nostrGroupId)
+            }
+            bytes
+        } catch (t: Throwable) {
+            scopedCtx?.recordFailure(nostrGroupId, t)
+            throw t
+        }
+    }
 
     override suspend fun delete(nostrGroupId: String) {
         checkActive()
+        val inMemoryEvictionCtx = coroutineContext[InMemoryEvictionContext]
+        if (inMemoryEvictionCtx != null && inMemoryEvictionCtx.routingId.equals(nostrGroupId, ignoreCase = true)) {
+            return
+        }
         val evictionCtx = coroutineContext[RejectedEvictionContext]
         if (evictionCtx != null && evictionCtx.routingId.equals(nostrGroupId, ignoreCase = true)) {
             val isStale = stateMutationMutex.withLock {
@@ -301,10 +382,11 @@ class RoutedMlsGroupStateStore(
 
     override suspend fun listGroups(): List<String> {
         checkActive()
+        coroutineContext[ScopedRestoreContext]?.groupIds?.let { return it.toList() }
         val roomGroups = database.chatRoomDao()
             .getChatRoomIdsWithMlsStateForOwner(ownerPublicKey)
             .map { chatRoomId -> database.marmotRoutingDao().activeRoutingIdFor(chatRoomId) }
-        val deviceGroups = devices.listGroups()
+        val deviceGroups = devices.listGroups().filter { hasValidStoredDeviceGroupState(it) }
         val roomSet = roomGroups.mapTo(hashSetOf()) { it.lowercase() }
         val duplicate = deviceGroups.any { it.lowercase() in roomSet }
         check(!duplicate) { "A group has both room and hidden device state" }
@@ -334,14 +416,39 @@ class RoutedMlsGroupStateStore(
     override suspend fun saveRetainedEpochs(nostrGroupId: String, retainedSecrets: List<ByteArray>) =
         runAuxiliaryWrite(nostrGroupId) { it.saveRetainedEpochs(nostrGroupId, retainedSecrets) }
 
-    override suspend fun loadRetainedEpochs(nostrGroupId: String): List<ByteArray> =
-        readRoute(nostrGroupId)?.loadRetainedEpochs(nostrGroupId).orEmpty()
+    override suspend fun loadRetainedEpochs(nostrGroupId: String): List<ByteArray> {
+        val scopedCtx = coroutineContext[ScopedRestoreContext]
+        return try {
+            beforeLoadRetainedEpochsForTest?.invoke(nostrGroupId)
+            val rows = readRoute(nostrGroupId)?.loadRetainedEpochs(nostrGroupId).orEmpty()
+            scopedCtx?.recordRetainedLoaded(nostrGroupId, rows.size)
+            rows
+        } catch (t: Throwable) {
+            scopedCtx?.recordFailure(nostrGroupId, t)
+            throw t
+        }
+    }
 
     override suspend fun saveSenderRatchet(nostrGroupId: String, state: ByteArray): Boolean =
         runAuxiliaryWrite(nostrGroupId) { it.saveSenderRatchet(nostrGroupId, state) }
 
-    override suspend fun loadSenderRatchet(nostrGroupId: String): ByteArray? =
-        readRoute(nostrGroupId)?.loadSenderRatchet(nostrGroupId)
+    override suspend fun loadSenderRatchet(nostrGroupId: String): ByteArray? {
+        val scopedCtx = coroutineContext[ScopedRestoreContext]
+        return try {
+            beforeLoadSenderRatchetForTest?.invoke(nostrGroupId)
+            val bytes = readRoute(nostrGroupId)?.loadSenderRatchet(nostrGroupId)
+            if (bytes != null) {
+                if (com.vitorpamplona.mls.group.OwnSenderRatchet.decodeTlsOrNull(bytes) == null) {
+                    throw MalformedSenderRatchetException(nostrGroupId)
+                }
+            }
+            scopedCtx?.recordRatchetLoaded(nostrGroupId)
+            bytes
+        } catch (t: Throwable) {
+            scopedCtx?.recordFailure(nostrGroupId, t)
+            throw t
+        }
+    }
 
     override suspend fun saveConvergenceWindow(nostrGroupId: String, window: ByteArray): Boolean =
         runAuxiliaryWrite(nostrGroupId) { it.saveConvergenceWindow(nostrGroupId, window) }
