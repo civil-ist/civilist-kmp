@@ -812,15 +812,16 @@ and a worker for pending attachments.
 - **NIP-17 file messages are filed** as written ones are: a kind 15 creates its conversation, and
   its line has no words of its own, on either side, since its content is the file's URL.
 - **The chat's settings** have a "File server" row, which opens a dialog. It says D12's two lines,
-  what a server changes, and suggests the person's own kind-10063 servers when this device has
-  their list. An address is saved only once `BlossomServerCheck` finds it usable: `https`, it
+  what a server changes, and suggests the person's own kind-10063 servers. The list is asked for
+  as the dialog opens, and at sign-in with the other lists the app reads
+  (`BlossomServerListSync`): from the indexers and Giza's relay, and from the write relays the
+  person's kind 10002 names. Suggestions follow it as it arrives, read from the newest list whose
+  signature checks, `https` only. An address is saved only once `BlossomServerCheck` finds it usable: `https`, it
   answers, and BUD-06's `HEAD /upload` does not refuse an upload. Range requests still cannot be
   checked without a blob (Phase 0, check 8). Removing it goes back to peer to peer only.
 
 Open after Phase 8:
 
-- **The kind-10063 list** is suggested only when this device already has it; nothing asks the
-  relays for it.
 - **iOS** builds the picker and the saver from FileKit, but nothing here was built for iOS.
 - **The thumbhash preview** from D13 is not drawn.
 

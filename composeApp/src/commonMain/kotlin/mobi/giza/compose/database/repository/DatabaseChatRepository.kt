@@ -316,14 +316,20 @@ class DatabaseChatRepository(
         database.chatRoomDao().setBlossomServerUrl(chatRoomId, serverUrl)
     }
 
-    override suspend fun blossomServersOf(publicKey: HexKey): List<String> =
-        database.nostrEventDao().getNostrEventsByPublicKeyAndKind(publicKey = publicKey.lowercase(), kind = BLOSSOM_SERVER_LIST_KIND)
+    override fun observeBlossomServersOf(publicKey: HexKey) =
+        database.nostrEventDao()
+            .observeNostrEventsByPublicKeyAndKind(publicKey.lowercase(), mobi.giza.compose.nostr.media.BlossomServerListSync.KIND)
+            .map { mobi.giza.compose.nostr.media.BlossomServerListSync.serversOf(it, publicKey) }
+            .distinctUntilChanged()
+
+    override suspend fun requestBlossomServerList(publicKey: HexKey) {
+        val relayList = database.nostrEventDao()
+            .getNostrEventsByPublicKeyAndKind(publicKey.lowercase(), com.vitorpamplona.quartz.nip65RelayList.AdvertisedRelayListEvent.KIND)
             .maxByOrNull { it.createdAt }
-            ?.tags
-            ?.filter { it.size >= 2 && it[0] == "server" }
-            ?.map { it[1] }
-            ?.distinct()
-            .orEmpty()
+        database.synchronizeNostrEventRequestDao().insert(
+            mobi.giza.compose.nostr.media.BlossomServerListSync.requests(publicKey, relayList)
+        )
+    }
 
     override suspend fun getChatRoomListByPublicKey(publicKey: String): List<LocalChatRoom> {
         return database.chatRoomDao().getChatRoomListByUserPublicKey(publicKey)
@@ -1942,8 +1948,5 @@ class DatabaseChatRepository(
     companion object {
         const val TAG = "DatabaseChatRepository"
         private const val MAX_CONCURRENT_SEAL_RECIPIENTS = 3
-
-        /** BUD-03's list of a person's Blossom servers. */
-        private const val BLOSSOM_SERVER_LIST_KIND = 10063
     }
 }

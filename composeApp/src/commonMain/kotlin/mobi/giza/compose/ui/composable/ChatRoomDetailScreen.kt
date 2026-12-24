@@ -1459,20 +1459,22 @@ private fun LazyListScope.hubSections(
                     val notifyFileServer = rememberNotifier(fileServerScope)
                     var fileServer by rememberSaveable(room.id) { mutableStateOf(room.blossomServerUrl) }
                     var showFileServer by remember { mutableStateOf(false) }
-                    var suggestions by remember { mutableStateOf(emptyList<String>()) }
                     SectionDivider()
                     DetailNavRow(
                         icon = Icons.Default.Cloud,
                         headline = stringResource(Res.string.file_server),
                         supporting = fileServer ?: stringResource(Res.string.file_server_none),
                         onClick = {
-                            fileServerScope.launch {
-                                suggestions = chatRepository.blossomServersOf(room.userPublicKey)
-                                showFileServer = true
-                            }
+                            showFileServer = true
+                            // The person's own server list, asked for as the picker opens: it
+                            // suggests from it as soon as a relay answers.
+                            fileServerScope.launch { chatRepository.requestBlossomServerList(room.userPublicKey) }
                         },
                     )
                     if (showFileServer) {
+                        val suggestions by remember(room.userPublicKey) {
+                            chatRepository.observeBlossomServersOf(room.userPublicKey)
+                        }.collectAsState(initial = emptyList())
                         val http = remember { io.ktor.client.HttpClient() }
                         androidx.compose.runtime.DisposableEffect(http) { onDispose { http.close() } }
                         FileServerDialog(

@@ -61,8 +61,15 @@ interface ChatRepository {
      */
     suspend fun setChatRoomBlossomServer(chatRoomId: String, serverUrl: String?) {}
 
-    /** The servers [publicKey]'s own kind-10063 list names (BUD-03), newest list first, for the picker to suggest (D8). */
-    suspend fun blossomServersOf(publicKey: HexKey): List<String> = emptyList()
+    /**
+     * The servers [publicKey]'s own kind-10063 list names (BUD-03), from the newest list whose
+     * signature checks, for the picker to suggest (D8). Follows the list as it arrives.
+     */
+    fun observeBlossomServersOf(publicKey: HexKey): kotlinx.coroutines.flow.Flow<List<String>> =
+        kotlinx.coroutines.flow.flowOf(emptyList())
+
+    /** Asks the relays for [publicKey]'s kind-10063 list, which [observeBlossomServersOf] then shows. */
+    suspend fun requestBlossomServerList(publicKey: HexKey) {}
 
     suspend fun getChatRoomListByPublicKey(publicKey: String): List<LocalChatRoom>
 
