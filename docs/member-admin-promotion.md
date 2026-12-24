@@ -27,7 +27,7 @@ the plan follows from them.
 **Built**, one commit per phase on `claude/member-admin-promotion-plan-d9d716`: the
 first release's phases (10a, 1, 2, 6, and 10 and 11 for convenient rooms), Phases 3, 4a,
 4b, 5 and 5b, Phase 7 on both sides, and Phases 8 and 9 under the experimental FROST
-enrollment (`ExperimentalFeatures.shareRefresh`, off in release). The first draft's
+enrollment (originally behind `ExperimentalFeatures.shareRefresh`, retired in PR #155 so enrollment and refresh are always on in all builds). The first draft's
 Phase 0 -- upstream work in mls-kmp and marmot-kmp -- was dropped when the commit moved
 inside the signature (the headline). **Not built:** Phase 10's keyed-room rows (an admin
 of a keyed room still cannot step down or leave) and Phase 12. **Not run:** nothing here
@@ -155,7 +155,7 @@ pick the same branch everywhere when two signed commits race.
 | Repair already runs `FrostReducedEnrollment` for an existing id (`newId < n`) | [ShareRepairManager.kt:268](../composeApp/src/commonMain/kotlin/mobi/giza/compose/managers/ShareRepairManager.kt#L268) | promotion is the same primitive at `newId = n`, which nothing builds yet ([frost-share-refresh.md](./frost-share-refresh.md) 10c; [submodule-refresh.md](./retired/submodule-refresh.md) Phase 6). Phase 8 |
 | A refresh that withholds a removed member is built | `ChatRepository.rotateSharesWithout`, frost-share-refresh Phase 9 | demotion's share half. Phase 9 |
 | The group's key state carries the id-to-member table, `MemberBinding(participantId, memberPublicKey, hostPublicKey)`, signed by the group | [GroupKeyStateEvent.kt:163](../composeApp/src/commonMain/kotlin/mobi/giza/compose/nostr/frost/GroupKeyStateEvent.kt#L163) | the authenticated table an enrollment reads its expected public share from |
-| Enrollment, refresh and repair sit behind `ExperimentalFeatures.shareRefresh`, off in release, until upstream drops "experimental" | frost-share-refresh D4 | **R1 cannot ship to release users before that.** R2 and R3 can. See *Ship order* |
+| Enrollment, refresh and repair were originally behind `ExperimentalFeatures.shareRefresh` (retired in PR #155; now always on in all builds) | frost-share-refresh D4 | **R1, R2, and R3 are all enabled in all builds.** See *Ship order* |
 | `CommitProcessed` names the epoch and not the committer | marmot-kmp `MarmotInboundProcessor.kt:75` | captions are unattributed, as the membership lines are. A keyed room's lines can name the proposer instead, from the signed statement (Phase 2) |
 
 ---
@@ -574,8 +574,8 @@ one, and not a second.
 
 ## Phase 8 — promotion in a keyed room: offer, sign, commit, enroll
 
-**Four days.** Needs Phases 0 (step 8), 4 and 5, and the enrollment primitive. Behind
-`ExperimentalFeatures.shareRefresh`.
+**Four days.** Needs Phases 0 (step 8), 4 and 5, and the enrollment primitive (originally behind
+`ExperimentalFeatures.shareRefresh`, retired in PR #155).
 
 1. **Offer.** An admin taps **Make admin**. A promotion offer goes to the room, naming
    the target (a new 303xx kind; it carries no authority, it is a request).

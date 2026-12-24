@@ -335,4 +335,28 @@ class DevicesViewModelJvmTest {
         assertTrue(vm.approveIncomingLink("sess1", "   ", okAuth, "Title", "Sub"))
         assertEquals("Linked device", ops.lastApproveLabel)
     }
+
+    @Test
+    fun supportedIdentityWithoutOptInRejectsPairingUntilOptedIn() = runBlocking<Unit> {
+        val id = signingIdentity()
+        val ops = FakeOperations(ownerPublicKey = id.nostrPublicKey)
+        val gateway = FakeGateway(id)
+        gateway.activeOperations.value = ops
+
+        val vm = DevicesViewModel(id.nostrPublicKey, gateway, tickIntervalMs = 0L)
+        assertTrue(vm.uiState.value.isEligibleForDeviceGroups)
+        assertFalse(vm.uiState.value.isOptedIn)
+        assertNull(vm.uiState.value.snapshot)
+
+        val okAuth = object : LocalDeviceAuthorizer {
+            override suspend fun authorize(request: LocalAuthorizationRequest) = LocalAuthorizationResult.Authorized
+        }
+        assertFalse(vm.startLinking(okAuth, "Title", "Sub"))
+        assertEquals(0, ops.startCalls)
+
+        assertTrue(vm.setOptIn(true))
+        assertTrue(vm.uiState.value.isOptedIn)
+        assertTrue(vm.startLinking(okAuth, "Title", "Sub"))
+        assertEquals(1, ops.startCalls)
+    }
 }

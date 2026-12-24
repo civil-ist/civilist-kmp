@@ -16,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -88,6 +89,53 @@ class MarmotProfileLifecycleJvmTest {
                 ).also { created -> isEngineActive = { created.isActive } }
             },
         )
+    }
+
+    @Test
+    fun supportedIdentityWithoutOptInStaysInactiveUntilOptedIn() = runBlocking<Unit> {
+        val key = KeyPair()
+        val id = signingIdentity(key)
+        val activeIdentity = MutableStateFlow<Identity?>(null)
+        var engineFactoryCalls = 0
+        val coordinator = IdentityTransitionCoordinator(
+            activeIdentity = activeIdentity,
+            databaseProvider = { db },
+            engineFactory = { owner, _, database ->
+                engineFactoryCalls++
+                var isEngineActive: () -> Boolean = { true }
+                val stores = DeviceGroupStores(database, owner) { isEngineActive() }
+                MarmotEngine(
+                    database = database,
+                    deviceStores = stores,
+                    managerFactory = { store, obligations ->
+                        MarmotManager(
+                            signer = NostrSignerInternal(key),
+                            store = store,
+                            messageStore = null,
+                            keyPackageStore = stores.keyPackageRotation,
+                            publisher = MarmotPublisher { _, _ -> true },
+                            publishObligationStore = obligations,
+                            deviceGroupConfig = stores.config(listOf("wss://relay.invalid")),
+                        )
+                    },
+                ).also { created -> isEngineActive = { created.isActive } }
+            },
+        )
+
+        coordinator.transitionActiveIdentity(id)
+        assertEquals(id, activeIdentity.value)
+        assertNull(db.deviceGroupOwner)
+        assertNull(coordinator.activeDeviceGroupRouter.value)
+        assertEquals(0, engineFactoryCalls)
+
+        coordinator.setDeviceGroupOptIn(id.nostrPublicKey, true)
+        assertEquals(id.nostrPublicKey, db.deviceGroupOwner)
+        assertNotNull(coordinator.activeDeviceGroupRouter.value)
+        assertEquals(1, engineFactoryCalls)
+
+        coordinator.setDeviceGroupOptIn(id.nostrPublicKey, false)
+        assertNull(db.deviceGroupOwner)
+        assertNull(coordinator.activeDeviceGroupRouter.value)
     }
 
     @Test

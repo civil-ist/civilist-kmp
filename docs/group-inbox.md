@@ -76,7 +76,7 @@ a gift wrap by hand.
 
 **Built** on `claude/nip4e-group-profiles-38d2ac`, against `5ac4c053`, on 2026-11-22, one commit
 per phase (`ccc439b2` to the commit that adds this header), plus one test commit in Phase 8.
-Behind `ExperimentalFeatures.groupInbox`, on in development builds and off in release.
+Originally built behind `ExperimentalFeatures.groupInbox` (retired in PR #155; now always on in all builds).
 jvmTest 1,706, all passing; `m3Audit`, `brandAudit` and `walletAudit` at their budgets;
 `compileDebugKotlinAndroid` builds. The phases are kept as written, because they are the
 reasoning. Where the build chose differently:
@@ -526,13 +526,11 @@ is a different decision from making them an admin, and it is the quorum's to mak
 side effect of a rotation. This plan does not make it (*Out of scope*). The inbox screen
 says why a new admin sees nothing earlier.
 
-### D16. Behind a flag
+### D16. Originally behind a flag (retired in PR #155)
 
-`ExperimentalFeatures.groupInbox`, `groupInboxOverride ?: isDevelopmentBuild()`, as
-`confederation` is. Off in release until the device run (Phase 10) has passed and the two
-pull requests have settled. The refusals (D5, D12) and the declines run whatever the flag
-says, as every refusal does: a release build declines a peer's inbox proposal out loud
-rather than signing it blind.
+Originally built behind `ExperimentalFeatures.groupInbox` (`groupInboxOverride ?: isDevelopmentBuild()`),
+off in release until the device run (Phase 10) passed. PR #155 retired `ExperimentalFeatures` and
+made the group inbox always on in all builds. The refusals (D5, D12) and declines always run.
 
 ---
 
