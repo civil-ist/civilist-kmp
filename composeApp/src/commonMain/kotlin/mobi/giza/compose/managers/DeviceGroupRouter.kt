@@ -13,6 +13,7 @@ import com.vitorpamplona.marmot.appComponents.RosterOperationV1
 import com.vitorpamplona.marmot.appComponents.accountIdentityProof.AccountPqSeedUnavailableException
 import com.vitorpamplona.marmot.appComponents.accountIdentityProof.PeerPqKeyUnconfirmedException
 import com.vitorpamplona.marmot.GroupEventResult
+import com.vitorpamplona.marmot.MarmotOutboundProcessor
 import com.vitorpamplona.marmot.WelcomeResult
 import com.vitorpamplona.marmot.client.MarmotIngestResult
 import com.vitorpamplona.marmot.client.MarmotManager
@@ -38,6 +39,8 @@ import com.vitorpamplona.marmot.features.devicePairing.PairingError
 import com.vitorpamplona.marmot.features.devicePairing.PairingException
 import com.vitorpamplona.marmot.features.devicePairing.PairingMessage
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
+import com.vitorpamplona.marmot.groups.MlsGroupManager
+import com.vitorpamplona.marmot.groups.MlsGroupStateStore
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
 import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
 import com.vitorpamplona.marmot.protocolCore.GroupLifecycleState
@@ -46,6 +49,7 @@ import com.vitorpamplona.mls.framing.ContentType
 import com.vitorpamplona.mls.framing.MlsMessage
 import com.vitorpamplona.mls.framing.PrivateMessage
 import com.vitorpamplona.mls.framing.WireFormat
+import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.mls.messages.KeyPackageBundle
 import com.vitorpamplona.mls.messages.KeyPackageBundleCodec
 import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
@@ -144,6 +148,7 @@ class DeviceGroupRouter(
     private val strictHistoryStore: GizaHistoryMessageStore? =
         deviceStores?.let { GizaHistoryMessageStore(database, manager.signer.pubKey, it, clock) }
     internal var beforeLoadHistoryForExportHookForTest: (suspend (HexKey) -> Unit)? = null
+    internal var beforeBuildHistoryDeliveryHookForTest: ((Int, Event) -> Unit)? = null
 
     internal fun currentClockSeconds(): Long = clock()
     internal var beforePeekOutboxInOnGroupEventHookForTest: (suspend () -> Unit)? = null
@@ -844,7 +849,7 @@ class DeviceGroupRouter(
             if (deviceStores?.isWorkScrubbedUntilRelink() == true) return@withLock null
             groups.importedFileKey(nostrGroupId, ciphertextSha256.lowercase())
                 ?: groups.importedFileKey(nostrGroupId.lowercase(), ciphertextSha256.lowercase())
-                ?: deviceStores?.retainedOverflowAttachmentKey(nostrGroupId, ciphertextSha256)
+                ?: deviceStores?.loadOverflowAttachmentKey(nostrGroupId, ciphertextSha256)
                 ?: deviceStores?.work?.load()?.attachmentKeys?.firstOrNull { key ->
                     key.chat.equals(nostrGroupId, ignoreCase = true) &&
                         key.ciphertextSha256.equals(ciphertextSha256, ignoreCase = true)
@@ -2641,6 +2646,8 @@ class DeviceGroupRouter(
         data class Ready(
             val deliveries: List<PendingHistoryDelivery>,
             val truncated: Boolean,
+            val stagedDeviceGroupId: HexKey? = null,
+            val stagedSenderRatchet: OwnSenderRatchet? = null,
         ) : OwedBuildResult
     }
 
@@ -2787,10 +2794,46 @@ class DeviceGroupRouter(
             if (estimatedBytes > remainingBytes) {
                 return OwedBuildResult.CapacityDeferred
             }
-            val outboundEvents = rumors.map { rumor ->
-                buildPendingHistoryDeliveryLocked(deviceGroupId, owed.chat, rumor, relayUrls, expiresAt)
+            if (rumors.isEmpty()) {
+                return OwedBuildResult.Ready(deliveries = emptyList(), truncated = truncated)
             }
-            OwedBuildResult.Ready(deliveries = outboundEvents, truncated = truncated)
+            if (
+                manager.publishGate.outboundGate(deviceGroupId)?.blocksOutbound == true ||
+                manager.publishGate.pendingFor(deviceGroupId).isNotEmpty()
+            ) {
+                return OwedBuildResult.Defer
+            }
+            val liveState = manager.groupManager.snapshot(deviceGroupId) ?: return OwedBuildResult.Defer
+            val liveGroup = manager.groupManager.getGroup(deviceGroupId) ?: return OwedBuildResult.Defer
+            val initialRatchet = liveGroup.exportOwnSenderRatchet()?.encodeTls()
+            val stagingStore = StagedMlsGroupStateStore(
+                nostrGroupId = deviceGroupId,
+                initialStateBytes = liveState.encodeTls(),
+                initialSenderRatchet = initialRatchet,
+            )
+            val stagedGroupManager = MlsGroupManager(stagingStore)
+            stagedGroupManager.restoreAll()
+            val stagedOutbound = MarmotOutboundProcessor(stagedGroupManager)
+            val outboundEvents = rumors.mapIndexed { idx, rumor ->
+                beforeBuildHistoryDeliveryHookForTest?.invoke(idx, rumor)
+                val outbound = stagedOutbound.buildGroupEvent(deviceGroupId, rumor)
+                PendingHistoryDelivery(
+                    eventId = outbound.signedEvent.id,
+                    chatNostrGroupId = owed.chat,
+                    relays = relayUrls,
+                    expiresAt = expiresAt,
+                    eventJson = outbound.signedEvent.toJson(),
+                )
+            }
+            val stagedRatchet = checkNotNull(stagedGroupManager.getGroup(deviceGroupId)?.exportOwnSenderRatchet()) {
+                "Missing staged own sender ratchet for ${deviceGroupId.take(8)}…"
+            }
+            OwedBuildResult.Ready(
+                deliveries = outboundEvents,
+                truncated = truncated,
+                stagedDeviceGroupId = deviceGroupId,
+                stagedSenderRatchet = stagedRatchet,
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
@@ -2851,27 +2894,59 @@ class DeviceGroupRouter(
             val hash = reference.ciphertextSha256.toHexKey()
             val key = secret?.let { EncryptedMediaV2.fileKeyOf(it, reference) }
                 ?: groups.importedFileKey(nostrGroupId, hash)
-                ?: deviceStores?.retainedOverflowAttachmentKey(nostrGroupId, hash)
+                ?: deviceStores?.loadOverflowAttachmentKey(nostrGroupId, hash)
                 ?: return@mapNotNull null
             HistoryAttachmentKey(hash, key.toHexKey())
         }
     }
 
-    private suspend fun buildPendingHistoryDeliveryLocked(
-        deviceGroupId: HexKey,
-        chatNostrGroupId: HexKey,
-        rumor: Event,
-        relayUrls: List<String>,
-        expiresAt: Long,
-    ): PendingHistoryDelivery {
-        val outbound = manager.buildGroupMessage(deviceGroupId, rumor)
-        return PendingHistoryDelivery(
-            eventId = outbound.signedEvent.id,
-            chatNostrGroupId = chatNostrGroupId,
-            relays = relayUrls,
-            expiresAt = expiresAt,
-            eventJson = outbound.signedEvent.toJson(),
-        )
+    private class StagedMlsGroupStateStore(
+        nostrGroupId: String,
+        initialStateBytes: ByteArray,
+        initialSenderRatchet: ByteArray?,
+    ) : MlsGroupStateStore {
+        private val groupId = nostrGroupId.lowercase()
+        private var stateBytes: ByteArray? = initialStateBytes.copyOf()
+        private var senderRatchetBytes: ByteArray? = initialSenderRatchet?.copyOf()
+        private var retainedEpochs: List<ByteArray> = emptyList()
+
+        override suspend fun save(nostrGroupId: String, state: ByteArray) {
+            if (nostrGroupId.equals(groupId, ignoreCase = true)) {
+                stateBytes = state.copyOf()
+            }
+        }
+
+        override suspend fun load(nostrGroupId: String): ByteArray? =
+            if (nostrGroupId.equals(groupId, ignoreCase = true)) stateBytes?.copyOf() else null
+
+        override suspend fun delete(nostrGroupId: String) {
+            if (nostrGroupId.equals(groupId, ignoreCase = true)) {
+                stateBytes = null
+                senderRatchetBytes = null
+                retainedEpochs = emptyList()
+            }
+        }
+
+        override suspend fun listGroups(): List<String> =
+            if (stateBytes != null) listOf(groupId) else emptyList()
+
+        override suspend fun saveRetainedEpochs(nostrGroupId: String, retainedSecrets: List<ByteArray>) {
+            if (nostrGroupId.equals(groupId, ignoreCase = true)) {
+                retainedEpochs = retainedSecrets.map { it.copyOf() }
+            }
+        }
+
+        override suspend fun loadRetainedEpochs(nostrGroupId: String): List<ByteArray> =
+            if (nostrGroupId.equals(groupId, ignoreCase = true)) retainedEpochs.map { it.copyOf() } else emptyList()
+
+        override suspend fun saveSenderRatchet(nostrGroupId: String, state: ByteArray): Boolean {
+            if (!nostrGroupId.equals(groupId, ignoreCase = true)) return false
+            senderRatchetBytes = state.copyOf()
+            return true
+        }
+
+        override suspend fun loadSenderRatchet(nostrGroupId: String): ByteArray? =
+            if (nostrGroupId.equals(groupId, ignoreCase = true)) senderRatchetBytes?.copyOf() else null
     }
 
     private fun isValidHistoryChatId(chat: String): Boolean =
@@ -3015,7 +3090,13 @@ class DeviceGroupRouter(
                         break
                     }
                     try {
-                        stores.commitOwedHistoryDeliveriesAtomically(owed, built.deliveries)
+                        stores.commitOwedHistoryDeliveriesAtomically(
+                            owed = owed,
+                            deliveries = built.deliveries,
+                            truncated = built.truncated,
+                            deviceGroupId = built.stagedDeviceGroupId,
+                            senderRatchetBytes = built.stagedSenderRatchet?.encodeTls(),
+                        )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
@@ -3028,21 +3109,20 @@ class DeviceGroupRouter(
                         hadTransientError = true
                         break
                     }
-                    val normalizedChat = owed.chat.lowercase()
-                    if (built.truncated) {
-                        transientIncompleteHistoryChats += normalizedChat
-                    } else {
-                        transientIncompleteHistoryChats -= normalizedChat
-                    }
-                    try {
-                        stores.markHistoryIncomplete(normalizedChat, built.truncated)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
-                        throw e
-                    } catch (t: Throwable) {
-                        logger.w("Updating truncation flag for ${owed.chat.take(8)}… failed: ${t.message}", t)
-                        hadTransientError = true
+                    kotlinx.coroutines.withContext(NonCancellable) {
+                        if (built.stagedDeviceGroupId != null && built.stagedSenderRatchet != null) {
+                            val applied = manager.groupManager.getGroup(built.stagedDeviceGroupId)
+                                ?.restoreOwnSenderRatchet(built.stagedSenderRatchet) == true
+                            check(applied) {
+                                "Failed to apply committed staged sender ratchet for ${built.stagedDeviceGroupId.take(8)}…"
+                            }
+                        }
+                        val normalizedChat = owed.chat.lowercase()
+                        if (built.truncated) {
+                            transientIncompleteHistoryChats += normalizedChat
+                        } else {
+                            transientIncompleteHistoryChats -= normalizedChat
+                        }
                     }
                 }
             }
@@ -3186,17 +3266,46 @@ class DeviceGroupRouter(
                 stores.removeKeptHistoryOverflow(hashHex)
                 continue
             }
+            val groupRetentionSecs = manager.groupManager.getGroup(nostrId)?.retentionSeconds()?.takeIf { it > 0L }
             try {
                 check(engine.isActive) { "The profile's Marmot engine has been retired" }
                 engine.beforeHistoryImportHookForTest?.invoke(nostrId, bundle.events.map { it.event })
+                val newAttachmentKeys = bundle.events.flatMap { item ->
+                    item.keys.map { k -> DeviceGroupWork.AttachmentKey(nostrId, k.ciphertextSha256, k.fileKey) }
+                }
+                if (newAttachmentKeys.isNotEmpty()) {
+                    stores.recordOverflowAttachmentKeys(newAttachmentKeys)
+                }
                 MarmotHistoryImporter.importHistoryEventsBatch(
                     database = database,
                     ownerPublicKey = manager.signer.pubKey,
                     nostrGroupId = nostrId,
                     historyEvents = bundle.events,
                     importedAt = Instant.fromEpochSeconds(now),
-                    retentionSeconds = manager.groupManager.getGroup(nostrId)?.retentionSeconds(),
+                    retentionSeconds = groupRetentionSecs,
+                    deviceStores = stores,
                 )
+                bundle.events.forEach { item ->
+                    strictHistoryStore?.recordEpoch(nostrId, item.event.id, item.epoch)
+                        ?: stores.recordHistoryEventMeta(nostrId, item.event.id, epoch = item.epoch)
+                    val retentionExpirySecs = when (val itemRetention = item.retention) {
+                        0L -> null
+                        null -> groupRetentionSecs?.let { secs ->
+                            val sum = item.event.createdAt + secs
+                            if (sum > item.event.createdAt) sum else Long.MAX_VALUE
+                        }
+                        else -> if (itemRetention > 0L) {
+                            val sum = item.event.createdAt + itemRetention
+                            if (sum > item.event.createdAt) sum else Long.MAX_VALUE
+                        } else {
+                            null
+                        }
+                    }
+                    if (retentionExpirySecs != null) {
+                        strictHistoryStore?.recordExpiry(nostrId, item.event.id, retentionExpirySecs)
+                            ?: stores.recordHistoryEventMeta(nostrId, item.event.id, expiresAt = retentionExpirySecs)
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
@@ -3205,21 +3314,6 @@ class DeviceGroupRouter(
                 logger.w("Overflow history import deferred for ${nostrId.take(8)}…: ${t.message}", t)
                 hadTransientError = true
                 continue
-            }
-            bundle.events.forEach { item ->
-                manager.persistDecryptedMessage(nostrId, item.event.toJson(), item.epoch)
-                val itemRetention = item.retention
-                if (itemRetention != null && itemRetention > 0L) {
-                    val expiry = item.event.createdAt + itemRetention
-                    strictHistoryStore?.recordExpiry(nostrId, item.event.id, expiry)
-                        ?: stores.recordHistoryEventMeta(nostrId, item.event.id, expiresAt = expiry)
-                }
-            }
-            val newAttachmentKeys = bundle.events.flatMap { item ->
-                item.keys.map { k -> DeviceGroupWork.AttachmentKey(nostrId, k.ciphertextSha256, k.fileKey) }
-            }
-            if (newAttachmentKeys.isNotEmpty()) {
-                stores.recordOverflowAttachmentKeys(newAttachmentKeys)
             }
             stores.removeKeptHistoryOverflow(hashHex)
         }

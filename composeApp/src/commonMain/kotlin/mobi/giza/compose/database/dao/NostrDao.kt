@@ -2108,7 +2108,7 @@ abstract class NostrDao(
                     groupEvent.expiration()?.let { kotlin.time.Instant.fromEpochSeconds(it) },
                 )
             }
-            ChatMessage.fromGroupEventResult(
+            val chatMessage = ChatMessage.fromGroupEventResult(
                 database = database,
                 activeKeyPair = activeKeyPair,
                 groupEvent = groupEvent,
@@ -2120,28 +2120,28 @@ abstract class NostrDao(
                 logger.d("chatMessage: id=${msg.id} type=${msg.messageType}")
                 persistMarmotChatMessage(msg)
                 oweMarmotReceipt(msg, activeKeyPair)
-            }?.also {
-                if (
-                    applicationInnerEvent != null &&
-                    applicationEpoch != null &&
-                    senderIdentity != null &&
-                    pendingDirectMessage == null &&
-                    deviceStores != null &&
-                    deviceStores.ownerPublicKey.equals(localChatRoom.chatRoom.userPublicKey, ignoreCase = true) &&
-                    mobi.giza.compose.managers.DeviceGroupHistoryPolicy.isExportableEventContent(
-                        kind = applicationInnerEvent.kind,
-                        tags = applicationInnerEvent.tags,
-                        content = applicationInnerEvent.content,
-                    )
-                ) {
-                    deviceStores.recordHistoryEventMetaInTx(
-                        nostrGroupId = localChatRoom.routingId,
-                        eventId = applicationInnerEvent.id,
-                        epoch = applicationEpoch,
-                        expiresAt = groupEvent.expiration(),
-                    )
-                }
             }
+            if (
+                applicationInnerEvent != null &&
+                applicationEpoch != null &&
+                senderIdentity != null &&
+                pendingDirectMessage == null &&
+                deviceStores != null &&
+                deviceStores.ownerPublicKey.equals(localChatRoom.chatRoom.userPublicKey, ignoreCase = true) &&
+                mobi.giza.compose.managers.DeviceGroupHistoryPolicy.isExportableEventContent(
+                    kind = applicationInnerEvent.kind,
+                    tags = applicationInnerEvent.tags,
+                    content = applicationInnerEvent.content,
+                )
+            ) {
+                deviceStores.recordHistoryEventMetaInTx(
+                    nostrGroupId = localChatRoom.routingId,
+                    eventId = applicationInnerEvent.id,
+                    epoch = applicationEpoch,
+                    expiresAt = groupEvent.expiration(),
+                )
+            }
+            chatMessage
         }
 
         // A member's message citing one of ours shows they have it (docs/delivery-receipts.md,

@@ -221,6 +221,18 @@ class MarmotEngine(
                 val importedAt = Instant.fromEpochSeconds(
                     initializedRouter?.currentClockSeconds() ?: TimeUtils.now(),
                 )
+                val attachmentKeys = historyEvents.flatMap { item ->
+                    item.keys.map { key ->
+                        com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupWork.AttachmentKey(
+                            nostrGroupId,
+                            key.ciphertextSha256,
+                            key.fileKey,
+                        )
+                    }
+                }
+                if (attachmentKeys.isNotEmpty()) {
+                    deviceStores?.recordOverflowAttachmentKeys(attachmentKeys)
+                }
                 MarmotHistoryImporter.importHistoryEventsBatch(
                     database = database,
                     ownerPublicKey = manager.signer.pubKey,
@@ -228,6 +240,7 @@ class MarmotEngine(
                     historyEvents = historyEvents,
                     importedAt = importedAt,
                     retentionSeconds = groupManager.getGroup(nostrGroupId)?.retentionSeconds(),
+                    deviceStores = deviceStores,
                 )
             }
         }

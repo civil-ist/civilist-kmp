@@ -2144,17 +2144,17 @@ abstract class MarmotOutboundDao(
                 )
                 if (
                     deviceStores != null &&
-                    marmotInnerEvent.directMessageRecipientPublicKey == null &&
+                    effectiveInnerEvent.directMessageRecipientPublicKey == null &&
                     deviceStores.ownerPublicKey.equals(localChatRoom.chatRoom.userPublicKey, ignoreCase = true) &&
                     mobi.giza.compose.managers.DeviceGroupHistoryPolicy.isExportableEventContent(
-                        kind = marmotInnerEvent.kind,
-                        tags = marmotInnerEvent.tags,
-                        content = marmotInnerEvent.content,
+                        kind = effectiveInnerEvent.kind,
+                        tags = effectiveInnerEvent.tags,
+                        content = effectiveInnerEvent.content,
                     )
                 ) {
                     deviceStores.recordHistoryEventMetaInTx(
                         nostrGroupId = localChatRoom.routingId,
-                        eventId = marmotInnerEvent.id,
+                        eventId = effectiveInnerEvent.id,
                         epoch = sentEpoch,
                         expiresAt = groupEvent.expiration(),
                     )
