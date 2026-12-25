@@ -666,9 +666,9 @@ private fun splitShellArgs(raw: String): List<String> {
 
 tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
     // Public GitHub Actions runners have 4 vCPUs / 16 GB RAM; private runners have 2 vCPUs / 7 GB RAM.
-    // Using availableProcessors().coerceIn(1, 4) utilizes all 4 CI vCPUs (and 2 on 2-vCPU runners)
-    // while keeping worker heap usage bounded (~512m default per fork).
-    val defaultParallelForks = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+    // Halving availableProcessors() avoids CPU/IO oversubscription across concurrent Dispatchers.IO
+    // and SQLite pools on 4-vCPU CI runners (2 forks on 4-vCPU runners, capped at 4 on 8+ core hosts).
+    val defaultParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
     maxParallelForks = providers.gradleProperty("giza.testMaxParallelForks")
         .map { it.toInt() }
         .orElse(defaultParallelForks)
