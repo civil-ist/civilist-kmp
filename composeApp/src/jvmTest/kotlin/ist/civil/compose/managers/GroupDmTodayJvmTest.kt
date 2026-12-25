@@ -102,7 +102,6 @@ class GroupDmTodayJvmTest {
             reason in setOf(
                 ist.civil.compose.managers.GroupDmRefusal.REASON,
                 ist.civil.compose.managers.GroupDmRefusal.CANNOT_READ,
-                ist.civil.compose.managers.GroupDmRefusal.FEATURE_OFF,
             ),
             reason,
         )

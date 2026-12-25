@@ -480,8 +480,8 @@ writes signer internals directly, is no longer needed by any test the public API
    an experimental release.
 
 **Done when** the review is requested. Giza can build Parts B and C on the API before it closes.
-Giza **cannot ship** them until it does; the flag stays off in release
-([confederation.md](./retired/confederation.md), *What this does not do*).
+Giza **could not ship** them until it did; originally the flag stayed off in release
+([confederation.md](./retired/confederation.md), *What this does not do*). *(PR #155 later retired `ExperimentalFeatures` so confederations are now always on in all builds.)*
 
 ### Phase K0: unblock Android tests (secp256k1-kmp)
 

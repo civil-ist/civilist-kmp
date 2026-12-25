@@ -386,6 +386,11 @@ internal object DatabaseStateEpochAuth {
 /**
  * Verifies or initializes the database's monotonic state epoch during `onDatabaseOpen` (H3).
  *
+ * Durability prerequisite: file-backed connections must run with `PRAGMA synchronous = FULL`
+ * (enforced by `SecureDeleteDriver`, overriding Room 3's WAL-mode `NORMAL` default) so an
+ * `aux.db` commit advancing `DatabaseStateEpoch` to `C+1` is `fsync()`ed to disk before
+ * `commitPlatformStateEpochAdvance(C+1)` durably retires `C` in external storage.
+ *
  * Security boundary by platform:
  * - **Android (`AndroidKeyStore`) & iOS (`Keychain` `ThisDeviceOnly`):** The monotonic epoch root
  *   lives outside the app data directory in OS/hardware key storage, rejecting full-database +

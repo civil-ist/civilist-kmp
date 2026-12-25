@@ -37,8 +37,8 @@ of the room this plan takes apart. Read [group-inbox.md](./group-inbox.md) for t
 writes to.
 
 Written against `9db986c1`, on 2026-11-23. **Built, Phases 0 to 8, but for the device run and
-Phase 0's check 6**, one commit a phase (Phase 5 folded into Phase 2), behind
-`ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`, both off in release.
+Phase 0's check 6**, one commit a phase (Phase 5 folded into Phase 2; originally behind
+`ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`, both retired in PR #155 so they are now always on).
 Nothing here has run on a phone, a desktop client or a real relay. Paths starting `K/` are under
 `composeApp/src/commonMain/kotlin/ist/civil/compose/`.
 
@@ -365,11 +365,10 @@ refused and never joined. Without this, a device on an older build that still ru
 `ConfederationFollowThrough` would make the room again, and `NostrDao` would accept it as an
 ordinary invite. `MarmotGroupCreation.create` refuses that group id for the same reason.
 
-### D12. Behind both flags
+### D12. Originally behind both flags (retired in PR #155)
 
-Signing now needs the group inbox, so everything here is behind both
-`ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`. The profile work
-already needed both. The Welcome refusal (D11) runs with the flags off, as every refusal does.
+Signing needs the group inbox, so this was originally behind `ExperimentalFeatures.confederation` and
+`ExperimentalFeatures.groupInbox` (both retired in PR #155 so they are now always on). The Welcome refusal (D11) runs regardless.
 The welcome replacement it takes over from was not behind a flag either (`NostrDao.kt:864`).
 
 ---

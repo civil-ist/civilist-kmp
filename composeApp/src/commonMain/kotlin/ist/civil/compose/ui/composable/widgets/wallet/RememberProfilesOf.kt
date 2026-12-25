@@ -4,9 +4,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import kotlinx.coroutines.CancellationException
 import ist.civil.compose.database.model.Profile
 import ist.civil.compose.repository.NostrRepository
 import ist.civil.compose.repository.observeProfilesOf
+import ist.civil.compose.ui.view.state.StorageIntegrityFailure
+import ist.civil.compose.ui.view.state.classifyStorageIntegrityFailure
 
 /**
  * The nostr profiles of [publicKeys], for a screen that has no view model to hold them
@@ -15,9 +18,24 @@ import ist.civil.compose.repository.observeProfilesOf
  * look the same.
  */
 @Composable
-fun rememberProfilesOf(publicKeys: Collection<HexKey>, nostrRepository: NostrRepository): State<Map<HexKey, Profile?>> {
+fun rememberProfilesOf(
+    publicKeys: Collection<HexKey>,
+    nostrRepository: NostrRepository,
+    onStorageIntegrityError: ((StorageIntegrityFailure) -> Unit)? = null,
+): State<Map<HexKey, Profile?>> {
     val keys = publicKeys.toSet()
     return produceState<Map<HexKey, Profile?>>(initialValue = emptyMap(), keys, nostrRepository) {
-        nostrRepository.observeProfilesOf(keys).collect { value = it }
+        try {
+            nostrRepository.observeProfilesOf(keys).collect { value = it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            val failure = classifyStorageIntegrityFailure(e) ?: throw e
+            if (onStorageIntegrityError != null) {
+                onStorageIntegrityError(failure)
+            } else {
+                throw e
+            }
+        }
     }
 }

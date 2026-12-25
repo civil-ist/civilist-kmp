@@ -57,9 +57,6 @@ sealed interface MemberActionBlocker {
      */
     data object SignaturesNotRequired : MemberActionBlocker
 
-    /** A keyed room in a build without share rotation, which every admin change moves (R1). */
-    data object ShareRotationUnavailable : MemberActionBlocker
-
     /** The member holds no leaf in the group: still being added, or already being removed. */
     data object NotInGroupYet : MemberActionBlocker
 

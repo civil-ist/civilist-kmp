@@ -20,7 +20,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.PlatformContext
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.builder.PlatformDatabaseBuilder
@@ -55,13 +54,11 @@ class StoredSecretRecoveryJvmTest {
     fun close() {
         network.close()
         StoredSecretRecoveryManager.beforeRevealCommitForTest = null
-        ExperimentalFeatures.storedSecretsOverride = null
     }
 
     private val holders get() = network.devices.take(3)
 
     private suspend fun held(type: StoredSecretType = StoredSecretType.OPAQUE): StoredSecret {
-        ExperimentalFeatures.storedSecretsOverride = true
         val alice = network.all().first()
         val secret = if (type == StoredSecretType.OPAQUE) plaintext else KeyPair().privKey!!.toHex()
         val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, type, "Office wifi", secret)
@@ -253,7 +250,6 @@ class StoredSecretRecoveryJvmTest {
             secretKeySource = DatabaseSecretKeySource.PlatformKeyStore(config.keyDirectory),
         )
         try {
-            ExperimentalFeatures.storedSecretsOverride = true
             val db = openDatabase()
             persistentDb = db
             val alice = network.device(0)

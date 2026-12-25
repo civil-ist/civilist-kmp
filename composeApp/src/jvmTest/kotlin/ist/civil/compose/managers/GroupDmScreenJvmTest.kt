@@ -10,7 +10,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.model.MarmotInnerEvent
 import ist.civil.compose.database.repository.DatabaseChatRepository
 import ist.civil.compose.database.repository.DatabaseGroupDmRepository
@@ -30,7 +29,6 @@ class GroupDmScreenJvmTest {
 
     @BeforeTest
     fun setUp() = runBlocking {
-        ExperimentalFeatures.groupDirectMessagesOverride = true
         net.admins = net.members.take(3).toSet()
         net.install()
         net.all()
@@ -40,7 +38,6 @@ class GroupDmScreenJvmTest {
     @AfterTest
     fun tearDown() {
         net.close()
-        ExperimentalFeatures.groupDirectMessagesOverride = null
     }
 
     private fun chat(device: GroupDmNetwork.Device) = DatabaseChatRepository(device.db, CoroutineScope(Dispatchers.IO))
@@ -53,9 +50,6 @@ class GroupDmScreenJvmTest {
         net.openMessages()
         assertEquals(GroupDmRow.Messages(unread = 0), chat(a).groupDmRow(net.roomId, a.publicKey))
         assertEquals(GroupDmRow.ReceivesMessages, chat(d).groupDmRow(net.roomId, d.publicKey), "the 10050 is public, and only that")
-
-        ExperimentalFeatures.groupDirectMessagesOverride = false
-        assertNull(chat(a).groupDmRow(net.roomId, a.publicKey), "off, the feature shows nothing")
     }
 
     @Test

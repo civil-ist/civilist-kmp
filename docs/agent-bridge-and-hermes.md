@@ -154,8 +154,4 @@ The provisioning client applies a **64 KiB** payload/response ceiling, sequentia
 budgets, API-key validation, and secret redaction. API keys and private profile configuration are
 never part of this document.
 
-`ExperimentalFeatures.hermesProfiles` is **on in development and off by default in release**.
-Packaged JVM builds can explicitly opt in with **`-Dgiza.experimental=true`**. That default does
-not mean Hermes provisioning is release-enabled or production-validated; it means the UI/client is
-available for development evaluation. The bridge's independent daemon CLI, IPC, and profile
-security boundaries still apply when the feature is enabled.
+Hermes provisioning is **always on in all builds** (PR #155 retired `ExperimentalFeatures.hermesProfiles` and `-Dgiza.experimental=true`). Being always on does not by itself mean every platform is production-validated. The bridge's independent daemon CLI, IPC, and profile security boundaries still apply.

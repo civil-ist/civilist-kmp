@@ -18,9 +18,6 @@ class BackgroundSyncHandle internal constructor(private val job: Job) {
     fun cancel() = job.cancel()
 }
 
-/** Whether to ask iOS for background time at all. docs/notifications-and-background-sync.md, D12. */
-fun backgroundSyncEnabled(): Boolean = ExperimentalFeatures.backgroundSync
-
 private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
 /**
@@ -33,11 +30,6 @@ fun startBackgroundSync(quick: Boolean, onDone: (Boolean) -> Unit): BackgroundSy
     val reported = AtomicInt(0)
     fun report(success: Boolean) {
         if (reported.compareAndSet(0, 1)) onDone(success)
-    }
-
-    if (!ExperimentalFeatures.backgroundSync) {
-        report(true)
-        return BackgroundSyncHandle(Job().apply { complete() })
     }
 
     // A task launched cold has no screen, and AppLifecycle defaults to visible -- which the pass

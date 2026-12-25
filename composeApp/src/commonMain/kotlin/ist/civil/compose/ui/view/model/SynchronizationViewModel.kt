@@ -75,7 +75,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import ist.civil.compose.nostr.SignInSync
 import kotlinx.coroutines.sync.withPermit
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.managers.ConfederationPublisher
 import ist.civil.compose.managers.GroupInboxPublisher
 import ist.civil.compose.repository.GroupInboxRepository
@@ -380,7 +379,7 @@ class SynchronizationViewModel(
                             launch(Dispatchers.IO) { liveSubscriptionManager.observe(keyPair) }
                             // Confederation events this device signed for, owed to relays
                             // until one takes them. docs/confederation.md, D9.
-                            confederationPublisher?.takeIf { ExperimentalFeatures.confederation }?.let { publisher ->
+                            confederationPublisher?.let { publisher ->
                                 launch(Dispatchers.IO) {
                                     runCatching { publisher.run() }
                                         .onFailure {
@@ -391,7 +390,7 @@ class SynchronizationViewModel(
                             }
                             // What the group's direct messages owe relays.
                             // docs/group-threshold-ecdh.md, D8 and D10.
-                            groupDmPublisher?.takeIf { ExperimentalFeatures.groupDirectMessages }?.let { publisher ->
+                            groupDmPublisher?.let { publisher ->
                                 launch(Dispatchers.IO) {
                                     runCatching { publisher.run() }
                                         .onFailure {
@@ -402,7 +401,7 @@ class SynchronizationViewModel(
                             }
                             // The group inbox's announcements and replies this device
                             // owes relays. docs/group-inbox.md, D7 and D10.
-                            groupInboxPublisher?.takeIf { ExperimentalFeatures.groupInbox }?.let { publisher ->
+                            groupInboxPublisher?.let { publisher ->
                                 launch(Dispatchers.IO) {
                                     runCatching { publisher.run() }
                                         .onFailure {
@@ -1236,6 +1235,7 @@ class SynchronizationViewModel(
             beforeLinkPreviewRegisterForTest?.invoke(request.id)
             if (!nostrRepository.registerLinkPreviewPublish(request.nostrEventId, publishJob, requestId = request.id)) {
                 // A preview-bearing envelope sealed/encrypted before opt-out must not publish on reconnect.
+                nostrRepository.markLinkPreviewBroadcastRevoked(request.nostrEventId)
                 nostrRepository.broadcastProcessed(
                     request,
                     BroadcastStatus.REJECTED,
@@ -1285,6 +1285,9 @@ class SynchronizationViewModel(
                             BroadcastStatus.of(nostrPublishResult.error)
                         }
                         val reason = if (nostrPublishResult.error is LinkPreviewRevokedException) {
+                            nostrRepository.markLinkPreviewBroadcastRevoked(
+                                localBroadcastNostrEventRequest.broadcastNostrEventRequest.nostrEventId
+                            )
                             "Link previews disabled"
                         } else {
                             nostrPublishResult.error?.message

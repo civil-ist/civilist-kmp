@@ -1,6 +1,5 @@
 package ist.civil.compose.ui.composable
 
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.ui.composable.navigation.routes.DevicesRoute
 import ist.civil.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
 import androidx.compose.material.icons.filled.Link
@@ -338,32 +337,6 @@ fun ActiveProfileScreen(
                             }
 
 
-                            // What this profile owns, signed by it and kept on this device.
-                            // docs/asset-management.md, Phase 4.
-                            if (showsAssetsRow(canSign)) item {
-                                TextButton(
-                                    onClick = {
-                                        onNavigateToRoute.invoke(
-                                            ist.civil.compose.ui.composable.navigation.routes.AssetsRoute(
-                                                activeUserPublicKey = activeUserPublicKey,
-                                            )
-                                        )
-                                    }
-                                ) {
-                                    Icon(
-                                        Icons.Default.Inventory2,
-                                        contentDescription = Decorative
-                                    )
-
-                                    Spacer(
-                                        modifier = Modifier.width(MaterialTheme.spacing.space125)
-                                    )
-
-                                    Text(stringResource(Res.string.assets))
-                                }
-                            }
-
-
                             // For every kind: a read-only identity can leave for another
                             // profile the same way a signing one can.
                             item {
@@ -504,7 +477,7 @@ fun ActiveProfileScreen(
                                 }
                             }
 
-                            if (canSign && hasLocalSecret && ExperimentalFeatures.deviceGroupsDogfoodUi) item {
+                            if (canSign && hasLocalSecret) item {
                                 TextButton(
                                     onClick = {
                                         onNavigateToRoute.invoke(
@@ -543,7 +516,7 @@ fun ActiveProfileScreen(
                                 }
                             }
 
-                            if (canSign && ExperimentalFeatures.hermesProfiles) item {
+                            if (canSign) item {
                                 TextButton(
                                     onClick = {
                                         onNavigateToRoute.invoke(
@@ -561,6 +534,31 @@ fun ActiveProfileScreen(
                                     )
 
                                     Text(stringResource(Res.string.hermes_agents))
+                                }
+                            }
+
+                            // What this profile owns, signed by it and kept on this device.
+                            // docs/asset-management.md, Phase 4.
+                            if (showsAssetsRow(canSign)) item {
+                                TextButton(
+                                    onClick = {
+                                        onNavigateToRoute.invoke(
+                                            ist.civil.compose.ui.composable.navigation.routes.AssetsRoute(
+                                                activeUserPublicKey = activeUserPublicKey,
+                                            )
+                                        )
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Default.Inventory2,
+                                        contentDescription = Decorative
+                                    )
+
+                                    Spacer(
+                                        modifier = Modifier.width(MaterialTheme.spacing.space125)
+                                    )
+
+                                    Text(stringResource(Res.string.assets))
                                 }
                             }
 

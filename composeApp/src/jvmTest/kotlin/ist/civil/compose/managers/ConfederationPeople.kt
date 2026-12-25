@@ -1,6 +1,7 @@
 package ist.civil.compose.managers
 
 import androidx.room3.Room
+import androidx.room3.withWriteTransaction
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import fr.acinq.bitcoin.Crypto
@@ -9,7 +10,9 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.builder.getRoomDatabase
+import ist.civil.compose.database.model.Confederation
 import ist.civil.compose.database.model.ConfederationCeremony
+import ist.civil.compose.database.model.ConfederationMember
 import ist.civil.compose.database.model.GiftWrapPayload
 import ist.civil.compose.database.model.NostrEvent
 import ist.civil.compose.database.model.Profile
@@ -70,6 +73,60 @@ class ConfederationPeople(
 
     fun device(n: Int): Device = devices.getValue(npub(n))
 
+    data class FormedSnapshot(
+        val proposal: Event,
+        val acceptances: List<Event>,
+        val ceremonies: Map<HexKey, ConfederationCeremony>,
+        val confederations: Map<HexKey, Confederation>,
+        val memberGroups: List<HexKey>,
+    )
+
+    suspend fun captureFormedSnapshot(): FormedSnapshot = FormedSnapshot(
+        proposal = proposal,
+        acceptances = acceptances,
+        ceremonies = devices.mapValues { (_, d) -> d.db.confederationCeremonyDao().getLatestForProposal(proposalId)!! },
+        confederations = devices.mapValues { (_, d) -> d.db.confederationCeremonyDao().getConfederationForProposal(proposalId)!! },
+        memberGroups = groups,
+    )
+
+    /**
+     * Populates fresh per-device databases from a previously formed [FormedSnapshot], preserving
+     * full Room/inbox/statement state without re-running the ChillDKG ceremony.
+     */
+    suspend fun restoreFormed(
+        snapshot: FormedSnapshot,
+        withoutInbox: Set<Int> = emptySet(),
+    ) {
+        proposal = snapshot.proposal
+        acceptances = snapshot.acceptances
+        val people = adminsByGroup.flatten().distinct()
+        val statementSeals = everyStatement().map { (by, rumor) ->
+            rumor to ConfederationStatementFixture.seal(by, rumor)
+        }
+        val profileEntries = profileEntriesFor(people)
+        people.map(::secret).forEach { key ->
+            val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
+            val device = Device(key, db)
+            devices[device.person] = device
+            val ceremony = snapshot.ceremonies.getValue(device.person)
+            val confederation = snapshot.confederations.getValue(device.person)
+            val members = snapshot.memberGroups.map { ConfederationMember(confederation.id, it) }
+            db.withWriteTransaction {
+                profileEntries.forEach { (event, profile) ->
+                    db.nostrEventDao().upsert(event)
+                    db.profileDao().upsert(profile)
+                }
+                statementSeals.forEach { (rumor, seal) ->
+                    ConfederationManager.recordStatement(db, rumor, seal, null)
+                }
+                db.confederationCeremonyDao().upsert(ceremony)
+                db.confederationCeremonyDao().upsertConfederation(confederation)
+                db.confederationCeremonyDao().insertMembers(members)
+            }
+        }
+        withGroupRooms(withoutInbox)
+    }
+
     /**
      * The statements, and a device per person holding them. [statementsFor] chooses which a device
      * holds; every one, by default.
@@ -86,24 +143,37 @@ class ConfederationPeople(
             ConfederationStatementFixture.acceptance(key, proposal, adminsByGroup[i + 1].map(::npub), createdAt = now - 5)
         }
         val people = adminsByGroup.flatten().distinct()
+        val profileEntries = profileEntriesFor(people)
+        val sealCache = mutableMapOf<Pair<HexKey, HexKey>, Event>()
         people.map(::secret).forEach { key ->
             val db = getRoomDatabase(Room.inMemoryDatabaseBuilder<CivilistDatabase>())
-            (people.map(::npub)).forEach { member -> profile(db, member, member.take(6)) }
-            groups.forEachIndexed { i, group -> profile(db, group, names[i]) }
             val device = Device(key, db)
             devices[device.person] = device
-            statementsFor(device).forEach { (by, rumor) -> ConfederationStatementFixture.file(db, by, rumor) }
+            val statements = statementsFor(device).map { (by, rumor) ->
+                val seal = sealCache.getOrPut(npub(by) to rumor.id) { ConfederationStatementFixture.seal(by, rumor) }
+                rumor to seal
+            }
+            db.withWriteTransaction {
+                profileEntries.forEach { (event, profile) ->
+                    db.nostrEventDao().upsert(event)
+                    db.profileDao().upsert(profile)
+                }
+                statements.forEach { (rumor, seal) ->
+                    ConfederationManager.recordStatement(db, rumor, seal, null)
+                }
+            }
         }
         withGroupRooms(withoutInbox)
     }
 
     fun everyStatement(): List<Pair<PrivateKey, Event>> = listOf(groupKeys[0] to proposal) + groupKeys.drop(1).zip(acceptances)
 
-    private suspend fun profile(db: CivilistDatabase, key: HexKey, name: String) {
-        val eventId = Crypto.sha256(key.encodeToByteArray()).toHex()
-        db.nostrEventDao().upsert(NostrEvent(id = eventId, pubKey = key, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)))
-        db.profileDao().upsert(Profile(publicKey = key, nostrEventId = eventId, displayName = name, createdAt = Instant.fromEpochSeconds(1_790_000_000)))
-    }
+    private fun profileEntriesFor(people: List<Int>): List<Pair<NostrEvent, Profile>> =
+        (people.map(::npub).map { it to it.take(6) } + groups.mapIndexed { i, group -> group to names[i] }).map { (key, name) ->
+            val eventId = Crypto.sha256(key.encodeToByteArray()).toHex()
+            NostrEvent(id = eventId, pubKey = key, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)) to
+                Profile(publicKey = key, nostrEventId = eventId, displayName = name, createdAt = Instant.fromEpochSeconds(1_790_000_000))
+        }
 
     /** The ceremony and anything else in the groups' rooms and inboxes, until nothing moves: [pumpGroups] at now. */
     suspend fun pump() = pumpGroups()
@@ -146,38 +216,43 @@ class ConfederationPeople(
      * changing [demoted] or [removed]: a removed member's device loses the room, a demoted one the key.
      */
     suspend fun withGroupRooms(withoutInbox: Set<Int> = emptySet()) {
-        RoomAdmins.override = { id -> groups.indexOf(id).takeIf { it >= 0 }?.let { i -> RoomAdmins(admins(i).map(::npub).toSet(), governed = false) } }
-        RoomMembers.override = { id -> groups.indexOf(id).takeIf { it >= 0 }?.let { i -> members(i).map(::npub).toSet() } }
+        val adminSets = groups.indices.map { i -> admins(i).map(::npub).toSet() }
+        val memberSets = groups.indices.map { i -> members(i).map(::npub).toSet() }
+        val inboxSecretsHex = inboxSecrets.map { it.value.toByteArray().toHex() }
+        RoomAdmins.override = { id -> groups.indexOf(id).takeIf { it >= 0 }?.let { i -> RoomAdmins(adminSets[i], governed = false) } }
+        RoomMembers.override = { id -> groups.indexOf(id).takeIf { it >= 0 }?.let { i -> memberSets[i] } }
         val announcements = groups.indices.map { i ->
             val template = InboxAnnouncement.keyTemplate(inboxKey(i), 1_790_000_000)
             NostrSignerSync(KeyPair(groupKeys[i].value.toByteArray())).sign<Event>(template.createdAt, template.kind, template.tags, template.content)
         }
         devices.values.forEach { device ->
-            groups.forEachIndexed { i, group ->
-                val announcement = announcements[i]
-                if (i !in withoutInbox) device.db.nostrEventDao().upsert(
-                    NostrEvent(
-                        id = announcement.id, pubKey = announcement.pubKey, kind = announcement.kind, tags = announcement.tags,
-                        content = announcement.content, sig = announcement.sig, createdAt = Instant.fromEpochSeconds(announcement.createdAt),
+            device.db.withWriteTransaction {
+                groups.forEachIndexed { i, group ->
+                    val announcement = announcements[i]
+                    if (i !in withoutInbox) device.db.nostrEventDao().upsert(
+                        NostrEvent(
+                            id = announcement.id, pubKey = announcement.pubKey, kind = announcement.kind, tags = announcement.tags,
+                            content = announcement.content, sig = announcement.sig, createdAt = Instant.fromEpochSeconds(announcement.createdAt),
+                        )
                     )
-                )
-                val member = members(i).any { npub(it) == device.person }
-                if (!member) {
-                    device.db.chatRoomDao().findChatRoomById(group)?.let { device.db.chatRoomDao().delete(it.chatRoom) }
-                    return@forEachIndexed
-                }
-                if (device.db.chatRoomDao().findChatRoomById(group) == null) {
-                    device.db.chatRoomDao().upsert(ChatRoom(id = group, userPublicKey = device.person, subject = names[i], description = null, mlsGroupState = "00"))
-                }
-                if (i !in withoutInbox) device.db.groupSignedEventDao().record(GroupSignedEvent.fromEvent(announcement, chatRoomId = group))
-                val admin = admins(i).any { npub(it) == device.person }
-                device.db.inboxKeyDao().upsertKey(
-                    InboxKey(
-                        chatRoomId = group, userPublicKey = device.person, generation = 1, publicKey = inboxKey(i),
-                        secretKey = if (admin) inboxSecrets[i].value.toByteArray().toHex() else null,
-                        recoveryData = null, ceremonyId = "fixture-$i", state = InboxKeyState.ANNOUNCED,
+                    val member = device.person in memberSets[i]
+                    if (!member) {
+                        device.db.chatRoomDao().findChatRoomById(group)?.let { device.db.chatRoomDao().delete(it.chatRoom) }
+                        return@forEachIndexed
+                    }
+                    if (device.db.chatRoomDao().findChatRoomById(group) == null) {
+                        device.db.chatRoomDao().upsert(ChatRoom(id = group, userPublicKey = device.person, subject = names[i], description = null, mlsGroupState = "00"))
+                    }
+                    if (i !in withoutInbox) device.db.groupSignedEventDao().record(GroupSignedEvent.fromEvent(announcement, chatRoomId = group))
+                    val admin = device.person in adminSets[i]
+                    device.db.inboxKeyDao().upsertKey(
+                        InboxKey(
+                            chatRoomId = group, userPublicKey = device.person, generation = 1, publicKey = inboxKey(i),
+                            secretKey = if (admin) inboxSecretsHex[i] else null,
+                            recoveryData = null, ceremonyId = "fixture-$i", state = InboxKeyState.ANNOUNCED,
+                        )
                     )
-                )
+                }
             }
         }
     }
@@ -203,22 +278,34 @@ class ConfederationPeople(
     suspend fun pumpGroups(
         at: Instant? = null,
         away: Set<Device> = emptySet(),
-        hold: (Event) -> Boolean = { false },
+        hold: ((Event) -> Boolean)? = null,
         /** Devices that take part but never take a turn at carrying: an admin whose app is not running its sweep. */
         noCarry: Set<Device> = emptySet(),
     ) {
         val online = devices.values.filter { it !in away }
+        val groupsByDevice = online.associateWith { d -> groupsOf(d).map { groups[it] } }
+        val recipientGroupByKey = buildMap {
+            groups.forEachIndexed { idx, group ->
+                put(group.lowercase(), idx)
+                put(inboxKey(idx).lowercase(), idx)
+            }
+        }
+        val groupOnlineDevices = groups.indices.map { idx ->
+            val groupPeople = adminsByGroup[idx].map(::npub).toSet()
+            online.filter { it.person in groupPeople }
+        }
         var moved = true
         while (moved) {
             moved = false
-            for (from in online) for (group in groups) {
+            for (from in online) for (group in groupsByDevice.getValue(from)) {
                 from.db.marmotInnerEventDao().getByChatRoomAndKinds(group, ENVELOPES.toList())
                     .filter { it.publicKey == from.person }.sortedWith(compareBy({ it.createdAt }, { it.id }))
                     .forEach { q ->
-                        if (carriedIn(q.content).any(hold)) return@forEach
-                        online.filter { it !== from }.forEach { to ->
+                        if (hold != null && carriedIn(q.content).any(hold)) return@forEach
+                        val deliveryKey = group + q.id
+                        online.filter { it !== from && deliveryKey !in it.received }.forEach { to ->
                             val room = to.db.chatRoomDao().findChatRoomById(group) ?: return@forEach
-                            if (!to.received.add(group + q.id)) return@forEach
+                            if (!to.received.add(deliveryKey)) return@forEach
                             moved = true
                             to.db.marmotInnerEventDao().upsert(q)
                             val envelope = Event(q.id, q.publicKey, q.createdAt.epochSeconds, q.kind, q.tags, q.content, "")
@@ -231,8 +318,12 @@ class ConfederationPeople(
             online.forEach { from ->
                 from.db.groupInboxDao().observeUnpublished().first().forEach { owed ->
                     val wrap = Event.fromJson(owed.eventJson)
-                    if (carriedIn(wrap).any(hold)) return@forEach
-                    online.forEach { to -> GroupInboxManager.receive(to.db, wrap, to.person, to.nsec) }
+                    if (hold != null && carriedIn(wrap).any(hold)) return@forEach
+                    val recipients = InboxWrap.recipientOf(wrap)?.lowercase()
+                        ?.let { recipientGroupByKey[it] }
+                        ?.let { groupOnlineDevices[it] }
+                        ?: online
+                    recipients.forEach { to -> GroupInboxManager.receive(to.db, wrap, to.person, to.nsec) }
                     from.db.groupInboxDao().markPublished(owed.eventId, Clock.System.now())
                     moved = true
                 }

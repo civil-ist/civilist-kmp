@@ -26,7 +26,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.PlatformContext
 import ist.civil.compose.cryptography.storedsecret.SecretDealer
 import ist.civil.compose.database.builder.PlatformDatabaseBuilder
@@ -66,11 +65,9 @@ class StoredSecretResumeJvmTest {
         StoredSecretManager.beforeDeclineBroadcastForTest = null
         StoredSecretWalScrub.verifyScrub = { it.scrubFreedPagesVerified() }
         network.close()
-        ExperimentalFeatures.storedSecretsOverride = null
     }
 
     private suspend fun held(type: StoredSecretType = StoredSecretType.NSEC): ist.civil.compose.database.model.StoredSecret {
-        ExperimentalFeatures.storedSecretsOverride = true
         val alice = network.all().first()
         val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, type, "Treasury", KeyPair().privKey!!.toHex())
         network.pump()
@@ -89,7 +86,6 @@ class StoredSecretResumeJvmTest {
 
     @Test
     fun `a deal that names the room's own key is ignored, and the room's share is untouched`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val (alice, bob) = network.all()
         val roomKey = bob.db.dkgSessionDao().getSessionById(network.ceremonyId)!!
 
@@ -139,7 +135,6 @@ class StoredSecretResumeJvmTest {
 
     @Test
     fun `a record signed before a crash takes effect on restart`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val (alice, bob, carol) = network.all()
         val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, StoredSecretType.OPAQUE, "Wifi", "hunter2")
         network.pump()
@@ -158,7 +153,6 @@ class StoredSecretResumeJvmTest {
 
     @Test
     fun `a holder that died before acking acks on restart, and the dealer proposes the record it missed`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val (alice, bob, carol) = network.all()
         val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, StoredSecretType.NSEC, "Treasury", KeyPair().privKey!!.toHex())
         // Carol keeps the deal and dies before her ACK leaves: nothing of hers is carried.
@@ -208,7 +202,6 @@ class StoredSecretResumeJvmTest {
 
     @Test
     fun `a secret left FAILED with an unwiped share before a crash is wiped on restart`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val (alice, bob) = network.all()
         val dealt = StoredSecretManager.deal(
             alice.db, alice.room, alice.publicKey, alice.privateKey,
@@ -324,7 +317,6 @@ class StoredSecretResumeJvmTest {
         try {
             JvmKeyStore.lock()
             JvmKeyStore.unlock(passphrase.toCharArray(), appDir)
-            ExperimentalFeatures.storedSecretsOverride = true
             val db = openDb()
             firstDb = db
             val alice = network.device(0)
@@ -398,7 +390,6 @@ class StoredSecretResumeJvmTest {
         try {
             JvmKeyStore.lock()
             JvmKeyStore.unlock(passphrase.toCharArray(), appDir)
-            ExperimentalFeatures.storedSecretsOverride = true
             val db = openDb()
             firstDb = db
             val alice = network.device(0)
@@ -823,7 +814,6 @@ class StoredSecretResumeJvmTest {
 
     @Test
     fun `refusal tombstone and holder markers survive a crash before DECLINE broadcast`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val (alice, bob) = network.all()
         val dealt = StoredSecretManager.deal(
             alice.db, alice.room, alice.publicKey, alice.privateKey,
@@ -862,7 +852,6 @@ class StoredSecretResumeJvmTest {
 
     @Test
     fun `bad deal is FAILED at first write and resume republishes a missing own DECLINE`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val (alice, bob) = network.all()
         val dealt = StoredSecretManager.deal(
             alice.db, alice.room, alice.publicKey, alice.privateKey,
@@ -895,7 +884,6 @@ class StoredSecretResumeJvmTest {
 
     @Test
     fun `resume consumes this devices stored DECLINE left between broadcast and terminal transition`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val (alice, bob) = network.all()
         val dealt = StoredSecretManager.deal(
             alice.db, alice.room, alice.publicKey, alice.privateKey,
@@ -929,7 +917,6 @@ class StoredSecretResumeJvmTest {
 
     @Test
     fun `record completion cannot overwrite FAILED terminal erasure state`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val (alice, bob, carol) = network.all()
 
         val failing = StoredSecretManager.deal(

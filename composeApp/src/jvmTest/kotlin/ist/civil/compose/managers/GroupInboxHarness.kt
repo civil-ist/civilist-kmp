@@ -12,7 +12,6 @@ import fr.acinq.bitcoin.Crypto
 import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.crypto.frost.Frost
 import fr.acinq.bitcoin.crypto.frost.KeyMaterial
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.builder.getRoomDatabase
 import ist.civil.compose.database.model.ChatRoom
@@ -71,7 +70,6 @@ class GroupInboxHarness(
     val devices = mutableListOf<Device>()
 
     init {
-        ExperimentalFeatures.groupInboxOverride = true
         // Beside any other harness's room: several groups can share one test.
         val previous = RoomAdmins.override
         RoomAdmins.override = { id -> if (id == roomId) RoomAdmins(admins, governed = false) else previous?.invoke(id) }
@@ -80,7 +78,6 @@ class GroupInboxHarness(
     fun close() {
         devices.forEach { it.db.close() }
         RoomAdmins.override = null
-        ExperimentalFeatures.groupInboxOverride = null
     }
 
     inner class Device(val name: String, val publicKey: HexKey, val secret: ByteArray, val db: CivilistDatabase) {

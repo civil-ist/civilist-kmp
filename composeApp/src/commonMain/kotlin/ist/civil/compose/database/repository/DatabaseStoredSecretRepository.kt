@@ -3,7 +3,6 @@ package ist.civil.compose.database.repository
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.model.GroupSignedEvent
 import ist.civil.compose.database.model.StoredSecret
@@ -42,7 +41,6 @@ class DatabaseStoredSecretRepository(
     override suspend fun canStore(chatRoomId: String): Boolean = holdersNow(chatRoomId) != null
 
     override suspend fun holdersNow(chatRoomId: String): Pair<List<StoredSecretDeal.Holder>, Int>? {
-        if (!ExperimentalFeatures.storedSecrets) return null
         val me = activeIdentity.value?.takeIf { it.hostKeySeed != null }?.nostrPublicKey ?: return null
         val room = database.chatRoomDao().findChatRoomById(chatRoomId)?.chatRoom ?: return null
         if (room.mlsGroupState == null) return null

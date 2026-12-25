@@ -712,6 +712,18 @@ private fun splitShellArgs(raw: String): List<String> {
     return tokens
 }
 
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    // Public GitHub Actions runners have 4 vCPUs / 16 GB RAM; private runners have 2 vCPUs / 7 GB RAM.
+    // Halving availableProcessors() avoids CPU/IO oversubscription across concurrent Dispatchers.IO
+    // and SQLite pools on 4-vCPU CI runners (2 forks on 4-vCPU runners, capped at 4 on 8+ core hosts).
+    val defaultParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
+    maxParallelForks = providers.gradleProperty("civilist.testMaxParallelForks")
+        .map { it.toInt() }
+        .orElse(defaultParallelForks)
+        .get()
+        .coerceAtLeast(1)
+}
+
 /**
  * Test-only desktop runner exposing the local Unix-socket UI driver (`jvmTest` source set,
  * never packaged in `jvmMain` or native distributions).

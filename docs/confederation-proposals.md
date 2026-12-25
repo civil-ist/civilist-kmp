@@ -28,8 +28,8 @@ confederation's **Signing** screen.
 This change moves posts and the charter onto the profile's path and closes the older one. The
 confederation's screen calls the result **Proposals**.
 
-Written against `4b36ce21`, on 2026-11-23, behind `ExperimentalFeatures.confederation` and
-`ExperimentalFeatures.groupInbox`, both off in release. Nothing here has run on a device. Paths
+Written against `4b36ce21`, on 2026-11-23 (originally behind `ExperimentalFeatures.confederation` and
+`ExperimentalFeatures.groupInbox`, retired in PR #155 so both are now always on). Nothing here has run on a device. Paths
 starting `K/` are under `composeApp/src/commonMain/kotlin/ist/civil/compose/`.
 
 ---
@@ -131,4 +131,4 @@ confederation's column, so `observeChanges` watches the charters beside the conf
 - No device run, as for the plans before it.
 - Older devices running a build from before this change will decline a 9435 that carries a post or
   a charter (`SHAPE`), out loud. That is the intended failure while both builds exist, and both
-  flags are off in release.
+  flags were off in release when this plan was written (PR #155 later retired `ExperimentalFeatures` so both are always on in all builds).

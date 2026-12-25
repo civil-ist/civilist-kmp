@@ -34,6 +34,7 @@ import com.vitorpamplona.quartz.nip31Alts.AltTag
 import com.vitorpamplona.quartz.nip50Search.SearchRelayListEvent
 import com.vitorpamplona.quartz.nip51Lists.relayLists.FavoriteRelayListEvent
 import ist.civil.compose.database.GENESIS_AT
+import ist.civil.compose.database.LinkPreviewRevokedException
 import ist.civil.compose.database.dao.NostrEventDao
 import ist.civil.compose.database.model.BroadcastNostrEventRequest
 import ist.civil.compose.database.model.BroadcastStatus
@@ -75,7 +76,6 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.dao.MarmotOutboundDao
 import ist.civil.compose.database.dao.StoreNostrEventOutcome
 import ist.civil.compose.managers.ChillDkgRitualManager
@@ -869,7 +869,11 @@ class DatabaseNostrRepository(
         nostrEventId: HexKey,
         requestId: Long,
     ): Boolean {
-        if (!LinkPreviewSettingsStore(database).get(sender).generateLinkPreviews) {
+        val settingsStore = LinkPreviewSettingsStore(database)
+        if (settingsStore.isBroadcastEventRevoked(nostrEventId)) {
+            return false
+        }
+        if (!settingsStore.get(sender).generateLinkPreviews) {
             return false
         }
         if (requestId != 0L) {
@@ -884,7 +888,12 @@ class DatabaseNostrRepository(
         return true
     }
 
+    override suspend fun markLinkPreviewBroadcastRevoked(nostrEventId: HexKey) {
+        LinkPreviewSettingsStore(database).recordRevokedBroadcastEventInTx(nostrEventId)
+    }
+
     override suspend fun registerLinkPreviewPublish(nostrEventId: HexKey, job: Job, requestId: Long): Boolean {
+        if (LinkPreviewSettingsStore(database).isBroadcastEventRevoked(nostrEventId)) return false
         val sender = previewSenderForBroadcastEvent(nostrEventId) ?: return true
         return database.linkPreviewDispatchRegistry.register(nostrEventId, sender, job) {
             isLinkPreviewBroadcastAuthorized(sender, nostrEventId, requestId)
@@ -896,6 +905,9 @@ class DatabaseNostrRepository(
     }
 
     override suspend fun guardLinkPreviewSocketSend(nostrEventId: HexKey, requestId: Long, send: suspend () -> Unit) {
+        if (LinkPreviewSettingsStore(database).isBroadcastEventRevoked(nostrEventId)) {
+            throw LinkPreviewRevokedException(nostrEventId)
+        }
         val sender = previewSenderForBroadcastEvent(nostrEventId)
         if (sender == null) {
             send()
@@ -1746,7 +1758,6 @@ class DatabaseNostrRepository(
         hostKeySeed: ByteArray?,
         signer: NostrSigner?,
     ) {
-        if (!ExperimentalFeatures.confederation) return
         if (activeKeyPair.privKey != null || nostrEvent.kind != GroupEvent.KIND) return
         if (hostKeySeed == null || signer == null) return
         val userPublicKey = activeKeyPair.pubKey.toHex()
@@ -1953,8 +1964,7 @@ class DatabaseNostrRepository(
             .forEach { pending ->
                 completeDirectMessageIfRemote(pending, activeKeyPair, signer)
             }
-        if (ExperimentalFeatures.confederation &&
-            activeKeyPair.privKey == null &&
+        if (activeKeyPair.privKey == null &&
             hostKeySeed != null &&
             signer != null
         ) {

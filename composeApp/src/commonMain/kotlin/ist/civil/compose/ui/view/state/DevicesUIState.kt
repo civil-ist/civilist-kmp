@@ -6,7 +6,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.CivilistRuntime
 import ist.civil.compose.identity.Identity
 import ist.civil.compose.managers.DeviceGroupRouter
@@ -22,7 +21,6 @@ enum class DeviceActionFeedback {
 
 data class DevicesUIState(
     val profilePublicKey: String,
-    val dogfoodUiAvailable: Boolean = false,
     val isEligibleForDeviceGroups: Boolean = false,
     val isOptedIn: Boolean = false,
     val snapshot: DeviceGroupSnapshot? = null,
@@ -85,7 +83,6 @@ interface DeviceGroupGateway {
     val optedInPublicKeys: StateFlow<Set<String>>
     val activeOperations: StateFlow<DeviceGroupOperations?>
 
-    fun isDogfoodUiAvailable(): Boolean
     fun setDeviceGroupOptIn(publicKey: String, enabled: Boolean)
 }
 
@@ -107,8 +104,6 @@ class RuntimeDeviceGroupGateway(
                 started = SharingStarted.Eagerly,
                 initialValue = runtime.activeDeviceGroupRouter.value?.let(::RouterDeviceGroupOperations),
             )
-
-    override fun isDogfoodUiAvailable(): Boolean = ExperimentalFeatures.deviceGroupsDogfoodUi
 
     override fun setDeviceGroupOptIn(publicKey: String, enabled: Boolean) {
         runtime.setDeviceGroupOptIn(publicKey, enabled)

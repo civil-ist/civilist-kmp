@@ -463,7 +463,7 @@ class MarmotEngine(
     private suspend fun loadValidatedGroupState(routingId: HexKey): ByteArray? {
         val bytes = store.load(routingId) ?: return null
         try {
-            MlsGroupState.decodeTls(bytes)
+            MlsGroup.restore(MlsGroupState.decodeTls(bytes), MarmotGroupPolicy)
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
             throw UnreadableMlsGroupStateException(routingId, t)
@@ -794,8 +794,10 @@ class MarmotEngine(
                     // Ordinary-room retries belong to Giza's owner-stamped broadcast reconciliation.
                     // Retry only this owner's hidden groups here, never another profile's obligations.
                     deviceStores?.mls?.listGroups()?.forEach { groupId ->
-                        withStateTransitionLock {
-                            manager.retryPendingPublishObligations(onlyGroupId = groupId)
+                        if (!isIsolatedMalformedGroup(groupId) && !isUnreadableStateGroup(groupId)) {
+                            withStateTransitionLock {
+                                manager.retryPendingPublishObligations(onlyGroupId = groupId)
+                            }
                         }
                     }
                     deviceGroupRouter?.flushPendingInboundLinkWelcomes()

@@ -57,8 +57,6 @@ import ist.civil.compose.resources.member_action_offer_pending_body
 import ist.civil.compose.resources.member_action_offer_pending_title
 import ist.civil.compose.resources.member_action_only_admin_body
 import ist.civil.compose.resources.member_action_only_admin_title
-import ist.civil.compose.resources.member_action_share_rotation_body
-import ist.civil.compose.resources.member_action_share_rotation_title
 import ist.civil.compose.resources.member_action_signatures_body
 import ist.civil.compose.resources.member_action_signatures_title
 import ist.civil.compose.resources.member_action_you_left_body
@@ -289,8 +287,7 @@ private fun MemberActionBlocker.icon(): ImageVector = when (this) {
     MemberActionBlocker.Disbanded,
     MemberActionBlocker.YouLeft -> Icons.Default.Groups
     is MemberActionBlocker.NotAnAdmin -> Icons.Default.Lock
-    MemberActionBlocker.SignaturesNotRequired,
-    MemberActionBlocker.ShareRotationUnavailable -> Icons.Default.Key
+    MemberActionBlocker.SignaturesNotRequired -> Icons.Default.Key
     MemberActionBlocker.NotInGroupYet -> Icons.Default.Person
     MemberActionBlocker.OnlyAdmin,
     is MemberActionBlocker.BelowFloor -> Icons.Default.AdminPanelSettings
@@ -307,7 +304,6 @@ private fun MemberActionBlocker.title(memberName: String): String = when (this) 
     MemberActionBlocker.YouLeft -> stringResource(Res.string.member_action_you_left_title)
     is MemberActionBlocker.NotAnAdmin -> stringResource(Res.string.member_action_not_an_admin_title)
     MemberActionBlocker.SignaturesNotRequired -> stringResource(Res.string.member_action_signatures_title)
-    MemberActionBlocker.ShareRotationUnavailable -> stringResource(Res.string.member_action_share_rotation_title)
     MemberActionBlocker.NotInGroupYet -> stringResource(Res.string.member_action_not_in_group_title, memberName)
     MemberActionBlocker.OnlyAdmin -> stringResource(Res.string.member_action_only_admin_title, memberName)
     is MemberActionBlocker.BelowFloor -> stringResource(Res.string.member_action_below_floor_title, floor.toString())
@@ -324,7 +320,6 @@ private fun MemberActionBlocker.body(names: Map<HexKey, String>): String = when 
     MemberActionBlocker.YouLeft -> stringResource(Res.string.member_action_you_left_body)
     is MemberActionBlocker.NotAnAdmin -> stringResource(Res.string.member_action_not_an_admin_body, admins.namedBy(names))
     MemberActionBlocker.SignaturesNotRequired -> stringResource(Res.string.member_action_signatures_body)
-    MemberActionBlocker.ShareRotationUnavailable -> stringResource(Res.string.member_action_share_rotation_body)
     MemberActionBlocker.NotInGroupYet -> stringResource(Res.string.member_action_not_in_group_body)
     MemberActionBlocker.OnlyAdmin -> stringResource(Res.string.member_action_only_admin_body)
     is MemberActionBlocker.BelowFloor -> stringResource(Res.string.member_action_below_floor_body)

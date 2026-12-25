@@ -28,7 +28,7 @@ class MemberActionPolicyTest {
         members: Set<String> = setOf(me, bob, carol),
     ) = MemberActionContext(room = MemberActionRoom.CURRENT, me = me, admins = admins, members = members)
 
-    /** A keyed room where every change can be made: governed, rotation on, floor three. */
+    /** A keyed room where every change can be made: governed, floor three. */
     private fun keyed(
         admins: Set<String> = setOf(me, bob, carol, dana),
         members: Set<String> = setOf(me, bob, carol, dana),
@@ -39,7 +39,6 @@ class MemberActionPolicyTest {
         members = members,
         isKeyed = true,
         governed = true,
-        shareRefresh = true,
         floor = 3,
     )
 
@@ -83,7 +82,6 @@ class MemberActionPolicyTest {
         assertNull(MemberActionPolicy.options(alone, listOf(me))[me], "stepping down was offered with nobody to ask")
 
         assertNull(MemberActionPolicy.options(keyed().copy(governed = false), listOf(me))[me], "an unsigned keyed room offered it")
-        assertNull(MemberActionPolicy.options(keyed().copy(shareRefresh = false), listOf(me))[me], "a build without rotation offered it")
     }
 
     @Test
@@ -144,16 +142,8 @@ class MemberActionPolicyTest {
     }
 
     @Test
-    fun `a keyed room in a build without share rotation says so`() {
-        val context = keyed(admins = setOf(me, carol, dana)).copy(shareRefresh = false)
-
-        assertEquals(listOf(MemberActionBlocker.ShareRotationUnavailable), context.blockers(bob, MemberAction.MAKE_ADMIN))
-        assertTrue(context.option(bob, MemberAction.REMOVE_FROM_GROUP)!!.isAvailable)
-    }
-
-    @Test
-    fun `a convenient room has neither keyed rule`() {
-        val context = convenient().copy(governed = false, shareRefresh = false)
+    fun `a convenient room is unaffected by the keyed governance rule`() {
+        val context = convenient().copy(governed = false)
 
         assertTrue(context.option(bob, MemberAction.MAKE_ADMIN)!!.isAvailable)
     }

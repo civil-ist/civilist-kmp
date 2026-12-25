@@ -297,6 +297,13 @@ class DatabaseSecretCipherHolder(
      * iOS Keychain `ThisDeviceOnly` state, JVM authenticated epoch sidecar) to detect live
      * MLS / FROST state rollbacks (H3).
      *
+     * Durability invariant: `SecureDeleteDriver` enforces `PRAGMA synchronous = FULL` on all
+     * file-backed connections (overriding Room 3's WAL-mode `NORMAL` default) so the SQLite
+     * `COMMIT` of `dbEpoch = N+1` is `fsync()`ed before `commitPlatformStateEpochAdvance(N+1)`
+     * retires `N` in external platform storage. Without `FULL`, a sudden OS reboot after
+     * `commitPlatformStateEpochAdvance` could lose `N+1` from the unsynced WAL while the
+     * external anchor already persisted steady-state `N+1`.
+     *
      * Lock ordering invariant: ALWAYS acquires SQLite writer connection BEFORE [stateEpochMutex]
      * so concurrent outside-tx and nested `@Transaction` callers can never AB-BA deadlock.
      * Re-entrant calls on the same coroutine/holder piggyback on the active transaction/lock.

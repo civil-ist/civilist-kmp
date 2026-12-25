@@ -26,7 +26,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.builder.getRoomDatabase
 import ist.civil.compose.database.crypto.FrostSigningStateAuth
@@ -71,7 +70,6 @@ class DisappearingGroupMessagesJvmTest {
         GroupDmScrubStorage.verifyScrub = { it.scrubFreedPagesAndVacuumVerified() }
         GroupDmSender.beforeWrapWriteForTest = null
         GroupDmSender.afterProposeBeforeRecordForTest = null
-        ExperimentalFeatures.groupDirectMessagesOverride = null
         db.close()
     }
 
@@ -634,7 +632,6 @@ class DisappearingGroupMessagesJvmTest {
 
     @Test
     fun `admin removal fences an in-flight group DM session caught between propose and record`(): Unit = runBlocking {
-        ExperimentalFeatures.groupDirectMessagesOverride = true
         val net = GroupDmNetwork(n = 3, t = 2)
         val recipient = KeyPair()
         val r = recipient.pubKey.toHexKey()
@@ -694,7 +691,6 @@ class DisappearingGroupMessagesJvmTest {
         } finally {
             allowRecord.complete(Unit)
             GroupDmSender.afterProposeBeforeRecordForTest = null
-            ExperimentalFeatures.groupDirectMessagesOverride = null
             net.close()
         }
     }

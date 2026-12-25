@@ -6175,4 +6175,160 @@ class SiblingRoomMaterializerAndAccountDevicesJvmTest {
             dbDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun coldStartIsolatesCorruptNestedTreeBytesAndRecoversViaAtomicLeave() = runBlocking {
+        val dbDir = Files.createTempDirectory("giza-corrupt-treebytes-").toFile()
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock("giza-corrupt-treebytes-test".toCharArray(), dbDir)
+        val creator = KeyPair()
+        val owner = creator.pubKey.toHexKey()
+        try {
+            val dev = Device(creator, dbDir = dbDir)
+            seedOwnerProfile(dev.db, owner, "CorruptTreeOwner")
+            val healthyCreated = MarmotGroupFactory.create(
+                creator = creator,
+                roomId = "f1".repeat(32),
+                name = "Healthy Sibling Room",
+                description = null,
+                adminPublicKeys = listOf(owner),
+                relays = listOf("wss://relay.invalid"),
+                profile = MarmotProfile.CURRENT,
+            )
+            val corruptCreated = MarmotGroupFactory.create(
+                creator = creator,
+                roomId = "f2".repeat(32),
+                name = "Corrupt Nested Tree Room",
+                description = null,
+                adminPublicKeys = listOf(owner),
+                relays = listOf("wss://relay.invalid"),
+                profile = MarmotProfile.CURRENT,
+            )
+            val healthyRoutingId = healthyCreated.routingId
+            val corruptRoutingId = corruptCreated.routingId
+            assertTrue(
+                SiblingRoomMaterializer.materialize(
+                    dev.db,
+                    owner,
+                    healthyRoutingId,
+                    healthyCreated.group.saveState().encodeTls(),
+                )
+            )
+            assertTrue(
+                SiblingRoomMaterializer.materialize(
+                    dev.db,
+                    owner,
+                    corruptRoutingId,
+                    corruptCreated.group.saveState().encodeTls(),
+                )
+            )
+            // Corrupt only nested treeBytes while preserving a valid outer MlsGroupState TLS envelope.
+            val corruptRoomId = dev.db.marmotRoutingDao().chatRoomIdFor(corruptRoutingId)
+            val corruptEnvelope = corruptCreated.group.saveState()
+                .copy(treeBytes = byteArrayOf(0xFF.toByte(), 0x00))
+                .encodeTls()
+            MlsGroupState.decodeTls(corruptEnvelope)
+            assertTrue(
+                runCatching { MlsGroup.restore(MlsGroupState.decodeTls(corruptEnvelope), MarmotGroupPolicy) }.isFailure,
+                "corrupt nested treeBytes must fail MlsGroup.restore",
+            )
+            dev.db.chatRoomDao().updateMlsGroupState(corruptRoomId, corruptEnvelope.toHex())
+            dev.db.close()
+            databases.remove(dev.db)
+
+            val dev2 = Device(creator, dbDir = dbDir)
+            dev2.engine.ensureRestored()
+            assertTrue(dev2.engine.isUnreadableStateGroup(corruptRoutingId))
+            assertNull(dev2.engine.groupFor(corruptRoutingId))
+            assertNotNull(dev2.engine.groupManager.getGroup(healthyRoutingId))
+            assertTrue(dev2.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(healthyRoutingId))
+            assertFalse(dev2.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(corruptRoutingId))
+
+            val corruptLocalRoom = assertNotNull(dev2.db.chatRoomDao().findChatRoomById(corruptRoomId))
+            val chatRepoScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val chatRepo = ist.civil.compose.database.repository.DatabaseChatRepository(
+                    database = dev2.db,
+                    scope = chatRepoScope,
+                )
+                var completed = false
+                chatRepo.leaveChatRoom(corruptLocalRoom) { completed = true }
+                assertTrue(completed)
+                assertFalse(dev2.engine.isUnreadableStateGroup(corruptRoutingId))
+                assertNotNull(assertNotNull(dev2.db.chatRoomDao().findChatRoomById(corruptRoomId)).chatRoom.leftGroupAt)
+                assertNull(dev2.db.chatRoomDao().getMlsGroupState(corruptRoomId))
+            } finally {
+                chatRepoScope.cancel()
+            }
+
+            dev2.db.close()
+            databases.remove(dev2.db)
+            val dev3 = Device(creator, dbDir = dbDir)
+            dev3.engine.ensureRestored()
+            assertNotNull(dev3.engine.groupManager.getGroup(healthyRoutingId))
+            assertTrue(dev3.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(healthyRoutingId))
+        } finally {
+            JvmKeyStore.lock()
+            dbDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun coldStartIsolatesCorruptNestedTreeBytesInHiddenDeviceGroupAlongsideHealthyRoom() = runBlocking {
+        val dbDir = Files.createTempDirectory("giza-corrupt-dg-treebytes-").toFile()
+        JvmKeyStore.lock()
+        JvmKeyStore.unlock("giza-corrupt-dg-treebytes-test".toCharArray(), dbDir)
+        val account = KeyPair()
+        val owner = account.pubKey.toHexKey()
+        try {
+            val a = Device(account, dbDir = dbDir).also { it.boot("Laptop") }
+            val b = Device(account).also { it.boot("Desktop") }
+            pairDevicesOverSas(a, b, label = "Desktop")
+            val dgId = assertNotNull(a.manager.deviceGroups!!.deviceGroupNostrId())
+            val validDgStateBytes = assertNotNull(a.stores.mls.load(dgId))
+
+            val healthyCreated = MarmotGroupFactory.create(
+                creator = account,
+                roomId = "f3".repeat(32),
+                name = "Healthy Room Alongside Corrupt DG",
+                description = null,
+                adminPublicKeys = listOf(owner),
+                relays = listOf("wss://relay.invalid"),
+                profile = MarmotProfile.CURRENT,
+            )
+            val healthyRoutingId = healthyCreated.routingId
+            assertTrue(
+                SiblingRoomMaterializer.materialize(
+                    a.db,
+                    owner,
+                    healthyRoutingId,
+                    healthyCreated.group.saveState().encodeTls(),
+                )
+            )
+
+            // Corrupt only nested treeBytes of the hidden device-group row while preserving valid outer TLS + device roster extension.
+            val corruptDgEnvelope = MlsGroupState.decodeTls(validDgStateBytes)
+                .copy(treeBytes = byteArrayOf(0xFF.toByte(), 0x00))
+                .encodeTls()
+            assertTrue(SiblingRoomMaterializer.isDeviceGroupMlsState(corruptDgEnvelope))
+            assertTrue(
+                runCatching { MlsGroup.restore(MlsGroupState.decodeTls(corruptDgEnvelope), MarmotGroupPolicy) }.isFailure,
+                "corrupt nested treeBytes on hidden device group must fail MlsGroup.restore",
+            )
+            a.db.marmotDeviceGroupStateDao().updateState(owner, dgId, corruptDgEnvelope)
+            a.db.close()
+            databases.remove(a.db)
+
+            val a2 = Device(account, dbDir = dbDir)
+            a2.engine.ensureRestored()
+            assertTrue(a2.engine.isUnreadableStateGroup(dgId))
+            assertNull(a2.engine.groupFor(dgId))
+            assertNotNull(a2.engine.groupManager.getGroup(healthyRoutingId))
+            assertTrue(a2.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(healthyRoutingId))
+            assertFalse(a2.engine.manager!!.subscriptionManager.activeGroupIdsSnapshot().contains(dgId))
+        } finally {
+            JvmKeyStore.lock()
+            dbDir.deleteRecursively()
+        }
+    }
 }

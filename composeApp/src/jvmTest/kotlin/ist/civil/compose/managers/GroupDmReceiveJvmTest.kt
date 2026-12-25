@@ -18,7 +18,6 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.runBlocking
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.model.GroupDmWrapState
 import ist.civil.compose.database.model.MarmotInnerEvent
 import ist.civil.compose.nostr.groupdm.EcdhPurpose
@@ -37,7 +36,6 @@ class GroupDmReceiveJvmTest {
 
     @BeforeTest
     fun setUp() = runBlocking {
-        ExperimentalFeatures.groupDirectMessagesOverride = true
         net.admins = net.members.take(3).toSet()
         net.install()
         net.all()
@@ -47,7 +45,6 @@ class GroupDmReceiveJvmTest {
     @AfterTest
     fun tearDown() {
         net.close()
-        ExperimentalFeatures.groupDirectMessagesOverride = null
         GroupDmReceiver.maxNewWrapRoundsPerHour = 60
         GroupDmReceiver.maxQueuedWrapsPerRoom = 64
         GroupDmReceiver.maxWrapWorkPerPass = 64
