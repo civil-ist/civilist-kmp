@@ -221,14 +221,19 @@ internal class EncryptedAssetDao(
     override suspend fun deleteLabel(owner: HexKey, id: String): Int =
         database.withWriteTransaction(owner) { delegate.deleteLabel(owner, id) }
 
-    override suspend fun addLabel(relation: AssetLabelRelation) =
-        database.withWriteTransaction(owner = null) {
-            val assetOwner = delegate.findAssetOwner(relation.assetId)
-            if (assetOwner != null) {
-                database.assertOwnerNotFenced(assetOwner)
+    override suspend fun addLabel(relation: AssetLabelRelation) {
+        val resolvedOwner = delegate.findAssetOwner(relation.assetId)
+        database.withWriteTransaction(owner = resolvedOwner) {
+            val inTxOwner = delegate.findAssetOwner(relation.assetId)
+            if (inTxOwner != null && resolvedOwner != null && !inTxOwner.equals(resolvedOwner, ignoreCase = true)) {
+                throw ist.civil.compose.database.ProductWriteFencedException("Asset owner changed while adding label")
+            }
+            if (inTxOwner != null && resolvedOwner == null) {
+                database.assertOwnerNotFenced(inTxOwner)
             }
             delegate.addLabel(relation)
         }
+    }
 
     override suspend fun removeLabel(owner: HexKey, assetId: String, labelId: String): Int =
         database.withWriteTransaction(owner) { delegate.removeLabel(owner, assetId, labelId) }

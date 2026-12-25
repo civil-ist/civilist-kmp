@@ -95,6 +95,7 @@ abstract class CivilistProductDatabase : RoomDatabase() {
 
     internal var beforeWriteTransactionHookForTest: (suspend () -> Unit)? = null
     internal var beforeWriteCommitHookForTest: (suspend () -> Unit)? = null
+    internal var beforeErasureClearHookForTest: (suspend () -> Unit)? = null
 
     /** Captures a write-fence epoch token for [owner] (or any owner when `null`). */
     fun captureWriteToken(owner: HexKey?): WriteFenceToken =
@@ -130,6 +131,9 @@ abstract class CivilistProductDatabase : RoomDatabase() {
         }
 
         val effectiveToken = token ?: secretCipherHolder.captureWriteToken(owner)
+        if (token != null && owner != null && token.owner != null && token.owner != owner.trim().lowercase()) {
+            throw ProductWriteFencedException("Write token owner mismatch")
+        }
         secretCipherHolder.assertWriteAllowed(effectiveToken)
         secretCipherHolder.ensureReady(this)
         secretCipherHolder.assertWriteAllowed(effectiveToken)
@@ -171,7 +175,8 @@ abstract class CivilistProductDatabase : RoomDatabase() {
      * open or operation.
      */
     suspend fun forgetOwner(owner: HexKey) {
-        secretCipherHolder.recordPendingOwnerErasure(owner)
+        val normalized = owner.trim().lowercase()
+        val servicedGen = secretCipherHolder.recordPendingOwnerErasure(owner)
         secretCipherHolder.enterActiveOwnerErasure(owner)
         try {
             secretCipherHolder.withMaintenanceLock {
@@ -179,6 +184,10 @@ abstract class CivilistProductDatabase : RoomDatabase() {
                 // before our own delete transaction commits.
                 useReaderConnection { }
                 secretCipherHolder.requireCipher()
+                val deleteGen = maxOf(
+                    servicedGen,
+                    secretCipherHolder.loadPendingState().ownerGenerations[normalized] ?: servicedGen,
+                )
                 useWriterConnection { transactor ->
                     transactor.immediateTransaction {
                         deleteOwnerInTx(transactor, owner)
@@ -189,8 +198,13 @@ abstract class CivilistProductDatabase : RoomDatabase() {
                         setPendingWalScrubInTx(transactor, pending = false)
                     }
                 }
-                secretCipherHolder.clearPendingState(clearWipeAll = false, owners = setOf(owner))
-                secretCipherHolder.pendingMaintenance = !secretCipherHolder.loadPendingState().isEmpty
+                beforeErasureClearHookForTest?.invoke()
+                // Defense in depth: advance epoch again right before clearing the serviced generation.
+                secretCipherHolder.bumpEpochsForPendingMaintenance(wipeAll = false, owners = setOf(owner))
+                secretCipherHolder.clearPendingState(
+                    servicedWipeGen = null,
+                    servicedOwnerGens = mapOf(normalized to deleteGen),
+                )
             }
         } finally {
             secretCipherHolder.exitActiveOwnerErasure(owner)
@@ -202,13 +216,16 @@ abstract class CivilistProductDatabase : RoomDatabase() {
      * `VACUUM` -> `PRAGMA wal_checkpoint(TRUNCATE)`.
      */
     suspend fun wipeData() {
-        secretCipherHolder.recordPendingWipeAll()
+        val servicedWipeGen = secretCipherHolder.recordPendingWipeAll()
         secretCipherHolder.enterActiveWipeAll()
         try {
             secretCipherHolder.withMaintenanceLock {
-                val pendingBefore = secretCipherHolder.loadPendingState()
                 useReaderConnection { }
                 secretCipherHolder.requireCipher()
+                val deleteWipeGen = maxOf(
+                    servicedWipeGen,
+                    secretCipherHolder.loadPendingState().wipeAllGeneration,
+                )
                 useWriterConnection { transactor ->
                     transactor.immediateTransaction {
                         deleteAllProductTablesInTx(transactor)
@@ -219,8 +236,10 @@ abstract class CivilistProductDatabase : RoomDatabase() {
                         setPendingWalScrubInTx(transactor, pending = false)
                     }
                 }
-                secretCipherHolder.clearPendingState(clearWipeAll = true, owners = pendingBefore.owners)
-                secretCipherHolder.pendingMaintenance = !secretCipherHolder.loadPendingState().isEmpty
+                beforeErasureClearHookForTest?.invoke()
+                // Defense in depth: advance wipeEpoch again right before clearing the serviced generation.
+                secretCipherHolder.bumpEpochsForPendingMaintenance(wipeAll = true, owners = emptySet())
+                secretCipherHolder.clearPendingState(servicedWipeGen = deleteWipeGen)
             }
         } finally {
             secretCipherHolder.exitActiveWipeAll()
@@ -265,9 +284,14 @@ abstract class CivilistProductDatabase : RoomDatabase() {
             }
             if (skippedDueToActiveTx) return@withMaintenanceLock
             if (!pending.isEmpty) {
-                secretCipherHolder.clearPendingState(clearWipeAll = pending.wipeAll, owners = pending.owners)
+                secretCipherHolder.bumpEpochsForPendingMaintenance(pending.wipeAll, pending.owners)
+                secretCipherHolder.clearPendingState(
+                    servicedWipeGen = pending.wipeAllGeneration.takeIf { it > 0L },
+                    servicedOwnerGens = pending.ownerGenerations,
+                )
+            } else {
+                secretCipherHolder.pendingMaintenance = !secretCipherHolder.loadPendingState().isEmpty
             }
-            secretCipherHolder.pendingMaintenance = !secretCipherHolder.loadPendingState().isEmpty
         }
     }
 

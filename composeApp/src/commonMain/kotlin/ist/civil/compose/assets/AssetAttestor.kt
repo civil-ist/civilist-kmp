@@ -70,6 +70,8 @@ class AssetAttestor(
 
         val event = try {
             signer.sign<Event>(createdAt, KIND, tags, content)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             throw AssetSigningException("The signer did not sign: ${e.message}", e)
         }

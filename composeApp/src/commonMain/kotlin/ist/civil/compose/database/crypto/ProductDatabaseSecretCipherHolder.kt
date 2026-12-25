@@ -36,15 +36,19 @@ class ProductDatabaseSecretCipherHolder(
     private data class ErasureFenceState(
         val wipeEpoch: Long = 0L,
         val ownerEpochs: Map<HexKey, Long> = emptyMap(),
+        val pendingWipeGen: Long = 0L,
+        val pendingOwnerGens: Map<HexKey, Long> = emptyMap(),
         val activeWipeCount: Int = 0,
         val activeOwners: Map<HexKey, Int> = emptyMap(),
     )
 
     private val initMutex = Mutex()
     private val maintenanceMutex = Mutex()
-    private val ephemeralPendingOwners = mutableSetOf<HexKey>()
-    private var ephemeralPendingWipeAll: Boolean = false
+    private var ephemeralSeq: Long = 0L
+    private var ephemeralPendingWipeGen: Long = 0L
+    private val ephemeralPendingOwnerGens = mutableMapOf<HexKey, Long>()
     private val fenceState = AtomicReference(ErasureFenceState())
+    internal var afterErasureEpochBumpHookForTest: (() -> Unit)? = null
 
     @Volatile
     private var cipher: DatabaseSecretCipher? = null
@@ -82,7 +86,14 @@ class ProductDatabaseSecretCipherHolder(
                         loaded.fill(0)
                     }
                 }
-                if (!PendingProductErasureStore.loadPendingState(keySource.directory).isEmpty) {
+                val initialPending = PendingProductErasureStore.loadPendingState(keySource.directory)
+                if (!initialPending.isEmpty) {
+                    updateFenceState { state ->
+                        state.copy(
+                            pendingWipeGen = initialPending.wipeAllGeneration,
+                            pendingOwnerGens = initialPending.ownerGenerations,
+                        )
+                    }
                     pendingMaintenance = true
                 }
             }
@@ -99,37 +110,72 @@ class ProductDatabaseSecretCipherHolder(
         }
     }
 
-    internal fun recordPendingOwnerErasure(owner: HexKey) {
+    internal fun recordPendingOwnerErasure(owner: HexKey): Long {
         val normalized = owner.trim().lowercase()
-        if (normalized.isEmpty()) return
-        // Advance the owner epoch before touching disk so in-flight writes are fenced immediately.
+        if (normalized.isEmpty()) return 0L
+        // Atomically bump ownerEpoch AND enter activeOwners in one CAS so no writer can ever
+        // observe the bumped epoch before pending/active state is visible.
         updateFenceState { state ->
             val nextEpoch = (state.ownerEpochs[normalized] ?: 0L) + 1L
-            state.copy(ownerEpochs = state.ownerEpochs + (normalized to nextEpoch))
+            val nextActive = (state.activeOwners[normalized] ?: 0) + 1
+            state.copy(
+                ownerEpochs = state.ownerEpochs + (normalized to nextEpoch),
+                activeOwners = state.activeOwners + (normalized to nextActive),
+            )
         }
-        when (keySource) {
-            is DatabaseSecretKeySource.PlatformKeyStore ->
-                PendingProductErasureStore.recordPendingOwner(keySource.directory, normalized)
-            is DatabaseSecretKeySource.EphemeralForInMemory,
-            is DatabaseSecretKeySource.EphemeralForTest,
-            -> ephemeralPendingOwners += normalized
+        return try {
+            afterErasureEpochBumpHookForTest?.invoke()
+            val gen = when (keySource) {
+                is DatabaseSecretKeySource.PlatformKeyStore ->
+                    PendingProductErasureStore.recordPendingOwner(keySource.directory, normalized)
+                is DatabaseSecretKeySource.EphemeralForInMemory,
+                is DatabaseSecretKeySource.EphemeralForTest,
+                -> {
+                    val nextSeq = ++ephemeralSeq
+                    ephemeralPendingOwnerGens[normalized] = nextSeq
+                    nextSeq
+                }
+            }
+            updateFenceState { state ->
+                val merged = maxOf(state.pendingOwnerGens[normalized] ?: 0L, gen)
+                state.copy(pendingOwnerGens = state.pendingOwnerGens + (normalized to merged))
+            }
+            pendingMaintenance = true
+            gen
+        } finally {
+            exitActiveOwnerErasure(normalized)
         }
-        pendingMaintenance = true
     }
 
-    internal fun recordPendingWipeAll() {
-        // Advance the wipe epoch before touching disk so in-flight writes are fenced immediately.
+    internal fun recordPendingWipeAll(): Long {
+        // Atomically bump wipeEpoch AND increment activeWipeCount in one CAS before disk write.
         updateFenceState { state ->
-            state.copy(wipeEpoch = state.wipeEpoch + 1L)
+            state.copy(
+                wipeEpoch = state.wipeEpoch + 1L,
+                activeWipeCount = state.activeWipeCount + 1,
+            )
         }
-        when (keySource) {
-            is DatabaseSecretKeySource.PlatformKeyStore ->
-                PendingProductErasureStore.recordPendingWipeAll(keySource.directory)
-            is DatabaseSecretKeySource.EphemeralForInMemory,
-            is DatabaseSecretKeySource.EphemeralForTest,
-            -> ephemeralPendingWipeAll = true
+        return try {
+            afterErasureEpochBumpHookForTest?.invoke()
+            val gen = when (keySource) {
+                is DatabaseSecretKeySource.PlatformKeyStore ->
+                    PendingProductErasureStore.recordPendingWipeAll(keySource.directory)
+                is DatabaseSecretKeySource.EphemeralForInMemory,
+                is DatabaseSecretKeySource.EphemeralForTest,
+                -> {
+                    val nextSeq = ++ephemeralSeq
+                    ephemeralPendingWipeGen = nextSeq
+                    nextSeq
+                }
+            }
+            updateFenceState { state ->
+                state.copy(pendingWipeGen = maxOf(state.pendingWipeGen, gen))
+            }
+            pendingMaintenance = true
+            gen
+        } finally {
+            exitActiveWipeAll()
         }
-        pendingMaintenance = true
     }
 
     internal fun enterActiveOwnerErasure(owner: HexKey) {
@@ -184,11 +230,11 @@ class ProductDatabaseSecretCipherHolder(
     internal fun captureWriteToken(owner: HexKey?): WriteFenceToken {
         val normOwner = owner?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         val state = fenceState.load()
-        if (state.activeWipeCount > 0) {
-            throw ProductWriteFencedException("Product database wipe is in progress")
+        if (state.activeWipeCount > 0 || state.pendingWipeGen > 0L) {
+            throw ProductWriteFencedException("Product database wipe is in progress or pending")
         }
-        if (normOwner != null && (state.activeOwners[normOwner] ?: 0) > 0) {
-            throw ProductWriteFencedException("Owner erasure is in progress")
+        if (normOwner != null && ((state.activeOwners[normOwner] ?: 0) > 0 || (state.pendingOwnerGens[normOwner] ?: 0L) > 0L)) {
+            throw ProductWriteFencedException("Owner erasure is in progress or pending")
         }
         if (pendingMaintenance) {
             val pending = loadPendingState()
@@ -208,12 +254,16 @@ class ProductDatabaseSecretCipherHolder(
 
     internal fun assertWriteAllowed(token: WriteFenceToken) {
         val state = fenceState.load()
-        if (state.wipeEpoch != token.wipeEpoch || state.activeWipeCount > 0) {
+        if (state.wipeEpoch != token.wipeEpoch || state.activeWipeCount > 0 || state.pendingWipeGen > 0L) {
             throw ProductWriteFencedException("Product database wipe fenced in-flight write")
         }
         val normOwner = token.owner
         if (normOwner != null) {
-            if ((state.ownerEpochs[normOwner] ?: 0L) != token.ownerEpoch || (state.activeOwners[normOwner] ?: 0) > 0) {
+            if (
+                (state.ownerEpochs[normOwner] ?: 0L) != token.ownerEpoch ||
+                (state.activeOwners[normOwner] ?: 0) > 0 ||
+                (state.pendingOwnerGens[normOwner] ?: 0L) > 0L
+            ) {
                 throw ProductWriteFencedException("Owner erasure fenced in-flight write")
             }
         }
@@ -231,11 +281,11 @@ class ProductDatabaseSecretCipherHolder(
     internal fun assertOwnerNotFenced(owner: HexKey) {
         val normOwner = owner.trim().lowercase()
         val state = fenceState.load()
-        if (state.activeWipeCount > 0) {
-            throw ProductWriteFencedException("Product database wipe is in progress")
+        if (state.activeWipeCount > 0 || state.pendingWipeGen > 0L) {
+            throw ProductWriteFencedException("Product database wipe is in progress or pending")
         }
-        if (normOwner.isNotEmpty() && (state.activeOwners[normOwner] ?: 0) > 0) {
-            throw ProductWriteFencedException("Owner erasure is in progress")
+        if (normOwner.isNotEmpty() && ((state.activeOwners[normOwner] ?: 0) > 0 || (state.pendingOwnerGens[normOwner] ?: 0L) > 0L)) {
+            throw ProductWriteFencedException("Owner erasure is in progress or pending")
         }
         if (pendingMaintenance) {
             val pending = loadPendingState()
@@ -255,31 +305,61 @@ class ProductDatabaseSecretCipherHolder(
             is DatabaseSecretKeySource.EphemeralForInMemory,
             is DatabaseSecretKeySource.EphemeralForTest,
             -> PendingProductErasureStore.PendingErasureState(
-                wipeAll = ephemeralPendingWipeAll,
-                owners = ephemeralPendingOwners.toSet(),
+                seq = ephemeralSeq,
+                wipeAllGeneration = ephemeralPendingWipeGen,
+                ownerGenerations = ephemeralPendingOwnerGens.toMap(),
             )
         }
 
     internal fun loadPendingOwnerErasures(): Set<HexKey> = loadPendingState().owners
 
-    internal fun clearPendingState(clearWipeAll: Boolean, owners: Set<HexKey> = emptySet()) {
-        if (!clearWipeAll && owners.isEmpty()) return
-        when (keySource) {
+    internal fun clearPendingState(
+        servicedWipeGen: Long? = null,
+        servicedOwnerGens: Map<HexKey, Long> = emptyMap(),
+    ): PendingProductErasureStore.PendingErasureState {
+        val remaining = when (keySource) {
             is DatabaseSecretKeySource.PlatformKeyStore ->
-                PendingProductErasureStore.clearPendingState(keySource.directory, clearWipeAll, owners)
+                PendingProductErasureStore.clearPendingState(keySource.directory, servicedWipeGen, servicedOwnerGens)
             is DatabaseSecretKeySource.EphemeralForInMemory,
             is DatabaseSecretKeySource.EphemeralForTest,
             -> {
-                if (clearWipeAll) {
-                    ephemeralPendingWipeAll = false
+                if (servicedWipeGen != null && ephemeralPendingWipeGen in 1L..servicedWipeGen) {
+                    ephemeralPendingWipeGen = 0L
                 }
-                ephemeralPendingOwners.removeAll(owners.map { it.trim().lowercase() }.toSet())
+                val normalized = servicedOwnerGens.entries.associate { (k, v) -> k.trim().lowercase() to v }
+                val iter = ephemeralPendingOwnerGens.iterator()
+                while (iter.hasNext()) {
+                    val (owner, gen) = iter.next()
+                    val clearedByWipe = servicedWipeGen != null && gen <= servicedWipeGen
+                    val clearedByOwner = normalized[owner]?.let { gen <= it } ?: false
+                    if (clearedByWipe || clearedByOwner) {
+                        iter.remove()
+                    }
+                }
+                PendingProductErasureStore.PendingErasureState(
+                    seq = ephemeralSeq,
+                    wipeAllGeneration = ephemeralPendingWipeGen,
+                    ownerGenerations = ephemeralPendingOwnerGens.toMap(),
+                )
             }
         }
+        updateFenceState { state ->
+            state.copy(
+                pendingWipeGen = remaining.wipeAllGeneration,
+                pendingOwnerGens = remaining.ownerGenerations,
+            )
+        }
+        pendingMaintenance = !remaining.isEmpty
+        return remaining
     }
 
-    internal fun clearPendingOwnerErasures(owners: Set<HexKey>) =
-        clearPendingState(clearWipeAll = false, owners = owners)
+    internal fun clearPendingOwnerErasures(owners: Set<HexKey>) {
+        if (owners.isEmpty()) return
+        clearPendingState(
+            servicedWipeGen = null,
+            servicedOwnerGens = owners.associate { it.trim().lowercase() to Long.MAX_VALUE },
+        )
+    }
 
     /**
      * Ensures [onDatabaseOpen] (and any deferred owner erasure or WAL+VACUUM scrub) has completed
@@ -307,6 +387,8 @@ class ProductDatabaseSecretCipherHolder(
         updateFenceState { state ->
             state.copy(
                 wipeEpoch = state.wipeEpoch + 1L,
+                pendingWipeGen = 0L,
+                pendingOwnerGens = emptyMap(),
                 activeWipeCount = 0,
                 activeOwners = emptyMap(),
             )
@@ -314,8 +396,9 @@ class ProductDatabaseSecretCipherHolder(
         initialized = false
         pendingMaintenance = false
         loadedDekFingerprint = null
-        ephemeralPendingWipeAll = false
-        ephemeralPendingOwners.clear()
+        ephemeralSeq = 0L
+        ephemeralPendingWipeGen = 0L
+        ephemeralPendingOwnerGens.clear()
         cipher?.destroy()
         cipher = null
     }
@@ -402,9 +485,13 @@ class ProductDatabaseSecretCipherHolder(
                     stampApplicationId(connection)
                     val pending = loadPendingState()
                     if (!pending.isEmpty) {
-                        clearPendingState(clearWipeAll = pending.wipeAll, owners = pending.owners)
+                        clearPendingState(
+                            servicedWipeGen = pending.wipeAllGeneration.takeIf { it > 0L },
+                            servicedOwnerGens = pending.ownerGenerations,
+                        )
+                    } else {
+                        pendingMaintenance = false
                     }
-                    pendingMaintenance = false
                 }
                 initialized = true
             }
@@ -445,10 +532,21 @@ class ProductDatabaseSecretCipherHolder(
             verifyWalTruncateAndVacuum(connection)
             setPendingWalScrub(connection, pending = false)
             if (!pending.isEmpty) {
-                clearPendingState(clearWipeAll = pending.wipeAll, owners = pending.owners)
+                bumpEpochsForPendingMaintenance(pending.wipeAll, pending.owners)
+                clearPendingState(
+                    servicedWipeGen = pending.wipeAllGeneration.takeIf { it > 0L },
+                    servicedOwnerGens = pending.ownerGenerations,
+                )
             }
         }
-        pendingMaintenance = !loadPendingState().isEmpty
+        val remaining = loadPendingState()
+        updateFenceState { state ->
+            state.copy(
+                pendingWipeGen = remaining.wipeAllGeneration,
+                pendingOwnerGens = remaining.ownerGenerations,
+            )
+        }
+        pendingMaintenance = !remaining.isEmpty
     }
 
     internal suspend fun <T> withMaintenanceLock(block: suspend () -> T): T =

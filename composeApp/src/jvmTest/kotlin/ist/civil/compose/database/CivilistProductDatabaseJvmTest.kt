@@ -315,7 +315,9 @@ class CivilistProductDatabaseJvmTest {
             assertEquals(listOf("Should Stay"), reopened.assetDao().getAssets(ownerB).map { it.name })
             assertEquals(emptySet(), PendingProductErasureStore.loadPendingOwners(appDir.absolutePath.toPath()))
             val markerFile = File(appDir, PendingProductErasureStore.FILE_NAME)
-            assertTrue(markerFile.isFile && markerFile.length() == 0L, "cleared marker must be replaced durably with empty payload")
+            assertTrue(markerFile.isFile, "cleared marker must remain durably written")
+            assertTrue("PENDING_" !in markerFile.readText(), "cleared marker must hold no pending entries")
+            assertTrue(PendingProductErasureStore.loadPendingState(appDir.absolutePath.toPath()).seq >= 1L)
 
             // A recreated profile for ownerA must keep its newly added register on subsequent opens.
             reopened.assetDao().insertAsset(sampleAsset("a2", ownerA, "Recreated Safe"))
@@ -360,7 +362,8 @@ class CivilistProductDatabaseJvmTest {
             assertEquals(emptyList(), reopened.assetDao().getAssets(ownerB))
             assertTrue(PendingProductErasureStore.loadPendingState(appDir.absolutePath.toPath()).isEmpty)
             val markerFile = File(appDir, PendingProductErasureStore.FILE_NAME)
-            assertTrue(markerFile.isFile && markerFile.length() == 0L)
+            assertTrue(markerFile.isFile && "PENDING_" !in markerFile.readText())
+            assertTrue(PendingProductErasureStore.loadPendingState(appDir.absolutePath.toPath()).seq >= 1L)
             val bytes = productDbBytes(appDir)
             assertFalse(bytes.containsAscii(idA), "Owner A id survived pending wipeAll scrub")
             assertFalse(bytes.containsAscii(idB), "Owner B id survived pending wipeAll scrub")
@@ -417,7 +420,8 @@ class CivilistProductDatabaseJvmTest {
             assertEquals(emptyList(), reopened.assetDao().getAssets(ownerA))
             assertTrue(PendingProductErasureStore.loadPendingState(appDir.absolutePath.toPath()).isEmpty)
             val markerFile = File(appDir, PendingProductErasureStore.FILE_NAME)
-            assertTrue(markerFile.isFile && markerFile.length() == 0L)
+            assertTrue(markerFile.isFile && "PENDING_" !in markerFile.readText())
+            assertTrue(PendingProductErasureStore.loadPendingState(appDir.absolutePath.toPath()).seq >= 1L)
             val bytes = productDbBytes(appDir)
             assertFalse(bytes.containsAscii(idA))
             assertFalse(bytes.containsAscii(rawCipherA))
@@ -604,6 +608,141 @@ class CivilistProductDatabaseJvmTest {
             assertFalse(bytes.containsAscii(rawCipher))
         } finally {
             db.close()
+        }
+    }
+
+    @Test
+    fun `writer capturing during epoch bump before pending marker disk write is fenced`(): Unit = runBlocking {
+        val appDir = newDir("civilist-product-epoch-gap")
+        DesktopKeyStoreBootstrap.unlockDurably("product-db-passphrase".toCharArray(), appDir)
+        val ownerA = KeyPair().pubKey.toHexKey()
+        val ownerB = KeyPair().pubKey.toHexKey()
+
+        val db = openPersistent(appDir)
+        try {
+            db.assetDao().insertAsset(sampleAsset("a1", ownerA, "Owner A Asset"))
+            db.assetDao().insertAsset(sampleAsset("b1", ownerB, "Owner B Asset"))
+
+            var captureAttemptedDuringOwnerGap = false
+            db.secretCipherHolder.afterErasureEpochBumpHookForTest = {
+                captureAttemptedDuringOwnerGap = true
+                assertFailsWith<ProductWriteFencedException> {
+                    db.captureWriteToken(ownerA)
+                }
+            }
+            db.forgetOwner(ownerA)
+            assertTrue(captureAttemptedDuringOwnerGap)
+
+            var captureAttemptedDuringWipeGap = false
+            db.secretCipherHolder.afterErasureEpochBumpHookForTest = {
+                captureAttemptedDuringWipeGap = true
+                assertFailsWith<ProductWriteFencedException> {
+                    db.captureWriteToken(ownerB)
+                }
+            }
+            db.wipeData()
+            assertTrue(captureAttemptedDuringWipeGap)
+        } finally {
+            db.secretCipherHolder.afterErasureEpochBumpHookForTest = null
+            db.close()
+        }
+
+        val reopened = openPersistent(appDir)
+        try {
+            assertEquals(emptyList(), reopened.assetDao().getAssets(ownerA))
+            assertEquals(emptyList(), reopened.assetDao().getAssets(ownerB))
+            assertTrue(PendingProductErasureStore.loadPendingState(appDir.absolutePath.toPath()).isEmpty)
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
+    fun `older forgetOwner does not clear newer overlapping prepareForgetOwner intent and cold reopen completes it`(): Unit = runBlocking {
+        val appDir = newDir("civilist-product-overlap-forget")
+        DesktopKeyStoreBootstrap.unlockDurably("product-db-passphrase".toCharArray(), appDir)
+        val ownerA = KeyPair().pubKey.toHexKey()
+        val ownerB = KeyPair().pubKey.toHexKey()
+        val idPostIntent = "OVERLAP_FORGET_CANARY_A"
+
+        var rawCipherPostIntent = ""
+        val db = openPersistent(appDir)
+        try {
+            db.assetDao().insertAsset(sampleAsset("seed-a", ownerA, "Initial A"))
+            db.assetDao().insertAsset(sampleAsset("seed-b", ownerB, "Kept B"))
+
+            var fired = false
+            db.beforeErasureClearHookForTest = {
+                if (!fired) {
+                    fired = true
+                    db.prepareForgetOwner(ownerA)
+                    db.rawAssetDao().insertAsset(sampleAsset(idPostIntent, ownerA, "Post-Intent Row"))
+                    rawCipherPostIntent = db.rawAssetDao().getAsset(ownerA, idPostIntent)!!.name
+                }
+            }
+            db.forgetOwner(ownerA)
+            assertTrue(fired)
+            val stateAfterFirst = PendingProductErasureStore.loadPendingState(appDir.absolutePath.toPath())
+            assertTrue((stateAfterFirst.ownerGenerations[ownerA.lowercase()] ?: 0L) >= 2L)
+            assertTrue(db.secretCipherHolder.pendingMaintenance)
+        } finally {
+            db.beforeErasureClearHookForTest = null
+            db.close()
+        }
+
+        val reopened = openPersistent(appDir)
+        try {
+            assertEquals(emptyList(), reopened.assetDao().getAssets(ownerA))
+            assertEquals(listOf("Kept B"), reopened.assetDao().getAssets(ownerB).map { it.name })
+            assertTrue(PendingProductErasureStore.loadPendingState(appDir.absolutePath.toPath()).isEmpty)
+            val bytes = productDbBytes(appDir)
+            assertFalse(bytes.containsAscii(idPostIntent))
+            assertFalse(bytes.containsAscii(rawCipherPostIntent))
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
+    fun `older wipeData does not clear newer overlapping prepareWipeData intent and cold reopen completes it`(): Unit = runBlocking {
+        val appDir = newDir("civilist-product-overlap-wipe")
+        DesktopKeyStoreBootstrap.unlockDurably("product-db-passphrase".toCharArray(), appDir)
+        val ownerA = KeyPair().pubKey.toHexKey()
+        val idPostIntent = "OVERLAP_WIPE_CANARY_A"
+
+        var rawCipherPostIntent = ""
+        val db = openPersistent(appDir)
+        try {
+            db.assetDao().insertAsset(sampleAsset("seed-a", ownerA, "Initial A"))
+
+            var fired = false
+            db.beforeErasureClearHookForTest = {
+                if (!fired) {
+                    fired = true
+                    db.prepareWipeData()
+                    db.rawAssetDao().insertAsset(sampleAsset(idPostIntent, ownerA, "Post-Wipe-Intent Row"))
+                    rawCipherPostIntent = db.rawAssetDao().getAsset(ownerA, idPostIntent)!!.name
+                }
+            }
+            db.wipeData()
+            assertTrue(fired)
+            val stateAfterFirst = PendingProductErasureStore.loadPendingState(appDir.absolutePath.toPath())
+            assertTrue(stateAfterFirst.wipeAllGeneration >= 2L)
+            assertTrue(db.secretCipherHolder.pendingMaintenance)
+        } finally {
+            db.beforeErasureClearHookForTest = null
+            db.close()
+        }
+
+        val reopened = openPersistent(appDir)
+        try {
+            assertEquals(emptyList(), reopened.assetDao().getAssets(ownerA))
+            assertTrue(PendingProductErasureStore.loadPendingState(appDir.absolutePath.toPath()).isEmpty)
+            val bytes = productDbBytes(appDir)
+            assertFalse(bytes.containsAscii(idPostIntent))
+            assertFalse(bytes.containsAscii(rawCipherPostIntent))
+        } finally {
+            reopened.close()
         }
     }
 }
