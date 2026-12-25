@@ -9,6 +9,8 @@ import mobi.giza.compose.nostr.DisappearingMessages
 import mobi.giza.compose.nostr.GroupPost
 import mobi.giza.compose.nostr.GroupNostrProfile
 import com.vitorpamplona.quartz.nip09Deletions.DeletionRequestEvent
+import androidx.room3.immediateTransaction
+import androidx.room3.useWriterConnection
 import com.vitorpamplona.quartz.nip10Notes.TextNoteEvent
 import com.vitorpamplona.quartz.nip25Reactions.ReactionEvent
 import com.vitorpamplona.quartz.nip01Core.metadata.MetadataEvent
@@ -112,6 +114,7 @@ import mobi.giza.compose.managers.MarmotGroupCreation
 import mobi.giza.compose.managers.SubgroupManager
 import mobi.giza.compose.nostr.ChatReactions
 import mobi.giza.compose.nostr.MarmotProfile
+import com.vitorpamplona.quartz.nip17Dm.files.ChatMessageEncryptedFileHeaderEvent
 
 /** How often the group's direct-message rounds are swept while the app runs (docs/group-threshold-ecdh.md, Phase 5). */
 private val GROUP_DM_SWEEP_INTERVAL = kotlin.time.Duration.parse("20s")
@@ -133,6 +136,13 @@ class DatabaseChatRepository(
     private val database: GizaDatabase,
     private val scope: CoroutineScope,
     private val activeIdentity: StateFlow<Identity?> = MutableStateFlow(null),
+    /**
+     * Takes the files of a room deleted by hand with it: their torrents, files and Blossom copies
+     * (docs/p2p-media-webtorrent.md, D9). Returns how many it kept, to be tried again by the
+     * sweeper. Called in [scope], so leaving the screen does not cut it short. Keeps everything
+     * by default, where no runtime runs.
+     */
+    private val onAttachmentsDeleted: suspend (List<mobi.giza.compose.database.model.ChatAttachment>) -> Int = { it.size },
 ): mobi.giza.compose.repository.ChatRepository {
     val logger = Logger.withTag(TAG)
 
@@ -303,6 +313,27 @@ class DatabaseChatRepository(
 
     override suspend fun setChatRoomNotifications(chatRoomId: String, notifications: String) {
         database.notificationDao().setNotifications(chatRoomId, notifications)
+    }
+
+    override fun observeChatAttachments(chatRoomId: String) = database.chatAttachmentDao().observeByChatRoomId(chatRoomId)
+
+    override suspend fun setChatRoomBlossomServer(chatRoomId: String, serverUrl: String?) {
+        database.chatRoomDao().setBlossomServerUrl(chatRoomId, serverUrl)
+    }
+
+    override fun observeBlossomServersOf(publicKey: HexKey) =
+        database.nostrEventDao()
+            .observeNostrEventsByPublicKeyAndKind(publicKey.lowercase(), mobi.giza.compose.nostr.media.BlossomServerListSync.KIND)
+            .map { mobi.giza.compose.nostr.media.BlossomServerListSync.serversOf(it, publicKey) }
+            .distinctUntilChanged()
+
+    override suspend fun requestBlossomServerList(publicKey: HexKey) {
+        val relayList = database.nostrEventDao()
+            .getNostrEventsByPublicKeyAndKind(publicKey.lowercase(), com.vitorpamplona.quartz.nip65RelayList.AdvertisedRelayListEvent.KIND)
+            .maxByOrNull { it.createdAt }
+        database.synchronizeNostrEventRequestDao().insert(
+            mobi.giza.compose.nostr.media.BlossomServerListSync.requests(publicKey, relayList)
+        )
     }
 
     override suspend fun getChatRoomListByPublicKey(publicKey: String): List<LocalChatRoom> {
@@ -1127,6 +1158,53 @@ class DatabaseChatRepository(
         replyToMessageId: Long?,
         linkPreview: mobi.giza.compose.nostr.LinkPreviews.LinkPreview?,
     ) {
+        queueChatMessage(
+            text, localChatRoom, messageType, directMessageRecipientPublicKey, threadRootEventId, replyToEventId, replyToMessageId,
+            linkPreview = linkPreview,
+        )
+    }
+
+    /**
+     * A message carrying files: `imeta` tags on a kind-9 message in a Marmot room, a kind-15 file
+     * message in a NIP-17 room (docs/p2p-media-webtorrent.md, Phase 5). Queued exactly as a
+     * written message is, with [extraTags] among its tags before its id is hashed. Returns that
+     * id, which the attachments are recorded against.
+     */
+    override suspend fun sendAttachmentMessage(
+        text: String,
+        localChatRoom: LocalChatRoom,
+        messageType: Kind,
+        extraTags: Array<Array<String>>,
+        attachments: List<mobi.giza.compose.database.model.ChatAttachment>,
+        replyToEventId: HexKey?,
+        replyToMessageId: Long?,
+        threadRootEventId: HexKey?,
+    ): HexKey = database.useWriterConnection { transactor ->
+        transactor.immediateTransaction {
+            val id = queueChatMessage(
+                text, localChatRoom, messageType,
+                directMessageRecipientPublicKey = null,
+                threadRootEventId = threadRootEventId,
+                replyToEventId = replyToEventId,
+                replyToMessageId = replyToMessageId,
+                extraTags = extraTags,
+            )
+            attachments.forEach { database.chatAttachmentDao().upsert(it.copy(messageEventId = id)) }
+            id
+        }
+    }
+
+    private suspend fun queueChatMessage(
+        text: String,
+        localChatRoom: LocalChatRoom,
+        messageType: Kind,
+        directMessageRecipientPublicKey: HexKey?,
+        threadRootEventId: HexKey?,
+        replyToEventId: HexKey?,
+        replyToMessageId: Long?,
+        extraTags: Array<Array<String>> = emptyArray(),
+        linkPreview: mobi.giza.compose.nostr.LinkPreviews.LinkPreview? = null,
+    ): HexKey {
         logger.d("sendChatMessage: room=${localChatRoom.chatRoom.id.take(8)}… kind=$messageType dm=${directMessageRecipientPublicKey != null}")
         val mlsGroup = localChatRoom.chatRoom.toMlsGroup()
         // In a Marmot group, a sender with receipts on asks for them on each message. That is also
@@ -1197,10 +1275,10 @@ class DatabaseChatRepository(
                                 ?.relayHint
                         }
                     )
-                )).withReceiptRequest()
+                ) + extraTags).withReceiptRequest()
 
             beforeLinkPreviewEnqueueWriteForTest?.invoke()
-            database.withWriteTransaction {
+            return database.withWriteTransaction {
                 // Enforce the persisted link-preview preference inside the enqueue write
                 // transaction so a concurrent opt-out cannot commit between check and insert.
                 val effectiveLinkPreview = if (
@@ -1264,7 +1342,6 @@ class DatabaseChatRepository(
                         directMessageRecipientPublicKey = directMessageRecipient?.participantPublicKey
                     )
                 )
-
                 database.chatMessageDao().upsert(
                     ChatMessage(
                         content = text,
@@ -1288,6 +1365,7 @@ class DatabaseChatRepository(
                         threadRootEventId = normalizedThreadRootId,
                     )
                 )
+                marmotInnerEventId
             }
         } else {
             // Send GiftWrapMessage
@@ -1309,7 +1387,7 @@ class DatabaseChatRepository(
             }
             val baseTags = (
                 receiverTags + mobi.giza.compose.nostr.ChatReplies.assembleReplyTags(canonicalReplyToEventId)
-                ).toTypedArray()
+                ).toTypedArray() + extraTags
 
             val createdAt = sendClockEpochSecondsForTest?.invoke() ?: Clock.System.now().epochSeconds
             val disappearingStore = DisappearingSettingsStore(database)
@@ -1342,7 +1420,7 @@ class DatabaseChatRepository(
                 } ?: 0
             val maxOuterWrapTagsBytes = maxOuterPTagBytes + maxWrapExpiryBytes
             beforeLinkPreviewEnqueueWriteForTest?.invoke()
-            database.withWriteTransaction {
+            return database.withWriteTransaction {
                 val effectiveLinkPreview = if (
                     linkPreview != null &&
                     LinkPreviewSettingsStore(database).get(localChatRoom.chatRoom.userPublicKey).generateLinkPreviews
@@ -1416,7 +1494,8 @@ class DatabaseChatRepository(
 
                 database.chatMessageDao().upsert(
                     ChatMessage(
-                        content = text,
+                        // A file message's content is its URL, which the attachment shows; the line has no words.
+                        content = if (messageType == ChatMessageEncryptedFileHeaderEvent.KIND) "" else text,
                         chatRoomId = localChatRoom.chatRoom.id,
                         senderPublicKey = localChatRoom.chatRoom.userPublicKey,
                         isUserMessage = true,
@@ -1428,6 +1507,7 @@ class DatabaseChatRepository(
                         expiresAt = payload.expiresAt,
                     )
                 )
+                giftWrapPayloadId
             }
         }
     }
@@ -2096,6 +2176,10 @@ class DatabaseChatRepository(
         }.exceptionOrNull()?.let { it.message ?: it::class.simpleName ?: "Unknown error" }
     }
 
+    override suspend fun setPeerToPeerFiles(localChatRoom: LocalChatRoom, allowed: Boolean) {
+        database.marmotOutboundDao().setPeerToPeerFiles(localChatRoom, allowed)
+    }
+
     override suspend fun disbandChatRoom(localChatRoom: LocalChatRoom) {
         database.marmotOutboundDao().disband(localChatRoom)
     }
@@ -2112,6 +2196,10 @@ class DatabaseChatRepository(
                 deletedAt = Clock.System.now()
             )
         )
+        // The room stays as a hidden row; what its files left on this device and on servers goes.
+        // The rows go only once their files have, and the sweeper finds them again otherwise.
+        val attachments = database.chatAttachmentDao().getByChatRoomId(chatRoom.id)
+        if (attachments.isNotEmpty()) scope.launch { onAttachmentsDeleted(attachments) }
 
         onCompletion.invoke()
     }
@@ -2120,8 +2208,18 @@ class DatabaseChatRepository(
         chatRoom: ChatRoom,
         onCompletion: () -> Unit
     ) {
-        database.chatRoomDao().delete(chatRoom)
-        database.scrubFreedPages()
+        // Hidden first, so the sweeper can find its files again if this stops part way; then its
+        // files go, while their rows still say where they are; then the room, and the rows with it.
+        // A room whose files would not all go stays hidden, for the sweeper to finish.
+        database.chatRoomDao().upsert(chatRoom.copy(deletedAt = chatRoom.deletedAt ?: Clock.System.now()))
+        val attachments = database.chatAttachmentDao().getByChatRoomId(chatRoom.id)
+        val kept = if (attachments.isEmpty()) 0 else scope.async { onAttachmentsDeleted(attachments) }.await()
+        if (kept == 0) {
+            database.chatRoomDao().delete(chatRoom)
+            database.scrubFreedPages()
+        } else {
+            logger.w { "Kept ${chatRoom.id.take(8)}… hidden: $kept of its files are still to go" }
+        }
 
         onCompletion.invoke()
     }

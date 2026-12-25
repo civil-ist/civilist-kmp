@@ -1,5 +1,7 @@
 package mobi.giza.compose.ui.view.model
 
+import com.vitorpamplona.marmot.groups.currentGroupState
+
 import mobi.giza.compose.database.model.types.FrostSigningSubject
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -89,6 +91,10 @@ class ProposalListViewModel(
      * screen that read the list once would go stale the moment somebody else
      * signed -- which is exactly when a member is likely to be looking at it.
      */
+    /** The room, once loaded: its media policy says a change to it as on or off. */
+    @kotlin.concurrent.Volatile
+    private var room: mobi.giza.compose.database.model.intermdiate.LocalChatRoom? = null
+
     fun initiate() {
         viewModelScope.launch(Dispatchers.IO) {
             val localChatRoom = chatRepository.getChatRoomByIdentifier(chatRoomId)
@@ -96,6 +102,7 @@ class ProposalListViewModel(
                 proposalListUIState = ProposalListUIState.Error("Couldn't find the group")
                 return@launch
             }
+            room = localChatRoom
 
             // Two flows rather than one, combined here. The rows and the counts
             // move on different things -- a row changes when a session advances,
@@ -176,7 +183,7 @@ class ProposalListViewModel(
             signs = if (local.session.subject != FrostSigningSubject.EVENTS) {
                 listOf(ProposedEvent.WALLET)
             } else {
-                events.map { ProposedEvent.summarize(it) }
+                events.map { event -> ProposedEvent.summarize(event, currentMediaPolicy = { room?.chatRoom?.toMlsGroup()?.currentGroupState()?.encryptedMedia }) }
             },
             // A spend's inputs are not events, and none of them is unreadable on
             // its own: the spend is checked whole, and says so in its summary.

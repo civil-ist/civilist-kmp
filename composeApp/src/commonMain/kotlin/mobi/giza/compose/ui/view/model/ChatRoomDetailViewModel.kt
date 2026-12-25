@@ -29,6 +29,7 @@ import mobi.giza.compose.database.model.types.ShareStanding
 import mobi.giza.compose.managers.AccountDevicesActivationResult
 import mobi.giza.compose.managers.AdminGovernance
 import mobi.giza.compose.managers.GovernanceGate
+import mobi.giza.compose.nostr.media.GroupMediaPolicy
 import mobi.giza.compose.managers.MarmotGroupFactory
 import mobi.giza.compose.managers.WalletRefusal
 import mobi.giza.compose.nostr.MarmotProfile
@@ -171,6 +172,8 @@ class ChatRoomDetailViewModel(
                     canProposeAsGroup = canSign && roomIsOpen,
                     subgroupsNeedAWallet = canSign && subgroupsNeedAWallet,
                     canGovern = canGovern,
+                    peerToPeerFiles = group?.let { GroupMediaPolicy.allowsPeerToPeerFiles(it.currentGroupState().encryptedMedia) },
+                    settingsNeedGroupSignature = group != null && GovernanceGate.isGoverned(group),
                     // The same rule `AddMemberToChatRoomConfirmationViewModel` enforces;
                     // this only keeps the button from offering what it would refuse.
                     canInvite = groupKeyState != null &&
@@ -436,6 +439,28 @@ class ChatRoomDetailViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val failure = chatRepository.rotateSharesWithout(offer.localChatRoom, offer.memberPublicKey)
             viewModelScope.launch(Dispatchers.Main) { onDone(failure) }
+        }
+    }
+
+    /**
+     * Turns "Allow peer-to-peer files" on or off, as an admin. [onDone] gets null once the
+     * change is committed, or proposed for the group's signature in a governed room, or why
+     * it could not be; the screen reads the group again either way.
+     */
+    fun setPeerToPeerFiles(localChatRoom: LocalChatRoom, allowed: Boolean, onDone: (String?) -> Unit) {
+        // A tap while the last one is still on its way would propose the same change twice.
+        if (isActionPending.value) return
+        isActionPending.value = true
+        viewModelScope.launch(Dispatchers.IO) {
+            val failure = try {
+                runCatching { chatRepository.setPeerToPeerFiles(localChatRoom, allowed) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .exceptionOrNull()
+            } finally {
+                isActionPending.value = false
+            }
+            viewModelScope.launch(Dispatchers.Main) { onDone(failure?.let { it.message ?: it::class.simpleName ?: "Unknown error" }) }
+            initiateChatRoomDetail()
         }
     }
 

@@ -11,6 +11,7 @@ import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.marmot.appComponents.AccountDevicesV1
 import com.vitorpamplona.marmot.appComponents.AdminPolicyV1
 import com.vitorpamplona.marmot.appComponents.AppComponentIds
+import com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2
 import com.vitorpamplona.marmot.appComponents.GroupProfileV1
 import com.vitorpamplona.marmot.appComponents.GroupLifecycleV1
 import com.vitorpamplona.mls.components.ComponentsList
@@ -84,6 +85,12 @@ import mobi.giza.compose.managers.AdminFlags
 import mobi.giza.compose.managers.AdminGovernance
 import mobi.giza.compose.managers.ShareRefreshManager
 import mobi.giza.compose.managers.PromotionManager
+import mobi.giza.compose.nostr.media.GroupMediaPolicy
+import mobi.giza.compose.nostr.media.AttachmentEpochs
+import mobi.giza.compose.nostr.media.MediaLifetimes
+import mobi.giza.compose.nostr.media.AttachmentEpochMovedException
+import mobi.giza.compose.nostr.media.AttachmentMessageReplacedException
+import com.vitorpamplona.marmot.groups.MarmotEpochMovedException
 import mobi.giza.compose.managers.GovernanceGate
 import mobi.giza.compose.managers.GovernanceManager
 import mobi.giza.compose.managers.GovernanceMarker
@@ -1387,6 +1394,80 @@ abstract class MarmotOutboundDao(
     }
 
     /**
+     * Turns "Allow peer-to-peer files" on or off for a current-profile room this device
+     * administers: `webtorrent-v1` added to or taken off the group's media policy (`0x800b`),
+     * everything else on it kept. docs/p2p-media-webtorrent.md, D6 and Phase 7.
+     *
+     * The setting is signed group state, so the change is a commit. In a governed room it is
+     * proposed for the group's signature, as every change to such a room is, and lands when
+     * the quorum signs; anywhere else it goes through the publish gate as an admin's commit.
+     * Nothing happens when the group already says [allowed]. The policy is read again from
+     * the state the commit is built on, so a change that landed in between is kept.
+     */
+    suspend fun setPeerToPeerFiles(localChatRoom: LocalChatRoom, allowed: Boolean) =
+        runWithGateRollbackOnFailure { setPeerToPeerFilesTx(localChatRoom, allowed) }
+
+    @Transaction
+    open suspend fun setPeerToPeerFilesTx(localChatRoom: LocalChatRoom, allowed: Boolean) {
+        require(localChatRoom.chatRoom.marmotProfile() == MarmotProfile.CURRENT) { "Only a current-profile room has a media policy" }
+        val group = database.marmotEngine.groupFor(localChatRoom.routingId)
+            ?: throw MarmotMissingChatGroupException("No live group for ${localChatRoom.chatRoom.id}")
+        check(group.isLocalAdmin()) { "Only an admin can change whether this group allows peer-to-peer files" }
+        if (GroupMediaPolicy.allowsPeerToPeerFiles(group.currentGroupState().encryptedMedia) == allowed) return
+
+        if (GovernanceGate.isGoverned(group)) {
+            // One change to the setting waits for the group's signature at a time: a second
+            // tap would start a second signing session for the same epoch, and only one of
+            // them could ever land.
+            check(!mediaChangeAwaitsSignature(localChatRoom, group)) {
+                "A change to peer-to-peer files is already waiting for the group's signature"
+            }
+            GovernanceManager.propose(
+                database, localChatRoom, localChatRoom.chatRoom.userPublicKey,
+                propose = GovernanceManager.peerToPeerFiles(allowed),
+            )
+            return
+        }
+
+        publishGatedCommit(localChatRoom) { manager, id ->
+            val live = manager.getGroup(id) ?: throw MarmotMissingChatGroupException("No live group for $id")
+            val policy = checkNotNull(GroupMediaPolicy.change(live.currentGroupState().encryptedMedia, allowed)) {
+                "The group already says this"
+            }
+            manager.stageAppDataUpdate(id, EncryptedMediaPolicyV2.COMPONENT_ID, policy)
+        }
+    }
+
+    /**
+     * Whether a change to [localChatRoom]'s media policy, proposed at [group]'s epoch, is still
+     * waiting for the group's signature: a proposal whose pending state sets the media component
+     * to other than it now says, and whose signing session is still going.
+     *
+     * A proposal whose session failed, or is gone, will never be signed, so it waits for nothing.
+     * It is marked stale here, and the person can propose again.
+     */
+    internal suspend fun mediaChangeAwaitsSignature(localChatRoom: LocalChatRoom, group: MlsGroup): Boolean {
+        val now = group.currentGroupState().encryptedMedia?.encode()
+        return database.governanceProposalDao().getForRoom(localChatRoom.chatRoom.id)
+            .filter { it.stage == GovernanceProposalStage.SIGNING && it.epoch == group.epoch }
+            .filter { proposal ->
+                val session = database.frostSigningSessionDao().getSessionById(proposal.frostSigningSessionId)
+                val signing = session != null && session.stage != FrostSigningStage.FAILED
+                if (!signing) database.governanceProposalDao().markStaleIfSigning(proposal.id, Clock.System.now())
+                signing
+            }
+            .any { proposal ->
+                val pending = runCatching {
+                    MlsGroup.restore(
+                        MlsGroupState.decodeTls(proposal.pendingStateHex.hexToByteArray()),
+                        com.vitorpamplona.marmot.groups.MarmotGroupPolicy,
+                    ).currentGroupState().encryptedMedia?.encode()
+                }.getOrNull()
+                pending != null && !pending.contentEquals(now)
+            }
+    }
+
+    /**
      * Disbands a current-profile room, as an admin.
      *
      * Two commits when the group predates the lifecycle component -- one that
@@ -1864,6 +1945,21 @@ abstract class MarmotOutboundDao(
         // room's group is the engine's, not this function's argument.
         val isCurrentProfileRoom = localChatRoom.chatRoom.marmotProfile() == MarmotProfile.CURRENT
 
+        // A message carrying files goes out in the epoch their keys came from, or not at all: its
+        // receivers derive the key from the epoch it arrives in (docs/p2p-media-webtorrent.md,
+        // Phase 5). Read from the row as it is now, since one this caller read earlier may have
+        // been replaced by its files being encrypted again.
+        val pinnedEpoch: Long? = if (
+            effectiveInnerEvent.directMessageRecipientPublicKey == null &&
+            AttachmentEpochs.carriesEncryptedMedia(effectiveInnerEvent.tags)
+        ) {
+            val stored = database.marmotInnerEventDao().getById(effectiveInnerEvent.id)
+            if (stored == null || stored.marmotGroupEventId != null) throw AttachmentMessageReplacedException(effectiveInnerEvent.id)
+            database.chatAttachmentDao().getByMessage(effectiveInnerEvent.id).filter { it.isOwn }.firstNotNullOfOrNull { it.epoch }
+        } else {
+            null
+        }
+
         val plainTextBytes: ByteArray = effectiveInnerEvent.directMessageRecipientPublicKey?.let { recipient ->
             val wrap = requireNotNull(preWrappedDirectMessage) {
                 "Direct message ${effectiveInnerEvent.id} must be pre-wrapped before entering the transaction"
@@ -1923,8 +2019,21 @@ abstract class MarmotOutboundDao(
             // that loses is one no peer can read. The row stays queued if the
             // pass outlasts the wait.
             engine.awaitSettled(localChatRoom.routingId)
-            engine.outbound.buildGroupEventFromBytes(localChatRoom.routingId, plainTextBytes).signedEvent
+            // The epoch is checked under the lock the manager encrypts and applies commits under,
+            // so no commit lands between the check and the encryption.
+            try {
+                engine.outbound.buildGroupEventFromBytes(localChatRoom.routingId, plainTextBytes, expectedEpoch = pinnedEpoch).signedEvent
+            } catch (e: MarmotEpochMovedException) {
+                AttachmentEpochs.report(effectiveInnerEvent.id)
+                throw AttachmentEpochMovedException(effectiveInnerEvent.id, e.expected, e.current)
+            }
         } else {
+            // This is the group that encrypts, so its epoch is the one the message goes out in.
+            if (pinnedEpoch != null && mlsGroup.epoch != pinnedEpoch) {
+                AttachmentEpochs.report(effectiveInnerEvent.id)
+                throw AttachmentEpochMovedException(effectiveInnerEvent.id, pinnedEpoch, mlsGroup.epoch)
+            }
+
             // Step 1: MLS encrypt
             val mlsCipherText = mlsGroup.encrypt(plainTextBytes)
             logger.d("mlsCipherText: ${mlsCipherText.size}B")
@@ -1967,6 +2076,22 @@ abstract class MarmotOutboundDao(
             signed
         }
         logger.d("groupEvent: id=${groupEvent.id.take(8)}… kind=${groupEvent.kind}")
+
+        // A message's files last as long as it does, and it lasts from when it goes out, which a
+        // queue or a re-key can make later than it was written (docs/p2p-media-webtorrent.md, D9).
+        if (pinnedEpoch != null) {
+            val goesAt = groupEvent.expiration()?.let { Instant.fromEpochSeconds(it) }
+            database.chatAttachmentDao().getByMessage(marmotInnerEvent.id).filter { it.isOwn }.forEach { attachment ->
+                database.chatAttachmentDao().setMessageExpiry(
+                    messageEventId = attachment.messageEventId,
+                    position = attachment.position,
+                    messageExpiresAt = goesAt,
+                    seedingEndsAt = attachment.seedingEndsAt?.let {
+                        Instant.fromEpochSeconds(MediaLifetimes.seedingEndsAt(groupEvent.createdAt, goesAt?.epochSeconds))
+                    },
+                )
+            }
+        }
 
         val outerEvent = NostrEvent(
             id = groupEvent.id,

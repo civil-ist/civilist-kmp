@@ -321,7 +321,17 @@ object GovernanceGate {
      * Used to detect atomic same-commit remove+re-add even when the member is re-added at the same
      * leaf index with identical key/leaf bytes (M2).
      */
-    fun commitMembershipDelta(priorState: MlsGroupState, framedCommitBytes: ByteArray): Set<HexKey> = runCatching {
+    fun commitMembershipDelta(priorState: MlsGroupState, framedCommitBytes: ByteArray): Set<HexKey> =
+        commitMembershipDeltaOrNull(priorState, framedCommitBytes) ?: emptySet()
+
+    /**
+     * Fail-closed variant of [commitMembershipDelta] for security fences:
+     * - Returns `emptySet()` ONLY when [framedCommitBytes] decodes cleanly as a non-commit message
+     *   (or a commit whose proposals are all resolved and touch no member identities).
+     * - Returns `null` when decoding/decryption fails, `wireFormat` is unrecognized, or any
+     *   [ProposalOrRef.Reference] cannot be resolved from [priorState.pendingProposals].
+     */
+    fun commitMembershipDeltaOrNull(priorState: MlsGroupState, framedCommitBytes: ByteArray): Set<HexKey>? = runCatching {
         val beforeGroup = MlsGroup.restore(priorState)
         val beforeView = beforeGroup.view()
         val message = MlsMessage.decodeTls(TlsReader(framedCommitBytes))
@@ -342,7 +352,7 @@ object GovernanceGate {
                 val sender = opened.content.sender.leafIndex.takeIf { opened.content.sender.senderType == SenderType.MEMBER }
                 opened.content.commit() to sender
             }
-            else -> return@runCatching emptySet()
+            else -> return@runCatching null
         }
 
         val pendingByRef = priorState.pendingProposals.mapNotNull { pending ->
@@ -354,7 +364,7 @@ object GovernanceGate {
                 is ProposalOrRef.Inline -> item.proposal to senderLeafIndex
                 is ProposalOrRef.Reference -> pendingByRef[item.proposalRef.toHexKey()]
                     ?.let { it.proposal to it.senderLeafIndex }
-                    ?: continue
+                    ?: return@runCatching null
             }
             when (proposal) {
                 is Proposal.Remove -> {
@@ -371,7 +381,7 @@ object GovernanceGate {
             }
         }
         affected
-    }.getOrDefault(emptySet())
+    }.getOrNull()
 
     /**
      * Convenience overload decrypting [groupEvent] with any outer exporter key in [outerKeys]
@@ -381,11 +391,22 @@ object GovernanceGate {
         priorState: MlsGroupState,
         groupEvent: GroupEvent,
         outerKeys: List<ByteArray>,
-    ): Set<HexKey> {
+    ): Set<HexKey> = commitMembershipDeltaOrNull(priorState, groupEvent, outerKeys) ?: emptySet()
+
+    /**
+     * Fail-closed convenience overload decrypting [groupEvent] with any outer exporter key in
+     * [outerKeys] before extracting [commitMembershipDeltaOrNull]. Returns `null` if outer
+     * decryption fails or the inner commit cannot be fully inspected.
+     */
+    fun commitMembershipDeltaOrNull(
+        priorState: MlsGroupState,
+        groupEvent: GroupEvent,
+        outerKeys: List<ByteArray>,
+    ): Set<HexKey>? {
         val mlsBytes = outerKeys.firstNotNullOfOrNull { key ->
             runCatching { GroupEventEncryption.decrypt(groupEvent.encryptedContent(), key) }.getOrNull()
-        } ?: return emptySet()
-        return commitMembershipDelta(priorState, mlsBytes)
+        } ?: return null
+        return commitMembershipDeltaOrNull(priorState, mlsBytes)
     }
 
     /** Why an envelope was refused, in words for the room. */

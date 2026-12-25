@@ -1674,7 +1674,8 @@ class MarmotEngine(
         commitEventId: HexKey? = null,
     ): CommitApplyOutcome {
         ensureRestored()
-        val (outcome, confirmedObligation) = withStateTransitionLockContext { inOuterTx ->
+        val expected = gate.allPending().firstOrNull { it.obligationId == obligationId }
+        val (outcome, confirmedObligation) = fencingCommit(expected) { withStateTransitionLockContext { inOuterTx ->
             reconcilePendingGateWithStoreLocked(inOuterTx)
             val rawObligation = gate.allPending().firstOrNull { it.obligationId == obligationId }
                 ?: return@withStateTransitionLockContext (CommitApplyOutcome.NOT_APPLICABLE to null)
@@ -1735,7 +1736,7 @@ class MarmotEngine(
             )
             logger.i("Commit ${obligationId.take(8)}… confirmed; ${obligation.groupId.take(8)}… is at epoch ${obligation.pendingState.groupContext.epoch}")
             CommitApplyOutcome.APPLIED to obligation
-        }
+        } }
         database.flushPendingWalScrubIfNeeded()
 
         if (confirmedObligation != null && (outcome == CommitApplyOutcome.APPLIED || outcome == CommitApplyOutcome.ALREADY_APPLIED)) {
@@ -1842,7 +1843,7 @@ class MarmotEngine(
             .getOrNull()
             ?: return CommitApplyOutcome.NOT_APPLICABLE
 
-        val (outcome, sanitizedObligation) = withStateTransitionLockContext { inOuterTx ->
+        val (outcome, sanitizedObligation) = fencingCommit(rawObligation) { withStateTransitionLockContext { inOuterTx ->
             reconcilePendingGateWithStoreLocked(inOuterTx)
             val obligation = sanitizeOrFailObligationLocked(
                 obligation = rawObligation,
@@ -1936,13 +1937,35 @@ class MarmotEngine(
                     "${obligation.groupId.take(8)}… advanced to epoch ${obligation.pendingState.groupContext.epoch}"
             )
             CommitApplyOutcome.APPLIED to obligation
-        }
+        } }
         database.flushPendingWalScrubIfNeeded()
 
         if (sanitizedObligation != null && (outcome == CommitApplyOutcome.APPLIED || outcome == CommitApplyOutcome.ALREADY_APPLIED)) {
             applyConfirmedCommitSideEffects(sanitizedObligation, allowFollowUp = true)
         }
         return outcome
+    }
+
+    /**
+     * [apply], an own commit described by [obligation] being applied, with whoever it removes
+     * withdrawn from peer signalling first and the room's members read back from the group after
+     * (docs/p2p-media-webtorrent.md, D4). Outside the state-transition lock, which no signal takes.
+     */
+    private suspend fun <T> fencingCommit(obligation: MarmotPublishObligation?, apply: suspend () -> T): T {
+        if (obligation == null) return apply()
+        val chatRoomId = database.marmotRoutingDao().chatRoomIdFor(obligation.groupId) ?: return apply()
+        val leaving = GovernanceGate.commitMembershipDeltaOrNull(obligation.priorState, obligation.outboundBytes)
+            ?: MarmotInboundManager.memberKeysOf(MlsGroup.restore(obligation.priorState), chatRoomId).also {
+                check(it.isNotEmpty()) {
+                    "Refusing to apply commit ${obligation.obligationId.take(8)}… with empty priorState roster for room ${chatRoomId.take(8)}…"
+                }
+            }
+        return mobi.giza.compose.nostr.media.MembershipFence.shared.changing(
+            chatRoomId = chatRoomId,
+            leaving = leaving,
+            settled = { groupFor(obligation.groupId)?.let { MarmotInboundManager.memberKeysOf(it, chatRoomId) } },
+            apply = apply,
+        )
     }
 
     private suspend fun applyConfirmedCommitSideEffects(
