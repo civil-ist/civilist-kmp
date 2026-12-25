@@ -15,6 +15,7 @@ import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
@@ -55,7 +56,9 @@ import mobi.giza.compose.database.model.SynchronizeNostrEventRequest
 import mobi.giza.compose.database.repository.DatabaseNostrRepository
 import mobi.giza.compose.extensions.toHex
 import mobi.giza.compose.nostr.MarmotProfile
+import mobi.giza.compose.nostr.NotesToSelf
 import mobi.giza.compose.notifications.NotificationClassifier
+import mobi.giza.compose.security.DatabaseStateRollbackException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -1594,5 +1597,295 @@ class DeviceGroupRouterJvmTest {
         b.db.chatMessageDao().upsert(chatMessage)
         assertEquals(0, b.db.notificationDao().unreadCount(roomId))
         assertNull(NotificationClassifier.categoryOf(chatMessage))
+    }
+
+    @Test
+    fun setBringHistoryFailedAckStaysQueuedAndRetriesCleanlyOnNextFlush() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a1 = Device(account)
+        val a2 = Device(account)
+        a1.engine.ensureRestored()
+        a2.engine.ensureRestored()
+        pairDevicesOverSas(a1, a2, label = "Laptop")
+
+        val laptopSlot = a1.router.state.value.otherDevices.single().slot
+        val attemptsBefore = a1.attempts.count { it is GroupEvent }
+        val ackedBefore = a1.acked.count { it is GroupEvent }
+
+        a1.allowAck = false
+        assertFalse(a1.router.setBringHistory(laptopSlot, false))
+        assertEquals(attemptsBefore + 1, a1.attempts.count { it is GroupEvent })
+        assertEquals(ackedBefore, a1.acked.count { it is GroupEvent })
+        assertTrue(a1.db.marmotPublishObligationDao().getAll().isNotEmpty())
+        assertTrue(assertNotNull(a2.router.state.value.thisDevice).bringHistory)
+
+        a1.allowAck = true
+        a1.router.tick()
+        assertEquals(ackedBefore + 1, a1.acked.count { it is GroupEvent })
+        assertTrue(a1.db.marmotPublishObligationDao().getAll().isEmpty())
+
+        val retryCommit = a1.acked.filterIsInstance<GroupEvent>().last()
+        assertTrue(a2.router.onGroupEvent(retryCommit))
+        assertFalse(assertNotNull(a2.router.state.value.thisDevice).bringHistory)
+    }
+
+    @Test
+    fun chatSyncSummaryReportsNonzeroRemainingExpectedChatsUntilSiblingWelcome() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a1 = Device(account, bindToDatabase = true)
+        val a2 = Device(account, bindToDatabase = true)
+        a1.engine.ensureRestored()
+        a2.engine.ensureRestored()
+
+        pairDevicesOverSas(a1, a2, label = "Second Phone")
+        val bSlot = a2.groups.trust().ownSlot
+
+        val handOffs = a2.groups.topUpSiblings(a2.now)
+        assertTrue(handOffs.isNotEmpty())
+        handOffs.forEach { outbound ->
+            assertTrue(a1.router.onGroupEvent(outbound.signedEvent))
+        }
+
+        val ownerHex = a1.owner
+        val profileEventId = ownerHex.take(32).padEnd(64, 'c')
+        a1.db.nostrEventDao().upsert(
+            NostrEvent(id = profileEventId, pubKey = ownerHex, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)),
+        )
+        a1.db.profileDao().upsert(Profile(publicKey = ownerHex, userName = "Owner", nostrEventId = profileEventId))
+
+        val carol = KeyPair()
+        val carolKp = seedPeerProfileAndCurrentKeyPackage(a1.db, carol, "Carol")
+        val roomId = a1.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+            name = "Expected Sync Room",
+            creator = account,
+            peerPublicKey = carol.pubKey.toHexKey(),
+            peerKeyPackage = carolKp,
+        )
+        val routingId = a1.db.chatRoomDao().findChatRoomById(roomId)!!.routingId
+
+        val inventory = a1.groups.chatInventory(bSlot, 1L, a1.now)
+        assertTrue(inventory.isNotEmpty())
+        inventory.forEach { outbound ->
+            assertTrue(a2.router.onGroupEvent(outbound.signedEvent))
+        }
+        assertTrue(a2.router.refresh())
+        assertEquals(1L, a2.router.state.value.chatSyncSummary.remainingExpectedChats)
+
+        val siblingAdd = assertNotNull(a1.groups.addSiblingToChat(routingId, bSlot, a1.now))
+        siblingAdd.deviceGroupEvents.forEach { outbound ->
+            assertTrue(a2.router.onGroupEvent(outbound.signedEvent))
+        }
+        assertTrue(a2.router.refresh())
+        assertEquals(0L, a2.router.state.value.chatSyncSummary.remainingExpectedChats)
+    }
+
+    @Test
+    fun chatSyncSummaryDecodesPersistedMlsFallbackSkipsDeviceGroupWhenNullAndResolvesUntitledRooms() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a1 = Device(account, bindToDatabase = true)
+        val a2 = Device(account, bindToDatabase = true)
+        a1.engine.ensureRestored()
+        a2.engine.ensureRestored()
+        pairDevicesOverSas(a1, a2, label = "Phone")
+        val dgId = assertNotNull(a1.groups.deviceGroupNostrId())
+        val dgStateHex = assertNotNull(a1.stores.mls.load(dgId)).toHex()
+
+        // Fresh unlinked device with the same owner pubkey: deviceGroupId is null.
+        val reader = Device(account, bindToDatabase = true)
+        reader.engine.ensureRestored()
+        assertNull(reader.groups.deviceGroupNostrId())
+        assertNull(reader.groups.trust().trustedNostrGroupId)
+
+        val ownerHex = reader.owner
+        val ownerProfileId = ownerHex.take(32).padEnd(64, 'b')
+        reader.db.nostrEventDao().upsert(
+            NostrEvent(id = ownerProfileId, pubKey = ownerHex, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)),
+        )
+        reader.db.profileDao().upsert(Profile(publicKey = ownerHex, userName = "Owner", nostrEventId = ownerProfileId))
+
+        // Build two valid current-profile MLS states without loading them into reader's groupManager.
+        val a1ProfileId = a1.owner.take(32).padEnd(64, 'd')
+        a1.db.nostrEventDao().upsert(
+            NostrEvent(id = a1ProfileId, pubKey = a1.owner, kind = 0, tags = emptyArray(), content = "{}", sig = "0".repeat(128)),
+        )
+        a1.db.profileDao().upsert(Profile(publicKey = a1.owner, userName = "Owner", nostrEventId = a1ProfileId))
+        val carol = KeyPair()
+        val carolKp = seedPeerProfileAndCurrentKeyPackage(a1.db, carol, "Carol")
+        val enabledRoomId = a1.db.marmotOutboundDao().createMlsDirectMessageChatRoom(
+            name = "Persisted Synced",
+            creator = account,
+            peerPublicKey = carol.pubKey.toHexKey(),
+            peerKeyPackage = carolKp,
+        )
+        val enabledStateHex = assertNotNull(a1.db.chatRoomDao().findChatRoomById(enabledRoomId)?.chatRoom?.mlsGroupState)
+        assertTrue(
+            AccountDevicesV1.isRequired(
+                com.vitorpamplona.mls.group.MlsGroupState.decodeTls(enabledStateHex.hexToByteArray()).groupContext.extensions,
+            ),
+        )
+        reader.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = enabledRoomId,
+                userPublicKey = ownerHex,
+                subject = "Persisted Synced",
+                description = null,
+                mlsGroupState = enabledStateHex,
+                joinedGroupAt = Instant.fromEpochSeconds(reader.now),
+            ),
+        )
+
+        val notEnabledRoomId = "b".repeat(64)
+        val carolKp2 = seedPeerProfileAndCurrentKeyPackage(a1.db, KeyPair(), "Dave")
+        val notEnabledCreated = MarmotGroupFactory.create(
+            creator = account,
+            roomId = notEnabledRoomId,
+            name = "Persisted Pre-Sync",
+            description = null,
+            adminPublicKeys = listOf(ownerHex),
+            relays = listOf("wss://relay.invalid"),
+            profile = MarmotProfile.CURRENT,
+            supportedComponents = CurrentProfileGroupFactory.SUPPORTED_COMPONENTS,
+        )
+        a1.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = notEnabledRoomId,
+                userPublicKey = ownerHex,
+                subject = "Persisted Pre-Sync",
+                description = null,
+                mlsGroupState = notEnabledCreated.group.saveState().encodeTls().toHex(),
+                joinedGroupAt = Instant.fromEpochSeconds(a1.now),
+            ),
+        )
+        a1.db.marmotRoutingDao().upsert(MarmotRouting(notEnabledCreated.routingId, notEnabledRoomId))
+        assertNotNull(a1.engine.groupFor(notEnabledCreated.routingId))
+        val stagedNoAd = a1.engine.groupManager.stageFoundingAdd(
+            nostrGroupId = notEnabledCreated.routingId,
+            keyPackagesBytes = listOf(carolKp2.tlsEncodedMarmotKeyPackage),
+            requireAccountDevices = false,
+        )
+        reader.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = notEnabledRoomId,
+                userPublicKey = ownerHex,
+                subject = "Persisted Pre-Sync",
+                description = null,
+                mlsGroupState = stagedNoAd.pendingState.encodeTls().toHex(),
+                joinedGroupAt = Instant.fromEpochSeconds(reader.now),
+            ),
+        )
+
+        // Device-group room row must be skipped by DeviceRosterV1 even when deviceGroupId == null.
+        val dgRoomId = "c".repeat(64)
+        reader.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = dgRoomId,
+                userPublicKey = ownerHex,
+                subject = "Hidden DG",
+                description = null,
+                mlsGroupState = dgStateHex,
+                joinedGroupAt = Instant.fromEpochSeconds(reader.now),
+            ),
+        )
+
+        // Untitled NIP-17 DM with Carol profile -> resolves to "Carol"
+        val untitledDmId = "d".repeat(64)
+        seedPeerProfileAndCurrentKeyPackage(reader.db, carol, "Carol")
+        reader.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = untitledDmId,
+                userPublicKey = ownerHex,
+                subject = null,
+                description = null,
+                mlsGroupState = null,
+            ),
+        )
+        reader.db.participantDao().upsert(
+            listOf(
+                Participant(participantPublicKey = ownerHex, chatRoomId = untitledDmId, relayHint = null),
+                Participant(participantPublicKey = carol.pubKey.toHexKey(), chatRoomId = untitledDmId, relayHint = null),
+            ),
+        )
+
+        // Notes to self -> name "" with isNotesToSelf = true
+        val notesRoomId = NotesToSelf.roomIdFor(ownerHex)
+        reader.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = notesRoomId,
+                userPublicKey = ownerHex,
+                subject = null,
+                description = null,
+                mlsGroupState = null,
+            ),
+        )
+
+        // Untitled room with no other participants -> fallback room.id.take(12)
+        val bareRoomId = "e".repeat(64)
+        reader.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = bareRoomId,
+                userPublicKey = ownerHex,
+                subject = null,
+                description = null,
+                mlsGroupState = null,
+            ),
+        )
+
+        assertNull(reader.manager.groupManager.getGroup(enabledRoomId))
+        assertNull(reader.manager.groupManager.getGroup(notEnabledRoomId))
+
+        assertTrue(reader.router.refresh())
+        val summary1 = reader.router.state.value.chatSyncSummary
+        assertEquals(1, summary1.syncedChatCount)
+        assertFalse(summary1.unsyncedChats.any { it.chatRoomId == dgRoomId })
+
+        val byId = summary1.unsyncedChats.associateBy { it.chatRoomId }
+        assertEquals(UnsyncedChatReason.ACCOUNT_DEVICES_NOT_ENABLED, byId[notEnabledRoomId]?.reason)
+        assertEquals("Carol", byId[untitledDmId]?.name)
+        assertFalse(byId[untitledDmId]!!.isNotesToSelf)
+        assertEquals("", byId[notesRoomId]?.name)
+        assertTrue(byId[notesRoomId]!!.isNotesToSelf)
+        assertEquals(bareRoomId.take(12), byId[bareRoomId]?.name)
+        assertFalse(byId[bareRoomId]!!.isNotesToSelf)
+
+        // Second refresh reuses cached persisted-state classifications cleanly.
+        assertTrue(reader.router.refresh())
+        assertEquals(summary1, reader.router.state.value.chatSyncSummary)
+    }
+
+    @Test
+    fun chatSyncSummaryDaoFailurePreservesRosterAndPreviousSummaryWhileRollbackPropagates() = runBlocking<Unit> {
+        val account = KeyPair()
+        val a1 = Device(account, bindToDatabase = true)
+        val a2 = Device(account, bindToDatabase = true)
+        a1.engine.ensureRestored()
+        a2.engine.ensureRestored()
+        pairDevicesOverSas(a1, a2, label = "Phone")
+
+        val nip17Id = "9".repeat(64)
+        a1.db.chatRoomDao().upsert(
+            ChatRoom(
+                id = nip17Id,
+                userPublicKey = a1.owner,
+                subject = "Kept Room",
+                description = null,
+                mlsGroupState = null,
+            ),
+        )
+        assertTrue(a1.router.refresh())
+        val initialSummary = a1.router.state.value.chatSyncSummary
+        assertTrue(initialSummary.unsyncedChats.any { it.chatRoomId == nip17Id })
+
+        a1.router.beforeReadChatRoomsForSummaryHookForTest = { error("corrupt room row") }
+        assertTrue(a1.router.refresh())
+        assertNull(a1.router.state.value.readError)
+        assertNotNull(a1.router.state.value.thisDevice)
+        assertEquals(initialSummary, a1.router.state.value.chatSyncSummary)
+
+        a1.router.beforeReadChatRoomsForSummaryHookForTest = {
+            throw DatabaseStateRollbackException("rollback detected")
+        }
+        assertFailsWith<DatabaseStateRollbackException> {
+            a1.router.refresh()
+        }
     }
 }

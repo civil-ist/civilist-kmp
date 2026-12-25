@@ -133,6 +133,7 @@ import mobi.giza.compose.resources.device_history_sync_owed_one
 import mobi.giza.compose.resources.device_history_sync_recovery_error
 import mobi.giza.compose.resources.device_history_sync_title
 import mobi.giza.compose.resources.link_device_phase_competing_requests
+import mobi.giza.compose.resources.notes_to_self
 import mobi.giza.compose.resources.link_device_phase_finishing_commit
 import mobi.giza.compose.resources.link_device_phase_linked
 import mobi.giza.compose.resources.link_device_phase_preparing
@@ -391,6 +392,13 @@ fun DevicesScreenContent(
                     item(key = "chat-sync-summary") {
                         ChatSyncSummaryCard(summary = snapshot.chatSyncSummary)
                     }
+                }
+
+                if (
+                    snapshot != null &&
+                    !snapshot.isUnlinked &&
+                    (snapshot.isLinked || snapshot.historyStatus.hasPendingWork || snapshot.historyStatus.hasIncompleteHistory)
+                ) {
                     item(key = "history-sync-status") {
                         HistorySyncStatusCard(
                             historyStatus = snapshot.historyStatus,
@@ -986,15 +994,20 @@ private fun ChatSyncSummaryCard(
                     style = MaterialTheme.typography.labelLarge,
                 )
                 summary.unsyncedChats.forEach { item ->
+                    val displayName = if (item.isNotesToSelf && item.name.isBlank()) {
+                        stringResource(Res.string.notes_to_self)
+                    } else {
+                        item.name
+                    }
                     val reasonText = when (item.reason) {
                         UnsyncedChatReason.LEGACY_PROFILE ->
-                            stringResource(Res.string.device_chat_sync_reason_legacy, item.name)
+                            stringResource(Res.string.device_chat_sync_reason_legacy, displayName)
                         UnsyncedChatReason.ACCOUNT_DEVICES_NOT_ENABLED ->
-                            stringResource(Res.string.device_chat_sync_reason_not_enabled, item.name)
+                            stringResource(Res.string.device_chat_sync_reason_not_enabled, displayName)
                         UnsyncedChatReason.CLOSED_OR_LEFT ->
-                            stringResource(Res.string.device_chat_sync_reason_closed, item.name)
+                            stringResource(Res.string.device_chat_sync_reason_closed, displayName)
                         UnsyncedChatReason.NON_MLS_NIP17 ->
-                            stringResource(Res.string.device_chat_sync_reason_nip17, item.name)
+                            stringResource(Res.string.device_chat_sync_reason_nip17, displayName)
                     }
                     Text(
                         text = reasonText,

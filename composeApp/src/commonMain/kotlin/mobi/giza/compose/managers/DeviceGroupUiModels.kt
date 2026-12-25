@@ -171,9 +171,16 @@ data class UnsyncedChatSyncItem(
     val chatRoomId: String,
     val name: String,
     val reason: UnsyncedChatReason,
+    val isNotesToSelf: Boolean = false,
 )
 
-/** Truthful summary of ordinary chat synchronization for the active profile's device group. */
+/**
+ * Truthful summary of ordinary chat synchronization for the active profile's device group.
+ *
+ * [syncedChatCount] counts active local current-profile MLS chats that have `AccountDevicesV1`
+ * enabled (multi-device sync capability), not confirmed sibling admission for every device.
+ * [remainingExpectedChats] tracks compatible chats still awaited from sibling devices.
+ */
 data class DeviceChatSyncSummary(
     val syncedChatCount: Int = 0,
     val remainingExpectedChats: Long? = null,
