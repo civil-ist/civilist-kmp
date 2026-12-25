@@ -5,6 +5,7 @@ import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.marmot.OutboundGroupEvent
 import com.vitorpamplona.marmot.appComponents.AccountDevicesV1
 import com.vitorpamplona.marmot.appComponents.DeviceEntryV1
+import com.vitorpamplona.marmot.appComponents.DeviceRosterRules
 import com.vitorpamplona.marmot.appComponents.DeviceRosterUpdateV1
 import com.vitorpamplona.marmot.appComponents.DeviceRosterV1
 import com.vitorpamplona.marmot.appComponents.DeviceStatusV1
@@ -55,6 +56,7 @@ import com.vitorpamplona.mls.group.MlsGroupState
 import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.mls.messages.KeyPackageBundle
 import com.vitorpamplona.mls.messages.KeyPackageBundleCodec
+import com.vitorpamplona.mls.tree.Extension
 import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -72,6 +74,7 @@ import kotlin.time.Instant
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -85,6 +88,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import mobi.giza.compose.PlatformLock
 import mobi.giza.compose.database.GizaDatabase
+import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.extensions.exporterSecret
 import mobi.giza.compose.getPlatform
 import mobi.giza.compose.nostr.DisappearingMessages
@@ -153,6 +157,8 @@ class DeviceGroupRouter(
         deviceStores?.let { GizaHistoryMessageStore(database, manager.signer.pubKey, it, clock) }
     internal var beforeLoadHistoryForExportHookForTest: (suspend (HexKey) -> Unit)? = null
     internal var beforeBuildHistoryDeliveryHookForTest: ((Int, Event) -> Unit)? = null
+    internal var beforeReadChatRoomsForSummaryHookForTest: (suspend () -> Unit)? = null
+    private val chatSyncDecodedCache = mutableMapOf<String, CachedRoomMlsState>()
 
     internal fun currentClockSeconds(): Long = clock()
     internal var beforePeekOutboxInOnGroupEventHookForTest: (suspend () -> Unit)? = null
@@ -3862,54 +3868,146 @@ class DeviceGroupRouter(
         private const val MAX_OVERFLOW_BUNDLE_CIPHERTEXT = 8L * 1024L * 1024L + 16L
     }
 
-    private suspend fun buildChatSyncSummaryLocked(deviceGroupId: HexKey?, isLinked: Boolean): DeviceChatSyncSummary {
-        val rooms = database.chatRoomDao().getChatRoomListByUserPublicKey(manager.signer.pubKey.lowercase())
+    private enum class PersistedMlsRoomClassification {
+        DEVICE_GROUP,
+        LEGACY_PROFILE,
+        DISBANDED,
+        ACCOUNT_DEVICES_ENABLED,
+        ACCOUNT_DEVICES_NOT_ENABLED,
+    }
+
+    private data class CachedRoomMlsState(
+        val stateHashHex: String,
+        val classification: PersistedMlsRoomClassification,
+    )
+
+    private fun classifyMlsExtensions(extensions: List<Extension>): PersistedMlsRoomClassification {
+        if (DeviceRosterRules.rosterOf(extensions) != null) {
+            return PersistedMlsRoomClassification.DEVICE_GROUP
+        }
+        val marmotState = runCatching { MarmotGroupState.fromExtensions(extensions) }.getOrNull()
+        return when {
+            marmotState == null || !marmotState.isCurrentProfile -> PersistedMlsRoomClassification.LEGACY_PROFILE
+            marmotState.isDisbanded -> PersistedMlsRoomClassification.DISBANDED
+            AccountDevicesV1.isRequired(extensions) -> PersistedMlsRoomClassification.ACCOUNT_DEVICES_ENABLED
+            else -> PersistedMlsRoomClassification.ACCOUNT_DEVICES_NOT_ENABLED
+        }
+    }
+
+    private fun resolveUnsyncedRoomTitle(local: LocalChatRoom): Pair<String, Boolean> {
+        val room = local.chatRoom
+        val subject = room.subject
+        if (!subject.isNullOrBlank()) {
+            return subject to local.isNotesToSelf
+        }
+        if (local.isNotesToSelf) {
+            return "" to true
+        }
+        val participantTitle = local.accountParticipants
+            .filter { !it.participant.participantPublicKey.equals(room.userPublicKey, ignoreCase = true) }
+            .joinToString(", ") { participant ->
+                participant.profile?.humanReadableNameOrPubkey()
+                    ?: participant.participant.participantPublicKey.take(12)
+            }
+        return if (participantTitle.isNotBlank()) {
+            participantTitle to false
+        } else {
+            room.id.take(12) to false
+        }
+    }
+
+    private suspend fun buildChatSyncSummaryLocked(
+        deviceGroupId: HexKey?,
+        trustedDeviceGroupId: HexKey?,
+        isLinked: Boolean,
+        previousSummary: DeviceChatSyncSummary,
+    ): DeviceChatSyncSummary = withContext(Dispatchers.Default) {
+        val remaining = if (isLinked) groups.remainingExpectedChats()?.coerceAtLeast(0L) else null
+        val rooms = try {
+            beforeReadChatRoomsForSummaryHookForTest?.invoke()
+            database.chatRoomDao().getChatRoomListByUserPublicKey(manager.signer.pubKey.lowercase())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+            throw e
+        } catch (t: Throwable) {
+            logger.w("Failed to read chat rooms for chat sync summary; retaining prior summary: ${t.message}", t)
+            return@withContext previousSummary.copy(remainingExpectedChats = remaining)
+        }
+        val knownDeviceGroupIds = listOfNotNull(deviceGroupId, trustedDeviceGroupId)
         var syncedCount = 0
         val unsynced = mutableListOf<UnsyncedChatSyncItem>()
+        val seenPersistedRoomIds = HashSet<String>()
         for (local in rooms) {
             val room = local.chatRoom
-            if (deviceGroupId != null && (
-                room.id.equals(deviceGroupId, ignoreCase = true) ||
-                    local.routingIds.any { it.equals(deviceGroupId, ignoreCase = true) }
-                )
+            if (knownDeviceGroupIds.any { id ->
+                room.id.equals(id, ignoreCase = true) ||
+                    local.routingIds.any { it.equals(id, ignoreCase = true) }
+                }
             ) {
                 continue
             }
-            val title = room.subject?.takeIf { it.isNotBlank() } ?: room.id.take(12)
-            when {
-                room.deletedAt != null || room.leftGroupAt != null -> {
-                    unsynced += UnsyncedChatSyncItem(room.id, title, UnsyncedChatReason.CLOSED_OR_LEFT)
-                }
-                room.mlsGroupState == null -> {
-                    unsynced += UnsyncedChatSyncItem(room.id, title, UnsyncedChatReason.NON_MLS_NIP17)
-                }
-                else -> {
-                    val extensions = manager.groupManager.getGroup(local.routingId)?.view()?.extensions
-                        ?: runCatching {
+            val mlsClassification = if (room.mlsGroupState != null) {
+                val liveExtensions = manager.groupManager.getGroup(local.routingId)?.view()?.extensions
+                if (liveExtensions != null) {
+                    chatSyncDecodedCache.remove(room.id)
+                    classifyMlsExtensions(liveExtensions)
+                } else {
+                    seenPersistedRoomIds += room.id
+                    val stateHashHex = HistoryDelivery.hash(room.mlsGroupState.encodeToByteArray()).toHexKey()
+                    val cached = chatSyncDecodedCache[room.id]
+                    if (cached != null && cached.stateHashHex == stateHashHex) {
+                        cached.classification
+                    } else {
+                        val decodedExtensions = runCatching {
                             MlsGroupState.decodeTls(room.mlsGroupState.hexToByteArray()).groupContext.extensions
                         }.getOrNull()
-                    val marmotState = extensions?.let { runCatching { MarmotGroupState.fromExtensions(it) }.getOrNull() }
-                    when {
-                        extensions == null || marmotState == null || !marmotState.isCurrentProfile -> {
-                            unsynced += UnsyncedChatSyncItem(room.id, title, UnsyncedChatReason.LEGACY_PROFILE)
+                        val computed = if (decodedExtensions != null) {
+                            classifyMlsExtensions(decodedExtensions)
+                        } else {
+                            PersistedMlsRoomClassification.LEGACY_PROFILE
                         }
-                        marmotState.isDisbanded -> {
-                            unsynced += UnsyncedChatSyncItem(room.id, title, UnsyncedChatReason.CLOSED_OR_LEFT)
-                        }
-                        AccountDevicesV1.isRequired(extensions) -> syncedCount++
-                        else -> {
-                            unsynced += UnsyncedChatSyncItem(
-                                room.id,
-                                title,
-                                UnsyncedChatReason.ACCOUNT_DEVICES_NOT_ENABLED,
-                            )
-                        }
+                        chatSyncDecodedCache[room.id] = CachedRoomMlsState(stateHashHex, computed)
+                        computed
                     }
+                }
+            } else {
+                null
+            }
+            if (mlsClassification == PersistedMlsRoomClassification.DEVICE_GROUP) {
+                continue
+            }
+            when {
+                room.leftGroupAt != null -> {
+                    val (title, isNotesToSelf) = resolveUnsyncedRoomTitle(local)
+                    unsynced += UnsyncedChatSyncItem(room.id, title, UnsyncedChatReason.CLOSED_OR_LEFT, isNotesToSelf)
+                }
+                room.mlsGroupState == null -> {
+                    val (title, isNotesToSelf) = resolveUnsyncedRoomTitle(local)
+                    unsynced += UnsyncedChatSyncItem(room.id, title, UnsyncedChatReason.NON_MLS_NIP17, isNotesToSelf)
+                }
+                mlsClassification == PersistedMlsRoomClassification.LEGACY_PROFILE -> {
+                    val (title, isNotesToSelf) = resolveUnsyncedRoomTitle(local)
+                    unsynced += UnsyncedChatSyncItem(room.id, title, UnsyncedChatReason.LEGACY_PROFILE, isNotesToSelf)
+                }
+                mlsClassification == PersistedMlsRoomClassification.DISBANDED -> {
+                    val (title, isNotesToSelf) = resolveUnsyncedRoomTitle(local)
+                    unsynced += UnsyncedChatSyncItem(room.id, title, UnsyncedChatReason.CLOSED_OR_LEFT, isNotesToSelf)
+                }
+                mlsClassification == PersistedMlsRoomClassification.ACCOUNT_DEVICES_ENABLED -> syncedCount++
+                else -> {
+                    val (title, isNotesToSelf) = resolveUnsyncedRoomTitle(local)
+                    unsynced += UnsyncedChatSyncItem(
+                        room.id,
+                        title,
+                        UnsyncedChatReason.ACCOUNT_DEVICES_NOT_ENABLED,
+                        isNotesToSelf,
+                    )
                 }
             }
         }
-        val remaining = if (isLinked) groups.remainingExpectedChats()?.coerceAtLeast(0L) else null
-        return DeviceChatSyncSummary(
+        chatSyncDecodedCache.keys.retainAll(seenPersistedRoomIds)
+        DeviceChatSyncSummary(
             syncedChatCount = syncedCount,
             remainingExpectedChats = remaining,
             unsyncedChats = unsynced,
@@ -3987,7 +4085,12 @@ class DeviceGroupRouter(
             val resolvedNewDevicePhase = resolveNewDevicePhaseLocked(trust, deviceGroupId, firstCommitDue, lifecycle, now)
             newDevicePhase = resolvedNewDevicePhase
             val historyStatus = computeHistoryStatusLocked(hadRecoveryError = historyRecoveryError)
-            val chatSyncSummary = buildChatSyncSummaryLocked(deviceGroupId, fullyLinked)
+            val chatSyncSummary = buildChatSyncSummaryLocked(
+                deviceGroupId = deviceGroupId,
+                trustedDeviceGroupId = trust.trustedNostrGroupId,
+                isLinked = fullyLinked,
+                previousSummary = previous.chatSyncSummary,
+            )
             _state.value = DeviceGroupSnapshot(
                 ownerPublicKey = manager.signer.pubKey,
                 ownSlot = trust.ownSlot,
@@ -4010,6 +4113,8 @@ class DeviceGroupRouter(
             }
             true
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
             throw e
         } catch (t: Throwable) {
             logger.w("Device-group state read failed; retaining prior state: ${t.message}", t)

@@ -564,10 +564,52 @@ class DevicesScreensJvmTest {
                 }
             }
             onNodeWithTag(UiTestTags.DEVICE_CHAT_SYNC_CARD).performScrollTo().assertIsDisplayed()
-            onNodeWithText("No compatible chats synced yet").assertIsDisplayed()
+            onNodeWithText("No chats enabled for multi-device sync yet").assertIsDisplayed()
             onNodeWithText("Waiting for 1 more compatible chat from your other device…").assertIsDisplayed()
 
-            // 3. Linked state with plural synced chats, plural remaining, and all 4 unsynced reasons
+            // 3. Linked state with singular enabled chat and Notes to self
+            val singularSummaryState = singleRemainingState.copy(
+                snapshot = singleRemainingState.snapshot!!.copy(
+                    chatSyncSummary = DeviceChatSyncSummary(
+                        syncedChatCount = 1,
+                        remainingExpectedChats = 0L,
+                        unsyncedChats = listOf(
+                            UnsyncedChatSyncItem(
+                                chatRoomId = "notes",
+                                name = "",
+                                reason = UnsyncedChatReason.NON_MLS_NIP17,
+                                isNotesToSelf = true,
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            setContent {
+                GizaTheme {
+                    DevicesScreenContent(
+                        uiState = singularSummaryState,
+                        onToggleOptIn = {},
+                        onRetryRefresh = {},
+                        onOpenLinkDevice = {},
+                        onOpenIncomingRequest = {},
+                        onDeclineIncomingRequest = {},
+                        onDismissIncomingRequest = {},
+                        onSelectDevice = {},
+                        onRenameDevice = { _, _ -> },
+                        onSetKeepWhileInactive = { _, _ -> },
+                        onRemoveDevice = { _, _, _ -> },
+                        onCompleteLocalUnlink = {},
+                        onClearFeedback = {},
+                        onNavigateBack = {},
+                        nowSeconds = { 1_700_001_000L },
+                    )
+                }
+            }
+            onNodeWithTag(UiTestTags.DEVICE_CHAT_SYNC_CARD).performScrollTo().assertIsDisplayed()
+            onNodeWithText("1 chat enabled for multi-device sync").assertIsDisplayed()
+            onNodeWithText("Notes to self — NIP-17 chat").assertIsDisplayed()
+
+            // 4. Linked state with plural enabled chats, plural remaining, and all 4 unsynced reasons
             val fullSummaryState = DevicesUIState(
                 profilePublicKey = owner,
                 isEligibleForDeviceGroups = true,
@@ -613,7 +655,7 @@ class DevicesScreensJvmTest {
             }
             onNodeWithTag(UiTestTags.DEVICE_CHAT_SYNC_CARD).performScrollTo().assertIsDisplayed()
             onNodeWithText("Chat sync").assertIsDisplayed()
-            onNodeWithText("2 compatible chats synced across your linked devices").assertIsDisplayed()
+            onNodeWithText("2 chats enabled for multi-device sync").assertIsDisplayed()
             onNodeWithText("Waiting for 3 more compatible chats from your other device…").assertIsDisplayed()
             onNodeWithText("Old Group — Legacy Marmot profile").assertIsDisplayed()
             onNodeWithText("Team Room — Multi-device sync not enabled by an admin").assertIsDisplayed()
@@ -801,5 +843,212 @@ class DevicesScreensJvmTest {
             }
             onNodeWithText("Bring chat history").performClick()
             assertEquals(0, disabledClickCount)
+
+            // 5. Bring chat history switch disabled for BEING_REMOVED and actionInProgress
+            val removingDevice = thisDevice.copy(status = DeviceRosterStatus.BEING_REMOVED)
+            setContent {
+                GizaTheme {
+                    DevicesScreenContent(
+                        uiState = idleState.copy(
+                            snapshot = idleState.snapshot!!.copy(
+                                thisDevice = null,
+                                beingRemovedDevices = listOf(removingDevice),
+                            ),
+                        ),
+                        onToggleOptIn = {},
+                        onRetryRefresh = {},
+                        onOpenLinkDevice = {},
+                        onOpenIncomingRequest = {},
+                        onDeclineIncomingRequest = {},
+                        onDismissIncomingRequest = {},
+                        onSelectDevice = {},
+                        onRenameDevice = { _, _ -> },
+                        onSetKeepWhileInactive = { _, _ -> },
+                        onSetBringHistory = { _, _ -> disabledClickCount++ },
+                        onRemoveDevice = { _, _, _ -> },
+                        onCompleteLocalUnlink = {},
+                        onClearFeedback = {},
+                        onNavigateBack = {},
+                        nowSeconds = { 1_700_001_000L },
+                    )
+                }
+            }
+            onNodeWithText("Bring chat history").performClick()
+            assertEquals(0, disabledClickCount)
+
+            setContent {
+                GizaTheme {
+                    DevicesScreenContent(
+                        uiState = idleState.copy(actionInProgress = true),
+                        onToggleOptIn = {},
+                        onRetryRefresh = {},
+                        onOpenLinkDevice = {},
+                        onOpenIncomingRequest = {},
+                        onDeclineIncomingRequest = {},
+                        onDismissIncomingRequest = {},
+                        onSelectDevice = {},
+                        onRenameDevice = { _, _ -> },
+                        onSetKeepWhileInactive = { _, _ -> },
+                        onSetBringHistory = { _, _ -> disabledClickCount++ },
+                        onRemoveDevice = { _, _, _ -> },
+                        onCompleteLocalUnlink = {},
+                        onClearFeedback = {},
+                        onNavigateBack = {},
+                        nowSeconds = { 1_700_001_000L },
+                    )
+                }
+            }
+            onNodeWithText("Bring chat history").performClick()
+            assertEquals(0, disabledClickCount)
+
+            // 6. Retry button disabled when actionInProgress = true
+            var disabledRetryClicks = 0
+            setContent {
+                GizaTheme {
+                    DevicesScreenContent(
+                        uiState = errorPluralState.copy(actionInProgress = true),
+                        onToggleOptIn = {},
+                        onRetryRefresh = { disabledRetryClicks++ },
+                        onOpenLinkDevice = {},
+                        onOpenIncomingRequest = {},
+                        onDeclineIncomingRequest = {},
+                        onDismissIncomingRequest = {},
+                        onSelectDevice = {},
+                        onRenameDevice = { _, _ -> },
+                        onSetKeepWhileInactive = { _, _ -> },
+                        onSetBringHistory = { _, _ -> },
+                        onRemoveDevice = { _, _, _ -> },
+                        onCompleteLocalUnlink = {},
+                        onClearFeedback = {},
+                        onNavigateBack = {},
+                        nowSeconds = { 1_700_001_000L },
+                    )
+                }
+            }
+            onNodeWithTag(UiTestTags.DEVICE_HISTORY_SYNC_RETRY_BUTTON).performScrollTo().performClick()
+            assertEquals(0, disabledRetryClicks)
+
+            // 7. Non-STABLE / non-linked visibility rules for HistorySyncStatusCard
+            val nonLinkedPendingError = idleState.copy(
+                selectedDeviceSlot = null,
+                snapshot = idleState.snapshot!!.copy(
+                    isLinked = false,
+                    isFirstCommitPending = true,
+                    historyStatus = DeviceGroupHistoryStatus(hasRecoveryError = true),
+                ),
+            )
+            setContent {
+                GizaTheme {
+                    DevicesScreenContent(
+                        uiState = nonLinkedPendingError,
+                        onToggleOptIn = {},
+                        onRetryRefresh = { retryClicks++ },
+                        onOpenLinkDevice = {},
+                        onOpenIncomingRequest = {},
+                        onDeclineIncomingRequest = {},
+                        onDismissIncomingRequest = {},
+                        onSelectDevice = {},
+                        onRenameDevice = { _, _ -> },
+                        onSetKeepWhileInactive = { _, _ -> },
+                        onSetBringHistory = { _, _ -> },
+                        onRemoveDevice = { _, _, _ -> },
+                        onCompleteLocalUnlink = {},
+                        onClearFeedback = {},
+                        onNavigateBack = {},
+                        nowSeconds = { 1_700_001_000L },
+                    )
+                }
+            }
+            onNodeWithTag(UiTestTags.DEVICE_HISTORY_SYNC_CARD).performScrollTo().assertIsDisplayed()
+            onNodeWithTag(UiTestTags.DEVICE_HISTORY_SYNC_RETRY_BUTTON).performClick()
+            assertEquals(2, retryClicks)
+
+            val nonLinkedSyncing = nonLinkedPendingError.copy(
+                snapshot = nonLinkedPendingError.snapshot!!.copy(
+                    historyStatus = DeviceGroupHistoryStatus(owedHistoryCount = 1),
+                ),
+            )
+            setContent {
+                GizaTheme {
+                    DevicesScreenContent(
+                        uiState = nonLinkedSyncing,
+                        onToggleOptIn = {},
+                        onRetryRefresh = {},
+                        onOpenLinkDevice = {},
+                        onOpenIncomingRequest = {},
+                        onDeclineIncomingRequest = {},
+                        onDismissIncomingRequest = {},
+                        onSelectDevice = {},
+                        onRenameDevice = { _, _ -> },
+                        onSetKeepWhileInactive = { _, _ -> },
+                        onSetBringHistory = { _, _ -> },
+                        onRemoveDevice = { _, _, _ -> },
+                        onCompleteLocalUnlink = {},
+                        onClearFeedback = {},
+                        onNavigateBack = {},
+                        nowSeconds = { 1_700_001_000L },
+                    )
+                }
+            }
+            onNodeWithTag(UiTestTags.DEVICE_HISTORY_SYNC_CARD).performScrollTo().assertIsDisplayed()
+
+            val unlinkedWithError = nonLinkedPendingError.copy(
+                snapshot = nonLinkedPendingError.snapshot!!.copy(
+                    isUnlinked = true,
+                    isFirstCommitPending = false,
+                ),
+            )
+            setContent {
+                GizaTheme {
+                    DevicesScreenContent(
+                        uiState = unlinkedWithError,
+                        onToggleOptIn = {},
+                        onRetryRefresh = {},
+                        onOpenLinkDevice = {},
+                        onOpenIncomingRequest = {},
+                        onDeclineIncomingRequest = {},
+                        onDismissIncomingRequest = {},
+                        onSelectDevice = {},
+                        onRenameDevice = { _, _ -> },
+                        onSetKeepWhileInactive = { _, _ -> },
+                        onSetBringHistory = { _, _ -> },
+                        onRemoveDevice = { _, _, _ -> },
+                        onCompleteLocalUnlink = {},
+                        onClearFeedback = {},
+                        onNavigateBack = {},
+                        nowSeconds = { 1_700_001_000L },
+                    )
+                }
+            }
+            onNodeWithTag(UiTestTags.DEVICE_HISTORY_SYNC_CARD).assertDoesNotExist()
+
+            val nonLinkedIdle = nonLinkedPendingError.copy(
+                snapshot = nonLinkedPendingError.snapshot!!.copy(
+                    historyStatus = DeviceGroupHistoryStatus(),
+                ),
+            )
+            setContent {
+                GizaTheme {
+                    DevicesScreenContent(
+                        uiState = nonLinkedIdle,
+                        onToggleOptIn = {},
+                        onRetryRefresh = {},
+                        onOpenLinkDevice = {},
+                        onOpenIncomingRequest = {},
+                        onDeclineIncomingRequest = {},
+                        onDismissIncomingRequest = {},
+                        onSelectDevice = {},
+                        onRenameDevice = { _, _ -> },
+                        onSetKeepWhileInactive = { _, _ -> },
+                        onSetBringHistory = { _, _ -> },
+                        onRemoveDevice = { _, _, _ -> },
+                        onCompleteLocalUnlink = {},
+                        onClearFeedback = {},
+                        onNavigateBack = {},
+                        nowSeconds = { 1_700_001_000L },
+                    )
+                }
+            }
+            onNodeWithTag(UiTestTags.DEVICE_HISTORY_SYNC_CARD).assertDoesNotExist()
         }
 }
