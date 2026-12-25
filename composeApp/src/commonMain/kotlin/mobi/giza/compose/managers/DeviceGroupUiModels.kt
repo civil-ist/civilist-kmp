@@ -158,6 +158,28 @@ enum class DeviceGroupReadError {
     ENGINE_RETIRED,
 }
 
+/** Why an existing room cannot synchronize across linked devices. */
+enum class UnsyncedChatReason {
+    LEGACY_PROFILE,
+    ACCOUNT_DEVICES_NOT_ENABLED,
+    CLOSED_OR_LEFT,
+    NON_MLS_NIP17,
+}
+
+/** One unsynchronized room with an explicit user-facing explanation. */
+data class UnsyncedChatSyncItem(
+    val chatRoomId: String,
+    val name: String,
+    val reason: UnsyncedChatReason,
+)
+
+/** Truthful summary of ordinary chat synchronization for the active profile's device group. */
+data class DeviceChatSyncSummary(
+    val syncedChatCount: Int = 0,
+    val remainingExpectedChats: Long? = null,
+    val unsyncedChats: List<UnsyncedChatSyncItem> = emptyList(),
+)
+
 /** Honest snapshot of device-group canonical history sync state for one profile. */
 data class DeviceGroupHistoryStatus(
     val owedHistoryCount: Int = 0,
@@ -169,8 +191,11 @@ data class DeviceGroupHistoryStatus(
     val hasIncompleteHistory: Boolean
         get() = incompleteHistoryChatIds.isNotEmpty()
 
+    val isSyncing: Boolean
+        get() = owedHistoryCount > 0 || keptDeliveryCount > 0 || pendingOutboundDeliveryCount > 0
+
     val hasPendingWork: Boolean
-        get() = hasRecoveryError || owedHistoryCount > 0 || keptDeliveryCount > 0 || pendingOutboundDeliveryCount > 0
+        get() = hasRecoveryError || isSyncing
 }
 
 /** Immutable snapshot of device-group pairing and roster state for one profile. */
@@ -189,6 +214,7 @@ data class DeviceGroupSnapshot(
     val hasLoadedSuccessfully: Boolean = false,
     val readError: DeviceGroupReadError? = null,
     val historyStatus: DeviceGroupHistoryStatus = DeviceGroupHistoryStatus(),
+    val chatSyncSummary: DeviceChatSyncSummary = DeviceChatSyncSummary(),
 ) {
     val pendingIncomingRequestCount: Int
         get() = incomingRequests.count { it.isLive }

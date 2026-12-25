@@ -3,12 +3,14 @@ package mobi.giza.compose.managers
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.marmot.OutboundGroupEvent
+import com.vitorpamplona.marmot.appComponents.AccountDevicesV1
 import com.vitorpamplona.marmot.appComponents.DeviceEntryV1
 import com.vitorpamplona.marmot.appComponents.DeviceRosterUpdateV1
 import com.vitorpamplona.marmot.appComponents.DeviceRosterV1
 import com.vitorpamplona.marmot.appComponents.DeviceStatusV1
 import com.vitorpamplona.marmot.appComponents.DeviceTagV1
 import com.vitorpamplona.marmot.appComponents.EncryptedMediaV2
+import com.vitorpamplona.marmot.appComponents.MarmotGroupState
 import com.vitorpamplona.marmot.appComponents.RosterOperationV1
 import com.vitorpamplona.marmot.appComponents.accountIdentityProof.AccountPqSeedUnavailableException
 import com.vitorpamplona.marmot.appComponents.accountIdentityProof.PeerPqKeyUnconfirmedException
@@ -950,7 +952,7 @@ class DeviceGroupRouter(
     /** Toggles `bringHistory` for [slot] via a roster update Commit. */
     suspend fun setBringHistory(slot: HexKey, bringHistory: Boolean): Boolean {
         engine.ensureRestored()
-        return mutex.withLock {
+        val (result, shouldFlushOutbox) = mutex.withLock {
             check(engine.isActive) { "The profile's Marmot engine has been retired" }
             val nostrId = groups.deviceGroupNostrId() ?: error("No trusted device group")
             check(engine.gate.canPrepareLocalCommit(nostrId)) {
@@ -965,7 +967,7 @@ class DeviceGroupRouter(
             }
             if (nextSettings == entry.settings) {
                 refreshSnapshotLocked()
-                return@withLock true
+                return@withLock true to false
             }
             val renameId = RandomInstance.bytes(DeviceRosterV1.RENAME_ID_SIZE).toHexKey()
             val updated = entry.copy(settings = nextSettings, renameId = renameId)
@@ -975,8 +977,12 @@ class DeviceGroupRouter(
                 groups.applyStaged(MarmotDeviceGroupManager.Staged(nostrId, staged))
             }
             refreshSnapshotLocked()
-            applied.event != null
+            (applied.event != null) to groups.peekOutbox().isNotEmpty()
         }
+        if (shouldFlushOutbox) {
+            flushDeviceGroupOutboxInternal()
+        }
+        return result
     }
 
     /** Removes a sibling device from the device group (Phase 2: roster/device-group removal only). */
@@ -3856,6 +3862,60 @@ class DeviceGroupRouter(
         private const val MAX_OVERFLOW_BUNDLE_CIPHERTEXT = 8L * 1024L * 1024L + 16L
     }
 
+    private suspend fun buildChatSyncSummaryLocked(deviceGroupId: HexKey?, isLinked: Boolean): DeviceChatSyncSummary {
+        val rooms = database.chatRoomDao().getChatRoomListByUserPublicKey(manager.signer.pubKey.lowercase())
+        var syncedCount = 0
+        val unsynced = mutableListOf<UnsyncedChatSyncItem>()
+        for (local in rooms) {
+            val room = local.chatRoom
+            if (deviceGroupId != null && (
+                room.id.equals(deviceGroupId, ignoreCase = true) ||
+                    local.routingIds.any { it.equals(deviceGroupId, ignoreCase = true) }
+                )
+            ) {
+                continue
+            }
+            val title = room.subject?.takeIf { it.isNotBlank() } ?: room.id.take(12)
+            when {
+                room.deletedAt != null || room.leftGroupAt != null -> {
+                    unsynced += UnsyncedChatSyncItem(room.id, title, UnsyncedChatReason.CLOSED_OR_LEFT)
+                }
+                room.mlsGroupState == null -> {
+                    unsynced += UnsyncedChatSyncItem(room.id, title, UnsyncedChatReason.NON_MLS_NIP17)
+                }
+                else -> {
+                    val extensions = manager.groupManager.getGroup(local.routingId)?.view()?.extensions
+                        ?: runCatching {
+                            MlsGroupState.decodeTls(room.mlsGroupState.hexToByteArray()).groupContext.extensions
+                        }.getOrNull()
+                    val marmotState = extensions?.let { runCatching { MarmotGroupState.fromExtensions(it) }.getOrNull() }
+                    when {
+                        extensions == null || marmotState == null || !marmotState.isCurrentProfile -> {
+                            unsynced += UnsyncedChatSyncItem(room.id, title, UnsyncedChatReason.LEGACY_PROFILE)
+                        }
+                        marmotState.isDisbanded -> {
+                            unsynced += UnsyncedChatSyncItem(room.id, title, UnsyncedChatReason.CLOSED_OR_LEFT)
+                        }
+                        AccountDevicesV1.isRequired(extensions) -> syncedCount++
+                        else -> {
+                            unsynced += UnsyncedChatSyncItem(
+                                room.id,
+                                title,
+                                UnsyncedChatReason.ACCOUNT_DEVICES_NOT_ENABLED,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        val remaining = if (isLinked) groups.remainingExpectedChats()?.coerceAtLeast(0L) else null
+        return DeviceChatSyncSummary(
+            syncedChatCount = syncedCount,
+            remainingExpectedChats = remaining,
+            unsyncedChats = unsynced,
+        )
+    }
+
     private suspend fun refreshSnapshotLocked(historyRecoveryError: Boolean = false): Boolean {
         val previous = _state.value
         return try {
@@ -3927,6 +3987,7 @@ class DeviceGroupRouter(
             val resolvedNewDevicePhase = resolveNewDevicePhaseLocked(trust, deviceGroupId, firstCommitDue, lifecycle, now)
             newDevicePhase = resolvedNewDevicePhase
             val historyStatus = computeHistoryStatusLocked(hadRecoveryError = historyRecoveryError)
+            val chatSyncSummary = buildChatSyncSummaryLocked(deviceGroupId, fullyLinked)
             _state.value = DeviceGroupSnapshot(
                 ownerPublicKey = manager.signer.pubKey,
                 ownSlot = trust.ownSlot,
@@ -3942,6 +4003,7 @@ class DeviceGroupRouter(
                 hasLoadedSuccessfully = true,
                 readError = null,
                 historyStatus = historyStatus,
+                chatSyncSummary = chatSyncSummary,
             )
             if (manager.inboundProcessor.openConvergencePasses().isNotEmpty()) {
                 engine.settleLater()
