@@ -54,7 +54,7 @@ class MediaTransferEngine(
     /** Whose engine this is: only signals opened for it are answered. */
     private val me: HexKey = signer.pubKey
 
-    private val router = PeerSignalRouter(selfPublicKey = me)
+    private val router = PeerSignalRouter()
     private val relay = NostrPeerSignalRelay(signer, router, publisher, now, currentMembers)
     private val tracker = LoopbackTracker(relay)
     private val mutex = Mutex()

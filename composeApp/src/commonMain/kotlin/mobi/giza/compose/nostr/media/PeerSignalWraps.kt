@@ -100,10 +100,7 @@ object PeerSignalWraps {
 class PeerSignalRouter(
     private val askOthersAfterSeconds: Long = ASK_OTHERS_AFTER_SECONDS,
     private val othersPerRound: Int = OTHERS_PER_ROUND,
-    selfPublicKey: HexKey? = null,
 ) {
-    private val selfKey = selfPublicKey?.lowercase()
-
     private class Torrent(val chatRoomId: String, val sender: HexKey, val others: List<HexKey>, val registeredAt: Long) {
         var nextOther = 0
     }
@@ -177,7 +174,7 @@ class PeerSignalRouter(
         val otherIndex = if (senderIn) indexInRound - 1 else indexInRound
         if (otherIndex < 0) return torrent.sender
         if (now - torrent.registeredAt < askOthersAfterSeconds || otherIndex >= othersPerRound) return null
-        val others = torrent.others.filter { stillIn(it) && (selfKey == null || it != selfKey) }
+        val others = torrent.others.filter(stillIn)
         if (others.isEmpty()) return null
         return others[torrent.nextOther % others.size].also { torrent.nextOther++ }
     }

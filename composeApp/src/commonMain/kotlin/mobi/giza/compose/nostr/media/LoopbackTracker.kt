@@ -14,11 +14,12 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -82,6 +83,7 @@ class LoopbackTracker(
     private val announcers = mutableMapOf<String, DefaultWebSocketServerSession>()
 
     private var server: EmbeddedServer<*, *>? = null
+    private var dispatchJob: CompletableJob? = null
     private var dispatchScope: CoroutineScope? = null
 
     /** The URL to add to every torrent, once [start] has bound it. */
@@ -90,7 +92,6 @@ class LoopbackTracker(
 
     suspend fun start(): String {
         url?.let { return it }
-        dispatchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val started = embeddedServer(CIO, host = LOOPBACK, port = 0) {
             // Only libtorrent talks here, behind a secret path, but nothing it sends is large: an
             // announce with an SDP offer or two.
@@ -100,16 +101,21 @@ class LoopbackTracker(
             }
         }.startSuspend(wait = false)
         val port = started.engine.resolvedConnectors().first().port
+        val job = SupervisorJob()
+        dispatchJob = job
+        dispatchScope = CoroutineScope(job + Dispatchers.IO)
         server = started
         return "ws://$LOOPBACK:$port$path".also { url = it }
     }
 
     suspend fun stop() {
-        dispatchScope?.cancel()
-        dispatchScope = null
         server?.stopSuspend(gracePeriodMillis = 0, timeoutMillis = 1_000)
         server = null
         url = null
+        val job = dispatchJob
+        dispatchJob = null
+        dispatchScope = null
+        job?.cancelAndJoin()
         mutex.withLock { announcers.clear() }
     }
 
