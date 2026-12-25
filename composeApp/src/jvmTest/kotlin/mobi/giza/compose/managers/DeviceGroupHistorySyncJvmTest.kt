@@ -3686,4 +3686,63 @@ class DeviceGroupHistorySyncJvmTest {
         a.closeDb()
         b.closeDb()
     }
+
+    @Test
+    fun trustedReloadEnforcesFullStateParityHealsMissingSidecarAndRejectsIncompatibleSidecar() = runBlocking<Unit> {
+        val account = KeyPair()
+        val now = TimeUtils.now()
+        val a = HistoryDevice(account, now = now, bindDbEngine = true)
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+        val trustedId = requireNotNull(a.groups.deviceGroupNostrId())
+        val normalizedId = trustedId.lowercase()
+        val liveGroup = requireNotNull(a.manager.groupManager.getGroup(trustedId))
+
+        // 1) Internal MLS state divergence on cached live group (same header/ratchet, extra pending proposal):
+        //    restoreTrustedDeviceGroupLocked MUST detect encoded-state mismatch, evict, and reload clean durable state.
+        val cleanDurableStateBytes = requireNotNull(a.stores.mls.load(trustedId))
+        liveGroup.proposeSigningKeyRotation()
+        assertTrue(liveGroup.hasPendingProposals())
+        assertFalse(liveGroup.saveState().encodeTls().contentEquals(cleanDurableStateBytes))
+        val divergedReload = a.engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+            a.engine.restoreTrustedDeviceGroupLocked(trustedId)
+        }
+        assertEquals(MarmotEngine.DeviceGroupReloadResult.READY, divergedReload)
+        val repairedLiveGroup = requireNotNull(a.manager.groupManager.getGroup(trustedId))
+        assertFalse(repairedLiveGroup.hasPendingProposals())
+        assertTrue(repairedLiveGroup.saveState().encodeTls().contentEquals(cleanDurableStateBytes))
+
+        // 2) Missing durable senderRatchet sidecar when full MlsGroupState holds a valid own ratchet:
+        //    restoreTrustedDeviceGroupLocked MUST heal the missing sidecar atomically and return READY.
+        repairedLiveGroup.encrypt("seed-ratchet".encodeToByteArray())
+        val advancedStateBytes = repairedLiveGroup.saveState().encodeTls()
+        val expectedRatchetBytes = requireNotNull(repairedLiveGroup.exportOwnSenderRatchet()).encodeTls()
+        val stateDao = a.db.marmotDeviceGroupStateDao()
+        val existingRow = requireNotNull(stateDao.get(a.owner, normalizedId))
+        stateDao.upsert(existingRow.copy(state = advancedStateBytes, senderRatchet = null))
+        withContext(RoutedMlsGroupStateStore.InMemoryEvictionContext(trustedId)) {
+            a.manager.groupManager.removeGroupState(trustedId)
+        }
+        assertNull(a.stores.mls.loadSenderRatchet(trustedId))
+        val healedReload = a.engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+            a.engine.restoreTrustedDeviceGroupLocked(trustedId)
+        }
+        assertEquals(MarmotEngine.DeviceGroupReloadResult.READY, healedReload)
+        val healedSidecar = requireNotNull(a.stores.mls.loadSenderRatchet(trustedId))
+        assertTrue(healedSidecar.contentEquals(expectedRatchetBytes))
+
+        // 3) Incompatible durable senderRatchet sidecar ignored by marmot-kmp 3.8.0:
+        //    restoreTrustedDeviceGroupLocked MUST reject READY, evict the mismatched live group, and return RETRY_FAILED.
+        val validRatchet = requireNotNull(OwnSenderRatchet.decodeTlsOrNull(healedSidecar))
+        val incompatibleSidecar = validRatchet.copy(epoch = validRatchet.epoch + 99L).encodeTls()
+        stateDao.updateSenderRatchet(a.owner, normalizedId, incompatibleSidecar)
+        val incompatibleReload = a.engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+            a.engine.restoreTrustedDeviceGroupLocked(trustedId)
+        }
+        assertEquals(MarmotEngine.DeviceGroupReloadResult.RETRY_FAILED, incompatibleReload)
+        assertNull(a.manager.groupManager.getGroup(trustedId))
+
+        a.closeDb()
+        b.closeDb()
+    }
 }

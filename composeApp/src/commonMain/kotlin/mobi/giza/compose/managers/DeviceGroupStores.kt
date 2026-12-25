@@ -313,6 +313,30 @@ class DeviceGroupStores(
             database.marmotDeviceGroupStateDao().get(owner, nostrGroupId.lowercase())?.convergenceWindow
     }
 
+    /**
+     * Atomically fills a missing `senderRatchet` sidecar only when the durable `state` row still
+     * exists, matches [expectedStateBytes], and has `senderRatchet == null`.
+     */
+    internal suspend fun healMissingSenderRatchetIfStateMatches(
+        nostrGroupId: HexKey,
+        expectedStateBytes: ByteArray,
+        ratchetBytes: ByteArray,
+    ): Boolean {
+        checkActive()
+        if (OwnSenderRatchet.decodeTlsOrNull(ratchetBytes) == null) return false
+        val groupId = nostrGroupId.lowercase()
+        return database.withMonotonicStateAdvance {
+            val dao = database.marmotDeviceGroupStateDao()
+            val existing = dao.get(owner, groupId) ?: return@withMonotonicStateAdvance false
+            val existingState = existing.state ?: return@withMonotonicStateAdvance false
+            if (!existingState.contentEquals(expectedStateBytes) || existing.senderRatchet != null) {
+                return@withMonotonicStateAdvance false
+            }
+            dao.updateSenderRatchet(owner, groupId, ratchetBytes)
+            true
+        }
+    }
+
     val trust = object : DeviceGroupTrustStore {
         override suspend fun load(): DeviceGroupTrust? = loadBlob(TRUST)?.let { DeviceGroupTrust.decode(it) }
 

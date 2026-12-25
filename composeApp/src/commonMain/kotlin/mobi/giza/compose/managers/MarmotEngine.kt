@@ -1355,26 +1355,52 @@ class MarmotEngine(
         val targetId = store.listGroups().firstOrNull { it.equals(currentTrustedId, ignoreCase = true) }
             ?: currentTrustedId.lowercase()
 
+        fun nullableBytesEqual(a: ByteArray?, b: ByteArray?): Boolean = when {
+            a == null -> b == null
+            else -> b != null && a.contentEquals(b)
+        }
+
+        fun buildExpectedSnapshot(state: MlsGroupState, sidecarBytes: ByteArray?): Pair<ByteArray, ByteArray?>? {
+            val expectedGroup = MlsGroup.restore(state, MarmotGroupPolicy)
+            if (sidecarBytes != null) {
+                val sidecar = OwnSenderRatchet.decodeTlsOrNull(sidecarBytes) ?: return null
+                expectedGroup.restoreOwnSenderRatchet(sidecar)
+            }
+            return expectedGroup.saveState().encodeTls() to expectedGroup.exportOwnSenderRatchet()?.encodeTls()
+        }
+
+        suspend fun matchesExactSnapshot(
+            group: MlsGroup?,
+            expectedStateBytes: ByteArray,
+            expectedRatchetBytes: ByteArray?,
+            sidecarBytes: ByteArray?,
+            expectedRetainedCount: Int,
+        ): Boolean {
+            if (group == null) return false
+            if (expectedRetainedCount > 0 && groupManager.retainedExporterSecrets(targetId).size < expectedRetainedCount) {
+                return false
+            }
+            val liveStateBytes = group.saveState().encodeTls()
+            if (!liveStateBytes.contentEquals(expectedStateBytes)) return false
+            val liveRatchetBytes = group.exportOwnSenderRatchet()?.encodeTls()
+            return nullableBytesEqual(liveRatchetBytes, expectedRatchetBytes) &&
+                nullableBytesEqual(liveRatchetBytes, sidecarBytes)
+        }
+
         val durableStateBytes = store.load(targetId) ?: return DeviceGroupReloadResult.STALE_TARGET
         val durableState = MlsGroupState.decodeTls(durableStateBytes)
         val durableRatchetBytes = store.loadSenderRatchet(targetId)
+        val expectedRetainedCount = store.loadRetainedEpochs(targetId).size
+        val (expectedStateBytes, expectedRatchetBytes) =
+            buildExpectedSnapshot(durableState, durableRatchetBytes) ?: return DeviceGroupReloadResult.RETRY_FAILED
         val liveGroup = groupManager.getGroup(targetId)
-        val liveMatchesDurable = if (liveGroup == null) {
-            false
-        } else {
-            val liveState = liveGroup.saveState()
-            val liveRatchetBytes = liveGroup.exportOwnSenderRatchet()?.encodeTls()
-            val ratchetMatches = if (durableRatchetBytes == null) {
-                liveRatchetBytes == null
-            } else {
-                liveRatchetBytes != null && durableRatchetBytes.contentEquals(liveRatchetBytes)
-            }
-            liveGroup.epoch == durableState.groupContext.epoch &&
-                liveState.groupContext.groupId.contentEquals(durableState.groupContext.groupId) &&
-                liveState.groupContext.treeHash.contentEquals(durableState.groupContext.treeHash) &&
-                liveState.groupContext.confirmedTranscriptHash.contentEquals(durableState.groupContext.confirmedTranscriptHash) &&
-                ratchetMatches
-        }
+        val liveMatchesDurable = matchesExactSnapshot(
+            group = liveGroup,
+            expectedStateBytes = expectedStateBytes,
+            expectedRatchetBytes = expectedRatchetBytes,
+            sidecarBytes = durableRatchetBytes,
+            expectedRetainedCount = expectedRetainedCount,
+        )
 
         if (!liveMatchesDurable) {
             if (liveGroup != null) {
@@ -1385,8 +1411,41 @@ class MarmotEngine(
             restoreGroupFromStore(targetId)
         }
 
-        pendingConvergenceResetGroups += targetId.lowercase()
+        val postStateBytes = store.load(targetId) ?: return DeviceGroupReloadResult.STALE_TARGET
+        val postState = MlsGroupState.decodeTls(postStateBytes)
+        var postSidecarBytes = store.loadSenderRatchet(targetId)
+        val postRetainedCount = store.loadRetainedEpochs(targetId).size
+        val (postExpectedStateBytes, postExpectedRatchetBytes) =
+            buildExpectedSnapshot(postState, postSidecarBytes) ?: return DeviceGroupReloadResult.RETRY_FAILED
         val inOuterTx = database.useWriterConnection { it.inTransaction() }
+        val restoredGroup = groupManager.getGroup(targetId)
+        if (postSidecarBytes == null && postExpectedRatchetBytes != null && restoredGroup != null && !inOuterTx) {
+            val restoredStateMatches = restoredGroup.saveState().encodeTls().contentEquals(postExpectedStateBytes)
+            val restoredRatchetMatches =
+                restoredGroup.exportOwnSenderRatchet()?.encodeTls()?.contentEquals(postExpectedRatchetBytes) == true
+            if (restoredStateMatches && restoredRatchetMatches) {
+                if (stores.healMissingSenderRatchetIfStateMatches(targetId, postStateBytes, postExpectedRatchetBytes)) {
+                    postSidecarBytes = store.loadSenderRatchet(targetId)
+                }
+            }
+        }
+        val postParityOk = matchesExactSnapshot(
+            group = restoredGroup,
+            expectedStateBytes = postExpectedStateBytes,
+            expectedRatchetBytes = postExpectedRatchetBytes,
+            sidecarBytes = postSidecarBytes,
+            expectedRetainedCount = postRetainedCount,
+        )
+        if (!postParityOk) {
+            if (restoredGroup != null) {
+                withContext(NonCancellable + RoutedMlsGroupStateStore.InMemoryEvictionContext(targetId)) {
+                    groupManager.removeGroupState(targetId)
+                }
+            }
+            return DeviceGroupReloadResult.RETRY_FAILED
+        }
+
+        pendingConvergenceResetGroups += targetId.lowercase()
         val flushed = flushDeferredConvergenceResetIfSafeLocked(inOuterTx = inOuterTx)
         if (!flushed) {
             return DeviceGroupReloadResult.RETRY_FAILED
