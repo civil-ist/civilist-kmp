@@ -293,17 +293,20 @@ class MediaRuntime(
     }
 
     private suspend fun fetchHeld(engine: MediaTransferEngine, attachment: ChatAttachment, context: FetchContext) {
-            AttachmentFetcher(
-                seeder = engine,
-                fetchTorrent = { infoHash, dir, webSeeds -> engine.fetch(infoHash, dir, webSeeds, maxBytes = MediaLifetimes.AUTO_FETCH_MAX_CIPHERTEXT_BYTES) },
-                httpGet = ::httpGet,
-                readFile = ::readFile,
-                writeFile = ::writeFile,
-                directory = directory,
-                attachments = attachments,
-                now = now,
-                stopTorrent = { engine.stopTorrent(it, deleteFiles = true, preserveRetryProgress = true) },
-            ).fetch(attachment, context)
+        val state = AttachmentFetcher(
+            seeder = engine,
+            fetchTorrent = { infoHash, dir, webSeeds -> engine.fetch(infoHash, dir, webSeeds, maxBytes = MediaLifetimes.AUTO_FETCH_MAX_CIPHERTEXT_BYTES) },
+            httpGet = ::httpGet,
+            readFile = ::readFile,
+            writeFile = ::writeFile,
+            directory = directory,
+            attachments = attachments,
+            now = now,
+            stopTorrent = { engine.stopTorrent(it, deleteFiles = true, preserveRetryProgress = true) },
+        ).fetch(attachment, context)
+        if (state != ChatAttachment.State.AVAILABLE) {
+            logger.w { "Attachment fetch ended with state=$state infoHash=${attachment.infoHash?.take(8)}" }
+        }
     }
 
     /** Who sent it, who may talk about its torrent, what the group allows, and the keys to try. */

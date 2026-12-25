@@ -1,6 +1,7 @@
 package mobi.giza.compose.ui.composable.widgets.chat
 
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import mobi.giza.compose.nostr.media.rememberLocalNetworkPermission
 import mobi.giza.compose.ui.composable.widgets.EmptyState
 import mobi.giza.compose.resources.notes_to_self_empty
 import mobi.giza.compose.resources.could_not_save_to_notes_to_self
@@ -1107,11 +1108,15 @@ fun ChatTranscript(
                                                     // keyed as its reactions are: the inner event id, or the rumor's.
                                                     val messageAttachments = viewModel.attachmentsOf(localChatMessage)
                                                     if (messageAttachments.isNotEmpty()) {
+                                                        val localNetworkPermission = rememberLocalNetworkPermission()
                                                         MessageAttachments(
                                                             attachments = messageAttachments,
                                                             progress = viewModel.transferProgress,
                                                             read = viewModel::readAttachment,
-                                                            onRetry = viewModel::retryAttachment,
+                                                            onRetry = { attachment ->
+                                                                if (!localNetworkPermission.granted) localNetworkPermission.request()
+                                                                viewModel.retryAttachment(attachment)
+                                                            },
                                                             transfersRun = viewModel.canSendFiles,
                                                         )
                                                     }
