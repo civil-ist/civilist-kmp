@@ -249,6 +249,9 @@ fun CivilistNavHost(
             activeIdentityState = runtime.activeIdentity,
             remoteSignerPool = runtime.remoteSignerPool,
             identityTransition = runtime::transitionActiveIdentity,
+            beforeForgetIdentity = { publicKey ->
+                runtime.nostrRepository.prepareForgetLocalAccount(publicKey)
+            },
         )
     )
 

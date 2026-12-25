@@ -66,6 +66,21 @@ abstract class CivilistProductDatabase : RoomDatabase() {
     fun assetDao(): AssetDao = encryptedAssetDao
 
     /**
+     * Durably records intent to erase [owner]'s civil.ist product records before any credential,
+     * preference, or auxiliary table deletion begins. Safe to call repeatedly.
+     */
+    fun prepareForgetOwner(owner: HexKey) {
+        secretCipherHolder.recordPendingOwnerErasure(owner)
+    }
+
+    /**
+     * Durably records whole-database wipe intent before auxiliary table deletion begins.
+     */
+    fun prepareWipeData() {
+        secretCipherHolder.recordPendingWipeAll()
+    }
+
+    /**
      * Deletes every civil.ist product record owned by [owner] and runs verified WAL truncation +
      * `VACUUM` + WAL truncation.
      *
@@ -90,8 +105,8 @@ abstract class CivilistProductDatabase : RoomDatabase() {
                     setPendingWalScrubInTx(transactor, pending = false)
                 }
             }
-            secretCipherHolder.clearPendingOwnerErasures(setOf(owner))
-            secretCipherHolder.pendingMaintenance = secretCipherHolder.loadPendingOwnerErasures().isNotEmpty()
+            secretCipherHolder.clearPendingState(clearWipeAll = false, owners = setOf(owner))
+            secretCipherHolder.pendingMaintenance = !secretCipherHolder.loadPendingState().isEmpty
         }
     }
 
@@ -100,30 +115,14 @@ abstract class CivilistProductDatabase : RoomDatabase() {
      * `VACUUM` -> `PRAGMA wal_checkpoint(TRUNCATE)`.
      */
     suspend fun wipeData() {
-        secretCipherHolder.pendingMaintenance = true
+        secretCipherHolder.recordPendingWipeAll()
         secretCipherHolder.withMaintenanceLock {
+            val pendingBefore = secretCipherHolder.loadPendingState()
             useReaderConnection { }
             secretCipherHolder.requireCipher()
             useWriterConnection { transactor ->
                 transactor.immediateTransaction {
-                    transactor.usePrepared("PRAGMA defer_foreign_keys = ON") { it.step() }
-                    val tables = buildList {
-                        transactor.usePrepared(
-                            "SELECT `name` FROM `sqlite_master` " +
-                                "WHERE `type` = 'table' " +
-                                "AND `name` NOT LIKE 'sqlite_%' " +
-                                "AND `name` NOT LIKE 'room_%' " +
-                                "AND `name` != '${ProductDatabaseSecretCipherHolder.MAINTENANCE_TABLE}'",
-                        ) { stmt ->
-                            while (stmt.step()) {
-                                add(stmt.getText(0))
-                            }
-                        }
-                    }
-                    for (table in tables) {
-                        val escaped = table.replace("`", "``")
-                        transactor.usePrepared("DELETE FROM `$escaped`") { it.step() }
-                    }
+                    deleteAllProductTablesInTx(transactor)
                     setPendingWalScrubInTx(transactor, pending = true)
                 }
                 verifyWalTruncateAndVacuumUnderWriterLock(transactor)
@@ -131,28 +130,30 @@ abstract class CivilistProductDatabase : RoomDatabase() {
                     setPendingWalScrubInTx(transactor, pending = false)
                 }
             }
-            val pending = secretCipherHolder.loadPendingOwnerErasures()
-            if (pending.isNotEmpty()) {
-                secretCipherHolder.clearPendingOwnerErasures(pending)
-            }
-            secretCipherHolder.pendingMaintenance = false
+            secretCipherHolder.clearPendingState(clearWipeAll = true, owners = pendingBefore.owners)
+            secretCipherHolder.pendingMaintenance = !secretCipherHolder.loadPendingState().isEmpty
         }
     }
 
     internal suspend fun servicePendingMaintenance() {
+        // Check active writer transaction before taking maintenanceMutex so a DAO call inside a
+        // repository transaction never inverts the writer -> maintenanceMutex lock order.
+        val inActiveTx = useWriterConnection { transactor -> transactor.inTransaction() }
+        if (inActiveTx) return
+
         secretCipherHolder.withMaintenanceLock {
-            val pendingOwners = secretCipherHolder.loadPendingOwnerErasures()
+            val pending = secretCipherHolder.loadPendingState()
             useWriterConnection { transactor ->
-                if (transactor.inTransaction()) {
-                    throw DatabaseSecretKeyException(
-                        "Cannot run pending product database maintenance inside an active transaction",
-                    )
-                }
+                if (transactor.inTransaction()) return@useWriterConnection
                 var needsScrub = readPendingWalScrub(transactor)
-                if (pendingOwners.isNotEmpty()) {
+                if (!pending.isEmpty) {
                     transactor.immediateTransaction {
-                        for (owner in pendingOwners) {
-                            deleteOwnerInTx(transactor, owner)
+                        if (pending.wipeAll) {
+                            deleteAllProductTablesInTx(transactor)
+                        } else {
+                            for (owner in pending.owners) {
+                                deleteOwnerInTx(transactor, owner)
+                            }
                         }
                         setPendingWalScrubInTx(transactor, pending = true)
                     }
@@ -165,10 +166,31 @@ abstract class CivilistProductDatabase : RoomDatabase() {
                     }
                 }
             }
-            if (pendingOwners.isNotEmpty()) {
-                secretCipherHolder.clearPendingOwnerErasures(pendingOwners)
+            if (!pending.isEmpty) {
+                secretCipherHolder.clearPendingState(clearWipeAll = pending.wipeAll, owners = pending.owners)
             }
-            secretCipherHolder.pendingMaintenance = secretCipherHolder.loadPendingOwnerErasures().isNotEmpty()
+            secretCipherHolder.pendingMaintenance = !secretCipherHolder.loadPendingState().isEmpty
+        }
+    }
+
+    private suspend fun deleteAllProductTablesInTx(transactor: Transactor) {
+        transactor.usePrepared("PRAGMA defer_foreign_keys = ON") { it.step() }
+        val tables = buildList {
+            transactor.usePrepared(
+                "SELECT `name` FROM `sqlite_master` " +
+                    "WHERE `type` = 'table' " +
+                    "AND `name` NOT LIKE 'sqlite_%' " +
+                    "AND `name` NOT LIKE 'room_%' " +
+                    "AND `name` != '${ProductDatabaseSecretCipherHolder.MAINTENANCE_TABLE}'",
+            ) { stmt ->
+                while (stmt.step()) {
+                    add(stmt.getText(0))
+                }
+            }
+        }
+        for (table in tables) {
+            val escaped = table.replace("`", "``")
+            transactor.usePrepared("DELETE FROM `$escaped`") { it.step() }
         }
     }
 

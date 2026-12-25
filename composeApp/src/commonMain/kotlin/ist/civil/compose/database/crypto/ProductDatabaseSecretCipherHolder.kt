@@ -28,6 +28,7 @@ class ProductDatabaseSecretCipherHolder(
     private val initMutex = Mutex()
     private val maintenanceMutex = Mutex()
     private val ephemeralPendingOwners = mutableSetOf<HexKey>()
+    private var ephemeralPendingWipeAll: Boolean = false
 
     @Volatile
     private var cipher: DatabaseSecretCipher? = null
@@ -65,7 +66,7 @@ class ProductDatabaseSecretCipherHolder(
                         loaded.fill(0)
                     }
                 }
-                if (PendingProductErasureStore.loadPendingOwners(keySource.directory).isNotEmpty()) {
+                if (!PendingProductErasureStore.loadPendingState(keySource.directory).isEmpty) {
                     pendingMaintenance = true
                 }
             }
@@ -85,25 +86,49 @@ class ProductDatabaseSecretCipherHolder(
         pendingMaintenance = true
     }
 
-    internal fun loadPendingOwnerErasures(): Set<HexKey> =
+    internal fun recordPendingWipeAll() {
         when (keySource) {
             is DatabaseSecretKeySource.PlatformKeyStore ->
-                PendingProductErasureStore.loadPendingOwners(keySource.directory)
+                PendingProductErasureStore.recordPendingWipeAll(keySource.directory)
             is DatabaseSecretKeySource.EphemeralForInMemory,
             is DatabaseSecretKeySource.EphemeralForTest,
-            -> ephemeralPendingOwners.toSet()
+            -> ephemeralPendingWipeAll = true
+        }
+        pendingMaintenance = true
+    }
+
+    internal fun loadPendingState(): PendingProductErasureStore.PendingErasureState =
+        when (keySource) {
+            is DatabaseSecretKeySource.PlatformKeyStore ->
+                PendingProductErasureStore.loadPendingState(keySource.directory)
+            is DatabaseSecretKeySource.EphemeralForInMemory,
+            is DatabaseSecretKeySource.EphemeralForTest,
+            -> PendingProductErasureStore.PendingErasureState(
+                wipeAll = ephemeralPendingWipeAll,
+                owners = ephemeralPendingOwners.toSet(),
+            )
         }
 
-    internal fun clearPendingOwnerErasures(owners: Set<HexKey>) {
-        if (owners.isEmpty()) return
+    internal fun loadPendingOwnerErasures(): Set<HexKey> = loadPendingState().owners
+
+    internal fun clearPendingState(clearWipeAll: Boolean, owners: Set<HexKey> = emptySet()) {
+        if (!clearWipeAll && owners.isEmpty()) return
         when (keySource) {
             is DatabaseSecretKeySource.PlatformKeyStore ->
-                PendingProductErasureStore.clearPendingOwners(keySource.directory, owners)
+                PendingProductErasureStore.clearPendingState(keySource.directory, clearWipeAll, owners)
             is DatabaseSecretKeySource.EphemeralForInMemory,
             is DatabaseSecretKeySource.EphemeralForTest,
-            -> ephemeralPendingOwners.removeAll(owners.map { it.trim().lowercase() }.toSet())
+            -> {
+                if (clearWipeAll) {
+                    ephemeralPendingWipeAll = false
+                }
+                ephemeralPendingOwners.removeAll(owners.map { it.trim().lowercase() }.toSet())
+            }
         }
     }
+
+    internal fun clearPendingOwnerErasures(owners: Set<HexKey>) =
+        clearPendingState(clearWipeAll = false, owners = owners)
 
     /**
      * Ensures [onDatabaseOpen] (and any deferred owner erasure or WAL+VACUUM scrub) has completed
@@ -126,6 +151,7 @@ class ProductDatabaseSecretCipherHolder(
         initialized = false
         pendingMaintenance = false
         loadedDekFingerprint = null
+        ephemeralPendingWipeAll = false
         ephemeralPendingOwners.clear()
         cipher?.destroy()
         cipher = null
@@ -211,9 +237,9 @@ class ProductDatabaseSecretCipherHolder(
                         freshDek.fill(0)
                     }
                     stampApplicationId(connection)
-                    val pendingOwners = loadPendingOwnerErasures()
-                    if (pendingOwners.isNotEmpty()) {
-                        clearPendingOwnerErasures(pendingOwners)
+                    val pending = loadPendingState()
+                    if (!pending.isEmpty) {
+                        clearPendingState(clearWipeAll = pending.wipeAll, owners = pending.owners)
                     }
                     pendingMaintenance = false
                 }
@@ -230,13 +256,17 @@ class ProductDatabaseSecretCipherHolder(
     }
 
     private fun servicePendingMaintenanceOnOpen(connection: SQLiteConnection) {
-        val pendingOwners = loadPendingOwnerErasures()
+        val pending = loadPendingState()
         var needsScrub = readPendingWalScrub(connection)
-        if (pendingOwners.isNotEmpty()) {
+        if (!pending.isEmpty) {
             connection.execSQL("BEGIN IMMEDIATE")
             try {
-                for (owner in pendingOwners) {
-                    deleteOwnerRows(connection, owner)
+                if (pending.wipeAll) {
+                    deleteAllProductTables(connection)
+                } else {
+                    for (owner in pending.owners) {
+                        deleteOwnerRows(connection, owner)
+                    }
                 }
                 setPendingWalScrub(connection, pending = true)
                 connection.execSQL("COMMIT")
@@ -250,15 +280,36 @@ class ProductDatabaseSecretCipherHolder(
             pendingMaintenance = true
             verifyWalTruncateAndVacuum(connection)
             setPendingWalScrub(connection, pending = false)
-            if (pendingOwners.isNotEmpty()) {
-                clearPendingOwnerErasures(pendingOwners)
+            if (!pending.isEmpty) {
+                clearPendingState(clearWipeAll = pending.wipeAll, owners = pending.owners)
             }
         }
-        pendingMaintenance = false
+        pendingMaintenance = !loadPendingState().isEmpty
     }
 
     internal suspend fun <T> withMaintenanceLock(block: suspend () -> T): T =
         maintenanceMutex.withLock { block() }
+
+    private fun deleteAllProductTables(connection: SQLiteConnection) {
+        connection.execSQL("PRAGMA defer_foreign_keys = ON")
+        val tables = buildList {
+            connection.prepare(
+                "SELECT `name` FROM `sqlite_master` " +
+                    "WHERE `type` = 'table' " +
+                    "AND `name` NOT LIKE 'sqlite_%' " +
+                    "AND `name` NOT LIKE 'room_%' " +
+                    "AND `name` != '$MAINTENANCE_TABLE'",
+            ).use { stmt ->
+                while (stmt.step()) {
+                    add(stmt.getText(0))
+                }
+            }
+        }
+        for (table in tables) {
+            val escaped = table.replace("`", "``")
+            connection.execSQL("DELETE FROM `$escaped`")
+        }
+    }
 
     private fun deleteOwnerRows(connection: SQLiteConnection, owner: HexKey) {
         for (table in OWNER_TABLES) {

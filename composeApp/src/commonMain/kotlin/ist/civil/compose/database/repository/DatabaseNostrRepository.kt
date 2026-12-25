@@ -477,12 +477,20 @@ class DatabaseNostrRepository(
         saveUnsignedNostrEvents(events.filterNot { it.kind == MetadataEvent.KIND })
     }
 
+    override suspend fun prepareForgetLocalAccount(publicKey: HexKey) {
+        productDatabaseProvider?.invoke()?.prepareForgetOwner(publicKey)
+    }
+
     override suspend fun forgetLocalAccount(publicKey: HexKey) {
         logger.d("forgetLocalAccount: $publicKey")
+        val productDb = productDatabaseProvider?.invoke()
+        // Record durable product erasure intent before deleting auxiliary rows in CivilistDatabase
+        // so an interruption partway still erases the owner's local register on next open.
+        productDb?.prepareForgetOwner(publicKey)
         database.unsignedNostrEventDao().deleteAllForPublicKey(publicKey)
         // The register of what the profile owns is on this device and nowhere else, so it goes
         // with the profile (docs/asset-management.md, Phase 7).
-        productDatabaseProvider?.invoke()?.forgetOwner(publicKey)
+        productDb?.forgetOwner(publicKey)
     }
 
     /**
@@ -751,8 +759,10 @@ class DatabaseNostrRepository(
     }
 
     override suspend fun wipeDatabase() {
+        val productDb = productDatabaseProvider?.invoke()
+        productDb?.prepareWipeData()
         database.wipeData()
-        productDatabaseProvider?.invoke()?.wipeData()
+        productDb?.wipeData()
     }
 
     override suspend fun publishNostrEvent(

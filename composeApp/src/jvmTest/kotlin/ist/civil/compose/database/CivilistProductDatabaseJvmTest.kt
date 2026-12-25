@@ -303,6 +303,113 @@ class CivilistProductDatabaseJvmTest {
             assertEquals(emptyList(), reopened.assetDao().getAssets(ownerA))
             assertEquals(listOf("Should Stay"), reopened.assetDao().getAssets(ownerB).map { it.name })
             assertEquals(emptySet(), PendingProductErasureStore.loadPendingOwners(appDir.absolutePath.toPath()))
+            val markerFile = File(appDir, PendingProductErasureStore.FILE_NAME)
+            assertTrue(markerFile.isFile && markerFile.length() == 0L, "cleared marker must be replaced durably with empty payload")
+
+            // A recreated profile for ownerA must keep its newly added register on subsequent opens.
+            reopened.assetDao().insertAsset(sampleAsset("a2", ownerA, "Recreated Safe"))
+        } finally {
+            reopened.close()
+        }
+
+        val thirdOpen = openPersistent(appDir)
+        try {
+            assertEquals(listOf("Recreated Safe"), thirdOpen.assetDao().getAssets(ownerA).map { it.name })
+        } finally {
+            thirdOpen.close()
+        }
+    }
+
+    @Test
+    fun `pending wipeAll recorded on disk wipes all owners and scrubs WAL on next open`(): Unit = runBlocking {
+        val appDir = newDir("civilist-product-pending-wipe")
+        DesktopKeyStoreBootstrap.unlockDurably("product-db-passphrase".toCharArray(), appDir)
+        val ownerA = KeyPair().pubKey.toHexKey()
+        val ownerB = KeyPair().pubKey.toHexKey()
+        val idA = "WIPE_CANARY_OWNER_A_111"
+        val idB = "WIPE_CANARY_OWNER_B_222"
+
+        var rawCipherA = ""
+        var rawCipherB = ""
+        val first = openPersistent(appDir)
+        try {
+            first.assetDao().insertAsset(sampleAsset(idA, ownerA, "Omega Speedmaster"))
+            first.assetDao().insertAsset(sampleAsset(idB, ownerB, "Platinum Bar"))
+            rawCipherA = first.rawAssetDao().getAsset(ownerA, idA)!!.name
+            rawCipherB = first.rawAssetDao().getAsset(ownerB, idB)!!.name
+        } finally {
+            first.close()
+        }
+
+        PendingProductErasureStore.recordPendingWipeAll(appDir.absolutePath.toPath())
+
+        val reopened = openPersistent(appDir)
+        try {
+            assertEquals(emptyList(), reopened.assetDao().getAssets(ownerA))
+            assertEquals(emptyList(), reopened.assetDao().getAssets(ownerB))
+            assertTrue(PendingProductErasureStore.loadPendingState(appDir.absolutePath.toPath()).isEmpty)
+            val markerFile = File(appDir, PendingProductErasureStore.FILE_NAME)
+            assertTrue(markerFile.isFile && markerFile.length() == 0L)
+            val bytes = productDbBytes(appDir)
+            assertFalse(bytes.containsAscii(idA), "Owner A id survived pending wipeAll scrub")
+            assertFalse(bytes.containsAscii(idB), "Owner B id survived pending wipeAll scrub")
+            assertFalse(bytes.containsAscii(rawCipherA), "Owner A ciphertext survived pending wipeAll scrub")
+            assertFalse(bytes.containsAscii(rawCipherB), "Owner B ciphertext survived pending wipeAll scrub")
+
+            reopened.assetDao().insertAsset(sampleAsset("fresh", ownerA, "Post-Wipe Asset"))
+        } finally {
+            reopened.close()
+        }
+
+        val thirdOpen = openPersistent(appDir)
+        try {
+            assertEquals(listOf("Post-Wipe Asset"), thirdOpen.assetDao().getAssets(ownerA).map { it.name })
+        } finally {
+            thirdOpen.close()
+        }
+    }
+
+    @Test
+    fun `wipeData blocked by busy WAL reader keeps pending wipeAll and completes scrub on reopen`(): Unit = runBlocking {
+        val appDir = newDir("civilist-product-busy-wipe")
+        DesktopKeyStoreBootstrap.unlockDurably("product-db-passphrase".toCharArray(), appDir)
+        val ownerA = KeyPair().pubKey.toHexKey()
+        val idA = "BUSY_WIPE_CANARY_A"
+
+        var rawCipherA = ""
+        val db = openPersistent(appDir)
+        var rawReader: SQLiteConnection? = null
+        try {
+            db.assetDao().insertAsset(sampleAsset(idA, ownerA, "Vault Gold"))
+            rawCipherA = db.rawAssetDao().getAsset(ownerA, idA)!!.name
+
+            rawReader = BundledSQLiteDriver().open(File(appDir, "civilist-product.db").absolutePath)
+            rawReader.execSQL("BEGIN DEFERRED")
+            rawReader.prepare("SELECT COUNT(*) FROM `Asset`").use { stmt ->
+                assertTrue(stmt.step())
+                assertEquals(1L, stmt.getLong(0))
+            }
+
+            assertFailsWith<DatabaseSecretKeyException> {
+                db.wipeData()
+            }
+            assertTrue(PendingProductErasureStore.loadPendingState(appDir.absolutePath.toPath()).wipeAll)
+        } finally {
+            runCatching { db.close() }
+        }
+
+        runCatching { rawReader?.execSQL("COMMIT") }
+        runCatching { rawReader?.close() }
+
+        val reopened = openPersistent(appDir)
+        try {
+            assertEquals(emptyList(), reopened.assetDao().getAssets(ownerA))
+            assertTrue(PendingProductErasureStore.loadPendingState(appDir.absolutePath.toPath()).isEmpty)
+            val markerFile = File(appDir, PendingProductErasureStore.FILE_NAME)
+            assertTrue(markerFile.isFile && markerFile.length() == 0L)
+            val bytes = productDbBytes(appDir)
+            assertFalse(bytes.containsAscii(idA))
+            assertFalse(bytes.containsAscii(rawCipherA))
         } finally {
             reopened.close()
         }
