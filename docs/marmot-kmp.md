@@ -1,9 +1,9 @@
 # Marmot comes from marmot-kmp, not from quartz
 
-## Current-pin addendum (2026-12-20, Marmot 3.6)
+## Current-pin addendum (2026-12-24, Marmot 3.8)
 
-The app is now on **quartz 2.38.0, marmot-kmp 3.6.0, mls-kmp 1.7.0, crypto-kmp 2.2.0 and Kotlin
-2.5.0**, the coordinated cohort marmot-kmp 3.6.0 was built against. Ordinary rooms and the agent
+The app is now on **quartz 2.38.0, marmot-kmp 3.8.0, mls-kmp 1.7.0, crypto-kmp 2.2.0 and Kotlin
+2.5.0**, the coordinated cohort marmot-kmp 3.8.0 was built against. Ordinary rooms and the agent
 bridge explicitly exclude `0x8014` (`CIVILIST_ORDINARY_SUPPORTED_COMPONENTS`), while opt-in device-group
 linking mints `0x8014` wrap keys via `MarmotManager` (`DEVICE_GROUP_SUPPORTED_COMPONENTS`) and accepts
 both kind-444 and kind-442 (`MarmotPqWelcomeV1`) device-link Welcomes.

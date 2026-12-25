@@ -1,6 +1,9 @@
 package ist.civil.compose.nostr.media
 
+import ac.cinema.libtorrent.Alert
+import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -45,6 +48,7 @@ class MediaTransferEngine(
     torrents: TorrentCleanupDao? = null,
 ) : TorrentSeeder {
 
+    private val logger = Logger.withTag("MediaTransferEngine")
     private val ledger = TorrentLedger(torrents) { kotlin.time.Instant.fromEpochSeconds(now()) }
 
     /** Whose engine this is: only signals opened for it are answered. */
@@ -61,8 +65,32 @@ class MediaTransferEngine(
         if (transport != null) return@withLock
         relay.tracker = tracker
         val url = tracker.start()
-        transport = LibtorrentTransport(url, stunServer, scope, listenInterfaces = LOOPBACK_ONLY)
+        logger.i { "Starting engine for me=${me.take(8)} stun=${stunServer != null}" }
+        transport = LibtorrentTransport(
+            trackerUrl = url,
+            stunServer = stunServer,
+            scope = scope,
+            listenInterfaces = LOOPBACK_ONLY,
+            onAlert = ::logAlert,
+        )
         inbox = scope.launch { PeerSignalInbox.forwardTo(relay, recipient = me) }
+    }
+
+    private fun logAlert(alert: Alert) {
+        val ih = alert.torrentInfoHash?.v1?.toHexKey()?.take(8) ?: "-"
+        when (alert) {
+            is Alert.ErrorAlert -> {
+                if (alert !is Alert.TorrentAdded || !alert.succeeded) {
+                    logger.w { "alert[$ih] ${alert.what}: errorCode=${alert.errorCode} error=${alert.error}" }
+                }
+            }
+            is Alert.TrackerWarning -> logger.w { "alert[$ih] ${alert.what}: ${alert.message}" }
+            is Alert.MetadataReceived,
+            is Alert.TorrentFinished,
+            is Alert.PeerConnect,
+            is Alert.PeerDisconnected -> logger.d { "alert[$ih] ${alert.what}" }
+            else -> Unit
+        }
     }
 
     suspend fun stop() = mutex.withLock {

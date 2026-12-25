@@ -108,6 +108,7 @@ import ist.civil.compose.ui.composable.widgets.profile.ProfileAvatar
 import ist.civil.compose.ui.composable.widgets.KeepOffScreenCaptures
 import ist.civil.compose.ui.composable.widgets.profile.ProfileColor
 import androidx.lifecycle.viewmodel.compose.viewModel
+import ist.civil.compose.database.model.ChatAttachment
 import ist.civil.compose.database.model.ChatRoom
 import ist.civil.compose.database.model.Participant
 import ist.civil.compose.database.model.intermdiate.LocalChatMessage
@@ -156,6 +157,7 @@ import io.github.vinceglb.filekit.size
 import ist.civil.compose.nostr.media.AttachmentSender
 import ist.civil.compose.nostr.media.MediaLifetimes
 import ist.civil.compose.nostr.media.OutgoingFile
+import ist.civil.compose.nostr.media.rememberLocalNetworkPermission
 import ist.civil.compose.resources.attach_file
 import ist.civil.compose.resources.before_you_send_a_file
 import ist.civil.compose.resources.choose_a_file
@@ -266,6 +268,19 @@ fun ChatRoomMessagingScreen(
 
                 LaunchedEffect(chatMessageListViewModel) {
                     chatMessageListViewModel.initiate()
+                }
+
+                val localNetworkPermission = rememberLocalNetworkPermission()
+                var requestedLocalNetworkForIncoming by remember { mutableStateOf(false) }
+                val hasActiveIncomingAttachment = chatMessageListViewModel.canSendFiles &&
+                    chatMessageListViewModel.attachmentsByEventId.values.any { files ->
+                        files.any { it.state == ChatAttachment.State.PENDING || it.state == ChatAttachment.State.FETCHING }
+                    }
+                LaunchedEffect(hasActiveIncomingAttachment, localNetworkPermission.granted) {
+                    if (hasActiveIncomingAttachment && !localNetworkPermission.granted && !requestedLocalNetworkForIncoming) {
+                        requestedLocalNetworkForIncoming = true
+                        localNetworkPermission.request()
+                    }
                 }
 
                 val loadedMessages = (chatMessageListViewModel.chatMessageListUIState as? ChatMessageListUIState.Loaded)
@@ -1047,6 +1062,7 @@ internal fun ChatMessageComposer(
             var showFileDisclosure by remember { mutableStateOf(false) }
             val fileScope = rememberCoroutineScope()
             val notifyFile = rememberNotifier(fileScope)
+            val localNetworkPermission = rememberLocalNetworkPermission()
             val filePicker = rememberFilePickerLauncher { picked ->
                 if (picked == null) return@rememberFilePickerLauncher
                 fileScope.launch {
@@ -1062,6 +1078,7 @@ internal fun ChatMessageComposer(
                         )
                     }
                     failure.onSuccess { file ->
+                        if (!localNetworkPermission.granted) localNetworkPermission.request()
                         viewModel.sendFile(file, textFieldState, threadRootEventId) { reason ->
                             if (reason != null) fileScope.launch { notifyFile(getString(Res.string.could_not_send_file, reason)) }
                         }
