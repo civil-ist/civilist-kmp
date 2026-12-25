@@ -6,6 +6,7 @@ import ist.civil.compose.managers.DeviceGroupMarmotPublisher
 import ist.civil.compose.managers.DeviceGroupOptInStore
 import ist.civil.compose.managers.DeviceGroupRouter
 import ist.civil.compose.managers.DeviceGroupStores
+import ist.civil.compose.managers.CivilistHistoryMessageStore
 import ist.civil.compose.managers.DisappearingMessageSweeper
 import ist.civil.compose.managers.MarmotEngine
 import ist.civil.compose.managers.ProtocolRetention
@@ -128,7 +129,11 @@ class CivilistRuntime(
                     MarmotManager(
                         signer = signer,
                         store = store,
-                        messageStore = null,
+                        messageStore = CivilistHistoryMessageStore(
+                            database = database,
+                            ownerPublicKey = owner,
+                            stores = stores,
+                        ),
                         keyPackageStore = stores.keyPackageRotation,
                         publisher = DeviceGroupMarmotPublisher(synchronization.relaysSocketManager),
                         publishObligationStore = obligations,

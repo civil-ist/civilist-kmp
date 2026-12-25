@@ -97,7 +97,7 @@ fi
 # The identifiers that carry the name, each as a whole word. Longer names sit in the same
 # alternation as their prefixes, and \b on both sides keeps GizaDatabase from matching
 # inside GizaDatabaseConstructor.
-IDENTS='Database|DatabaseConstructor|DatabaseJvmTest|Runtime|RuntimeJvmTest|Global|Application|App|Converters|NavHost|NavigationSuite|Theme|Shapes|SecVal'
+IDENTS='Database|DatabaseConstructor|DatabaseJvmTest|Runtime|RuntimeJvmTest|Global|Application|App|Converters|NavHost|NavigationSuite|Theme|Shapes|SecVal|HistoryMessageStore'
 LOWER_IDENTS='Global|Runtime|PlatformContext|MarmotCore'
 
 # Every text file git knows that still names the old packages, modules or identifiers, but

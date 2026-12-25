@@ -23,6 +23,7 @@ import ist.civil.compose.CivilistRuntime
 import ist.civil.compose.getPlatform
 import ist.civil.compose.identity.Identity
 import ist.civil.compose.managers.DeviceGroupSnapshot
+import ist.civil.compose.security.DatabaseStateRollbackException
 import ist.civil.compose.security.LocalAuthorizationAction
 import ist.civil.compose.security.LocalAuthorizationRequest
 import ist.civil.compose.security.LocalAuthorizationResult
@@ -118,6 +119,8 @@ class DevicesViewModel(
                     ops.refresh()
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: DatabaseStateRollbackException) {
+                    throw e
                 } catch (_: Throwable) {
                     // Retain last known snapshot via ops.state / readError.
                 }
@@ -128,6 +131,8 @@ class DevicesViewModel(
                     try {
                         ops.tick()
                     } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: DatabaseStateRollbackException) {
                         throw e
                     } catch (_: Throwable) {
                         // Ignore background tick failure; refresh/user retry can recover.
@@ -224,6 +229,10 @@ class DevicesViewModel(
 
     fun launchSetKeepWhileInactive(slot: HexKey, keepWhileInactive: Boolean) {
         viewModelScope.launch { setKeepWhileInactive(slot, keepWhileInactive) }
+    }
+
+    fun launchSetBringHistory(slot: HexKey, bringHistory: Boolean) {
+        viewModelScope.launch { setBringHistory(slot, bringHistory) }
     }
 
     fun launchCompleteLocalUnlink() {
@@ -350,6 +359,15 @@ class DevicesViewModel(
             ok
         }
 
+    suspend fun setBringHistory(slot: HexKey, bringHistory: Boolean): Boolean =
+        runSingleFlight(requiresOperationalProfile = true) { ops ->
+            val ok = ops.setBringHistory(slot, bringHistory)
+            if (!ok) {
+                feedback.value = DeviceActionFeedback.ACTION_FAILED
+            }
+            ok
+        }
+
     suspend fun completeLocalUnlink(): Boolean = runSingleFlight(requiresOperationalProfile = true) { ops ->
         val ok = ops.completeLocalUnlink()
         if (ok) {
@@ -422,6 +440,8 @@ class DevicesViewModel(
             try {
                 block(checkNotNull(ops))
             } catch (e: CancellationException) {
+                throw e
+            } catch (e: DatabaseStateRollbackException) {
                 throw e
             } catch (_: Throwable) {
                 feedback.value = DeviceActionFeedback.ACTION_FAILED

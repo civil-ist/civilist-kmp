@@ -39,6 +39,7 @@ import ist.civil.compose.managers.retentionSeconds
 import ist.civil.compose.network.relays.EventPublishTransport
 import ist.civil.compose.nostr.DisappearingMessages
 import ist.civil.compose.repository.ChatRepository
+import ist.civil.compose.security.DatabaseStateRollbackException
 import okio.FileSystem
 import okio.Path.Companion.toPath
 
@@ -316,6 +317,14 @@ class MediaRuntime(
             ChatAttachment.Scheme.ENCRYPTED_MEDIA_V2 -> {
                 val group = groupOf(room) ?: return null
                 val policy = group.currentGroupState().encryptedMedia
+                val importedFileKey = runCatching {
+                    database.marmotEngine.deviceGroupRouter?.importedAttachmentFileKey(
+                        nostrGroupId = room.routingId,
+                        ciphertextSha256 = attachment.ciphertextSha256,
+                    )
+                }.onFailure {
+                    if (it is CancellationException || it is DatabaseStateRollbackException) throw it
+                }.getOrNull()
                 FetchContext(
                     sender = sender,
                     members = members,
@@ -323,7 +332,10 @@ class MediaRuntime(
                     // default server to fall back on.
                     allowedLocatorKinds = policy?.allowedLocatorKinds?.toSet() ?: setOf(MediaLocators.BLOSSOM_V1),
                     defaultBlossomEndpoints = policy?.endpointsFor(MediaLocators.BLOSSOM_V1)?.map { it.baseUrl }.orEmpty(),
-                    keys = AttachmentKeys.Group(mediaSecretsFor(room, group, attachment.epoch)),
+                    keys = AttachmentKeys.Group(
+                        mediaSecrets = mediaSecretsFor(room, group, attachment.epoch),
+                        fileKeys = listOfNotNull(importedFileKey),
+                    ),
                     messageExpiresAt = attachment.messageExpiresAt,
                 )
             }
