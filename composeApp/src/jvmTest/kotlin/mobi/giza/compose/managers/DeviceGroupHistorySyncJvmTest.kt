@@ -18,6 +18,8 @@ import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupWork
 import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupManager
 import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.marmot.mip00KeyPackages.KeyPackageUtils
+import com.vitorpamplona.marmot.protocolCore.GroupLifecycleState
+import com.vitorpamplona.mls.group.OwnSenderRatchet
 import com.vitorpamplona.quartz.marmot.mip00KeyPackages.KeyPackageEvent
 import com.vitorpamplona.quartz.marmot.mip02Welcome.WelcomeEvent
 import com.vitorpamplona.quartz.marmot.mip03GroupMessages.GroupEvent
@@ -3034,6 +3036,265 @@ class DeviceGroupHistorySyncJvmTest {
         assertEquals("Surviving peer2 edit", device.db.chatMessageDao().getChatMessageByRoomAndMarmotInnerEventId(chatId, msgByPeer2.id)?.content)
         assertFalse(device.stores.isHistoryRetracted(chatId, peer2Edit.id, peer2Pub))
         device.stores.preflightRecovery()
+
+        device.closeDb()
+    }
+
+    @Test
+    fun commitOwedHistoryDeliveriesAtomicallyRejectsStaleRatchetCASAndRollsBack() = runBlocking<Unit> {
+        val account = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "69".repeat(32)
+        val a = HistoryDevice(account, now = now)
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+        createCurrentProfileRoom(a, chatId, "Ratchet CAS Room")
+        joinReceiverToChat(a, b, chatId)
+
+        val deviceGroupId = requireNotNull(a.groups.deviceGroupNostrId())
+        val dummyBaseline = buildRumor(a.owner, ChatEvent.KIND, "dummy-baseline", now - 20)
+        a.manager.buildGroupMessage(deviceGroupId, dummyBaseline)
+        val initialGroup = requireNotNull(a.manager.groupManager.getGroup(deviceGroupId))
+        val expectedEpoch = initialGroup.epoch
+        val initialRatchet = requireNotNull(initialGroup.exportOwnSenderRatchet())
+        assertTrue(a.stores.mls.saveSenderRatchet(deviceGroupId, initialRatchet.encodeTls()))
+        val dummyRumor = buildRumor(a.owner, ChatEvent.KIND, "dummy-cas", now - 10)
+        // Advance durable ratchet on disk ahead of expectedApplicationGeneration!
+        val outboundAdv = a.manager.buildGroupMessage(deviceGroupId, dummyRumor)
+        val newerRatchetBytes = requireNotNull(a.manager.groupManager.getGroup(deviceGroupId)?.exportOwnSenderRatchet()).encodeTls()
+        val newerGen = requireNotNull(OwnSenderRatchet.decodeTlsOrNull(newerRatchetBytes)).applicationGeneration
+        assertTrue(a.stores.mls.saveSenderRatchet(deviceGroupId, newerRatchetBytes))
+
+        val owed = DeviceGroupWork.OwedHistory(chatId, b.groups.trust().ownSlot, now)
+        val work = a.stores.work.load() ?: DeviceGroupWork()
+        a.stores.work.save(work.copy(owed = work.owed + owed))
+
+        val syntheticDelivery = PendingHistoryDelivery(
+            eventId = outboundAdv.signedEvent.id,
+            chatNostrGroupId = chatId,
+            relays = listOf("wss://relay.invalid"),
+            expiresAt = now + 3600,
+            eventJson = outboundAdv.signedEvent.toJson(),
+        )
+        val syntheticStagedBytes = initialRatchet.copy(applicationGeneration = initialRatchet.applicationGeneration + 1).encodeTls()
+
+        assertFailsWith<IllegalStateException> {
+            a.stores.commitOwedHistoryDeliveriesAtomically(
+                owed = owed,
+                deliveries = listOf(syntheticDelivery),
+                truncated = true,
+                deviceGroupId = deviceGroupId,
+                senderRatchetBytes = syntheticStagedBytes,
+                expectedRatchetEpoch = expectedEpoch,
+                expectedApplicationGeneration = initialRatchet.applicationGeneration,
+                expectedHandshakeGeneration = initialRatchet.handshakeGeneration,
+            )
+        }
+
+        // Verify durable ratchet untouched, pending delivery & exportTruncated rolled back, and owed preserved.
+        val persistedGen = a.stores.mls.loadSenderRatchet(deviceGroupId)?.let { OwnSenderRatchet.decodeTlsOrNull(it)?.applicationGeneration }
+        assertEquals(newerGen, persistedGen)
+        assertTrue(a.stores.loadPendingHistoryDeliveries().isEmpty())
+        assertFalse(a.stores.loadHistoryGroupMeta(chatId).exportTruncated)
+        assertEquals(1, a.stores.work.load()?.owed?.size)
+
+        a.closeDb()
+        b.closeDb()
+    }
+
+    @Test
+    fun deliverOwedHistoryDefersWhenDeviceGroupLifecycleBlocked() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "6a".repeat(32)
+        val a = HistoryDevice(account, now = now)
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+        createCurrentProfileRoom(a, chatId, "Lifecycle Gate Room")
+        joinReceiverToChat(a, b, chatId)
+        seedWireMessage(a, chatId, buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Must wait for safe lifecycle", now - 20), epoch = 1L)
+
+        val deviceGroupId = requireNotNull(a.groups.deviceGroupNostrId())
+        val work = a.stores.work.load() ?: DeviceGroupWork()
+        a.stores.work.save(work.copy(owed = work.owed + DeviceGroupWork.OwedHistory(chatId, b.groups.trust().ownSlot, now)))
+
+        val genBefore = a.manager.groupManager.getGroup(deviceGroupId)?.exportOwnSenderRatchet()?.applicationGeneration ?: 0
+        a.manager.publishGate.setLifecycle(deviceGroupId, GroupLifecycleState.DISBANDED)
+        a.router.syncHistory()
+
+        assertEquals(
+            genBefore,
+            a.manager.groupManager.getGroup(deviceGroupId)?.exportOwnSenderRatchet()?.applicationGeneration ?: 0,
+            "DISBANDED device group must not advance ratchet or build deliveries",
+        )
+        assertEquals(1, a.stores.work.load()?.owed?.size)
+        assertTrue(a.stores.loadPendingHistoryDeliveries().isEmpty())
+
+        a.closeDb()
+        b.closeDb()
+    }
+
+    @Test
+    fun unlinkScrubFenceBlocksLateMetaRetractionAndDeliveryWritesAndSweepsCleanly() = runBlocking<Unit> {
+        val dir = Files.createTempDirectory("giza-unlink-fence").toFile().also { tempDirs += it }
+        val account = KeyPair()
+        val peer = KeyPair()
+        val now = TimeUtils.now()
+        val chatId = "6b".repeat(32)
+        val a = HistoryDevice(account, now = now, db = openFileDb(dir))
+        val b = HistoryDevice(account, now = now)
+        linkDevices(a, b)
+        createCurrentProfileRoom(a, chatId, "Unlink Fence Room")
+        joinReceiverToChat(a, b, chatId)
+
+        val msg = buildRumor(peer.pubKey.toHexKey(), ChatEvent.KIND, "Pre-unlink", now - 10)
+        seedWireMessage(a, chatId, msg, epoch = 1L)
+        a.stores.recordOverflowAttachmentKeys(
+            listOf(DeviceGroupWork.AttachmentKey(chatId, "a".repeat(64), "b".repeat(64))),
+        )
+        a.stores.recordHistoryEventMeta(chatId, msg.id, epoch = 1L, expiresAt = now + 600)
+
+        assertTrue(a.router.completeLocalUnlink())
+        assertTrue(a.stores.isWorkScrubbedUntilRelink())
+
+        // Concurrent/late writers firing after unlink scrub must be blocked or rejected.
+        a.stores.recordHistoryEventMeta(chatId, "c".repeat(64), epoch = 2L, expiresAt = now + 900)
+        a.stores.markHistoryIncomplete(chatId, true)
+        a.stores.recordOverflowAttachmentKeys(
+            listOf(DeviceGroupWork.AttachmentKey(chatId, "d".repeat(64), "e".repeat(64))),
+        )
+        assertFailsWith<IllegalStateException> {
+            a.stores.commitOwedHistoryDeliveriesAtomically(
+                owed = DeviceGroupWork.OwedHistory(chatId, b.groups.trust().ownSlot, now),
+                deliveries = emptyList(),
+                truncated = true,
+            )
+        }
+        a.stores.sweepWorkAndHistoryAfterReset()
+
+        val allBlobs = a.db.marmotDeviceGroupBlobDao().getByNameRange(a.owner, "", "~")
+        assertTrue(allBlobs.none { it.name == "work" || it.name.startsWith("history_") || it.name.startsWith("overflow_attachment_key:") || it.name.startsWith("pending_history_delivery") })
+        assertTrue(a.stores.loadIncompleteHistoryGroups().isEmpty())
+        assertNull(a.stores.loadOverflowAttachmentKey(chatId, "a".repeat(64)))
+        assertNull(a.stores.loadOverflowAttachmentKey(chatId, "d".repeat(64)))
+
+        a.closeDb()
+        b.closeDb()
+    }
+
+    @Test
+    fun expiringTargetKind9TombstonesDependentsAndRejectsDependentImports() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val peerPub = peer.pubKey.toHexKey()
+        val now = TimeUtils.now()
+        val chatId = "6c".repeat(32)
+        val device = HistoryDevice(account, now = now, bindDbEngine = true)
+        createCurrentProfileRoom(device, chatId, "Target Cascade Room")
+        ensureProfile(device.db, peerPub)
+
+        val targetMsg = buildRumor(peerPub, ChatEvent.KIND, "Target message", now - 200)
+        val editOnTarget = buildRumor(peerPub, MarmotAppEvent.KIND_EDIT, "Edited target", now - 150, arrayOf(arrayOf("e", targetMsg.id)))
+        val rxnOnTarget = buildRumor(peerPub, ReactionEvent.KIND, "🔥", now - 140, arrayOf(arrayOf("e", targetMsg.id)))
+        val lateEdit = buildRumor(peerPub, MarmotAppEvent.KIND_EDIT, "Late dependent edit", now - 130, arrayOf(arrayOf("e", targetMsg.id)))
+        val lateRxn = buildRumor(peerPub, ReactionEvent.KIND, "❤️", now - 120, arrayOf(arrayOf("e", targetMsg.id)))
+
+        MarmotHistoryImporter.importHistoryEventsBatch(
+            database = device.db,
+            ownerPublicKey = device.owner,
+            nostrGroupId = chatId,
+            historyEvents = listOf(
+                HistoryEvent(targetMsg, epoch = 1L),
+                HistoryEvent(editOnTarget, epoch = 1L),
+                HistoryEvent(rxnOnTarget, epoch = 1L),
+            ),
+            importedAt = Instant.fromEpochSeconds(now),
+            deviceStores = device.stores,
+        )
+        device.messageStore.recordEpoch(chatId, targetMsg.id, 1L)
+        device.messageStore.recordEpoch(chatId, editOnTarget.id, 1L)
+        device.messageStore.recordEpoch(chatId, rxnOnTarget.id, 1L)
+
+        // Expire ONLY the kind:9 target message (dependents omitted from removeMessages eventIds).
+        device.messageStore.removeMessages(chatId, setOf(targetMsg.id))
+
+        val editAfter = requireNotNull(device.db.marmotInnerEventDao().getById(editOnTarget.id))
+        val rxnAfter = requireNotNull(device.db.marmotInnerEventDao().getById(rxnOnTarget.id))
+        assertNotNull(editAfter.deletedAt, "Expiring target kind:9 must tombstone dependent edit")
+        assertNotNull(rxnAfter.deletedAt, "Expiring target kind:9 must tombstone dependent reaction")
+        assertEquals("", editAfter.content)
+        assertTrue(device.db.chatReactionDao().getByChatRoomId(chatId).isEmpty())
+        assertTrue(device.messageStore.loadMessages(chatId).isEmpty(), "Cascaded dependents must never export")
+        val meta = device.stores.loadHistoryGroupMeta(chatId)
+        assertFalse(editOnTarget.id in meta.epochs)
+        assertFalse(rxnOnTarget.id in meta.epochs)
+
+        // New dependent edits/reactions referencing the tombstoned target must be rejected on import.
+        val lateOutcome = MarmotHistoryImporter.importHistoryEventsBatch(
+            database = device.db,
+            ownerPublicKey = device.owner,
+            nostrGroupId = chatId,
+            historyEvents = listOf(
+                HistoryEvent(lateEdit, epoch = 1L),
+                HistoryEvent(lateRxn, epoch = 1L),
+            ),
+            importedAt = Instant.fromEpochSeconds(now + 10),
+            deviceStores = device.stores,
+        )
+        assertEquals(2, lateOutcome.skippedDisallowedOrInvalid)
+        assertNull(device.db.marmotInnerEventDao().getById(lateEdit.id))
+        assertNull(device.db.marmotInnerEventDao().getById(lateRxn.id))
+        assertTrue(device.db.chatReactionDao().getByChatRoomId(chatId).isEmpty())
+
+        device.closeDb()
+    }
+
+    @Test
+    fun directlyTombstonedReactionWithoutKind5CannotResurrectOnReimport() = runBlocking<Unit> {
+        val account = KeyPair()
+        val peer = KeyPair()
+        val peerPub = peer.pubKey.toHexKey()
+        val now = TimeUtils.now()
+        val chatId = "6d".repeat(32)
+        val device = HistoryDevice(account, now = now, bindDbEngine = true)
+        createCurrentProfileRoom(device, chatId, "Direct Reaction Tombstone Room")
+        ensureProfile(device.db, peerPub)
+
+        val targetMsg = buildRumor(peerPub, ChatEvent.KIND, "Surviving target", now - 200)
+        val rxn = buildRumor(peerPub, ReactionEvent.KIND, "👍", now - 100, arrayOf(arrayOf("e", targetMsg.id)))
+
+        MarmotHistoryImporter.importHistoryEventsBatch(
+            database = device.db,
+            ownerPublicKey = device.owner,
+            nostrGroupId = chatId,
+            historyEvents = listOf(
+                HistoryEvent(targetMsg, epoch = 1L),
+                HistoryEvent(rxn, epoch = 1L),
+            ),
+            importedAt = Instant.fromEpochSeconds(now),
+            deviceStores = device.stores,
+        )
+        assertEquals(1, device.db.chatReactionDao().getByChatRoomId(chatId).size)
+
+        // Expire ONLY the reaction directly (without any kind:5 deletion request).
+        device.messageStore.removeMessages(chatId, setOf(rxn.id))
+        assertTrue(device.db.chatReactionDao().getByChatRoomId(chatId).isEmpty())
+        assertNotNull(device.db.marmotInnerEventDao().getById(rxn.id)?.deletedAt)
+
+        // Redelivering the exact same reaction must be skipped cleanly and never recreate ChatReaction.
+        val replayOutcome = MarmotHistoryImporter.importHistoryEventsBatch(
+            database = device.db,
+            ownerPublicKey = device.owner,
+            nostrGroupId = chatId,
+            historyEvents = listOf(HistoryEvent(rxn, epoch = 1L)),
+            importedAt = Instant.fromEpochSeconds(now + 10),
+            deviceStores = device.stores,
+        )
+        assertEquals(1, replayOutcome.skippedDisallowedOrInvalid)
+        assertEquals(0, replayOutcome.importedReactions)
+        assertTrue(device.db.chatReactionDao().getByChatRoomId(chatId).isEmpty())
+        assertNotNull(device.db.marmotInnerEventDao().getById(rxn.id)?.deletedAt)
 
         device.closeDb()
     }

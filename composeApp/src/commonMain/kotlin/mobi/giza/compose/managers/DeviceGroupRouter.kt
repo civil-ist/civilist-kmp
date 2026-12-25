@@ -943,8 +943,10 @@ class DeviceGroupRouter(
             val renameId = RandomInstance.bytes(DeviceRosterV1.RENAME_ID_SIZE).toHexKey()
             val updated = entry.copy(settings = nextSettings, renameId = renameId)
             val update = DeviceRosterUpdateV1.of(listOf(RosterOperationV1.SetDevice(updated))).encode()
-            val staged = manager.groupManager.stageAppDataUpdate(nostrId, DeviceRosterV1.COMPONENT_ID, update)
-            val applied = groups.applyStaged(MarmotDeviceGroupManager.Staged(nostrId, staged))
+            val applied = engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+                val staged = manager.groupManager.stageAppDataUpdate(nostrId, DeviceRosterV1.COMPONENT_ID, update)
+                groups.applyStaged(MarmotDeviceGroupManager.Staged(nostrId, staged))
+            }
             refreshSnapshotLocked()
             applied.event != null
         }
@@ -1000,6 +1002,7 @@ class DeviceGroupRouter(
             engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
                 groups.resetLocalCopy()
                 stores?.clearEpochLeafSlots()
+                stores?.sweepWorkAndHistoryAfterReset()
                 epochLeafSlots.clear()
                 epochLeafSlotsGroupId = null
                 epochLeafSlotsLoaded = false
@@ -2639,16 +2642,22 @@ class DeviceGroupRouter(
         }
     }
 
-    private sealed interface OwedBuildResult {
-        data object Drop : OwedBuildResult
-        data object Defer : OwedBuildResult
-        data object CapacityDeferred : OwedBuildResult
-        data class Ready(
-            val deliveries: List<PendingHistoryDelivery>,
+    private sealed interface OwedPrepareResult {
+        data object Drop : OwedPrepareResult
+        data object Defer : OwedPrepareResult
+        data object CapacityDeferred : OwedPrepareResult
+        data class Prepared(
+            val deviceGroupId: HexKey,
+            val rumors: List<Event>,
             val truncated: Boolean,
-            val stagedDeviceGroupId: HexKey? = null,
-            val stagedSenderRatchet: OwnSenderRatchet? = null,
-        ) : OwedBuildResult
+        ) : OwedPrepareResult
+    }
+
+    private sealed interface OwedCommitOutcome {
+        data object Committed : OwedCommitOutcome
+        data object Defer : OwedCommitOutcome
+        data object CapacityDeferred : OwedCommitOutcome
+        data object Scrubbed : OwedCommitOutcome
     }
 
     private suspend fun ownLeafTaggedLocked(): Boolean {
@@ -2660,17 +2669,16 @@ class DeviceGroupRouter(
         return DeviceTagV1.read(leaf, roster, group.cipherSuite) == DeviceTagV1.Claim.Device(groups.trust().ownSlot)
     }
 
-    private suspend fun buildDeliveriesForOwedLocked(
+    private suspend fun prepareOwedRumorsLocked(
         owed: DeviceGroupWork.OwedHistory,
         roster: DeviceRosterV1,
         now: Long,
         relayUrls: List<String>,
-        expiresAt: Long,
         remainingSlots: Int,
         remainingBytes: Long,
-    ): OwedBuildResult {
-        val deviceGroupId = groups.deviceGroupNostrId() ?: return OwedBuildResult.Defer
-        val deviceGroup = manager.groupManager.getGroup(deviceGroupId) ?: return OwedBuildResult.Defer
+    ): OwedPrepareResult {
+        val deviceGroupId = groups.deviceGroupNostrId() ?: return OwedPrepareResult.Defer
+        val deviceGroup = manager.groupManager.getGroup(deviceGroupId) ?: return OwedPrepareResult.Defer
         val suite = deviceGroup.cipherSuite
         val ownSlot = groups.trust().ownSlot
         val entry = roster.device(owed.slot)
@@ -2684,7 +2692,7 @@ class DeviceGroupRouter(
             chat == null ||
             !isValidHistoryChatId(chat)
         ) {
-            return OwedBuildResult.Drop
+            return OwedPrepareResult.Drop
         }
         return try {
             beforeLoadHistoryForExportHookForTest?.invoke(owed.chat)
@@ -2749,7 +2757,7 @@ class DeviceGroupRouter(
                 val blossomBundles = HistoryBundles.split(chat, events, MarmotDeviceGroupManager.BLOSSOM_BUNDLE_MAX_PLAINTEXT)
                 val selectedBlossom = blossomBundles.takeLast(MarmotDeviceGroupManager.MAX_HISTORY_BUNDLES)
                 if (selectedBlossom.size > remainingSlots) {
-                    return OwedBuildResult.CapacityDeferred
+                    return OwedPrepareResult.CapacityDeferred
                 }
                 val blossomPlaintexts = ArrayList<String>(selectedBlossom.size)
                 for (plaintext in selectedBlossom) {
@@ -2767,7 +2775,7 @@ class DeviceGroupRouter(
                     }?.filter { HistoryDelivery.isServerUrl(it) }
                         ?.distinct()
                         ?.take(HistoryDelivery.MAX_SERVERS)
-                    if (servers.isNullOrEmpty()) return OwedBuildResult.Defer
+                    if (servers.isNullOrEmpty()) return OwedPrepareResult.Defer
                     val sealed = HistoryDelivery.seal(historyKey, ownSlot, owed.slot, chat, key, hash, suite)
                     bundleContents += HistoryDelivery(ownSlot, owed.slot, chat, sealed, null, servers).content()
                     blossomPlaintexts += plaintext
@@ -2779,10 +2787,10 @@ class DeviceGroupRouter(
                 logger.w("No exportable deliveries produced for non-empty history of ${owed.chat.take(8)}…; marking incomplete and deferring")
                 deviceStores?.markHistoryIncomplete(owed.chat, true)
                 transientIncompleteHistoryChats += owed.chat.lowercase()
-                return OwedBuildResult.Defer
+                return OwedPrepareResult.Defer
             }
             if (bundleContents.size > remainingSlots) {
-                return OwedBuildResult.CapacityDeferred
+                return OwedPrepareResult.CapacityDeferred
             }
             val rumors = bundleContents.map { content -> buildHistoryDeliveryRumor(content, now) }
             val estimatedBytes = rumors.sumOf { rumor ->
@@ -2792,55 +2800,20 @@ class DeviceGroupRouter(
                 )
             }
             if (estimatedBytes > remainingBytes) {
-                return OwedBuildResult.CapacityDeferred
+                return OwedPrepareResult.CapacityDeferred
             }
-            if (rumors.isEmpty()) {
-                return OwedBuildResult.Ready(deliveries = emptyList(), truncated = truncated)
-            }
-            if (
-                manager.publishGate.outboundGate(deviceGroupId)?.blocksOutbound == true ||
-                manager.publishGate.pendingFor(deviceGroupId).isNotEmpty()
-            ) {
-                return OwedBuildResult.Defer
-            }
-            val liveState = manager.groupManager.snapshot(deviceGroupId) ?: return OwedBuildResult.Defer
-            val liveGroup = manager.groupManager.getGroup(deviceGroupId) ?: return OwedBuildResult.Defer
-            val initialRatchet = liveGroup.exportOwnSenderRatchet()?.encodeTls()
-            val stagingStore = StagedMlsGroupStateStore(
-                nostrGroupId = deviceGroupId,
-                initialStateBytes = liveState.encodeTls(),
-                initialSenderRatchet = initialRatchet,
-            )
-            val stagedGroupManager = MlsGroupManager(stagingStore)
-            stagedGroupManager.restoreAll()
-            val stagedOutbound = MarmotOutboundProcessor(stagedGroupManager)
-            val outboundEvents = rumors.mapIndexed { idx, rumor ->
-                beforeBuildHistoryDeliveryHookForTest?.invoke(idx, rumor)
-                val outbound = stagedOutbound.buildGroupEvent(deviceGroupId, rumor)
-                PendingHistoryDelivery(
-                    eventId = outbound.signedEvent.id,
-                    chatNostrGroupId = owed.chat,
-                    relays = relayUrls,
-                    expiresAt = expiresAt,
-                    eventJson = outbound.signedEvent.toJson(),
-                )
-            }
-            val stagedRatchet = checkNotNull(stagedGroupManager.getGroup(deviceGroupId)?.exportOwnSenderRatchet()) {
-                "Missing staged own sender ratchet for ${deviceGroupId.take(8)}…"
-            }
-            OwedBuildResult.Ready(
-                deliveries = outboundEvents,
+            OwedPrepareResult.Prepared(
+                deviceGroupId = deviceGroupId,
+                rumors = rumors,
                 truncated = truncated,
-                stagedDeviceGroupId = deviceGroupId,
-                stagedSenderRatchet = stagedRatchet,
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
             throw e
         } catch (t: Throwable) {
-            logger.w("Building owed history for ${owed.chat.take(8)}… failed; leaving owed intact: ${t.message}", t)
-            OwedBuildResult.Defer
+            logger.w("Preparing owed history for ${owed.chat.take(8)}… failed; leaving owed intact: ${t.message}", t)
+            OwedPrepareResult.Defer
         }
     }
 
@@ -3050,17 +3023,17 @@ class DeviceGroupRouter(
             }
 
             when (
-                val built = buildDeliveriesForOwedLocked(
+                val prepared = prepareOwedRumorsLocked(
                     owed = owed,
                     roster = roster,
                     now = now,
                     relayUrls = relayUrls,
-                    expiresAt = expiresAt,
                     remainingSlots = remainingSlots,
                     remainingBytes = remainingBytes,
                 )
             ) {
-                OwedBuildResult.Drop -> {
+                OwedPrepareResult.Drop -> {
+                    if (stores.isWorkScrubbedUntilRelink()) return false
                     try {
                         stores.commitOwedHistoryDeliveriesAtomically(owed, emptyList())
                     } catch (e: CancellationException) {
@@ -3068,35 +3041,143 @@ class DeviceGroupRouter(
                     } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
                         throw e
                     } catch (t: Throwable) {
+                        if (stores.isWorkScrubbedUntilRelink()) return false
                         logger.w("Dropping ineligible owed history failed: ${t.message}", t)
                         hadTransientError = true
                         break
                     }
                 }
-                OwedBuildResult.Defer -> {
+                OwedPrepareResult.Defer -> {
                     hadTransientError = true
                 }
-                OwedBuildResult.CapacityDeferred -> {
+                OwedPrepareResult.CapacityDeferred -> {
                     logger.w("Remaining pending history queue capacity (slots=$remainingSlots, bytes=$remainingBytes) cannot fit ${owed.chat.take(8)}…; deferring without advancing MLS ratchet")
                     break
                 }
-                is OwedBuildResult.Ready -> {
-                    val encodedBytes = stores.estimatePendingHistoryDeliveriesBytes(built.deliveries)
-                    if (built.deliveries.size > remainingSlots || encodedBytes > remainingBytes) {
-                        logger.w(
-                            "Remaining pending history queue capacity (slots=$remainingSlots, bytes=$remainingBytes) " +
-                                "cannot fit ${built.deliveries.size} deliveries ($encodedBytes B) for ${owed.chat.take(8)}…; deferring",
-                        )
-                        break
+                is OwedPrepareResult.Prepared -> {
+                    if (prepared.rumors.isEmpty()) {
+                        if (stores.isWorkScrubbedUntilRelink()) return false
+                        try {
+                            stores.commitOwedHistoryDeliveriesAtomically(
+                                owed = owed,
+                                deliveries = emptyList(),
+                                truncated = prepared.truncated,
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
+                            throw e
+                        } catch (t: Throwable) {
+                            if (stores.isWorkScrubbedUntilRelink()) return false
+                            logger.w("Atomic commit of empty owed history for ${owed.chat.take(8)}… failed: ${t.message}", t)
+                            hadTransientError = true
+                            break
+                        }
+                        kotlinx.coroutines.withContext(NonCancellable) {
+                            val normalizedChat = owed.chat.lowercase()
+                            if (prepared.truncated) {
+                                transientIncompleteHistoryChats += normalizedChat
+                            } else {
+                                transientIncompleteHistoryChats -= normalizedChat
+                            }
+                        }
+                        continue
                     }
-                    try {
-                        stores.commitOwedHistoryDeliveriesAtomically(
-                            owed = owed,
-                            deliveries = built.deliveries,
-                            truncated = built.truncated,
-                            deviceGroupId = built.stagedDeviceGroupId,
-                            senderRatchetBytes = built.stagedSenderRatchet?.encodeTls(),
-                        )
+                    val deviceGroupId = prepared.deviceGroupId
+                    val commitOutcome = try {
+                        engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+                            if (stores.isWorkScrubbedUntilRelink()) {
+                                return@withStateTransition OwedCommitOutcome.Scrubbed
+                            }
+                            if (
+                                manager.publishGate.outboundGate(deviceGroupId)?.blocksOutbound == true ||
+                                manager.publishGate.pendingFor(deviceGroupId).isNotEmpty() ||
+                                !manager.inboundProcessor.convergenceStatus(deviceGroupId).allowsOutboundWork
+                            ) {
+                                return@withStateTransition OwedCommitOutcome.Defer
+                            }
+                            val lifecycle = manager.lifecycle(deviceGroupId)
+                            if (lifecycle == GroupLifecycleState.DISBANDED || lifecycle == GroupLifecycleState.UNRECOVERABLE) {
+                                return@withStateTransition OwedCommitOutcome.Defer
+                            }
+                            val liveGroup = manager.groupManager.getGroup(deviceGroupId)
+                                ?: return@withStateTransition OwedCommitOutcome.Defer
+                            if (liveGroup.reInitPending != null) {
+                                return@withStateTransition OwedCommitOutcome.Defer
+                            }
+                            val liveState = manager.groupManager.snapshot(deviceGroupId)
+                                ?: return@withStateTransition OwedCommitOutcome.Defer
+                            val initialRatchet = liveGroup.exportOwnSenderRatchet()
+                            val expectedEpoch = liveGroup.epoch
+                            val expectedAppGen = initialRatchet?.applicationGeneration ?: 0
+                            val expectedHandshakeGen = initialRatchet?.handshakeGeneration ?: 0
+
+                            val stagingStore = StagedMlsGroupStateStore(
+                                nostrGroupId = deviceGroupId,
+                                initialStateBytes = liveState.encodeTls(),
+                                initialSenderRatchet = initialRatchet?.encodeTls(),
+                            )
+                            val stagedGroupManager = MlsGroupManager(stagingStore)
+                            stagedGroupManager.restoreAll()
+                            val stagedOutbound = MarmotOutboundProcessor(stagedGroupManager)
+                            val committedMessageIds = ArrayList<String>(prepared.rumors.size)
+                            val deliveries = prepared.rumors.mapIndexed { idx, rumor ->
+                                beforeBuildHistoryDeliveryHookForTest?.invoke(idx, rumor)
+                                val outbound = stagedOutbound.buildGroupEvent(deviceGroupId, rumor)
+                                committedMessageIds += outbound.marmotMessageId
+                                PendingHistoryDelivery(
+                                    eventId = outbound.signedEvent.id,
+                                    chatNostrGroupId = owed.chat,
+                                    relays = relayUrls,
+                                    expiresAt = expiresAt,
+                                    eventJson = outbound.signedEvent.toJson(),
+                                )
+                            }
+                            val encodedBytes = stores.estimatePendingHistoryDeliveriesBytes(deliveries)
+                            if (deliveries.size > remainingSlots || encodedBytes > remainingBytes) {
+                                return@withStateTransition OwedCommitOutcome.CapacityDeferred
+                            }
+                            val stagedRatchet = checkNotNull(stagedGroupManager.getGroup(deviceGroupId)?.exportOwnSenderRatchet()) {
+                                "Missing staged own sender ratchet for ${deviceGroupId.take(8)}…"
+                            }
+                            val currentLiveGroup = manager.groupManager.getGroup(deviceGroupId)
+                                ?: return@withStateTransition OwedCommitOutcome.Defer
+                            val currentRatchet = currentLiveGroup.exportOwnSenderRatchet()
+                            if (
+                                currentLiveGroup.epoch != expectedEpoch ||
+                                (currentRatchet?.applicationGeneration ?: 0) != expectedAppGen ||
+                                (currentRatchet?.handshakeGeneration ?: 0) != expectedHandshakeGen
+                            ) {
+                                return@withStateTransition OwedCommitOutcome.Defer
+                            }
+                            stores.commitOwedHistoryDeliveriesAtomically(
+                                owed = owed,
+                                deliveries = deliveries,
+                                truncated = prepared.truncated,
+                                deviceGroupId = deviceGroupId,
+                                senderRatchetBytes = stagedRatchet.encodeTls(),
+                                expectedRatchetEpoch = expectedEpoch,
+                                expectedApplicationGeneration = expectedAppGen,
+                                expectedHandshakeGeneration = expectedHandshakeGen,
+                            )
+                            kotlinx.coroutines.withContext(NonCancellable) {
+                                val applied = manager.groupManager.getGroup(deviceGroupId)
+                                    ?.restoreOwnSenderRatchet(stagedRatchet) == true
+                                check(applied) {
+                                    "Failed to apply committed staged sender ratchet for ${deviceGroupId.take(8)}…"
+                                }
+                                committedMessageIds.forEach { msgId ->
+                                    runCatching { manager.inboundProcessor.markMessageProcessed(msgId) }
+                                }
+                                val normalizedChat = owed.chat.lowercase()
+                                if (prepared.truncated) {
+                                    transientIncompleteHistoryChats += normalizedChat
+                                } else {
+                                    transientIncompleteHistoryChats -= normalizedChat
+                                }
+                            }
+                            OwedCommitOutcome.Committed
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
@@ -3105,23 +3186,21 @@ class DeviceGroupRouter(
                         logger.w("Pending history queue capacity reached during commit; deferring remaining owed: ${e.message}")
                         break
                     } catch (t: Throwable) {
-                        logger.w("Atomic commit of owed history for ${owed.chat.take(8)}… failed: ${t.message}", t)
+                        if (stores.isWorkScrubbedUntilRelink()) return false
+                        logger.w("Staged build/atomic commit of owed history for ${owed.chat.take(8)}… failed: ${t.message}", t)
                         hadTransientError = true
                         break
                     }
-                    kotlinx.coroutines.withContext(NonCancellable) {
-                        if (built.stagedDeviceGroupId != null && built.stagedSenderRatchet != null) {
-                            val applied = manager.groupManager.getGroup(built.stagedDeviceGroupId)
-                                ?.restoreOwnSenderRatchet(built.stagedSenderRatchet) == true
-                            check(applied) {
-                                "Failed to apply committed staged sender ratchet for ${built.stagedDeviceGroupId.take(8)}…"
-                            }
+                    when (commitOutcome) {
+                        OwedCommitOutcome.Committed -> Unit
+                        OwedCommitOutcome.Scrubbed -> return false
+                        OwedCommitOutcome.Defer -> {
+                            hadTransientError = true
+                            break
                         }
-                        val normalizedChat = owed.chat.lowercase()
-                        if (built.truncated) {
-                            transientIncompleteHistoryChats += normalizedChat
-                        } else {
-                            transientIncompleteHistoryChats -= normalizedChat
+                        OwedCommitOutcome.CapacityDeferred -> {
+                            logger.w("Remaining pending history queue capacity (slots=$remainingSlots, bytes=$remainingBytes) cannot fit deliveries for ${owed.chat.take(8)}…; deferring")
+                            break
                         }
                     }
                 }

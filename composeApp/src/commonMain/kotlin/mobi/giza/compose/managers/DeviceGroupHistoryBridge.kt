@@ -240,6 +240,7 @@ class GizaHistoryMessageStore(
             .getExportableByChatRoomAndKinds(chatRoomId, DeviceGroupHistoryPolicy.ALLOWLISTED_KINDS)
         if (rows.isEmpty()) return emptyList()
         val linkedMessages = loadLinkedChatMessages(chatRoomId, rows)
+        val tombstonedTargets = HashMap<String, Boolean>()
         return rows.mapNotNull { row ->
             val id = row.id.lowercase()
             val linked = linkedMessages[id]
@@ -251,6 +252,23 @@ class GizaHistoryMessageStore(
                 recordedExpirySeconds = meta.expiries[id],
             )
             if (!ok) return@mapNotNull null
+            if (row.kind == MarmotAppEvent.KIND_EDIT || row.kind == ReactionEvent.KIND) {
+                val depTargetId = when (row.kind) {
+                    MarmotAppEvent.KIND_EDIT -> MarmotMessageEdit.fromAppEvent(
+                        MarmotAppEvent.fromEvent(DeviceGroupHistoryPolicy.toUnsignedEvent(row)),
+                    )?.targetId?.lowercase()
+                    ReactionEvent.KIND -> ChatReactions.extractTargetEventId(row.tags)?.lowercase()
+                    else -> null
+                }
+                if (depTargetId != null) {
+                    val targetTombstoned = tombstonedTargets.getOrPut(depTargetId) {
+                        linkedMessages[depTargetId]?.deletedAt != null ||
+                            database.marmotInnerEventDao().getById(depTargetId)
+                                ?.let { it.chatRoomId == chatRoomId && it.deletedAt != null } == true
+                    }
+                    if (targetTombstoned) return@mapNotNull null
+                }
+            }
             MarmotAppEvent.fromEvent(DeviceGroupHistoryPolicy.toUnsignedEvent(row)).toJson()
         }
     }
@@ -386,6 +404,7 @@ class GizaHistoryMessageStore(
             allowDeferredScrubInOuterTx = true,
         ) {
             val editTargetsToReconcile = linkedSetOf<String>()
+            val tombstonedMessageTargets = hashSetOf<String>()
             val metaIdsToRemove = LinkedHashSet<String>(normalizedIds)
             val tombstonedIds = HashSet<String>(normalizedIds)
 
@@ -472,6 +491,9 @@ class GizaHistoryMessageStore(
                         }
                 }
                 val msg = database.chatMessageDao().getChatMessageByRoomAndMarmotInnerEventId(chatRoomId, id)
+                if ((inner != null && inner.chatRoomId == chatRoomId && inner.kind == ChatEvent.KIND) || msg != null) {
+                    tombstonedMessageTargets += id
+                }
                 if (msg != null) {
                     database.chatMessageDao().deleteLinkPreviewByMarmotInnerEventId(id)
                     database.chatMessageDao().upsert(
@@ -482,6 +504,25 @@ class GizaHistoryMessageStore(
                             expiresAt = msg.expiresAt ?: now,
                         ),
                     )
+                }
+            }
+            if (tombstonedMessageTargets.isNotEmpty()) {
+                val dependentCandidates = database.marmotInnerEventDao().getByChatRoomAndKinds(
+                    chatRoomId,
+                    listOf(MarmotAppEvent.KIND_EDIT, ReactionEvent.KIND),
+                )
+                for (dep in dependentCandidates) {
+                    if (dep.deletedAt != null) continue
+                    val depTargetId = when (dep.kind) {
+                        MarmotAppEvent.KIND_EDIT -> MarmotMessageEdit.fromAppEvent(
+                            MarmotAppEvent.fromEvent(DeviceGroupHistoryPolicy.toUnsignedEvent(dep)),
+                        )?.targetId?.lowercase()
+                        ReactionEvent.KIND -> ChatReactions.extractTargetEventId(dep.tags)?.lowercase()
+                        else -> null
+                    }
+                    if (depTargetId != null && depTargetId in tombstonedMessageTargets) {
+                        tombstoneInnerRow(dep)
+                    }
                 }
             }
             stores.removeHistoryEventMetaInTx(nostrGroupId, metaIdsToRemove)
@@ -616,6 +657,10 @@ object MarmotHistoryImporter {
                         skipped++
                         continue
                     }
+                    if (existingInner != null && existingInner.deletedAt != null) {
+                        skipped++
+                        continue
+                    }
 
                     val event = validated.event
                     val createdAt = Instant.fromEpochSeconds(event.createdAt)
@@ -625,6 +670,22 @@ object MarmotHistoryImporter {
                     ) {
                         skipped++
                         continue
+                    }
+                    val dependentTargetId = when (event.kind) {
+                        MarmotAppEvent.KIND_EDIT -> MarmotMessageEdit.fromAppEvent(MarmotAppEvent.fromEvent(event))?.targetId?.lowercase()
+                        ReactionEvent.KIND -> ChatReactions.extractTargetEventId(event.tags)?.lowercase()
+                        else -> null
+                    }
+                    if (dependentTargetId != null) {
+                        val targetInner = database.marmotInnerEventDao().getById(dependentTargetId)
+                        val targetMsg = database.chatMessageDao().getChatMessageByRoomAndMarmotInnerEventId(chatRoomId, dependentTargetId)
+                        if (
+                            (targetInner != null && targetInner.chatRoomId == chatRoomId && targetInner.deletedAt != null) ||
+                            (targetMsg != null && targetMsg.deletedAt != null)
+                        ) {
+                            skipped++
+                            continue
+                        }
                     }
                     if (existingInner == null) {
                         database.marmotInnerEventDao().upsert(

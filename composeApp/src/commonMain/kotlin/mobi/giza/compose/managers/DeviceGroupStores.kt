@@ -373,8 +373,10 @@ class DeviceGroupStores(
     }
 
     val work = object : DeviceGroupWorkStore {
-        override suspend fun load(): DeviceGroupWork? =
-            loadBlob(WORK)?.let { DeviceGroupWork.decode(it) }
+        override suspend fun load(): DeviceGroupWork? {
+            if (workScrubbedUntilRelink) return null
+            return loadBlob(WORK)?.let { DeviceGroupWork.decode(it) }
+        }
 
         override suspend fun save(work: DeviceGroupWork) {
             try {
@@ -447,9 +449,10 @@ class DeviceGroupStores(
     }
 
     suspend fun recordOverflowAttachmentKeys(newKeys: List<DeviceGroupWork.AttachmentKey>) {
-        if (newKeys.isEmpty()) return
+        if (newKeys.isEmpty() || workScrubbedUntilRelink) return
         checkActive()
         database.withMonotonicStateAdvance {
+            if (workScrubbedUntilRelink) return@withMonotonicStateAdvance
             val blobDao = database.marmotDeviceGroupBlobDao()
             newKeys.forEach { key ->
                 val normalized = DeviceGroupWork.AttachmentKey(
@@ -489,7 +492,8 @@ class DeviceGroupStores(
      * ONLY that [owed] entry from `WORK` in a single `withMonotonicStateAdvance`
      * SQLite transaction.
      *
-     * On any failure or capacity breach, SQLite rolls back both writes so [owed] remains durable.
+     * On any failure, capacity breach, scrub fence, or concurrent MLS state/ratchet advance,
+     * SQLite rolls back all writes so [owed] remains durable and durable ratchets are never clobbered.
      */
     suspend fun commitOwedHistoryDeliveriesAtomically(
         owed: DeviceGroupWork.OwedHistory,
@@ -497,14 +501,63 @@ class DeviceGroupStores(
         truncated: Boolean? = null,
         deviceGroupId: String? = null,
         senderRatchetBytes: ByteArray? = null,
+        expectedRatchetEpoch: Long? = null,
+        expectedApplicationGeneration: Int? = null,
+        expectedHandshakeGeneration: Int? = null,
     ) {
         checkActive()
-        if (senderRatchetBytes != null) {
-            require(OwnSenderRatchet.decodeTlsOrNull(senderRatchetBytes) != null) {
+        val stagedRatchet = senderRatchetBytes?.let { bytes ->
+            requireNotNull(OwnSenderRatchet.decodeTlsOrNull(bytes)) {
                 "Invalid device-group sender ratchet snapshot"
             }
         }
         database.withMonotonicStateAdvance {
+            if (workScrubbedUntilRelink) {
+                throw IllegalStateException("Device-group work scrubbed until relink")
+            }
+            if (deviceGroupId != null && senderRatchetBytes != null && stagedRatchet != null) {
+                val normalizedDeviceGroupId = deviceGroupId.lowercase()
+                val stateDao = database.marmotDeviceGroupStateDao()
+                val existingState = stateDao.get(owner, normalizedDeviceGroupId)
+                val existingStateEpoch = existingState?.state?.let { bytes ->
+                    runCatching { MlsGroupState.decodeTls(bytes).groupContext.epoch }.getOrNull()
+                }
+                if (expectedRatchetEpoch != null && existingStateEpoch != null && existingStateEpoch != expectedRatchetEpoch) {
+                    throw IllegalStateException(
+                        "Device-group state epoch changed before commit ($expectedRatchetEpoch -> $existingStateEpoch)",
+                    )
+                }
+                val existingRatchet = existingState?.senderRatchet?.let(OwnSenderRatchet::decodeTlsOrNull)
+                if (existingRatchet != null) {
+                    if (expectedRatchetEpoch != null && existingRatchet.epoch != expectedRatchetEpoch) {
+                        throw IllegalStateException(
+                            "Device-group sender ratchet epoch mismatch ($expectedRatchetEpoch != ${existingRatchet.epoch})",
+                        )
+                    }
+                    if (existingRatchet.epoch > stagedRatchet.epoch) {
+                        throw IllegalStateException(
+                            "Stale staged sender ratchet epoch (${stagedRatchet.epoch} < ${existingRatchet.epoch})",
+                        )
+                    }
+                    if (existingRatchet.epoch == stagedRatchet.epoch) {
+                        if (expectedApplicationGeneration != null && existingRatchet.applicationGeneration != expectedApplicationGeneration) {
+                            throw IllegalStateException(
+                                "Concurrent sender ratchet advance detected (expected=$expectedApplicationGeneration actual=${existingRatchet.applicationGeneration})",
+                            )
+                        }
+                        if (expectedHandshakeGeneration != null && existingRatchet.handshakeGeneration != expectedHandshakeGeneration) {
+                            throw IllegalStateException(
+                                "Concurrent handshake ratchet advance detected (expected=$expectedHandshakeGeneration actual=${existingRatchet.handshakeGeneration})",
+                            )
+                        }
+                        require(stagedRatchet.applicationGeneration > existingRatchet.applicationGeneration) {
+                            "Staged sender ratchet did not advance (${stagedRatchet.applicationGeneration} <= ${existingRatchet.applicationGeneration})"
+                        }
+                    }
+                }
+                stateDao.insertIfAbsent(MarmotDeviceGroupState(owner, normalizedDeviceGroupId))
+                stateDao.updateSenderRatchet(owner, normalizedDeviceGroupId, senderRatchetBytes)
+            }
             if (deliveries.isNotEmpty()) {
                 persistPendingHistoryDeliveriesLocked(deliveries)
             }
@@ -525,12 +578,6 @@ class DeviceGroupStores(
             }
             if (truncated != null) {
                 setHistoryExportTruncatedInTx(owed.chat, truncated)
-            }
-            if (deviceGroupId != null && senderRatchetBytes != null) {
-                val normalizedDeviceGroupId = deviceGroupId.lowercase()
-                val stateDao = database.marmotDeviceGroupStateDao()
-                stateDao.insertIfAbsent(MarmotDeviceGroupState(owner, normalizedDeviceGroupId))
-                stateDao.updateSenderRatchet(owner, normalizedDeviceGroupId, senderRatchetBytes)
             }
             // Invoked inside the transaction after writes so test-injected errors exercise real SQLite rollback.
             beforeAtomicDeliveryCommitHookForTest?.invoke()
@@ -636,6 +683,7 @@ class DeviceGroupStores(
     )
 
     suspend fun loadKeptHistoryOverflow(): List<DeviceGroupWork.KeptDelivery> {
+        if (workScrubbedUntilRelink) return emptyList()
         val blobs = database.marmotDeviceGroupBlobDao()
             .getByNameRange(owner, KEPT_HISTORY_OVERFLOW_PREFIX, KEPT_HISTORY_OVERFLOW_PREFIX_END)
         return blobs.map { decodeKeptHistoryOverflowEntry(it.bytes) }
@@ -650,6 +698,7 @@ class DeviceGroupStores(
     }
 
     suspend fun loadPendingHistoryDeliveries(): List<PendingHistoryDelivery> {
+        if (workScrubbedUntilRelink) return emptyList()
         val blobDao = database.marmotDeviceGroupBlobDao()
         val shards = blobDao.getByNameRange(owner, PENDING_HISTORY_DELIVERY_PREFIX, PENDING_HISTORY_DELIVERY_PREFIX_END)
             .map { decodeSinglePendingHistoryDelivery(it.bytes) }
@@ -660,6 +709,7 @@ class DeviceGroupStores(
     }
 
     suspend fun pendingHistoryCapacity(): PendingHistoryCapacity {
+        if (workScrubbedUntilRelink) return PendingHistoryCapacity(0, 0L)
         val blobDao = database.marmotDeviceGroupBlobDao()
         val shards = blobDao.getByNameRange(owner, PENDING_HISTORY_DELIVERY_PREFIX, PENDING_HISTORY_DELIVERY_PREFIX_END)
         var count = shards.size
@@ -688,7 +738,7 @@ class DeviceGroupStores(
     }
 
     suspend fun savePendingHistoryDeliveries(deliveries: List<PendingHistoryDelivery>) {
-        if (deliveries.isEmpty()) return
+        if (deliveries.isEmpty() || workScrubbedUntilRelink) return
         checkActive()
         database.withMonotonicStateAdvance {
             persistPendingHistoryDeliveriesLocked(deliveries)
@@ -696,6 +746,7 @@ class DeviceGroupStores(
     }
 
     private suspend fun persistPendingHistoryDeliveriesLocked(deliveries: List<PendingHistoryDelivery>) {
+        if (workScrubbedUntilRelink) return
         val blobDao = database.marmotDeviceGroupBlobDao()
         val existingShards = blobDao.getByNameRange(
             owner,
@@ -766,10 +817,13 @@ class DeviceGroupStores(
         }
     }
 
-    suspend fun loadHistoryGroupMeta(nostrGroupId: String): HistoryGroupMeta =
-        loadBlob(historyMetaBlobName(nostrGroupId))?.let(::decodeHistoryGroupMeta) ?: HistoryGroupMeta()
+    suspend fun loadHistoryGroupMeta(nostrGroupId: String): HistoryGroupMeta {
+        if (workScrubbedUntilRelink) return HistoryGroupMeta()
+        return loadBlob(historyMetaBlobName(nostrGroupId))?.let(::decodeHistoryGroupMeta) ?: HistoryGroupMeta()
+    }
 
     suspend fun loadIncompleteHistoryGroups(): Set<String> {
+        if (workScrubbedUntilRelink) return emptySet()
         val blobs = database.marmotDeviceGroupBlobDao().getByNameRange(owner, HISTORY_META_PREFIX, HISTORY_META_PREFIX_END)
         val result = linkedSetOf<String>()
         for (blob in blobs) {
@@ -789,6 +843,7 @@ class DeviceGroupStores(
         expiresAt: Long? = null,
     ) {
         if (epoch == null && expiresAt == null) return
+        if (workScrubbedUntilRelink) return
         checkActive()
         // Serialize strictly on Room's SQLite writer connection (no separate mutex) so live
         // Room `@Transaction` callers and background history sync can never ABBA-deadlock.
@@ -809,6 +864,7 @@ class DeviceGroupStores(
         expiresAt: Long? = null,
     ) {
         if (epoch == null && expiresAt == null) return
+        if (workScrubbedUntilRelink) return
         checkActive()
         val normalizedGroupId = nostrGroupId.lowercase()
         val normalizedEventId = eventId.lowercase()
@@ -849,6 +905,7 @@ class DeviceGroupStores(
     }
 
     suspend fun markHistoryIncomplete(nostrGroupId: String, incomplete: Boolean) {
+        if (workScrubbedUntilRelink) return
         checkActive()
         withRoomWriterSerialization {
             setHistoryExportTruncatedInTx(nostrGroupId, incomplete)
@@ -856,6 +913,7 @@ class DeviceGroupStores(
     }
 
     private suspend fun setHistoryExportTruncatedInTx(nostrGroupId: String, incomplete: Boolean) {
+        if (workScrubbedUntilRelink) return
         checkActive()
         val normalizedGroupId = nostrGroupId.lowercase()
         val current = loadHistoryGroupMeta(normalizedGroupId)
@@ -871,6 +929,7 @@ class DeviceGroupStores(
         targetEventId: String,
         authorPubKey: String,
     ) {
+        if (workScrubbedUntilRelink) return
         checkActive()
         val normalizedGroupId = nostrGroupId.lowercase()
         val normalizedTargetId = targetEventId.lowercase()
@@ -889,6 +948,7 @@ class DeviceGroupStores(
         targetEventId: String,
         authorPubKey: String,
     ): Boolean {
+        if (workScrubbedUntilRelink) return false
         val blobName = historyRetractionBlobName(nostrGroupId, targetEventId, authorPubKey)
         return loadBlob(blobName)?.let(::decodeHistoryRetraction) != null
     }
@@ -897,6 +957,7 @@ class DeviceGroupStores(
         nostrGroupId: String,
         authorPubKey: String,
     ): Set<String> {
+        if (workScrubbedUntilRelink) return emptySet()
         val normalizedGroupId = nostrGroupId.lowercase()
         val normalizedAuthor = authorPubKey.lowercase()
         val blobs = database.marmotDeviceGroupBlobDao().getByNameRange(
@@ -967,43 +1028,52 @@ class DeviceGroupStores(
         }
     }
 
+    private suspend fun sweepWorkAndHistoryBlobsInTx(
+        onDiskWork: ((DeviceGroupWork?) -> Unit)? = null,
+    ) {
+        val blobDao = database.marmotDeviceGroupBlobDao()
+        onDiskWork?.invoke(
+            blobDao.get(owner, WORK)?.bytes?.let {
+                runCatching { DeviceGroupWork.decode(it) }.getOrNull()
+            },
+        )
+        val historyBlobs = blobDao.getByNameRange(owner, HISTORY_META_PREFIX, HISTORY_META_PREFIX_END)
+        val retractionBlobs = blobDao.getByNameRange(
+            owner,
+            HISTORY_RETRACTION_PREFIX,
+            HISTORY_RETRACTION_PREFIX_END,
+        )
+        val pendingShards = blobDao.getByNameRange(
+            owner,
+            PENDING_HISTORY_DELIVERY_PREFIX,
+            PENDING_HISTORY_DELIVERY_PREFIX_END,
+        )
+        val overflowBlobs = blobDao.getByNameRange(
+            owner,
+            KEPT_HISTORY_OVERFLOW_PREFIX,
+            KEPT_HISTORY_OVERFLOW_PREFIX_END,
+        )
+        val overflowAttKeyBlobs = blobDao.getByNameRange(
+            owner,
+            OVERFLOW_ATTACHMENT_KEY_PREFIX,
+            OVERFLOW_ATTACHMENT_KEY_PREFIX_END,
+        )
+        blobDao.deleteIgnoringOwnerCase(owner, WORK)
+        blobDao.deleteIgnoringOwnerCase(owner, PENDING_HISTORY_DELIVERIES)
+        pendingShards.forEach { blob -> blobDao.deleteIgnoringOwnerCase(owner, blob.name) }
+        overflowBlobs.forEach { blob -> blobDao.deleteIgnoringOwnerCase(owner, blob.name) }
+        overflowAttKeyBlobs.forEach { blob -> blobDao.deleteIgnoringOwnerCase(owner, blob.name) }
+        historyBlobs.forEach { blob -> blobDao.deleteIgnoringOwnerCase(owner, blob.name) }
+        retractionBlobs.forEach { blob -> blobDao.deleteIgnoringOwnerCase(owner, blob.name) }
+    }
+
     suspend fun clearWorkAndHistory() {
         checkActive()
+        workScrubbedUntilRelink = true
         var diskWorkBeforeScrub: DeviceGroupWork? = null
         database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
             checkActive()
-            val blobDao = database.marmotDeviceGroupBlobDao()
-            diskWorkBeforeScrub = blobDao.get(owner, WORK)?.bytes?.let {
-                runCatching { DeviceGroupWork.decode(it) }.getOrNull()
-            }
-            val historyBlobs = blobDao.getByNameRange(owner, HISTORY_META_PREFIX, HISTORY_META_PREFIX_END)
-            val retractionBlobs = blobDao.getByNameRange(
-                owner,
-                HISTORY_RETRACTION_PREFIX,
-                HISTORY_RETRACTION_PREFIX_END,
-            )
-            val pendingShards = blobDao.getByNameRange(
-                owner,
-                PENDING_HISTORY_DELIVERY_PREFIX,
-                PENDING_HISTORY_DELIVERY_PREFIX_END,
-            )
-            val overflowBlobs = blobDao.getByNameRange(
-                owner,
-                KEPT_HISTORY_OVERFLOW_PREFIX,
-                KEPT_HISTORY_OVERFLOW_PREFIX_END,
-            )
-            val overflowAttKeyBlobs = blobDao.getByNameRange(
-                owner,
-                OVERFLOW_ATTACHMENT_KEY_PREFIX,
-                OVERFLOW_ATTACHMENT_KEY_PREFIX_END,
-            )
-            blobDao.deleteIgnoringOwnerCase(owner, WORK)
-            blobDao.deleteIgnoringOwnerCase(owner, PENDING_HISTORY_DELIVERIES)
-            pendingShards.forEach { blob -> blobDao.deleteIgnoringOwnerCase(owner, blob.name) }
-            overflowBlobs.forEach { blob -> blobDao.deleteIgnoringOwnerCase(owner, blob.name) }
-            overflowAttKeyBlobs.forEach { blob -> blobDao.deleteIgnoringOwnerCase(owner, blob.name) }
-            historyBlobs.forEach { blob -> blobDao.deleteIgnoringOwnerCase(owner, blob.name) }
-            retractionBlobs.forEach { blob -> blobDao.deleteIgnoringOwnerCase(owner, blob.name) }
+            sweepWorkAndHistoryBlobsInTx { workBefore -> diskWorkBeforeScrub = workBefore }
         }
         withContext(NonCancellable) {
             workStateLock.withLock {
@@ -1025,6 +1095,15 @@ class DeviceGroupStores(
             pendingFailedWorkSave = null
             lastFailedCapKept = null
             lastWorkSaveFailure = null
+        }
+    }
+
+    internal suspend fun sweepWorkAndHistoryAfterReset() {
+        checkActive()
+        workScrubbedUntilRelink = true
+        database.withMonotonicStateAdvance(requireVerifiedScrubBeforeFinalize = true) {
+            checkActive()
+            sweepWorkAndHistoryBlobsInTx()
         }
     }
 
