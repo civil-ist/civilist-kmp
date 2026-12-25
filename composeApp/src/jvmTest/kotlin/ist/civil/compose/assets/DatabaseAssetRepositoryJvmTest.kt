@@ -8,6 +8,7 @@ import ist.civil.compose.identity.Identity
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -145,5 +146,25 @@ class DatabaseAssetRepositoryJvmTest {
 
         active.value = null
         assertNull(repository.observeRegister().first().ownerPubKey)
+    }
+
+    @Test
+    fun `saving with another profile's existing asset id fails and does not overwrite`(): Unit = runBlocking {
+        val label = repository.createLabel("Insured")
+        val mine = add("Original Corolla", labels = setOf(label))
+
+        active.value = other
+        assertFails {
+            repository.saveAsset(
+                AssetDraft(name = "Overwritten", estimateAmount = "1")
+                    .toRecord(mine, other.nostrPublicKey, now, now, today),
+                emptySet(),
+            )
+        }
+
+        active.value = me
+        val register = repository.register()
+        assertEquals("Original Corolla", register.asset(mine)!!.name)
+        assertEquals(listOf("Insured"), register.labelsOf(mine).map { it.name })
     }
 }

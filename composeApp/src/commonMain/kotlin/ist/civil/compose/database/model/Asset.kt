@@ -166,3 +166,18 @@ data class AssetAttestation(
     /** The event's `created_at`. */
     val signedAt: Instant,
 )
+
+/**
+ * Durable maintenance state for `CivilistProductDatabase` so an interrupted or busy-WAL
+ * `forgetOwner` / `wipeData` scrub finishes on the next open or operation.
+ */
+@Entity
+data class ProductMaintenanceState(
+    @PrimaryKey
+    val id: Int = SINGLETON_ID,
+    val pendingWalScrub: Int = 0,
+) {
+    companion object {
+        const val SINGLETON_ID: Int = 1
+    }
+}

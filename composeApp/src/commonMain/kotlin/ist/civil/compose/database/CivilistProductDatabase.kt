@@ -4,7 +4,9 @@ import androidx.room3.ColumnTypeConverters
 import androidx.room3.ConstructedBy
 import androidx.room3.Database
 import androidx.room3.RoomDatabase
+import androidx.room3.Transactor
 import androidx.room3.immediateTransaction
+import androidx.room3.useReaderConnection
 import androidx.room3.useWriterConnection
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import ist.civil.compose.database.converters.CivilistConverters
@@ -16,6 +18,9 @@ import ist.civil.compose.database.model.AssetAttestation
 import ist.civil.compose.database.model.AssetCategory
 import ist.civil.compose.database.model.AssetLabel
 import ist.civil.compose.database.model.AssetLabelRelation
+import ist.civil.compose.database.model.ProductMaintenanceState
+import ist.civil.compose.security.DatabaseSecretKeyException
+import kotlinx.coroutines.delay
 
 /**
  * Room database dedicated to civil.ist-only product features (starting with the Asset Register).
@@ -30,6 +35,7 @@ import ist.civil.compose.database.model.AssetLabelRelation
         AssetCategory::class,
         AssetLabel::class,
         AssetLabelRelation::class,
+        ProductMaintenanceState::class,
     ],
     version = 1,
 )
@@ -60,47 +66,182 @@ abstract class CivilistProductDatabase : RoomDatabase() {
     fun assetDao(): AssetDao = encryptedAssetDao
 
     /**
-     * Deletes every civil.ist product record owned by [owner]. Assets are deleted first so
-     * label relations and attestations cascade cleanly; then categories in one statement; then labels.
+     * Deletes every civil.ist product record owned by [owner] and runs verified WAL truncation +
+     * `VACUUM` + WAL truncation.
+     *
+     * Persists the pending erasure durably before touching SQLite and marks `pendingWalScrub = 1`
+     * inside the delete transaction so an interruption or busy WAL checkpoint is completed on next
+     * open or operation.
      */
     suspend fun forgetOwner(owner: HexKey) {
-        secretCipherHolder.ensureReady(this)
-        useWriterConnection { transactor ->
-            transactor.immediateTransaction {
-                val assets = assetDao()
-                assets.deleteAllAssets(owner)
-                assets.deleteAllCategories(owner)
-                assets.deleteAllLabels(owner)
+        secretCipherHolder.recordPendingOwnerErasure(owner)
+        secretCipherHolder.withMaintenanceLock {
+            // Trigger onOpen if not yet open; avoid looping back into servicePendingMaintenance()
+            // before our own delete transaction commits.
+            useReaderConnection { }
+            secretCipherHolder.requireCipher()
+            useWriterConnection { transactor ->
+                transactor.immediateTransaction {
+                    deleteOwnerInTx(transactor, owner)
+                    setPendingWalScrubInTx(transactor, pending = true)
+                }
+                verifyWalTruncateAndVacuumUnderWriterLock(transactor)
+                transactor.immediateTransaction {
+                    setPendingWalScrubInTx(transactor, pending = false)
+                }
             }
+            secretCipherHolder.clearPendingOwnerErasures(setOf(owner))
+            secretCipherHolder.pendingMaintenance = secretCipherHolder.loadPendingOwnerErasures().isNotEmpty()
         }
     }
 
-    /** Deletes all civil.ist product tables and scrubs freed pages / WAL frames. */
+    /**
+     * Deletes all civil.ist product tables and verifies `PRAGMA wal_checkpoint(TRUNCATE)` ->
+     * `VACUUM` -> `PRAGMA wal_checkpoint(TRUNCATE)`.
+     */
     suspend fun wipeData() {
-        secretCipherHolder.ensureReady(this)
-        useWriterConnection { transactor ->
-            transactor.immediateTransaction {
-                transactor.usePrepared("PRAGMA defer_foreign_keys = ON") { it.step() }
-                val tables = buildList {
-                    transactor.usePrepared(
-                        "SELECT `name` FROM `sqlite_master` " +
-                            "WHERE `type` = 'table' " +
-                            "AND `name` NOT LIKE 'sqlite_%' " +
-                            "AND `name` NOT LIKE 'room_%'",
-                    ) { stmt ->
-                        while (stmt.step()) {
-                            add(stmt.getText(0))
+        secretCipherHolder.pendingMaintenance = true
+        secretCipherHolder.withMaintenanceLock {
+            useReaderConnection { }
+            secretCipherHolder.requireCipher()
+            useWriterConnection { transactor ->
+                transactor.immediateTransaction {
+                    transactor.usePrepared("PRAGMA defer_foreign_keys = ON") { it.step() }
+                    val tables = buildList {
+                        transactor.usePrepared(
+                            "SELECT `name` FROM `sqlite_master` " +
+                                "WHERE `type` = 'table' " +
+                                "AND `name` NOT LIKE 'sqlite_%' " +
+                                "AND `name` NOT LIKE 'room_%' " +
+                                "AND `name` != '${ProductDatabaseSecretCipherHolder.MAINTENANCE_TABLE}'",
+                        ) { stmt ->
+                            while (stmt.step()) {
+                                add(stmt.getText(0))
+                            }
                         }
                     }
+                    for (table in tables) {
+                        val escaped = table.replace("`", "``")
+                        transactor.usePrepared("DELETE FROM `$escaped`") { it.step() }
+                    }
+                    setPendingWalScrubInTx(transactor, pending = true)
                 }
-                for (table in tables) {
-                    val escaped = table.replace("`", "``")
-                    transactor.usePrepared("DELETE FROM `$escaped`") { it.step() }
+                verifyWalTruncateAndVacuumUnderWriterLock(transactor)
+                transactor.immediateTransaction {
+                    setPendingWalScrubInTx(transactor, pending = false)
                 }
             }
-            transactor.usePrepared("PRAGMA wal_checkpoint(TRUNCATE)") { it.step() }
-            transactor.usePrepared("VACUUM") { it.step() }
-            transactor.usePrepared("PRAGMA wal_checkpoint(TRUNCATE)") { it.step() }
+            val pending = secretCipherHolder.loadPendingOwnerErasures()
+            if (pending.isNotEmpty()) {
+                secretCipherHolder.clearPendingOwnerErasures(pending)
+            }
+            secretCipherHolder.pendingMaintenance = false
         }
+    }
+
+    internal suspend fun servicePendingMaintenance() {
+        secretCipherHolder.withMaintenanceLock {
+            val pendingOwners = secretCipherHolder.loadPendingOwnerErasures()
+            useWriterConnection { transactor ->
+                if (transactor.inTransaction()) {
+                    throw DatabaseSecretKeyException(
+                        "Cannot run pending product database maintenance inside an active transaction",
+                    )
+                }
+                var needsScrub = readPendingWalScrub(transactor)
+                if (pendingOwners.isNotEmpty()) {
+                    transactor.immediateTransaction {
+                        for (owner in pendingOwners) {
+                            deleteOwnerInTx(transactor, owner)
+                        }
+                        setPendingWalScrubInTx(transactor, pending = true)
+                    }
+                    needsScrub = true
+                }
+                if (needsScrub) {
+                    verifyWalTruncateAndVacuumUnderWriterLock(transactor)
+                    transactor.immediateTransaction {
+                        setPendingWalScrubInTx(transactor, pending = false)
+                    }
+                }
+            }
+            if (pendingOwners.isNotEmpty()) {
+                secretCipherHolder.clearPendingOwnerErasures(pendingOwners)
+            }
+            secretCipherHolder.pendingMaintenance = secretCipherHolder.loadPendingOwnerErasures().isNotEmpty()
+        }
+    }
+
+    private suspend fun deleteOwnerInTx(transactor: Transactor, owner: HexKey) {
+        val raw = rawAssetDao()
+        raw.deleteAllAssets(owner)
+        raw.deleteAllCategories(owner)
+        raw.deleteAllLabels(owner)
+        if (!owner.equals(owner.lowercase(), ignoreCase = false)) {
+            val lower = owner.lowercase()
+            raw.deleteAllAssets(lower)
+            raw.deleteAllCategories(lower)
+            raw.deleteAllLabels(lower)
+        }
+    }
+
+    private suspend fun readPendingWalScrub(transactor: Transactor): Boolean {
+        val exists = transactor.usePrepared(
+            "SELECT 1 FROM `sqlite_master` WHERE `type` = 'table' AND `name` = '${ProductDatabaseSecretCipherHolder.MAINTENANCE_TABLE}' LIMIT 1",
+        ) { it.step() }
+        if (!exists) return false
+        return transactor.usePrepared(
+            "SELECT `pendingWalScrub` FROM `${ProductDatabaseSecretCipherHolder.MAINTENANCE_TABLE}` " +
+                "WHERE `id` = ${ProductMaintenanceState.SINGLETON_ID} LIMIT 1",
+        ) { stmt ->
+            stmt.step() && stmt.getLong(0) != 0L
+        }
+    }
+
+    private suspend fun setPendingWalScrubInTx(transactor: Transactor, pending: Boolean) {
+        val value = if (pending) 1 else 0
+        transactor.usePrepared(
+            "INSERT OR REPLACE INTO `${ProductDatabaseSecretCipherHolder.MAINTENANCE_TABLE}` " +
+                "(`id`, `pendingWalScrub`) VALUES (${ProductMaintenanceState.SINGLETON_ID}, $value)",
+        ) { it.step() }
+    }
+
+    private suspend fun verifyWalTruncateAndVacuumUnderWriterLock(
+        transactor: Transactor,
+        maxAttempts: Int = 5,
+    ) {
+        suspend fun checkpointTruncateVerified(phase: String) {
+            val attempts = maxAttempts.coerceAtLeast(1)
+            for (attempt in 1..attempts) {
+                val truncated = transactor.usePrepared("PRAGMA wal_checkpoint(TRUNCATE)") { statement ->
+                    if (!statement.step()) {
+                        false
+                    } else {
+                        val busy = statement.getLong(0)
+                        val logFrames = statement.getLong(1)
+                        val checkpointedFrames = statement.getLong(2)
+                        busy == 0L && logFrames <= 0L && checkpointedFrames <= 0L
+                    }
+                }
+                if (truncated) return
+                if (attempt < attempts) {
+                    delay(25L * attempt)
+                }
+            }
+            throw DatabaseSecretKeyException(
+                "Unable to guarantee product database WAL scrub: wal_checkpoint(TRUNCATE) remained busy $phase",
+            )
+        }
+
+        checkpointTruncateVerified("before VACUUM")
+        try {
+            transactor.usePrepared("VACUUM") { it.step() }
+        } catch (err: Throwable) {
+            throw DatabaseSecretKeyException(
+                "Unable to guarantee product database page compaction: VACUUM failed (${err.message})",
+                err,
+            )
+        }
+        checkpointTruncateVerified("after VACUUM")
     }
 }

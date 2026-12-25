@@ -18,11 +18,11 @@
 #     may mention it.
 #
 # Needs only bash and git, like the other audits. Untracked files are searched too, so a file
-# not yet added is not a file not yet checked.
+# not yet added is not a file not yet checked. Fails closed on git/grep/missing-tree errors.
 
 set -uo pipefail
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
+cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 2
 
 CHECK=0
 [[ "${1:-}" == "--check" ]] && CHECK=1
@@ -30,25 +30,44 @@ CHECK=0
 K=composeApp/src/commonMain/kotlin/ist/civil/compose
 MAIN=(composeApp/src/commonMain composeApp/src/androidMain composeApp/src/jvmMain composeApp/src/iosMain)
 
-imports=$(
-    git grep --untracked -nE '^import ist\.civil\.compose\.(network|hermes|bunker)\.' -- "$K/assets"
-)
+if [[ ! -d "$K/assets" ]]; then
+    echo "asset-audit.sh: missing expected directory $K/assets" >&2
+    exit 2
+fi
 
-named=$(
-    git grep --untracked -nwE 'AssetAttestation' -- "${MAIN[@]}" \
-        ":!$K/assets/*" \
-        ":!$K/database/*" \
-        ":!$K/repository/AssetRepository.kt" \
-        ":!$K/ui/composable/Asset*" \
-        ":!$K/ui/view/model/Asset*" \
-        ":!$K/ui/view/state/Asset*"
-)
+run_git_grep() {
+    local out rc
+    out=$(git grep "$@")
+    rc=$?
+    if (( rc > 1 )); then
+        echo "asset-audit.sh: git grep failed (exit $rc)" >&2
+        exit 2
+    fi
+    printf '%s' "$out"
+}
+
+imports=$(run_git_grep --untracked -nE '^import ist\.civil\.compose\.(network|hermes|bunker)\.' -- "$K/assets") || exit $?
+
+named=$(run_git_grep --untracked -nwE 'AssetAttestation' -- "${MAIN[@]}" \
+    ":!$K/assets/*" \
+    ":!$K/database/*" \
+    ":!$K/repository/AssetRepository.kt" \
+    ":!$K/ui/composable/Asset*" \
+    ":!$K/ui/view/model/Asset*" \
+    ":!$K/ui/view/state/Asset*"
+) || exit $?
 
 # The number in code: a line whose text before any // is not a comment, outside LocalOnlyKinds.
-kind=$(
-    git grep --untracked -nE '\b30450\b' -- "${MAIN[@]}" ":!$K/nostr/LocalOnlyKinds.kt" \
-        | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|\*|/\*)'
-)
+kind_matches=$(run_git_grep --untracked -nE '\b30450\b' -- "${MAIN[@]}" ":!$K/nostr/LocalOnlyKinds.kt") || exit $?
+kind=""
+if [[ -n "$kind_matches" ]]; then
+    kind=$(printf '%s\n' "$kind_matches" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|\*|/\*)')
+    grep_rc=$?
+    if (( grep_rc > 1 )); then
+        echo "asset-audit.sh: grep failed while filtering comments (exit $grep_rc)" >&2
+        exit 2
+    fi
+fi
 
 report() {
     local title=$1 lines=$2 n=0

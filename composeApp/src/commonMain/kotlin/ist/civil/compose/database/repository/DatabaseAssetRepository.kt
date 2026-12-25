@@ -99,7 +99,12 @@ class DatabaseAssetRepository(
         transaction {
             val existing = dao.getAsset(owner, record.id)
             val categoryId = record.categoryId?.takeIf { dao.getCategory(owner, it) != null }
-            dao.upsertAsset(record.copy(categoryId = categoryId, createdAt = existing?.createdAt ?: record.createdAt).toEntity())
+            val entity = record.copy(categoryId = categoryId, createdAt = existing?.createdAt ?: record.createdAt).toEntity()
+            if (existing == null) {
+                dao.insertAsset(entity)
+            } else {
+                dao.upsertAsset(entity)
+            }
             replaceLabels(owner, record.id, labelIds)
         }
     }
@@ -108,7 +113,7 @@ class DatabaseAssetRepository(
         val known = dao.getLabels(owner).map { it.id }.toSet()
         val current = dao.getLabelRelations(owner).filter { it.assetId == assetId }.map { it.labelId }.toSet()
         val wanted = labelIds intersect known
-        (current - wanted).forEach { dao.removeLabel(assetId, it) }
+        (current - wanted).forEach { dao.removeLabel(owner, assetId, it) }
         (wanted - current).forEach { dao.addLabel(AssetLabelRelation(assetId, it)) }
     }
 
@@ -130,7 +135,7 @@ class DatabaseAssetRepository(
         transaction {
             val parent = parentId?.takeIf { dao.getCategory(owner, it) != null }
             val now = clock.now()
-            dao.upsertCategory(
+            dao.insertCategory(
                 AssetCategory(
                     id = id,
                     ownerPubKey = owner,
@@ -183,7 +188,7 @@ class DatabaseAssetRepository(
         val trimmed = name.trim()
         require(trimmed.isNotEmpty()) { "a label has a name" }
         val id = newId()
-        dao.upsertLabel(AssetLabel(id = id, ownerPubKey = owner, name = trimmed, createdAt = clock.now()))
+        dao.insertLabel(AssetLabel(id = id, ownerPubKey = owner, name = trimmed, createdAt = clock.now()))
         return id
     }
 

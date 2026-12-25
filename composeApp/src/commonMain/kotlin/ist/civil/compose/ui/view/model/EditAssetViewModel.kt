@@ -101,17 +101,24 @@ class EditAssetViewModel(
 
     fun update(change: (AssetDraft, LocalDate) -> AssetDraft) {
         val editing = uiState as? EditAssetUIState.Editing ?: return
+        if (editing.saving) return
         uiState = editing.copy(draft = change(editing.draft, editing.today))
     }
 
     /** A label made from inside the form, put straight on the asset. */
     fun createLabel(name: String) {
         if (name.isBlank()) return
+        val current = uiState as? EditAssetUIState.Editing ?: return
+        if (current.saving) return
         viewModelScope.launch {
             val id = withContext(Dispatchers.IO) { assetRepository.createLabel(name) }
             val labels = withContext(Dispatchers.IO) { assetRepository.register().labels }
             val editing = uiState as? EditAssetUIState.Editing ?: return@launch
-            uiState = editing.copy(labels = labels, draft = editing.draft.copy(labelIds = editing.draft.labelIds + id))
+            uiState = if (editing.saving) {
+                editing.copy(labels = labels)
+            } else {
+                editing.copy(labels = labels, draft = editing.draft.copy(labelIds = editing.draft.labelIds + id))
+            }
         }
     }
 

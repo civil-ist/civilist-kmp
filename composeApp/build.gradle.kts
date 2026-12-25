@@ -520,17 +520,19 @@ val assetAudit = tasks.register("assetAudit") {
     val projectDirectory = rootProject.layout.projectDirectory.asFile
 
     doLast {
-        val bash = listOf("/bin/bash", "/usr/bin/bash").firstOrNull { File(it).canExecute() }
-        if (bash == null) {
-            logger.warn("assetAudit: no bash found, skipping. Run docs/scripts/asset-audit.sh --check by hand.")
-            return@doLast
+        if (!script.isFile) {
+            throw GradleException("Missing asset audit script: ${script.absolutePath}")
         }
+        val bash = listOf("/bin/bash", "/usr/bin/bash").firstOrNull { File(it).canExecute() }
+            ?: throw GradleException("assetAudit requires bash at /bin/bash or /usr/bin/bash")
         val result = providers.exec {
             commandLine(bash, script.absolutePath, "--check")
             workingDir = projectDirectory
             isIgnoreExitValue = true
         }
         logger.lifecycle(result.standardOutput.asText.get())
+        val err = result.standardError.asText.get()
+        if (err.isNotBlank()) logger.error(err)
         if (result.result.get().exitValue != 0) {
             throw GradleException("An asset attestation has a way off the device. See the report above.")
         }

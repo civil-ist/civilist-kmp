@@ -109,7 +109,30 @@ internal class EncryptedAssetDao(
     override fun observeAsset(owner: HexKey, id: String): Flow<Asset?> =
         delegate.observeAsset(owner, id).map { a -> a?.let { AssetSecretCodec.decrypt(holder.requireCipher(), it) } }
 
+    override suspend fun insertAsset(asset: Asset) = delegate.insertAsset(AssetSecretCodec.encrypt(sealing(), asset))
+
     override suspend fun upsertAsset(asset: Asset) = delegate.upsertAsset(AssetSecretCodec.encrypt(sealing(), asset))
+
+    override suspend fun updateAssetOwned(
+        id: String,
+        ownerPubKey: HexKey,
+        name: String,
+        description: String?,
+        manufacturer: String?,
+        model: String?,
+        serialNumber: String?,
+        customFields: String?,
+        quantity: String,
+        estimateMinor: String?,
+        estimateCurrency: String?,
+        estimatedOn: String?,
+        purchaseMinor: String?,
+        purchaseCurrency: String?,
+        purchasedOn: String?,
+        purchasedFrom: String?,
+        categoryId: String?,
+        updatedAt: Instant,
+    ): Int = error("EncryptedAssetDao routes writes through upsertAsset/insertAsset")
 
     override suspend fun deleteAsset(owner: HexKey, id: String): Int = delegate.deleteAsset(owner, id)
 
@@ -133,8 +156,20 @@ internal class EncryptedAssetDao(
     override suspend fun getCategory(owner: HexKey, id: String): AssetCategory? =
         delegate.getCategory(owner, id)?.let { AssetSecretCodec.decrypt(sealing(), it) }
 
+    override suspend fun insertCategory(category: AssetCategory) =
+        delegate.insertCategory(AssetSecretCodec.encrypt(sealing(), category))
+
     override suspend fun upsertCategory(category: AssetCategory) =
         delegate.upsertCategory(AssetSecretCodec.encrypt(sealing(), category))
+
+    override suspend fun updateCategoryOwned(
+        id: String,
+        ownerPubKey: HexKey,
+        name: String,
+        parentId: String?,
+        position: Int,
+        updatedAt: Instant,
+    ): Int = error("EncryptedAssetDao routes writes through upsertCategory/insertCategory")
 
     override suspend fun moveCategory(owner: HexKey, id: String, parentId: String?, position: Int, at: Instant): Int =
         delegate.moveCategory(owner, id, parentId, position, at)
@@ -155,13 +190,22 @@ internal class EncryptedAssetDao(
         return delegate.getLabels(owner).map { AssetSecretCodec.decrypt(cipher, it) }
     }
 
+    override suspend fun insertLabel(label: AssetLabel) = delegate.insertLabel(AssetSecretCodec.encrypt(sealing(), label))
+
     override suspend fun upsertLabel(label: AssetLabel) = delegate.upsertLabel(AssetSecretCodec.encrypt(sealing(), label))
+
+    override suspend fun updateLabelOwned(
+        id: String,
+        ownerPubKey: HexKey,
+        name: String,
+    ): Int = error("EncryptedAssetDao routes writes through upsertLabel/insertLabel")
 
     override suspend fun deleteLabel(owner: HexKey, id: String): Int = delegate.deleteLabel(owner, id)
 
     override suspend fun addLabel(relation: AssetLabelRelation) = delegate.addLabel(relation)
 
-    override suspend fun removeLabel(assetId: String, labelId: String): Int = delegate.removeLabel(assetId, labelId)
+    override suspend fun removeLabel(owner: HexKey, assetId: String, labelId: String): Int =
+        delegate.removeLabel(owner, assetId, labelId)
 
     override fun observeLabelRelations(owner: HexKey): Flow<List<AssetLabelRelation>> =
         delegate.observeLabelRelations(owner)

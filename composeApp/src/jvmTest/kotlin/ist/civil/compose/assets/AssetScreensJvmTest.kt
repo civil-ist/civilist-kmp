@@ -2,6 +2,12 @@ package ist.civil.compose.assets
 
 import androidx.room3.Room
 import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
+import com.vitorpamplona.quartz.nip57Zaps.PrivateZapEvent
+import com.vitorpamplona.quartz.nip57Zaps.ZapRequestEvent
 import ist.civil.compose.database.CivilistProductDatabase
 import ist.civil.compose.database.builder.getProductRoomDatabase
 import ist.civil.compose.database.repository.DatabaseAssetRepository
@@ -160,5 +166,56 @@ class AssetScreensJvmTest {
         page.delete { deleted.complete(Unit) }
         withTimeout(10_000) { deleted.await() }
         assertEquals(AssetUIState.Missing, eventually({ page.uiState }) { it == AssetUIState.Missing })
+    }
+
+    @Test
+    fun `edits attempted while save is in progress are ignored and never discarded by navigation`(): Unit = runBlocking {
+        val signStarted = CompletableDeferred<Unit>()
+        val allowSignToFinish = CompletableDeferred<Unit>()
+        val local = NostrSignerInternal(KeyPair(privKey = AssetTestSupport.key("slow-signer").value.toByteArray()))
+        val slowSigner = object : NostrSigner(local.pubKey) {
+            override fun isWriteable(): Boolean = true
+            override suspend fun <T : Event> sign(
+                createdAt: Long,
+                kind: Int,
+                tags: Array<Array<String>>,
+                content: String,
+            ): T {
+                signStarted.complete(Unit)
+                allowSignToFinish.await()
+                return local.sign(createdAt, kind, tags, content)
+            }
+            override suspend fun nip04Encrypt(plaintext: String, toPublicKey: HexKey) = local.nip04Encrypt(plaintext, toPublicKey)
+            override suspend fun nip04Decrypt(ciphertext: String, fromPublicKey: HexKey) = local.nip04Decrypt(ciphertext, fromPublicKey)
+            override suspend fun nip44Encrypt(plaintext: String, toPublicKey: HexKey) = local.nip44Encrypt(plaintext, toPublicKey)
+            override suspend fun nip44Decrypt(ciphertext: String, fromPublicKey: HexKey) = local.nip44Decrypt(ciphertext, fromPublicKey)
+            override suspend fun decryptZapEvent(event: ZapRequestEvent) = local.decryptZapEvent(event)
+            override suspend fun deriveKey(nonce: HexKey) = throw UnsupportedOperationException()
+            override suspend fun signPsbt(psbtHex: String) = throw UnsupportedOperationException()
+            override fun hasForegroundSupport(): Boolean = true
+        }
+
+        active.value = AssetTestSupport.remoteIdentity("slow-signer", slowSigner)
+        val editor = EditAssetViewModel(null, repository, attestor, decimalSeparator = '.').also { it.initiate() }
+        eventually({ editor.uiState as? EditAssetUIState.Editing }) { true }
+        editor.update { d, today -> d.copy(name = "Saved Name").withEstimateAmount("500", today) }
+
+        val outcome = CompletableDeferred<SaveOutcome>()
+        editor.save(sign = true) { outcome.complete(it) }
+        withTimeout(10_000) { signStarted.await() }
+
+        val whileSaving = assertIs<EditAssetUIState.Editing>(editor.uiState)
+        assertTrue(whileSaving.saving)
+        assertFalse(whileSaving.canSave)
+        assertFalse(whileSaving.canSign)
+
+        // Attempt to mutate while save/sign is in progress: must be frozen.
+        editor.update { d, _ -> d.copy(name = "Mid-Save Edit") }
+        assertEquals("Saved Name", (editor.uiState as EditAssetUIState.Editing).draft.name)
+
+        allowSignToFinish.complete(Unit)
+        val saved = assertIs<SaveOutcome.Saved>(withTimeout(10_000) { outcome.await() })
+        assertTrue(saved.signed)
+        assertEquals("Saved Name", repository.register().asset(saved.assetId)!!.name)
     }
 }

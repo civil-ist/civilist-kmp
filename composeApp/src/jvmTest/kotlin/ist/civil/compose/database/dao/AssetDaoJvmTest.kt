@@ -137,4 +137,22 @@ class AssetDaoJvmTest {
         db.rawAssetDao().upsertAsset(a2.copy(name = raw.name))
         assertFails { dao.getAsset(me, "a2") }
     }
+
+    @Test
+    fun `upserting with another owner's primary key aborts and leaves the original row intact`(): Unit = runBlocking {
+        dao.insertAsset(asset("a1").copy(name = "Owner One Asset"))
+        dao.insertCategory(category("c1").copy(name = "Owner One Category"))
+        dao.insertLabel(AssetLabel(id = "l1", ownerPubKey = me, name = "Owner One Label"))
+        dao.addLabel(AssetLabelRelation("a1", "l1"))
+
+        assertFails { dao.upsertAsset(asset("a1", owner = other).copy(name = "Hijacked")) }
+        assertFails { dao.upsertCategory(category("c1", owner = other).copy(name = "Hijacked")) }
+        assertFails { dao.upsertLabel(AssetLabel(id = "l1", ownerPubKey = other, name = "Hijacked")) }
+        assertEquals(0, dao.removeLabel(other, "a1", "l1"))
+
+        assertEquals("Owner One Asset", dao.getAsset(me, "a1")!!.name)
+        assertEquals("Owner One Category", dao.getCategory(me, "c1")!!.name)
+        assertEquals(listOf("Owner One Label"), dao.getLabels(me).map { it.name })
+        assertEquals(1, dao.getLabelRelations(me).size)
+    }
 }

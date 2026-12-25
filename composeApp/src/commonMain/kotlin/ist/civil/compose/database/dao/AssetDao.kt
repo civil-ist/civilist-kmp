@@ -4,7 +4,7 @@ import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
-import androidx.room3.Upsert
+import androidx.room3.Transaction
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import ist.civil.compose.database.model.Asset
 import ist.civil.compose.database.model.AssetAttestation
@@ -17,10 +17,11 @@ import kotlinx.coroutines.flow.Flow
 /**
  * A person's register of assets (docs/asset-management.md).
  *
- * Every read is scoped by the owner's key, because one database holds every profile on the
- * device (docs/multiple-profiles.md). There is no unscoped read, and no write that could touch
- * another owner's rows. Reached through `EncryptedAssetDao`, which seals and opens the columns a
- * person typed; the raw form is never handed out.
+ * Every read and update is scoped by the owner's key, because one database holds every profile on
+ * the device (docs/multiple-profiles.md). Inserts abort on primary-key collision and updates
+ * predicate on `ownerPubKey` so one profile can never overwrite another profile's row. Reached
+ * through `EncryptedAssetDao`, which seals and opens the columns a person typed; the raw form is
+ * never handed out.
  */
 @Dao
 abstract class AssetDao {
@@ -38,8 +39,78 @@ abstract class AssetDao {
     @Query("SELECT * FROM Asset WHERE ownerPubKey = :owner AND id = :id")
     abstract fun observeAsset(owner: HexKey, id: String): Flow<Asset?>
 
-    @Upsert
-    abstract suspend fun upsertAsset(asset: Asset)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    abstract suspend fun insertAsset(asset: Asset)
+
+    @Query(
+        """
+        UPDATE Asset SET
+            name = :name,
+            description = :description,
+            manufacturer = :manufacturer,
+            model = :model,
+            serialNumber = :serialNumber,
+            customFields = :customFields,
+            quantity = :quantity,
+            estimateMinor = :estimateMinor,
+            estimateCurrency = :estimateCurrency,
+            estimatedOn = :estimatedOn,
+            purchaseMinor = :purchaseMinor,
+            purchaseCurrency = :purchaseCurrency,
+            purchasedOn = :purchasedOn,
+            purchasedFrom = :purchasedFrom,
+            categoryId = :categoryId,
+            updatedAt = :updatedAt
+        WHERE ownerPubKey = :ownerPubKey AND id = :id
+        """
+    )
+    protected abstract suspend fun updateAssetOwned(
+        id: String,
+        ownerPubKey: HexKey,
+        name: String,
+        description: String?,
+        manufacturer: String?,
+        model: String?,
+        serialNumber: String?,
+        customFields: String?,
+        quantity: String,
+        estimateMinor: String?,
+        estimateCurrency: String?,
+        estimatedOn: String?,
+        purchaseMinor: String?,
+        purchaseCurrency: String?,
+        purchasedOn: String?,
+        purchasedFrom: String?,
+        categoryId: String?,
+        updatedAt: Instant,
+    ): Int
+
+    @Transaction
+    open suspend fun upsertAsset(asset: Asset) {
+        val updated = updateAssetOwned(
+            id = asset.id,
+            ownerPubKey = asset.ownerPubKey,
+            name = asset.name,
+            description = asset.description,
+            manufacturer = asset.manufacturer,
+            model = asset.model,
+            serialNumber = asset.serialNumber,
+            customFields = asset.customFields,
+            quantity = asset.quantity,
+            estimateMinor = asset.estimateMinor,
+            estimateCurrency = asset.estimateCurrency,
+            estimatedOn = asset.estimatedOn,
+            purchaseMinor = asset.purchaseMinor,
+            purchaseCurrency = asset.purchaseCurrency,
+            purchasedOn = asset.purchasedOn,
+            purchasedFrom = asset.purchasedFrom,
+            categoryId = asset.categoryId,
+            updatedAt = asset.updatedAt,
+        )
+        if (updated == 0) {
+            insertAsset(asset)
+        }
+    }
 
     @Query("DELETE FROM Asset WHERE ownerPubKey = :owner AND id = :id")
     abstract suspend fun deleteAsset(owner: HexKey, id: String): Int
@@ -63,8 +134,42 @@ abstract class AssetDao {
     @Query("SELECT * FROM AssetCategory WHERE ownerPubKey = :owner AND id = :id")
     abstract suspend fun getCategory(owner: HexKey, id: String): AssetCategory?
 
-    @Upsert
-    abstract suspend fun upsertCategory(category: AssetCategory)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    abstract suspend fun insertCategory(category: AssetCategory)
+
+    @Query(
+        """
+        UPDATE AssetCategory SET
+            name = :name,
+            parentId = :parentId,
+            position = :position,
+            updatedAt = :updatedAt
+        WHERE ownerPubKey = :ownerPubKey AND id = :id
+        """
+    )
+    protected abstract suspend fun updateCategoryOwned(
+        id: String,
+        ownerPubKey: HexKey,
+        name: String,
+        parentId: String?,
+        position: Int,
+        updatedAt: Instant,
+    ): Int
+
+    @Transaction
+    open suspend fun upsertCategory(category: AssetCategory) {
+        val updated = updateCategoryOwned(
+            id = category.id,
+            ownerPubKey = category.ownerPubKey,
+            name = category.name,
+            parentId = category.parentId,
+            position = category.position,
+            updatedAt = category.updatedAt,
+        )
+        if (updated == 0) {
+            insertCategory(category)
+        }
+    }
 
     @Query("UPDATE AssetCategory SET parentId = :parentId, position = :position, updatedAt = :at WHERE ownerPubKey = :owner AND id = :id")
     abstract suspend fun moveCategory(owner: HexKey, id: String, parentId: String?, position: Int, at: Instant): Int
@@ -84,8 +189,27 @@ abstract class AssetDao {
     @Query("SELECT * FROM AssetLabel WHERE ownerPubKey = :owner")
     abstract suspend fun getLabels(owner: HexKey): List<AssetLabel>
 
-    @Upsert
-    abstract suspend fun upsertLabel(label: AssetLabel)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    abstract suspend fun insertLabel(label: AssetLabel)
+
+    @Query("UPDATE AssetLabel SET name = :name WHERE ownerPubKey = :ownerPubKey AND id = :id")
+    protected abstract suspend fun updateLabelOwned(
+        id: String,
+        ownerPubKey: HexKey,
+        name: String,
+    ): Int
+
+    @Transaction
+    open suspend fun upsertLabel(label: AssetLabel) {
+        val updated = updateLabelOwned(
+            id = label.id,
+            ownerPubKey = label.ownerPubKey,
+            name = label.name,
+        )
+        if (updated == 0) {
+            insertLabel(label)
+        }
+    }
 
     @Query("DELETE FROM AssetLabel WHERE ownerPubKey = :owner AND id = :id")
     abstract suspend fun deleteLabel(owner: HexKey, id: String): Int
@@ -93,8 +217,14 @@ abstract class AssetDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     abstract suspend fun addLabel(relation: AssetLabelRelation)
 
-    @Query("DELETE FROM AssetLabelRelation WHERE assetId = :assetId AND labelId = :labelId")
-    abstract suspend fun removeLabel(assetId: String, labelId: String): Int
+    @Query(
+        """
+        DELETE FROM AssetLabelRelation
+        WHERE assetId = :assetId AND labelId = :labelId
+        AND EXISTS (SELECT 1 FROM Asset WHERE id = :assetId AND ownerPubKey = :owner)
+        """
+    )
+    abstract suspend fun removeLabel(owner: HexKey, assetId: String, labelId: String): Int
 
     @Query(
         """

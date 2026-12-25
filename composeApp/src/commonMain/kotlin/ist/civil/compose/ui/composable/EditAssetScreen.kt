@@ -229,6 +229,7 @@ private fun AssetForm(
         OutlinedTextField(
             value = draft.name,
             onValueChange = { v -> update { d, _ -> d.copy(name = v) } },
+            enabled = !state.saving,
             label = { Text(stringResource(Res.string.name)) },
             isError = DraftProblem.NameMissing in problems && draft.name.isNotEmpty(),
             supportingText = if (DraftProblem.NameMissing in problems && draft.name.isNotEmpty()) {
@@ -240,6 +241,7 @@ private fun AssetForm(
         OutlinedTextField(
             value = draft.quantity,
             onValueChange = { v -> update { d, _ -> d.copy(quantity = v.filter { it.isDigit() }) } },
+            enabled = !state.saving,
             label = { Text(stringResource(Res.string.asset_quantity)) },
             isError = DraftProblem.QuantityInvalid in problems,
             supportingText = if (DraftProblem.QuantityInvalid in problems) {
@@ -252,6 +254,7 @@ private fun AssetForm(
         OutlinedTextField(
             value = draft.description,
             onValueChange = { v -> update { d, _ -> d.copy(description = v) } },
+            enabled = !state.saving,
             label = { Text(stringResource(Res.string.asset_description)) },
             minLines = 2,
             modifier = Modifier.fillMaxWidth(),
@@ -259,6 +262,7 @@ private fun AssetForm(
         OutlinedTextField(
             value = draft.manufacturer,
             onValueChange = { v -> update { d, _ -> d.copy(manufacturer = v) } },
+            enabled = !state.saving,
             label = { Text(stringResource(Res.string.asset_manufacturer)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -266,6 +270,7 @@ private fun AssetForm(
         OutlinedTextField(
             value = draft.model,
             onValueChange = { v -> update { d, _ -> d.copy(model = v) } },
+            enabled = !state.saving,
             label = { Text(stringResource(Res.string.asset_model)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -273,6 +278,7 @@ private fun AssetForm(
         OutlinedTextField(
             value = draft.serialNumber,
             onValueChange = { v -> update { d, _ -> d.copy(serialNumber = v) } },
+            enabled = !state.saving,
             label = { Text(stringResource(Res.string.asset_serial_number)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
@@ -280,11 +286,15 @@ private fun AssetForm(
         draft.customFields.forEachIndexed { index, field ->
             CustomFieldRow(
                 field = field,
+                enabled = !state.saving,
                 onChange = { changed -> update { d, _ -> d.copy(customFields = d.customFields.toMutableList().also { it[index] = changed }) } },
                 onRemove = { update { d, _ -> d.copy(customFields = d.customFields.toMutableList().also { it.removeAt(index) }) } },
             )
         }
-        TextButton(onClick = { update { d, _ -> d.copy(customFields = d.customFields + CustomField("", "")) } }) {
+        TextButton(
+            onClick = { update { d, _ -> d.copy(customFields = d.customFields + CustomField("", "")) } },
+            enabled = !state.saving,
+        ) {
             Icon(Icons.Default.Add, contentDescription = Decorative)
             Text(stringResource(Res.string.asset_add_field), modifier = Modifier.padding(start = MaterialTheme.spacing.relatedGap))
         }
@@ -306,6 +316,7 @@ private fun AssetForm(
             label = stringResource(Res.string.asset_estimated_value),
             amount = draft.estimateAmount,
             currency = draft.estimateCurrency,
+            enabled = !state.saving,
             invalid = DraftProblem.EstimateInvalid in problems,
             onAmount = { v -> update { d, today -> d.withEstimateAmount(v, today) } },
             onCurrency = { c -> update { d, today -> d.withEstimateCurrency(c, today) } },
@@ -313,6 +324,7 @@ private fun AssetForm(
         DateField(
             label = stringResource(Res.string.asset_estimated_on),
             date = draft.estimatedOn,
+            enabled = !state.saving,
             inFuture = DraftProblem.EstimateInFuture in problems,
             onDate = { date -> update { d, _ -> d.withEstimatedOn(date) } },
         )
@@ -330,6 +342,7 @@ private fun AssetForm(
                 label = stringResource(Res.string.asset_purchase_price),
                 amount = draft.purchaseAmount,
                 currency = draft.purchaseCurrency,
+                enabled = !state.saving,
                 invalid = DraftProblem.PurchaseInvalid in problems,
                 onAmount = { v -> update { d, _ -> d.copy(purchaseAmount = v) } },
                 onCurrency = { c -> update { d, _ -> d.copy(purchaseCurrency = c) } },
@@ -337,12 +350,14 @@ private fun AssetForm(
             DateField(
                 label = stringResource(Res.string.asset_purchased_on),
                 date = draft.purchasedOn,
+                enabled = !state.saving,
                 inFuture = DraftProblem.PurchaseInFuture in problems,
                 onDate = { date -> update { d, _ -> d.copy(purchasedOn = date) } },
             )
             OutlinedTextField(
                 value = draft.purchasedFrom,
                 onValueChange = { v -> update { d, _ -> d.copy(purchasedFrom = v) } },
+                enabled = !state.saving,
                 label = { Text(stringResource(Res.string.asset_purchased_from)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -391,7 +406,7 @@ private fun CategoryField(state: EditAssetUIState.Editing, onPick: (String?) -> 
             Text(stringResource(Res.string.asset_category), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(chosen?.node?.name ?: stringResource(Res.string.assets_uncategorised), style = MaterialTheme.typography.bodyLarge)
         }
-        TextButton(onClick = { picking = true }) { Text(stringResource(Res.string.asset_choose_category)) }
+        TextButton(onClick = { picking = true }, enabled = !state.saving) { Text(stringResource(Res.string.asset_choose_category)) }
     }
     if (picking) {
         CategoryPickerDialog(
@@ -419,6 +434,7 @@ private fun LabelField(state: EditAssetUIState.Editing, onToggle: (String) -> Un
                 val chosen = label.id in state.draft.labelIds
                 FilterChip(
                     selected = chosen,
+                    enabled = !state.saving,
                     onClick = { onToggle(label.id) },
                     label = { Text(label.name) },
                     leadingIcon = if (chosen) {
@@ -428,6 +444,7 @@ private fun LabelField(state: EditAssetUIState.Editing, onToggle: (String) -> Un
             }
             AssistChip(
                 onClick = { creating = true },
+                enabled = !state.saving,
                 label = { Text(stringResource(Res.string.new_label)) },
                 leadingIcon = { Icon(Icons.Default.Add, contentDescription = Decorative) },
             )
@@ -446,7 +463,7 @@ private fun LabelField(state: EditAssetUIState.Editing, onToggle: (String) -> Un
 }
 
 @Composable
-private fun CustomFieldRow(field: CustomField, onChange: (CustomField) -> Unit, onRemove: () -> Unit) {
+private fun CustomFieldRow(field: CustomField, enabled: Boolean, onChange: (CustomField) -> Unit, onRemove: () -> Unit) {
     Row(
         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap),
         verticalAlignment = Alignment.CenterVertically,
@@ -454,6 +471,7 @@ private fun CustomFieldRow(field: CustomField, onChange: (CustomField) -> Unit, 
         OutlinedTextField(
             value = field.name,
             onValueChange = { onChange(field.copy(name = it)) },
+            enabled = enabled,
             label = { Text(stringResource(Res.string.asset_field_name)) },
             singleLine = true,
             modifier = Modifier.weight(1f),
@@ -461,11 +479,12 @@ private fun CustomFieldRow(field: CustomField, onChange: (CustomField) -> Unit, 
         OutlinedTextField(
             value = field.value,
             onValueChange = { onChange(field.copy(value = it)) },
+            enabled = enabled,
             label = { Text(stringResource(Res.string.asset_field_value)) },
             singleLine = true,
             modifier = Modifier.weight(1f),
         )
-        IconButton(onClick = onRemove) {
+        IconButton(onClick = onRemove, enabled = enabled) {
             Icon(Icons.Default.Close, contentDescription = stringResource(Res.string.asset_remove_field, field.name))
         }
     }
@@ -476,6 +495,7 @@ private fun AmountRow(
     label: String,
     amount: String,
     currency: String,
+    enabled: Boolean,
     invalid: Boolean,
     onAmount: (String) -> Unit,
     onCurrency: (String) -> Unit,
@@ -487,6 +507,7 @@ private fun AmountRow(
         OutlinedTextField(
             value = amount,
             onValueChange = onAmount,
+            enabled = enabled,
             label = { Text(label) },
             isError = invalid,
             supportingText = if (invalid) {
@@ -496,15 +517,15 @@ private fun AmountRow(
             singleLine = true,
             modifier = Modifier.weight(1f),
         )
-        CurrencyPicker(currency, onCurrency)
+        CurrencyPicker(currency, enabled, onCurrency)
     }
 }
 
 @Composable
-private fun CurrencyPicker(currency: String, onCurrency: (String) -> Unit) {
+private fun CurrencyPicker(currency: String, enabled: Boolean, onCurrency: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(modifier = Modifier.padding(top = MaterialTheme.spacing.space100)) {
-        OutlinedButton(onClick = { open = true }) {
+        OutlinedButton(onClick = { open = true }, enabled = enabled) {
             Text(currency)
             Icon(Icons.Default.ArrowDropDown, contentDescription = stringResource(Res.string.asset_currency))
         }
@@ -524,7 +545,7 @@ private fun CurrencyPicker(currency: String, onCurrency: (String) -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DateField(label: String, date: LocalDate?, inFuture: Boolean, onDate: (LocalDate?) -> Unit) {
+private fun DateField(label: String, date: LocalDate?, enabled: Boolean, inFuture: Boolean, onDate: (LocalDate?) -> Unit) {
     var picking by remember { mutableStateOf(false) }
     Row(
         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.relatedGap),
@@ -541,9 +562,9 @@ private fun DateField(label: String, date: LocalDate?, inFuture: Boolean, onDate
                 )
             }
         }
-        TextButton(onClick = { picking = true }) { Text(stringResource(Res.string.asset_choose_date)) }
+        TextButton(onClick = { picking = true }, enabled = enabled) { Text(stringResource(Res.string.asset_choose_date)) }
         if (date != null) {
-            TextButton(onClick = { onDate(null) }) { Text(stringResource(Res.string.asset_clear_date)) }
+            TextButton(onClick = { onDate(null) }, enabled = enabled) { Text(stringResource(Res.string.asset_clear_date)) }
         }
     }
     if (picking) {
