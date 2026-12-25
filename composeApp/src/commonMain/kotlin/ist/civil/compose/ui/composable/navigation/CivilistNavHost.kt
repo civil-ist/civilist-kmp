@@ -136,6 +136,18 @@ import ist.civil.compose.ui.composable.navigation.routes.ChatRoomCreationRoute
 import ist.civil.compose.ui.composable.navigation.routes.ChatRoomDetailRoute
 import ist.civil.compose.ui.composable.navigation.routes.GroupSharesRoute
 import ist.civil.compose.ui.composable.navigation.routes.GroupSecretsRoute
+import ist.civil.compose.ui.composable.navigation.routes.AssetsRoute
+import ist.civil.compose.ui.composable.navigation.routes.CategoriesRoute
+import ist.civil.compose.ui.composable.navigation.routes.LabelsRoute
+import ist.civil.compose.ui.composable.navigation.routes.VerifyAttestationRoute
+import ist.civil.compose.ui.composable.VerifyAttestationScreen
+import ist.civil.compose.ui.composable.LabelsScreen
+import ist.civil.compose.ui.composable.CategoriesScreen
+import ist.civil.compose.ui.composable.navigation.routes.AssetRoute
+import ist.civil.compose.ui.composable.navigation.routes.EditAssetRoute
+import ist.civil.compose.ui.composable.AssetsScreen
+import ist.civil.compose.ui.composable.AssetScreen
+import ist.civil.compose.ui.composable.EditAssetScreen
 import ist.civil.compose.ui.composable.navigation.routes.GroupSecretRoute
 import ist.civil.compose.ui.composable.navigation.routes.StoreGroupSecretRoute
 import ist.civil.compose.ui.composable.GroupSecretsScreen
@@ -237,6 +249,9 @@ fun CivilistNavHost(
             activeIdentityState = runtime.activeIdentity,
             remoteSignerPool = runtime.remoteSignerPool,
             identityTransition = runtime::transitionActiveIdentity,
+            beforeForgetIdentity = { publicKey ->
+                runtime.nostrRepository.prepareForgetLocalAccount(publicKey)
+            },
         )
     )
 
@@ -1204,6 +1219,67 @@ fun CivilistNavHost(
                     onNavigateBack = {
                         navController.popBackStack()
                     }
+                )
+            }
+            // A person's register of assets: docs/asset-management.md, Phase 4.
+            composable<AssetsRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<AssetsRoute>()
+
+                AssetsScreen(
+                    activeUserPublicKey = route.activeUserPublicKey,
+                    assetRepository = runtime.assetRepository,
+                    attestor = runtime.assetAttestor,
+                    onNavigateToRoute = { next -> navController.navigate(route = next) },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<CategoriesRoute> {
+                CategoriesScreen(
+                    assetRepository = runtime.assetRepository,
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<LabelsRoute> {
+                LabelsScreen(
+                    assetRepository = runtime.assetRepository,
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<VerifyAttestationRoute> {
+                VerifyAttestationScreen(onNavigateBack = { navController.popBackStack() })
+            }
+            composable<AssetRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<AssetRoute>()
+
+                AssetScreen(
+                    activeUserPublicKey = route.activeUserPublicKey,
+                    assetId = route.assetId,
+                    assetRepository = runtime.assetRepository,
+                    attestor = runtime.assetAttestor,
+                    onNavigateToRoute = { next -> navController.navigate(route = next) },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<EditAssetRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<EditAssetRoute>()
+
+                EditAssetScreen(
+                    assetId = route.assetId,
+                    assetRepository = runtime.assetRepository,
+                    attestor = runtime.assetAttestor,
+                    isRemoteSigner = { runtime.activeIdentity.value?.kind == ist.civil.compose.identity.IdentityKind.RemoteSigner },
+                    initialCategoryId = route.categoryId,
+                    onSaved = { id ->
+                        if (route.assetId == null) {
+                            // Replace the form with the asset it made, so back returns to the list.
+                            navController.navigate(route = AssetRoute(route.activeUserPublicKey, id)) {
+                                popUpTo<EditAssetRoute> { inclusive = true }
+                            }
+                        } else {
+                            navController.popBackStack()
+                        }
+                    },
+                    onNavigateBack = { navController.popBackStack() },
                 )
             }
             // Secrets stored with the group: docs/group-stored-secrets.md, Phases 8 and 9.

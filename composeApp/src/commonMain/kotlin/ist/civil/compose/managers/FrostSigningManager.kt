@@ -57,6 +57,7 @@ import ist.civil.compose.database.model.types.FrostSigningStage
 import ist.civil.compose.database.model.types.FrostSigningSubject
 import ist.civil.compose.database.model.types.ShareGenerationState
 import ist.civil.compose.extensions.toHex
+import ist.civil.compose.nostr.LocalOnlyKinds
 import ist.civil.compose.nostr.dkg.DkgRitualEvents
 import ist.civil.compose.nostr.frost.FrostSigningEvents
 import ist.civil.compose.nostr.inbox.InboxAnnouncement
@@ -380,6 +381,8 @@ object FrostSigningManager {
         proposalTags: Array<Array<String>> = emptyArray(),
         autoApproveCoordinator: Boolean = true,
     ): FrostSigningSession {
+        // A kind that never leaves the device is never put to a group to sign (docs/asset-management.md).
+        LocalOnlyKinds.refuse(lead.kind, "a group signing proposal")
         // A stored key is named or nothing: falling back to the room's key would sign as the
         // group what the proposer meant to sign as the stored npub.
         if (key?.origin == KeyOrigin.DEALT && !(key.stage == DkgRitualStage.COMPLETE && ShareGenerations.canSign(database, key))) {
@@ -411,6 +414,7 @@ object FrostSigningManager {
 
         val leadEvent = unsignedEventOf(lead)
         val unsignedEvents = listOf(leadEvent) + dependents(leadEvent).map(unsignedEventOf)
+        unsignedEvents.forEach { LocalOnlyKinds.refuse(it.kind, "a group signing proposal") }
 
         require(unsignedEvents.size <= MAX_BATCH_SIZE) {
             "A signing session will sign at most $MAX_BATCH_SIZE events, not ${unsignedEvents.size}"

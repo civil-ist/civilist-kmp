@@ -595,6 +595,8 @@ class RelayPool(
         relays: Set<ist.civil.compose.network.dto.RelayDTO> = emptySet(),
         wrapSocketSend: (suspend (suspend () -> Unit) -> Unit)? = null,
     ): Flow<NostrPublishResult> {
+        // Before any socket is opened for it (docs/asset-management.md).
+        ist.civil.compose.nostr.LocalOnlyKinds.refuse(nostrEvent.kind, "the relay pool")
         return handlePublishEventToRelays(
             targetRelays = relays,
             nostrEvent = nostrEvent,

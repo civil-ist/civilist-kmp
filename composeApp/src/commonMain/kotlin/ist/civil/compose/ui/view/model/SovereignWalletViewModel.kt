@@ -84,6 +84,7 @@ class SovereignWalletViewModel(
     activeIdentityState: MutableStateFlow<Identity?> = MutableStateFlow(null),
     val remoteSignerPool: RemoteSignerPool = RemoteSignerPool(),
     private val identityTransition: (Identity?) -> Unit = { activeIdentityState.value = it },
+    private val beforeForgetIdentity: suspend (HexKey) -> Unit = {},
 ): ViewModel() {
     private val log = Logger.withTag("SovereignWalletViewModel")
 
@@ -582,6 +583,7 @@ class SovereignWalletViewModel(
             phoenixGlobal = phoenixGlobal,
             id = identity.id,
             nostrPublicKey = identity.nostrPublicKey,
+            beforeDestructiveDelete = { beforeForgetIdentity(identity.nostrPublicKey) },
         )
         if (result is IdentityWriter.ForgetNostrCredentialResult.Forgotten) {
             hostKeySeedOverrides = hostKeySeedOverrides - identity.nostrPublicKey
@@ -611,6 +613,7 @@ class SovereignWalletViewModel(
             activeIdentityState: MutableStateFlow<Identity?> = MutableStateFlow(null),
             remoteSignerPool: RemoteSignerPool = RemoteSignerPool(),
             identityTransition: (Identity?) -> Unit = { activeIdentityState.value = it },
+            beforeForgetIdentity: suspend (HexKey) -> Unit = {},
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 SovereignWalletViewModel(
@@ -618,6 +621,7 @@ class SovereignWalletViewModel(
                     activeIdentityState = activeIdentityState,
                     remoteSignerPool = remoteSignerPool,
                     identityTransition = identityTransition,
+                    beforeForgetIdentity = beforeForgetIdentity,
                 )
             }
         }

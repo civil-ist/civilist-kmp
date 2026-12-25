@@ -37,12 +37,19 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import ist.civil.compose.database.CivilistProductDatabase
+import ist.civil.compose.database.builder.PlatformProductDatabaseBuilder
+import ist.civil.compose.database.builder.getProductRoomDatabase
+import ist.civil.compose.database.model.Asset
 import ist.civil.compose.identity.recoverycode.RecoveryCode
 import ist.civil.compose.identity.recoverycode.RecoveryCodeKeys
 import ist.civil.compose.identity.remote.HostKeySeedStore
 import ist.civil.compose.identity.remote.RemoteSignerConfig
 import ist.civil.compose.identity.remote.RemoteSignerStore
+import ist.civil.compose.security.DatabaseSecretKeySource
+import ist.civil.compose.security.PendingProductErasureStore
 import ist.civil.compose.ui.view.model.WritingSeedState
+import okio.Path.Companion.toPath
 import okio.FileSystem
 import okio.SYSTEM
 
@@ -603,5 +610,96 @@ class IdentityWriterJvmTest {
         assertEquals(emptyMap(), RemoteSignerStore.loadAndDecryptOrNull(phoenixGlobal))
         assertEquals(NostrCredential.Secret(coded.nostrKey), credentials()?.get(coded.nostrPublicKey))
         assertEquals(coded.code.canonical, codes()?.get(coded.walletId))
+    }
+
+    @Test
+    fun `forgetNostrCredential records durable product erasure intent before credential deletion and skips when refused`() = runBlocking<Unit> {
+        write(first)
+        val phrase = Phrase()
+        writePhrase(phrase).getOrThrow()
+        val stored = StoredIdentity.nostrSecret(first)
+        val absent = StoredIdentity.nostrSecret(second)
+
+        var refusalHookCalls = 0
+        assertIs<IdentityWriter.ForgetNostrCredentialResult.PhraseAttached>(
+            IdentityWriter.forgetNostrCredential(
+                log = log,
+                phoenixGlobal = phoenixGlobal,
+                id = phrase.walletId,
+                nostrPublicKey = phrase.nostrPublicKey,
+                beforeDestructiveDelete = { refusalHookCalls++ },
+            ),
+        )
+        assertIs<IdentityWriter.ForgetNostrCredentialResult.PhraseAttached>(
+            IdentityWriter.forgetNostrCredential(
+                log = log,
+                phoenixGlobal = phoenixGlobal,
+                id = absent.id,
+                nostrPublicKey = absent.nostrPublicKey,
+                beforeDestructiveDelete = { refusalHookCalls++ },
+            ),
+        )
+        assertEquals(0, refusalHookCalls, "refused forget must not record pending erasure")
+
+        fun openProductDb(): CivilistProductDatabase {
+            val config = PlatformProductDatabaseBuilder.getPersistentDatabaseConfig(ist.civil.compose.PlatformContext(storeDir))
+            return getProductRoomDatabase(
+                builder = config.builder,
+                secretKeySource = DatabaseSecretKeySource.PlatformKeyStore(config.keyDirectory),
+            )
+        }
+
+        val db = openProductDb()
+        try {
+            db.assetDao().insertAsset(
+                Asset(
+                    id = "pre-crash-asset",
+                    ownerPubKey = stored.nostrPublicKey,
+                    name = "Forgotten Asset",
+                    quantity = "1",
+                ),
+            )
+            db.assetDao().insertAsset(
+                Asset(
+                    id = "kept-phrase-asset",
+                    ownerPubKey = phrase.nostrPublicKey,
+                    name = "Kept Phrase Asset",
+                    quantity = "1",
+                ),
+            )
+
+            var sawCredentialStillPresentInHook = false
+            val result = IdentityWriter.forgetNostrCredential(
+                log = log,
+                phoenixGlobal = phoenixGlobal,
+                id = stored.id,
+                nostrPublicKey = stored.nostrPublicKey,
+                beforeDestructiveDelete = {
+                    sawCredentialStillPresentInHook = credentials()?.containsKey(stored.nostrPublicKey) == true
+                    db.prepareForgetOwner(stored.nostrPublicKey)
+                },
+            )
+            assertIs<IdentityWriter.ForgetNostrCredentialResult.Forgotten>(result)
+            assertTrue(sawCredentialStillPresentInHook, "beforeDestructiveDelete must run before nostr-credentials.dat is rewritten")
+            assertTrue(
+                stored.nostrPublicKey.lowercase() in PendingProductErasureStore.loadPendingOwners(storeDir.absolutePath.toPath()),
+            )
+        } finally {
+            db.close()
+        }
+
+        // Simulate crash right after credential deletion (before forgetLocalAccount ran). A retry
+        // of forgetNostrCredential now returns PhraseAttached, yet reopening the DB completes erasure.
+        assertIs<IdentityWriter.ForgetNostrCredentialResult.PhraseAttached>(
+            IdentityWriter.forgetNostrCredential(log, phoenixGlobal, stored.id, stored.nostrPublicKey),
+        )
+        val reopened = openProductDb()
+        try {
+            assertEquals(emptyList(), reopened.assetDao().getAssets(stored.nostrPublicKey))
+            assertEquals(listOf("Kept Phrase Asset"), reopened.assetDao().getAssets(phrase.nostrPublicKey).map { it.name })
+            assertTrue(PendingProductErasureStore.loadPendingState(storeDir.absolutePath.toPath()).isEmpty)
+        } finally {
+            reopened.close()
+        }
     }
 }

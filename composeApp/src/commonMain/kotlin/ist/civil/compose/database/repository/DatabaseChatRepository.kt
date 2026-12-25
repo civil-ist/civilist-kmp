@@ -1631,6 +1631,8 @@ class DatabaseChatRepository(
                     async {
                         sealSemaphore.withPermit {
                             val wrapperSigner = NostrSignerSync(keyPair = KeyPair())
+                            // A kind that never leaves the device is never sealed (docs/asset-management.md).
+                            ist.civil.compose.nostr.LocalOnlyKinds.refuse(current.kind, "a gift wrap")
                             val giftWrapPayloadRumor = RumorAssembler.assembleRumor(
                                 pubKey = signer.pubKey,
                                 ev = EventTemplate(

@@ -82,6 +82,8 @@ import ist.civil.compose.resources.edit_profile
 import ist.civil.compose.resources.key_package_management
 import ist.civil.compose.resources.network_relays
 import ist.civil.compose.resources.profile
+import ist.civil.compose.resources.assets
+import androidx.compose.material.icons.filled.Inventory2
 import ist.civil.compose.resources.key_recovery
 import ist.civil.compose.resources.share_profile
 import ist.civil.compose.resources.sign_out
@@ -108,6 +110,12 @@ import ist.civil.compose.ui.theme.readableContent
 import ist.civil.compose.ui.composable.widgets.ScreenStateTransition
 import ist.civil.compose.ui.composable.widgets.NavigateBackButton
 import ist.civil.compose.ui.theme.ConformancePreviews
+
+/**
+ * Whether the profile screen offers the register of assets (docs/asset-management.md, D4): only
+ * to a profile that can sign, because an unsigned register is a spreadsheet.
+ */
+internal fun showsAssetsRow(canSign: Boolean): Boolean = canSign
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -326,6 +334,32 @@ fun ActiveProfileScreen(
                                     Text(
                                         stringResource(Res.string.key_package_management)
                                     )
+                                }
+                            }
+
+
+                            // What this profile owns, signed by it and kept on this device.
+                            // docs/asset-management.md, Phase 4.
+                            if (showsAssetsRow(canSign)) item {
+                                TextButton(
+                                    onClick = {
+                                        onNavigateToRoute.invoke(
+                                            ist.civil.compose.ui.composable.navigation.routes.AssetsRoute(
+                                                activeUserPublicKey = activeUserPublicKey,
+                                            )
+                                        )
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Default.Inventory2,
+                                        contentDescription = Decorative
+                                    )
+
+                                    Spacer(
+                                        modifier = Modifier.width(MaterialTheme.spacing.space125)
+                                    )
+
+                                    Text(stringResource(Res.string.assets))
                                 }
                             }
 

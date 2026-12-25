@@ -107,6 +107,13 @@ interface NostrRepository {
     )
 
     /**
+     * Durably records intent to erase local product data for [publicKey] before any credential,
+     * preference, or auxiliary database row is deleted, so a crash mid-forget still completes
+     * product erasure on next open.
+     */
+    suspend fun prepareForgetLocalAccount(publicKey: HexKey) {}
+
+    /**
      * Stops treating [publicKey] as one of this device's own: its unsigned rows go, and
      * with them the requests that hang off them. What it published, and its profile, stay
      * cached as anyone else's would.

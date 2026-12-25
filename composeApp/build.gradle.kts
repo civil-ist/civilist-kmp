@@ -507,6 +507,41 @@ val walletAudit = tasks.register("walletAudit") {
 tasks.named("check") { dependsOn(walletAudit) }
 
 /**
+ * That an asset attestation stays on the device (docs/asset-management.md, Phase 3): nothing under
+ * assets/ imports the network, AssetAttestation is named only where the register is kept and shown,
+ * and the attestation's kind is spelled only in LocalOnlyKinds. A path that would send one fails
+ * `check` before it ships.
+ */
+val assetAudit = tasks.register("assetAudit") {
+    group = "verification"
+    description = "Checks that an asset attestation has no way off the device."
+
+    val script = rootProject.layout.projectDirectory.file("docs/scripts/asset-audit.sh").asFile
+    val projectDirectory = rootProject.layout.projectDirectory.asFile
+
+    doLast {
+        if (!script.isFile) {
+            throw GradleException("Missing asset audit script: ${script.absolutePath}")
+        }
+        val bash = listOf("/bin/bash", "/usr/bin/bash").firstOrNull { File(it).canExecute() }
+            ?: throw GradleException("assetAudit requires bash at /bin/bash or /usr/bin/bash")
+        val result = providers.exec {
+            commandLine(bash, script.absolutePath, "--check")
+            workingDir = projectDirectory
+            isIgnoreExitValue = true
+        }
+        logger.lifecycle(result.standardOutput.asText.get())
+        val err = result.standardError.asText.get()
+        if (err.isNotBlank()) logger.error(err)
+        if (result.result.get().exitValue != 0) {
+            throw GradleException("An asset attestation has a way off the device. See the report above.")
+        }
+    }
+}
+
+tasks.named("check") { dependsOn(assetAudit) }
+
+/**
  * That the Marmot engine stays marmot-kmp's (docs/marmot-kmp.md, Phase 7): no import of a
  * class quartz 2.3.0 dropped. quartz keeps the event classes -- `KeyPackageEvent`,
  * `WelcomeEvent`, `GroupEvent`, the MIP-05 push events -- and those are not reported; the
