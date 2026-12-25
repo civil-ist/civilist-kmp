@@ -804,7 +804,8 @@ class ConfederationCeremonyJvmTest {
 
     @Test
     fun `a group's dealings round larger than an envelope is split, and the key forms`() {
-        setUp(listOf((1..11).map { 10 + it }, listOf(21, 22, 23), listOf(31, 32, 33)))
+        setUp(listOf((10..20).toList(), listOf(21, 22, 23), listOf(31, 32, 33)))
+        assertEquals(17, devices.size)
         joinAll()
         pump()
         ceremonies().values.forEach { assertEquals(ConfederationCeremonyStage.COMPLETE, it?.stage, it?.failureReason) }
@@ -813,6 +814,11 @@ class ConfederationCeremonyJvmTest {
             val first = carriers(0)[0]
             val wraps = first.db.groupInboxDao().getPublicationsForRoom(groups[0])
             assertTrue(wraps.size > 4 * groups.size, "${wraps.size} wraps for Agora's four rounds")
+            val dealingsWrapsToSelf = wraps
+                .map { Event.fromJson(it.eventJson) }
+                .filter { it.tags.any { t -> t[0] == "p" && t[1] == groups[0] } }
+                .count { wrap -> network.carriedIn(wrap).any { it.kind == ConfederationRitualEvents.DEALINGS } }
+            assertTrue(dealingsWrapsToSelf > 1, "Agora's dealings round should split across multiple envelopes: $dealingsWrapsToSelf")
             wraps.forEach { assertTrue(it.eventJson.length <= 65_536, "every wrap under 64 KiB: ${it.eventJson.length}") }
         }
     }

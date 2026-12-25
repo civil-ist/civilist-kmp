@@ -52,7 +52,6 @@ import mobi.giza.compose.nostr.confederation.ConfederationChangeState
 import mobi.giza.compose.nostr.confederation.ConfederationChangeStatements
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -703,7 +702,7 @@ class ConfederationSigningJvmTest {
         ConfederationSigningManager.lockedForTest = {
             if (currentCoroutineContext()[CoroutineName]?.name == INBOX_WAY) {
                 inboxHasLock.complete(Unit)
-                withTimeoutOrNull(500.milliseconds) { roomHasWriter.await() }
+                withTimeoutOrNull(2.seconds) { roomHasWriter.await() }
             }
         }
 

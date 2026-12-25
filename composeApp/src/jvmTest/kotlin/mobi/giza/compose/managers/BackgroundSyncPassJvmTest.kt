@@ -22,6 +22,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -128,18 +129,22 @@ class BackgroundSyncPassJvmTest {
         db.notificationDao().arm(user, Clock.System.now())
     }
 
-    private suspend fun delivered(text: String) = db.chatMessageDao().upsert(
-        ChatMessage(
-            senderPublicKey = peer,
-            isUserMessage = false,
-            giftWrapPayloadId = null,
-            marmotGroupEventId = null,
-            marmotInnerEventId = null,
-            chatRoomId = room,
-            content = text,
-            createdAt = Clock.System.now(),
+    // Block the test thread against Room's Dispatchers.IO pool so runTest's TestCoroutineScheduler
+    // stays frozen until the SQLite insert commits instead of advancing virtual timers mid-write.
+    private fun delivered(text: String) = runBlocking {
+        db.chatMessageDao().upsert(
+            ChatMessage(
+                senderPublicKey = peer,
+                isUserMessage = false,
+                giftWrapPayloadId = null,
+                marmotGroupEventId = null,
+                marmotInnerEventId = null,
+                chatRoomId = room,
+                content = text,
+                createdAt = Clock.System.now(),
+            )
         )
-    )
+    }
 
     @Test
     fun `nothing runs while the app is on screen`() = runTest {
