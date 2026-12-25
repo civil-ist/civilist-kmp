@@ -241,6 +241,10 @@ class MarmotEngine(
             inbound.trackGroup(activeId)
         }
         pendingConvergenceResetGroups.clear()
+        val needsDisbandRetry = recoverPendingDisbandRequestsLocked()
+        if (needsDisbandRetry) {
+            scheduleDisbandRecoveryRetry()
+        }
         return true
     }
 
@@ -2617,8 +2621,20 @@ class MarmotEngine(
         return try {
             beforeDisbandRegenerationForTest?.invoke(groupId)
             currentManager.disbandGroup(groupId)
-            disbandAttemptedEpochByGroup[groupId] = epoch
-            DisbandRecoveryOutcome.REGENERATED
+            if (inbound.openConvergencePasses().isNotEmpty()) {
+                settleLater()
+            }
+            if (!inbound.openConvergencePasses().containsKey(groupId) &&
+                groupManager.getGroup(groupId)?.currentGroupState()?.isDisbanded == true
+            ) {
+                disbandAttemptedEpochByGroup.remove(groupId)
+                val outcome = currentManager.resolveDisbandRequest(groupId)
+                logger.d("Disband request for ${groupId.take(8)}… settled as $outcome")
+                DisbandRecoveryOutcome.DISBANDED
+            } else {
+                disbandAttemptedEpochByGroup[groupId] = epoch
+                DisbandRecoveryOutcome.REGENERATED
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: DatabaseStateRollbackException) {

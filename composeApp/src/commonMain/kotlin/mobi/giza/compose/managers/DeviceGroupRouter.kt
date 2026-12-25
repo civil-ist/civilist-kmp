@@ -1658,7 +1658,7 @@ class DeviceGroupRouter(
         }
 
         val outcome = try {
-            engine.withStateTransition {
+            engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
                 if (!groups.isTrustedDeviceGroup(entry.groupId)) {
                     return@withStateTransition AppEventDispatchOutcome.DROP
                 }
@@ -1718,6 +1718,10 @@ class DeviceGroupRouter(
             throw e
         } catch (e: mobi.giza.compose.security.DatabaseStateRollbackException) {
             throw e
+        } catch (e: mobi.giza.compose.exceptions.MarmotConvergencePendingException) {
+            logger.w("Deferring device-group app event continuation ${entry.key} while convergence reset is pending: ${e.message}")
+            engine.schedulePendingDeviceGroupContinuationDrain()
+            return
         } catch (t: Throwable) {
             logger.w("Device-group app event dispatch failed; retaining continuation ${entry.key}: ${t.message}", t)
             return

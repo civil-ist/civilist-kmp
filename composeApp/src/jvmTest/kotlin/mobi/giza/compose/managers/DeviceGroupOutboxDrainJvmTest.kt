@@ -13,6 +13,7 @@ import com.vitorpamplona.marmot.features.accountSync.AccountSyncStore
 import com.vitorpamplona.marmot.features.accountSync.InMemoryAccountSyncStore
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupOutbox
 import com.vitorpamplona.marmot.features.deviceGroup.DeviceGroupWork
+import com.vitorpamplona.marmot.features.deviceGroup.DeviceHeartbeat
 import com.vitorpamplona.marmot.features.deviceGroup.MarmotDeviceGroupConfig
 import com.vitorpamplona.marmot.groups.currentGroupState
 import com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption
@@ -1183,7 +1184,8 @@ class DeviceGroupOutboxDrainJvmTest {
         assertEquals("simulated-outer-tx-rollback", rollbackErr.message)
         b.engine.awaitPostTxSettlementBarriersForTest()
 
-        assertEquals(LocalOutboundGate.DISBANDING, b.engine.gate.outboundGate(roomGroupId))
+        assertNull(b.engine.gate.outboundGate(roomGroupId))
+        assertTrue(b.engine.canPrepareLocalCommit(roomGroupId))
         assertTrue(b.attempts.isEmpty())
         assertTrue(b.acked.isEmpty())
         assertFalse(assertNotNull(b.manager.groupManager.getGroup(roomGroupId)).currentGroupState().isDisbanded)
@@ -1191,7 +1193,7 @@ class DeviceGroupOutboxDrainJvmTest {
         val postRollbackEvent = sampleOutboxEvents(roomGroupId, count = 1).single().signedEvent
         val postRollbackResult = b.engine.processGroupEvent(postRollbackEvent)
         assertFalse(postRollbackResult is GroupEventResult.RefusedByLifecycle)
-        assertEquals(LocalOutboundGate.DISBANDING, b.engine.gate.outboundGate(roomGroupId))
+        assertNull(b.engine.gate.outboundGate(roomGroupId))
         assertFalse(assertNotNull(b.manager.groupManager.getGroup(roomGroupId)).currentGroupState().isDisbanded)
         b.engine.awaitDrained()
         b.db.close()
@@ -1634,7 +1636,8 @@ class DeviceGroupOutboxDrainJvmTest {
         assertEquals(GroupLifecycleState.STABLE, b.engine.inbound.groupLifecycle(groupB))
         assertEquals(GroupLifecycleState.STABLE, b.engine.inbound.groupLifecycle(groupA))
         assertFalse(assertNotNull(b.manager.groupManager.getGroup(groupA)).currentGroupState().isDisbanded)
-        assertEquals(LocalOutboundGate.DISBANDING, b.engine.gate.outboundGate(groupA))
+        assertNull(b.engine.gate.outboundGate(groupA))
+        assertTrue(b.engine.canPrepareLocalCommit(groupA))
         assertFalse(
             b.engine.processGroupEvent(sampleOutboxEvents(groupA, count = 1).single().signedEvent) is
                 GroupEventResult.RefusedByLifecycle,
@@ -1646,6 +1649,239 @@ class DeviceGroupOutboxDrainJvmTest {
 
         b.engine.awaitDrained()
         b.db.close()
+        peerA.engine.awaitDrained()
+        peerB.engine.awaitDrained()
+    }
+
+    @Test
+    fun deferredConvergenceResetFlushRetriesAdminDisbandOnTransientFailure() = runBlocking<Unit> {
+        val dir = Files.createTempDirectory("giza-dg-deferred-disband-retry").toFile()
+        val peerA = Device(KeyPair())
+        val peerB = Device(KeyPair())
+        val b = Device(KeyPair(), database = openPersistentDb(dir))
+        peerA.engine.ensureRestored()
+        peerB.engine.ensureRestored()
+        b.engine.ensureRestored()
+        peerA.allowAck = true
+        peerB.allowAck = true
+        b.allowAck = true
+
+        val relay = RelayUrlNormalizer.normalize("wss://relay.invalid")
+        val groupA = "ee".repeat(32)
+        val groupB = "ef".repeat(32)
+        b.engine.convergenceSettleTickMsForTest = 3_500L
+        b.engine.disbandRecoveryRetryInitialMsForTest = 50L
+
+        // Room A: b is sole admin and holds a pending DISBANDING gate plus an open convergence pass.
+        seedChatRoom(b, groupA, "Admin Disband Retry")
+        b.manager.createCurrentProfileGroup(groupA, listOf(relay.url), GroupProfileV1("Admin Disband Retry", ""))
+        val peerAKp = peerA.manager.generateKeyPackageEvent(listOf(relay), currentProfile = true)
+        val (_, aWelcomes) = b.manager.addMemberInvites(
+            groupA,
+            listOf(MarmotManager.MemberInvite(peerA.owner, Base64.decode(peerAKp.content), peerAKp.id)),
+            listOf(relay),
+        )
+        val aUnwrapped = assertNotNull(
+            DeviceGroupDelivery.unwrapWelcomeEnvelope(aWelcomes.single().giftWrapEvent, peerA.manager.signer),
+        )
+        peerA.engine.withStateTransition {
+            when (aUnwrapped) {
+                is DeviceGroupDelivery.UnwrappedWelcome.Legacy -> peerA.manager.processWelcome(aUnwrapped.welcome)
+                is DeviceGroupDelivery.UnwrappedWelcome.Pq -> peerA.manager.processPqWelcome(aUnwrapped.rumor)
+            }
+        }
+        // b makes 2 commits (wins race, remains admin) vs peerA makes 1 commit (opens pass on b).
+        val aLosing = peerA.manager.selfUpdate(groupA, listOf(relay)).signedEvent
+        b.manager.selfUpdate(groupA, listOf(relay))
+        b.manager.selfUpdate(groupA, listOf(relay))
+        b.engine.withStateTransition { b.manager.processGroupEvent(aLosing) }
+        b.engine.gate.raiseGate(groupA, LocalOutboundGate.DISBANDING)
+        assertTrue(b.engine.inbound.openConvergencePasses().containsKey(groupA))
+
+        // Room B: unrelated 2-vs-1 branch opened AFTER groupA's quiescence window expires.
+        seedChatRoom(peerB, groupB, "Group B")
+        seedChatRoom(b, groupB, "Group B")
+        peerB.manager.createCurrentProfileGroup(groupB, listOf(relay.url), GroupProfileV1("Group B", ""))
+        val bKp = b.manager.generateKeyPackageEvent(listOf(relay), currentProfile = true)
+        val (_, welcomes) = peerB.manager.addMemberInvites(
+            groupB,
+            listOf(MarmotManager.MemberInvite(b.owner, Base64.decode(bKp.content), bKp.id)),
+            listOf(relay),
+        )
+        val unwrapped = assertNotNull(
+            DeviceGroupDelivery.unwrapWelcomeEnvelope(welcomes.single().giftWrapEvent, b.manager.signer),
+        )
+        b.engine.withStateTransition {
+            when (unwrapped) {
+                is DeviceGroupDelivery.UnwrappedWelcome.Legacy -> b.manager.processWelcome(unwrapped.welcome)
+                is DeviceGroupDelivery.UnwrappedWelcome.Pq -> b.manager.processPqWelcome(unwrapped.rumor)
+            }
+        }
+        val peerBCommit1 = peerB.manager.selfUpdate(groupB, listOf(relay)).signedEvent
+        val peerBCommit2 = peerB.manager.selfUpdate(groupB, listOf(relay)).signedEvent
+        b.manager.selfUpdate(groupB, listOf(relay))
+
+        delay(1_200L)
+        b.engine.withStateTransition {
+            b.manager.processGroupEvent(peerBCommit1)
+            b.manager.processGroupEvent(peerBCommit2)
+        }
+        assertTrue(b.engine.inbound.openConvergencePasses().containsKey(groupA))
+        assertTrue(b.engine.inbound.openConvergencePasses().containsKey(groupB))
+
+        // Roll back an outer tx that settles groupA -> groupA stays queued in pendingConvergenceResetGroups.
+        assertFailsWith<IllegalStateException> {
+            b.engine.withStateTransition {
+                b.db.useWriterConnection { transactor ->
+                    transactor.immediateTransaction {
+                        b.engine.processGroupEvent(sampleOutboxEvents(groupA, count = 1).single().signedEvent)
+                        throw IllegalStateException("simulated-admin-disband-rollback")
+                    }
+                }
+            }
+        }
+        b.engine.awaitPostTxSettlementBarriersForTest()
+        assertTrue(b.engine.hasPendingConvergenceResetForTest())
+        assertEquals(LocalOutboundGate.DISBANDING, b.engine.gate.outboundGate(groupA))
+
+        var attempts = 0
+        b.engine.beforeDisbandRegenerationForTest = { gid ->
+            if (gid == groupA) {
+                attempts += 1
+                if (attempts == 1) {
+                    throw IllegalStateException("simulated-transient-disband-failure-after-flush")
+                }
+            }
+        }
+
+        // Settling groupB flushes the deferred reset, triggers recoverPendingDisbandRequestsLocked(),
+        // hits the transient failure on attempt 1, and arms scheduleDisbandRecoveryRetry() -> attempt 2 disbands.
+        delay(1_200L)
+        b.engine.convergenceSettleTickMsForTest = 100L
+        b.engine.processGroupEvent(sampleOutboxEvents(groupB, count = 1).single().signedEvent)
+        assertFalse(b.engine.hasPendingConvergenceResetForTest())
+
+        withTimeout(5_000) {
+            while (b.engine.gate.outboundGate(groupA) != null ||
+                assertNotNull(b.manager.groupManager.getGroup(groupA)).currentGroupState().isDisbanded != true
+            ) {
+                delay(20)
+            }
+        }
+        assertEquals(2, attempts)
+
+        b.engine.awaitDrained()
+        b.db.close()
+        peerA.engine.awaitDrained()
+        peerB.engine.awaitDrained()
+    }
+
+    @Test
+    fun pendingAppEventDrainDefersWhileConvergenceResetPendingThenDispatchesAfterFlush() = runBlocking<Unit> {
+        val account = KeyPair()
+        val devA = Device(account)
+        val devB = Device(account)
+        pair(devA, devB)
+        val dgId = assertNotNull(devB.groups.deviceGroupNostrId())
+        val devASlot = assertNotNull(devA.groups.trust().ownSlot)
+
+        val relay = RelayUrlNormalizer.normalize("wss://relay.invalid")
+        val peerA = Device(KeyPair())
+        val peerB = Device(KeyPair())
+        peerA.engine.ensureRestored()
+        peerB.engine.ensureRestored()
+        peerA.allowAck = true
+        peerB.allowAck = true
+        devB.allowAck = true
+
+        val groupA = "f1".repeat(32)
+        val groupB = "f2".repeat(32)
+        devB.engine.convergenceSettleTickMsForTest = 60_000L
+        setupDisbandRaceRoom(peerA, devB, groupA)
+
+        seedChatRoom(peerB, groupB, "Group B")
+        seedChatRoom(devB, groupB, "Group B")
+        peerB.manager.createCurrentProfileGroup(groupB, listOf(relay.url), GroupProfileV1("Group B", ""))
+        val bKp = devB.manager.generateKeyPackageEvent(listOf(relay), currentProfile = true)
+        val (_, welcomes) = peerB.manager.addMemberInvites(
+            groupB,
+            listOf(MarmotManager.MemberInvite(devB.owner, Base64.decode(bKp.content), bKp.id)),
+            listOf(relay),
+        )
+        val unwrapped = assertNotNull(
+            DeviceGroupDelivery.unwrapWelcomeEnvelope(welcomes.single().giftWrapEvent, devB.manager.signer),
+        )
+        devB.engine.withStateTransition {
+            when (unwrapped) {
+                is DeviceGroupDelivery.UnwrappedWelcome.Legacy -> devB.manager.processWelcome(unwrapped.welcome)
+                is DeviceGroupDelivery.UnwrappedWelcome.Pq -> devB.manager.processPqWelcome(unwrapped.rumor)
+            }
+        }
+        val peerBCommit1 = peerB.manager.selfUpdate(groupB, listOf(relay)).signedEvent
+        val peerBCommit2 = peerB.manager.selfUpdate(groupB, listOf(relay)).signedEvent
+        devB.manager.selfUpdate(groupB, listOf(relay))
+
+        delay(1_200L)
+        devB.engine.withStateTransition {
+            devB.manager.processGroupEvent(peerBCommit1)
+            devB.manager.processGroupEvent(peerBCommit2)
+        }
+        assertFailsWith<IllegalStateException> {
+            devB.engine.withStateTransition {
+                devB.db.useWriterConnection { transactor ->
+                    transactor.immediateTransaction {
+                        devB.engine.processGroupEvent(sampleOutboxEvents(groupA, count = 1).single().signedEvent)
+                        throw IllegalStateException("simulated-app-event-gate-rollback")
+                    }
+                }
+            }
+        }
+        devB.engine.awaitPostTxSettlementBarriersForTest()
+        assertTrue(devB.engine.hasPendingConvergenceResetForTest())
+
+        val dgEpoch = assertNotNull(devB.engine.groupManager.getGroup(dgId)).epoch
+        val innerJson = Event(
+            id = "55".repeat(32),
+            pubKey = devA.owner,
+            createdAt = devB.now,
+            kind = DeviceHeartbeat.KIND,
+            tags = emptyArray(),
+            content = DeviceHeartbeat.CONTENT,
+            sig = "00".repeat(64),
+        ).toJson()
+        val pendingEntry = PendingDeviceGroupAppEvent(
+            key = "$dgId:${"55".repeat(32)}",
+            groupId = dgId,
+            senderSlot = devASlot,
+            innerEventJson = innerJson,
+            senderLeafIndex = 0,
+            epoch = dgEpoch,
+            createdAt = devB.now,
+        )
+        devB.stores.savePendingAppEvent(pendingEntry)
+
+        var dispatchedCount = 0
+        devB.router.beforeAppEventDispatchForTest = {
+            dispatchedCount += 1
+        }
+
+        // While deferred convergence reset is pending, flushPendingAppEvents must NOT invoke groups.onAppEvent
+        // and must retain the durable continuation.
+        devB.router.flushPendingAppEvents()
+        assertEquals(0, dispatchedCount)
+        assertEquals(1, devB.stores.loadPendingAppEvents().size)
+
+        // Drain groupB to flush the deferred reset, then flushPendingAppEvents dispatches and drops the entry.
+        delay(1_200L)
+        devB.engine.processGroupEvent(sampleOutboxEvents(groupB, count = 1).single().signedEvent)
+        assertFalse(devB.engine.hasPendingConvergenceResetForTest())
+
+        devB.router.flushPendingAppEvents()
+        assertEquals(1, dispatchedCount)
+        assertTrue(devB.stores.loadPendingAppEvents().isEmpty())
+
+        devB.engine.awaitDrained()
+        devA.engine.awaitDrained()
         peerA.engine.awaitDrained()
         peerB.engine.awaitDrained()
     }
