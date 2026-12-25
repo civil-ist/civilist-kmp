@@ -314,12 +314,14 @@ class DeviceGroupStores(
     }
 
     /**
-     * Atomically fills a missing `senderRatchet` sidecar only when the durable `state` row still
-     * exists, matches [expectedStateBytes], and has `senderRatchet == null`.
+     * Atomically advances an absent, stale-compatible, or partially-merged `senderRatchet` sidecar
+     * to [ratchetBytes] only when the durable `state` row still exists, equals [expectedStateBytes],
+     * and its `senderRatchet` column still equals [expectedPreviousSidecarBytes].
      */
-    internal suspend fun healMissingSenderRatchetIfStateMatches(
+    internal suspend fun healSenderRatchetIfStateAndSidecarMatch(
         nostrGroupId: HexKey,
         expectedStateBytes: ByteArray,
+        expectedPreviousSidecarBytes: ByteArray?,
         ratchetBytes: ByteArray,
     ): Boolean {
         checkActive()
@@ -329,7 +331,16 @@ class DeviceGroupStores(
             val dao = database.marmotDeviceGroupStateDao()
             val existing = dao.get(owner, groupId) ?: return@withMonotonicStateAdvance false
             val existingState = existing.state ?: return@withMonotonicStateAdvance false
-            if (!existingState.contentEquals(expectedStateBytes) || existing.senderRatchet != null) {
+            if (!existingState.contentEquals(expectedStateBytes)) {
+                return@withMonotonicStateAdvance false
+            }
+            val currentSidecar = existing.senderRatchet
+            val previousMatches = if (expectedPreviousSidecarBytes == null) {
+                currentSidecar == null
+            } else {
+                currentSidecar != null && currentSidecar.contentEquals(expectedPreviousSidecarBytes)
+            }
+            if (!previousMatches) {
                 return@withMonotonicStateAdvance false
             }
             dao.updateSenderRatchet(owner, groupId, ratchetBytes)

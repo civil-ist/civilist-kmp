@@ -3714,12 +3714,12 @@ class DeviceGroupHistorySyncJvmTest {
 
         // 2) Missing durable senderRatchet sidecar when full MlsGroupState holds a valid own ratchet:
         //    restoreTrustedDeviceGroupLocked MUST heal the missing sidecar atomically and return READY.
-        repairedLiveGroup.encrypt("seed-ratchet".encodeToByteArray())
-        val advancedStateBytes = repairedLiveGroup.saveState().encodeTls()
-        val expectedRatchetBytes = requireNotNull(repairedLiveGroup.exportOwnSenderRatchet()).encodeTls()
+        repairedLiveGroup.encrypt("seed-ratchet-1".encodeToByteArray())
+        val stateAtGen1 = repairedLiveGroup.saveState().encodeTls()
+        val olderCompatibleRatchet = requireNotNull(repairedLiveGroup.exportOwnSenderRatchet())
         val stateDao = a.db.marmotDeviceGroupStateDao()
         val existingRow = requireNotNull(stateDao.get(a.owner, normalizedId))
-        stateDao.upsert(existingRow.copy(state = advancedStateBytes, senderRatchet = null))
+        stateDao.upsert(existingRow.copy(state = stateAtGen1, senderRatchet = null))
         withContext(RoutedMlsGroupStateStore.InMemoryEvictionContext(trustedId)) {
             a.manager.groupManager.removeGroupState(trustedId)
         }
@@ -3728,18 +3728,68 @@ class DeviceGroupHistorySyncJvmTest {
             a.engine.restoreTrustedDeviceGroupLocked(trustedId)
         }
         assertEquals(MarmotEngine.DeviceGroupReloadResult.READY, healedReload)
-        val healedSidecar = requireNotNull(a.stores.mls.loadSenderRatchet(trustedId))
-        assertTrue(healedSidecar.contentEquals(expectedRatchetBytes))
+        val healedGen1Sidecar = requireNotNull(a.stores.mls.loadSenderRatchet(trustedId))
+        assertTrue(healedGen1Sidecar.contentEquals(olderCompatibleRatchet.encodeTls()))
 
-        // 3) Incompatible durable senderRatchet sidecar ignored by marmot-kmp 3.8.0:
+        // 2b) Stale compatible sidecar (full state advanced after sidecar was written):
+        //     restoreTrustedDeviceGroupLocked MUST accept, CAS-heal sidecar from older bytes, re-read parity, and return READY.
+        val reloadedAtGen1 = requireNotNull(a.manager.groupManager.getGroup(trustedId))
+        reloadedAtGen1.encrypt("seed-ratchet-2".encodeToByteArray())
+        val stateAtGen2 = reloadedAtGen1.saveState().encodeTls()
+        val expectedGen2RatchetBytes = requireNotNull(reloadedAtGen1.exportOwnSenderRatchet()).encodeTls()
+        stateDao.upsert(requireNotNull(stateDao.get(a.owner, normalizedId)).copy(state = stateAtGen2, senderRatchet = healedGen1Sidecar))
+        withContext(RoutedMlsGroupStateStore.InMemoryEvictionContext(trustedId)) {
+            a.manager.groupManager.removeGroupState(trustedId)
+        }
+        val staleCompatibleReload = a.engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+            a.engine.restoreTrustedDeviceGroupLocked(trustedId)
+        }
+        assertEquals(MarmotEngine.DeviceGroupReloadResult.READY, staleCompatibleReload)
+        val healedGen2Sidecar = requireNotNull(a.stores.mls.loadSenderRatchet(trustedId))
+        assertTrue(healedGen2Sidecar.contentEquals(expectedGen2RatchetBytes))
+
+        // 2c) Partially-merged compatible sidecar (sidecar leads handshake chain while full state leads application chain):
+        //     restoreTrustedDeviceGroupLocked MUST merge both chains, CAS-heal sidecar to merged ratchet, and return READY.
+        val mergedBaseline = requireNotNull(a.manager.groupManager.getGroup(trustedId))
+        val handshakeClone = com.vitorpamplona.mls.group.MlsGroup.restore(mergedBaseline.saveState(), com.vitorpamplona.marmot.groups.MarmotGroupPolicy)
+        handshakeClone.proposalMessage(handshakeClone.proposeSigningKeyRotation(), com.vitorpamplona.mls.framing.WireFormat.PRIVATE_MESSAGE)
+        val higherHandshakeRatchet = requireNotNull(handshakeClone.exportOwnSenderRatchet())
+        mergedBaseline.encrypt("seed-ratchet-3".encodeToByteArray())
+        val appAdvancedStateBytes = mergedBaseline.saveState().encodeTls()
+        val appAdvancedRatchet = requireNotNull(mergedBaseline.exportOwnSenderRatchet())
+        val partialSidecarBytes = higherHandshakeRatchet.copy(
+            applicationSecret = olderCompatibleRatchet.applicationSecret,
+            applicationGeneration = olderCompatibleRatchet.applicationGeneration,
+        ).encodeTls()
+        stateDao.upsert(requireNotNull(stateDao.get(a.owner, normalizedId)).copy(state = appAdvancedStateBytes, senderRatchet = partialSidecarBytes))
+        withContext(RoutedMlsGroupStateStore.InMemoryEvictionContext(trustedId)) {
+            a.manager.groupManager.removeGroupState(trustedId)
+        }
+        val partialMergeReload = a.engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+            a.engine.restoreTrustedDeviceGroupLocked(trustedId)
+        }
+        assertEquals(MarmotEngine.DeviceGroupReloadResult.READY, partialMergeReload)
+        val healedMergedSidecar = requireNotNull(a.stores.mls.loadSenderRatchet(trustedId))
+        val decodedMerged = requireNotNull(OwnSenderRatchet.decodeTlsOrNull(healedMergedSidecar))
+        assertEquals(higherHandshakeRatchet.handshakeGeneration, decodedMerged.handshakeGeneration)
+        assertEquals(appAdvancedRatchet.applicationGeneration, decodedMerged.applicationGeneration)
+
+        // 3) Incompatible durable senderRatchet sidecar (wrong epoch or wrong tree binder):
         //    restoreTrustedDeviceGroupLocked MUST reject READY, evict the mismatched live group, and return RETRY_FAILED.
-        val validRatchet = requireNotNull(OwnSenderRatchet.decodeTlsOrNull(healedSidecar))
-        val incompatibleSidecar = validRatchet.copy(epoch = validRatchet.epoch + 99L).encodeTls()
-        stateDao.updateSenderRatchet(a.owner, normalizedId, incompatibleSidecar)
+        val incompatibleByEpoch = decodedMerged.copy(epoch = decodedMerged.epoch + 99L).encodeTls()
+        stateDao.updateSenderRatchet(a.owner, normalizedId, incompatibleByEpoch)
         val incompatibleReload = a.engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
             a.engine.restoreTrustedDeviceGroupLocked(trustedId)
         }
         assertEquals(MarmotEngine.DeviceGroupReloadResult.RETRY_FAILED, incompatibleReload)
+        assertNull(a.manager.groupManager.getGroup(trustedId))
+
+        val badBinder = decodedMerged.treeBinder.copyOf().also { it[0] = (it[0].toInt() xor 0x5A).toByte() }
+        stateDao.updateSenderRatchet(a.owner, normalizedId, decodedMerged.copy(treeBinder = badBinder).encodeTls())
+        val badBinderReload = a.engine.withStateTransition(allowDuringDeferredConvergenceReset = false) {
+            a.engine.restoreTrustedDeviceGroupLocked(trustedId)
+        }
+        assertEquals(MarmotEngine.DeviceGroupReloadResult.RETRY_FAILED, badBinderReload)
         assertNull(a.manager.groupManager.getGroup(trustedId))
 
         a.closeDb()
