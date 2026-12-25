@@ -175,7 +175,8 @@ class LinkPreviewSettingsStore(private val database: GizaDatabase) {
         var candidateId = strippedRumorId(current.publicKey, candidateCreatedAt, current.kind, strippedTags, current.content)
         while (candidateId == current.id ||
             database.giftWrapPayloadDao().getById(candidateId) != null ||
-            database.chatReactionDao().existsByEventId(candidateId.lowercase())
+            database.chatReactionDao().existsByEventId(candidateId.lowercase()) ||
+            database.chatAttachmentDao().existsByMessageEventId(candidateId)
         ) {
             candidateCreatedAt -= 1L
             candidateId = strippedRumorId(current.publicKey, candidateCreatedAt, current.kind, strippedTags, current.content)
@@ -189,6 +190,7 @@ class LinkPreviewSettingsStore(private val database: GizaDatabase) {
         recordStrippedReplacementIdInTx(SCOPE_NIP17, current.publicKey, current.id, stripped.id)
         database.chatMessageDao().rekeyGiftWrapPayloadId(oldId = current.id, newId = stripped.id)
         database.chatRoomDao().rekeyInitialGiftWrapPayloadId(oldId = current.id, newId = stripped.id)
+        database.chatAttachmentDao().rekeyMessageEventId(oldId = current.id, newId = stripped.id.lowercase())
         database.giftWrapPayloadDao().deleteUnsealedById(current.id)
         database.chatMessageDao().deleteLinkPreviewByGiftWrapPayloadId(stripped.id)
         cascadeRekeyGiftWrapDependentsInTx(current.publicKey, current.id, stripped.id)
@@ -205,7 +207,8 @@ class LinkPreviewSettingsStore(private val database: GizaDatabase) {
         var candidateId = strippedRumorId(current.publicKey, candidateCreatedAt, current.kind, strippedTags, current.content)
         while (candidateId == current.id ||
             database.marmotInnerEventDao().getById(candidateId) != null ||
-            database.chatReactionDao().existsByEventId(candidateId.lowercase())
+            database.chatReactionDao().existsByEventId(candidateId.lowercase()) ||
+            database.chatAttachmentDao().existsByMessageEventId(candidateId)
         ) {
             candidateCreatedAt -= 1L
             candidateId = strippedRumorId(current.publicKey, candidateCreatedAt, current.kind, strippedTags, current.content)
@@ -218,6 +221,7 @@ class LinkPreviewSettingsStore(private val database: GizaDatabase) {
         database.marmotInnerEventDao().upsert(stripped)
         recordStrippedReplacementIdInTx(SCOPE_MARMOT, current.publicKey, current.id, stripped.id)
         database.chatMessageDao().rekeyMarmotInnerEventId(oldId = current.id, newId = stripped.id)
+        database.chatAttachmentDao().rekeyMessageEventId(oldId = current.id, newId = stripped.id.lowercase())
         database.marmotInnerEventDao().deleteUnpublishedById(current.id)
         database.chatMessageDao().deleteLinkPreviewByMarmotInnerEventId(stripped.id)
         cascadeRekeyMarmotDependentsInTx(current.publicKey, current.id, stripped.id)
@@ -248,7 +252,8 @@ class LinkPreviewSettingsStore(private val database: GizaDatabase) {
                 var candidateId = strippedRumorId(dep.publicKey, candidateCreatedAt, dep.kind, rewrittenTags, dep.content)
                 while (candidateId == dep.id ||
                     database.giftWrapPayloadDao().getById(candidateId) != null ||
-                    database.chatReactionDao().existsByEventId(candidateId.lowercase())
+                    database.chatReactionDao().existsByEventId(candidateId.lowercase()) ||
+                    database.chatAttachmentDao().existsByMessageEventId(candidateId)
                 ) {
                     candidateCreatedAt -= 1L
                     candidateId = strippedRumorId(dep.publicKey, candidateCreatedAt, dep.kind, rewrittenTags, dep.content)
@@ -264,6 +269,7 @@ class LinkPreviewSettingsStore(private val database: GizaDatabase) {
                 database.chatRoomDao().rekeyInitialGiftWrapPayloadId(oldId = dep.id, newId = rewritten.id)
                 database.chatMessageDao().rekeyLinkPreviewGiftWrapPayloadId(oldId = dep.id, newId = rewritten.id)
                 database.chatReactionDao().rekeyEventId(oldId = dep.id, newId = rewritten.id.lowercase())
+                database.chatAttachmentDao().rekeyMessageEventId(oldId = dep.id, newId = rewritten.id.lowercase())
                 database.giftWrapPayloadDao().deleteUnsealedById(dep.id)
                 queue.addLast(dep.id to rewritten.id)
             }
@@ -294,7 +300,8 @@ class LinkPreviewSettingsStore(private val database: GizaDatabase) {
                 var candidateId = strippedRumorId(dep.publicKey, candidateCreatedAt, dep.kind, rewrittenTags, dep.content)
                 while (candidateId == dep.id ||
                     database.marmotInnerEventDao().getById(candidateId) != null ||
-                    database.chatReactionDao().existsByEventId(candidateId.lowercase())
+                    database.chatReactionDao().existsByEventId(candidateId.lowercase()) ||
+                    database.chatAttachmentDao().existsByMessageEventId(candidateId)
                 ) {
                     candidateCreatedAt -= 1L
                     candidateId = strippedRumorId(dep.publicKey, candidateCreatedAt, dep.kind, rewrittenTags, dep.content)
@@ -309,6 +316,7 @@ class LinkPreviewSettingsStore(private val database: GizaDatabase) {
                 database.chatMessageDao().rekeyMarmotInnerEventId(oldId = dep.id, newId = rewritten.id)
                 database.chatMessageDao().rekeyLinkPreviewMarmotInnerEventId(oldId = dep.id, newId = rewritten.id)
                 database.chatReactionDao().rekeyEventId(oldId = dep.id, newId = rewritten.id.lowercase())
+                database.chatAttachmentDao().rekeyMessageEventId(oldId = dep.id, newId = rewritten.id.lowercase())
                 database.marmotInnerEventDao().deleteUnpublishedById(dep.id)
                 queue.addLast(dep.id to rewritten.id)
             }

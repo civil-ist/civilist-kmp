@@ -603,7 +603,7 @@ it:
 libtorrent-kmp then comes into Giza as a submodule and an included build (D14). Its work can be
 done in the submodule, on a branch of civil-ist/libtorrent-kmp, and built against Giza
 immediately, without a release in between. The pointer moves when that branch reaches the tracked
-branch, the way [submodule-refresh.md](./submodule-refresh.md) moves `lightning-kmp-app`'s.
+branch, the way [retired/submodule-refresh.md](./retired/submodule-refresh.md) moves `lightning-kmp-app`'s.
 
 In Giza:
 
@@ -778,8 +778,7 @@ the same file sent in two chats shares its decrypted path, and a resend can shar
 
 - **"Allow peer-to-peer files" is signed group state, on by default** (D6). `GroupMediaPolicy`
   reads and changes it: whether `webtorrent-v1` is on the group's `0x800b` policy.
-  `MarmotGroupFactory` gives a new current-profile group `GroupMediaPolicy.NEW_GROUP` at epoch 0
-  while the feature flag is on, and nothing, as before, while it is off.
+  `MarmotGroupFactory` gives a new current-profile group `GroupMediaPolicy.NEW_GROUP` at epoch 0.
 - **`MarmotOutboundDao.setPeerToPeerFiles`** is the change, for an admin only. In a governed
   room it goes through `GovernanceManager.propose` with `GovernanceManager.peerToPeerFiles`, and
   the statement names component `0x800b` with the hash of the new policy, so a member's device
@@ -789,8 +788,8 @@ the same file sent in two chats shares its decrypted path, and a resend can shar
 - **The signing screen says it is about files.** `ProposedEvent` calls a change to `0x800b`
   "Changes how files are shared", and a statement that only changes settings "A change to this
   group's settings".
-- **The group's screen has the switch** in its preferences, while the feature is on and the room
-  is a current-profile one. Every member sees the group's answer; only an admin can change it. In
+- **The group's screen has the switch** in its preferences when the room is a current-profile one.
+  Every member sees the group's answer; only an admin can change it. In
   a governed room it says the change needs the group's signature, and the snackbar says
   "Proposed" rather than "Sent".
 

@@ -21,9 +21,8 @@ object GroupMediaPolicy {
 
     /**
      * What [mobi.giza.compose.managers.MarmotGroupFactory] gives a new current-profile group:
-     * [NEW_GROUP] while the feature is on, and nothing, as before, while it is off. Putting the
-     * component in epoch 0 makes it required, so a joiner's KeyPackage has to advertise `0x800b`;
-     * Giza's and marmot-kmp's do.
+     * [NEW_GROUP]. Putting the component in epoch 0 makes it required, so a joiner's KeyPackage
+     * has to advertise `0x800b`; Giza's and marmot-kmp's do.
      */
     fun forNewGroups(): EncryptedMediaPolicyV2 = NEW_GROUP
 

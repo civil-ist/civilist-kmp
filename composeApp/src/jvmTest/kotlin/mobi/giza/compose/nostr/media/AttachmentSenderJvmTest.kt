@@ -118,6 +118,18 @@ class AttachmentSenderJvmTest {
         override suspend fun markFetched(messageEventId: HexKey, position: Int, localPath: String, seedingEndsAt: Instant?, state: ChatAttachment.State) = 0
         override suspend fun stopSeeding(messageEventId: HexKey, position: Int) = Unit
         override suspend fun deleteByMessage(messageEventId: HexKey) = 0
+        override suspend fun existsByMessageEventId(messageEventId: HexKey) =
+            rows.any { it.messageEventId.equals(messageEventId, ignoreCase = true) }
+        override suspend fun rekeyMessageEventId(oldId: HexKey, newId: HexKey): Int {
+            var updated = 0
+            for (i in rows.indices) {
+                if (rows[i].messageEventId.equals(oldId, ignoreCase = true)) {
+                    rows[i] = rows[i].copy(messageEventId = newId)
+                    updated++
+                }
+            }
+            return updated
+        }
     }
 
     private fun room(blossom: String? = null) = LocalChatRoom(

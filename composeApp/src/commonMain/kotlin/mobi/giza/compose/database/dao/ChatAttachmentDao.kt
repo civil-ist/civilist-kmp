@@ -148,6 +148,13 @@ interface ChatAttachmentDao {
     @Query("DELETE FROM ChatAttachment WHERE messageEventId = :messageEventId")
     suspend fun deleteByMessage(messageEventId: HexKey): Int
 
+    @Query("SELECT EXISTS(SELECT 1 FROM ChatAttachment WHERE LOWER(messageEventId) = LOWER(:messageEventId))")
+    suspend fun existsByMessageEventId(messageEventId: HexKey): Boolean
+
+    /** Moves a message's attachments to [newId] when its queued event is rekeyed before send. */
+    @Query("UPDATE ChatAttachment SET messageEventId = :newId WHERE LOWER(messageEventId) = LOWER(:oldId)")
+    suspend fun rekeyMessageEventId(oldId: HexKey, newId: HexKey): Int
+
     companion object {
         /** The attachment's group message is still queued: its inner event is not yet carried by a group event. */
         const val UNSENT =
