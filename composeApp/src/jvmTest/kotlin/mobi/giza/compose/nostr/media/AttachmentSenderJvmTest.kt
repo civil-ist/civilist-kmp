@@ -143,7 +143,7 @@ class AttachmentSenderJvmTest {
     )
 
     private val written = mutableMapOf<String, ByteArray>()
-    private fun sender(seeder: Seeder, chat: Chat, hints: ImageHints? = null) =
+    private fun sender(seeder: TorrentSeeder, chat: Chat, hints: ImageHints? = null) =
         AttachmentSender(
             seeder, "/media", { path, bytes -> written[path] = bytes }, copies = null, chat, now = { sentAt },
             describeImage = hints?.let { h -> { _, mediaType -> h.takeIf { mediaType.startsWith("image/") } } },
@@ -324,5 +324,47 @@ class AttachmentSenderJvmTest {
         assertTrue(written.isEmpty(), "oversized file was written to disk")
         assertTrue(seeder.seeded.isEmpty(), "oversized file was seeded")
         assertTrue(chat.queued.isEmpty(), "oversized file was queued")
+    }
+
+    @Test
+    fun `register happens before seed, and a seed failure unseeds cleanly`() = runBlocking {
+        val events = mutableListOf<String>()
+        val trackingSeeder = object : TorrentSeeder {
+            override suspend fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>) {
+                events += "register:$infoHashHex"
+            }
+            override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String {
+                events += "seed"
+                return ""
+            }
+            override suspend fun unseed(infoHashHex: String) {
+                events += "unseed:$infoHashHex"
+            }
+        }
+        sender(trackingSeeder, Chat()).send(
+            room(), OutgoingFile(photo, "photo.bin", "application/octet-stream"), "",
+            mediaSecret, policy(MediaLocators.WEBTORRENT_V1, MediaLocators.BLOSSOM_V1), messageExpiresAt = null,
+        )
+        assertEquals(2, events.size)
+        assertTrue(events[0].startsWith("register:"), "expected register before seed, got $events")
+        assertEquals("seed", events[1])
+
+        val unseededOnSeedFailure = mutableListOf<String>()
+        val failingSeeder = object : TorrentSeeder {
+            override suspend fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>) = Unit
+            override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String {
+                error("disk full")
+            }
+            override suspend fun unseed(infoHashHex: String) {
+                unseededOnSeedFailure += infoHashHex
+            }
+        }
+        assertFailsWith<IllegalStateException> {
+            sender(failingSeeder, Chat()).send(
+                room(), OutgoingFile(photo, "photo.bin", "application/octet-stream"), "",
+                mediaSecret, policy(MediaLocators.WEBTORRENT_V1, MediaLocators.BLOSSOM_V1), messageExpiresAt = null,
+            )
+        }
+        assertEquals(1, unseededOnSeedFailure.size, "failed seed after register must call unseed to forget registration")
     }
 }

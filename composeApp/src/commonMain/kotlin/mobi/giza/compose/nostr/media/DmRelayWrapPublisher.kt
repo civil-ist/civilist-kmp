@@ -42,17 +42,32 @@ class DmRelayWrapPublisher(
         val targets = relaysFor(recipient)
             .mapNotNull { RelayUrlSecurity.normalizeAllowedRelayUrlOrNull(it)?.url }
             .distinct()
-        if (targets.isEmpty()) return false
+        if (targets.isEmpty()) {
+            logger.w { "publish kind=${wrap.kind} id=${wrap.id.take(8)} to=${recipient.take(8)} skipped: no relays" }
+            return false
+        }
 
         return try {
-            withTimeoutOrNull(timeout) {
+            val ok = withTimeoutOrNull(timeout) {
                 transport.publishEvent(
                     nostrEvent = wireEventOf(wrap),
                     relays = targets.map { RelayDTO(url = it, read = false, write = true) }.toSet(),
                 ).take(targets.size).firstOrNull { result ->
-                    result.error == null && (result.result as? NostrIncomingMessage.OkMessage)?.success == true
+                    val okMsg = result.result as? NostrIncomingMessage.OkMessage
+                    val accepted = result.error == null && okMsg?.success == true
+                    if (!accepted) {
+                        logger.w {
+                            "publish kind=${wrap.kind} id=${wrap.id.take(8)} relay=${result.relayUrl} " +
+                                "ok=${okMsg?.success} msg=${okMsg?.message} err=${result.error}"
+                        }
+                    }
+                    accepted
                 } != null
             } ?: false
+            if (!ok) {
+                logger.w { "publish kind=${wrap.kind} id=${wrap.id.take(8)} to=${recipient.take(8)} failed/timed out targets=$targets" }
+            }
+            ok
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {

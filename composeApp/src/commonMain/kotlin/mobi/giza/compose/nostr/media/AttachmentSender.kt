@@ -145,11 +145,14 @@ class AttachmentSender(
 
         var uploaded: BlossomUploader.Uploaded? = null
         var infoHash: ByteArray? = null
+        var registeredInfoHash: String? = null
         val ciphertextSha256Hex = encrypted.ciphertextSha256.toHexKey()
         val messageId = try {
             uploaded = plan.blossomServer?.let { server -> copies?.upload(server, encrypted.ciphertext, encrypted.ciphertextSha256) }
             if (!plan.torrent && uploaded == null) throw CannotSend("the Blossom upload failed, and this group allows nothing else")
             if (plan.torrent) {
+                seeder.register(torrent.infoHashHex, room.chatRoom.id, room.chatRoom.userPublicKey, membersOf(room))
+                registeredInfoHash = torrent.infoHashHex
                 seeder.seed(torrent.bytes, directory, listOfNotNull(uploaded?.url))
                 infoHash = torrent.infoHash
             }
@@ -159,7 +162,7 @@ class AttachmentSender(
             // and the Blossom copy goes, even when the send was cancelled. A copy the server will
             // not delete now stays recorded, for the sweeper to try again.
             withContext(NonCancellable) {
-                infoHash?.let { runCatching { seeder.unseed(it.toHexKey()) } }
+                (infoHash?.toHexKey() ?: registeredInfoHash)?.let { runCatching { seeder.unseed(it) } }
                 uploaded?.let { copy -> runCatching { copies?.discard(copy, ciphertextSha256Hex) } }
             }
             throw e
@@ -167,9 +170,6 @@ class AttachmentSender(
         // The row that names the copy is committed with the message: deleting it is that row's now.
         uploaded?.let { copy -> runCatching { copies?.kept(copy, ciphertextSha256Hex) } }
 
-        if (infoHash != null) {
-            seeder.register(infoHash.toHexKey(), room.chatRoom.id, room.chatRoom.userPublicKey, membersOf(room))
-        }
         sendCaptionAfter(room, isGroup, caption, replyTo)
         return messageId
     }

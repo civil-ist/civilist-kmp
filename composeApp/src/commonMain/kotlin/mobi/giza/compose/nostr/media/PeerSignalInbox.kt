@@ -1,7 +1,9 @@
 package mobi.giza.compose.nostr.media
 
+import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
@@ -26,6 +28,7 @@ import kotlinx.coroutines.launch
  */
 object PeerSignalInbox {
     private const val CAPACITY = 64
+    private val logger = Logger.withTag("PeerSignalInbox")
 
     private val wraps = Channel<Event>(CAPACITY, BufferOverflow.DROP_OLDEST)
     private class Addressed(val recipient: HexKey, val signal: PeerSignalWraps.Opened)
@@ -34,12 +37,14 @@ object PeerSignalInbox {
 
     /** An ephemeral wrap from the live subscription, still sealed. */
     fun offerWrap(wrap: Event) {
-        wraps.trySend(wrap)
+        val result = wraps.trySend(wrap)
+        if (result.isFailure) logger.w { "offerWrap failed for wrap=${wrap.id.take(8)} kind=${wrap.kind}" }
     }
 
     /** A signal the gift-wrap pipeline already opened for [recipient], whose seal it checked. */
     fun offerOpened(recipient: HexKey, signal: PeerSignalWraps.Opened) {
-        opened.trySend(Addressed(recipient.lowercase(), signal))
+        val result = opened.trySend(Addressed(recipient.lowercase(), signal))
+        if (result.isFailure) logger.w { "offerOpened failed for recipient=${recipient.take(8)}" }
     }
 
     /** The next opened signal waiting, and who it was opened for, for a test with no engine draining the inbox. */
@@ -48,11 +53,23 @@ object PeerSignalInbox {
     /** Hands everything that arrives for [recipient] to [relay], until cancelled. */
     suspend fun forwardTo(relay: NostrPeerSignalRelay, recipient: HexKey): Unit = coroutineScope {
         val me = recipient.lowercase()
-        launch { for (wrap in wraps) runCatching { relay.receive(wrap) } }
+        launch {
+            for (wrap in wraps) {
+                runCatching { relay.receive(wrap) }
+                    .onFailure { e ->
+                        if (e is CancellationException) throw e
+                        logger.w(throwable = e) { "relay.receive failed for wrap id=${wrap.id.take(8)} kind=${wrap.kind}" }
+                    }
+            }
+        }
         launch {
             for (addressed in opened) {
                 if (addressed.recipient != me) continue
                 runCatching { relay.receiveOpened(addressed.signal) }
+                    .onFailure { e ->
+                        if (e is CancellationException) throw e
+                        logger.w(throwable = e) { "relay.receiveOpened failed for infoHash=${addressed.signal.signal.infoHashHex.take(8)}" }
+                    }
             }
         }
     }

@@ -58,6 +58,7 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Clock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import mobi.giza.compose.nostr.media.rememberLocalNetworkPermission
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.intermdiate.LocalChatMessage
 import mobi.giza.compose.extensions.toFormattedTimeAndDateString
@@ -428,11 +429,15 @@ fun ChatThreadPanel(
 private fun ThreadMessageFiles(localChatMessage: LocalChatMessage, viewModel: ChatMessageListViewModel) {
     val attachments = viewModel.attachmentsOf(localChatMessage)
     if (attachments.isEmpty()) return
+    val localNetworkPermission = rememberLocalNetworkPermission()
     MessageAttachments(
         attachments = attachments,
         progress = viewModel.transferProgress,
         read = viewModel::readAttachment,
-        onRetry = viewModel::retryAttachment,
+        onRetry = { attachment ->
+            if (!localNetworkPermission.granted) localNetworkPermission.request()
+            viewModel.retryAttachment(attachment)
+        },
         transfersRun = viewModel.canSendFiles,
     )
 }
