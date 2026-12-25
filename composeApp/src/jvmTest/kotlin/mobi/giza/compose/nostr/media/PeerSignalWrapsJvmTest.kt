@@ -223,4 +223,47 @@ class PeerSignalWrapsJvmTest {
         router.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = members, now = createdAt + 40)
         assertEquals(listOf(alice.pubKey), router.targetsFor(offer.infoHashHex, offerCount = 2, now = createdAt + 40))
     }
+
+    @Test
+    fun `selfPublicKey is excluded from others rotation while remaining allowed to talk and fetch own files`() {
+        val carol = NostrSignerInternal(KeyPair()).pubKey
+        val router = PeerSignalRouter(askOthersAfterSeconds = 0, othersPerRound = 3, selfPublicKey = bob.pubKey)
+        router.register(
+            offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey,
+            members = listOf(alice.pubKey, bob.pubKey.uppercase(), carol), now = createdAt,
+        )
+
+        val targets = router.targetsFor(offer.infoHashHex, offerCount = 4, now = createdAt)
+        assertTrue(targets.none { it.equals(bob.pubKey, ignoreCase = true) }, "selfPublicKey must never appear in targets: $targets")
+        assertEquals(listOf(alice.pubKey, carol), targets.distinct())
+        assertTrue(router.mayTalkAbout(offer.infoHashHex, bob.pubKey.uppercase()))
+
+        // When sender == selfPublicKey (another device under the same account), sender slot still works.
+        val selfRouter = PeerSignalRouter(askOthersAfterSeconds = 0, othersPerRound = 2, selfPublicKey = alice.pubKey)
+        selfRouter.register(
+            offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey.uppercase(),
+            members = listOf(alice.pubKey, bob.pubKey), now = createdAt,
+        )
+        assertEquals(listOf(alice.pubKey, bob.pubKey), selfRouter.targetsFor(offer.infoHashHex, offerCount = 2, now = createdAt))
+    }
+
+    @Test
+    fun `echoed offers sent by this relay are dropped before reaching tracker deliver`() = runBlocking {
+        val router = PeerSignalRouter(selfPublicKey = bob.pubKey)
+        router.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = listOf(alice.pubKey, bob.pubKey), now = createdAt)
+        val relay = NostrPeerSignalRelay(alice, router, WrapPublisher { _, _ -> true }, now = { createdAt })
+        var deliveredCount = 0
+        relay.tracker = SignalDelivery {
+            deliveredCount++
+            true
+        }
+
+        // Alice (e.g. a second device on the same account) sends this offer.
+        assertTrue(relay.sendOffer(offer))
+        // An echo of that exact offerId back to this relay must be dropped cleanly before tracker.deliver().
+        val delivered = relay.receiveOpened(PeerSignalWraps.Opened(alice.pubKey, offer, createdAt))
+        assertFalse(delivered, "echoed self-offer must be dropped before tracker.deliver")
+        assertEquals(0, deliveredCount)
+        assertNull(router.answerTargetFor(offer.offerIdHex))
+    }
 }

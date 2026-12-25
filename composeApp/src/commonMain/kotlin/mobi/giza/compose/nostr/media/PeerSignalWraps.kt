@@ -100,7 +100,10 @@ object PeerSignalWraps {
 class PeerSignalRouter(
     private val askOthersAfterSeconds: Long = ASK_OTHERS_AFTER_SECONDS,
     private val othersPerRound: Int = OTHERS_PER_ROUND,
+    selfPublicKey: HexKey? = null,
 ) {
+    private val selfKey = selfPublicKey?.lowercase()
+
     private class Torrent(val chatRoomId: String, val sender: HexKey, val others: List<HexKey>, val registeredAt: Long) {
         var nextOther = 0
     }
@@ -130,12 +133,13 @@ class PeerSignalRouter(
      * `registeredAt` timer and `nextOther` cursor so retries do not restart at the sender.
      */
     fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>, now: Long) {
-        val others = members.filter { it != sender }.distinct()
-        val active = torrents[infoHashHex]?.takeIf { it.chatRoomId == chatRoomId && it.sender == sender }
-        val saved = retryProgress.remove(infoHashHex)?.takeIf { it.chatRoomId == chatRoomId && it.sender == sender }
+        val normalizedSender = sender.lowercase()
+        val others = members.map { it.lowercase() }.filter { it != normalizedSender }.distinct()
+        val active = torrents[infoHashHex]?.takeIf { it.chatRoomId == chatRoomId && it.sender == normalizedSender }
+        val saved = retryProgress.remove(infoHashHex)?.takeIf { it.chatRoomId == chatRoomId && it.sender == normalizedSender }
         val registeredAt = active?.registeredAt ?: saved?.registeredAt ?: now
         val nextOther = active?.nextOther ?: saved?.nextOther ?: 0
-        torrents[infoHashHex] = Torrent(chatRoomId, sender, others, registeredAt).also { it.nextOther = nextOther }
+        torrents[infoHashHex] = Torrent(chatRoomId, normalizedSender, others, registeredAt).also { it.nextOther = nextOther }
     }
 
     /** The chat [infoHashHex] was registered in, whose members as they are now decide who hears of it. */
@@ -173,7 +177,7 @@ class PeerSignalRouter(
         val otherIndex = if (senderIn) indexInRound - 1 else indexInRound
         if (otherIndex < 0) return torrent.sender
         if (now - torrent.registeredAt < askOthersAfterSeconds || otherIndex >= othersPerRound) return null
-        val others = torrent.others.filter(stillIn)
+        val others = torrent.others.filter { stillIn(it) && (selfKey == null || it != selfKey) }
         if (others.isEmpty()) return null
         return others[torrent.nextOther % others.size].also { torrent.nextOther++ }
     }
@@ -188,8 +192,9 @@ class PeerSignalRouter(
      */
     fun mayTalkAbout(infoHashHex: String, publicKey: HexKey, currentMembers: Set<HexKey>? = null): Boolean {
         val torrent = torrents[infoHashHex] ?: return false
-        if (currentMembers != null && publicKey.lowercase() !in currentMembers) return false
-        return publicKey == torrent.sender || publicKey in torrent.others
+        val normalized = publicKey.lowercase()
+        if (currentMembers != null && normalized !in currentMembers) return false
+        return normalized == torrent.sender || normalized in torrent.others
     }
 
     /**

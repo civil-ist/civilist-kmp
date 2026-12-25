@@ -1,13 +1,21 @@
 package mobi.giza.compose.nostr.media
 
 import com.vitorpamplona.crypto.sha2.sha256
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO as ClientCIO
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
 import java.io.File
 import java.nio.file.Files
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -177,6 +185,79 @@ class WebTorrentLoopbackJvmTest {
             assertTrue(runCatching { transport.status() }.exceptionOrNull() is TorrentStoppedException)
             transport.close()
         } finally {
+            tracker.stop()
+        }
+    }
+
+    @Test
+    fun `loopback tracker replies to announce without blocking on sendOffer and skips offers when seeding`(): Unit = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val offerCalled = CompletableDeferred<Unit>()
+        var offersSent = 0
+        val tracker = LoopbackTracker(object : PeerSignalRelay {
+            override suspend fun sendOffer(signal: PeerSignal): Boolean {
+                offersSent++
+                offerCalled.complete(Unit)
+                gate.await()
+                return true
+            }
+            override suspend fun sendAnswer(signal: PeerSignal, toPeerIdHex: String) = Unit
+        })
+        val url = tracker.start()
+        val client = HttpClient(ClientCIO) { install(WebSockets) }
+        try {
+            val infoHashLatin1 = LoopbackTracker.latin1("ab".repeat(20))
+            val offerIdLatin1 = LoopbackTracker.latin1("cd".repeat(20))
+            val peerIdLatin1 = LoopbackTracker.latin1("ef".repeat(20))
+            val json = kotlinx.serialization.json.Json
+            client.webSocket(url) {
+                // 1. Fetcher announce (left=100): must receive reply immediately even though sendOffer suspends on `gate`.
+                val fetchAnnounce = kotlinx.serialization.json.buildJsonObject {
+                    put("action", kotlinx.serialization.json.JsonPrimitive("announce"))
+                    put("info_hash", kotlinx.serialization.json.JsonPrimitive(infoHashLatin1))
+                    put("peer_id", kotlinx.serialization.json.JsonPrimitive(peerIdLatin1))
+                    put("left", kotlinx.serialization.json.JsonPrimitive(100))
+                    put("offers", kotlinx.serialization.json.JsonArray(listOf(
+                        kotlinx.serialization.json.buildJsonObject {
+                            put("offer_id", kotlinx.serialization.json.JsonPrimitive(offerIdLatin1))
+                            put("offer", kotlinx.serialization.json.buildJsonObject {
+                                put("type", kotlinx.serialization.json.JsonPrimitive("offer"))
+                                put("sdp", kotlinx.serialization.json.JsonPrimitive("v=0\r\n"))
+                            })
+                        },
+                    )))
+                }
+                send(Frame.Text(fetchAnnounce.toString()))
+                val replyFrame = withTimeout(5_000) { incoming.receive() as Frame.Text }
+                assertTrue("\"action\":\"announce\"" in replyFrame.readText())
+                withTimeout(5_000) { offerCalled.await() }
+                assertEquals(1, offersSent)
+                gate.complete(Unit)
+
+                // 2. Seeder announce (left=0): must reply and NOT invoke relay.sendOffer at all.
+                val seedAnnounce = kotlinx.serialization.json.buildJsonObject {
+                    put("action", kotlinx.serialization.json.JsonPrimitive("announce"))
+                    put("info_hash", kotlinx.serialization.json.JsonPrimitive(infoHashLatin1))
+                    put("peer_id", kotlinx.serialization.json.JsonPrimitive(peerIdLatin1))
+                    put("left", kotlinx.serialization.json.JsonPrimitive(0))
+                    put("offers", kotlinx.serialization.json.JsonArray(listOf(
+                        kotlinx.serialization.json.buildJsonObject {
+                            put("offer_id", kotlinx.serialization.json.JsonPrimitive(offerIdLatin1))
+                            put("offer", kotlinx.serialization.json.buildJsonObject {
+                                put("type", kotlinx.serialization.json.JsonPrimitive("offer"))
+                                put("sdp", kotlinx.serialization.json.JsonPrimitive("v=0\r\n"))
+                            })
+                        },
+                    )))
+                }
+                send(Frame.Text(seedAnnounce.toString()))
+                val seedReply = withTimeout(5_000) { incoming.receive() as Frame.Text }
+                assertTrue("\"action\":\"announce\"" in seedReply.readText())
+                delay(150)
+                assertEquals(1, offersSent, "seeder announce (left=0) must not emit outbound offers")
+            }
+        } finally {
+            client.close()
             tracker.stop()
         }
     }

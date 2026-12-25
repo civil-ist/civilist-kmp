@@ -1,5 +1,6 @@
 package mobi.giza.compose.nostr.media
 
+import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
@@ -12,6 +13,13 @@ import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
@@ -65,6 +73,7 @@ class LoopbackTracker(
     /** How often libtorrent announces, and so makes new offers for a torrent nobody answered. */
     private val announceIntervalSeconds: Int = DEFAULT_ANNOUNCE_INTERVAL_SECONDS,
 ) : SignalDelivery {
+    private val logger = Logger.withTag("LoopbackTracker")
     private val secret = Random.nextBytes(16).toHexKey()
     private val path = "/announce/$secret"
     private val mutex = Mutex()
@@ -73,6 +82,7 @@ class LoopbackTracker(
     private val announcers = mutableMapOf<String, DefaultWebSocketServerSession>()
 
     private var server: EmbeddedServer<*, *>? = null
+    private var dispatchScope: CoroutineScope? = null
 
     /** The URL to add to every torrent, once [start] has bound it. */
     var url: String? = null
@@ -80,6 +90,7 @@ class LoopbackTracker(
 
     suspend fun start(): String {
         url?.let { return it }
+        dispatchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val started = embeddedServer(CIO, host = LOOPBACK, port = 0) {
             // Only libtorrent talks here, behind a secret path, but nothing it sends is large: an
             // announce with an SDP offer or two.
@@ -94,6 +105,8 @@ class LoopbackTracker(
     }
 
     suspend fun stop() {
+        dispatchScope?.cancel()
+        dispatchScope = null
         server?.stopSuspend(gracePeriodMillis = 0, timeoutMillis = 1_000)
         server = null
         url = null
@@ -106,7 +119,13 @@ class LoopbackTracker(
      * this device does not have, which is dropped (Phase 4).
      */
     override suspend fun deliver(signal: PeerSignal): Boolean {
-        val session = mutex.withLock { announcers[signal.infoHashHex] } ?: return false
+        val ih = signal.infoHashHex.take(8)
+        val oid = signal.offerIdHex.take(8)
+        val session = mutex.withLock { announcers[signal.infoHashHex] }
+        if (session == null) {
+            logger.w { "deliver[${signal.type}/$ih/$oid] missed: no active announcer session" }
+            return false
+        }
         val message = buildJsonObject {
             put("action", "announce")
             put("info_hash", latin1(signal.infoHashHex))
@@ -118,10 +137,13 @@ class LoopbackTracker(
                 put("sdp", signal.sdp)
             }
         }
-        return runCatching { session.send(Frame.Text(message.toString())) }.isSuccess
+        return runCatching { session.send(Frame.Text(message.toString())) }
+            .onFailure { logger.w(throwable = it) { "deliver[${signal.type}/$ih/$oid] session.send failed" } }
+            .isSuccess
     }
 
     private suspend fun serve(session: DefaultWebSocketServerSession) {
+        logger.i { "libtorrent websocket connected" }
         try {
             for (frame in session.incoming) {
                 if (frame !is Frame.Text) continue
@@ -129,6 +151,7 @@ class LoopbackTracker(
                 handle(session, message)
             }
         } finally {
+            logger.i { "libtorrent websocket closed" }
             mutex.withLock { announcers.entries.removeAll { it.value === session } }
         }
     }
@@ -138,6 +161,7 @@ class LoopbackTracker(
         val infoHash = message.string("info_hash")?.let(::hexOfLatin1) ?: return
         if (infoHash.length != Torrents.INFO_HASH_LENGTH * 2) return
         val peerId = message.string("peer_id")?.let(::hexOfLatin1) ?: return
+        val ih = infoHash.take(8)
 
         val answer = message["answer"] as? JsonObject
         if (answer != null) {
@@ -145,23 +169,27 @@ class LoopbackTracker(
             val toPeerId = message.string("to_peer_id")?.let(::hexOfLatin1) ?: return
             val sdp = answer.string("sdp") ?: return
             val signal = PeerSignal(PeerSignal.Type.ANSWER, infoHash, offerId, peerId, sdp)
-            if (signal.isValid()) relay.sendAnswer(signal, toPeerId)
+            if (signal.isValid()) {
+                dispatchScope?.launch {
+                    runCatching { relay.sendAnswer(signal, toPeerId) }
+                        .onFailure { e ->
+                            if (e is CancellationException) throw e
+                            logger.w(throwable = e) { "sendAnswer failed [$ih/${offerId.take(8)}]" }
+                        }
+                }
+            } else {
+                logger.w { "tracker rx invalid ANSWER[$ih/${offerId.take(8)}]" }
+            }
             return
         }
 
-        if (message.string("event") == "stopped") {
+        val event = message.string("event")
+        if (event == "stopped") {
+            logger.d { "tracker rx announce[$ih] event=stopped" }
             mutex.withLock { if (announcers[infoHash] === session) announcers.remove(infoHash) }
             return
         }
         mutex.withLock { announcers[infoHash] = session }
-
-        (message["offers"] as? JsonArray).orEmpty().forEach { element ->
-            val entry = element as? JsonObject ?: return@forEach
-            val offerId = entry.string("offer_id")?.let(::hexOfLatin1) ?: return@forEach
-            val sdp = (entry["offer"] as? JsonObject)?.string("sdp") ?: return@forEach
-            val signal = PeerSignal(PeerSignal.Type.OFFER, infoHash, offerId, peerId, sdp)
-            if (signal.isValid()) relay.sendOffer(signal)
-        }
 
         val reply = buildJsonObject {
             put("action", "announce")
@@ -172,11 +200,36 @@ class LoopbackTracker(
             put("incomplete", 0)
         }
         session.send(Frame.Text(reply.toString()))
+
+        val isSeeding = message.string("left") == "0"
+        val offers = (message["offers"] as? JsonArray).orEmpty()
+        logger.d {
+            "tracker rx announce[$ih] event=$event left=${message.string("left")} offers=${offers.size} seeding=$isSeeding"
+        }
+        if (isSeeding || offers.isEmpty()) return
+
+        val validOffers = offers.mapNotNull { element ->
+            val entry = element as? JsonObject ?: return@mapNotNull null
+            val offerId = entry.string("offer_id")?.let(::hexOfLatin1) ?: return@mapNotNull null
+            val sdp = (entry["offer"] as? JsonObject)?.string("sdp") ?: return@mapNotNull null
+            PeerSignal(PeerSignal.Type.OFFER, infoHash, offerId, peerId, sdp).takeIf { it.isValid() }
+        }
+        if (validOffers.isNotEmpty()) {
+            dispatchScope?.launch {
+                for (signal in validOffers) {
+                    runCatching { relay.sendOffer(signal) }
+                        .onFailure { e ->
+                            if (e is CancellationException) throw e
+                            logger.w(throwable = e) { "sendOffer failed [$ih/${signal.offerIdHex.take(8)}]" }
+                        }
+                }
+            }
+        }
     }
 
     companion object {
         const val LOOPBACK = "127.0.0.1"
-        const val DEFAULT_ANNOUNCE_INTERVAL_SECONDS = 30
+        const val DEFAULT_ANNOUNCE_INTERVAL_SECONDS = 20
 
         /** The largest frame the tracker takes: an announce with its offers is a few KiB. */
         const val MAX_FRAME_BYTES = 256L * 1024

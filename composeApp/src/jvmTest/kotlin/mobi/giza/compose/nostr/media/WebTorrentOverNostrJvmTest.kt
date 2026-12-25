@@ -12,6 +12,7 @@ import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlinx.coroutines.CoroutineScope
@@ -91,6 +92,61 @@ class WebTorrentOverNostrJvmTest {
             assertContentEquals(ciphertext, File(bobDir, torrent.name).readBytes())
             assertTrue(carried.any { it.kind == PeerSignals.WRAP_KIND }, "ephemeral wraps carried signals")
             assertTrue(carried.any { it.kind == GiftWrapEvent.KIND }, "the stored fallback carried signals")
+        } finally {
+            aliceTorrents.close()
+            bobTorrents.close()
+            aliceTracker.stop()
+            bobTracker.stop()
+        }
+    }
+
+    @Test
+    fun `receive-only fetch creates a missing save directory and the seeder emits zero outbound offers`(): Unit = runBlocking {
+        val alice = NostrSignerInternal(KeyPair())
+        val bob = NostrSignerInternal(KeyPair())
+        val now = { System.currentTimeMillis() / 1000 }
+        val sentBy = ConcurrentLinkedQueue<String>()
+
+        lateinit var aliceRelay: NostrPeerSignalRelay
+        lateinit var bobRelay: NostrPeerSignalRelay
+        fun publisher(fromPubKey: String) = WrapPublisher { wrap, recipient ->
+            sentBy += fromPubKey
+            val to = if (recipient.equals(alice.pubKey, ignoreCase = true)) aliceRelay else bobRelay
+            scope.launch { to.receive(wrap) }
+            true
+        }
+
+        val aliceRouter = PeerSignalRouter(selfPublicKey = alice.pubKey)
+        val bobRouter = PeerSignalRouter(selfPublicKey = bob.pubKey)
+        aliceRelay = NostrPeerSignalRelay(alice, aliceRouter, publisher(alice.pubKey), now)
+        bobRelay = NostrPeerSignalRelay(bob, bobRouter, publisher(bob.pubKey), now)
+        val aliceTracker = LoopbackTracker(aliceRelay).also { aliceRelay.tracker = it }
+        val bobTracker = LoopbackTracker(bobRelay).also { bobRelay.tracker = it }
+
+        val ciphertext = Random(12).nextBytes(250_000)
+        val torrent = Torrents.build(ciphertext, sha256(ciphertext))
+        val aliceDir = File(directory, "alice-seeder").apply { mkdirs() }
+        val bobMissingDir = File(directory, "bob-missing/nested")
+        assertTrue(!bobMissingDir.exists(), "expected save directory to not exist before fetch")
+        File(aliceDir, torrent.name).writeBytes(ciphertext)
+
+        // Alice (the seeder) registers herself as sender, as AttachmentSender/MediaRuntime do.
+        val members = listOf(alice.pubKey, bob.pubKey)
+        aliceRouter.register(torrent.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = members, now = now())
+        bobRouter.register(torrent.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = members, now = now())
+
+        val aliceTorrents = LibtorrentTransport(aliceTracker.start(), scope = scope, listenInterfaces = "127.0.0.1:0")
+        val bobTorrents = LibtorrentTransport(bobTracker.start(), scope = scope, listenInterfaces = "127.0.0.1:0")
+        try {
+            aliceTorrents.seed(torrent.bytes, aliceDir.absolutePath)
+            withTimeout(90_000) { bobTorrents.fetch(torrent.infoHashHex, bobMissingDir.absolutePath) }
+
+            assertTrue(bobMissingDir.exists(), "fetch should create missing save directory")
+            assertContentEquals(ciphertext, File(bobMissingDir, torrent.name).readBytes())
+            assertTrue(alice.pubKey in sentBy, "seeder should still send the WebRTC answer")
+            assertTrue(bob.pubKey in sentBy, "fetcher should send WebRTC offer(s)")
+            // Echoed offers from alice back to alice should not occur because seeder skips offers (left == 0).
+            assertEquals(1, sentBy.count { it == alice.pubKey }, "seeder should only publish the answer, zero offers")
         } finally {
             aliceTorrents.close()
             bobTorrents.close()
