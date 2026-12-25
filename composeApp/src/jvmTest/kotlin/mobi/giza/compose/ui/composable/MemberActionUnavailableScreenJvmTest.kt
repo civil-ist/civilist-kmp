@@ -67,7 +67,6 @@ class MemberActionUnavailableScreenJvmTest {
             MemberActionBlocker.YouLeft to "You've left this group",
             MemberActionBlocker.NotAnAdmin(setOf(thabo)) to "Only admins can do this",
             MemberActionBlocker.SignaturesNotRequired to "This group was made before signed changes",
-            MemberActionBlocker.ShareRotationUnavailable to "Not in this version of Giza yet",
             MemberActionBlocker.NotInGroupYet to "Nomvula isn't fully in the group",
             MemberActionBlocker.OnlyAdmin to "Nomvula is the only admin",
             MemberActionBlocker.BelowFloor(3) to "A group with a shared key needs at least 3 admins",

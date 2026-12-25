@@ -84,13 +84,16 @@ class AdminChangesJvmTest {
      * A convenient room, as Giza made one before every group was robust and a Bennu
      * peer still does (docs/remove-convenient-groups.md), with the stand-in in it.
      */
-    private suspend fun convenientRoomWithMember() {
+    private suspend fun convenientRoomWithMember(
+        encryptedMedia: EncryptedMediaPolicyV2? = GroupMediaPolicy.forNewGroups(),
+    ) {
         seedProfile(user, "us")
         seedProfile(member.hex, "Dana")
         val created = MarmotGroupFactory.create(
             creator = keyPair, roomId = roomId, name = "room", description = null,
             adminPublicKeys = listOf(user), relays = Relays.DefaultDMRelayList.map { it.url },
             profile = MarmotProfile.CURRENT,
+            encryptedMedia = encryptedMedia,
         )
         routingId = created.routingId
         assertNotNull(
@@ -397,62 +400,39 @@ class AdminChangesJvmTest {
 
     // --- "Allow peer-to-peer files" (docs/p2p-media-webtorrent.md, D6) -------------------
 
-    private suspend fun withPeerToPeerMedia(on: Boolean, block: suspend () -> Unit) {
-        mobi.giza.compose.ExperimentalFeatures.peerToPeerMediaOverride = on
-        try {
-            block()
-        } finally {
-            mobi.giza.compose.ExperimentalFeatures.peerToPeerMediaOverride = null
-        }
-    }
-
     private fun policyOf(group: com.vitorpamplona.mls.group.MlsGroup) = group.currentGroupState().encryptedMedia
 
     @Test
     fun `a new group allows peer-to-peer files from its first epoch, and a member who joins reads the same`() = runBlocking {
-        withPeerToPeerMedia(on = true) {
-            convenientRoomWithMember()
+        convenientRoomWithMember()
 
-            assertEquals(GroupMediaPolicy.NEW_GROUP, policyOf(appGroup()))
-            assertTrue(appGroup().currentGroupState().requires(EncryptedMediaPolicyV2.COMPONENT_ID))
-            assertEquals(GroupMediaPolicy.NEW_GROUP, policyOf(member.manager.getGroup(routingId)!!), "the member reads another policy")
-        }
-    }
-
-    @Test
-    fun `with the feature off a new group is made as before, with no media policy`() = runBlocking {
-        withPeerToPeerMedia(on = false) {
-            convenientRoomWithMember()
-
-            assertNull(policyOf(appGroup()))
-            assertFalse(appGroup().currentGroupState().requires(EncryptedMediaPolicyV2.COMPONENT_ID))
-        }
+        assertEquals(GroupMediaPolicy.NEW_GROUP, policyOf(appGroup()))
+        assertTrue(appGroup().currentGroupState().requires(EncryptedMediaPolicyV2.COMPONENT_ID))
+        assertEquals(GroupMediaPolicy.NEW_GROUP, policyOf(member.manager.getGroup(routingId)!!), "the member reads another policy")
     }
 
     @Test
     fun `an admin turns peer-to-peer files off and on, and every device agrees`() = runBlocking {
-        withPeerToPeerMedia(on = true) {
-            convenientRoomWithMember()
+        convenientRoomWithMember()
 
-            chatRepository.setPeerToPeerFiles(room(), allowed = false)
-            assertTrue(GroupMediaPolicy.allowsPeerToPeerFiles(policyOf(appGroup())), "applied before any relay accepted it")
-            okTheLatestCommit()
+        chatRepository.setPeerToPeerFiles(room(), allowed = false)
+        assertTrue(GroupMediaPolicy.allowsPeerToPeerFiles(policyOf(appGroup())), "applied before any relay accepted it")
+        okTheLatestCommit()
 
-            assertEquals(EncryptedMediaPolicyV2.REFERENCE, policyOf(appGroup()), "more changed than the torrent kind")
-            assertEquals(policyOf(appGroup()), policyOf(member.manager.getGroup(routingId)!!))
-            assertEquals(AttachmentPlan(torrent = false, blossomServer = "https://blossom.primal.net/"), AttachmentPlans.forGroup(policyOf(appGroup()), null))
+        assertEquals(EncryptedMediaPolicyV2.REFERENCE, policyOf(appGroup()), "more changed than the torrent kind")
+        assertEquals(policyOf(appGroup()), policyOf(member.manager.getGroup(routingId)!!))
+        assertEquals(AttachmentPlan(torrent = false, blossomServer = "https://blossom.primal.net/"), AttachmentPlans.forGroup(policyOf(appGroup()), null))
 
-            chatRepository.setPeerToPeerFiles(room(), allowed = true)
-            okTheLatestCommit()
+        chatRepository.setPeerToPeerFiles(room(), allowed = true)
+        okTheLatestCommit()
 
-            assertEquals(GroupMediaPolicy.NEW_GROUP, policyOf(appGroup()))
-            assertEquals(GroupMediaPolicy.NEW_GROUP, policyOf(member.manager.getGroup(routingId)!!))
-        }
+        assertEquals(GroupMediaPolicy.NEW_GROUP, policyOf(appGroup()))
+        assertEquals(GroupMediaPolicy.NEW_GROUP, policyOf(member.manager.getGroup(routingId)!!))
     }
 
     @Test
     fun `a group made before the setting gets a policy the first time an admin turns it on`() = runBlocking {
-        withPeerToPeerMedia(on = false) { convenientRoomWithMember() }
+        convenientRoomWithMember(encryptedMedia = null)
         assertNull(policyOf(appGroup()))
 
         chatRepository.setPeerToPeerFiles(room(), allowed = true)
@@ -464,21 +444,19 @@ class AdminChangesJvmTest {
 
     @Test
     fun `asking for what the group already says commits nothing, and a member who is not an admin is refused`() = runBlocking<Unit> {
-        withPeerToPeerMedia(on = true) {
-            convenientRoomWithMember()
-            val epoch = appGroup().epoch
+        convenientRoomWithMember()
+        val epoch = appGroup().epoch
 
-            chatRepository.setPeerToPeerFiles(room(), allowed = true)
-            assertTrue(db.marmotPublishObligationDao().getAll().isEmpty(), "a change to nothing raised an obligation")
-            assertEquals(epoch, appGroup().epoch)
+        chatRepository.setPeerToPeerFiles(room(), allowed = true)
+        assertTrue(db.marmotPublishObligationDao().getAll().isEmpty(), "a change to nothing raised an obligation")
+        assertEquals(epoch, appGroup().epoch)
 
-            chatRepository.promoteMember(room(), member.hex)
-            okTheLatestCommit()
-            chatRepository.demoteMember(room(), user)
-            okTheLatestCommit()
+        chatRepository.promoteMember(room(), member.hex)
+        okTheLatestCommit()
+        chatRepository.demoteMember(room(), user)
+        okTheLatestCommit()
 
-            val refusal = assertFailsWith<IllegalStateException> { chatRepository.setPeerToPeerFiles(room(), allowed = false) }
-            assertEquals("Only an admin can change whether this group allows peer-to-peer files", refusal.message)
-        }
+        val refusal = assertFailsWith<IllegalStateException> { chatRepository.setPeerToPeerFiles(room(), allowed = false) }
+        assertEquals("Only an admin can change whether this group allows peer-to-peer files", refusal.message)
     }
 }

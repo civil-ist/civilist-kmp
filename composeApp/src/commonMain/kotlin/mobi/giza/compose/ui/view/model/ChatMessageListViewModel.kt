@@ -24,10 +24,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
+import mobi.giza.compose.GizaRuntime
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.NegentropySynchronizeRequest
 import mobi.giza.compose.database.model.Participant
@@ -180,8 +182,15 @@ class ChatMessageListViewModel(
             linkPreviewComposer.setEnabled(false)
             threadLinkPreviewComposer.setEnabled(false)
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            chatRepository.answerLinkPreviewNotice(localChatRoom.chatRoom.userPublicKey, turnOff)
+        val persistenceScope = GizaRuntime.current()?.ioScope ?: viewModelScope
+        persistenceScope.launch(Dispatchers.IO + NonCancellable) {
+            try {
+                chatRepository.answerLinkPreviewNotice(localChatRoom.chatRoom.userPublicKey, turnOff)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                Logger.w(t) { "Failed to persist link preview notice decision" }
+            }
         }
     }
 

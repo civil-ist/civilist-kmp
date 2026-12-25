@@ -7,8 +7,11 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import mobi.giza.compose.database.model.intermdiate.LocalAccount
 import mobi.giza.compose.ui.composable.navigation.routes.SovereignWalletStartupRoute
 import mobi.giza.compose.ui.view.state.NavigationUIState
+import mobi.giza.compose.ui.view.state.StorageIntegrityFailure
+import mobi.giza.compose.ui.view.state.classifyStorageIntegrityFailure
 import co.touchlab.kermit.Logger
 import mobi.giza.compose.identity.Identity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -63,7 +66,20 @@ class NavigationViewModel(
         observeProfile()
     }
 
+    fun reportStorageIntegrityError(failure: StorageIntegrityFailure) {
+        _navigationUIState.value = NavigationUIState.StorageIntegrityError(failure)
+    }
+
+    private fun updateNavigationStateUnlessIntegrityFailed(
+        transform: (NavigationUIState) -> NavigationUIState,
+    ) {
+        _navigationUIState.getAndUpdate { current ->
+            if (current is NavigationUIState.StorageIntegrityError) current else transform(current)
+        }
+    }
+
     suspend fun loadNostrProfile(startupRoute: SovereignWalletStartupRoute? = null) {
+        if (_navigationUIState.value is NavigationUIState.StorageIntegrityError) return
         // Which account is "ours" is the active identity's to say, when there is one: with
         // two identities on the device, the first kind-0 row is the wrong one half the time.
         // Matched on the unsigned event's pubKey, not `profile.publicKey` -- the Profile row is
@@ -72,7 +88,16 @@ class NavigationViewModel(
         // reading through it answered `Landing` for a key that had just been imported while
         // `observeProfile`, reading the same rows, answered the sync screen. Two writers to
         // one state, in whichever order the coroutines ran, and Landing pops the back stack.
-        val accounts = nostrRepository.getLocalAccounts()
+        val accounts = try {
+            nostrRepository.getLocalAccounts()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            val failure = classifyStorageIntegrityFailure(e) ?: throw e
+            logger.e("Storage integrity check failed while loading local accounts: ${e.message}", e)
+            reportStorageIntegrityError(failure)
+            return
+        }
         val identity = activeIdentityStateFlow.value
         val account = if (identity != null) {
             accounts.firstOrNull { it.unsignedNostrEvent?.pubKey == identity.nostrPublicKey }
@@ -83,7 +108,7 @@ class NavigationViewModel(
 
         if (activeUserPublicKey == null) {
             // TODO: We can just go directly to startup witout fear...
-            _navigationUIState.getAndUpdate {
+            updateNavigationStateUnlessIntegrityFailed {
                 if (startupRoute != null) {
                     NavigationUIState.Landing
                 } else {
@@ -99,7 +124,7 @@ class NavigationViewModel(
             // reads, so the account goes straight in rather than being fetched a second time.
             processLocalAccount(account)
         } else {
-            _navigationUIState.getAndUpdate {
+            updateNavigationStateUnlessIntegrityFailed {
                 NavigationUIState.StartupPhoenix
             }
         }
@@ -109,7 +134,7 @@ class NavigationViewModel(
     private fun processLocalAccount(localAccount: LocalAccount?) {
         logger.i("processLocalAccount: $localAccount")
 
-        _navigationUIState.getAndUpdate {
+        updateNavigationStateUnlessIntegrityFailed {
             if (localAccount == null) {
                 logger.i("We need to be on the landing screen so user creates account")
                 NavigationUIState.Landing
@@ -187,10 +212,13 @@ class NavigationViewModel(
             delay(2_100.milliseconds) // Looking busy...
 
             activeIdentityStateFlow.collectLatest { identity ->
+                if (_navigationUIState.value is NavigationUIState.StorageIntegrityError) {
+                    return@collectLatest
+                }
                 logger.d("Active identity: $identity")
                 if (identity == null) {
                     // Nothing has been started: go and start something.
-                    _navigationUIState.getAndUpdate {
+                    updateNavigationStateUnlessIntegrityFailed {
                         NavigationUIState.StartupPhoenix
                     }
                 } else {
@@ -201,7 +229,15 @@ class NavigationViewModel(
                     // starting.
                     logger.i("Observing: ${identity.nostrPublicKey}")
 
-                    loadNostrProfile(identity.nostrPublicKey)
+                    try {
+                        loadNostrProfile(identity.nostrPublicKey)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        val failure = classifyStorageIntegrityFailure(e) ?: throw e
+                        logger.e("Storage integrity check failed while observing profile: ${e.message}", e)
+                        reportStorageIntegrityError(failure)
+                    }
                 }
             }
         }

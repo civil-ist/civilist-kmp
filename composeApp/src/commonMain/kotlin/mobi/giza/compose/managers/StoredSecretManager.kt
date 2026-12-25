@@ -17,7 +17,6 @@ import fr.acinq.bitcoin.PrivateKey
 import fr.acinq.bitcoin.PublicKey
 import kotlin.time.Clock
 import kotlin.time.Instant
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.bunker.GroupBunkerKeyLifecycle
 import mobi.giza.compose.cryptography.storedsecret.SecretCapsule
 import mobi.giza.compose.cryptography.storedsecret.SecretDealer
@@ -101,7 +100,6 @@ object StoredSecretManager {
         label: String,
         secret: String,
     ): StoredSecret {
-        check(ExperimentalFeatures.storedSecrets) { "This build does not store secrets" }
         val room = localChatRoom.chatRoom
         check(room.mlsGroupState != null) { "Only a group's own room can hold a secret" }
         val name = label.trim()
@@ -257,8 +255,6 @@ object StoredSecretManager {
         }
 
         val refuse: suspend (String) -> Unit = { reason -> decline(database, localChatRoom, secretId, userPublicKey, reason) }
-
-        if (!ExperimentalFeatures.storedSecrets) return refuse("This version of Giza can't hold stored secrets")
 
         val plaintext = AdminSeal.open(AdminSeal.Sealed(event.content, slots), hostSecret, hostPublic, dealerHost)
             ?: return refuse("The deal doesn't open")

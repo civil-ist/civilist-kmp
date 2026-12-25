@@ -42,7 +42,6 @@ import mobi.giza.compose.nostr.DmRelayRouting
 import mobi.giza.compose.nostr.MemberProfileSync
 import mobi.giza.compose.nostr.Nip17Filters
 import mobi.giza.compose.nostr.Relays
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.nostr.confederation.ConfederationKinds
 import mobi.giza.compose.repository.ChatRepository
 import mobi.giza.compose.repository.ConfederationRepository
@@ -375,21 +374,19 @@ class LiveSubscriptionManager(
 
         launch { followGiftWrapRelays(publicKey = publicKey, keyPair = keyPair) }
 
-        if (ExperimentalFeatures.peerToPeerMedia) {
-            launch { followPeerSignals(publicKey = publicKey, keyPair = keyPair) }
-        }
+        launch { followPeerSignals(publicKey = publicKey, keyPair = keyPair) }
 
         launch { followGroupMembership(publicKey = publicKey, keyPair = keyPair) }
 
-        confederationRepository?.takeIf { ExperimentalFeatures.confederation }?.let { repository ->
+        confederationRepository?.let { repository ->
             launch { followConfederations(publicKey = publicKey, keyPair = keyPair, repository = repository) }
         }
 
-        groupDmRepository?.takeIf { ExperimentalFeatures.groupDirectMessages }?.let { repository ->
+        groupDmRepository?.let { repository ->
             launch { followGroupDirectMessages(publicKey = publicKey, keyPair = keyPair, repository = repository) }
         }
 
-        groupInboxRepository?.takeIf { ExperimentalFeatures.groupInbox }?.let { repository ->
+        groupInboxRepository?.let { repository ->
             launch { followGroupInboxes(publicKey = publicKey, keyPair = keyPair, repository = repository) }
         }
     }

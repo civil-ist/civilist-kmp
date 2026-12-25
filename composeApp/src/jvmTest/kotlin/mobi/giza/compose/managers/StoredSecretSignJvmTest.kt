@@ -13,7 +13,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.StoredSecret
 import mobi.giza.compose.database.model.types.StoredSecretState
 import mobi.giza.compose.extensions.toHex
@@ -30,14 +29,12 @@ class StoredSecretSignJvmTest {
     @AfterTest
     fun close() {
         network.close()
-        ExperimentalFeatures.storedSecretsOverride = null
     }
 
     private val stored = KeyPair()
 
     /** Alice stores [type] and the group holds it, on every device. */
     private suspend fun held(type: StoredSecretType = StoredSecretType.NSEC): StoredSecret {
-        ExperimentalFeatures.storedSecretsOverride = true
         val alice = network.all().first()
         val secret = if (type == StoredSecretType.NSEC) stored.privKey!!.toHex() else "the wifi password"
         val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, type, "Treasury", secret)

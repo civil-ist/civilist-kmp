@@ -95,7 +95,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlin.time.Instant
 import kotlinx.coroutines.launch
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.GroupKeyState
 import mobi.giza.compose.database.model.GroupSignedEvent
@@ -1366,7 +1365,7 @@ private fun LazyListScope.hubSections(
 
                 // Secrets stored with the group, for the holders of its key
                 // (docs/group-stored-secrets.md, Phase 8).
-                if (ExperimentalFeatures.storedSecrets && isMarmot && LocalCanSign.current) {
+                if (isMarmot && LocalCanSign.current) {
                     if (needsDivider) SectionDivider()
                     DetailNavRow(
                         icon = Icons.Default.Lock,
@@ -1422,27 +1421,25 @@ private fun LazyListScope.hubSections(
                         needsDivider = true
                     }
 
-                    if (ExperimentalFeatures.confederation) {
-                        if (needsDivider) SectionDivider()
-                        DetailNavRow(
-                            icon = Icons.Default.Hub,
-                            headline = stringResource(Res.string.confederations),
-                            supporting = when (val count = uiState.confederationProposalCount) {
-                                0 -> stringResource(Res.string.no_confederations_yet)
-                                1 -> stringResource(Res.string.one_confederation_proposal)
-                                else -> stringResource(Res.string.n_confederation_proposals, count)
-                            },
-                            onClick = {
-                                onNavigateToRoute.invoke(
-                                    ConfederationsRoute(
-                                        activeUserPublicKey = activeUserPublicKey,
-                                        chatRoomId = chatRoomId,
-                                    )
+                    if (needsDivider) SectionDivider()
+                    DetailNavRow(
+                        icon = Icons.Default.Hub,
+                        headline = stringResource(Res.string.confederations),
+                        supporting = when (val count = uiState.confederationProposalCount) {
+                            0 -> stringResource(Res.string.no_confederations_yet)
+                            1 -> stringResource(Res.string.one_confederation_proposal)
+                            else -> stringResource(Res.string.n_confederation_proposals, count)
+                        },
+                        onClick = {
+                            onNavigateToRoute.invoke(
+                                ConfederationsRoute(
+                                    activeUserPublicKey = activeUserPublicKey,
+                                    chatRoomId = chatRoomId,
                                 )
-                            },
-                        )
-                        needsDivider = true
-                    }
+                            )
+                        },
+                    )
+                    needsDivider = true
 
                     if (uiState.canProposeAsGroup && identityCanSign) {
                         if (needsDivider) SectionDivider()
@@ -1564,7 +1561,7 @@ private fun LazyListScope.hubSections(
 
                 // This person's own file server for this chat, or peer to peer only (D8), with what
                 // peer to peer costs said where it is chosen (D12). docs/p2p-media-webtorrent.md, Phase 8.
-                if (ExperimentalFeatures.peerToPeerMedia && room.leftGroupAt == null) {
+                if (room.leftGroupAt == null) {
                     val fileServerScope = rememberCoroutineScope()
                     val fileServerSaved = stringResource(Res.string.file_server_saved)
                     val notifyFileServer = rememberNotifier(fileServerScope)
@@ -1648,7 +1645,7 @@ private fun LazyListScope.hubSections(
                     )
                 }
 
-                if (ExperimentalFeatures.hermesProfiles && isMarmot && LocalCanSign.current) {
+                if (isMarmot && LocalCanSign.current) {
                     SectionDivider()
                     val prefillUsers = uiState.localChatRoom.localParticipants
                         .map { it.participant.participantPublicKey }
@@ -1677,9 +1674,7 @@ private fun LazyListScope.hubSections(
                     )
                 }
 
-                if (ExperimentalFeatures.deviceGroupsDogfoodUi &&
-                    uiState.multiDeviceStatus !is MultiDeviceRoomStatus.NotApplicable
-                ) {
+                if (uiState.multiDeviceStatus !is MultiDeviceRoomStatus.NotApplicable) {
                     SectionDivider()
                     MultiDeviceSupportRow(
                         status = uiState.multiDeviceStatus,

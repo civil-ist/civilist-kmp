@@ -72,16 +72,14 @@ class DevicesViewModel(
         val selectedSlot = values[4] as HexKey?
         val currentFeedback = values[5] as DeviceActionFeedback?
 
-        val dogfoodAvailable = gateway.isDogfoodUiAvailable()
         val matches = matchesProfile(identity)
         val eligible = matches && identity?.supportsDeviceGroups == true
-        val optedIn = eligible && dogfoodAvailable && optedInKeys.any { it.equals(normalizedProfileKey, ignoreCase = true) }
+        val optedIn = eligible && optedInKeys.any { it.equals(normalizedProfileKey, ignoreCase = true) }
         val filteredSnapshot = snapshot?.takeIf {
             optedIn && it.ownerPublicKey.equals(normalizedProfileKey, ignoreCase = true)
         }
         DevicesUIState(
             profilePublicKey = profilePublicKey,
-            dogfoodUiAvailable = dogfoodAvailable,
             isEligibleForDeviceGroups = eligible,
             isOptedIn = optedIn,
             snapshot = filteredSnapshot,
@@ -94,7 +92,6 @@ class DevicesViewModel(
         started = SharingStarted.Eagerly,
         initialValue = DevicesUIState(
             profilePublicKey = profilePublicKey,
-            dogfoodUiAvailable = gateway.isDogfoodUiAvailable(),
         ),
     )
 
@@ -142,7 +139,7 @@ class DevicesViewModel(
 
     fun setOptIn(enabled: Boolean): Boolean {
         val identity = gateway.activeIdentity.value
-        if (!gateway.isDogfoodUiAvailable() || !matchesProfile(identity) || identity?.supportsDeviceGroups != true) {
+        if (!matchesProfile(identity) || identity?.supportsDeviceGroups != true) {
             return false
         }
         return runCatching {
@@ -442,8 +439,7 @@ class DevicesViewModel(
     private fun isOperationalProfileActive(): Boolean {
         val identity = gateway.activeIdentity.value
         val optedIn = gateway.optedInPublicKeys.value.any { it.equals(normalizedProfileKey, ignoreCase = true) }
-        return gateway.isDogfoodUiAvailable() &&
-            matchesProfile(identity) &&
+        return matchesProfile(identity) &&
             identity?.supportsDeviceGroups == true &&
             optedIn
     }

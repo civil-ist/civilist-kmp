@@ -626,8 +626,7 @@ signals are sealed, wrapped and carried by in-memory relays. Then the app's side
   the stored fallback.
 - **`live-peer-signal`** is a live subscription on every DM relay, beside `live-giftwrap` and
   reconciled the same way, asking for kind 21059 `p`-tagged to the identity since the moment it
-  opened. It runs only while `ExperimentalFeatures.peerToPeerMedia` is on: in development builds,
-  off in release until the device run.
+  opened. It runs unconditionally by default.
 - **A stored fallback wrap is diverted in `NostrDao`**, after the seal check and the expiry check:
   a kind-25100 rumor is never filed as a message. Its signal goes to `PeerSignalInbox` and the
   wrap is dropped as an expired one is, tombstoned so a re-sync does not open it again. That

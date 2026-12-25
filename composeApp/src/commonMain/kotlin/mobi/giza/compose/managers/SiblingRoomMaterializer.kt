@@ -150,24 +150,26 @@ object SiblingRoomMaterializer {
             }
             if (existingRoom.mlsGroupState != null) {
                 val existingState = MlsGroupState.decodeTls(existingRoom.mlsGroupState.hexToByteArray())
-                val existingRoutingId = MlsGroup.restore(existingState, MarmotGroupPolicy).routingId().lowercase()
+                val existingGroup = MlsGroup.restore(existingState, MarmotGroupPolicy)
+                val existingRoutingId = existingGroup.routingId().lowercase()
                 if (existingRoutingId != normalizedRoutingId) {
                     logger.w(
                         "Refusing misfiled room $roomId: active room routing id $existingRoutingId conflicts with misfiled $normalizedRoutingId",
                     )
                     return false
                 }
-                if (existingState.groupContext.epoch >= incomingState.groupContext.epoch) {
-                    if (existingRouting == null) {
-                        database.marmotRoutingDao().upsert(
-                            MarmotRouting(
-                                routingId = normalizedRoutingId,
-                                chatRoomId = roomId,
-                            ),
-                        )
-                    }
-                    return true
-                }
+                return reconcileActiveRoomState(
+                    database = database,
+                    roomId = roomId,
+                    normalizedRoutingId = normalizedRoutingId,
+                    existingRouting = existingRouting,
+                    existingState = existingState,
+                    existingGroup = existingGroup,
+                    incomingState = incomingState,
+                    incomingGroup = incomingGroup,
+                    allowDropLowerEpoch = false,
+                    extraRatchet = validatedRatchet?.first,
+                )
             }
         }
 
@@ -241,10 +243,50 @@ object SiblingRoomMaterializer {
             return null
         }
 
+        val existingRouting = database.marmotRoutingDao().findByRoutingId(normalizedRoutingId)
+        if (existingRouting != null && !existingRouting.chatRoomId.equals(roomId, ignoreCase = true)) {
+            logger.w("Refusing sibling room $roomId: routing id $normalizedRoutingId already maps to ${existingRouting.chatRoomId}")
+            return null
+        }
+
         val existingRoom = database.chatRoomDao().getChatRoomByIdIncludingDeleted(roomId)
         if (existingRoom != null && !existingRoom.userPublicKey.equals(normalizedOwner, ignoreCase = true)) {
             logger.w("Refusing sibling room $roomId: owned by another profile")
             return null
+        }
+        if (existingRoom != null && existingRoom.leftGroupAt == null && existingRoom.deletedAt == null) {
+            val conflictingActiveRouting = database.marmotRoutingDao()
+                .findByChatRoomId(roomId)
+                .firstOrNull { it.isActive && !it.routingId.equals(normalizedRoutingId, ignoreCase = true) }
+            if (conflictingActiveRouting != null) {
+                logger.w(
+                    "Refusing sibling room $roomId: active routing id ${conflictingActiveRouting.routingId} conflicts with $normalizedRoutingId",
+                )
+                return null
+            }
+            if (existingRoom.mlsGroupState != null) {
+                val existingState = MlsGroupState.decodeTls(existingRoom.mlsGroupState.hexToByteArray())
+                val existingGroup = MlsGroup.restore(existingState, MarmotGroupPolicy)
+                val existingRoutingId = existingGroup.routingId().lowercase()
+                if (existingRoutingId != normalizedRoutingId) {
+                    logger.w(
+                        "Refusing sibling room $roomId: active room routing id $existingRoutingId conflicts with $normalizedRoutingId",
+                    )
+                    return null
+                }
+                val handled = reconcileActiveRoomState(
+                    database = database,
+                    roomId = roomId,
+                    normalizedRoutingId = normalizedRoutingId,
+                    existingRouting = existingRouting,
+                    existingState = existingState,
+                    existingGroup = existingGroup,
+                    incomingState = mlsState,
+                    incomingGroup = group,
+                    allowDropLowerEpoch = true,
+                )
+                return if (handled) roomId else null
+            }
         }
         coroutineContext[RoutedMlsGroupStateStore.WelcomeMaterializationContext]
             ?.recordBeforeSave(normalizedRoutingId, roomId, existingRoom)
@@ -451,5 +493,104 @@ object SiblingRoomMaterializer {
         }
 
         return roomId
+    }
+
+    private suspend fun reconcileActiveRoomState(
+        database: GizaDatabase,
+        roomId: String,
+        normalizedRoutingId: String,
+        existingRouting: MarmotRouting?,
+        existingState: MlsGroupState,
+        existingGroup: MlsGroup,
+        incomingState: MlsGroupState,
+        incomingGroup: MlsGroup,
+        allowDropLowerEpoch: Boolean,
+        extraRatchet: OwnSenderRatchet? = null,
+    ): Boolean {
+        val existingEpoch = existingState.groupContext.epoch
+        val incomingEpoch = incomingState.groupContext.epoch
+        when {
+            incomingEpoch < existingEpoch -> {
+                if (!allowDropLowerEpoch) {
+                    logger.w(
+                        "Refusing room $roomId: cannot verify branch continuity from lower epoch $incomingEpoch to active epoch $existingEpoch",
+                    )
+                    return false
+                }
+            }
+            incomingEpoch == existingEpoch -> {
+                if (!isSameMlsBranch(existingState, incomingState)) {
+                    logger.w("Refusing room $roomId: divergent MLS branch at equal epoch $incomingEpoch")
+                    return false
+                }
+                reconcileSameEpochRatchet(
+                    database = database,
+                    roomId = roomId,
+                    existingGroup = existingGroup,
+                    incomingGroup = incomingGroup,
+                    extraRatchet = extraRatchet,
+                )
+            }
+            else -> {
+                // An isolated higher-epoch MLS snapshot cannot prove ancestry from an already
+                // active branch (e.g. a divergent fork missing a removal commit), so refuse rather
+                // than blindly overwriting active state.
+                logger.w(
+                    "Refusing room $roomId: cannot verify branch continuity from active epoch $existingEpoch to incoming epoch $incomingEpoch",
+                )
+                return false
+            }
+        }
+        if (existingRouting == null) {
+            database.marmotRoutingDao().upsert(
+                MarmotRouting(
+                    routingId = normalizedRoutingId,
+                    chatRoomId = roomId,
+                ),
+            )
+        }
+        return true
+    }
+
+    private fun isSameMlsBranch(existing: MlsGroupState, incoming: MlsGroupState): Boolean =
+        existing.groupContext.epoch == incoming.groupContext.epoch &&
+            existing.groupContext.treeHash.contentEquals(incoming.groupContext.treeHash) &&
+            existing.groupContext.confirmedTranscriptHash.contentEquals(incoming.groupContext.confirmedTranscriptHash)
+
+    private suspend fun reconcileSameEpochRatchet(
+        database: GizaDatabase,
+        roomId: String,
+        existingGroup: MlsGroup,
+        incomingGroup: MlsGroup,
+        extraRatchet: OwnSenderRatchet? = null,
+    ) {
+        val existingRatchetRecord = database.marmotSenderRatchetDao()
+            .forChatRoomId(roomId)
+            ?.record
+            ?.let(OwnSenderRatchet::decodeTlsOrNull)
+        if (existingRatchetRecord != null) {
+            existingGroup.restoreOwnSenderRatchet(existingRatchetRecord)
+        }
+        var advanced = false
+        val incomingRatchet = incomingGroup.exportOwnSenderRatchet()
+        if (incomingRatchet != null && existingGroup.restoreOwnSenderRatchet(incomingRatchet)) {
+            advanced = true
+        }
+        if (extraRatchet != null && existingGroup.restoreOwnSenderRatchet(extraRatchet)) {
+            advanced = true
+        }
+        if (advanced) {
+            existingGroup.exportOwnSenderRatchet()?.let { merged ->
+                database.marmotSenderRatchetDao().upsert(
+                    MarmotSenderRatchet(
+                        chatRoomId = roomId,
+                        epoch = merged.epoch,
+                        leafIndex = merged.leafIndex,
+                        applicationGeneration = merged.applicationGeneration,
+                        record = merged.encodeTls(),
+                    ),
+                )
+            }
+        }
     }
 }

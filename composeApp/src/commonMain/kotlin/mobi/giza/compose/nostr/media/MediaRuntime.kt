@@ -30,7 +30,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import com.vitorpamplona.marmot.groups.currentGroupState
 import com.vitorpamplona.mls.group.MlsGroup
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.model.ChatAttachment
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
@@ -92,7 +91,7 @@ class MediaRuntime(
     suspend fun run(activeIdentity: StateFlow<Identity?>) {
         activeIdentity.collectLatest { identity ->
             val signer = identity?.signer
-            if (identity == null || signer == null || !ExperimentalFeatures.peerToPeerMedia) return@collectLatest
+            if (identity == null || signer == null) return@collectLatest
             val started = MediaTransferEngine(
                 signer = signer,
                 publisher = DmRelayWrapPublisher(publishTransport(), relaysFor = { DmRelayWrapPublisher.dmRelaysOf(database, it) }),

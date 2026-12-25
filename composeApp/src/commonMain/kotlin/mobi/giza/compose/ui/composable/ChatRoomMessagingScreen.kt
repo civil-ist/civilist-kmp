@@ -210,9 +210,9 @@ fun ChatRoomMessagingScreen(
     disappearingSettings: DisappearingSettingsStore? = remember {
         GizaRuntime.current()?.let { DisappearingSettingsStore(it.auxDatabaseManager.auxDatabase) }
     },
-    /** Files in chat (docs/p2p-media-webtorrent.md, Phase 8); none in a preview, or with the feature off. */
+    /** Files in chat (docs/p2p-media-webtorrent.md, Phase 8); none in a preview. */
     transfers: mobi.giza.compose.nostr.media.AttachmentTransfers? = remember {
-        GizaRuntime.current()?.takeIf { mobi.giza.compose.ExperimentalFeatures.peerToPeerMedia }?.media
+        GizaRuntime.current()?.media
     },
 ) {
     val chatRoomMessagingViewModel: ChatRoomMessagingViewModel = viewModel(

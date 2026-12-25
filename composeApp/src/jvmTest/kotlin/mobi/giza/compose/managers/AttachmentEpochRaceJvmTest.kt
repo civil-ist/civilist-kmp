@@ -31,7 +31,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.MarmotKeyPackage
@@ -107,16 +106,11 @@ class AttachmentEpochRaceJvmTest {
     private suspend fun roomWithMember() {
         MarmotStandIn.seedProfile(db, user, "us")
         MarmotStandIn.seedProfile(db, member.hex, "Dana")
-        ExperimentalFeatures.peerToPeerMediaOverride = true
-        val created = try {
-            MarmotGroupFactory.create(
-                creator = keyPair, roomId = roomId, name = "room", description = null,
-                adminPublicKeys = listOf(user), relays = Relays.DefaultDMRelayList.map { it.url },
-                profile = MarmotProfile.CURRENT,
-            )
-        } finally {
-            ExperimentalFeatures.peerToPeerMediaOverride = null
-        }
+        val created = MarmotGroupFactory.create(
+            creator = keyPair, roomId = roomId, name = "room", description = null,
+            adminPublicKeys = listOf(user), relays = Relays.DefaultDMRelayList.map { it.url },
+            profile = MarmotProfile.CURRENT,
+        )
         routingId = created.routingId
         assertNotNull(
             chatRepository.getOrCreateChatRoom(

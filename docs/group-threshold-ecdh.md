@@ -70,7 +70,7 @@ by its own ceremony and held whole by every admin (`group-inbox.md`, written alo
 one and not merged). *Against the NIP-4E plan* below says where the two differ, and how
 they fit together if both are built.
 
-**Built, Phases 0 to 10**, behind `ExperimentalFeatures.groupDirectMessages`; the device run
+**Built, Phases 0 to 10** (originally behind `ExperimentalFeatures.groupDirectMessages`, retired in PR #155 so it is now always on in all builds); the device run
 (Phase 11) has not been done. *What the plan said, and what it turned out to be* is below the
 phases. Written against `5ac4c053`, on 2026-11-22. Paths starting `K/` are
 under `composeApp/src/commonMain/kotlin/mobi/giza/compose/`, and `B/` is bitcoin-kmp's
@@ -495,14 +495,11 @@ recipients by name.
   requester's promotion". That is a policy every device can check, and it is listed under
   *Out of scope* rather than built.
 
-### D15. Behind a flag
+### D15. Originally behind a flag (retired in PR #155)
 
-`ExperimentalFeatures.groupDirectMessages`, `override ?: isDevelopmentBuild()`, as
-`confederation` and `shareRefresh` are. Since a group's admins hold shares only in a keyed
-room, and refresh is itself experimental, the flag stays off in release until the device
-run (Phase 11) has passed. The refusals in D8 and D13 run whatever the flag says, as every
-refusal does. A release build declines a peer's kind 13 proposal out loud rather than
-signing it blind.
+Originally built behind `ExperimentalFeatures.groupDirectMessages` (`override ?: isDevelopmentBuild()`).
+PR #155 retired `ExperimentalFeatures` and made group direct messages always on in all builds.
+The refusals in D8 and D13 always run.
 
 ---
 
@@ -833,7 +830,7 @@ phase exist and pass; `ThresholdEcdhPremiseJvmTest` keeps Phase 0's six checks.
 | D11: a device answers a round once | a device answers once, and sends its partial *again* to an admin whose message shows it lacks it (each item lists the partials its sender holds, `have`) | Phase 7: an admin promoted after a round combined was never answered, because nobody answers a combined round |
 | D12: one `dm_manifest` tag per admin | one `dm_manifest` ciphertext and a `dm_slot` per admin, the same shape as the partials | `AdminSeal`, for the size reason above |
 | D13, check 4: the approval waits, and the signing screen says it is waiting for a key | the proposal is held unfiled and handed to the signing manager again when the recipient's round combines (`GroupDmSender.retryHeld`); nothing shows on the signer's device while it is held | the arrival check needs this device's nostr key to open the manifest, and a session filed as asked could be approved before it was read |
-| D13: a decline says which check failed | three reasons: `REASON` for any of D13's checks, `CANNOT_READ` for a device that is not a current admin or a batch with no manifest, `FEATURE_OFF` with the flag off. A decline published later, without the key to hand, gives the general one for an admin | `publishDecline` has no nostr key; the specific reason is in the log |
+| D13: a decline says which check failed | `REASON` for any of D13's checks, `CANNOT_READ` for a device that is not a current admin or a batch with no manifest (previously also `FEATURE_OFF` before PR #155 retired `ExperimentalFeatures.groupDirectMessages`). A decline published later, without the key to hand, gives the general one for an admin | `publishDecline` has no nostr key; the specific reason is in the log |
 | Phase 4: `GroupDmOutbound` for a message's wraps | it also carries the group's signed 10050, owed by the proposer (`recipient` is the group) | one publisher, `GroupDmPublisher`, for everything the group's mail owes relays |
 | Phase 6: the setup screen shows the relays to edit | one field, one `wss://` address per line, refused until every line is a public relay | |
 | Phase 7: `DirectMessagePeerSync` fetches each correspondent's 10050 and kind 0 | not built. Evidence and relays come from what the device already holds: a seal the person sent the group, or their kind 0, 10050, 10002 or 1 in the `NostrEvent` table. The composer says when there is none | the profile sync the app already runs fills the table for anyone the device has looked at |

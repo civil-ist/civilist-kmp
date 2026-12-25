@@ -568,8 +568,18 @@ class DeviceGroupStores(
         )
     }
 
+    data class PreflightRecoveryResult(
+        val quarantinedGroupIds: Set<HexKey> = emptySet(),
+        val migratedGroupIds: Set<HexKey> = emptySet(),
+    )
+
     /** Decode every recovery record before startup can replace it with fresh state. */
     suspend fun preflightRecovery(allowCanonicalizationWrite: Boolean = true) {
+        preflightRecoveryWithResult(allowCanonicalizationWrite)
+    }
+
+    /** Same as [preflightRecovery], returning quarantined and migrated group IDs for engine reconciliation. */
+    internal suspend fun preflightRecoveryWithResult(allowCanonicalizationWrite: Boolean = true): PreflightRecoveryResult {
         val blobDao = database.marmotDeviceGroupBlobDao()
         val legacyKnownBlobs = mutableListOf<MarmotDeviceGroupBlob>()
         val knownValidators: List<Pair<String, (ByteArray) -> Unit>> = listOf(
@@ -701,6 +711,8 @@ class DeviceGroupStores(
             }
         }
 
+        val quarantinedGroupIds = linkedSetOf<HexKey>()
+        val migratedGroupIds = linkedSetOf<HexKey>()
         if (
             allowCanonicalizationWrite && (
                 legacyKnownBlobs.isNotEmpty() ||
@@ -745,14 +757,18 @@ class DeviceGroupStores(
                     val stateBytes = checkNotNull(misfiled.state)
                     val retainedEpochs = retainedBlobBytesByGroup[normalizedGroupId]?.let(::decodeRetainedEpochs)
                         ?: allLegacyRetainedByGroup[normalizedGroupId]?.map { it.record }.orEmpty()
-                    val migrated = SiblingRoomMaterializer.migrateMisfiledOrdinaryRoomInCurrentTransaction(
-                        database = database,
-                        ownerPublicKey = owner,
-                        routingId = normalizedGroupId,
-                        stateBytes = stateBytes,
-                        senderRatchet = misfiled.senderRatchet,
-                        retainedEpochs = retainedEpochs,
-                    )
+                    val migrated = if (misfiled.convergenceWindow != null) {
+                        false
+                    } else {
+                        SiblingRoomMaterializer.migrateMisfiledOrdinaryRoomInCurrentTransaction(
+                            database = database,
+                            ownerPublicKey = owner,
+                            routingId = normalizedGroupId,
+                            stateBytes = stateBytes,
+                            senderRatchet = misfiled.senderRatchet,
+                            retainedEpochs = retainedEpochs,
+                        )
+                    }
                     if (!migrated) {
                         val encoded = encodeQuarantinedMisfiledSnapshot(
                             routingId = normalizedGroupId,
@@ -783,6 +799,9 @@ class DeviceGroupStores(
                             ),
                         )
                         logger.w("Quarantined unmigratable misfiled ordinary room $normalizedGroupId ($digest) out of device storage")
+                        quarantinedGroupIds += normalizedGroupId
+                    } else {
+                        migratedGroupIds += normalizedGroupId
                     }
                     stateDao.deleteIgnoringCase(owner, normalizedGroupId)
                     nonCanonicalRetainedBlobs
@@ -824,6 +843,10 @@ class DeviceGroupStores(
                 }
             }
         }
+        return PreflightRecoveryResult(
+            quarantinedGroupIds = quarantinedGroupIds,
+            migratedGroupIds = migratedGroupIds,
+        )
     }
 
     internal suspend fun migrateMisfiledOrdinaryGroup(
@@ -843,6 +866,10 @@ class DeviceGroupStores(
         ) {
             val existingState = stateDao.getIgnoringCase(owner, normalizedGroupId).firstOrNull()
                 ?: return@withMonotonicStateAdvance false
+            if (existingState.convergenceWindow != null) {
+                logger.w("Refusing live misfiled ordinary migration for $normalizedGroupId: convergence window present")
+                return@withMonotonicStateAdvance false
+            }
             val retainedBlob = blobDao.getIgnoringOwnerCase(owner, retainedEpochsBlobName(normalizedGroupId)).firstOrNull()
             val retainedEpochs = when {
                 retainedBlob != null -> decodeRetainedEpochs(retainedBlob.bytes)

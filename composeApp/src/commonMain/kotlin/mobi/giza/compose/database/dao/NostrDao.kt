@@ -114,7 +114,6 @@ import mobi.giza.compose.managers.ConfederationSigningManager
 import mobi.giza.compose.nostr.confederation.ConfederationSigningEvents
 import mobi.giza.compose.managers.InboxKeyRitualManager
 import mobi.giza.compose.nostr.inbox.InboxKeyRitualEvents
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.nostr.frost.ShareRefreshEvents
 import mobi.giza.compose.nostr.frost.ShareRepairEvents
 import mobi.giza.compose.nostr.groupdm.GroupEcdhEvents
@@ -510,7 +509,7 @@ abstract class NostrDao(
         // A wrap to a group whose mail this device reads goes to the group's own pipeline,
         // and leaves no NostrEvent or GiftWrapMessage row: the personal inbox is built around
         // one identity (docs/group-threshold-ecdh.md, D9).
-        if (nostrEvent.kind == GiftWrapEvent.KIND && ExperimentalFeatures.groupDirectMessages) {
+        if (nostrEvent.kind == GiftWrapEvent.KIND) {
             val secret = hostKeySeed ?: activeKeyPair.privKey
             if (secret != null && GroupDmReceiver.receive(database, nostrEvent.toEvent(), activeKeyPair.pubKey.toHex(), secret)) {
                 return StoreNostrEventOutcome()
@@ -2195,32 +2194,30 @@ abstract class NostrDao(
             // docs/confederation.md, Phase 14.
             ConfederationSigningEvents.isSigningKind(innerEvent.kind) -> {
                 val localSecret = activeKeyPair.privKey
-                if (ExperimentalFeatures.confederation) {
-                    if (localSecret != null && effectiveHostSeed != null) {
-                        // Converted remote→local profiles keep their preserved
-                        // device-local hostKeySeed while signing locally in-process.
-                        val localActor = ConfederationActor(
-                            hostKeySeed = effectiveHostSeed,
-                            signer = NostrSignerInternal(KeyPair(privKey = localSecret)),
-                        )
-                        ConfederationSigningManager.process(
-                            database = database,
-                            localChatRoom = localChatRoom,
-                            innerEvent = innerEvent,
-                            userPublicKey = activeKeyPair.pubKey.toHex(),
-                            actor = localActor,
-                        )
-                    } else if (signer != null && effectiveHostSeed != null) {
-                        // Remote signer: record inside the transaction without any
-                        // NIP-46 network calls; DatabaseNostrRepository drains heard
-                        // confederation signing messages after the lock releases.
-                        ConfederationSigningManager.recordFromRoomOnly(
-                            database = database,
-                            localChatRoom = localChatRoom,
-                            innerEvent = innerEvent,
-                            userPublicKey = activeKeyPair.pubKey.toHex(),
-                        )
-                    }
+                if (localSecret != null && effectiveHostSeed != null) {
+                    // Converted remote→local profiles keep their preserved
+                    // device-local hostKeySeed while signing locally in-process.
+                    val localActor = ConfederationActor(
+                        hostKeySeed = effectiveHostSeed,
+                        signer = NostrSignerInternal(KeyPair(privKey = localSecret)),
+                    )
+                    ConfederationSigningManager.process(
+                        database = database,
+                        localChatRoom = localChatRoom,
+                        innerEvent = innerEvent,
+                        userPublicKey = activeKeyPair.pubKey.toHex(),
+                        actor = localActor,
+                    )
+                } else if (signer != null && effectiveHostSeed != null) {
+                    // Remote signer: record inside the transaction without any
+                    // NIP-46 network calls; DatabaseNostrRepository drains heard
+                    // confederation signing messages after the lock releases.
+                    ConfederationSigningManager.recordFromRoomOnly(
+                        database = database,
+                        localChatRoom = localChatRoom,
+                        innerEvent = innerEvent,
+                        userPublicKey = activeKeyPair.pubKey.toHex(),
+                    )
                 }
             }
 
@@ -2228,27 +2225,25 @@ abstract class NostrDao(
             // carried in by its admin. docs/confederation-dkg-inboxes.md, Phase 4.
             ConfederationRitualEvents.isRitualKind(innerEvent.kind) -> {
                 val localSecret = activeKeyPair.privKey
-                if (ExperimentalFeatures.confederation) {
-                    if (localSecret != null && effectiveHostSeed != null) {
-                        val localActor = ConfederationActor(
-                            hostKeySeed = effectiveHostSeed,
-                            signer = NostrSignerInternal(KeyPair(privKey = localSecret)),
-                        )
-                        ConfederationRitualManager.processFromRoom(
-                            database = database,
-                            groupRoom = localChatRoom,
-                            envelope = innerEvent,
-                            userPublicKey = activeKeyPair.pubKey.toHex(),
-                            actor = localActor,
-                        )
-                    } else if (signer != null && effectiveHostSeed != null) {
-                        ConfederationRitualManager.recordFromRoomOnly(
-                            database = database,
-                            groupRoom = localChatRoom,
-                            envelope = innerEvent,
-                            userPublicKey = activeKeyPair.pubKey.toHex(),
-                        )
-                    }
+                if (localSecret != null && effectiveHostSeed != null) {
+                    val localActor = ConfederationActor(
+                        hostKeySeed = effectiveHostSeed,
+                        signer = NostrSignerInternal(KeyPair(privKey = localSecret)),
+                    )
+                    ConfederationRitualManager.processFromRoom(
+                        database = database,
+                        groupRoom = localChatRoom,
+                        envelope = innerEvent,
+                        userPublicKey = activeKeyPair.pubKey.toHex(),
+                        actor = localActor,
+                    )
+                } else if (signer != null && effectiveHostSeed != null) {
+                    ConfederationRitualManager.recordFromRoomOnly(
+                        database = database,
+                        groupRoom = localChatRoom,
+                        envelope = innerEvent,
+                        userPublicKey = activeKeyPair.pubKey.toHex(),
+                    )
                 }
             }
 
@@ -2286,10 +2281,9 @@ abstract class NostrDao(
                 }
 
             // The group's inbox key, made by its admins in the group's own
-            // room (docs/group-inbox.md, D3). Off with the feature: a release
-            // build takes no part in a ceremony for a key it would not use.
+            // room (docs/group-inbox.md, D3).
             InboxKeyRitualEvents.isInboxKeyKind(innerEvent.kind) -> {
-                if (ExperimentalFeatures.groupInbox && effectiveHostSeed != null) {
+                if (effectiveHostSeed != null) {
                     InboxKeyRitualManager.process(
                         database = database,
                         localChatRoom = localChatRoom,
@@ -2328,8 +2322,7 @@ abstract class NostrDao(
 
             // The admins opening the group's direct messages together, in the
             // room the key derives (docs/group-threshold-ecdh.md, Phase 5).
-            // Answered unasked, and only while the feature is on.
-            innerEvent.kind in GroupEcdhEvents.ALL && ExperimentalFeatures.groupDirectMessages ->
+            innerEvent.kind in GroupEcdhEvents.ALL ->
                 effectiveHostSeed?.let { seed ->
                     GroupEcdhManager.process(
                         database = database,
@@ -3175,17 +3168,14 @@ abstract class NostrDao(
         signer: NostrSigner?,
     ): Boolean = when {
         ConfederationSigningEvents.isSigningKind(kind) || ConfederationRitualEvents.isRitualKind(kind) ->
-            !ExperimentalFeatures.confederation ||
-                (effectiveHostSeed != null && (activeKeyPair.privKey != null || signer != null))
+            effectiveHostSeed != null && (activeKeyPair.privKey != null || signer != null)
         DkgRitualEvents.isDkgRitualKind(kind) ||
             ShareRefreshEvents.isShareRefreshKind(kind) ||
             ShareRepairEvents.isShareRepairKind(kind) ||
-            mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.isMessageKind(kind) ->
+            mobi.giza.compose.nostr.storedsecret.StoredSecretEvents.isMessageKind(kind) ||
+            InboxKeyRitualEvents.isInboxKeyKind(kind) ||
+            kind in GroupEcdhEvents.ALL ->
             effectiveHostSeed != null
-        InboxKeyRitualEvents.isInboxKeyKind(kind) ->
-            !ExperimentalFeatures.groupInbox || effectiveHostSeed != null
-        kind in GroupEcdhEvents.ALL ->
-            !ExperimentalFeatures.groupDirectMessages || effectiveHostSeed != null
         else -> true
     }
 
@@ -3425,8 +3415,12 @@ abstract class NostrDao(
      */
     @Transaction
     open suspend fun rescheduleBroadcastNostrEventRequests(broadcastNostrEventRequests: List<BroadcastNostrEventRequest>) {
+        val linkPreviewSettingsStore = mobi.giza.compose.database.repository.LinkPreviewSettingsStore(database)
         // Check if any previous chatMessageBroadcastNostrEventRequestRelationDao exists for this nostrEventId...
         broadcastNostrEventRequests.forEach { broadcastNostrEventRequest ->
+            if (linkPreviewSettingsStore.isBroadcastEventRevoked(broadcastNostrEventRequest.nostrEventId)) {
+                return@forEach
+            }
             val broadcastNostrEventRequestId = database.broadcastNostrEventRequestDao().upsert(
                 broadcastNostrEventRequest
             )

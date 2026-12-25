@@ -80,8 +80,7 @@ import mobi.giza.compose.nostr.frost.GroupKeyStateEvent
  * The room signs as its own id: the key's tweaks are `SharedKeyDerivation`'s, as for every keyed
  * room (D10).
  *
- * WARNING: upstream's confederation module is experimental and unaudited. This runs behind
- * `ExperimentalFeatures.confederation`, off in release.
+ * WARNING: upstream's confederation module is experimental and unaudited.
  */
 object ConfederationSigningManager {
     private val logger = Logger.withTag("ConfederationSigningManager")

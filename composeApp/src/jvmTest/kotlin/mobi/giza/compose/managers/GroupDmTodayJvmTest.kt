@@ -102,7 +102,6 @@ class GroupDmTodayJvmTest {
             reason in setOf(
                 mobi.giza.compose.managers.GroupDmRefusal.REASON,
                 mobi.giza.compose.managers.GroupDmRefusal.CANNOT_READ,
-                mobi.giza.compose.managers.GroupDmRefusal.FEATURE_OFF,
             ),
             reason,
         )

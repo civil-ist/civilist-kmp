@@ -102,7 +102,6 @@ import mobi.giza.compose.database.model.types.ShareRefreshApprovalStep
 import mobi.giza.compose.database.model.types.DkgRitualStage
 import mobi.giza.compose.managers.ShareGenerations
 import mobi.giza.compose.managers.ShareRepairManager
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.managers.ChronicleManager
 import mobi.giza.compose.managers.FrostSigningManager
 import mobi.giza.compose.extensions.toHex
@@ -146,6 +145,13 @@ class DatabaseChatRepository(
     private val onAttachmentsDeleted: suspend (List<mobi.giza.compose.database.model.ChatAttachment>) -> Int = { it.size },
 ): mobi.giza.compose.repository.ChatRepository {
     val logger = Logger.withTag(TAG)
+
+    @kotlin.concurrent.Volatile
+    internal var beforeLinkPreviewEnqueueWriteForTest: (suspend () -> Unit)? = null
+    internal var sendClockEpochSecondsForTest: (() -> Long)? = null
+
+    @kotlin.concurrent.Volatile
+    internal var beforePersistSealedGiftWrapForTest: (suspend () -> Unit)? = null
 
     override suspend fun createMarmotGroup(
         ceremony: DkgSession,
@@ -251,48 +257,42 @@ class DatabaseChatRepository(
         launch { GovernanceFollowThrough.observe(database = database, keyPair = keyPair, hostKeySeed = hostSeed) }
         // A confederation's key ceremony this device joined, moved as far as its stored
         // messages allow, as ChillDKG's are on resume. docs/confederation.md, Phase 11.
-        if (ExperimentalFeatures.confederation) {
-            // A change to a formed confederation's profile its groups endorsed, signed by the
-            // confederation with nobody asked. docs/confederation-profile.md, D6.
-            launch { mobi.giza.compose.managers.ConfederationChangeFollowThrough.observe(database = database, keyPair = keyPair, actor = confederationActor) }
-            // Each group's admins carrying the confederation's signing between the group's room and
-            // the other groups' inboxes. docs/confederation-room-removal.md, D4.
-            launch { mobi.giza.compose.managers.ConfederationBridge.observe(database = database, keyPair = keyPair, signer = signer) }
-            confederationActor?.let { actor ->
-                val me = keyPair.pubKey.toHex()
-                // The key ceremony of a proposal every group accepted, joined with nobody asked:
-                // each group's signed acceptance already named its admins.
-                // docs/confederation-auto-join.md.
-                if (ExperimentalFeatures.groupInbox) {
-                    launch { ConfederationRitualManager.observeAndJoin(database, me, actor) }
-                }
-                launch {
-                    runCatching { ConfederationRitualManager.resumeRunning(database, me, actor) }
-                        .onFailure { logger.e("Could not resume confederation ceremonies", it) }
-                    // An attempt this device was signing in cannot survive a restart: ended out loud.
-                    runCatching { ConfederationSigningManager.resumeRunning(database, me, actor) }
-                        .onFailure { logger.e("Could not resume confederation signing", it) }
-                    // Also open any signing proposals or messages heard before this identity activated.
-                    runCatching { ConfederationSigningManager.drainHeard(database, me, actor) }
-                        .onFailure { logger.e("Could not drain heard confederation signing", it) }
-                }
+        // A change to a formed confederation's profile its groups endorsed, signed by the
+        // confederation with nobody asked. docs/confederation-profile.md, D6.
+        launch { mobi.giza.compose.managers.ConfederationChangeFollowThrough.observe(database = database, keyPair = keyPair, actor = confederationActor) }
+        // Each group's admins carrying the confederation's signing between the group's room and
+        // the other groups' inboxes. docs/confederation-room-removal.md, D4.
+        launch { mobi.giza.compose.managers.ConfederationBridge.observe(database = database, keyPair = keyPair, signer = signer) }
+        confederationActor?.let { actor ->
+            val me = keyPair.pubKey.toHex()
+            // The key ceremony of a proposal every group accepted, joined with nobody asked:
+            // each group's signed acceptance already named its admins.
+            // docs/confederation-auto-join.md.
+            launch { ConfederationRitualManager.observeAndJoin(database, me, actor) }
+            launch {
+                runCatching { ConfederationRitualManager.resumeRunning(database, me, actor) }
+                    .onFailure { logger.e("Could not resume confederation ceremonies", it) }
+                // An attempt this device was signing in cannot survive a restart: ended out loud.
+                runCatching { ConfederationSigningManager.resumeRunning(database, me, actor) }
+                    .onFailure { logger.e("Could not resume confederation signing", it) }
+                // Also open any signing proposals or messages heard before this identity activated.
+                runCatching { ConfederationSigningManager.drainHeard(database, me, actor) }
+                    .onFailure { logger.e("Could not drain heard confederation signing", it) }
             }
         }
         // The rounds that open and write a group's direct messages: restarted where a
         // refresh overtook them, owed partials sent, ready ones combined. Messages move
         // them as they arrive; this catches what a dead app or a missed message left.
         // docs/group-threshold-ecdh.md, Phase 5.
-        if (ExperimentalFeatures.groupDirectMessages) {
-            hostSeed?.let { secret ->
-                launch {
-                    while (true) {
-                        runCatching { GroupEcdhManager.sweep(database, keyPair.pubKey.toHex(), secret) }
-                            .onFailure {
-                                if (it is kotlinx.coroutines.CancellationException) throw it
-                                logger.e("Could not sweep the group's direct messages", it)
-                            }
-                        kotlinx.coroutines.delay(GROUP_DM_SWEEP_INTERVAL)
-                    }
+        hostSeed?.let { secret ->
+            launch {
+                while (true) {
+                    runCatching { GroupEcdhManager.sweep(database, keyPair.pubKey.toHex(), secret) }
+                        .onFailure {
+                            if (it is kotlinx.coroutines.CancellationException) throw it
+                            logger.e("Could not sweep the group's direct messages", it)
+                        }
+                    kotlinx.coroutines.delay(GROUP_DM_SWEEP_INTERVAL)
                 }
             }
         }
@@ -417,7 +417,6 @@ class DatabaseChatRepository(
     }
 
     override suspend fun groupDmRow(chatRoomId: String, userPublicKey: HexKey): mobi.giza.compose.ui.view.state.GroupDmRow? {
-        if (!ExperimentalFeatures.groupDirectMessages) return null
         val key = FrostSigningManager.completedKey(database, chatRoomId) ?: return null
         val receives = mobi.giza.compose.managers.GroupDmRelays.relaysOf(database, chatRoomId) != null
         val admin = RoomAdmins.of(database, chatRoomId)?.admins?.contains(userPublicKey) == true &&
@@ -433,7 +432,7 @@ class DatabaseChatRepository(
     }
 
     override suspend fun inboxSummary(localChatRoom: LocalChatRoom): mobi.giza.compose.ui.view.state.InboxRowSummary? {
-        if (!mobi.giza.compose.ExperimentalFeatures.groupInbox || localChatRoom.chatRoom.mlsGroupState == null) return null
+        if (localChatRoom.chatRoom.mlsGroupState == null) return null
         val roomId = localChatRoom.chatRoom.id
         val user = localChatRoom.chatRoom.userPublicKey
         val holds = database.inboxKeyDao().getKeys(roomId, user).any { it.secretKey != null }
@@ -458,7 +457,6 @@ class DatabaseChatRepository(
     }
 
     override suspend fun canSignAsConfederation(chatRoomId: String, confederationId: HexKey): Boolean {
-        if (!ExperimentalFeatures.confederation) return false
         val me = activeIdentity.value?.takeIf { it.canSign }?.nostrPublicKey ?: return false
         return mobi.giza.compose.managers.ConfederationProfileManager.changeProblem(database, chatRoomId, me, confederationId) == null
     }
@@ -1236,7 +1234,7 @@ class DatabaseChatRepository(
             }
 
             // Create ChatRumor...
-            val createdAt = Clock.System.now().epochSeconds
+            val createdAt = sendClockEpochSecondsForTest?.invoke() ?: Clock.System.now().epochSeconds
             val marmotInnerEventKind = when {
                 // A direct message is a NIP-17 chat message that happens to travel inside
                 // the group, so it keeps kind:14 instead of being mapped down to the
@@ -1279,65 +1277,96 @@ class DatabaseChatRepository(
                     )
                 ) + extraTags).withReceiptRequest()
 
-            // The preview goes on before the id is hashed, so it is signed with the message,
-            // and only if it is still for the text's first link. docs/link-previews.md, D2.
-            // Its own row is filed from these tags when the line is upserted (Phase 3).
-            val marmotInnerEventTags = mobi.giza.compose.nostr.LinkPreviews.withPreview(
-                baseTags = marmotInnerEventBaseTags,
-                content = text,
-                preview = linkPreview,
-                createdAt = createdAt,
-            )
+            beforeLinkPreviewEnqueueWriteForTest?.invoke()
+            return database.withWriteTransaction {
+                // Enforce the persisted link-preview preference inside the enqueue write
+                // transaction so a concurrent opt-out cannot commit between check and insert.
+                val effectiveLinkPreview = if (
+                    linkPreview != null &&
+                    LinkPreviewSettingsStore(database).get(localChatRoom.chatRoom.userPublicKey).generateLinkPreviews
+                ) {
+                    linkPreview
+                } else {
+                    null
+                }
 
-            // For a direct message the queued row IS the rumor the wrap will carry, so
-            // this id is the one the recipient arrives at after unwrapping -- and, on the
-            // way out, the one the notary uses to find this chat message again. The wrap
-            // built around it has its own id, which is why that lookup keys on the row.
-            val marmotInnerEventId = EventHasher.hashId(
-                pubKey = localChatRoom.chatRoom.userPublicKey,
-                createdAt = createdAt,
-                tags = marmotInnerEventTags,
-                content = text,
-                kind = marmotInnerEventKind
-            )
-
-            database.marmotInnerEventDao().upsert(
-                MarmotInnerEvent(
-                    id = marmotInnerEventId,
-                    publicKey = localChatRoom.chatRoom.userPublicKey,
-                    createdAt = Instant.fromEpochSeconds(createdAt),
+                // The preview goes on before the id is hashed, so it is signed with the message,
+                // and only if it is still for the text's first link. docs/link-previews.md, D2.
+                // Its own row is filed from these tags when the line is upserted (Phase 3).
+                // For a direct message the queued row IS the rumor the wrap will carry, so
+                // this id is the one the recipient arrives at after unwrapping -- and, on the
+                // way out, the one the notary uses to find this chat message again. The wrap
+                // built around it has its own id, which is why that lookup keys on the row.
+                // Allocate a fresh unused id/timestamp so an independent send never upserts over
+                // an existing queued, sent, or opt-out-stripped row.
+                var effectiveCreatedAt = createdAt
+                var marmotInnerEventTags = mobi.giza.compose.nostr.LinkPreviews.withPreview(
+                    baseTags = marmotInnerEventBaseTags,
+                    content = text,
+                    preview = effectiveLinkPreview,
+                    createdAt = effectiveCreatedAt,
+                )
+                var marmotInnerEventId = EventHasher.hashId(
+                    pubKey = localChatRoom.chatRoom.userPublicKey,
+                    createdAt = effectiveCreatedAt,
                     tags = marmotInnerEventTags,
                     content = text,
-                    chatRoomId = localChatRoom.chatRoom.id,
-                    kind = marmotInnerEventKind,
-                    directMessageRecipientPublicKey = directMessageRecipient?.participantPublicKey
+                    kind = marmotInnerEventKind
                 )
-            )
+                while (database.marmotInnerEventDao().getById(marmotInnerEventId) != null) {
+                    effectiveCreatedAt += 1L
+                    marmotInnerEventTags = mobi.giza.compose.nostr.LinkPreviews.withPreview(
+                        baseTags = marmotInnerEventBaseTags,
+                        content = text,
+                        preview = effectiveLinkPreview,
+                        createdAt = effectiveCreatedAt,
+                    )
+                    marmotInnerEventId = EventHasher.hashId(
+                        pubKey = localChatRoom.chatRoom.userPublicKey,
+                        createdAt = effectiveCreatedAt,
+                        tags = marmotInnerEventTags,
+                        content = text,
+                        kind = marmotInnerEventKind
+                    )
+                }
 
-            database.chatMessageDao().upsert(
-                ChatMessage(
-                    content = text,
-                    chatRoomId = localChatRoom.chatRoom.id,
-                    senderPublicKey = localChatRoom.chatRoom.userPublicKey,
-                    isUserMessage = true,
-                    giftWrapPayloadId = null,
-                    marmotGroupEventId = null,
-                    marmotInnerEventId = marmotInnerEventId,
-                    // The sender's only copy: the wrap is sealed with a key that is
-                    // discarded, so nothing can reconstruct these words from the
-                    // transcript later, on this device or any other.
-                    messageType = if (directMessageRecipient != null) {
-                        ChatMessage.TYPE_DIRECT_MESSAGE
-                    } else {
-                        "message"
-                    },
-                    directMessageRecipientPublicKey = directMessageRecipient?.participantPublicKey,
-                    replyToMessageId = effectiveReplyToMessageId,
-                    replyToEventId = normalizedReplyToEventId,
-                    threadRootEventId = normalizedThreadRootId,
+                database.marmotInnerEventDao().upsert(
+                    MarmotInnerEvent(
+                        id = marmotInnerEventId,
+                        publicKey = localChatRoom.chatRoom.userPublicKey,
+                        createdAt = Instant.fromEpochSeconds(effectiveCreatedAt),
+                        tags = marmotInnerEventTags,
+                        content = text,
+                        chatRoomId = localChatRoom.chatRoom.id,
+                        kind = marmotInnerEventKind,
+                        directMessageRecipientPublicKey = directMessageRecipient?.participantPublicKey
+                    )
                 )
-            )
-            return marmotInnerEventId
+                database.chatMessageDao().upsert(
+                    ChatMessage(
+                        content = text,
+                        chatRoomId = localChatRoom.chatRoom.id,
+                        senderPublicKey = localChatRoom.chatRoom.userPublicKey,
+                        isUserMessage = true,
+                        giftWrapPayloadId = null,
+                        marmotGroupEventId = null,
+                        marmotInnerEventId = marmotInnerEventId,
+                        // The sender's only copy: the wrap is sealed with a key that is
+                        // discarded, so nothing can reconstruct these words from the
+                        // transcript later, on this device or any other.
+                        messageType = if (directMessageRecipient != null) {
+                            ChatMessage.TYPE_DIRECT_MESSAGE
+                        } else {
+                            "message"
+                        },
+                        directMessageRecipientPublicKey = directMessageRecipient?.participantPublicKey,
+                        replyToMessageId = effectiveReplyToMessageId,
+                        replyToEventId = normalizedReplyToEventId,
+                        threadRootEventId = normalizedThreadRootId,
+                    )
+                )
+                marmotInnerEventId
+            }
         } else {
             // Send GiftWrapMessage
             // Everyone but the sender, or the sender alone in a note to self
@@ -1360,7 +1389,7 @@ class DatabaseChatRepository(
                 receiverTags + mobi.giza.compose.nostr.ChatReplies.assembleReplyTags(canonicalReplyToEventId)
                 ).toTypedArray() + extraTags
 
-            val createdAt = Clock.System.now().epochSeconds
+            val createdAt = sendClockEpochSecondsForTest?.invoke() ?: Clock.System.now().epochSeconds
             val disappearingStore = DisappearingSettingsStore(database)
             val expiryProbe = disappearingStore.stamp(
                 chatRoomId = localChatRoom.chatRoom.id,
@@ -1390,42 +1419,78 @@ class DatabaseChatRepository(
                     mobi.giza.compose.nostr.LinkPreviews.serializedTagBytes(pTag) + 1
                 } ?: 0
             val maxOuterWrapTagsBytes = maxOuterPTagBytes + maxWrapExpiryBytes
-            // The expiry is one of the rumor's tags, so it goes on before the id is hashed: the
-            // payload id is the id the recipient arrives at. docs/disappearing-messages.md, D4.
-            val tags = disappearingStore.stamp(
-                chatRoomId = localChatRoom.chatRoom.id,
-                userPublicKey = localChatRoom.chatRoom.userPublicKey,
-                kind = messageType,
-                createdAt = createdAt,
-                // The preview before the expiry, both before the hash. docs/link-previews.md, D2.
-                tags = mobi.giza.compose.nostr.LinkPreviews.withPreview(
-                    baseTags = baseTags,
+            beforeLinkPreviewEnqueueWriteForTest?.invoke()
+            return database.withWriteTransaction {
+                val effectiveLinkPreview = if (
+                    linkPreview != null &&
+                    LinkPreviewSettingsStore(database).get(localChatRoom.chatRoom.userPublicKey).generateLinkPreviews
+                ) {
+                    linkPreview
+                } else {
+                    null
+                }
+                // The expiry is one of the rumor's tags, so it goes on before the id is hashed: the
+                // payload id is the id the recipient arrives at. docs/disappearing-messages.md, D4.
+                // Allocate a fresh unused id/timestamp so an independent send never overwrites an
+                // existing queued, sealed, or opt-out-stripped row.
+                var effectiveCreatedAt = createdAt
+                var tags = disappearingStore.stamp(
+                    chatRoomId = localChatRoom.chatRoom.id,
+                    userPublicKey = localChatRoom.chatRoom.userPublicKey,
+                    kind = messageType,
+                    createdAt = effectiveCreatedAt,
+                    // The preview before the expiry, both before the hash. docs/link-previews.md, D2.
+                    tags = mobi.giza.compose.nostr.LinkPreviews.withPreview(
+                        baseTags = baseTags,
+                        content = text,
+                        preview = effectiveLinkPreview,
+                        createdAt = effectiveCreatedAt,
+                        extraReservedRumorBytes = rumorExpiryBytes,
+                        budgetBytes = mobi.giza.compose.nostr.LinkPreviews.nip17RumorBudgetBytes(maxOuterWrapTagsBytes),
+                    ),
+                )
+                var giftWrapPayloadId = EventHasher.hashId(
+                    pubKey = localChatRoom.chatRoom.userPublicKey,
+                    createdAt = effectiveCreatedAt,
+                    tags = tags,
                     content = text,
-                    preview = linkPreview,
-                    createdAt = createdAt,
-                    extraReservedRumorBytes = rumorExpiryBytes,
-                    budgetBytes = mobi.giza.compose.nostr.LinkPreviews.nip17RumorBudgetBytes(maxOuterWrapTagsBytes),
-                ),
-            )
-            val giftWrapPayloadId = EventHasher.hashId(
-                pubKey = localChatRoom.chatRoom.userPublicKey,
-                createdAt = createdAt,
-                tags = tags,
-                content = text,
-                kind = messageType
-            )
+                    kind = messageType
+                )
+                while (database.giftWrapPayloadDao().getById(giftWrapPayloadId) != null) {
+                    effectiveCreatedAt += 1L
+                    tags = disappearingStore.stamp(
+                        chatRoomId = localChatRoom.chatRoom.id,
+                        userPublicKey = localChatRoom.chatRoom.userPublicKey,
+                        kind = messageType,
+                        createdAt = effectiveCreatedAt,
+                        tags = mobi.giza.compose.nostr.LinkPreviews.withPreview(
+                            baseTags = baseTags,
+                            content = text,
+                            preview = effectiveLinkPreview,
+                            createdAt = effectiveCreatedAt,
+                            extraReservedRumorBytes = rumorExpiryBytes,
+                            budgetBytes = mobi.giza.compose.nostr.LinkPreviews.nip17RumorBudgetBytes(maxOuterWrapTagsBytes),
+                        ),
+                    )
+                    giftWrapPayloadId = EventHasher.hashId(
+                        pubKey = localChatRoom.chatRoom.userPublicKey,
+                        createdAt = effectiveCreatedAt,
+                        tags = tags,
+                        content = text,
+                        kind = messageType
+                    )
+                }
 
-            val payload = GiftWrapPayload(
-                id = giftWrapPayloadId,
-                kind = messageType,
-                tags = tags,
-                createdAt = Instant.fromEpochSeconds(createdAt),
-                content = text,
-                chatRoomId = localChatRoom.chatRoom.id,
-                publicKey = localChatRoom.chatRoom.userPublicKey
-            )
-            database.withWriteTransaction {
-                database.giftWrapPayloadDao().upsert(payload)
+                val payload = GiftWrapPayload(
+                    id = giftWrapPayloadId,
+                    kind = messageType,
+                    tags = tags,
+                    createdAt = Instant.fromEpochSeconds(effectiveCreatedAt),
+                    content = text,
+                    chatRoomId = localChatRoom.chatRoom.id,
+                    publicKey = localChatRoom.chatRoom.userPublicKey
+                )
+                database.giftWrapPayloadDao().insert(payload)
 
                 database.chatMessageDao().upsert(
                     ChatMessage(
@@ -1442,8 +1507,8 @@ class DatabaseChatRepository(
                         expiresAt = payload.expiresAt,
                     )
                 )
+                giftWrapPayloadId
             }
-            return giftWrapPayloadId
         }
     }
 
@@ -1501,10 +1566,12 @@ class DatabaseChatRepository(
 
         // A NIP-17 recipient may have announced relays since: their wrap goes there too. A Marmot
         // message's relays are the room's, and a new one is the room's business, not this message's.
+        val settingsStore = LinkPreviewSettingsStore(database)
         val attempts = database.broadcastNostrEventRequestDao().getByChatMessageId(chatMessageId)
         val added = database.chatMessageRecipientDao().getByChatMessageId(chatMessageId)
             .mapNotNull { recipient -> recipient.wrapNostrEventId?.let { recipient.recipientPublicKey to it } }
             .sumOf { (recipient, wrapId) ->
+                if (settingsStore.isBroadcastEventRevoked(wrapId)) return@sumOf 0
                 val tried = attempts.filter { it.nostrEventId == wrapId }.mapTo(HashSet()) { it.relayURL }
                 val announced = DmRelayRouting.extractVerifiedAnnouncedRelays(
                     database.nostrEventDao().getNostrEventsByPublicKeyAndKind(recipient, DmRelayListEvent.KIND),
@@ -1546,135 +1613,189 @@ class DatabaseChatRepository(
         giftWrapPayload: GiftWrapPayload,
         signer: NostrSigner
     ): Boolean {
-        val current = database.giftWrapPayloadDao().getById(giftWrapPayload.id)
-        if (current == null || current.giftWrapSealId != null) {
-            logger.d("Skipping payload ${giftWrapPayload.id}: already sealed or removed")
-            return true
-        }
-
-        if (current.kind != WelcomeEvent.KIND) {
-            val chatRoom = database.chatRoomDao().findChatRoomById(current.chatRoomId)
-            if (chatRoom?.chatRoom?.mlsGroupState != null) {
-                logger.e(
-                    "Refusing to seal payload ${current.id}: ${current.chatRoomId} is an MLS room, " +
-                        "and sealing would broadcast it to relays"
-                )
+        val settingsStore = LinkPreviewSettingsStore(database)
+        var activePayloadId = giftWrapPayload.id
+        for (attempt in 0 until 2) {
+            val current = database.withWriteTransaction {
+                val found = database.giftWrapPayloadDao().getById(activePayloadId)
+                    ?: if (LinkPreviewSettingsStore.hasPreviewTag(giftWrapPayload.tags)) {
+                        settingsStore.lookupStrippedReplacementIdInTx(
+                            scope = LinkPreviewSettingsStore.SCOPE_NIP17,
+                            userPublicKey = giftWrapPayload.publicKey,
+                            oldId = activePayloadId,
+                        )?.let { database.giftWrapPayloadDao().getById(it) }
+                    } else {
+                        null
+                    }
+                if (found == null || found.giftWrapSealId != null) {
+                    return@withWriteTransaction found
+                }
+                if (
+                    LinkPreviewSettingsStore.hasPreviewTag(found.tags) &&
+                    !settingsStore.get(found.publicKey).generateLinkPreviews
+                ) {
+                    settingsStore.stripQueuedGiftWrapPayloadInTx(found)
+                } else {
+                    found
+                }
+            }
+            if (current == null || current.giftWrapSealId != null) {
+                logger.d("Skipping payload $activePayloadId: already sealed or removed")
                 return true
             }
-        }
+            activePayloadId = current.id
 
-        val rumorExpiry = DisappearingMessages.expirationOf(current.tags, current.createdAt.epochSeconds)
-        if (rumorExpiry != null && DisappearingMessages.isExpired(rumorExpiry, Clock.System.now().epochSeconds)) {
-            logger.w("Not sealing payload ${current.id}: it expired before it could be sent")
-            return true
-        }
+            if (current.kind != WelcomeEvent.KIND) {
+                val chatRoom = database.chatRoomDao().findChatRoomById(current.chatRoomId)
+                if (chatRoom?.chatRoom?.mlsGroupState != null) {
+                    logger.e(
+                        "Refusing to seal payload ${current.id}: ${current.chatRoomId} is an MLS room, " +
+                            "and sealing would broadcast it to relays"
+                    )
+                    return true
+                }
+            }
 
-        val eligibleParticipants = database.participantDao().findParticipantsByChatRoomId(current.chatRoomId).filter { participant ->
-            if (current.kind != WelcomeEvent.KIND) return@filter true
-            logger.i("Only giftWrap welcomeEvent payload (${current.id}) to the participant who published the related keyPackage")
-            val welcomeEvent = WelcomeEvent(
-                id = current.id,
-                pubKey = signer.pubKey,
-                tags = current.tags,
-                content = current.content,
-                createdAt = current.createdAt.epochSeconds,
-                sig = ""
-            )
+            val rumorExpiry = DisappearingMessages.expirationOf(current.tags, current.createdAt.epochSeconds)
+            if (rumorExpiry != null && DisappearingMessages.isExpired(rumorExpiry, Clock.System.now().epochSeconds)) {
+                logger.w("Not sealing payload ${current.id}: it expired before it could be sent")
+                return true
+            }
 
-            val shouldBeGiftWrapped: Boolean = welcomeEvent.keyPackageEventId()?.let { keyPackageEventId ->
-                val marmotKeyPackage = database.marmotKeyPackageDao().getMarmotKeyPackageById(
-                    keyPackageEventId
+            val eligibleParticipants = database.participantDao().findParticipantsByChatRoomId(current.chatRoomId).filter { participant ->
+                if (current.kind != WelcomeEvent.KIND) return@filter true
+                logger.i("Only giftWrap welcomeEvent payload (${current.id}) to the participant who published the related keyPackage")
+                val welcomeEvent = WelcomeEvent(
+                    id = current.id,
+                    pubKey = signer.pubKey,
+                    tags = current.tags,
+                    content = current.content,
+                    createdAt = current.createdAt.epochSeconds,
+                    sig = ""
                 )
 
-                logger.i("MarmoteKeyPackage published by ${marmotKeyPackage?.publicKey}")
+                val shouldBeGiftWrapped: Boolean = welcomeEvent.keyPackageEventId()?.let { keyPackageEventId ->
+                    val marmotKeyPackage = database.marmotKeyPackageDao().getMarmotKeyPackageById(
+                        keyPackageEventId
+                    )
 
-                marmotKeyPackage?.publicKey == participant.participantPublicKey
-            } ?: false
+                    logger.i("MarmoteKeyPackage published by ${marmotKeyPackage?.publicKey}")
 
-            if (!shouldBeGiftWrapped) {
-                logger.w("Participant ${participant.participantPublicKey} didn't publish key package for this welcome event")
-            }
-            shouldBeGiftWrapped
-        }
+                    marmotKeyPackage?.publicKey == participant.participantPublicKey
+                } ?: false
 
-        if (eligibleParticipants.isEmpty()) return false
-
-        // Finish every remote operation before persisting any recipient's wrap. A failure or
-        // crash halfway through must leave the payload wholly queued, not sealed to only a
-        // prefix of the room and therefore absent from the retry query. Bound concurrent
-        // recipient sealing to speed up multi-member groups without flooding remote signers.
-        val sealSemaphore = Semaphore(MAX_CONCURRENT_SEAL_RECIPIENTS)
-        val prepared = coroutineScope {
-            eligibleParticipants.map { participant ->
-                async {
-                    sealSemaphore.withPermit {
-                        val wrapperSigner = NostrSignerSync(keyPair = KeyPair())
-                        val giftWrapPayloadRumor = RumorAssembler.assembleRumor(
-                            pubKey = signer.pubKey,
-                            ev = EventTemplate(
-                                createdAt = current.createdAt.epochSeconds,
-                                kind = current.kind,
-                                tags = current.tags,
-                                content = current.content
-                            )
-                        )
-                        logger.d("Seal ${current.id} to ${participant.participantPublicKey}")
-                        val encryptedRumor = signer.nip44Encrypt(
-                            plaintext = giftWrapPayloadRumor.toJson(),
-                            toPublicKey = participant.participantPublicKey,
-                        )
-                        val sealCreatedAt = TimeUtils.randomWithTwoDays()
-                        val sealedRumorEvent: SealEvent = signer.sign(
-                            createdAt = sealCreatedAt,
-                            kind = SealEvent.KIND,
-                            tags = emptyArray(),
-                            content = encryptedRumor,
-                        )
-                        require(
-                            sealedRumorEvent.verify() && sealedRumorEvent.matchesSigningRequest(
-                                requestedPublicKey = signer.pubKey,
-                                requestedCreatedAt = sealCreatedAt,
-                                requestedKind = SealEvent.KIND,
-                                requestedTags = emptyArray(),
-                                requestedContent = encryptedRumor,
-                            )
-                        ) { "Signer returned a seal event that does not match the signing request" }
-                        logger.d("SealEvent: ${sealedRumorEvent.id}")
-
-                        val wrapCreatedAt = TimeUtils.randomWithTwoDays()
-                        val wrapExpiry = DisappearingMessages.wrapExpiration(rumorExpiry, current.createdAt.epochSeconds, wrapCreatedAt)
-                        val giftWrapEvent = wrapperSigner.signNormal<GiftWrapEvent>(
-                            createdAt = wrapCreatedAt,
-                            kind = GiftWrapEvent.KIND,
-                            tags = listOfNotNull(
-                                PTag.assemble(participant.participantPublicKey, participant.relayHint?.let { NormalizedRelayUrl(it) }),
-                                wrapExpiry?.let { arrayOf(DisappearingMessages.TAG, it.toString()) },
-                            ).toTypedArray(),
-                            content = wrapperSigner.nip44Encrypt(
-                                plaintext = sealedRumorEvent.toJson(),
-                                toPublicKey = participant.participantPublicKey
-                            )
-                        )
-                        logger.d("giftWrapEvent: id=${giftWrapEvent.id.take(8)}… kind=${giftWrapEvent.kind}")
-
-                        PreparedGiftWrap(
-                            seal = sealedRumorEvent,
-                            wrap = giftWrapEvent,
-                            receiver = PTag(
-                                pubKey = participant.participantPublicKey,
-                                relayHint = participant.relayHint?.let { NormalizedRelayUrl(it) }
-                            ),
-                        )
-                    }
+                if (!shouldBeGiftWrapped) {
+                    logger.w("Participant ${participant.participantPublicKey} didn't publish key package for this welcome event")
                 }
-            }.awaitAll()
-        }
+                shouldBeGiftWrapped
+            }
 
-        database.withWriteTransaction {
-            val latest = database.giftWrapPayloadDao().getById(current.id)
-            if (latest == null || latest.giftWrapSealId != null) {
-                logger.d("Skipping persist for payload ${current.id}: already sealed or removed")
-            } else {
+            if (eligibleParticipants.isEmpty()) return false
+
+            val sealedWithLinkPreview = LinkPreviewSettingsStore.hasPreviewTag(current.tags)
+
+            // Finish every remote operation before persisting any recipient's wrap. A failure or
+            // crash halfway through must leave the payload wholly queued, not sealed to only a
+            // prefix of the room and therefore absent from the retry query. Bound concurrent
+            // recipient sealing to speed up multi-member groups without flooding remote signers.
+            val sealSemaphore = Semaphore(MAX_CONCURRENT_SEAL_RECIPIENTS)
+            val prepared = coroutineScope {
+                eligibleParticipants.map { participant ->
+                    async {
+                        sealSemaphore.withPermit {
+                            val wrapperSigner = NostrSignerSync(keyPair = KeyPair())
+                            val giftWrapPayloadRumor = RumorAssembler.assembleRumor(
+                                pubKey = signer.pubKey,
+                                ev = EventTemplate(
+                                    createdAt = current.createdAt.epochSeconds,
+                                    kind = current.kind,
+                                    tags = current.tags,
+                                    content = current.content
+                                )
+                            )
+                            logger.d("Seal ${current.id} to ${participant.participantPublicKey}")
+                            val encryptedRumor = signer.nip44Encrypt(
+                                plaintext = giftWrapPayloadRumor.toJson(),
+                                toPublicKey = participant.participantPublicKey,
+                            )
+                            val sealCreatedAt = TimeUtils.randomWithTwoDays()
+                            val sealedRumorEvent: SealEvent = signer.sign(
+                                createdAt = sealCreatedAt,
+                                kind = SealEvent.KIND,
+                                tags = emptyArray(),
+                                content = encryptedRumor,
+                            )
+                            require(
+                                sealedRumorEvent.verify() && sealedRumorEvent.matchesSigningRequest(
+                                    requestedPublicKey = signer.pubKey,
+                                    requestedCreatedAt = sealCreatedAt,
+                                    requestedKind = SealEvent.KIND,
+                                    requestedTags = emptyArray(),
+                                    requestedContent = encryptedRumor,
+                                )
+                            ) { "Signer returned a seal event that does not match the signing request" }
+                            logger.d("SealEvent: ${sealedRumorEvent.id}")
+
+                            val wrapCreatedAt = TimeUtils.randomWithTwoDays()
+                            val wrapExpiry = DisappearingMessages.wrapExpiration(rumorExpiry, current.createdAt.epochSeconds, wrapCreatedAt)
+                            val giftWrapEvent = wrapperSigner.signNormal<GiftWrapEvent>(
+                                createdAt = wrapCreatedAt,
+                                kind = GiftWrapEvent.KIND,
+                                tags = listOfNotNull(
+                                    PTag.assemble(participant.participantPublicKey, participant.relayHint?.let { NormalizedRelayUrl(it) }),
+                                    wrapExpiry?.let { arrayOf(DisappearingMessages.TAG, it.toString()) },
+                                ).toTypedArray(),
+                                content = wrapperSigner.nip44Encrypt(
+                                    plaintext = sealedRumorEvent.toJson(),
+                                    toPublicKey = participant.participantPublicKey
+                                )
+                            )
+                            logger.d("giftWrapEvent: id=${giftWrapEvent.id.take(8)}… kind=${giftWrapEvent.kind}")
+
+                            PreparedGiftWrap(
+                                seal = sealedRumorEvent,
+                                wrap = giftWrapEvent,
+                                receiver = PTag(
+                                    pubKey = participant.participantPublicKey,
+                                    relayHint = participant.relayHint?.let { NormalizedRelayUrl(it) }
+                                ),
+                            )
+                        }
+                    }
+                }.awaitAll()
+            }
+
+            beforePersistSealedGiftWrapForTest?.invoke()
+
+            val retryPayloadId: HexKey? = database.withWriteTransaction {
+                val latest = database.giftWrapPayloadDao().getById(current.id)
+                if (latest == null) {
+                    if (sealedWithLinkPreview) {
+                        val mappedId = settingsStore.lookupStrippedReplacementIdInTx(
+                            scope = LinkPreviewSettingsStore.SCOPE_NIP17,
+                            userPublicKey = current.publicKey,
+                            oldId = current.id,
+                        )
+                        val strippedRow = mappedId?.let { database.giftWrapPayloadDao().getById(it) }
+                        if (strippedRow != null && strippedRow.giftWrapSealId == null) {
+                            return@withWriteTransaction strippedRow.id
+                        }
+                    }
+                    logger.d("Skipping persist for payload ${current.id}: already sealed or removed")
+                    return@withWriteTransaction null
+                }
+                if (latest.giftWrapSealId != null) {
+                    logger.d("Skipping persist for payload ${current.id}: already sealed or removed")
+                    return@withWriteTransaction null
+                }
+                if (sealedWithLinkPreview && !settingsStore.get(latest.publicKey).generateLinkPreviews) {
+                    val stripped = settingsStore.stripQueuedGiftWrapPayloadInTx(latest)
+                    if (stripped != null && stripped.giftWrapSealId == null) {
+                        return@withWriteTransaction stripped.id
+                    }
+                    return@withWriteTransaction null
+                }
+
                 var payloadToPersist: GiftWrapPayload = latest
                 prepared.forEach { output ->
                     database.nostrNip17Dao().persistAndBroadcastGiftWrap(
@@ -1687,7 +1808,14 @@ class DatabaseChatRepository(
                         payloadToPersist = payloadToPersist.copy(giftWrapSealId = output.seal.id)
                     }
                 }
+                null
             }
+            if (retryPayloadId == null) return true
+            if (attempt == 1) {
+                logger.w("Link preview preference flipped concurrently while sealing ${current.id}; leaving stripped payload $retryPayloadId queued for next pass")
+                return false
+            }
+            activePayloadId = retryPayloadId
         }
         return true
     }
@@ -1700,6 +1828,17 @@ class DatabaseChatRepository(
         // the local state dropped and the room closed here -- see MarmotOutboundDao.leave.
         // A legacy room, or one this device holds no state for, is left the way it
         // always was: the flag, and a line.
+        // Route isolated malformed-ratchet or unreadable/corrupt MLS rooms through the atomic
+        // local-leave path before the CURRENT/LEGACY split so undecodable blobs (which
+        // marmotProfile() maps to LEGACY) never hit sendChatMessage() -> toMlsGroup() and throw.
+        if (localChatRoom.chatRoom.leftGroupAt == null && localChatRoom.chatRoom.mlsGroupState != null) {
+            val engine = database.marmotEngine
+            engine.ensureRestored()
+            if (engine.leaveIsolatedOrUnreadableRoom(localChatRoom.chatRoom.id, localChatRoom.routingId, Clock.System.now())) {
+                onCompletion.invoke()
+                return
+            }
+        }
         if (localChatRoom.chatRoom.marmotProfile() == MarmotProfile.CURRENT && localChatRoom.chatRoom.leftGroupAt == null) {
             database.marmotOutboundDao().leave(localChatRoom)
             onCompletion.invoke()
@@ -1836,8 +1975,7 @@ class DatabaseChatRepository(
     }
 
     override suspend fun holdsShare(localChatRoom: LocalChatRoom, memberPublicKey: HexKey): Boolean =
-        ExperimentalFeatures.shareRefresh &&
-            runCatching { ShareRefreshManager.liveIdOf(database, localChatRoom, memberPublicKey) != null }.getOrDefault(false)
+        runCatching { ShareRefreshManager.liveIdOf(database, localChatRoom, memberPublicKey) != null }.getOrDefault(false)
 
     /** The key the room's Shares section is about: the one its key state names, else the one this device signs it with. */
     private suspend fun shareKeyOf(localChatRoom: LocalChatRoom): DkgSession? {
@@ -1904,8 +2042,8 @@ class DatabaseChatRepository(
         SharesSummary(
             generation = shares.generation,
             members = members,
-            pending = if (ExperimentalFeatures.shareRefresh) pending else emptyList(),
-            rotation = if (!ExperimentalFeatures.shareRefresh || shares.secretShare == null) {
+            pending = pending,
+            rotation = if (shares.secretShare == null) {
                 SharesSummary.Rotation.Unavailable
             } else {
                 when (val hold = ShareRefreshManager.rotationHold(database, localChatRoom, key)) {
@@ -1920,10 +2058,9 @@ class DatabaseChatRepository(
                     is RotationHold.Enrolling -> SharesSummary.Rotation.Held(SharesSummary.Rotation.Reason.ENROLLING, who = nameOf(hold.memberPublicKey))
                 }
             },
-            canAskToBeRepaired = ExperimentalFeatures.shareRefresh && mine?.standing == ShareStanding.STALE && !repairing,
-            running = running.takeIf { ExperimentalFeatures.shareRefresh },
-            lastFailure = refreshes.firstOrNull()?.takeIf { it.stage == ShareRefreshStage.FAILED }?.failureReason
-                ?.takeIf { ExperimentalFeatures.shareRefresh },
+            canAskToBeRepaired = mine?.standing == ShareStanding.STALE && !repairing,
+            running = running,
+            lastFailure = refreshes.firstOrNull()?.takeIf { it.stage == ShareRefreshStage.FAILED }?.failureReason,
         )
     }.getOrNull()
 
@@ -1992,7 +2129,6 @@ class DatabaseChatRepository(
     }
 
     override suspend fun rotationPreview(localChatRoom: LocalChatRoom, without: HexKey?): RotationPreview? = runCatching {
-        if (!ExperimentalFeatures.shareRefresh) return null
         val me = localChatRoom.chatRoom.userPublicKey
         val preview = ShareRefreshManager.preview(database, localChatRoom, me, without) ?: return null
         val names = localChatRoom.localParticipants.associate { it.participant.participantPublicKey to it.profile?.humanReadableNameOrPubkey() }

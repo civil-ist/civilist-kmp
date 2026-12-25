@@ -1,6 +1,5 @@
 package mobi.giza.compose.ui.composable
 
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.ui.composable.navigation.routes.DevicesRoute
 import mobi.giza.compose.ui.composable.navigation.routes.DisappearingMessagesRoute
 import androidx.compose.material.icons.filled.Link
@@ -470,7 +469,7 @@ fun ActiveProfileScreen(
                                 }
                             }
 
-                            if (canSign && hasLocalSecret && ExperimentalFeatures.deviceGroupsDogfoodUi) item {
+                            if (canSign && hasLocalSecret) item {
                                 TextButton(
                                     onClick = {
                                         onNavigateToRoute.invoke(
@@ -509,7 +508,7 @@ fun ActiveProfileScreen(
                                 }
                             }
 
-                            if (canSign && ExperimentalFeatures.hermesProfiles) item {
+                            if (canSign) item {
                                 TextButton(
                                     onClick = {
                                         onNavigateToRoute.invoke(

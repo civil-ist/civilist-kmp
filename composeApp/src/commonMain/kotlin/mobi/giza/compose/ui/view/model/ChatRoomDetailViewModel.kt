@@ -25,7 +25,6 @@ import kotlinx.coroutines.launch
 import mobi.giza.compose.managers.MarmotGroupCreation
 import mobi.giza.compose.database.model.intermdiate.LocalChatRoom
 import mobi.giza.compose.database.model.types.MarmotReindexReport
-import mobi.giza.compose.ExperimentalFeatures
 import mobi.giza.compose.database.model.types.ShareStanding
 import mobi.giza.compose.managers.AccountDevicesActivationResult
 import mobi.giza.compose.managers.AdminGovernance
@@ -166,15 +165,14 @@ class ChatRoomDetailViewModel(
                     groupPosts = chatRepository.groupPosts(chatRoomId),
                     confederationProposalCount = chatRepository.confederationProposalCount(chatRoomId),
                     inbox = chatRepository.inboxSummary(localChatRoom),
-                    memberConfederations = if (ExperimentalFeatures.confederation) chatRepository.memberConfederations(chatRoomId) else emptyList(),
+                    memberConfederations = chatRepository.memberConfederations(chatRoomId),
                     groupDmRow = runCatching { chatRepository.groupDmRow(chatRoomId, localChatRoom.chatRoom.userPublicKey) }
                         .onFailure { if (it is CancellationException) throw it else logger.w(throwable = it) { "Couldn't read $chatRoomId's messages row" } }
                         .getOrNull(),
                     canProposeAsGroup = canSign && roomIsOpen,
                     subgroupsNeedAWallet = canSign && subgroupsNeedAWallet,
                     canGovern = canGovern,
-                    peerToPeerFiles = group?.takeIf { ExperimentalFeatures.peerToPeerMedia }
-                        ?.let { GroupMediaPolicy.allowsPeerToPeerFiles(it.currentGroupState().encryptedMedia) },
+                    peerToPeerFiles = group?.let { GroupMediaPolicy.allowsPeerToPeerFiles(it.currentGroupState().encryptedMedia) },
                     settingsNeedGroupSignature = group != null && GovernanceGate.isGoverned(group),
                     // The same rule `AddMemberToChatRoomConfirmationViewModel` enforces;
                     // this only keeps the button from offering what it would refuse.
@@ -185,11 +183,7 @@ class ChatRoomDetailViewModel(
                     isDisbanded = isDisbanded,
                     shares = shares,
                     adminPublicKeys = group?.currentAdminIdentities().orEmpty(),
-                    shareHolders = if (ExperimentalFeatures.shareRefresh) {
-                        shares?.members.orEmpty().filter { it.standing == ShareStanding.LIVE }.map { it.publicKey }.toSet()
-                    } else {
-                        emptySet()
-                    },
+                    shareHolders = shares?.members.orEmpty().filter { it.standing == ShareStanding.LIVE }.map { it.publicKey }.toSet(),
                     // For every viewer, not only an admin: what cannot be done says why.
                     // docs/member-row-actions.md, Phase 2.
                     memberActions = runCatching { chatRepository.memberActionOptions(localChatRoom) }

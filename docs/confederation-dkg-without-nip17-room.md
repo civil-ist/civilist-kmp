@@ -292,10 +292,10 @@ among themselves, it is the same room. The migration must delete only the ceremo
 remains in it. confederation-room-removal.md did not have this problem: a confederation's Marmot room
 id could only ever be the confederation's.
 
-### D10. Behind both flags
+### D10. Originally behind both flags (retired in PR #155)
 
-`ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`, as every confederation plan
-since the coordinator went. The inbox is already a precondition for taking part (coordinator-free D5),
+Originally gated by `ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox` (retired
+in PR #155 so both are now always on). The inbox is already a precondition for taking part (coordinator-free D5),
 so this adds no requirement a group does not already meet.
 
 ---

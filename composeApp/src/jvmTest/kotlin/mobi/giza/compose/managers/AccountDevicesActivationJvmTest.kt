@@ -1,5 +1,6 @@
 package mobi.giza.compose.managers
 
+import androidx.lifecycle.ViewModelStore
 import androidx.room3.Room
 import com.vitorpamplona.marmot.GroupEventResult
 import com.vitorpamplona.marmot.appComponents.AccountDevicesV1
@@ -595,6 +596,7 @@ class AccountDevicesActivationJvmTest {
         seedProfile(userHex, "Us")
 
         suspend fun loadStatus(roomId: HexKey): MultiDeviceRoomStatus {
+            val store = ViewModelStore()
             val vm = ChatRoomDetailViewModel(
                 chatRoomId = roomId,
                 activeUserPublicKey = userHex,
@@ -602,13 +604,17 @@ class AccountDevicesActivationJvmTest {
                 initialChatRoomDetailUIState = ChatRoomDetailUIState.Loading,
                 nostrRepository = NostrRepository.NO_OP_NOSTR_REPOSITORY,
                 chatRepository = chatRepository,
-            )
-            vm.initiateChatRoomDetail()
-            return withTimeout(5_000) {
-                while (vm.chatRoomDetailUIState !is ChatRoomDetailUIState.Loaded) {
-                    kotlinx.coroutines.delay(10)
+            ).also { store.put("vm", it) }
+            try {
+                vm.initiateChatRoomDetail()
+                return withTimeout(5_000) {
+                    while (vm.chatRoomDetailUIState !is ChatRoomDetailUIState.Loaded) {
+                        kotlinx.coroutines.delay(10)
+                    }
+                    (vm.chatRoomDetailUIState as ChatRoomDetailUIState.Loaded).multiDeviceStatus
                 }
-                (vm.chatRoomDetailUIState as ChatRoomDetailUIState.Loaded).multiDeviceStatus
+            } finally {
+                store.clear()
             }
         }
 

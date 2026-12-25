@@ -1,7 +1,6 @@
 package mobi.giza.compose.nostr.media
 
 import com.vitorpamplona.marmot.appComponents.EncryptedMediaPolicyV2
-import mobi.giza.compose.ExperimentalFeatures
 
 /**
  * "Allow peer-to-peer files", as a group's signed state says it. docs/p2p-media-webtorrent.md,
@@ -26,7 +25,7 @@ object GroupMediaPolicy {
      * component in epoch 0 makes it required, so a joiner's KeyPackage has to advertise `0x800b`;
      * Giza's and marmot-kmp's do.
      */
-    fun forNewGroups(): EncryptedMediaPolicyV2? = if (ExperimentalFeatures.peerToPeerMedia) NEW_GROUP else null
+    fun forNewGroups(): EncryptedMediaPolicyV2 = NEW_GROUP
 
     /** Whether [policy] allows peer-to-peer files. A group with no media policy does not. */
     fun allowsPeerToPeerFiles(policy: EncryptedMediaPolicyV2?): Boolean =
