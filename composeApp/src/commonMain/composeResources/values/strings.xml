@@ -1488,4 +1488,12 @@
     <string name="multi_device_enabled_snackbar">Enabling multi-device support; waiting for relay confirmation</string>
     <string name="multi_device_proposed_snackbar">Proposed multi-device support to the group</string>
     <string name="multi_device_enable_failed">Couldn't enable multi-device support</string>
+    <string name="storage_integrity_error_title_rollback">Storage integrity check failed</string>
+    <string name="storage_integrity_error_title_key">Storage encryption key unavailable</string>
+    <string name="storage_integrity_error_title_decryption">Encrypted storage verification failed</string>
+    <string name="storage_integrity_error_body_rollback">Giza stopped opening this profile because the local database state epoch does not match the device\'s monotonic integrity anchor. This can happen after an abrupt power loss or if an older database copy was restored.\n\nTo protect your group encryption state and threshold signing keys from reuse, Giza will not continue with mismatched storage.</string>
+    <string name="storage_integrity_error_body_key">Giza stopped opening this profile because the database encryption key could not be loaded or authenticated from device key storage.\n\nTo protect your local secrets, Giza will not generate a replacement key or continue without the original key.</string>
+    <string name="storage_integrity_error_body_decryption">Giza stopped opening this profile because encrypted data in the local database failed integrity verification.\n\nTo protect your group encryption state and threshold signing keys, Giza will not continue with unverified storage.</string>
+    <string name="storage_integrity_error_guidance">Back up your app data directory before taking any recovery action, or restore your profile from your recovery phrase on a clean storage directory.</string>
+    <string name="storage_integrity_error_details_label">Details</string>
 </resources>

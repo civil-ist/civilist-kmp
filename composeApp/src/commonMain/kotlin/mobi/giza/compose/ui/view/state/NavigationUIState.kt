@@ -3,6 +3,10 @@ package mobi.giza.compose.ui.view.state
 abstract class NavigationUIState {
     data object Error: NavigationUIState()
 
+    data class StorageIntegrityError(
+        val failure: StorageIntegrityFailure,
+    ) : NavigationUIState()
+
     data class Loading(
         val text: String? = null
     ): NavigationUIState()
