@@ -1513,8 +1513,8 @@
     <string name="device_chat_sync_synced_one">1 chat enabled for multi-device sync</string>
     <string name="device_chat_sync_synced_many">%1$d chats enabled for multi-device sync</string>
     <string name="device_chat_sync_synced_zero">No chats enabled for multi-device sync yet</string>
-    <string name="device_chat_sync_remaining_one">Waiting for 1 more compatible chat from your other device…</string>
-    <string name="device_chat_sync_remaining_many">Waiting for %1$d more compatible chats from your other device…</string>
+    <string name="device_chat_sync_remaining_one">Waiting for 1 more multi-device chat from your other device…</string>
+    <string name="device_chat_sync_remaining_many">Waiting for %1$d more multi-device chats from your other device…</string>
     <string name="device_chat_sync_unsynced_header">Chats not synced across devices:</string>
     <string name="device_chat_sync_reason_legacy">%1$s — Legacy Marmot profile</string>
     <string name="device_chat_sync_reason_not_enabled">%1$s — Multi-device sync not enabled by an admin</string>

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import mobi.giza.compose.managers.DeviceChatSyncSummary
 import mobi.giza.compose.managers.DeviceGroupHistoryStatus
@@ -565,7 +566,7 @@ class DevicesScreensJvmTest {
             }
             onNodeWithTag(UiTestTags.DEVICE_CHAT_SYNC_CARD).performScrollTo().assertIsDisplayed()
             onNodeWithText("No chats enabled for multi-device sync yet").assertIsDisplayed()
-            onNodeWithText("Waiting for 1 more compatible chat from your other device…").assertIsDisplayed()
+            onNodeWithText("Waiting for 1 more multi-device chat from your other device…").assertIsDisplayed()
 
             // 3. Linked state with singular enabled chat and Notes to self
             val singularSummaryState = singleRemainingState.copy(
@@ -656,7 +657,7 @@ class DevicesScreensJvmTest {
             onNodeWithTag(UiTestTags.DEVICE_CHAT_SYNC_CARD).performScrollTo().assertIsDisplayed()
             onNodeWithText("Chat sync").assertIsDisplayed()
             onNodeWithText("2 chats enabled for multi-device sync").assertIsDisplayed()
-            onNodeWithText("Waiting for 3 more compatible chats from your other device…").assertIsDisplayed()
+            onNodeWithText("Waiting for 3 more multi-device chats from your other device…").assertIsDisplayed()
             onNodeWithText("Old Group — Legacy Marmot profile").assertIsDisplayed()
             onNodeWithText("Team Room — Multi-device sync not enabled by an admin").assertIsDisplayed()
             onNodeWithText("Archived — Closed or left group").assertIsDisplayed()
@@ -1021,6 +1022,38 @@ class DevicesScreensJvmTest {
                 }
             }
             onNodeWithTag(UiTestTags.DEVICE_HISTORY_SYNC_CARD).assertDoesNotExist()
+
+            val nonLinkedIncompleteOnly = nonLinkedPendingError.copy(
+                snapshot = nonLinkedPendingError.snapshot!!.copy(
+                    historyStatus = DeviceGroupHistoryStatus(incompleteHistoryChatIds = setOf("chat-1")),
+                ),
+            )
+            assertFalse(nonLinkedIncompleteOnly.snapshot!!.historyStatus.hasPendingWork)
+            assertTrue(nonLinkedIncompleteOnly.snapshot!!.historyStatus.hasIncompleteHistory)
+            setContent {
+                GizaTheme {
+                    DevicesScreenContent(
+                        uiState = nonLinkedIncompleteOnly,
+                        onToggleOptIn = {},
+                        onRetryRefresh = {},
+                        onOpenLinkDevice = {},
+                        onOpenIncomingRequest = {},
+                        onDeclineIncomingRequest = {},
+                        onDismissIncomingRequest = {},
+                        onSelectDevice = {},
+                        onRenameDevice = { _, _ -> },
+                        onSetKeepWhileInactive = { _, _ -> },
+                        onSetBringHistory = { _, _ -> },
+                        onRemoveDevice = { _, _, _ -> },
+                        onCompleteLocalUnlink = {},
+                        onClearFeedback = {},
+                        onNavigateBack = {},
+                        nowSeconds = { 1_700_001_000L },
+                    )
+                }
+            }
+            onNodeWithTag(UiTestTags.DEVICE_HISTORY_SYNC_CARD).performScrollTo().assertIsDisplayed()
+            onNodeWithText("History is incomplete for 1 chat").assertIsDisplayed()
 
             val nonLinkedIdle = nonLinkedPendingError.copy(
                 snapshot = nonLinkedPendingError.snapshot!!.copy(

@@ -158,7 +158,9 @@ class DeviceGroupRouter(
     internal var beforeLoadHistoryForExportHookForTest: (suspend (HexKey) -> Unit)? = null
     internal var beforeBuildHistoryDeliveryHookForTest: ((Int, Event) -> Unit)? = null
     internal var beforeReadChatRoomsForSummaryHookForTest: (suspend () -> Unit)? = null
+    internal var persistedChatSyncDecodeCountForTest: Int = 0
     private val chatSyncDecodedCache = mutableMapOf<String, CachedRoomMlsState>()
+    internal fun chatSyncDecodedCacheSizeForTest(): Int = chatSyncDecodedCache.size
 
     internal fun currentClockSeconds(): Long = clock()
     internal var beforePeekOutboxInOnGroupEventHookForTest: (suspend () -> Unit)? = null
@@ -3959,6 +3961,7 @@ class DeviceGroupRouter(
                     if (cached != null && cached.stateHashHex == stateHashHex) {
                         cached.classification
                     } else {
+                        persistedChatSyncDecodeCountForTest++
                         val decodedExtensions = runCatching {
                             MlsGroupState.decodeTls(room.mlsGroupState.hexToByteArray()).groupContext.extensions
                         }.getOrNull()
