@@ -493,17 +493,12 @@ class GovernanceGateJvmTest {
     fun `in a governed keyed room an admin is offered demoting another, and stepping down`() = runBlocking {
         governedRoom()
         appIsAdmin()
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
-        try {
-            val actions = AdminGovernance.memberActions(appGroup(), userHex, floor = 1)
-            assertTrue(ist.civil.compose.ui.view.state.MemberAction.REMOVE_AS_ADMIN in actions[dana.hex].orEmpty())
-            assertTrue(ist.civil.compose.ui.view.state.MemberAction.STEP_DOWN in actions[userHex].orEmpty(), "an admin's own row offered no step-down")
-            val atTheFloor = AdminGovernance.memberActions(appGroup(), userHex, floor = 2)
-            assertFalse(ist.civil.compose.ui.view.state.MemberAction.REMOVE_AS_ADMIN in atTheFloor[dana.hex].orEmpty(), "the floor was ignored")
-            assertFalse(ist.civil.compose.ui.view.state.MemberAction.STEP_DOWN in atTheFloor[userHex].orEmpty(), "the floor was ignored for a step-down")
-        } finally {
-            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
-        }
+        val actions = AdminGovernance.memberActions(appGroup(), userHex, floor = 1)
+        assertTrue(ist.civil.compose.ui.view.state.MemberAction.REMOVE_AS_ADMIN in actions[dana.hex].orEmpty())
+        assertTrue(ist.civil.compose.ui.view.state.MemberAction.STEP_DOWN in actions[userHex].orEmpty(), "an admin's own row offered no step-down")
+        val atTheFloor = AdminGovernance.memberActions(appGroup(), userHex, floor = 2)
+        assertFalse(ist.civil.compose.ui.view.state.MemberAction.REMOVE_AS_ADMIN in atTheFloor[dana.hex].orEmpty(), "the floor was ignored")
+        assertFalse(ist.civil.compose.ui.view.state.MemberAction.STEP_DOWN in atTheFloor[userHex].orEmpty(), "the floor was ignored for a step-down")
     }
 
     @Test
@@ -536,19 +531,14 @@ class GovernanceGateJvmTest {
     fun `the admin whose it is to propose a step-down takes the request up`() = runBlocking {
         governedRoom()
         appIsAdmin()
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
-        try {
-            danaSays(PromotionEvents.STEP_DOWN, "", PromotionEvents.stepDownTags(roomId))
+        danaSays(PromotionEvents.STEP_DOWN, "", PromotionEvents.stepDownTags(roomId))
 
-            // Dana's request reaches `demote` on this device, which is the one to
-            // propose it. This room has two admins under a floor of two, so the
-            // demotion is refused there and the room says why; the request is used.
-            assertEquals(0, PromotionManager.followStepDowns(db, userHex))
-            assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).any { "as they asked" in it.content && "at least 2 admins" in it.content })
-            assertTrue(db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.STEP_DOWN)).isEmpty(), "the request was kept")
-        } finally {
-            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
-        }
+        // Dana's request reaches `demote` on this device, which is the one to
+        // propose it. This room has two admins under a floor of two, so the
+        // demotion is refused there and the room says why; the request is used.
+        assertEquals(0, PromotionManager.followStepDowns(db, userHex))
+        assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).any { "as they asked" in it.content && "at least 2 admins" in it.content })
+        assertTrue(db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.STEP_DOWN)).isEmpty(), "the request was kept")
     }
 
     @Test
@@ -673,27 +663,22 @@ class GovernanceGateJvmTest {
         appIsAdmin()
         erinAddedSigned()
         roomKeyHeldBy(listOf(dana.hex, userHex))
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
-        try {
-            val refused = assertFailsWith<IllegalStateException> { PromotionManager.offer(db, room(), userHex, erin.hex) }
-            assertTrue("Rotate the group's shares once" in refused.message.orEmpty(), refused.message)
-            assertTrue(db.shareRefreshDao().getSessionsForKey(ceremonyId).isEmpty())
+        val refused = assertFailsWith<IllegalStateException> { PromotionManager.offer(db, room(), userHex, erin.hex) }
+        assertTrue("Rotate the group's shares once" in refused.message.orEmpty(), refused.message)
+        assertTrue(db.shareRefreshDao().getSessionsForKey(ceremonyId).isEmpty())
 
-            PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
-            val rotation = db.shareRefreshDao().getSessionsForKey(ceremonyId).single()
-            assertEquals(0, rotation.baseGeneration)
-            assertEquals(emptyMap(), rotation.withheldStandings(), "the rotation before a promotion left someone out")
-            assertEquals(listOf(erin.hex), db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.OFFER))
-                .map { PromotionEvents.value(it.tags, PromotionEvents.TARGET_TAG) })
+        PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
+        val rotation = db.shareRefreshDao().getSessionsForKey(ceremonyId).single()
+        assertEquals(0, rotation.baseGeneration)
+        assertEquals(emptyMap(), rotation.withheldStandings(), "the rotation before a promotion left someone out")
+        assertEquals(listOf(erin.hex), db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.OFFER))
+            .map { PromotionEvents.value(it.tags, PromotionEvents.TARGET_TAG) })
 
-            // Another offer meanwhile waits on that rotation like any other change.
-            assertEquals(
-                AdminGovernance.ROTATION_PENDING_REFUSAL,
-                assertFailsWith<IllegalStateException> { PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!) }.message,
-            )
-        } finally {
-            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
-        }
+        // Another offer meanwhile waits on that rotation like any other change.
+        assertEquals(
+            AdminGovernance.ROTATION_PENDING_REFUSAL,
+            assertFailsWith<IllegalStateException> { PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!) }.message,
+        )
     }
 
     /** Phase 6: an accepted first promotion waits for its rotation, and ends out loud, once, if the rotation does not finish. */
@@ -703,22 +688,17 @@ class GovernanceGateJvmTest {
         appIsAdmin()
         erinAddedSigned()
         roomKeyHeldBy(listOf(dana.hex, userHex))
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
-        try {
-            PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
-            val offer = db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.OFFER)).single()
-            assertFalse(PromotionManager.readyToPropose(db, room(), userHex, offer), "proposed while its rotation ran")
-            assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).isEmpty())
+        PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
+        val offer = db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.OFFER)).single()
+        assertFalse(PromotionManager.readyToPropose(db, room(), userHex, offer), "proposed while its rotation ran")
+        assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).isEmpty())
 
-            val rotation = db.shareRefreshDao().getSessionsForKey(ceremonyId).single()
-            ShareRefreshManager.abandon(db, room(), rotation.id)
-            assertFalse(PromotionManager.readyToPropose(db, room(), userHex, offer))
-            assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).single().content.startsWith("Couldn't make Erin an admin"))
-            assertTrue(db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.OFFER)).isEmpty(), "the offer stayed")
-            assertTrue(PromotionManager.acceptedOffers(db, userHex).isEmpty())
-        } finally {
-            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
-        }
+        val rotation = db.shareRefreshDao().getSessionsForKey(ceremonyId).single()
+        ShareRefreshManager.abandon(db, room(), rotation.id)
+        assertFalse(PromotionManager.readyToPropose(db, room(), userHex, offer))
+        assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).single().content.startsWith("Couldn't make Erin an admin"))
+        assertTrue(db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.OFFER)).isEmpty(), "the offer stayed")
+        assertTrue(PromotionManager.acceptedOffers(db, userHex).isEmpty())
     }
 
     /** H5: a step-down request that arrives during a rotation waits for it, and is taken up after. */
@@ -728,22 +708,17 @@ class GovernanceGateJvmTest {
         appIsAdmin()
         roomKeyHeldBy(listOf(dana.hex, userHex))
         val rotation = rotationRunning()
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
-        try {
-            danaSays(PromotionEvents.STEP_DOWN, "", PromotionEvents.stepDownTags(roomId))
-            assertEquals(0, PromotionManager.followStepDowns(db, userHex))
-            assertEquals(1, db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.STEP_DOWN)).size, "the request was used up")
-            assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).isEmpty())
+        danaSays(PromotionEvents.STEP_DOWN, "", PromotionEvents.stepDownTags(roomId))
+        assertEquals(0, PromotionManager.followStepDowns(db, userHex))
+        assertEquals(1, db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.STEP_DOWN)).size, "the request was used up")
+        assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).isEmpty())
 
-            // The rotation ends; the next pass takes the request up. This room is at its
-            // floor, so the demotion is refused there, out loud, and the request is used.
-            db.shareRefreshDao().upsert(rotation.copy(stage = ist.civil.compose.database.model.types.ShareRefreshStage.FAILED))
-            PromotionManager.followStepDowns(db, userHex)
-            assertTrue(db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.STEP_DOWN)).isEmpty())
-            assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).any { "as they asked" in it.content })
-        } finally {
-            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
-        }
+        // The rotation ends; the next pass takes the request up. This room is at its
+        // floor, so the demotion is refused there, out loud, and the request is used.
+        db.shareRefreshDao().upsert(rotation.copy(stage = ist.civil.compose.database.model.types.ShareRefreshStage.FAILED))
+        PromotionManager.followStepDowns(db, userHex)
+        assertTrue(db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.STEP_DOWN)).isEmpty())
+        assertTrue(lines(ChatMessage.TYPE_CHANGE_NOT_APPLIED).any { "as they asked" in it.content })
     }
 
     /** H1, from the admin side: a demotion is not proposed while the shares are being rotated. */
@@ -769,21 +744,16 @@ class GovernanceGateJvmTest {
         erinAddedSigned()
         roomKeyHeldBy(listOf(dana.hex, userHex))
         rotationRunning()
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
-        try {
-            assertEquals(AdminGovernance.ROTATION_PENDING_REFUSAL, assertFailsWith<IllegalStateException> { PromotionManager.offer(db, room(), userHex, erin.hex) }.message)
-            assertEquals(AdminGovernance.ROTATION_PENDING_REFUSAL, assertFailsWith<IllegalStateException> { PromotionManager.requestStepDown(db, room(), userHex) }.message)
-            assertTrue(db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.OFFER, PromotionEvents.STEP_DOWN)).isEmpty())
+        assertEquals(AdminGovernance.ROTATION_PENDING_REFUSAL, assertFailsWith<IllegalStateException> { PromotionManager.offer(db, room(), userHex, erin.hex) }.message)
+        assertEquals(AdminGovernance.ROTATION_PENDING_REFUSAL, assertFailsWith<IllegalStateException> { PromotionManager.requestStepDown(db, room(), userHex) }.message)
+        assertTrue(db.marmotInnerEventDao().getByChatRoomAndKinds(roomId, listOf(PromotionEvents.OFFER, PromotionEvents.STEP_DOWN)).isEmpty())
 
-            // The member rows say why, with the share holders' removal held and nobody else's.
-            val options = chatRepository.memberActionOptions(room())
-            val rotating = options.getValue(dana.hex).first { it.action == ist.civil.compose.ui.view.state.MemberAction.REMOVE_AS_ADMIN }.blockers
-            assertTrue(rotating.any { it is ist.civil.compose.ui.view.state.MemberActionBlocker.RotationPending }, rotating.toString())
-            val erinRemoval = options.getValue(erin.hex).first { it.action == ist.civil.compose.ui.view.state.MemberAction.REMOVE_FROM_GROUP }.blockers
-            assertTrue(erinRemoval.none { it is ist.civil.compose.ui.view.state.MemberActionBlocker.RotationPending }, erinRemoval.toString())
-        } finally {
-            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
-        }
+        // The member rows say why, with the share holders' removal held and nobody else's.
+        val options = chatRepository.memberActionOptions(room())
+        val rotating = options.getValue(dana.hex).first { it.action == ist.civil.compose.ui.view.state.MemberAction.REMOVE_AS_ADMIN }.blockers
+        assertTrue(rotating.any { it is ist.civil.compose.ui.view.state.MemberActionBlocker.RotationPending }, rotating.toString())
+        val erinRemoval = options.getValue(erin.hex).first { it.action == ist.civil.compose.ui.view.state.MemberAction.REMOVE_FROM_GROUP }.blockers
+        assertTrue(erinRemoval.none { it is ist.civil.compose.ui.view.state.MemberActionBlocker.RotationPending }, erinRemoval.toString())
     }
 
     /** A6: only a change that moves who holds a share waits on a rotation. */
@@ -1150,39 +1120,34 @@ class GovernanceGateJvmTest {
                 publicSharesHash = ShareGenerations.publicSharesHash(gen1.publicShareList()!!),
             )
         )
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
-        try {
-            val offerId = PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
-            val erinHost = "02" + KeyPair().pubKey.toHexKey()
-            val accept = ist.civil.compose.database.model.MarmotInnerEvent(
-                id = "ac".repeat(32),
-                publicKey = erin.hex,
-                kind = PromotionEvents.ACCEPT,
-                createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_010),
-                tags = PromotionEvents.acceptTags(roomId, offerId, erinHost),
-                content = "",
-                chatRoomId = roomId,
-            )
-            db.marmotInnerEventDao().upsert(accept)
-            val offer = assertNotNull(db.marmotInnerEventDao().getById(offerId))
+        val offerId = PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
+        val erinHost = "02" + KeyPair().pubKey.toHexKey()
+        val accept = ist.civil.compose.database.model.MarmotInnerEvent(
+            id = "ac".repeat(32),
+            publicKey = erin.hex,
+            kind = PromotionEvents.ACCEPT,
+            createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_010),
+            tags = PromotionEvents.acceptTags(roomId, offerId, erinHost),
+            content = "",
+            chatRoomId = roomId,
+        )
+        db.marmotInnerEventDao().upsert(accept)
+        val offer = assertNotNull(db.marmotInnerEventDao().getById(offerId))
 
-            // Remove Erin before the accepted offer is proposed (TOCTOU window).
-            val erinLeaf = dana.manager.getGroup(routingId)!!.members().first { (_, leaf) ->
-                (leaf.credential as com.vitorpamplona.mls.tree.Credential.Basic).identity.toHexKey() == erin.hex
-            }.first
-            val removeErin = dana.manager.stageRemoveMember(routingId, erinLeaf)
-            danaCarries(statement(commitEvent(removeErin.result), GovernanceChange(removes = setOf(erin.hex)), appGroup().epoch))
-            dana.manager.installState(routingId, removeErin.pendingState)
-            assertFalse(erin.hex in appGroup().currentMemberIdentities())
+        // Remove Erin before the accepted offer is proposed (TOCTOU window).
+        val erinLeaf = dana.manager.getGroup(routingId)!!.members().first { (_, leaf) ->
+            (leaf.credential as com.vitorpamplona.mls.tree.Credential.Basic).identity.toHexKey() == erin.hex
+        }.first
+        val removeErin = dana.manager.stageRemoveMember(routingId, erinLeaf)
+        danaCarries(statement(commitEvent(removeErin.result), GovernanceChange(removes = setOf(erin.hex)), appGroup().epoch))
+        dana.manager.installState(routingId, removeErin.pendingState)
+        assertFalse(erin.hex in appGroup().currentMemberIdentities())
 
-            // Both readyToPropose and direct propose must reject the departed target.
-            assertFalse(PromotionManager.readyToPropose(db, room(), userHex, offer), "readyToPropose accepted departed member")
-            assertEquals(null, db.marmotInnerEventDao().getById(offerId), "stale offer was not cleaned up")
-            assertFailsWith<IllegalStateException> {
-                PromotionManager.propose(db, room(), userHex, offer, accept)
-            }
-        } finally {
-            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
+        // Both readyToPropose and direct propose must reject the departed target.
+        assertFalse(PromotionManager.readyToPropose(db, room(), userHex, offer), "readyToPropose accepted departed member")
+        assertEquals(null, db.marmotInnerEventDao().getById(offerId), "stale offer was not cleaned up")
+        assertFailsWith<IllegalStateException> {
+            PromotionManager.propose(db, room(), userHex, offer, accept)
         }
     }
 
@@ -1223,67 +1188,62 @@ class GovernanceGateJvmTest {
                 publicSharesHash = ShareGenerations.publicSharesHash(gen1.publicShareList()!!),
             )
         )
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
-        try {
-            suspend fun erinJoinedEpoch(): Long =
-                room().localParticipants.first { it.participant.participantPublicKey == erin.hex }.participant.joinedEpoch!!
-            val initialOfferEpoch = appGroup().epoch
-            val initialIncarnation = assertNotNull(PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
-            val offerId = PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
-            val erinHost = "02" + KeyPair().pubKey.toHexKey()
-            val accept = ist.civil.compose.database.model.MarmotInnerEvent(
-                id = "ae".repeat(32),
-                publicKey = erin.hex,
-                kind = PromotionEvents.ACCEPT,
-                createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_010),
-                tags = PromotionEvents.acceptTags(
-                    roomId,
-                    offerId,
-                    erinHost,
-                    memberIncarnation = initialIncarnation,
-                    offerEpoch = initialOfferEpoch,
-                ),
-                content = "",
-                chatRoomId = roomId,
-            )
-            db.marmotInnerEventDao().upsert(accept)
-            val offer = assertNotNull(db.marmotInnerEventDao().getById(offerId))
-            assertEquals(initialIncarnation, PromotionEvents.value(offer.tags, PromotionEvents.MEMBER_INCARNATION_TAG))
+        suspend fun erinJoinedEpoch(): Long =
+            room().localParticipants.first { it.participant.participantPublicKey == erin.hex }.participant.joinedEpoch!!
+        val initialOfferEpoch = appGroup().epoch
+        val initialIncarnation = assertNotNull(PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
+        val offerId = PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
+        val erinHost = "02" + KeyPair().pubKey.toHexKey()
+        val accept = ist.civil.compose.database.model.MarmotInnerEvent(
+            id = "ae".repeat(32),
+            publicKey = erin.hex,
+            kind = PromotionEvents.ACCEPT,
+            createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_010),
+            tags = PromotionEvents.acceptTags(
+                roomId,
+                offerId,
+                erinHost,
+                memberIncarnation = initialIncarnation,
+                offerEpoch = initialOfferEpoch,
+            ),
+            content = "",
+            chatRoomId = roomId,
+        )
+        db.marmotInnerEventDao().upsert(accept)
+        val offer = assertNotNull(db.marmotInnerEventDao().getById(offerId))
+        assertEquals(initialIncarnation, PromotionEvents.value(offer.tags, PromotionEvents.MEMBER_INCARNATION_TAG))
 
-            // 1. Remove Erin: Layer 2 must immediately invalidate pending OFFER and ACCEPT rows.
-            val erinLeaf = dana.manager.getGroup(routingId)!!.members().first { (_, leaf) ->
-                (leaf.credential as com.vitorpamplona.mls.tree.Credential.Basic).identity.toHexKey() == erin.hex
-            }.first
-            val removeErin = dana.manager.stageRemoveMember(routingId, erinLeaf)
-            val removalStatement = statement(commitEvent(removeErin.result), GovernanceChange(removes = setOf(erin.hex)), appGroup().epoch)
-            danaCarries(removalStatement)
-            dana.manager.installState(routingId, removeErin.pendingState)
-            // Erin must process the removal before the re-add Welcome. Current marmot-kmp
-            // correctly refuses a Welcome that would replace a still-live membership.
-            erin.inbound.processGroupEvent(assertNotNull(ist.civil.compose.nostr.frost.GovernanceEvents.innerCommitOf(removalStatement)))
-            assertFalse(erin.hex in appGroup().currentMemberIdentities())
-            assertEquals(null, db.marmotInnerEventDao().getById(offerId), "Removing member must delete pending OFFER")
-            assertEquals(null, db.marmotInnerEventDao().getById(accept.id), "Removing member must delete pending ACCEPT")
+        // 1. Remove Erin: Layer 2 must immediately invalidate pending OFFER and ACCEPT rows.
+        val erinLeaf = dana.manager.getGroup(routingId)!!.members().first { (_, leaf) ->
+            (leaf.credential as com.vitorpamplona.mls.tree.Credential.Basic).identity.toHexKey() == erin.hex
+        }.first
+        val removeErin = dana.manager.stageRemoveMember(routingId, erinLeaf)
+        val removalStatement = statement(commitEvent(removeErin.result), GovernanceChange(removes = setOf(erin.hex)), appGroup().epoch)
+        danaCarries(removalStatement)
+        dana.manager.installState(routingId, removeErin.pendingState)
+        // Erin must process the removal before the re-add Welcome. Current marmot-kmp
+        // correctly refuses a Welcome that would replace a still-live membership.
+        erin.inbound.processGroupEvent(assertNotNull(ist.civil.compose.nostr.frost.GovernanceEvents.innerCommitOf(removalStatement)))
+        assertFalse(erin.hex in appGroup().currentMemberIdentities())
+        assertEquals(null, db.marmotInnerEventDao().getById(offerId), "Removing member must delete pending OFFER")
+        assertEquals(null, db.marmotInnerEventDao().getById(accept.id), "Removing member must delete pending ACCEPT")
 
-            // 2. Re-add Erin with a fresh KeyPackage: Erin is a member again, with a new MLS leaf incarnation.
-            erinAddedSigned()
-            val newIncarnation = assertNotNull(PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
-            assertTrue(newIncarnation != initialIncarnation, "Re-added member must have a distinct MLS leaf incarnation")
+        // 2. Re-add Erin with a fresh KeyPackage: Erin is a member again, with a new MLS leaf incarnation.
+        erinAddedSigned()
+        val newIncarnation = assertNotNull(PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
+        assertTrue(newIncarnation != initialIncarnation, "Re-added member must have a distinct MLS leaf incarnation")
 
-            // 3. Even if the old pre-removal OFFER/ACCEPT are replayed or survived a missed removal commit,
-            //    Layer 1 incarnation binding must reject them everywhere.
-            db.marmotInnerEventDao().upsert(offer)
-            db.marmotInnerEventDao().upsert(accept)
-            assertTrue(PromotionManager.acceptedOffers(db, userHex).isEmpty(), "acceptedOffers must ignore stale incarnation offer")
-            assertEquals(null, PromotionManager.pendingOffer(db, roomId, erin.hex), "pendingOffer must ignore stale incarnation offer")
-            assertFalse(PromotionManager.readyToPropose(db, room(), userHex, offer), "readyToPropose must reject stale incarnation offer")
-            assertEquals(null, db.marmotInnerEventDao().getById(offerId), "readyToPropose must delete stale OFFER")
-            assertEquals(null, db.marmotInnerEventDao().getById(accept.id), "readyToPropose must delete stale ACCEPT")
-            assertFailsWith<IllegalStateException> {
-                PromotionManager.propose(db, room(), userHex, offer, accept)
-            }
-        } finally {
-            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
+        // 3. Even if the old pre-removal OFFER/ACCEPT are replayed or survived a missed removal commit,
+        //    Layer 1 incarnation binding must reject them everywhere.
+        db.marmotInnerEventDao().upsert(offer)
+        db.marmotInnerEventDao().upsert(accept)
+        assertTrue(PromotionManager.acceptedOffers(db, userHex).isEmpty(), "acceptedOffers must ignore stale incarnation offer")
+        assertEquals(null, PromotionManager.pendingOffer(db, roomId, erin.hex), "pendingOffer must ignore stale incarnation offer")
+        assertFalse(PromotionManager.readyToPropose(db, room(), userHex, offer), "readyToPropose must reject stale incarnation offer")
+        assertEquals(null, db.marmotInnerEventDao().getById(offerId), "readyToPropose must delete stale OFFER")
+        assertEquals(null, db.marmotInnerEventDao().getById(accept.id), "readyToPropose must delete stale ACCEPT")
+        assertFailsWith<IllegalStateException> {
+            PromotionManager.propose(db, room(), userHex, offer, accept)
         }
     }
 
@@ -1323,239 +1283,234 @@ class GovernanceGateJvmTest {
                 publicSharesHash = ShareGenerations.publicSharesHash(gen1.publicShareList()!!),
             )
         )
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
-        try {
-            suspend fun erinJoinedEpoch(): Long =
-                room().localParticipants.first { it.participant.participantPublicKey == erin.hex }.participant.joinedEpoch!!
-            val initialEpoch = appGroup().epoch
-            val initialIncarnation = assertNotNull(PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
-            assertTrue(initialIncarnation.startsWith("v3:"), "Incarnation must use joinedEpoch-bound v3 format")
+        suspend fun erinJoinedEpoch(): Long =
+            room().localParticipants.first { it.participant.participantPublicKey == erin.hex }.participant.joinedEpoch!!
+        val initialEpoch = appGroup().epoch
+        val initialIncarnation = assertNotNull(PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
+        assertTrue(initialIncarnation.startsWith("v3:"), "Incarnation must use joinedEpoch-bound v3 format")
 
-            val offerId = PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
-            val offer = assertNotNull(db.marmotInnerEventDao().getById(offerId))
-            assertEquals(initialEpoch.toString(), PromotionEvents.value(offer.tags, PromotionEvents.OFFER_EPOCH_TAG))
+        val offerId = PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
+        val offer = assertNotNull(db.marmotInnerEventDao().getById(offerId))
+        assertEquals(initialEpoch.toString(), PromotionEvents.value(offer.tags, PromotionEvents.OFFER_EPOCH_TAG))
 
-            // 1. Legacy tagless ACCEPT (missing member_incarnation) and missing/malformed offer_epoch ACCEPT must be rejected.
-            val erinHost = "02" + KeyPair().pubKey.toHexKey()
-            val taglessAccept = ist.civil.compose.database.model.MarmotInnerEvent(
-                id = "b1".repeat(32),
-                publicKey = erin.hex,
-                kind = PromotionEvents.ACCEPT,
-                createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_010),
-                tags = PromotionEvents.acceptTags(roomId, offerId, erinHost, memberIncarnation = null),
-                content = "",
-                chatRoomId = roomId,
-            )
-            db.marmotInnerEventDao().upsert(taglessAccept)
-            assertTrue(
-                PromotionManager.acceptedOffers(db, userHex).isEmpty(),
-                "acceptedOffers must reject tagless ACCEPT without member_incarnation",
-            )
-            assertFailsWith<IllegalStateException> {
-                PromotionManager.propose(db, room(), userHex, offer, taglessAccept)
-            }
-            db.marmotInnerEventDao().deleteById(taglessAccept.id)
+        // 1. Legacy tagless ACCEPT (missing member_incarnation) and missing/malformed offer_epoch ACCEPT must be rejected.
+        val erinHost = "02" + KeyPair().pubKey.toHexKey()
+        val taglessAccept = ist.civil.compose.database.model.MarmotInnerEvent(
+            id = "b1".repeat(32),
+            publicKey = erin.hex,
+            kind = PromotionEvents.ACCEPT,
+            createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_010),
+            tags = PromotionEvents.acceptTags(roomId, offerId, erinHost, memberIncarnation = null),
+            content = "",
+            chatRoomId = roomId,
+        )
+        db.marmotInnerEventDao().upsert(taglessAccept)
+        assertTrue(
+            PromotionManager.acceptedOffers(db, userHex).isEmpty(),
+            "acceptedOffers must reject tagless ACCEPT without member_incarnation",
+        )
+        assertFailsWith<IllegalStateException> {
+            PromotionManager.propose(db, room(), userHex, offer, taglessAccept)
+        }
+        db.marmotInnerEventDao().deleteById(taglessAccept.id)
 
-            val missingEpochAccept = ist.civil.compose.database.model.MarmotInnerEvent(
-                id = "b3".repeat(32),
-                publicKey = erin.hex,
-                kind = PromotionEvents.ACCEPT,
-                createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_010),
-                tags = PromotionEvents.acceptTags(roomId, offerId, erinHost, memberIncarnation = initialIncarnation, offerEpoch = null),
-                content = "",
-                chatRoomId = roomId,
-            )
-            db.marmotInnerEventDao().upsert(missingEpochAccept)
-            assertTrue(
-                PromotionManager.acceptedOffers(db, userHex).isEmpty(),
-                "acceptedOffers must reject ACCEPT missing offer_epoch when offer carries one",
-            )
-            assertFailsWith<IllegalStateException> {
-                PromotionManager.propose(db, room(), userHex, offer, missingEpochAccept)
-            }
-            db.marmotInnerEventDao().deleteById(missingEpochAccept.id)
+        val missingEpochAccept = ist.civil.compose.database.model.MarmotInnerEvent(
+            id = "b3".repeat(32),
+            publicKey = erin.hex,
+            kind = PromotionEvents.ACCEPT,
+            createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_010),
+            tags = PromotionEvents.acceptTags(roomId, offerId, erinHost, memberIncarnation = initialIncarnation, offerEpoch = null),
+            content = "",
+            chatRoomId = roomId,
+        )
+        db.marmotInnerEventDao().upsert(missingEpochAccept)
+        assertTrue(
+            PromotionManager.acceptedOffers(db, userHex).isEmpty(),
+            "acceptedOffers must reject ACCEPT missing offer_epoch when offer carries one",
+        )
+        assertFailsWith<IllegalStateException> {
+            PromotionManager.propose(db, room(), userHex, offer, missingEpochAccept)
+        }
+        db.marmotInnerEventDao().deleteById(missingEpochAccept.id)
 
-            val malformedEpochAccept = ist.civil.compose.database.model.MarmotInnerEvent(
-                id = "b4".repeat(32),
-                publicKey = erin.hex,
-                kind = PromotionEvents.ACCEPT,
-                createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_010),
-                tags = PromotionEvents.acceptTags(roomId, offerId, erinHost, memberIncarnation = initialIncarnation) +
-                    arrayOf(arrayOf(PromotionEvents.OFFER_EPOCH_TAG, "not-a-number")),
-                content = "",
-                chatRoomId = roomId,
-            )
-            db.marmotInnerEventDao().upsert(malformedEpochAccept)
-            assertTrue(
-                PromotionManager.acceptedOffers(db, userHex).isEmpty(),
-                "acceptedOffers must reject ACCEPT with malformed offer_epoch",
-            )
-            assertFailsWith<IllegalStateException> {
-                PromotionManager.propose(db, room(), userHex, offer, malformedEpochAccept)
-            }
-            db.marmotInnerEventDao().deleteById(malformedEpochAccept.id)
+        val malformedEpochAccept = ist.civil.compose.database.model.MarmotInnerEvent(
+            id = "b4".repeat(32),
+            publicKey = erin.hex,
+            kind = PromotionEvents.ACCEPT,
+            createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_010),
+            tags = PromotionEvents.acceptTags(roomId, offerId, erinHost, memberIncarnation = initialIncarnation) +
+                arrayOf(arrayOf(PromotionEvents.OFFER_EPOCH_TAG, "not-a-number")),
+            content = "",
+            chatRoomId = roomId,
+        )
+        db.marmotInnerEventDao().upsert(malformedEpochAccept)
+        assertTrue(
+            PromotionManager.acceptedOffers(db, userHex).isEmpty(),
+            "acceptedOffers must reject ACCEPT with malformed offer_epoch",
+        )
+        assertFailsWith<IllegalStateException> {
+            PromotionManager.propose(db, room(), userHex, offer, malformedEpochAccept)
+        }
+        db.marmotInnerEventDao().deleteById(malformedEpochAccept.id)
 
-            // 2. Valid ACCEPT survives an unrelated own-key-update commit authored by Erin
-            //    (LeafNodeSource.COMMIT rotates Erin's HPKE encryption key, NOT her membership).
-            val matchingAccept = ist.civil.compose.database.model.MarmotInnerEvent(
-                id = "b2".repeat(32),
-                publicKey = erin.hex,
-                kind = PromotionEvents.ACCEPT,
-                createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_011),
-                tags = PromotionEvents.acceptTags(
-                    roomId,
-                    offerId,
-                    erinHost,
-                    memberIncarnation = initialIncarnation,
-                    offerEpoch = initialEpoch,
-                ),
-                content = "",
-                chatRoomId = roomId,
-            )
-            db.marmotInnerEventDao().upsert(matchingAccept)
-            assertEquals(1, PromotionManager.acceptedOffers(db, userHex).size)
+        // 2. Valid ACCEPT survives an unrelated own-key-update commit authored by Erin
+        //    (LeafNodeSource.COMMIT rotates Erin's HPKE encryption key, NOT her membership).
+        val matchingAccept = ist.civil.compose.database.model.MarmotInnerEvent(
+            id = "b2".repeat(32),
+            publicKey = erin.hex,
+            kind = PromotionEvents.ACCEPT,
+            createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_011),
+            tags = PromotionEvents.acceptTags(
+                roomId,
+                offerId,
+                erinHost,
+                memberIncarnation = initialIncarnation,
+                offerEpoch = initialEpoch,
+            ),
+            content = "",
+            chatRoomId = roomId,
+        )
+        db.marmotInnerEventDao().upsert(matchingAccept)
+        assertEquals(1, PromotionManager.acceptedOffers(db, userHex).size)
 
-            val erinUpdateEpoch = appGroup().epoch
-            val erinSelfUpdate = erin.manager.stageCommit(routingId)
-            val erinSelfCommitEvent = erin.outbound.buildCommitEvent(
-                routingId,
-                erinSelfUpdate.result.framedCommitBytes,
-                erinSelfUpdate.result.preCommitExporterSecret,
-            ).signedEvent
-            val erinPayload = MarmotAppEvent.build(
-                pubKey = erin.hex,
-                kind = OwnCommitEvent.KIND,
-                content = erinSelfCommitEvent.toJson(),
-                createdAt = 1_700_000_012,
-                tags = OwnCommitEvent.assembleTags(roomId, erinUpdateEpoch),
-            ).encodeToPayload()
-            val erinWrappedEvent = erin.outbound.buildGroupEventFromBytes(routingId, erinPayload).signedEvent
-            dana.inbound.processGroupEvent(erinWrappedEvent)
-            MarmotStandIn.storeInApp(db, user, erinWrappedEvent)
-            erin.manager.installState(routingId, erinSelfUpdate.pendingState)
-            dana.inbound.processGroupEvent(erinSelfCommitEvent)
-            assertEquals(erinUpdateEpoch + 1, appGroup().epoch, "Erin's own key update must land")
-            assertEquals(
-                initialIncarnation,
-                PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()),
-                "Committer own-leaf HPKE update must not break stable memberIncarnation",
-            )
-            assertEquals(
-                1,
-                PromotionManager.acceptedOffers(db, userHex).size,
-                "Legitimate pending promotion must survive target's unrelated own-key-update commit",
-            )
+        val erinUpdateEpoch = appGroup().epoch
+        val erinSelfUpdate = erin.manager.stageCommit(routingId)
+        val erinSelfCommitEvent = erin.outbound.buildCommitEvent(
+            routingId,
+            erinSelfUpdate.result.framedCommitBytes,
+            erinSelfUpdate.result.preCommitExporterSecret,
+        ).signedEvent
+        val erinPayload = MarmotAppEvent.build(
+            pubKey = erin.hex,
+            kind = OwnCommitEvent.KIND,
+            content = erinSelfCommitEvent.toJson(),
+            createdAt = 1_700_000_012,
+            tags = OwnCommitEvent.assembleTags(roomId, erinUpdateEpoch),
+        ).encodeToPayload()
+        val erinWrappedEvent = erin.outbound.buildGroupEventFromBytes(routingId, erinPayload).signedEvent
+        dana.inbound.processGroupEvent(erinWrappedEvent)
+        MarmotStandIn.storeInApp(db, user, erinWrappedEvent)
+        erin.manager.installState(routingId, erinSelfUpdate.pendingState)
+        dana.inbound.processGroupEvent(erinSelfCommitEvent)
+        assertEquals(erinUpdateEpoch + 1, appGroup().epoch, "Erin's own key update must land")
+        assertEquals(
+            initialIncarnation,
+            PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()),
+            "Committer own-leaf HPKE update must not break stable memberIncarnation",
+        )
+        assertEquals(
+            1,
+            PromotionManager.acceptedOffers(db, userHex).size,
+            "Legitimate pending promotion must survive target's unrelated own-key-update commit",
+        )
 
-            // 3. Same-commit Remove(Erin) + Add(Erin):
-            //    production commitMembershipDelta + processGroupMembershipChanges must detect the
-            //    Remove+Add pair on both local and inbound paths, bump joinedEpoch, and delete pending consent.
-            val erinLeaf = dana.manager.getGroup(routingId)!!.members().first { (_, leaf) ->
-                (leaf.credential as com.vitorpamplona.mls.tree.Credential.Basic).identity.toHexKey() == erin.hex
-            }.first
-            val sameCommitEpoch = appGroup().epoch
-            val danaPriorState = dana.manager.getGroup(routingId)!!.saveState()
-            val erinReaddBundle = erin.makeBundle()
-            val preparedSameCommit = GovernanceManager.prepare(dana.manager.getGroup(routingId)!!, routingId) { copy ->
-                copy.proposeRemove(erinLeaf)
-                copy.proposeAdd(erinReaddBundle.keyPackage.toTlsBytes())
-            }
-            // Verify local-commit delta extraction works on Dana's own locally authored commit too (confirmPublished path).
-            val localDelta = GovernanceGate.commitMembershipDelta(
-                priorState = danaPriorState,
-                framedCommitBytes = preparedSameCommit.staged.result.framedCommitBytes,
-            )
-            assertTrue(
-                erin.hex.lowercase() in localDelta,
-                "commitMembershipDelta must detect same-commit Remove+Add on locally authored commit",
-            )
+        // 3. Same-commit Remove(Erin) + Add(Erin):
+        //    production commitMembershipDelta + processGroupMembershipChanges must detect the
+        //    Remove+Add pair on both local and inbound paths, bump joinedEpoch, and delete pending consent.
+        val erinLeaf = dana.manager.getGroup(routingId)!!.members().first { (_, leaf) ->
+            (leaf.credential as com.vitorpamplona.mls.tree.Credential.Basic).identity.toHexKey() == erin.hex
+        }.first
+        val sameCommitEpoch = appGroup().epoch
+        val danaPriorState = dana.manager.getGroup(routingId)!!.saveState()
+        val erinReaddBundle = erin.makeBundle()
+        val preparedSameCommit = GovernanceManager.prepare(dana.manager.getGroup(routingId)!!, routingId) { copy ->
+            copy.proposeRemove(erinLeaf)
+            copy.proposeAdd(erinReaddBundle.keyPackage.toTlsBytes())
+        }
+        // Verify local-commit delta extraction works on Dana's own locally authored commit too (confirmPublished path).
+        val localDelta = GovernanceGate.commitMembershipDelta(
+            priorState = danaPriorState,
+            framedCommitBytes = preparedSameCommit.staged.result.framedCommitBytes,
+        )
+        assertTrue(
+            erin.hex.lowercase() in localDelta,
+            "commitMembershipDelta must detect same-commit Remove+Add on locally authored commit",
+        )
 
-            // Deliver via the full production inbound path (NostrDao -> MarmotInboundManager.processGroupMembershipChanges).
-            danaCarries(statement(preparedSameCommit.commitEvent, preparedSameCommit.change, sameCommitEpoch))
-            dana.manager.installState(routingId, preparedSameCommit.staged.pendingState)
-            assertEquals(sameCommitEpoch + 1, appGroup().epoch)
+        // Deliver via the full production inbound path (NostrDao -> MarmotInboundManager.processGroupMembershipChanges).
+        danaCarries(statement(preparedSameCommit.commitEvent, preparedSameCommit.change, sameCommitEpoch))
+        dana.manager.installState(routingId, preparedSameCommit.staged.pendingState)
+        assertEquals(sameCommitEpoch + 1, appGroup().epoch)
 
-            val erinAfter = room().localParticipants.first { it.participant.participantPublicKey == erin.hex }.participant
-            assertEquals(
-                sameCommitEpoch + 1,
-                erinAfter.joinedEpoch,
-                "Production inbound same-commit Remove+Add must advance joinedEpoch",
-            )
-            assertEquals(null, db.marmotInnerEventDao().getById(offerId), "Same-commit Remove+Add must delete pending OFFER")
-            assertEquals(null, db.marmotInnerEventDao().getById(matchingAccept.id), "Same-commit Remove+Add must delete pending ACCEPT")
+        val erinAfter = room().localParticipants.first { it.participant.participantPublicKey == erin.hex }.participant
+        assertEquals(
+            sameCommitEpoch + 1,
+            erinAfter.joinedEpoch,
+            "Production inbound same-commit Remove+Add must advance joinedEpoch",
+        )
+        assertEquals(null, db.marmotInnerEventDao().getById(offerId), "Same-commit Remove+Add must delete pending OFFER")
+        assertEquals(null, db.marmotInnerEventDao().getById(matchingAccept.id), "Same-commit Remove+Add must delete pending ACCEPT")
 
-            // 4. Same-leaf / identical-key collision: create a fresh offer/accept for Erin's current leaf,
-            //    then simulate a Remove+Add commit with byte-identical prior/current leaf incarnation via
-            //    processGroupMembershipChanges(commitMembershipDelta = setOf(erin.hex)). Even when
-            //    memberIncarnation collides identically, joinedEpoch advances and rejects consent replay.
-            val currentEpoch = appGroup().epoch
-            val currentIncarnation = assertNotNull(PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
-            val offer2Id = PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
-            val offer2 = assertNotNull(db.marmotInnerEventDao().getById(offer2Id))
-            val accept2 = ist.civil.compose.database.model.MarmotInnerEvent(
-                id = "b5".repeat(32),
-                publicKey = erin.hex,
-                kind = PromotionEvents.ACCEPT,
-                createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_020),
-                tags = PromotionEvents.acceptTags(
-                    roomId,
-                    offer2Id,
-                    erinHost,
-                    memberIncarnation = currentIncarnation,
-                    offerEpoch = currentEpoch,
-                ),
-                content = "",
-                chatRoomId = roomId,
-            )
-            db.marmotInnerEventDao().upsert(accept2)
-            assertEquals(1, PromotionManager.acceptedOffers(db, userHex).size)
+        // 4. Same-leaf / identical-key collision: create a fresh offer/accept for Erin's current leaf,
+        //    then simulate a Remove+Add commit with byte-identical prior/current leaf incarnation via
+        //    processGroupMembershipChanges(commitMembershipDelta = setOf(erin.hex)). Even when
+        //    memberIncarnation collides identically, joinedEpoch advances and rejects consent replay.
+        val currentEpoch = appGroup().epoch
+        val currentIncarnation = assertNotNull(PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
+        val offer2Id = PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
+        val offer2 = assertNotNull(db.marmotInnerEventDao().getById(offer2Id))
+        val accept2 = ist.civil.compose.database.model.MarmotInnerEvent(
+            id = "b5".repeat(32),
+            publicKey = erin.hex,
+            kind = PromotionEvents.ACCEPT,
+            createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_020),
+            tags = PromotionEvents.acceptTags(
+                roomId,
+                offer2Id,
+                erinHost,
+                memberIncarnation = currentIncarnation,
+                offerEpoch = currentEpoch,
+            ),
+            content = "",
+            chatRoomId = roomId,
+        )
+        db.marmotInnerEventDao().upsert(accept2)
+        assertEquals(1, PromotionManager.acceptedOffers(db, userHex).size)
 
-            // Advance MLS epoch by 1 (keeping Erin's exact same leaf/signature key -> identical incarnation before delta),
-            // and deliver commitMembershipDelta = setOf(erin.hex) through processGroupMembershipChanges.
-            val advanceUpdate = dana.manager.stageCommit(routingId)
-            danaSays(OwnCommitEvent.KIND, commitEvent(advanceUpdate.result).toJson(), OwnCommitEvent.assembleTags(roomId, currentEpoch))
-            dana.manager.installState(routingId, advanceUpdate.pendingState)
-            assertEquals(currentEpoch + 1, appGroup().epoch)
-            assertEquals(currentIncarnation, PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
+        // Advance MLS epoch by 1 (keeping Erin's exact same leaf/signature key -> identical incarnation before delta),
+        // and deliver commitMembershipDelta = setOf(erin.hex) through processGroupMembershipChanges.
+        val advanceUpdate = dana.manager.stageCommit(routingId)
+        danaSays(OwnCommitEvent.KIND, commitEvent(advanceUpdate.result).toJson(), OwnCommitEvent.assembleTags(roomId, currentEpoch))
+        dana.manager.installState(routingId, advanceUpdate.pendingState)
+        assertEquals(currentEpoch + 1, appGroup().epoch)
+        assertEquals(currentIncarnation, PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
 
-            MarmotInboundManager.processGroupMembershipChanges(
-                database = db,
-                localChatRoom = room(),
-                mlsGroup = appGroup(),
-                announceAdditions = false,
-                priorIncarnations = PromotionManager.allMemberIncarnations(appGroup()),
-                commitMembershipDelta = setOf(erin.hex),
-            )
-            assertTrue(
-                PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()) != currentIncarnation,
-                "v3 memberIncarnation must no longer collide across same-leaf/same-key Remove+Add once joinedEpoch advances",
-            )
-            val erinCollidingAfter = room().localParticipants.first { it.participant.participantPublicKey == erin.hex }.participant
-            assertEquals(currentEpoch + 1, erinCollidingAfter.joinedEpoch)
-            assertEquals(null, db.marmotInnerEventDao().getById(offer2Id))
-            assertEquals(null, db.marmotInnerEventDao().getById(accept2.id))
+        MarmotInboundManager.processGroupMembershipChanges(
+            database = db,
+            localChatRoom = room(),
+            mlsGroup = appGroup(),
+            announceAdditions = false,
+            priorIncarnations = PromotionManager.allMemberIncarnations(appGroup()),
+            commitMembershipDelta = setOf(erin.hex),
+        )
+        assertTrue(
+            PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()) != currentIncarnation,
+            "v3 memberIncarnation must no longer collide across same-leaf/same-key Remove+Add once joinedEpoch advances",
+        )
+        val erinCollidingAfter = room().localParticipants.first { it.participant.participantPublicKey == erin.hex }.participant
+        assertEquals(currentEpoch + 1, erinCollidingAfter.joinedEpoch)
+        assertEquals(null, db.marmotInnerEventDao().getById(offer2Id))
+        assertEquals(null, db.marmotInnerEventDao().getById(accept2.id))
 
-            // Even if the old OFFER and ACCEPT are replayed afterward with the colliding leaf incarnation,
-            // joinedEpoch > offer_epoch must reject them everywhere.
-            db.marmotInnerEventDao().upsert(offer2)
-            db.marmotInnerEventDao().upsert(accept2)
-            assertTrue(
-                PromotionManager.acceptedOffers(db, userHex).isEmpty(),
-                "acceptedOffers must reject pre-readd offer when Participant.joinedEpoch > offer_epoch",
-            )
-            assertEquals(
-                null,
-                PromotionManager.pendingOffer(db, roomId, erin.hex),
-                "pendingOffer must reject pre-readd offer even with colliding leaf incarnation",
-            )
-            assertFalse(
-                PromotionManager.readyToPropose(db, room(), userHex, offer2),
-                "readyToPropose must reject pre-readd offer even with colliding leaf incarnation",
-            )
-            assertFailsWith<IllegalStateException> {
-                PromotionManager.propose(db, room(), userHex, offer2, accept2)
-            }
-        } finally {
-            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
+        // Even if the old OFFER and ACCEPT are replayed afterward with the colliding leaf incarnation,
+        // joinedEpoch > offer_epoch must reject them everywhere.
+        db.marmotInnerEventDao().upsert(offer2)
+        db.marmotInnerEventDao().upsert(accept2)
+        assertTrue(
+            PromotionManager.acceptedOffers(db, userHex).isEmpty(),
+            "acceptedOffers must reject pre-readd offer when Participant.joinedEpoch > offer_epoch",
+        )
+        assertEquals(
+            null,
+            PromotionManager.pendingOffer(db, roomId, erin.hex),
+            "pendingOffer must reject pre-readd offer even with colliding leaf incarnation",
+        )
+        assertFalse(
+            PromotionManager.readyToPropose(db, room(), userHex, offer2),
+            "readyToPropose must reject pre-readd offer even with colliding leaf incarnation",
+        )
+        assertFailsWith<IllegalStateException> {
+            PromotionManager.propose(db, room(), userHex, offer2, accept2)
         }
     }
 
@@ -2991,115 +2946,110 @@ class GovernanceGateJvmTest {
             val lowestLeaf = erinLeaves[0]
             assertEquals(erin.manager.getGroup(routingId)!!.leafIndex, lowestLeaf)
 
-            ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
-            try {
-                suspend fun erinJoinedEpoch(): Long =
-                    room().localParticipants.single { it.participant.participantPublicKey == erin.hex }.participant.joinedEpoch!!
-                val initialJoinedEpoch = erinJoinedEpoch()
-                val initialIncarnation = assertNotNull(PromotionManager.memberIncarnation(appGroup(), erin.hex, initialJoinedEpoch))
-                assertTrue(initialIncarnation.startsWith("v3:account:"))
+            suspend fun erinJoinedEpoch(): Long =
+                room().localParticipants.single { it.participant.participantPublicKey == erin.hex }.participant.joinedEpoch!!
+            val initialJoinedEpoch = erinJoinedEpoch()
+            val initialIncarnation = assertNotNull(PromotionManager.memberIncarnation(appGroup(), erin.hex, initialJoinedEpoch))
+            assertTrue(initialIncarnation.startsWith("v3:account:"))
 
-                val offerId = PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
-                assertEquals(offerId, PromotionManager.pendingOffer(db, roomId, erin.hex)?.id)
+            val offerId = PromotionManager.offer(db, room(), userHex, erin.hex, user.privKey!!)
+            assertEquals(offerId, PromotionManager.pendingOffer(db, roomId, erin.hex)?.id)
 
-                // Remove Erin's lowest-index leaf from Erin's second device: unanswered OFFER must stay valid.
-                val erin2Outbound = com.vitorpamplona.marmot.MarmotOutboundProcessor(erin2Manager)
-                val removeLowEpoch = appGroup().epoch
-                val removeLowStaged = erin2Manager.stageRemoveMembers(routingId, listOf(lowestLeaf))
-                val removeLowCommit = erin2Outbound.buildCommitEvent(
-                    routingId,
-                    removeLowStaged.result.framedCommitBytes,
-                    removeLowStaged.result.preCommitExporterSecret,
-                ).signedEvent
-                val removeLowPayload = MarmotAppEvent.build(
+            // Remove Erin's lowest-index leaf from Erin's second device: unanswered OFFER must stay valid.
+            val erin2Outbound = com.vitorpamplona.marmot.MarmotOutboundProcessor(erin2Manager)
+            val removeLowEpoch = appGroup().epoch
+            val removeLowStaged = erin2Manager.stageRemoveMembers(routingId, listOf(lowestLeaf))
+            val removeLowCommit = erin2Outbound.buildCommitEvent(
+                routingId,
+                removeLowStaged.result.framedCommitBytes,
+                removeLowStaged.result.preCommitExporterSecret,
+            ).signedEvent
+            val removeLowPayload = MarmotAppEvent.build(
+                pubKey = erin.hex,
+                kind = OwnCommitEvent.KIND,
+                content = removeLowCommit.toJson(),
+                createdAt = 1_700_000_021,
+                tags = OwnCommitEvent.assembleTags(roomId, removeLowEpoch),
+            ).encodeToPayload()
+            val removeLowCarrier = erin2Outbound.buildGroupEventFromBytes(routingId, removeLowPayload).signedEvent
+            dana.inbound.processGroupEvent(removeLowCarrier)
+            MarmotStandIn.storeInApp(db, user, removeLowCarrier)
+            erin2Manager.installState(routingId, removeLowStaged.pendingState)
+            dana.inbound.processGroupEvent(removeLowCommit)
+
+            assertEquals(initialJoinedEpoch, erinJoinedEpoch())
+            assertEquals(initialIncarnation, PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
+            assertEquals(offerId, PromotionManager.pendingOffer(db, roomId, erin.hex)?.id)
+
+            // Add a third device for Erin, record ACCEPT consent, then remove Erin's new lowest-index leaf:
+            // ACCEPT consent MUST also remain valid across lowest-leaf removal.
+            val erinHost = "02" + KeyPair().pubKey.toHexKey()
+            db.marmotInnerEventDao().upsert(
+                ist.civil.compose.database.model.MarmotInnerEvent(
+                    id = "c1".repeat(32),
+                    publicKey = erin.hex,
+                    kind = PromotionEvents.ACCEPT,
+                    createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_022),
+                    tags = PromotionEvents.acceptTags(
+                        roomId,
+                        offerId,
+                        erinHost,
+                        memberIncarnation = initialIncarnation,
+                        offerEpoch = erinAddEpoch + 1,
+                    ),
+                    content = "",
+                    chatRoomId = roomId,
+                ),
+            )
+            assertEquals(1, PromotionManager.acceptedOffers(db, userHex).size)
+
+            val erin3Bundle = CurrentProfileGroupFactory.createKeyPackage(erin.signer)
+            val add3Staged = erin2Manager.stageAddMember(routingId, erin3Bundle.keyPackage.toTlsBytes())
+            val add3Commit = erin2Outbound.buildCommitEvent(
+                routingId,
+                add3Staged.result.framedCommitBytes,
+                add3Staged.result.preCommitExporterSecret,
+            ).signedEvent
+            val add3Carrier = erin2Outbound.buildGroupEventFromBytes(
+                routingId,
+                MarmotAppEvent.build(
                     pubKey = erin.hex,
                     kind = OwnCommitEvent.KIND,
-                    content = removeLowCommit.toJson(),
-                    createdAt = 1_700_000_021,
-                    tags = OwnCommitEvent.assembleTags(roomId, removeLowEpoch),
-                ).encodeToPayload()
-                val removeLowCarrier = erin2Outbound.buildGroupEventFromBytes(routingId, removeLowPayload).signedEvent
-                dana.inbound.processGroupEvent(removeLowCarrier)
-                MarmotStandIn.storeInApp(db, user, removeLowCarrier)
-                erin2Manager.installState(routingId, removeLowStaged.pendingState)
-                dana.inbound.processGroupEvent(removeLowCommit)
+                    content = add3Commit.toJson(),
+                    createdAt = 1_700_000_023,
+                    tags = OwnCommitEvent.assembleTags(roomId, appGroup().epoch),
+                ).encodeToPayload(),
+            ).signedEvent
+            MarmotStandIn.storeInApp(db, user, add3Carrier)
+            erin2Manager.installState(routingId, add3Staged.pendingState)
+            dana.inbound.processGroupEvent(add3Carrier)
+            dana.inbound.processGroupEvent(add3Commit)
 
-                assertEquals(initialJoinedEpoch, erinJoinedEpoch())
-                assertEquals(initialIncarnation, PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
-                assertEquals(offerId, PromotionManager.pendingOffer(db, roomId, erin.hex)?.id)
+            val erin3Manager = com.vitorpamplona.marmot.groups.MlsGroupManager(com.vitorpamplona.marmot.client.InMemoryMlsGroupStateStore())
+            erin3Manager.processWelcome(assertNotNull(add3Staged.result.welcomeBytes), erin3Bundle)
+            val erin3Outbound = com.vitorpamplona.marmot.MarmotOutboundProcessor(erin3Manager)
+            val erin2Leaf = erin2Manager.getGroup(routingId)!!.leafIndex
+            val remove2Staged = erin3Manager.stageRemoveMembers(routingId, listOf(erin2Leaf))
+            val remove2Commit = erin3Outbound.buildCommitEvent(
+                routingId,
+                remove2Staged.result.framedCommitBytes,
+                remove2Staged.result.preCommitExporterSecret,
+            ).signedEvent
+            val remove2Carrier = erin3Outbound.buildGroupEventFromBytes(
+                routingId,
+                MarmotAppEvent.build(
+                    pubKey = erin.hex,
+                    kind = OwnCommitEvent.KIND,
+                    content = remove2Commit.toJson(),
+                    createdAt = 1_700_000_024,
+                    tags = OwnCommitEvent.assembleTags(roomId, appGroup().epoch),
+                ).encodeToPayload(),
+            ).signedEvent
+            MarmotStandIn.storeInApp(db, user, remove2Carrier)
 
-                // Add a third device for Erin, record ACCEPT consent, then remove Erin's new lowest-index leaf:
-                // ACCEPT consent MUST also remain valid across lowest-leaf removal.
-                val erinHost = "02" + KeyPair().pubKey.toHexKey()
-                db.marmotInnerEventDao().upsert(
-                    ist.civil.compose.database.model.MarmotInnerEvent(
-                        id = "c1".repeat(32),
-                        publicKey = erin.hex,
-                        kind = PromotionEvents.ACCEPT,
-                        createdAt = kotlin.time.Instant.fromEpochSeconds(1_700_000_022),
-                        tags = PromotionEvents.acceptTags(
-                            roomId,
-                            offerId,
-                            erinHost,
-                            memberIncarnation = initialIncarnation,
-                            offerEpoch = erinAddEpoch + 1,
-                        ),
-                        content = "",
-                        chatRoomId = roomId,
-                    ),
-                )
-                assertEquals(1, PromotionManager.acceptedOffers(db, userHex).size)
-
-                val erin3Bundle = CurrentProfileGroupFactory.createKeyPackage(erin.signer)
-                val add3Staged = erin2Manager.stageAddMember(routingId, erin3Bundle.keyPackage.toTlsBytes())
-                val add3Commit = erin2Outbound.buildCommitEvent(
-                    routingId,
-                    add3Staged.result.framedCommitBytes,
-                    add3Staged.result.preCommitExporterSecret,
-                ).signedEvent
-                val add3Carrier = erin2Outbound.buildGroupEventFromBytes(
-                    routingId,
-                    MarmotAppEvent.build(
-                        pubKey = erin.hex,
-                        kind = OwnCommitEvent.KIND,
-                        content = add3Commit.toJson(),
-                        createdAt = 1_700_000_023,
-                        tags = OwnCommitEvent.assembleTags(roomId, appGroup().epoch),
-                    ).encodeToPayload(),
-                ).signedEvent
-                MarmotStandIn.storeInApp(db, user, add3Carrier)
-                erin2Manager.installState(routingId, add3Staged.pendingState)
-                dana.inbound.processGroupEvent(add3Carrier)
-                dana.inbound.processGroupEvent(add3Commit)
-
-                val erin3Manager = com.vitorpamplona.marmot.groups.MlsGroupManager(com.vitorpamplona.marmot.client.InMemoryMlsGroupStateStore())
-                erin3Manager.processWelcome(assertNotNull(add3Staged.result.welcomeBytes), erin3Bundle)
-                val erin3Outbound = com.vitorpamplona.marmot.MarmotOutboundProcessor(erin3Manager)
-                val erin2Leaf = erin2Manager.getGroup(routingId)!!.leafIndex
-                val remove2Staged = erin3Manager.stageRemoveMembers(routingId, listOf(erin2Leaf))
-                val remove2Commit = erin3Outbound.buildCommitEvent(
-                    routingId,
-                    remove2Staged.result.framedCommitBytes,
-                    remove2Staged.result.preCommitExporterSecret,
-                ).signedEvent
-                val remove2Carrier = erin3Outbound.buildGroupEventFromBytes(
-                    routingId,
-                    MarmotAppEvent.build(
-                        pubKey = erin.hex,
-                        kind = OwnCommitEvent.KIND,
-                        content = remove2Commit.toJson(),
-                        createdAt = 1_700_000_024,
-                        tags = OwnCommitEvent.assembleTags(roomId, appGroup().epoch),
-                    ).encodeToPayload(),
-                ).signedEvent
-                MarmotStandIn.storeInApp(db, user, remove2Carrier)
-
-                assertEquals(initialJoinedEpoch, erinJoinedEpoch())
-                assertEquals(initialIncarnation, PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
-                assertEquals(1, PromotionManager.acceptedOffers(db, userHex).size)
-            } finally {
-                ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
-            }
+            assertEquals(initialJoinedEpoch, erinJoinedEpoch())
+            assertEquals(initialIncarnation, PromotionManager.memberIncarnation(appGroup(), erin.hex, erinJoinedEpoch()))
+            assertEquals(1, PromotionManager.acceptedOffers(db, userHex).size)
         }
 
     @Test

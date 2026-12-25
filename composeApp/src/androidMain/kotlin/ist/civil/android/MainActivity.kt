@@ -13,7 +13,6 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.navigation.compose.rememberNavController
 import ist.civil.android.BuildConfig
 import ist.civil.android.background.StayConnectedService
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.CivilistApp
 import ist.civil.compose.bunker.NostrConnectDeepLinks
 import ist.civil.compose.bunker.GroupBunkerNostrConnectUri
@@ -45,7 +44,7 @@ class MainActivity : ComponentActivity() {
 
         // From here, in front, because Android will not start a foreground service from the
         // background: a reboot or a killed process brings it back on the next launch.
-        if (ExperimentalFeatures.backgroundSync && StayConnectedService.isOn(this)) {
+        if (StayConnectedService.isOn(this)) {
             StayConnectedService.start(this)
         }
 

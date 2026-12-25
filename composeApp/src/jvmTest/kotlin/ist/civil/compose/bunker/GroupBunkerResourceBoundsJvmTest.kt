@@ -325,36 +325,53 @@ class GroupBunkerResourceBoundsJvmTest {
             }
             if (logout) {
                 deliver(BunkerRequestLogout(id = "logout"))
+                withTimeout(10_000) {
+                    manager.activeBunkers.first { it[roomId]?.pairedClientCount == 0 }
+                }
+                withTimeout(10_000) {
+                    while (true) {
+                        val event = client.published.receive() as NostrConnectEvent
+                        val response = event.decryptMessage(externalSigner) as BunkerResponse
+                        if (response.id == "logout") break
+                    }
+                }
             } else {
                 manager.revokeAllClients(roomId)
-            }
-            withTimeout(10_000) {
-                manager.activeBunkers.first { it[roomId]?.pairedClientCount == 0 }
+                withTimeout(10_000) {
+                    manager.activeBunkers.first { it[roomId]?.pairedClientCount == 0 }
+                }
             }
             while (client.published.tryReceive().isSuccess) {
-                // Drain the connect/logout response before counting the adversarial burst.
+                // Drain any remaining prior responses before counting the adversarial burst.
             }
 
-            repeat(11) { index ->
-                deliver(
+            val burst = (0 until 11).map { index ->
+                NostrConnectEvent.create(
                     BunkerRequestConnect(
                         id = "bad-connect-$index",
                         remoteKey = active.transportPublicKey,
                         secret = "bad-secret-$index",
                     ),
+                    active.transportPublicKey,
+                    externalSigner,
                 )
             }
-            val responses = mutableListOf<Event>()
+            burst.forEach { client.deliver(it, relay) }
+            val responseIds = mutableListOf<String>()
             // One overall deadline, never a quiet-period heuristic: every response or explicit drop
             // is accounted for, and a stale privileged cache would let all eleven arrive before it.
             withTimeoutOrNull(10_000) {
-                while (responses.size < 11) responses += client.published.receive()
+                while (responseIds.size < 11) {
+                    val event = client.published.receive() as NostrConnectEvent
+                    val response = event.decryptMessage(externalSigner) as BunkerResponse
+                    if (response.id.startsWith("bad-connect-")) responseIds += response.id
+                }
             }
-            val dropped = 11 - responses.size
-            assertTrue(responses.isNotEmpty(), "Some unpaired requests should be serviced")
+            val dropped = 11 - responseIds.size
+            assertTrue(responseIds.isNotEmpty(), "Some unpaired requests should be serviced")
             assertTrue(
                 dropped >= 1,
-                "Revoked author bypassed per-author intake: ${responses.size} responses, $dropped dropped (logout=$logout)",
+                "Revoked author bypassed per-author intake: ${responseIds.size} responses, $dropped dropped (logout=$logout)",
             )
         } finally {
             manager.stopAll()

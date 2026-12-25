@@ -34,7 +34,6 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.model.GroupDmOutbound
 import ist.civil.compose.database.model.NostrEvent
 import ist.civil.compose.database.model.types.FrostSigningStage
@@ -72,7 +71,6 @@ class GroupDmSendJvmTest {
 
     @BeforeTest
     fun setUp() = runBlocking {
-        ExperimentalFeatures.groupDirectMessagesOverride = true
         net.admins = net.members.take(3).toSet()
         net.install()
         net.all()
@@ -89,7 +87,6 @@ class GroupDmSendJvmTest {
     @AfterTest
     fun tearDown() {
         net.close()
-        ExperimentalFeatures.groupDirectMessagesOverride = null
     }
 
     private fun rowOf(e: Event) = NostrEvent(id = e.id, pubKey = e.pubKey, kind = e.kind, tags = e.tags, content = e.content, sig = e.sig, createdAt = Instant.fromEpochSeconds(e.createdAt))

@@ -38,7 +38,6 @@ import ist.civil.compose.database.model.types.ShareGenerationState
 import ist.civil.compose.database.model.types.ShareRefreshApprovalStep
 import ist.civil.compose.database.model.types.ShareRefreshStage
 import ist.civil.compose.database.model.types.ShareStanding
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.extensions.toHex
 import ist.civil.compose.nostr.frost.GovernanceStatementEvent
 import ist.civil.compose.nostr.frost.GroupKeyStateEvent
@@ -277,7 +276,6 @@ object ShareRefreshManager {
         key: DkgSession,
         withheld: Map<Int, ShareStanding> = emptyMap(),
     ): ShareRefreshSession {
-        check(ExperimentalFeatures.shareRefresh) { "This build does not rotate shares" }
         require(key.stage == DkgRitualStage.COMPLETE) { "Ceremony ${key.id} has not produced a key" }
         require(isKeysRoom(database, localChatRoom, key)) { "${localChatRoom.chatRoom.id} is not the room key ${key.id} signs as" }
 
@@ -514,7 +512,6 @@ object ShareRefreshManager {
      * Safe to run as often as the caller likes: [advance] repeats no work.
      */
     suspend fun resumeRunning(database: CivilistDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray): Int {
-        if (!ExperimentalFeatures.shareRefresh) return 0
         val running = database.shareRefreshDao().getRunningSessionsFor(userPublicKey)
         running.forEach { session ->
             val localChatRoom = database.chatRoomDao().findChatRoomById(session.chatRoomId)
@@ -606,9 +603,6 @@ object ShareRefreshManager {
         )
 
         val reason = when {
-            // Built but not shipped (D4): a release build declines, out loud, rather
-            // than leaving a refresh that needs it waiting forever.
-            !ExperimentalFeatures.shareRefresh -> "this build cannot rotate shares"
             base != active.generation -> "it refreshes generation $base, and this device is at generation ${active.generation}"
             proposer == null || proposer !in recipients -> "its proposer is not one of its recipients"
             running(database, key) != null -> "another refresh of this key is still running here"

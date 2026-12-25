@@ -41,7 +41,6 @@ class DevicesScreensJvmTest {
     fun devicesScreenOptInOffHidesRosterAndStartLinking() = runDesktopComposeUiTest(width = 600, height = 1000) {
         val state = DevicesUIState(
             profilePublicKey = owner,
-            dogfoodUiAvailable = true,
             isEligibleForDeviceGroups = true,
             isOptedIn = false,
             snapshot = null,
@@ -112,7 +111,6 @@ class DevicesScreensJvmTest {
             )
             val state = DevicesUIState(
                 profilePublicKey = owner,
-                dogfoodUiAvailable = true,
                 isEligibleForDeviceGroups = true,
                 isOptedIn = true,
                 selectedDeviceSlot = "slot-other",
@@ -175,7 +173,6 @@ class DevicesScreensJvmTest {
             // 1. Consent gate on idle new device
             val idleState = DevicesUIState(
                 profilePublicKey = owner,
-                dogfoodUiAvailable = true,
                 isEligibleForDeviceGroups = true,
                 isOptedIn = true,
                 snapshot = DeviceGroupSnapshot(
@@ -280,7 +277,6 @@ class DevicesScreensJvmTest {
         runDesktopComposeUiTest(width = 600, height = 1000) {
             val loadingState = DevicesUIState(
                 profilePublicKey = owner,
-                dogfoodUiAvailable = true,
                 isEligibleForDeviceGroups = true,
                 isOptedIn = true,
                 snapshot = null,
@@ -368,7 +364,6 @@ class DevicesScreensJvmTest {
         runDesktopComposeUiTest(width = 600, height = 1000) {
             val baseState = DevicesUIState(
                 profilePublicKey = owner,
-                dogfoodUiAvailable = true,
                 isEligibleForDeviceGroups = true,
                 isOptedIn = true,
                 snapshot = DeviceGroupSnapshot(

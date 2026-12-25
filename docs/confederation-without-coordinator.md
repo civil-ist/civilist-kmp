@@ -32,9 +32,9 @@ and keeps its reasoning wherever it does not say otherwise. Then
 for a new kind of message. [group-threshold-ecdh.md](./group-threshold-ecdh.md) is the other way
 a group can be written to, and is mentioned where it would fit.
 
-Written against `064ca2c4`, on 2026-11-22. **Built, Phases 0 to 8**, behind
-`ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`, both off in release; the
-device run (Phase 9) has not been done. Each phase says under it what was built and where it differs
+Written against `064ca2c4`, on 2026-11-22. **Built, Phases 0 to 8** (originally behind
+`ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`, both retired in PR #155
+so they are now always on); the device run (Phase 9) has not been done. Each phase says under it what was built and where it differs
 from what it planned. Paths starting `K/` are under `composeApp/src/commonMain/kotlin/ist/civil/compose/`.
 
 | phase | commit | result |
@@ -453,15 +453,15 @@ still public: the charter (9434), `#p`-tagged to each group, which is how member
 learn of a formed confederation. `ConfederationPublisher` keeps sending charters; the statements are
 owed through `GroupInboxPublication`, the inbox's one table for what it owes relays.
 
-Nothing here has shipped in a release: `ExperimentalFeatures.confederation` is off in release, so
-there is no peer to stay compatible with. A development build's stored v1 statements and ceremonies
+At the time this was written, `ExperimentalFeatures.confederation` was off in release (retired in PR #155), so
+there was no peer to stay compatible with. A development build's stored v1 statements and ceremonies
 are dropped by the migration (Phase 2), with a line in each room they were filed in.
 
-### D13. Behind both flags
+### D13. Originally behind both flags (retired in PR #155)
 
-A confederation needs `ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`. With
-either off, the entry point is hidden and every refusal still runs, as every refusal does: a release
-build declines a peer's confederation seal batch out loud rather than signing it blind.
+Originally gated by `ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`. PR #155
+retired both flags so confederations and group inboxes are now always on in all builds; every refusal
+continues to run as always.
 
 ---
 

@@ -22,7 +22,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.runBlocking
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.crypto.FrostSigningStateAuth
 import ist.civil.compose.database.model.ChatMessage
 import ist.civil.compose.database.model.FrostSigningItem
@@ -63,7 +62,6 @@ class GroupDmAdminChangeJvmTest {
 
     @BeforeTest
     fun setUp() = runBlocking {
-        ExperimentalFeatures.groupDirectMessagesOverride = true
         net.admins = net.members.take(3).toSet()
         net.install()
         net.all()
@@ -74,7 +72,6 @@ class GroupDmAdminChangeJvmTest {
     fun tearDown() {
         GroupDmScrubStorage.verifyScrub = { it.scrubFreedPagesAndVacuumVerified() }
         net.close()
-        ExperimentalFeatures.groupDirectMessagesOverride = null
     }
 
     private val sender = KeyPair()

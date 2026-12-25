@@ -3,6 +3,7 @@ package ist.civil.compose.security
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.room3.Room
 import androidx.room3.immediateTransaction
+import androidx.room3.useReaderConnection
 import androidx.room3.useWriterConnection
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
@@ -1997,6 +1998,51 @@ class DatabaseStateRollbackJvmTest {
             assertNotNull(reopened.marmotDeviceGroupBlobDao().get(owner, "after_rollback_blob"))
         } finally {
             reopened.close()
+        }
+    }
+
+    @Test
+    fun `H3 - persistent PlatformKeyStore database keeps PRAGMA synchronous FULL before and after monotonic epoch advance`() = runBlocking<Unit> {
+        val appDir = newDir("giza-h3-sync-full")
+        JvmKeyStore.unlock("h3-sync-full-passphrase".toCharArray(), appDir)
+        val owner = "d3".repeat(32)
+
+        openPersistent(appDir).let { db ->
+            try {
+                suspend fun assertWriterAndReaderSynchronousFull(phase: String) {
+                    val writerSync = db.useWriterConnection { tx ->
+                        tx.usePrepared("PRAGMA synchronous") { stmt ->
+                            assertTrue(stmt.step())
+                            stmt.getLong(0)
+                        }
+                    }
+                    val readerSync = db.useReaderConnection { tx ->
+                        tx.usePrepared("PRAGMA synchronous") { stmt ->
+                            assertTrue(stmt.step())
+                            stmt.getLong(0)
+                        }
+                    }
+                    assertEquals(2L, writerSync, "Writer connection must stay at synchronous = FULL (2) $phase")
+                    assertEquals(2L, readerSync, "Reader connection must stay at synchronous = FULL (2) $phase")
+                }
+
+                db.marmotDeviceGroupBlobDao().get(owner, "init")
+                assertWriterAndReaderSynchronousFull("after open")
+
+                db.withMonotonicStateAdvance {
+                    db.marmotDeviceGroupBlobDao().upsert(
+                        ist.civil.compose.database.model.MarmotDeviceGroupBlob(
+                            ownerPublicKey = owner,
+                            name = "sync_full_probe",
+                            bytes = byteArrayOf(7, 8, 9),
+                        ),
+                    )
+                }
+                assertEquals(2L, db.secretCipherHolder.currentCommittedStateEpoch())
+                assertWriterAndReaderSynchronousFull("after withMonotonicStateAdvance")
+            } finally {
+                db.close()
+            }
         }
     }
 }

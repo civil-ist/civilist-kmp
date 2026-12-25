@@ -84,7 +84,6 @@ import ist.civil.compose.managers.AdminFlags
 import ist.civil.compose.managers.AdminGovernance
 import ist.civil.compose.managers.ShareRefreshManager
 import ist.civil.compose.managers.PromotionManager
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.managers.GovernanceGate
 import ist.civil.compose.managers.GovernanceManager
 import ist.civil.compose.managers.GovernanceMarker
@@ -1272,10 +1271,9 @@ abstract class MarmotOutboundDao(
         }
     }
 
-    /** Whether [memberPublicKey] holds a live share of the room's key, with rotation on. */
+    /** Whether [memberPublicKey] holds a live share of the room's key. */
     private suspend fun holdsLiveShare(localChatRoom: LocalChatRoom, memberPublicKey: HexKey): Boolean =
-        ExperimentalFeatures.shareRefresh &&
-            runCatching { ShareRefreshManager.liveIdOf(database, localChatRoom, memberPublicKey) != null }.getOrDefault(false)
+        runCatching { ShareRefreshManager.liveIdOf(database, localChatRoom, memberPublicKey) != null }.getOrDefault(false)
 
     /** The room's live group, when this device may change who administers it. */
     private suspend fun governedGroup(localChatRoom: LocalChatRoom): MlsGroup {

@@ -3,7 +3,6 @@ package ist.civil.compose.managers
 import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.CancellationException
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.model.InboxKeyState
 import ist.civil.compose.database.model.intermdiate.LocalChatRoom
@@ -48,7 +47,6 @@ object InboxRotation {
      * started.
      */
     suspend fun pass(database: CivilistDatabase, userPublicKey: HexKey, nostrPrivateKey: ByteArray): Int {
-        if (!ExperimentalFeatures.groupInbox) return 0
         var started = 0
         database.inboxKeyDao().getHeldKeys(userPublicKey).map { it.chatRoomId }.distinct().forEach { roomId ->
             val room = database.chatRoomDao().findChatRoomById(roomId) ?: return@forEach

@@ -36,8 +36,8 @@ ceremony as it runs, and [confederation-room-removal.md](./confederation-room-re
 the bridge.
 
 Written against `24991e1c`, on 2026-11-23. **Built, Phases 0 to 8, but for the device run**, one commit
-a phase, behind `ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`, both off in
-release. Nothing here has run on a phone, a desktop client or a real relay. Paths starting `K/` are
+a phase (originally behind `ExperimentalFeatures.confederation` and `ExperimentalFeatures.groupInbox`,
+both retired in PR #155 so they are now always on). Nothing here has run on a phone, a desktop client or a real relay. Paths starting `K/` are
 under `composeApp/src/commonMain/kotlin/ist/civil/compose/`, and test paths starting `T/` are under
 `composeApp/src/jvmTest/kotlin/ist/civil/compose/`.
 
@@ -343,8 +343,8 @@ unchanged, which shows the signatures cost the protocol nothing. Three new cases
 **Routing:**
 
 - `K/database/dao/NostrDao.kt`, the MLS application-message branch near `:1732`: a new arm,
-  `ConfederationRitualEvents.isRitualKind(inner.kind) -> ConfederationRitualManager.processFromRoom`,
-  behind `ExperimentalFeatures.confederation`, beside the signing arm.
+  `ConfederationRitualEvents.isRitualKind(inner.kind) -> ConfederationRitualManager.processFromRoom`
+  (originally behind `ExperimentalFeatures.confederation`, retired in PR #155), beside the signing arm.
 - `K/managers/GroupInboxManager.kt` `open`, near `:107`: `rumor.kind == ConfederationRitualEvents.CARRIED`
   goes to `ConfederationRitualManager.receiveFromInbox` and is marked opened, before the statement arm.
   `T/managers/GroupSealRoutingJvmTest` gains the case.

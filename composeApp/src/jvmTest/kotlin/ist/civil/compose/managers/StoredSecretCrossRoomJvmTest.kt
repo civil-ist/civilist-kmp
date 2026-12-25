@@ -18,7 +18,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlinx.coroutines.runBlocking
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.model.ChatRoom
 import ist.civil.compose.database.model.DkgParticipantMessage
 import ist.civil.compose.database.model.DkgSession
@@ -58,11 +57,9 @@ class StoredSecretCrossRoomJvmTest {
     @AfterTest
     fun close() {
         network.close()
-        ExperimentalFeatures.storedSecretsOverride = null
     }
 
     private suspend fun held(type: StoredSecretType): StoredSecret {
-        ExperimentalFeatures.storedSecretsOverride = true
         val alice = network.all().first()
         val secret = if (type == StoredSecretType.NSEC) KeyPair().privKey!!.toHex() else "the wifi password"
         val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, type, "Treasury", secret)
@@ -424,7 +421,6 @@ class StoredSecretCrossRoomJvmTest {
 
     @Test
     fun `governed Marmot group whose ceremony room id differs from its group id records, signs, and retires a stored nsec`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val preCeremonyRoomId = "ceremony-room".padEnd(64, 'a')
         val governed = StoredSecretNetwork(n = 3, t = 2, ceremonyRoomId = preCeremonyRoomId)
         try {
@@ -496,7 +492,6 @@ class StoredSecretCrossRoomJvmTest {
 
     @Test
     fun `resume proposes record for governed Marmot group stuck in AWAITING_RECORD when ceremony room id differs`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val preCeremonyRoomId = "ceremony-resume".padEnd(64, 'c')
         val governed = StoredSecretNetwork(n = 3, t = 2, ceremonyRoomId = preCeremonyRoomId)
         try {
@@ -549,7 +544,6 @@ class StoredSecretCrossRoomJvmTest {
 
     @Test
     fun `custom-path governed room without GroupKeyState accepts its derived key and rejects a second ceremony hosted in that room`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val alice = network.all().first()
         val customPath = listOf(9420L, 1L, 0L)
         val customRoomId = SharedKeyDerivation.marmotGroupId(network.thresholdPublicKey, customPath)
@@ -641,7 +635,6 @@ class StoredSecretCrossRoomJvmTest {
 
     @Test
     fun `custom-path governed room without key state deals records and retires while rejecting a rogue hosted ceremony`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val customPath = listOf(9420L, 7L, 0L)
         val preCeremonyRoomId = "custom-full-pre".padEnd(64, 'e')
         val governed = StoredSecretNetwork(

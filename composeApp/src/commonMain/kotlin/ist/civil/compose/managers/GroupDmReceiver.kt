@@ -10,7 +10,6 @@ import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.dao.GroupDmDao
 import ist.civil.compose.database.model.GroupDmMessage
@@ -56,11 +55,10 @@ object GroupDmReceiver {
     internal var maxWrapWorkPerPass = GroupDmDao.PENDING_WRAP_LIMIT
 
     /**
-     * Whether this device reads [chatRoomId]'s mail: the feature on, its member a current
+     * Whether this device reads [chatRoomId]'s mail: its member a current
      * admin holding a share, and the group has signed where it receives messages (D7, D8).
      */
     suspend fun readsFor(database: CivilistDatabase, chatRoomId: HexKey, userPublicKey: HexKey): Boolean {
-        if (!ExperimentalFeatures.groupDirectMessages) return false
         val room = database.chatRoomDao().findChatRoomById(chatRoomId) ?: return false
         if (room.chatRoom.userPublicKey != userPublicKey) return false
         if (GroupDmRelays.relaysOf(database, chatRoomId) == null) return false
@@ -72,7 +70,6 @@ object GroupDmReceiver {
 
     /** Whether one of the group inbox's keys this device holds opens [wrap] (docs/group-inbox.md). */
     private suspend fun opensWithInboxKey(database: CivilistDatabase, roomId: HexKey, userPublicKey: HexKey, wrap: Event): Boolean {
-        if (!ExperimentalFeatures.groupInbox) return false
         val secrets = database.inboxKeyDao().getKeys(roomId, userPublicKey).mapNotNull { it.secretKey?.hexToByteArray() }
         return secrets.isNotEmpty() && ist.civil.compose.nostr.inbox.InboxWrap.open(wrap, secrets) != null
     }

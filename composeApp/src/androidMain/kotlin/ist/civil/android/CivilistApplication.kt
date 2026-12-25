@@ -10,7 +10,6 @@ import fr.acinq.phoenix.utils.PlatformContext
 import fr.acinq.phoenix.utils.preferences.GlobalPrefs
 import ist.civil.android.background.BackgroundSyncWorker
 import ist.civil.compose.AppLifecycle
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.CivilistGlobal
 import ist.civil.compose.CivilistRuntime
 import ist.civil.compose.identity.remote.Nip55AndroidBridge
@@ -56,11 +55,7 @@ class CivilistApplication: Application() {
 
         // Every launch, so a schedule lost to a cleared app or a reinstall comes back. KEEP leaves
         // one already there alone. docs/notifications-and-background-sync.md, Phase 10.
-        if (ExperimentalFeatures.backgroundSync) {
-            BackgroundSyncWorker.schedule(this)
-        } else {
-            BackgroundSyncWorker.cancel(this)
-        }
+        BackgroundSyncWorker.schedule(this)
     }
 
     fun getGlobalPrefs(): GlobalPrefs {

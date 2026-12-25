@@ -5,7 +5,6 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import kotlinx.coroutines.flow.first
 import kotlin.time.Clock
 import kotlin.time.Instant
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.model.NostrEvent
 import ist.civil.compose.database.model.Profile
 import ist.civil.compose.database.model.types.FrostSigningStage
@@ -54,7 +53,6 @@ class ConfederationTestGroups(
     val everyDevice get() = groups.flatMap { it.devices }
 
     init {
-        ExperimentalFeatures.confederationOverride = true
         val previous = RoomMembers.override
         RoomMembers.override = { id -> groups.firstOrNull { it.roomId == id }?.harness?.everyone?.toSet() ?: previous?.invoke(id) }
     }
@@ -63,7 +61,6 @@ class ConfederationTestGroups(
         groups.forEach { it.harness.close() }
         RoomAdmins.override = null
         RoomMembers.override = null
-        ExperimentalFeatures.confederationOverride = null
     }
 
     /**

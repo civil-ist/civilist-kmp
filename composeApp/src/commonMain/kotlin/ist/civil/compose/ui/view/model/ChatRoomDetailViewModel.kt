@@ -25,7 +25,6 @@ import kotlinx.coroutines.launch
 import ist.civil.compose.managers.MarmotGroupCreation
 import ist.civil.compose.database.model.intermdiate.LocalChatRoom
 import ist.civil.compose.database.model.types.MarmotReindexReport
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.model.types.ShareStanding
 import ist.civil.compose.managers.AccountDevicesActivationResult
 import ist.civil.compose.managers.AdminGovernance
@@ -165,7 +164,7 @@ class ChatRoomDetailViewModel(
                     groupPosts = chatRepository.groupPosts(chatRoomId),
                     confederationProposalCount = chatRepository.confederationProposalCount(chatRoomId),
                     inbox = chatRepository.inboxSummary(localChatRoom),
-                    memberConfederations = if (ExperimentalFeatures.confederation) chatRepository.memberConfederations(chatRoomId) else emptyList(),
+                    memberConfederations = chatRepository.memberConfederations(chatRoomId),
                     groupDmRow = runCatching { chatRepository.groupDmRow(chatRoomId, localChatRoom.chatRoom.userPublicKey) }
                         .onFailure { if (it is CancellationException) throw it else logger.w(throwable = it) { "Couldn't read $chatRoomId's messages row" } }
                         .getOrNull(),
@@ -181,11 +180,7 @@ class ChatRoomDetailViewModel(
                     isDisbanded = isDisbanded,
                     shares = shares,
                     adminPublicKeys = group?.currentAdminIdentities().orEmpty(),
-                    shareHolders = if (ExperimentalFeatures.shareRefresh) {
-                        shares?.members.orEmpty().filter { it.standing == ShareStanding.LIVE }.map { it.publicKey }.toSet()
-                    } else {
-                        emptySet()
-                    },
+                    shareHolders = shares?.members.orEmpty().filter { it.standing == ShareStanding.LIVE }.map { it.publicKey }.toSet(),
                     // For every viewer, not only an admin: what cannot be done says why.
                     // docs/member-row-actions.md, Phase 2.
                     memberActions = runCatching { chatRepository.memberActionOptions(localChatRoom) }

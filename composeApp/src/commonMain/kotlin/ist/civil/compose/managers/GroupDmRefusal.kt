@@ -6,7 +6,6 @@ import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
 import kotlin.time.Clock
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.CivilistDatabase
 import ist.civil.compose.database.model.FrostSigningItem
 import ist.civil.compose.database.model.intermdiate.LocalChatRoom
@@ -31,13 +30,10 @@ import ist.civil.compose.nostr.groupdm.GroupDmSeal
  * 5. every seal opens to the **same** rumor: kind 14, by the room, unsigned, words in it, and
  *    `p` tags exactly the manifest's recipients;
  * 6. every `created_at` is within two days before now and not ahead of it.
- *
- * With the feature off, every batch of seals is declined: a release build cannot read one.
  */
 object GroupDmRefusal {
     const val REASON = "civil.ist doesn't sign a private message unless it can read it, and it says the same thing to everyone"
     const val CANNOT_READ = "This device can't read what the group would be sending"
-    const val FEATURE_OFF = "civil.ist doesn't sign a private message it can't read"
 
     /** How far a seal's `created_at` may be from now: NIP-59's two days back, and a little skew forward. */
     private const val TWO_DAYS = 2L * 24 * 60 * 60
@@ -79,7 +75,6 @@ object GroupDmRefusal {
         nostrPrivateKey: ByteArray?,
         now: Long = Clock.System.now().epochSeconds,
     ): Verdict {
-        if (!ExperimentalFeatures.groupDirectMessages) return Verdict.Declined(FEATURE_OFF, "the feature is off")
         val roomId = localChatRoom.chatRoom.id
         // A batch of seals with nothing to read them by is no message any device could check.
         val sealed = GroupDmManifest.sealedIn(proposalTags) ?: return Verdict.Declined(CANNOT_READ, "there is no manifest")
@@ -162,7 +157,6 @@ object GroupDmRefusal {
 
     /** The reason a decline of [items] says, on a device without its key to hand. */
     suspend fun reasonFor(database: CivilistDatabase, chatRoomId: HexKey, userPublicKey: HexKey): String {
-        if (!ExperimentalFeatures.groupDirectMessages) return FEATURE_OFF
         val admins = RoomAdmins.of(database, chatRoomId)?.admins.orEmpty()
         return if (userPublicKey in admins) REASON else CANNOT_READ
     }

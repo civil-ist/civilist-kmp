@@ -7,7 +7,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.model.ChatMessage
 import ist.civil.compose.database.model.types.StoredSecretState
 import ist.civil.compose.extensions.toHex
@@ -25,12 +24,10 @@ class StoredSecretRecordJvmTest {
     @AfterTest
     fun close() {
         network.close()
-        ExperimentalFeatures.storedSecretsOverride = null
     }
 
     @Test
     fun `the dealer proposes the record, the group signs it, and every holder holds the secret`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val all = network.all()
         val (alice, bob, carol) = all
         val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, StoredSecretType.NSEC, "Treasury", KeyPair().privKey!!.toHex())
@@ -59,7 +56,6 @@ class StoredSecretRecordJvmTest {
 
     @Test
     fun `a record naming another deal is declined by the holders`() = runBlocking<Unit> {
-        ExperimentalFeatures.storedSecretsOverride = true
         val all = network.all()
         val (alice, bob, carol) = all
         val dealt = StoredSecretManager.deal(alice.db, alice.room, alice.publicKey, alice.privateKey, StoredSecretType.OPAQUE, "Wifi", "hunter2")

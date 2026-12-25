@@ -122,6 +122,7 @@ import ist.civil.compose.ui.composable.ShareProfileScreen
 import ist.civil.compose.ui.composable.SignInToProfileScreen
 import ist.civil.compose.ui.composable.SocialPreconditionScreen
 import ist.civil.compose.ui.composable.SovereignWalletStartupScreen
+import ist.civil.compose.ui.composable.StorageIntegrityErrorScreen
 import ist.civil.compose.ui.composable.UnannouncedProfileScreen
 import ist.civil.compose.ui.composable.UnindexedProfileScreen
 import ist.civil.compose.ui.composable.UnqueuedProfileScreen
@@ -191,6 +192,7 @@ import ist.civil.compose.ui.composable.navigation.routes.ShareProfileRoute
 import ist.civil.compose.ui.composable.navigation.routes.SignInRoute
 import ist.civil.compose.ui.composable.navigation.routes.SocialPreconditionRoute
 import ist.civil.compose.ui.composable.navigation.routes.SovereignWalletStartupRoute
+import ist.civil.compose.ui.composable.navigation.routes.StorageIntegrityErrorRoute
 import ist.civil.compose.ui.composable.navigation.routes.UnannouncedProfileRoute
 import ist.civil.compose.ui.composable.navigation.routes.UnindexedProfileRoute
 import ist.civil.compose.ui.composable.navigation.routes.UnqueuedProfileRoute
@@ -205,6 +207,8 @@ import ist.civil.compose.ui.view.model.SynchronizationViewModel
 import ist.civil.compose.ui.view.state.NavigationUIState
 import ist.civil.compose.ui.view.state.NostrEventDetailUIState
 import ist.civil.compose.ui.view.state.SearchUIState
+import ist.civil.compose.ui.view.state.StorageIntegrityFailure
+import ist.civil.compose.ui.view.state.classifyStorageIntegrityFailure
 import ist.civil.compose.ui.theme.NavigationMotion
 import ist.civil.compose.ui.composable.SignOutDependencies
 import ist.civil.compose.ui.composable.widgets.ProvideSigningCapability
@@ -231,6 +235,16 @@ fun CivilistNavHost(
     navController: NavHostController
 ) {
     val logger = Logger.withTag("CivilistNavHost")
+
+    val initStorageError = remember(runtime) {
+        runCatching { runtime.auxDatabaseManager.auxDatabase }.exceptionOrNull()?.let { err ->
+            classifyStorageIntegrityFailure(err) ?: throw err
+        }
+    }
+    if (initStorageError != null) {
+        StorageIntegrityErrorScreen(failure = initStorageError)
+        return
+    }
 
     val phoenixGlobal = runtime.phoenixGlobal
 
@@ -305,6 +319,16 @@ fun CivilistNavHost(
                     navController.navigate(
                         route = ImplementationPendingRoute(
                             "Error screen"
+                        )
+                    ) {
+                        popUpTo(0)
+                    }
+                }
+                is NavigationUIState.StorageIntegrityError -> {
+                    navController.navigate(
+                        route = StorageIntegrityErrorRoute(
+                            kind = state.failure.kind,
+                            detail = state.failure.detail,
                         )
                     ) {
                         popUpTo(0)
@@ -602,6 +626,16 @@ fun CivilistNavHost(
                         navController.navigate(route = CreateProfileRoute(withBackup = false))
                     },
                     forceWalletId = null,
+                    onStorageIntegrityError = navigationViewModel::reportStorageIntegrityError,
+                )
+            }
+            composable<StorageIntegrityErrorRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<StorageIntegrityErrorRoute>()
+                StorageIntegrityErrorScreen(
+                    failure = StorageIntegrityFailure(
+                        kind = route.failureKind,
+                        detail = route.detail,
+                    ),
                 )
             }
             composable<LoadingRoute> { backStackEntry ->
@@ -1219,67 +1253,6 @@ fun CivilistNavHost(
                     onNavigateBack = {
                         navController.popBackStack()
                     }
-                )
-            }
-            // A person's register of assets: docs/asset-management.md, Phase 4.
-            composable<AssetsRoute> { backStackEntry ->
-                val route = backStackEntry.toRoute<AssetsRoute>()
-
-                AssetsScreen(
-                    activeUserPublicKey = route.activeUserPublicKey,
-                    assetRepository = runtime.assetRepository,
-                    attestor = runtime.assetAttestor,
-                    onNavigateToRoute = { next -> navController.navigate(route = next) },
-                    onNavigateBack = { navController.popBackStack() },
-                )
-            }
-            composable<CategoriesRoute> {
-                CategoriesScreen(
-                    assetRepository = runtime.assetRepository,
-                    onNavigateBack = { navController.popBackStack() },
-                )
-            }
-            composable<LabelsRoute> {
-                LabelsScreen(
-                    assetRepository = runtime.assetRepository,
-                    onNavigateBack = { navController.popBackStack() },
-                )
-            }
-            composable<VerifyAttestationRoute> {
-                VerifyAttestationScreen(onNavigateBack = { navController.popBackStack() })
-            }
-            composable<AssetRoute> { backStackEntry ->
-                val route = backStackEntry.toRoute<AssetRoute>()
-
-                AssetScreen(
-                    activeUserPublicKey = route.activeUserPublicKey,
-                    assetId = route.assetId,
-                    assetRepository = runtime.assetRepository,
-                    attestor = runtime.assetAttestor,
-                    onNavigateToRoute = { next -> navController.navigate(route = next) },
-                    onNavigateBack = { navController.popBackStack() },
-                )
-            }
-            composable<EditAssetRoute> { backStackEntry ->
-                val route = backStackEntry.toRoute<EditAssetRoute>()
-
-                EditAssetScreen(
-                    assetId = route.assetId,
-                    assetRepository = runtime.assetRepository,
-                    attestor = runtime.assetAttestor,
-                    isRemoteSigner = { runtime.activeIdentity.value?.kind == ist.civil.compose.identity.IdentityKind.RemoteSigner },
-                    initialCategoryId = route.categoryId,
-                    onSaved = { id ->
-                        if (route.assetId == null) {
-                            // Replace the form with the asset it made, so back returns to the list.
-                            navController.navigate(route = AssetRoute(route.activeUserPublicKey, id)) {
-                                popUpTo<EditAssetRoute> { inclusive = true }
-                            }
-                        } else {
-                            navController.popBackStack()
-                        }
-                    },
-                    onNavigateBack = { navController.popBackStack() },
                 )
             }
             // Secrets stored with the group: docs/group-stored-secrets.md, Phases 8 and 9.
@@ -1993,6 +1966,67 @@ fun CivilistNavHost(
                     } else {
                         null
                     }
+                )
+            }
+            // A person's register of assets: docs/asset-management.md, Phase 4.
+            composable<AssetsRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<AssetsRoute>()
+
+                AssetsScreen(
+                    activeUserPublicKey = route.activeUserPublicKey,
+                    assetRepository = runtime.assetRepository,
+                    attestor = runtime.assetAttestor,
+                    onNavigateToRoute = { next -> navController.navigate(route = next) },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<CategoriesRoute> {
+                CategoriesScreen(
+                    assetRepository = runtime.assetRepository,
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<LabelsRoute> {
+                LabelsScreen(
+                    assetRepository = runtime.assetRepository,
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<VerifyAttestationRoute> {
+                VerifyAttestationScreen(onNavigateBack = { navController.popBackStack() })
+            }
+            composable<AssetRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<AssetRoute>()
+
+                AssetScreen(
+                    activeUserPublicKey = route.activeUserPublicKey,
+                    assetId = route.assetId,
+                    assetRepository = runtime.assetRepository,
+                    attestor = runtime.assetAttestor,
+                    onNavigateToRoute = { next -> navController.navigate(route = next) },
+                    onNavigateBack = { navController.popBackStack() },
+                )
+            }
+            composable<EditAssetRoute> { backStackEntry ->
+                val route = backStackEntry.toRoute<EditAssetRoute>()
+
+                EditAssetScreen(
+                    assetId = route.assetId,
+                    assetRepository = runtime.assetRepository,
+                    attestor = runtime.assetAttestor,
+                    isRemoteSigner = { runtime.activeIdentity.value?.kind == ist.civil.compose.identity.IdentityKind.RemoteSigner },
+                    initialCategoryId = route.categoryId,
+                    onSaved = { id ->
+                        if (route.assetId == null) {
+                            // Replace the form with the asset it made, so back returns to the list.
+                            navController.navigate(route = AssetRoute(route.activeUserPublicKey, id)) {
+                                popUpTo<EditAssetRoute> { inclusive = true }
+                            }
+                        } else {
+                            navController.popBackStack()
+                        }
+                    },
+                    onNavigateBack = { navController.popBackStack() },
                 )
             }
         }

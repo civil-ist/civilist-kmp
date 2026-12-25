@@ -10,7 +10,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.model.ChatMessage
 import ist.civil.compose.database.model.InboxKeyCeremonyStage
 import ist.civil.compose.database.model.InboxKeyState
@@ -167,7 +166,7 @@ class InboxKeyRitualJvmTest {
     }
 
     @Test
-    fun `only an admin can start one, one at a time, and not in a release build`() = runBlocking<Unit> {
+    fun `only an admin can start one, one at a time`() = runBlocking<Unit> {
         val (alice, _, _, dineo) = group()
 
         assertNotNull(InboxKeyRitualManager.refusal(dineo.db, dineo.room(), dineo.publicKey))
@@ -177,9 +176,6 @@ class InboxKeyRitualJvmTest {
         val first = InboxKeyRitualManager.propose(alice.db, alice.room(), alice.publicKey, alice.secret)
         val again = InboxKeyRitualManager.propose(alice.db, alice.room(), alice.publicKey, alice.secret)
         assertEquals(first.id, again.id, "a running ceremony is handed back, not doubled")
-
-        ExperimentalFeatures.groupInboxOverride = false
-        assertNotNull(InboxKeyRitualManager.refusal(alice.db, alice.room(), alice.publicKey))
     }
 
     @Test

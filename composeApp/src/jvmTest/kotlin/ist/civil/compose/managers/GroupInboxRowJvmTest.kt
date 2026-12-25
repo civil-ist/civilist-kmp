@@ -8,7 +8,6 @@ import kotlin.test.assertNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.database.repository.DatabaseChatRepository
 import ist.civil.compose.ui.view.state.InboxRowSummary
 
@@ -43,12 +42,5 @@ class GroupInboxRowJvmTest {
         val row = assertNotNull(bob.row())
         assertEquals(true, row.holdsKey)
         assertEquals(0, row.unread)
-    }
-
-    @Test
-    fun `a release build shows no row`() = runBlocking<Unit> {
-        val alice = harness.device("alice")
-        ExperimentalFeatures.groupInboxOverride = false
-        assertNull(alice.row())
     }
 }

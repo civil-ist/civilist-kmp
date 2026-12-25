@@ -70,7 +70,6 @@ class ShareRefreshRitualJvmTest {
     @AfterTest
     fun closeDatabases() {
         devices.forEach { it.db.close() }
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = null
         RoomAdmins.override = null
     }
 
@@ -472,16 +471,6 @@ class ShareRefreshRitualJvmTest {
         assertEquals(ist.civil.compose.database.model.types.ShareRefreshApprovalStep.DEAL, ShareRefreshManager.pendingApproval(member.db, member.refresh(refresh.id)!!))
         val asked = member.db.chatMessageDao().getChatMessagesByChatRoomId(group.roomId).count { it.chatMessage.messageType == ChatMessage.TYPE_SHARE_REFRESH_APPROVAL_NEEDED }
         assertEquals(1, asked, "asked once, however often the sweep looks")
-    }
-
-    @Test
-    fun `a build without rotation resumes nothing`() = runBlocking<Unit> {
-        val group = Group(3, 2)
-        val all = devicesFor(group)
-        propose(all[0])
-        pump(all)
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = false
-        assertEquals(0, ShareRefreshManager.resumeRunning(all[1].db, all[1].publicKey, all[1].privateKey))
     }
 
     /**
@@ -1186,7 +1175,6 @@ class ShareRefreshRitualJvmTest {
 
     @Test
     fun `the Shares section holds the button while a rotation is unfinished, and says why`() = runBlocking<Unit> {
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val group = Group(3, 2)
         val all = devicesFor(group)
         val (alice, bob) = all
@@ -1223,7 +1211,6 @@ class ShareRefreshRitualJvmTest {
 
     @Test
     fun `a member left out of a rotation is offered no rotate button`() = runBlocking<Unit> {
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val (_, all) = rotatedWithout(2)
         assertEquals(SharesSummary.Rotation.Unavailable, rotation(all[2]))
         assertEquals(SharesSummary.Rotation.Available, rotation(all[0]))
@@ -1439,7 +1426,6 @@ class ShareRefreshRitualJvmTest {
      */
     @Test
     fun `a new member is enrolled at the next id, and signs with the group`() = runBlocking<Unit> {
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val (_, all) = rotatedOnce()
         val (alice, bob, carol) = all
         val erinKeys = KeyPair()
@@ -1479,7 +1465,6 @@ class ShareRefreshRitualJvmTest {
     /** A handover that does not match what the group signed is refused, and nothing is asked for. */
     @Test
     fun `a handover whose table the group did not sign is refused`() = runBlocking<Unit> {
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val (_, all) = rotatedOnce()
         val erinKeys = KeyPair()
         val erin = stranger(all[0].group, erinKeys)
@@ -1501,7 +1486,6 @@ class ShareRefreshRitualJvmTest {
     /** A binding of the next id whose table this device cannot extend to is not applied. */
     @Test
     fun `an id enrolled with a table that does not extend this one is not added`() = runBlocking<Unit> {
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val (_, all) = rotatedOnce()
         val alice = all[0]
         val table = alice.active().publicShares!!
@@ -1642,7 +1626,6 @@ class ShareRefreshRitualJvmTest {
      */
     @Test
     fun `a removal's rotation is not taken for one already running that deals to them`() = runBlocking<Unit> {
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val group = Group(4, 2)
         val all = devicesFor(group)
         val (alice, _, _, dave) = all
@@ -1673,7 +1656,6 @@ class ShareRefreshRitualJvmTest {
      */
     @Test
     fun `pinned -- a new admin bound during a rotation fails the rotation`() = runBlocking<Unit> {
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val (_, all) = rotatedOnce()
         val alice = all[0]
         val running = propose(alice)
@@ -1777,7 +1759,6 @@ class ShareRefreshRitualJvmTest {
 
     @Test
     fun `a rotation waits for a new admin's enrollment, and not past its failure`() = runBlocking<Unit> {
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val (_, all) = rotatedOnce()
         val alice = all[0]
         val erinKeys = KeyPair()
@@ -1827,7 +1808,6 @@ class ShareRefreshRitualJvmTest {
     /** H3: the rotation waits out a new admin's enrollment, and then deals to them. */
     @Test
     fun `a rotation after an enrollment deals to the new admin`() = runBlocking<Unit> {
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val (_, all) = rotatedOnce()
         val alice = all[0]
         val erinKeys = KeyPair()
@@ -1880,7 +1860,6 @@ class ShareRefreshRitualJvmTest {
     /** The running card names whose share the rotation takes away, once taking part asks nothing more. */
     @Test
     fun `a rotation after a removal says whose share it takes away`() = runBlocking<Unit> {
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = true
         val group = Group(4, 2)
         val all = devicesFor(group)
         val (alice, _, _, dave) = all
@@ -1926,21 +1905,5 @@ class ShareRefreshRitualJvmTest {
                 assertEquals(table[id], walked.getValue(g).publicKey(), "generation $g on device ${device.index}")
             }
         }
-    }
-
-    // ---- Phase 13: a release build ---------------------------------------------------------------------------------
-
-    /** A build without the feature declines a rotation it is asked into, out loud, rather than leaving it waiting. */
-    @Test
-    fun `a release build declines a rotation out loud`() = runBlocking<Unit> {
-        val group = Group(3, 2)
-        val all = devicesFor(group)
-        val refresh = propose(all[0])
-        ist.civil.compose.ExperimentalFeatures.shareRefreshOverride = false
-        pump(all)
-
-        assertEquals(ShareRefreshStage.FAILED, all[0].refresh(refresh.id)?.stage)
-        assertTrue(all[0].refresh(refresh.id)!!.failureReason!!.contains("this build cannot rotate shares"), all[0].refresh(refresh.id)!!.failureReason)
-        assertFailsWith<IllegalStateException> { propose(all[1]) }
     }
 }

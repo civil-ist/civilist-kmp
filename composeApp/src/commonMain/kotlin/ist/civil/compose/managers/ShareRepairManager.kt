@@ -31,7 +31,6 @@ import ist.civil.compose.database.model.intermdiate.LocalChatRoom
 import ist.civil.compose.database.model.types.DkgRitualStage
 import ist.civil.compose.database.model.types.ShareRepairStage
 import ist.civil.compose.database.model.types.ShareStanding
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.extensions.toHex
 import ist.civil.compose.nostr.frost.ShareRepairEvents
 
@@ -115,7 +114,6 @@ object ShareRepairManager {
         targetId: Int? = null,
         nParticipants: Int? = null,
     ): ShareRepairSession {
-        check(ExperimentalFeatures.shareRefresh) { "This build does not repair shares" }
         require(key.stage == DkgRitualStage.COMPLETE) { "Ceremony ${key.id} has not produced a key" }
         val shares = ShareGenerations.active(database, key)
         val id = targetId ?: shares.roster.firstOrNull { it.memberPublicKey == userPublicKey }?.participantId
@@ -226,7 +224,6 @@ object ShareRepairManager {
         userPublicKey: HexKey,
         nostrPrivateKey: ByteArray,
     ) {
-        if (!ExperimentalFeatures.shareRefresh) return
         database.marmotInnerEventDao().getByKinds(listOf(ShareRepairEvents.REQUEST)).forEach { request ->
             val sessionId = ShareRepairEvents.parseSessionId(request.tags) ?: return@forEach
             val existing = database.shareRepairDao().getSessionById(sessionId)
@@ -280,7 +277,6 @@ object ShareRepairManager {
 
     private suspend fun acceptRequest(database: CivilistDatabase, localChatRoom: LocalChatRoom, event: Event, sessionId: String, userPublicKey: HexKey): ShareRepairSession? {
         database.shareRepairDao().getSessionById(sessionId)?.let { return it }
-        if (!ExperimentalFeatures.shareRefresh) return null
         val tag = { name: String -> ShareRepairEvents.value(event.tags, name) }
         val key = tag(ShareRepairEvents.KEY_TAG)?.let { database.dkgSessionDao().getSessionById(it) }
             ?.takeIf { FrostSigningManager.isRoomCeremonyKey(database, localChatRoom.chatRoom.id, it) } ?: return null

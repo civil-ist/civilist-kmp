@@ -42,7 +42,6 @@ import ist.civil.compose.nostr.DmRelayRouting
 import ist.civil.compose.nostr.MemberProfileSync
 import ist.civil.compose.nostr.Nip17Filters
 import ist.civil.compose.nostr.Relays
-import ist.civil.compose.ExperimentalFeatures
 import ist.civil.compose.nostr.confederation.ConfederationKinds
 import ist.civil.compose.repository.ChatRepository
 import ist.civil.compose.repository.ConfederationRepository
@@ -374,15 +373,15 @@ class LiveSubscriptionManager(
 
         launch { followGroupMembership(publicKey = publicKey, keyPair = keyPair) }
 
-        confederationRepository?.takeIf { ExperimentalFeatures.confederation }?.let { repository ->
+        confederationRepository?.let { repository ->
             launch { followConfederations(publicKey = publicKey, keyPair = keyPair, repository = repository) }
         }
 
-        groupDmRepository?.takeIf { ExperimentalFeatures.groupDirectMessages }?.let { repository ->
+        groupDmRepository?.let { repository ->
             launch { followGroupDirectMessages(publicKey = publicKey, keyPair = keyPair, repository = repository) }
         }
 
-        groupInboxRepository?.takeIf { ExperimentalFeatures.groupInbox }?.let { repository ->
+        groupInboxRepository?.let { repository ->
             launch { followGroupInboxes(publicKey = publicKey, keyPair = keyPair, repository = repository) }
         }
     }

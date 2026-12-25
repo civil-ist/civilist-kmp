@@ -38,8 +38,6 @@ data class MemberActionContext(
     val isKeyed: Boolean = false,
     /** Whether a keyed room's changes need the group's signature; one made before that never will. */
     val governed: Boolean = false,
-    /** `ExperimentalFeatures.shareRefresh`, without which a keyed room's admins cannot change. */
-    val shareRefresh: Boolean = false,
     /** [AdminGovernance.adminFloor]: the fewest admins the room may be left with. */
     val floor: Int = 1,
     /** An earlier change is still waiting for a relay; docs/member-row-actions.md, Phase 5. */
@@ -91,7 +89,7 @@ object MemberActionPolicy {
                 // [AdminGovernance.canAskToStepDown]: a request another admin's device
                 // proposes, because a rotation's proposer has to keep a share. So the
                 // room's rules, the floor, and another admin with a leaf to ask.
-                context.governed && context.shareRefresh &&
+                context.governed &&
                     context.rotationPending == null &&
                     me in context.admins &&
                     keepsFloor(context, me) &&
@@ -117,7 +115,6 @@ object MemberActionPolicy {
         val keyed = if (context.isKeyed) {
             listOfNotNull(
                 MemberActionBlocker.SignaturesNotRequired.takeUnless { context.governed },
-                MemberActionBlocker.ShareRotationUnavailable.takeUnless { context.shareRefresh },
             )
         } else {
             emptyList()

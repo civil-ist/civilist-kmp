@@ -110,7 +110,6 @@ class CivilistRuntime(
     private val identityTransitions = IdentityTransitionCoordinator(
         activeIdentity = activeIdentity,
         databaseProvider = { auxDatabaseManager.auxDatabase },
-        deviceGroupsEnabled = { ExperimentalFeatures.deviceGroupsDogfoodUi },
         loadInitialOptIns = { deviceGroupOptInStore.loadOptedInPublicKeys() },
         persistOptIn = { publicKey, enabled -> deviceGroupOptInStore.setOptedIn(publicKey, enabled) },
         engineFactory = { owner, identity, database ->
@@ -170,7 +169,6 @@ class CivilistRuntime(
             activeDeviceGroupRouter.flatMapLatest { router -> router?.state ?: flowOf(null) },
         ) { identity, optedIn, snapshot ->
             if (
-                !ExperimentalFeatures.deviceGroupsDogfoodUi ||
                 identity == null ||
                 !identity.supportsDeviceGroups ||
                 !identity.nostrPublicKey.equals(normalized, ignoreCase = true) ||
@@ -514,7 +512,6 @@ internal class ProcessSingleton<T : Any> {
 internal class IdentityTransitionCoordinator(
     private val activeIdentity: MutableStateFlow<Identity?>,
     private val databaseProvider: () -> CivilistDatabase,
-    private val deviceGroupsEnabled: () -> Boolean = { ExperimentalFeatures.deviceGroups },
     private val loadInitialOptIns: (() -> Set<String>)? = null,
     private val persistOptIn: ((String, Boolean) -> Unit)? = null,
     private val engineFactory: (owner: String, identity: Identity, database: CivilistDatabase) -> MarmotEngine,
@@ -585,7 +582,7 @@ internal class IdentityTransitionCoordinator(
     private fun transitionActiveIdentityLocked(identity: Identity?) {
         val optedIn = ensureOptInsLoadedLocked()
         val owner = identity?.nostrPublicKey?.takeIf {
-            deviceGroupsEnabled() && it.lowercase() in optedIn && identity.supportsDeviceGroups
+            it.lowercase() in optedIn && identity.supportsDeviceGroups
         }
         val factory: ((CivilistDatabase) -> MarmotEngine)? = if (owner != null && identity != null) {
             { database -> engineFactory(owner, identity, database) }
