@@ -31,6 +31,7 @@ import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -355,7 +356,7 @@ class LinkPreviewSendJvmTest {
         room()
         val store = LinkPreviewSettingsStore(db)
         val callerScope = CoroutineScope(Dispatchers.IO + Job())
-        val writeJob = callerScope.launch {
+        val writeJob = callerScope.launch(start = CoroutineStart.UNDISPATCHED) {
             store.answerNotice(user, turnOff = true)
         }
         callerScope.cancel()
