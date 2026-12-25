@@ -1,5 +1,6 @@
 package ist.civil.compose.nostr.media
 
+import co.touchlab.kermit.Logger
 import com.vitorpamplona.crypto.sha2.sha256
 import com.vitorpamplona.marmot.appComponents.EncryptedMediaV2
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
@@ -65,6 +66,8 @@ class AttachmentFetcher(
     /** Ends a torrent this fetch gave up on, with whatever of it arrived, so a retry starts clean. */
     private val stopTorrent: suspend (infoHashHex: String) -> Unit = {},
 ) {
+    private val logger = Logger.withTag("AttachmentFetcher")
+
     suspend fun fetch(attachment: ChatAttachment, context: FetchContext): ChatAttachment.State {
         attachments.setState(attachment.messageEventId, attachment.position, ChatAttachment.State.FETCHING, null)
 
@@ -89,13 +92,20 @@ class AttachmentFetcher(
             } catch (e: CancellationException) {
                 currentCoroutineContext().ensureActive()
                 null
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
                 // An error, a torrent too large to take, or one stopped: the next source is tried.
+                logger.w(throwable = t) { "fetchTorrent failed for infoHash=${attachment.infoHash.take(8)}" }
                 null
+            }
+            if (done == null) {
+                logger.w { "fetchTorrent returned null/timed out after $torrentTimeout for infoHash=${attachment.infoHash.take(8)}" }
             }
             if (done != null) {
                 ciphertext = readFile("$directory/${attachment.ciphertextSha256}")?.takeIf { matches(attachment, it) }
                 viaTorrent = ciphertext != null
+                if (!viaTorrent) {
+                    logger.w { "fetchTorrent completed for infoHash=${attachment.infoHash.take(8)} but ciphertext missing or hash mismatch at $directory/${attachment.ciphertextSha256}" }
+                }
             }
             if (!viaTorrent) runCatching { stopTorrent(attachment.infoHash) }.onFailure { if (it is CancellationException) throw it }
         }

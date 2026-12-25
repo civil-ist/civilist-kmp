@@ -21,13 +21,17 @@ import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonPrimitive
@@ -114,6 +118,10 @@ class P2pDeviceDriverJvmTest {
 
     /** `am instrument` of the device role, its arguments as `-e` pairs. */
     private fun instrument(serial: String, arguments: Map<String, String>): Process {
+        // Android 17 (API 37+) enforces ACCESS_LOCAL_NETWORK for LAN WebRTC ICE checks.
+        runCatching {
+            adb(serial, "shell", "pm", "grant", testPackage.removeSuffix(".test"), "android.permission.ACCESS_LOCAL_NETWORK")
+        }
         val extras = arguments.flatMap { (k, v) -> listOf("-e", k, v) }
         return ProcessBuilder(
             listOf(adb, "-s", serial, "shell", "am", "instrument", "-w", "-r") + extras +
@@ -161,6 +169,54 @@ class P2pDeviceDriverJvmTest {
             println("P2P host -> ${devices[0]}: ${(System.currentTimeMillis() - started) / 1000} s; host ${engine.status()}\n$output")
             engine.stop()
             assertTrue(passed(output), output)
+        } finally {
+            relay.stop()
+        }
+    }
+
+    @Test
+    fun `a device seeds, and this machine fetches`(): Unit = runBlocking {
+        assumeTrue("CIVILIST_P2P_DEVICES names no device", devices.isNotEmpty())
+        val relay = startRelay()
+        try {
+            val device = KeyPair()
+            val host = KeyPair()
+            val dataSeed = 43
+            val file = Random(dataSeed).nextBytes(size)
+            val torrent = Torrents.build(file, sha256(file))
+            val dir = File(directory, "host-fetch")
+
+            adb(devices[0], "reverse", "tcp:${relay.port}", "tcp:${relay.port}")
+            val seeding = instrument(
+                devices[0],
+                mapOf(
+                    "p2pRole" to "seed", "p2pRelay" to "ws://127.0.0.1:${relay.port}/",
+                    "p2pSecret" to device.privKey!!.toHexKey(), "p2pPeer" to host.pubKey.toHexKey(),
+                    "p2pDataSeed" to dataSeed.toString(), "p2pSize" to size.toString(),
+                    "p2pSeconds" to "150",
+                ),
+            )
+            val engine = hostEngine(relay, host, dir)
+            try {
+                // Give instrumentation process time to start seeding before host announces.
+                delay(10.seconds)
+                val started = System.currentTimeMillis()
+                engine.register(
+                    torrent.infoHashHex,
+                    chatRoomId = "device-harness",
+                    sender = device.pubKey.toHexKey(),
+                    members = listOf(device.pubKey.toHexKey(), host.pubKey.toHexKey()),
+                )
+                withTimeout(120.seconds) {
+                    engine.fetch(torrent.infoHashHex, dir.absolutePath, emptyList())
+                }
+                val elapsed = (System.currentTimeMillis() - started) / 1000
+                println("P2P ${devices[0]} -> host: $elapsed s; host ${engine.status()}")
+                assertContentEquals(file, File(dir, torrent.name).readBytes())
+            } finally {
+                engine.stop()
+                seeding.destroy()
+            }
         } finally {
             relay.stop()
         }

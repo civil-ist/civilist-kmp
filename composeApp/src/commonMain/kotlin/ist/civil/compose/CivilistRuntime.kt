@@ -132,8 +132,9 @@ class CivilistRuntime(
                         keyPackageStore = stores.keyPackageRotation,
                         publisher = DeviceGroupMarmotPublisher(synchronization.relaysSocketManager),
                         publishObligationStore = obligations,
-                        // MarmotEngine owns the single convergence settler on engineScope under stateTransitionMutex
-                        // so background settlement can never bypass the unified lock order.
+                        // MarmotEngine owns the single convergence settler on engineScope under
+                        // stateTransitionMutex so background settlement never bypasses the unified
+                        // lock order (DeviceGroupRouter.mutex -> stateTransitionMutex -> Room writer).
                         scope = null,
                         deviceGroupConfig = MarmotDeviceGroupConfig(
                             trustStore = stores.trust,
@@ -143,6 +144,8 @@ class CivilistRuntime(
                                 chatRepository.getDmRelaysForPublicKey(owner).map { it.url }
                                     .ifEmpty { Relays.DefaultDMRelayList.map { relay -> relay.url } }
                             },
+                            workStore = stores.work,
+                            outboxStore = stores.outbox,
                             client = "civil.ist",
                             platform = platform.devicePlatformLabel,
                         ),

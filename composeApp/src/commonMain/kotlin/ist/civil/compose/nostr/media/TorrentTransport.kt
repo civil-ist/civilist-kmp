@@ -7,6 +7,7 @@ import ac.cinema.libtorrent.InfoHash
 import ac.cinema.libtorrent.Session
 import ac.cinema.libtorrent.SessionSettings
 import ac.cinema.libtorrent.TorrentFlags
+import co.touchlab.kermit.Logger
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -25,6 +26,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okio.FileSystem
+import okio.Path.Companion.toPath
 
 /**
  * Moves an attachment's ciphertext between devices. docs/p2p-media-webtorrent.md, D11.
@@ -91,7 +94,11 @@ class LibtorrentTransport(
     listenInterfaces: String = "",
     /** Sees every alert libtorrent raises, for logging. Called on the alert coroutine. */
     private val onAlert: ((Alert) -> Unit)? = null,
+    /** Floor for WebSocket tracker re-announce intervals so retries run inside fetch timeouts. */
+    minWebsocketAnnounceIntervalSeconds: Int = DEFAULT_MIN_WEBSOCKET_ANNOUNCE_INTERVAL_SECONDS,
 ) : TorrentTransport {
+
+    private val logger = Logger.withTag("LibtorrentTransport")
 
     private val session: Session = Session.open(
         SessionSettings.build {
@@ -100,8 +107,13 @@ class LibtorrentTransport(
             enableUpnp = false
             enableNatPmp = false
             this.listenInterfaces = listenInterfaces
-            alertMask = AlertCategory.Error or AlertCategory.Status or AlertCategory.Tracker or AlertCategory.Peer
+            alertMask = AlertCategory.Error or
+                AlertCategory.Status or
+                AlertCategory.Tracker or
+                AlertCategory.Peer or
+                AlertCategory.Storage
             stunServer?.let { setString("webtorrent_stun_server", it) }
+            setInt("min_websocket_announce_interval", minWebsocketAnnounceIntervalSeconds)
         },
     )
 
@@ -181,12 +193,14 @@ class LibtorrentTransport(
 
     override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String =
         native {
+            FileSystem.SYSTEM.createDirectories(directory.toPath())
             AddTorrentParams.fromTorrentBytes(torrentFile).use { params ->
                 params.savePath = directory
                 params.flags = TorrentFlags.Default
                 params.addTracker(trackerUrl)
                 webSeeds.forEach(params::addUrlSeed)
                 val infoHash = requireNotNull(params.infoHash?.v1) { "not a v1 torrent" }.toHexKey()
+                logger.i { "seed infoHash=${infoHash.take(8)} webSeeds=${webSeeds.size}" }
                 session.addTorrent(params).close()
                 infoHash
             }
@@ -201,14 +215,19 @@ class LibtorrentTransport(
             val existing = native {
                 session.findTorrent(InfoHash.fromHex(infoHashHex))?.use { it.status().isSeeding }
             }
-            if (existing == true) return
+            if (existing == true) {
+                logger.i { "fetch infoHash=${infoHashHex.take(8)} already seeding in session" }
+                return
+            }
             val done = mutex.withLock {
                 // Past [maxBytes], the torrent and whatever of it arrived go: the alert pump checks.
                 if (maxBytes != null) caps[infoHashHex] = minOf(maxBytes, caps[infoHashHex] ?: maxBytes)
                 finished.getOrPut(infoHashHex) { CompletableDeferred() }
             }
             if (existing == null) {
+                logger.i { "fetch infoHash=${infoHashHex.take(8)} adding magnet webSeeds=${webSeeds.size}" }
                 native {
+                    FileSystem.SYSTEM.createDirectories(directory.toPath())
                     AddTorrentParams.fromMagnet(Torrents.magnetUri(infoHash)).use { params ->
                         params.savePath = directory
                         params.flags = TorrentFlags.Default
@@ -217,6 +236,8 @@ class LibtorrentTransport(
                         session.addTorrent(params).close()
                     }
                 }
+            } else {
+                logger.i { "fetch infoHash=${infoHashHex.take(8)} awaiting existing in-flight torrent" }
             }
             done
         }
@@ -266,6 +287,6 @@ class LibtorrentTransport(
 
     private companion object {
         const val ALERT_WAIT_MILLIS = 250
-
+        const val DEFAULT_MIN_WEBSOCKET_ANNOUNCE_INTERVAL_SECONDS = 5
     }
 }

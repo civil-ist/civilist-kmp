@@ -5,7 +5,7 @@ plugins {
 dependencies {
     // What the app resolves. Keep these at gradle/libs.versions.toml's versions: the point of
     // this probe is the engine the app ships against the one it shipped before.
-    implementation("com.vitorpamplona.marmot:marmot:3.6.0")
+    implementation("com.vitorpamplona.marmot:marmot:3.8.0")
     implementation("com.vitorpamplona.mls:mls:1.7.0")
     implementation("com.vitorpamplona.quartz:quartz:2.38.0")
     implementation("com.vitorpamplona.crypto:crypto:2.2.0")

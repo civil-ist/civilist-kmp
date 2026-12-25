@@ -223,4 +223,64 @@ class PeerSignalWrapsJvmTest {
         router.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = members, now = createdAt + 40)
         assertEquals(listOf(alice.pubKey), router.targetsFor(offer.infoHashHex, offerCount = 2, now = createdAt + 40))
     }
+
+    @Test
+    fun `same-account fallback targets are retained while the sender device drops only its own echoed offer`() = runBlocking {
+        val routerDev1 = PeerSignalRouter(askOthersAfterSeconds = 0, othersPerRound = 2)
+        val routerDev2 = PeerSignalRouter(askOthersAfterSeconds = 0, othersPerRound = 2)
+        val members = listOf(alice.pubKey.uppercase(), bob.pubKey.uppercase())
+        routerDev1.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey.uppercase(), members = members, now = createdAt)
+        routerDev2.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey.uppercase(), members = members, now = createdAt)
+
+        // Case-insensitive permission check succeeds across uppercase registration and lowercase queries.
+        assertTrue(routerDev1.mayTalkAbout(offer.infoHashHex, bob.pubKey))
+
+        val deliveredToDev1 = mutableListOf<PeerSignal>()
+        val deliveredToDev2 = mutableListOf<PeerSignal>()
+        lateinit var relayDev1: NostrPeerSignalRelay
+        lateinit var relayDev2: NostrPeerSignalRelay
+        val publisher = WrapPublisher { wrap, recipient ->
+            // Alice is offline; wraps addressed to Bob fan out to both Bob devices.
+            if (recipient.equals(bob.pubKey, ignoreCase = true)) {
+                relayDev1.receive(wrap)
+                relayDev2.receive(wrap)
+            }
+            true
+        }
+        relayDev1 = NostrPeerSignalRelay(bob, routerDev1, publisher, now = { createdAt })
+            .also { it.tracker = SignalDelivery { s -> deliveredToDev1 += s; true } }
+        relayDev2 = NostrPeerSignalRelay(bob, routerDev2, publisher, now = { createdAt })
+            .also { it.tracker = SignalDelivery { s -> deliveredToDev2 += s; true } }
+
+        // Offer 0 goes to Alice (offline); Offer 1 falls back to Bob (shared pubkey of Device 1 & Device 2).
+        assertTrue(relayDev2.sendOffer(offer.copy(offerIdHex = "aa".repeat(20))))
+        assertTrue(relayDev2.sendOffer(offer.copy(offerIdHex = "bb".repeat(20))))
+
+        // Device 2 drops its own echoed offer; Device 1 receives it and can answer back to Bob.
+        assertEquals(emptyList(), deliveredToDev2.map { it.offerIdHex }, "fetcher must drop its own echoed offer")
+        assertEquals(listOf("bb".repeat(20)), deliveredToDev1.map { it.offerIdHex }, "seeder on same account must receive offer")
+
+        relayDev1.sendAnswer(offer.copy(type = PeerSignal.Type.ANSWER, offerIdHex = "bb".repeat(20)), toPeerIdHex = offer.peerIdHex)
+        assertEquals(listOf("bb".repeat(20)), deliveredToDev2.filter { it.type == PeerSignal.Type.ANSWER }.map { it.offerIdHex })
+    }
+
+    @Test
+    fun `echoed offers sent by this relay are dropped before reaching tracker deliver`() = runBlocking {
+        val router = PeerSignalRouter()
+        router.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = listOf(alice.pubKey, bob.pubKey), now = createdAt)
+        val relay = NostrPeerSignalRelay(alice, router, WrapPublisher { _, _ -> true }, now = { createdAt })
+        var deliveredCount = 0
+        relay.tracker = SignalDelivery {
+            deliveredCount++
+            true
+        }
+
+        // Alice (e.g. a second device on the same account) sends this offer.
+        assertTrue(relay.sendOffer(offer))
+        // An echo of that exact offerId back to this relay must be dropped cleanly before tracker.deliver().
+        val delivered = relay.receiveOpened(PeerSignalWraps.Opened(alice.pubKey, offer, createdAt))
+        assertFalse(delivered, "echoed self-offer must be dropped before tracker.deliver")
+        assertEquals(0, deliveredCount)
+        assertNull(router.answerTargetFor(offer.offerIdHex))
+    }
 }

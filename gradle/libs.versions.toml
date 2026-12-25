@@ -35,12 +35,14 @@ ksp = "2.3.14"
 ktor = "3.6.1"
 # Marmot (MIP-00..05), the three processors, convergence, the publish gate, the app
 # components and the KeyPackage managers (vitorpamplona/marmot-kmp). This is quartz's
-# former `marmot` package: quartz keeps only the event classes. 3.6.0 brings post-quantum
-# Marmot / MDK interop and builds against MLS 1.7.0 and quartz 2.38.0.
+# former `marmot` package: quartz keeps only the event classes. 3.8.0 adds `onOutboxUpdated`
+# for the durable device-group outbox, persists full-outbox deferred KeyPackage answers and
+# rewind broadcasts in `DeviceGroupWork` v2 without dropping KeyPackages, and fixes
+# convergence/history-sync edge cases, building against MLS 1.7.0 and quartz 2.38.0.
 # See docs/marmot-kmp.md. On Nostr + Blossom.
-marmot = { strictly = "3.6.0" }
+marmot = { strictly = "3.8.0" }
 # The RFC 9420 MLS engine (vitorpamplona/mls-kmp), which is quartz's former `marmot.mls`
-# package. The version marmot 3.6.0 was built against, and named here so the catalog says
+# package. The version marmot 3.8.0 was built against, and named here so the catalog says
 # which engine reads the group state on every device (docs/quartz-mls-marmot-update.md).
 mls = { strictly = "1.7.0" }
 material3 = "1.12.0-alpha03"
@@ -56,7 +58,7 @@ navigationCompose = "2.10.0"
 jna = "5.6.0"
 okio = "3.18.2"
 qrose = "1.3.1"
-# Exact version marmot 3.6.0 was compiled and tested against. The lock records every target as it
+# Exact version marmot 3.8.0 was compiled and tested against. The lock records every target as it
 # is resolved (root, jvm, android, iosarm64, iossimulatorarm64), with older releases retained as
 # history. docs/quartz-mls-marmot-update.md.
 quartz = { strictly = "2.38.0" }

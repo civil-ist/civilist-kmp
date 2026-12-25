@@ -26,6 +26,8 @@
 	<string>civil.ist uses the camera to scan nostrconnect QR codes for group remote signing.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>civil.ist uses Face ID to confirm device linking and device removal on this device.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>civil.ist uses the local network to transfer encrypted files directly between devices on the same Wi-Fi network.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
