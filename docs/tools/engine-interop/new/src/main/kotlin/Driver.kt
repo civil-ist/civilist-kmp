@@ -11,7 +11,7 @@ import kotlin.system.exitProcess
 import kotlinx.coroutines.runBlocking
 
 /**
- * The engine the app ships (marmot-kmp 3.6.0 over mls-kmp 1.7.0) against the one it shipped
+ * The engine the app ships (marmot-kmp 3.8.0 over mls-kmp 1.7.0) against the one it shipped
  * before (quartz 1.15.2), both ways round, one commit past the Welcome each way.
  *
  * mls-kmp 1.3.1 changed what a new group's epoch 0 is -- a random epoch secret and the
