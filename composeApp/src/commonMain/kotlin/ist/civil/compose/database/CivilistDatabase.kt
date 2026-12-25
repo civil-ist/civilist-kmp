@@ -12,6 +12,9 @@ import androidx.room3.immediateTransaction
 import androidx.room3.useWriterConnection
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import ist.civil.compose.database.converters.CivilistConverters
+import ist.civil.compose.database.dao.ChatAttachmentDao
+import ist.civil.compose.database.dao.MediaCleanupDao
+import ist.civil.compose.database.dao.TorrentCleanupDao
 import ist.civil.compose.database.crypto.DatabaseSecretCipherHolder
 import ist.civil.compose.database.crypto.EncryptedChatRoomDao
 import ist.civil.compose.database.crypto.EncryptedConfederationCeremonyDao
@@ -109,6 +112,9 @@ import ist.civil.compose.database.model.ChatMessageRecipient
 import ist.civil.compose.database.migrations.DeliveryRecipientsMigrationSpec
 import ist.civil.compose.database.model.ChatMessageBroadcastNostrEventRequestRelation
 import ist.civil.compose.database.model.ChatMessageNostrEventRelation
+import ist.civil.compose.database.model.ChatAttachment
+import ist.civil.compose.database.model.MediaCleanup
+import ist.civil.compose.database.model.TorrentCleanup
 import ist.civil.compose.database.model.ChatReaction
 import ist.civil.compose.database.model.ChatRoom
 import ist.civil.compose.database.model.Confederation
@@ -379,6 +385,9 @@ internal class LinkPreviewDispatchRegistry {
         ChatMessageBroadcastNostrEventReceiptRelation::class,
         ChatMessageRecipient::class,
         ChatMessageNostrEventRelation::class,
+        ChatAttachment::class,
+        MediaCleanup::class,
+        TorrentCleanup::class,
         ChatReaction::class,
         ChatRoom::class,
         Confederation::class,
@@ -469,7 +478,7 @@ internal class LinkPreviewDispatchRegistry {
         UnsignedNostrEvent::class,
         Zap::class
     ],
-    version = 70,
+    version = 72,
     autoMigrations = [
         // v2 only adds the DkgSession/DkgParticipantMessage tables, so Room can
         // generate the migration itself — nothing existing changes shape.
@@ -848,6 +857,11 @@ internal class LinkPreviewDispatchRegistry {
         // v70 adds `ChatPreferences`: whether an identity generates link previews, and whether it
         // has answered the notice that says what that costs (docs/link-previews.md, Phase 5).
         AutoMigration(from = 69, to = 70),
+        // v71 adds `ChatAttachment`, the files attached to chat messages, and the nullable
+        // `ChatRoom.blossomServerUrl`, null for every room already here, which reads as "peer to
+        // peer only" (docs/p2p-media-webtorrent.md, Phase 2).
+        AutoMigration(from = 70, to = 71),
+        // v72 is MIGRATION_71_72, manual: see there for why.
     ]
 )
 @OptIn(kotlin.concurrent.atomics.ExperimentalAtomicApi::class)
@@ -1282,6 +1296,11 @@ abstract class CivilistDatabase: RoomDatabase() {
     abstract fun quotedRelationDao(): QuotedRelationDao
 
     abstract fun reactionDao(): ReactionDao
+
+    abstract fun chatAttachmentDao(): ChatAttachmentDao
+
+    abstract fun mediaCleanupDao(): MediaCleanupDao
+    abstract fun torrentCleanupDao(): TorrentCleanupDao
 
     abstract fun chatReactionDao(): ChatReactionDao
 

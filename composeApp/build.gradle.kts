@@ -123,6 +123,9 @@ kotlin {
             implementation(libs.ktor.client.core)
             implementation(libs.ktor.client.cio)
             implementation(libs.ktor.client.websockets)
+            implementation(libs.ktor.server.cio)
+            implementation(libs.ktor.server.websockets)
+            implementation(libs.filekit.dialogs.compose)
             implementation(libs.ktor.serialization.kotlinx.json)
 
 
@@ -130,6 +133,10 @@ kotlin {
 
             // resolved via the lightning-kmp-app composite build (see settings.gradle.kts)
             implementation("fr.acinq.phoenix:lightning-kmp-app:1.0.0")
+
+            // resolved via the libtorrent-kmp composite build (see settings.gradle.kts):
+            // files in chat over WebTorrent, docs/p2p-media-webtorrent.md
+            implementation("ac.cinema.libtorrent:libtorrent-kmp:0.1.0")
 
             implementation(libs.navigation.compose)
 
@@ -317,7 +324,10 @@ android {
             signingConfigs.findByName("upload")?.let { signingConfig = it }
         }
         getByName("debug") {
-            applicationIdSuffix = ".debug"
+            // `-Pcivilist.debugApplicationIdSuffix=.p2p` builds a debug app that installs beside the
+            // usual one, with its own storage, so a test can run on a phone without touching the
+            // build and data already there (docs/p2p-media-webtorrent.md, Phase 9).
+            applicationIdSuffix = providers.gradleProperty("civilist.debugApplicationIdSuffix").getOrElse(".debug")
             versionNameSuffix = "-DEBUG"
         }
     }
@@ -737,5 +747,14 @@ tasks.register<JavaExec>("runUiDriver") {
     mainClass.set("ist.civil.desktop.driver.DesktopUiDriverMainKt")
     providers.gradleProperty("civilist.uiDriverArgs").orNull?.let { raw ->
         args(splitShellArgs(raw))
+    }
+}
+
+// P2pDeviceDriverJvmTest runs against the devices these name (docs/p2p-media-webtorrent.md,
+// Phase 9). Declared as inputs, so a run against other devices is not taken for an earlier one.
+tasks.withType<Test>().configureEach {
+    if (name == "jvmTest") {
+        inputs.property("civilistP2pDevices", providers.environmentVariable("CIVILIST_P2P_DEVICES").orElse(""))
+        inputs.property("civilistP2pTestPackage", providers.environmentVariable("CIVILIST_P2P_TEST_PACKAGE").orElse(""))
     }
 }

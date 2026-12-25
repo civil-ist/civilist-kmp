@@ -42,7 +42,8 @@ class DisappearingMessagesTest {
             InboxKeyRitualEvents.ALL + ShareRefreshEvents.ALL + ShareRepairEvents.ALL + GroupEcdhEvents.ALL +
             ConfederationKinds.ALL + ConfederationKinds.CHANGE_KINDS + setOf(WelcomeEvent.KIND, MarmotPqWelcomeV1.KIND, GroupEvent.KIND, DeliveryReceipt.KIND) +
             MarmotDevicePairingKinds.ALL + MarmotDeviceGroupKinds.ALL +
-            ist.civil.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES
+            ist.civil.compose.nostr.storedsecret.StoredSecretEvents.MESSAGES +
+            setOf(ist.civil.compose.nostr.media.PeerSignals.KIND)
 
     @Test
     fun `every kind the app sends is classified on purpose`() {

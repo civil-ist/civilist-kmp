@@ -388,6 +388,8 @@ object SiblingRoomMaterializer {
         )
 
         val currentKeys = deduplicatedParticipants.mapTo(hashSetOf()) { it.participantPublicKey.lowercase() }
+        // As for a commit applied: nobody departed gets a peer signal about this room's files.
+        ist.civil.compose.nostr.media.MembershipFence.shared.membersAre(roomId, currentKeys)
         val existingByKey = database.participantDao()
             .findParticipantsByChatRoomId(roomId)
             .groupBy { it.participantPublicKey.lowercase() }

@@ -145,6 +145,26 @@ import ist.civil.compose.ui.theme.spacing
 import ist.civil.compose.ui.composable.widgets.Decorative
 import ist.civil.compose.resources.Res
 import org.jetbrains.compose.resources.stringResource
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import io.github.vinceglb.filekit.dialogs.compose.rememberFilePickerLauncher
+import io.github.vinceglb.filekit.mimeType
+import io.github.vinceglb.filekit.name
+import io.github.vinceglb.filekit.readBytes
+import io.github.vinceglb.filekit.size
+import ist.civil.compose.nostr.media.AttachmentSender
+import ist.civil.compose.nostr.media.MediaLifetimes
+import ist.civil.compose.nostr.media.OutgoingFile
+import ist.civil.compose.resources.attach_file
+import ist.civil.compose.resources.before_you_send_a_file
+import ist.civil.compose.resources.choose_a_file
+import ist.civil.compose.resources.could_not_send_file
+import ist.civil.compose.resources.peer_to_peer_files_ip
+import ist.civil.compose.resources.peer_to_peer_files_offline
+import org.jetbrains.compose.resources.getString
+import kotlinx.coroutines.launch
+import ist.civil.compose.resources.cancel
 import ist.civil.compose.resources.cancel_reply
 import ist.civil.compose.resources.could_not_update_reaction
 import ist.civil.compose.resources.creating_new_chat
@@ -189,6 +209,10 @@ fun ChatRoomMessagingScreen(
     /** How long what the user writes here lasts (docs/disappearing-messages.md, D12); none in a preview. */
     disappearingSettings: DisappearingSettingsStore? = remember {
         CivilistRuntime.current()?.let { DisappearingSettingsStore(it.auxDatabaseManager.auxDatabase) }
+    },
+    /** Files in chat (docs/p2p-media-webtorrent.md, Phase 8); none in a preview. */
+    transfers: ist.civil.compose.nostr.media.AttachmentTransfers? = remember {
+        CivilistRuntime.current()?.media
     },
 ) {
     val chatRoomMessagingViewModel: ChatRoomMessagingViewModel = viewModel(
@@ -236,6 +260,7 @@ fun ChatRoomMessagingScreen(
                         chatRepository = chatRepository,
                         frostSigningRepository = frostSigningRepository,
                         dkgRepository = dkgRepository,
+                        transfers = transfers,
                     )
                 )
 
@@ -665,6 +690,8 @@ internal fun ChatMessageComposer(
     sendTestTag: String = UiTestTags.CHAT_SEND_BUTTON,
     emojiTestTag: String = UiTestTags.CHAT_EMOJI_BUTTON,
     linkPreviews: ist.civil.compose.ui.view.state.LinkPreviewComposer? = null,
+    /** The thread this composer writes in, for a file sent from it; null in the room's own. */
+    threadRootEventId: HexKey? = null,
 ) {
     Column(
         modifier = Modifier
@@ -1017,6 +1044,33 @@ internal fun ChatMessageComposer(
         Box(modifier = Modifier.fillMaxWidth()) {
             val isDesktop = remember { getPlatform().isDesktop }
             var showComposerEmojiPicker by remember { mutableStateOf(false) }
+            var showFileDisclosure by remember { mutableStateOf(false) }
+            val fileScope = rememberCoroutineScope()
+            val notifyFile = rememberNotifier(fileScope)
+            val filePicker = rememberFilePickerLauncher { picked ->
+                if (picked == null) return@rememberFilePickerLauncher
+                fileScope.launch {
+                    val failure = runCatching {
+                        // Checked before reading: nothing larger is sent (D10), and reading it would hold it all in memory.
+                        if (!MediaLifetimes.fetchesAutomatically(picked.size())) {
+                            throw AttachmentSender.CannotSend("the file is empty, or larger than ${MediaLifetimes.AUTO_FETCH_MAX_BYTES / (1024 * 1024)} MB")
+                        }
+                        OutgoingFile(
+                            bytes = picked.readBytes(),
+                            filename = picked.name,
+                            mediaType = picked.mimeType()?.let { "${it.primaryType}/${it.subtype}" } ?: "application/octet-stream",
+                        )
+                    }
+                    failure.onSuccess { file ->
+                        viewModel.sendFile(file, textFieldState, threadRootEventId) { reason ->
+                            if (reason != null) fileScope.launch { notifyFile(getString(Res.string.could_not_send_file, reason)) }
+                        }
+                    }.onFailure { error ->
+                        notifyFile(getString(Res.string.could_not_send_file, error.message ?: error::class.simpleName.orEmpty()))
+                    }
+                }
+            }
+            val pickFile = { filePicker.launch() }
             OutlinedTextField(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1140,26 +1194,66 @@ internal fun ChatMessageComposer(
                     }
                 },
                 trailingIcon = {
-                    if (textFieldState.text.isEmpty()) {
-                        IconButton(onClick = {}) {
-                            Icon(
-                                Icons.Default.Mic,
-                                contentDescription = "Voice",
-                            )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // A file, sent peer to peer (docs/p2p-media-webtorrent.md, Phase 8). The
+                        // first time in a chat, what that costs is said before the picker opens (D12).
+                        if (viewModel.canSendFiles) {
+                            IconButton(
+                                onClick = { if (viewModel.hasSentAFileHere) pickFile() else showFileDisclosure = true },
+                                enabled = !viewModel.isSendingFile,
+                            ) {
+                                if (viewModel.isSendingFile) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(MaterialTheme.spacing.space250),
+                                        strokeWidth = MaterialTheme.spacing.space25,
+                                    )
+                                } else {
+                                    Icon(Icons.Default.AttachFile, contentDescription = stringResource(Res.string.attach_file))
+                                }
+                            }
                         }
-                    } else {
-                        IconButton(
-                            onClick = onSend,
-                            modifier = Modifier.testTag(sendTestTag),
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Send",
-                            )
+                        if (textFieldState.text.isEmpty()) {
+                            IconButton(onClick = {}) {
+                                Icon(
+                                    Icons.Default.Mic,
+                                    contentDescription = "Voice",
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = onSend,
+                                modifier = Modifier.testTag(sendTestTag),
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Send",
+                                )
+                            }
                         }
                     }
                 },
             )
+            if (showFileDisclosure) {
+                AlertDialog(
+                    onDismissRequest = { showFileDisclosure = false },
+                    title = { Text(stringResource(Res.string.before_you_send_a_file)) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.itemGap)) {
+                            Text(stringResource(Res.string.peer_to_peer_files_ip))
+                            Text(stringResource(Res.string.peer_to_peer_files_offline))
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showFileDisclosure = false
+                            pickFile()
+                        }) { Text(stringResource(Res.string.choose_a_file)) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showFileDisclosure = false }) { Text(stringResource(Res.string.cancel)) }
+                    },
+                )
+            }
             if (showComposerEmojiPicker) {
                 EmojiPickerSheet(
                     recentEmojis = viewModel.recentEmojis,
@@ -1458,4 +1552,3 @@ internal fun Modifier.dismissKeyboardOnTap(
     this.pointerInput(dismissKeyboard) {
         detectTapGestures(onTap = { dismissKeyboard() })
     }
-

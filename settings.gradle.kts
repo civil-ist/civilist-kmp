@@ -62,3 +62,11 @@ includeBuild("lightning-kmp-app") {
         substitute(module("fr.acinq.phoenix:lightning-kmp-app")).using(project(":library"))
     }
 }
+
+// Composite build: libtorrent, for files in chat over WebTorrent (docs/p2p-media-webtorrent.md, D14).
+// Its native build -- OpenSSL, Boost's headers and libtorrent, from source -- runs inside this one.
+includeBuild("libtorrent-kmp") {
+    dependencySubstitution {
+        substitute(module("ac.cinema.libtorrent:libtorrent-kmp")).using(project(":library"))
+    }
+}

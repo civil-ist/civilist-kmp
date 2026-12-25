@@ -151,6 +151,7 @@ import ist.civil.compose.ui.composable.widgets.rememberNotifier
 import ist.civil.compose.nostr.AgentApprovals
 import ist.civil.compose.nostr.AgentNotices
 import ist.civil.compose.nostr.ChatMarkdown
+import ist.civil.compose.nostr.ChatReactions
 import ist.civil.compose.nostr.ChatReplies
 import ist.civil.compose.nostr.ChatThreads
 import androidx.compose.runtime.LaunchedEffect
@@ -1102,18 +1103,34 @@ fun ChatTranscript(
                                                         )
                                                     }
 
-                                                    ChatMessageBody(
-                                                        content = localChatMessage.chatMessage.content,
-                                                        resolveName = viewModel::nameFor,
-                                                        isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
-                                                        onCopyText = { text ->
-                                                            copyChatText(
-                                                                clipboardManager = clipboardManager,
-                                                                text = text,
-                                                                isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
-                                                            )
-                                                        },
-                                                    )
+                                                    // The message's files (docs/p2p-media-webtorrent.md, Phase 8),
+                                                    // keyed as its reactions are: the inner event id, or the rumor's.
+                                                    val messageAttachments = viewModel.attachmentsOf(localChatMessage)
+                                                    if (messageAttachments.isNotEmpty()) {
+                                                        MessageAttachments(
+                                                            attachments = messageAttachments,
+                                                            progress = viewModel.transferProgress,
+                                                            read = viewModel::readAttachment,
+                                                            onRetry = viewModel::retryAttachment,
+                                                            transfersRun = viewModel.canSendFiles,
+                                                        )
+                                                    }
+
+                                                    // A file message with no caption has no words of its own to show.
+                                                    if (messageAttachments.isEmpty() || localChatMessage.chatMessage.content.isNotBlank()) {
+                                                        ChatMessageBody(
+                                                            content = localChatMessage.chatMessage.content,
+                                                            resolveName = viewModel::nameFor,
+                                                            isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
+                                                            onCopyText = { text ->
+                                                                copyChatText(
+                                                                    clipboardManager = clipboardManager,
+                                                                    text = text,
+                                                                    isNotesToSelf = viewModel.localChatRoom.isNotesToSelf,
+                                                                )
+                                                            },
+                                                        )
+                                                    }
                                                     // docs/link-previews.md, Phase 4: the preview its sender carried, never fetched here.
                                                     localChatMessage.linkPreview?.let { preview ->
                                                         val uriHandler = LocalUriHandler.current

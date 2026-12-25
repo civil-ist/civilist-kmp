@@ -242,7 +242,14 @@ class CivilistRuntime(
     }
 
     val chatRepository: DatabaseChatRepository by lazy {
-        DatabaseChatRepository(database = auxDatabaseManager.auxDatabase, ioScope, activeIdentity = activeIdentity)
+        DatabaseChatRepository(
+            database = auxDatabaseManager.auxDatabase,
+            ioScope,
+            activeIdentity = activeIdentity,
+            // A room deleted by hand takes its files with it (docs/p2p-media-webtorrent.md, D9), in
+            // the process's scope: the screen that asked is already leaving.
+            onAttachmentsDeleted = { gone -> attachmentSweeper.remove(gone).kept },
+        )
     }
 
     val dkgRepository: DatabaseDkgRepository by lazy {
@@ -364,10 +371,68 @@ class CivilistRuntime(
      */
     val disappearing: Job by lazy {
         ioScope.launch {
-            DisappearingMessageSweeper.run(auxDatabaseManager.auxDatabase, ProtocolRetention) { swept ->
-                notificationDispatcher.withdraw(swept.messageIds)
-            }
+            DisappearingMessageSweeper.run(
+                database = auxDatabaseManager.auxDatabase,
+                retention = ProtocolRetention,
+                onSwept = { swept -> notificationDispatcher.withdraw(swept.messageIds) },
+                alongside = { now -> attachmentSweeper.sweep(now) },
+            )
         }
+    }
+
+    /**
+     * Files in chat, for the identity running (docs/p2p-media-webtorrent.md, Phase 8): the
+     * transfer engine, sending, and fetching what arrives. Kept beside the database, in the app's
+     * own storage.
+     */
+    val media: ist.civil.compose.nostr.media.MediaRuntime by lazy {
+        val root = ist.civil.compose.database.builder.PlatformDatabaseBuilder.getDatabaseKeyDirectory(civilistGlobal.platformContext)
+        ist.civil.compose.nostr.media.MediaRuntime(
+            database = auxDatabaseManager.auxDatabase,
+            chatRepository = chatRepository,
+            publishTransport = { synchronization.relaysSocketManager },
+            directory = root.resolve(MEDIA_DIRECTORY).toString(),
+            scope = ioScope,
+            // Every Blossom fetch, upload and delete goes through the client remote media does:
+            // `https` to public hosts, DNS pinned, redirects checked, a byte ceiling, timeouts.
+            http = blossomHttp,
+        )
+    }
+
+    /** The hardened client a file's Blossom copy goes through (docs/p2p-media-webtorrent.md, D5). */
+    private val blossomHttp: io.ktor.client.HttpClient by lazy {
+        ist.civil.compose.network.SafeRemoteMediaHttpClient.createBlossomClient()
+    }
+
+    /** [media], running for whichever identity is active. Started on first read, beside [disappearing]. */
+    val files: Job by lazy {
+        ioScope.launch { media.run(activeIdentity) }
+    }
+
+    /**
+     * What a file in chat leaves behind when its message expires or its seeding ends
+     * (docs/p2p-media-webtorrent.md, Phase 7), swept on the disappearing-messages clock: the
+     * torrent the engine runs, the ciphertext it seeds and the decrypted file, this device's
+     * Blossom copies, and the rows.
+     */
+    private val attachmentSweeper: ist.civil.compose.nostr.media.AttachmentSweeper by lazy {
+        val uploader = ist.civil.compose.nostr.media.BlossomUploader(blossomHttp)
+        ist.civil.compose.nostr.media.AttachmentSweeper(
+            attachments = auxDatabaseManager.auxDatabase.chatAttachmentDao(),
+            directory = media.directory,
+            deleteFile = { path -> okio.FileSystem.SYSTEM.delete(with(okio.Path.Companion) { path.toPath() }, mustExist = false) },
+            deleteBlossom = uploader::delete,
+            stopTorrent = media::stopTorrent,
+            listFiles = { dir ->
+                val path = with(okio.Path.Companion) { dir.toPath() }
+                okio.FileSystem.SYSTEM.listOrNull(path).orEmpty().mapNotNull { file ->
+                    val modified = okio.FileSystem.SYSTEM.metadataOrNull(file)?.takeIf { it.isRegularFile }?.lastModifiedAtMillis
+                    modified?.let { file.toString() to it }
+                }
+            },
+            cleanups = auxDatabaseManager.auxDatabase.mediaCleanupDao(),
+            torrents = auxDatabaseManager.auxDatabase.torrentCleanupDao(),
+        )
     }
 
     /**
@@ -418,6 +483,9 @@ class CivilistRuntime(
 
     companion object {
         private const val TAG = "CivilistRuntime"
+
+        /** Where files in chat are kept, under the app's own storage. */
+        private const val MEDIA_DIRECTORY = "media"
 
         @OptIn(ExperimentalAtomicApi::class)
         private val instance = ProcessSingleton<CivilistRuntime>()

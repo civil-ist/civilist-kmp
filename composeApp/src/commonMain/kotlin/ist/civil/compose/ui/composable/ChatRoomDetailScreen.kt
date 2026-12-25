@@ -321,6 +321,16 @@ import ist.civil.compose.ui.view.state.AdminLeave
 import ist.civil.compose.ui.view.state.ChatRoomDetailUIState
 import ist.civil.compose.ui.view.state.GovernanceStatus
 import ist.civil.compose.ui.view.state.GroupDmRow
+import androidx.compose.material.icons.filled.Cloud
+import ist.civil.compose.nostr.media.BlossomServerCheck
+import ist.civil.compose.ui.composable.widgets.chat.FileServerDialog
+import ist.civil.compose.resources.allow_peer_to_peer_files
+import ist.civil.compose.resources.allow_peer_to_peer_files_supporting
+import ist.civil.compose.resources.allow_peer_to_peer_files_supporting_signed
+import ist.civil.compose.resources.file_server
+import ist.civil.compose.resources.file_server_none
+import ist.civil.compose.resources.file_server_saved
+import ist.civil.compose.resources.peer_to_peer_files_changed
 import ist.civil.compose.ui.view.state.MemberAction
 import org.jetbrains.compose.resources.stringResource
 
@@ -362,6 +372,7 @@ fun ChatRoomDetailScreen(
     val adminChangeRequested = stringResource(Res.string.admin_change_requested)
     val steppingDownToLeave = stringResource(Res.string.stepping_down_to_leave)
     val changeProposed = stringResource(Res.string.change_proposed)
+    val peerToPeerFilesChanged = stringResource(Res.string.peer_to_peer_files_changed)
     val stepDownRequested = stringResource(Res.string.step_down_requested)
     val adminOfferSent = stringResource(Res.string.admin_offer_sent)
     val promotionAccepted = stringResource(Res.string.promotion_accepted)
@@ -380,6 +391,14 @@ fun ChatRoomDetailScreen(
     val multiDeviceProposedSnackbar = stringResource(Res.string.multi_device_proposed_snackbar)
     val multiDeviceEnableFailed = stringResource(Res.string.multi_device_enable_failed)
     var confirmingMultiDeviceEnable by remember { mutableStateOf<MultiDeviceRoomStatus.EligibleForAdmin?>(null) }
+
+    // "Allow peer-to-peer files": a commit, or in a governed room a proposal for the group's
+    // signature, so what is said afterwards is which one it was. docs/p2p-media-webtorrent.md, D6.
+    val onPeerToPeerFilesChange: (ChatRoomDetailUIState.Loaded, Boolean) -> Unit = { state, allowed ->
+        chatRoomDetailViewModel.setPeerToPeerFiles(state.localChatRoom, allowed) { failure ->
+            notify(failure ?: if (state.settingsNeedGroupSignature) changeProposed else peerToPeerFilesChanged)
+        }
+    }
 
     chatRoomDetailViewModel.rotationOffer?.let { offer ->
         AlertDialog(
@@ -765,6 +784,7 @@ fun ChatRoomDetailScreen(
                                     onLeaveClicked = onLeaveClicked,
                                     onDisbandClicked = { pendingDangerAction = DangerAction.DISBAND },
                                     onDeleteClicked = { pendingDangerAction = DangerAction.DELETE },
+                                    onPeerToPeerFilesChange = onPeerToPeerFilesChange,
                                 )
                             }
 
@@ -851,6 +871,7 @@ fun ChatRoomDetailScreen(
                                     onLeaveClicked = onLeaveClicked,
                                     onDisbandClicked = { pendingDangerAction = DangerAction.DISBAND },
                                     onDeleteClicked = { pendingDangerAction = DangerAction.DELETE },
+                                    onPeerToPeerFilesChange = onPeerToPeerFilesChange,
                                     membersBetweenGovernanceAndPreferences = {
                                         membersSection(
                                             activeUserPublicKey = activeUserPublicKey,
@@ -1099,6 +1120,7 @@ private fun LazyListScope.hubSections(
     onLeaveClicked: () -> Unit,
     onDisbandClicked: () -> Unit,
     onDeleteClicked: () -> Unit,
+    onPeerToPeerFilesChange: (ChatRoomDetailUIState.Loaded, Boolean) -> Unit,
     membersBetweenGovernanceAndPreferences: (LazyListScope.() -> Unit)? = null,
 ) {
     if (isMarmot) {
@@ -1536,6 +1558,78 @@ private fun LazyListScope.hubSections(
                         )
                     },
                 )
+
+                // This person's own file server for this chat, or peer to peer only (D8), with what
+                // peer to peer costs said where it is chosen (D12). docs/p2p-media-webtorrent.md, Phase 8.
+                if (room.leftGroupAt == null) {
+                    val fileServerScope = rememberCoroutineScope()
+                    val fileServerSaved = stringResource(Res.string.file_server_saved)
+                    val notifyFileServer = rememberNotifier(fileServerScope)
+                    var fileServer by rememberSaveable(room.id) { mutableStateOf(room.blossomServerUrl) }
+                    var showFileServer by remember { mutableStateOf(false) }
+                    SectionDivider()
+                    DetailNavRow(
+                        icon = Icons.Default.Cloud,
+                        headline = stringResource(Res.string.file_server),
+                        supporting = fileServer ?: stringResource(Res.string.file_server_none),
+                        onClick = {
+                            showFileServer = true
+                            // The person's own server list, asked for as the picker opens: it
+                            // suggests from it as soon as a relay answers.
+                            fileServerScope.launch { chatRepository.requestBlossomServerList(room.userPublicKey) }
+                        },
+                    )
+                    if (showFileServer) {
+                        val suggestions by remember(room.userPublicKey) {
+                            chatRepository.observeBlossomServersOf(room.userPublicKey)
+                        }.collectAsState(initial = emptyList())
+                        // The hardened client: a typed address is anyone's, loopback and the LAN included.
+                        val http = remember { ist.civil.compose.network.SafeRemoteMediaHttpClient.createBlossomClient() }
+                        androidx.compose.runtime.DisposableEffect(http) { onDispose { http.close() } }
+                        FileServerDialog(
+                            current = fileServer,
+                            suggestions = suggestions,
+                            check = { address -> BlossomServerCheck.check(address, http) },
+                            onSave = { url ->
+                                showFileServer = false
+                                fileServer = url
+                                fileServerScope.launch {
+                                    chatRepository.setChatRoomBlossomServer(room.id, url)
+                                    notifyFileServer(fileServerSaved)
+                                }
+                            },
+                            onDismiss = { showFileServer = false },
+                        )
+                    }
+                }
+
+                // The group's signed media policy, not this device's preference: every member
+                // reads the same answer, and only an admin changes it. docs/p2p-media-webtorrent.md, D6.
+                uiState.peerToPeerFiles?.let { allowed ->
+                    SectionDivider()
+                    ListItem(
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.minimumInteractiveComponentSize().clickable(enabled = uiState.canGovern) {
+                            onPeerToPeerFilesChange(uiState, !allowed)
+                        },
+                        headlineContent = { Text(stringResource(Res.string.allow_peer_to_peer_files)) },
+                        supportingContent = {
+                            Text(
+                                stringResource(
+                                    if (uiState.settingsNeedGroupSignature) Res.string.allow_peer_to_peer_files_supporting_signed
+                                    else Res.string.allow_peer_to_peer_files_supporting
+                                )
+                            )
+                        },
+                        trailingContent = {
+                            androidx.compose.material3.Switch(
+                                checked = allowed,
+                                onCheckedChange = null,
+                                enabled = uiState.canGovern,
+                            )
+                        },
+                    )
+                }
 
                 if (!isMarmot) {
                     SectionDivider()

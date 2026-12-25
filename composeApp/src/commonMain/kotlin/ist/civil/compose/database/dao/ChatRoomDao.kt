@@ -55,6 +55,10 @@ interface ChatRoomDao {
     @Query(CHAT_ROOM_WITH_LAST_MESSAGE + "WHERE ChatRoom.id = :id AND ChatRoom.deletedAt IS NULL")
     suspend fun findChatRoomById(id: String): LocalChatRoom?
 
+    /** The chat's Blossom server for this person's own files, or null for peer to peer only (docs/p2p-media-webtorrent.md, D8). */
+    @Query("UPDATE ChatRoom SET blossomServerUrl = :serverUrl WHERE id = :chatRoomId")
+    suspend fun setBlossomServerUrl(chatRoomId: String, serverUrl: String?)
+
     @Transaction
     @Query(
         CHAT_ROOM_WITH_LAST_MESSAGE +

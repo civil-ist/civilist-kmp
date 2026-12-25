@@ -21,6 +21,7 @@ import ist.civil.compose.nostr.frost.ShareRepairEvents
 import ist.civil.compose.nostr.storedsecret.StoredSecretEvents
 import ist.civil.compose.nostr.groupdm.GroupEcdhEvents
 import ist.civil.compose.nostr.inbox.InboxKeyRitualEvents
+import ist.civil.compose.nostr.media.PeerSignals
 
 /**
  * When a NIP-17 rumor expires, worked out once, when it is queued. See
@@ -95,6 +96,13 @@ object DisappearingMessages {
     /** Confederation statements carry their own expiry, the proposal's; this is only its ceiling. */
     private val STATEMENT_KINDS: Set<Kind> = ConfederationKinds.ALL
 
+    /**
+     * A WebRTC offer or answer for a file's torrent carries its own expiry, minutes after it was
+     * made, which [stamp] keeps; this floor only covers one that somehow lacks it. An offer is
+     * useless once the connection is made or abandoned (docs/p2p-media-webtorrent.md, D4).
+     */
+    private val PEER_SIGNAL_KINDS: Set<Kind> = setOf(PeerSignals.KIND)
+
     /** Hidden pairing and coordination expires on relays; confirmed-link trust stays in encrypted local storage. */
     private val DEVICE_PROTOCOL_KINDS: Set<Kind> =
         (MarmotDevicePairingKinds.ALL + MarmotDeviceGroupKinds.ALL + GroupEvent.KIND + DeliveryReceipt.KIND).toSet()
@@ -118,6 +126,7 @@ object DisappearingMessages {
         in DEVICE_PROTOCOL_KINDS -> ExpiryClass.Protocol(DAY)
         in STATEMENT_KINDS -> ExpiryClass.Protocol(ConfederationKinds.MAX_EXPIRY_SECONDS)
         in ConfederationKinds.CHANGE_KINDS -> ExpiryClass.Protocol(ConfederationKinds.MAX_CHANGE_EXPIRY_SECONDS)
+        in PEER_SIGNAL_KINDS -> ExpiryClass.Protocol(PeerSignals.LIFETIME_SECONDS)
         else -> ExpiryClass.Protocol(UNCLASSIFIED_FLOOR, classified = false)
     }
 

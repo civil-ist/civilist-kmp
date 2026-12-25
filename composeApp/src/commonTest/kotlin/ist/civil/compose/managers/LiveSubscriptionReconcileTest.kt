@@ -173,6 +173,34 @@ class LiveSubscriptionReconcileTest {
         running.cancelAndJoin()
     }
 
+    // --- peer signals for files in chat (docs/p2p-media-webtorrent.md, D4) ---------------
+
+    @Test
+    fun `every DM relay gets an ephemeral-wrap subscription to us`() = runTest {
+        val transport = FakeTransport()
+        val nostr = RecordingNostrRepository()
+        val running = start(transport, MutableStateFlow(emptyList()), nostr)
+        settle()
+
+        val signals = transport.opened.filter { it.reqCommand.subId == LiveSubscriptionManager.PEER_SIGNAL_SUB_ID }
+        assertEquals(
+            ist.civil.compose.nostr.Relays.DefaultDMRelayList.map { it.url }.toSet(),
+            signals.map { it.relayUrl }.toSet(),
+        )
+        val filter = signals.first().reqCommand.filters.single()
+        assertEquals(listOf(ist.civil.compose.nostr.media.PeerSignals.WRAP_KIND), filter.kinds)
+        assertEquals(listOf(me), filter.tags?.get("p"))
+
+        // What arrives goes to the peer-signal inbox, never to the NostrEvent table.
+        signals.first().messages.emit(
+            NostrIncomingMessage.EventMessage(subscriptionId = LiveSubscriptionManager.PEER_SIGNAL_SUB_ID, nostrEvent = event("signal-1"))
+        )
+        settle()
+        assertTrue(nostr.saved.none { it.first == "signal-1" })
+
+        running.cancelAndJoin()
+    }
+
     // --- what arrives on a subscription -------------------------------------------------
 
     @Test
@@ -463,12 +491,15 @@ class LiveSubscriptionReconcileTest {
             transport.opened.count { it.relayUrl == relayOne.url },
             "existing DM relay subscriptions must remain open without re-opening",
         )
+        // Every DM relay carries the peer-signal subscription too (docs/p2p-media-webtorrent.md, D4),
+        // and it follows the 10050 the same way.
+        val perDmRelay = setOf(GIFT_WRAP_SUB_ID, groupSubId(0), LiveSubscriptionManager.PEER_SIGNAL_SUB_ID)
         assertEquals(
-            setOf(GIFT_WRAP_SUB_ID, groupSubId(0)),
+            perDmRelay,
             transport.opened.filter { it.relayUrl == relayThree.url }.map { it.reqCommand.subId }.toSet(),
         )
         assertEquals(
-            setOf(GIFT_WRAP_SUB_ID, groupSubId(0)),
+            perDmRelay,
             transport.closed.filter { it.relayUrl == relayTwo.url }.map { it.subId }.toSet(),
         )
 

@@ -106,6 +106,14 @@ sealed interface ChatRoomDetailUIState {
          */
         val canGovern: Boolean = false,
         /**
+         * "Allow peer-to-peer files", as the group's signed media policy says it, or null where
+         * there is no such setting to show: a legacy room, or the feature off.
+         * docs/p2p-media-webtorrent.md, D6.
+         */
+        val peerToPeerFiles: Boolean? = null,
+        /** Whether a change to the room's settings needs the group's signature: a governed room. */
+        val settingsNeedGroupSignature: Boolean = false,
+        /**
          * Whether the room takes new members: a Marmot room with a threshold key
          * behind it, still open. A one-to-one chat and a group its creator runs
          * alone take none -- inviting a third person is how one would become a

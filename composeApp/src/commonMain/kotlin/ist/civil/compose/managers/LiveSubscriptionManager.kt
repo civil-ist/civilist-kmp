@@ -110,6 +110,9 @@ class LiveSubscriptionManager(
          */
         const val GIFT_WRAP_SUB_ID = "live-giftwrap"
 
+        /** Ephemeral gift wraps (kind 21059) carrying WebRTC offers and answers for files in chat. */
+        const val PEER_SIGNAL_SUB_ID = "live-peer-signal"
+
         const val GROUP_SUB_ID_PREFIX = "live-groups-"
 
         /** Gift wraps to the groups this device reads for, on their 10050 relays (docs/group-threshold-ecdh.md, D9). */
@@ -371,6 +374,8 @@ class LiveSubscriptionManager(
 
         launch { followGiftWrapRelays(publicKey = publicKey, keyPair = keyPair) }
 
+        launch { followPeerSignals(publicKey = publicKey, keyPair = keyPair) }
+
         launch { followGroupMembership(publicKey = publicKey, keyPair = keyPair) }
 
         confederationRepository?.let { repository ->
@@ -573,6 +578,41 @@ class LiveSubscriptionManager(
                     keyPair = keyPair,
                     scope = this,
                 )
+            }
+    }
+
+    /**
+     * Keeps `live-peer-signal` open on every DM relay, beside `live-giftwrap`: the ephemeral wraps
+     * carrying WebRTC offers and answers for files in chat (docs/p2p-media-webtorrent.md, D4).
+     * They go to [ist.civil.compose.nostr.media.PeerSignalInbox], never to the `NostrEvent` table:
+     * a relay stores none, and an offer is worth nothing once its connection is made.
+     */
+    private suspend fun followPeerSignals(publicKey: HexKey, keyPair: KeyPair): Unit = coroutineScope {
+        val since = kotlin.time.Clock.System.now().epochSeconds
+        val subscriptions = mutableMapOf<String, Job>()
+        chatRepository.observeDmRelaysForPublicKey(publicKey)
+            .map { relays -> relays.map { it.url }.distinct() }
+            .distinctUntilChanged()
+            .collect { relayUrls ->
+                // Reconciled like `live-giftwrap`: a relay that stays keeps its subscription, so a
+                // changed 10050 opens and closes only what changed.
+                val desired = relayUrls.toSet()
+                subscriptions.keys.filter { it !in desired }.forEach { subscriptions.remove(it)?.cancelAndJoin() }
+                relayUrls.forEach { relayUrl ->
+                    if (subscriptions[relayUrl]?.isActive != true) {
+                        subscriptions[relayUrl] = launch {
+                            runLiveSubscription(
+                                subId = PEER_SIGNAL_SUB_ID,
+                                relayUrl = relayUrl,
+                                filters = { listOf(ist.civil.compose.nostr.media.PeerSignals.liveFilter(publicKey, since)) },
+                                keyPair = keyPair,
+                                onEvent = { nostrEvent, _ ->
+                                    ist.civil.compose.nostr.media.PeerSignalInbox.offerWrap(nostrEvent.toEvent())
+                                },
+                            )
+                        }
+                    }
+                }
             }
     }
 
