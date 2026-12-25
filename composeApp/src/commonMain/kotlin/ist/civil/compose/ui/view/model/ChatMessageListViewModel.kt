@@ -1,9 +1,12 @@
 package ist.civil.compose.ui.view.model
 
+import com.vitorpamplona.marmot.groups.currentGroupState
+
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +26,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import ist.civil.compose.CivilistRuntime
@@ -58,8 +62,39 @@ class ChatMessageListViewModel(
     val chatRepository: ChatRepository,
     val frostSigningRepository: FrostSigningRepository,
     val dkgRepository: DkgRepository,
+    /** Files in chat, or null where none run: a preview, or the feature off (docs/p2p-media-webtorrent.md, Phase 8). */
+    val transfers: ist.civil.compose.nostr.media.AttachmentTransfers? = null,
 ): ViewModel() {
     val logger = Logger.withTag(TAG)
+
+    /** Each message's files, by the message's event id ([ChatReactions.targetEventIdFor]), in their order. */
+    var attachmentsByEventId: Map<HexKey, List<ist.civil.compose.database.model.ChatAttachment>> by mutableStateOf(emptyMap())
+        private set
+
+    /** What each running torrent is doing, by infohash: peers, and how far a fetch has got (D13). */
+    var transferProgress: Map<String, ist.civil.compose.nostr.media.TorrentProgress> by mutableStateOf(emptyMap())
+        private set
+
+    /** Whether a file is being sent from this screen, so the composer can say so and not take a second. */
+    var isSendingFile: Boolean by mutableStateOf(false)
+        private set
+
+    /** Whether files can be sent from this screen: they run in this build, for this identity. */
+    val canSendFiles: Boolean get() = transfers != null
+
+    /**
+     * Whether this person has sent a file in this chat: until they have, the composer says what
+     * peer to peer costs before the picker opens (D12).
+     */
+    /** [message]'s files, keyed as its reactions are: the inner event id, or the rumor's. */
+    fun attachmentsOf(message: LocalChatMessage): List<ist.civil.compose.database.model.ChatAttachment> =
+        ChatReactions.targetEventIdFor(message.chatMessage)?.let { attachmentsByEventId[it.lowercase()] }.orEmpty()
+
+    /** Whether [message] is files with no words of its own, which have nothing to show but the files. */
+    fun isFileMessageWithoutCaption(message: LocalChatMessage): Boolean =
+        message.chatMessage.content.isBlank() && attachmentsOf(message).isNotEmpty()
+
+    val hasSentAFileHere: Boolean get() = attachmentsByEventId.values.any { files -> files.any { it.isOwn } }
     var chatMessageListUIState: ChatMessageListUIState by mutableStateOf(initialChatMessageListUIState)
         private set
 
@@ -468,6 +503,7 @@ class ChatMessageListViewModel(
         observeParticipants()
         observeChatRoomFeed()
         observeReactions()
+        observeAttachments()
         observeNip17RumorAliases()
         observeProposalsAwaitingYou()
         observeCeremoniesAwaitingYou()
@@ -518,7 +554,7 @@ class ChatMessageListViewModel(
                             } else {
                                 local.items.firstNotNullOfOrNull { item ->
                                     Event.fromJsonOrNull(item.unsignedEventJson)
-                                        ?.let { ProposedEvent.summarize(it) }
+                                        ?.let { ProposedEvent.summarize(it, currentMediaPolicy = { localChatRoom.chatRoom.toMlsGroup()?.currentGroupState()?.encryptedMedia }) }
                                 }
                             },
                             eventCount = local.items.size
@@ -677,6 +713,82 @@ class ChatMessageListViewModel(
     fun closeReactionEmojiPicker() {
         emojiPickerTargetMessage = null
     }
+
+    private fun observeAttachments() {
+        viewModelScope.launch(Dispatchers.IO) {
+            chatRepository.observeChatAttachments(localChatRoom.chatRoom.id)
+                .distinctUntilChanged()
+                .collect { rows -> attachmentsByEventId = rows.groupBy { it.messageEventId.lowercase() } }
+        }
+        val transfers = transfers ?: return
+        // The engine has no stream of its own, so the screen asks while it is open, and only
+        // while something is moving or being served.
+        viewModelScope.launch(Dispatchers.IO) {
+            while (true) {
+                val busy = attachmentsByEventId.values.any { files ->
+                    files.any { it.state == ist.civil.compose.database.model.ChatAttachment.State.FETCHING || it.seedingEndsAt != null }
+                }
+                transferProgress = if (busy) runCatching { transfers.progress() }.getOrDefault(emptyMap()) else emptyMap()
+                kotlinx.coroutines.delay(TRANSFER_POLL_MILLIS)
+            }
+        }
+    }
+
+    /**
+     * Sends [file] with what is in the composer as its caption. [onDone] gets null once it is
+     * queued, or the reason it could not be sent.
+     */
+    fun sendFile(
+        file: ist.civil.compose.nostr.media.OutgoingFile,
+        textFieldState: TextFieldState,
+        /** The thread it is sent in, from the thread's own composer; null in the room's. */
+        threadRootEventId: HexKey? = null,
+        onDone: (String?) -> Unit,
+    ) {
+        val transfers = transfers ?: return onDone(null)
+        if (isSendingFile) return
+        // A file is keyed for the whole group (encrypted-media-v2), so one sent to one member
+        // would be one every member can open: it is refused rather than sent where it was not
+        // meant to go.
+        if (threadRootEventId == null && directMessageRecipient != null) return onDone(FILES_ARE_NOT_PRIVATE)
+        val replyTarget = if (threadRootEventId == null) replyingToMessage else null
+        val replyTo = ist.civil.compose.nostr.media.AttachmentReply(
+            eventId = replyTarget?.let { ChatReactions.targetEventIdFor(it.chatMessage) },
+            messageId = replyTarget?.chatMessage?.id,
+            threadRootEventId = threadRootEventId?.let { ChatThreads.normalizeEventIdOrNull(it) },
+        ).takeIf { it.eventId != null || it.threadRootEventId != null }
+        isSendingFile = true
+        // The caption is taken now, and the field cleared now: an upload takes a while, and what
+        // is typed meanwhile is the next message, not this one's caption to be wiped with it.
+        val draft = textFieldState.text.toString()
+        val caption = draft.trim()
+        textFieldState.clearText()
+        viewModelScope.launch(Dispatchers.IO) {
+            val failure = runCatching { transfers.send(localChatRoom, file, caption, replyTo) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it else logger.w(throwable = it) { "Could not send a file" } }
+                .exceptionOrNull()
+            withContext(Dispatchers.Main) {
+                isSendingFile = false
+                if (failure == null) {
+                    if (replyTarget != null && replyingToMessage?.chatMessage?.id == replyTarget.chatMessage.id) replyingToMessage = null
+                } else if (textFieldState.text.isEmpty()) {
+                    // Not sent: the caption comes back, unless something new was typed over it.
+                    textFieldState.setTextAndPlaceCursorAtEnd(draft)
+                }
+                onDone(failure?.let { it.message ?: it::class.simpleName ?: "Unknown error" })
+            }
+        }
+    }
+
+    /** Asks again for a file no source had. */
+    fun retryAttachment(attachment: ist.civil.compose.database.model.ChatAttachment) {
+        val transfers = transfers ?: return
+        viewModelScope.launch(Dispatchers.IO) { transfers.retry(attachment) }
+    }
+
+    /** The decrypted file's bytes, for saving it elsewhere; null when it is not on this device. */
+    suspend fun readAttachment(attachment: ist.civil.compose.database.model.ChatAttachment): ByteArray? =
+        withContext(Dispatchers.IO) { transfers?.read(attachment) }
 
     private fun observeReactions() {
         if (reactionsObserver != null) return
@@ -910,6 +1022,12 @@ class ChatMessageListViewModel(
     companion object {
         const val TAG = "ChatMessageListViewModel"
 
+        /** Why a file cannot go to one member: a reason, as a send's failure is. */
+        const val FILES_ARE_NOT_PRIVATE = "a file cannot be sent privately to one member yet"
+
+        /** How often the screen asks the engine how its transfers are going. */
+        private const val TRANSFER_POLL_MILLIS = 2_000L
+
         fun factory(
             initialChatMessageListUIState: ChatMessageListUIState = ChatMessageListUIState.Loading,
             localChatRoom: LocalChatRoom,
@@ -917,6 +1035,7 @@ class ChatMessageListViewModel(
             chatRepository: ChatRepository,
             frostSigningRepository: FrostSigningRepository,
             dkgRepository: DkgRepository,
+            transfers: ist.civil.compose.nostr.media.AttachmentTransfers? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ChatMessageListViewModel(
@@ -926,6 +1045,7 @@ class ChatMessageListViewModel(
                     chatRepository = chatRepository,
                     frostSigningRepository = frostSigningRepository,
                     dkgRepository = dkgRepository,
+                    transfers = transfers,
                 )
             }
         }

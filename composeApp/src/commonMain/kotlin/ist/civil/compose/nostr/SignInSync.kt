@@ -41,6 +41,8 @@ object SignInSync {
         IndexerRelayListEvent.KIND,
         PublicChatListEvent.KIND,
         FavoriteRelayListEvent.KIND,
+        // BUD-03's Blossom servers, which the file server picker suggests (docs/p2p-media-webtorrent.md, D8).
+        ist.civil.compose.nostr.media.BlossomServerListSync.KIND,
     )
 
     /**

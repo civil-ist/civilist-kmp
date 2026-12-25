@@ -992,6 +992,9 @@ class SecurityValidationWave3JvmTest {
                 // v66's Group DM scrub ledger and duplicate-wrap attribution.
                 raw.execSQL("DROP TABLE IF EXISTS `GroupDmScrubJob`")
                 raw.execSQL("ALTER TABLE `GroupDmWrap` DROP COLUMN `rumorId`")
+                // v71's attachments and per-room Blossom server (docs/p2p-media-webtorrent.md, Phase 2).
+                raw.execSQL("DROP TABLE IF EXISTS `ChatAttachment`")
+                raw.execSQL("ALTER TABLE `ChatRoom` DROP COLUMN `blossomServerUrl`")
                 DatabaseStateEpochAuth.writeRow(raw, currentEpoch, legacyV1StateMac)
                 raw.execSQL("PRAGMA user_version = 59")
             }

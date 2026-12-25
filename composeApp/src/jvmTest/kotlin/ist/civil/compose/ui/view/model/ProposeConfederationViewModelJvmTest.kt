@@ -12,6 +12,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -83,6 +84,8 @@ class ProposeConfederationViewModelJvmTest {
     /** Whether this device holds this group's announced inbox key. */
     private var holdsInbox = true
 
+    private val lookupGates = mutableMapOf<HexKey, CompletableDeferred<Unit>>()
+
     private val nostr = object : NostrRepository by NostrRepository.NO_OP_NOSTR_REPOSITORY {
         override suspend fun queueSynchronizeNostrEvent(synchronizeNostrEventRequests: List<SynchronizeNostrEventRequest>) {
             synchronizeNostrEventRequests.firstOrNull()?.synchronizationFilters?.firstOrNull()?.let { filter ->
@@ -90,7 +93,10 @@ class ProposeConfederationViewModelJvmTest {
             }
         }
 
-        override suspend fun observeProfileWithPublicKey(publicKey: HexKey): Flow<Profile?> = MutableStateFlow(relays[publicKey])
+        override suspend fun observeProfileWithPublicKey(publicKey: HexKey): Flow<Profile?> {
+            lookupGates[publicKey]?.await()
+            return MutableStateFlow(relays[publicKey])
+        }
     }
 
     private val chat = object : ChatRepository by ChatRepository.NO_OP_CHAT_REPOSITORY {
@@ -182,8 +188,14 @@ class ProposeConfederationViewModelJvmTest {
         eventually { (vm.proposeConfederationUIState as? ProposeConfederationUIState.Loaded)?.ownGroup?.lookup is Lookup.Found }
         assertFalse(vm.loaded().canPropose("Atlas"), "nobody invited yet")
 
-        vm.addGroup(polis)
-        assertFalse(vm.loaded().canPropose("Atlas"), "still looking")
+        val releasePolis = CompletableDeferred<Unit>()
+        lookupGates[polis] = releasePolis
+        try {
+            vm.addGroup(polis)
+            assertFalse(vm.loaded().canPropose("Atlas"), "still looking")
+        } finally {
+            releasePolis.complete(Unit)
+        }
         eventually { vm.loaded().everyGroupFound }
         assertFalse(vm.loaded().canPropose(" "), "no name")
         assertTrue(vm.loaded().canPropose("Atlas"))
