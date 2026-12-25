@@ -37,11 +37,24 @@ class MembershipFence {
     private val lock = Mutex()
     private val members = mutableMapOf<String, Set<HexKey>>()
 
-    /** People a commit being applied removes, kept out until the room's members are settled. */
-    private val withdrawn = mutableMapOf<String, Set<HexKey>>()
+    /** Monotonic token identifying each active [changing] invocation so overlaps never clobber one another. */
+    private var nextWithdrawalToken = 0L
+
+    /** Active in-flight [changing] withdrawals per room; never cleared by [membersAre]. */
+    private val activeWithdrawals = mutableMapOf<String, MutableMap<Long, Set<HexKey>>>()
+
+    /**
+     * Members kept withdrawn after [changing] entered `apply()` but `settled()` failed/returned null.
+     * Cleared by a subsequent authoritative [membersAre] or successful [changing] settle.
+     */
+    private val unsettledWithdrawn = mutableMapOf<String, Set<HexKey>>()
     private val running = mutableSetOf<Running>()
 
     private class Running(val chatRoomId: String, val key: HexKey, val job: Job)
+
+    private fun isWithdrawnLocked(chatRoomId: String, lowered: HexKey): Boolean =
+        activeWithdrawals[chatRoomId]?.values?.any { lowered in it } == true ||
+            unsettledWithdrawn[chatRoomId]?.contains(lowered) == true
 
     /**
      * Runs [effect] for [key] in [chatRoomId] unless they are known to have left, or leave while
@@ -53,7 +66,7 @@ class MembershipFence {
         val entry = Running(chatRoomId, lowered, job)
         val admitted = lock.withLock {
             val known = members[chatRoomId]
-            val out = withdrawn[chatRoomId]?.contains(lowered) == true
+            val out = isWithdrawnLocked(chatRoomId, lowered)
             (!out && (known == null || lowered in known)).also { if (it) running += entry }
         }
         if (!admitted) {
@@ -74,12 +87,13 @@ class MembershipFence {
     /**
      * [chatRoomId]'s members are now [current]. Anyone not among them is admitted no more, and
      * whatever was running for them is cancelled and waited for before this returns.
+     * Active in-flight [changing] withdrawals are preserved until their own invocation settles.
      */
     suspend fun membersAre(chatRoomId: String, current: Collection<HexKey>) {
         val now = current.map { it.lowercase() }.toSet()
         val leaving = lock.withLock {
             members[chatRoomId] = now
-            withdrawn.remove(chatRoomId)
+            unsettledWithdrawn.remove(chatRoomId)
             running.filter { it.chatRoomId == chatRoomId && it.key !in now }
         }
         leaving.forEach { it.job.cancel() }
@@ -91,7 +105,8 @@ class MembershipFence {
      * withdrawn first: nothing for them is admitted from here, and what is running for them is
      * cancelled and waited for. Once [apply] is done, whether it applied the commit or refused it,
      * the room's members are [settled] as the group now has them. Null from [settled] leaves
-     * them withdrawn, the safe side.
+     * them withdrawn if [apply] was entered, the safe side; cancellation before [apply] starts
+     * does not permanently strand the withdrawal.
      */
     suspend fun <T> changing(
         chatRoomId: String,
@@ -101,17 +116,40 @@ class MembershipFence {
     ): T {
         if (leaving.isEmpty()) return apply()
         val lowered = leaving.map { it.lowercase() }.toSet()
-        val stopping = lock.withLock {
-            withdrawn[chatRoomId] = withdrawn[chatRoomId].orEmpty() + lowered
-            running.filter { it.chatRoomId == chatRoomId && it.key in lowered }
+        val (token, stopping) = lock.withLock {
+            val token = ++nextWithdrawalToken
+            activeWithdrawals.getOrPut(chatRoomId) { mutableMapOf() }[token] = lowered
+            token to running.filter { it.chatRoomId == chatRoomId && it.key in lowered }
         }
-        stopping.forEach { it.job.cancel() }
-        stopping.forEach { it.job.join() }
+        var applyEntered = false
         try {
+            stopping.forEach { it.job.cancel() }
+            stopping.forEach { it.job.join() }
+            applyEntered = true
             return apply()
         } finally {
             withContext(NonCancellable) {
-                runCatching { settled() }.getOrNull()?.let { membersAre(chatRoomId, it) }
+                val settledMembers = runCatching { settled() }.getOrNull()?.map { it.lowercase() }?.toSet()
+                val extraLeaving = lock.withLock {
+                    activeWithdrawals[chatRoomId]?.let { roomWithdrawals ->
+                        roomWithdrawals.remove(token)
+                        if (roomWithdrawals.isEmpty()) activeWithdrawals.remove(chatRoomId)
+                    }
+                    when {
+                        settledMembers != null -> {
+                            members[chatRoomId] = settledMembers
+                            unsettledWithdrawn.remove(chatRoomId)
+                            running.filter { it.chatRoomId == chatRoomId && it.key !in settledMembers }
+                        }
+                        applyEntered -> {
+                            unsettledWithdrawn[chatRoomId] = unsettledWithdrawn[chatRoomId].orEmpty() + lowered
+                            emptyList()
+                        }
+                        else -> emptyList()
+                    }
+                }
+                extraLeaving.forEach { it.job.cancel() }
+                extraLeaving.forEach { it.job.join() }
             }
         }
     }

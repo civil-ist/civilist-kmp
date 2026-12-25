@@ -212,6 +212,110 @@ class MembershipFenceJvmTest {
         assertEquals(true, fence.admit(ROOM, alice.pubKey) { true }, "a refused commit still removed Alice")
     }
 
+    @Test
+    fun `membersAre during changing does not reopen the withdrawn member before changing settles`() = runBlocking {
+        val fence = MembershipFence()
+        val applyEntered = CompletableDeferred<Unit>()
+        val releaseApply = CompletableDeferred<Unit>()
+        val changingJob = async {
+            fence.changing(
+                chatRoomId = ROOM,
+                leaving = listOf(alice.pubKey),
+                settled = { listOf(bob.pubKey, me.pubKey) },
+            ) {
+                applyEntered.complete(Unit)
+                releaseApply.await()
+            }
+        }
+        applyEntered.await()
+
+        // Stale roster snapshot arrives while changing() is still in flight.
+        fence.membersAre(ROOM, listOf(alice.pubKey, bob.pubKey, me.pubKey))
+        assertNull(fence.admit(ROOM, alice.pubKey) { true }, "membersAre reopened Alice while changing() was active")
+        assertEquals(true, fence.admit(ROOM, bob.pubKey) { true })
+
+        releaseApply.complete(Unit)
+        changingJob.await()
+        assertNull(fence.admit(ROOM, alice.pubKey) { true })
+    }
+
+    @Test
+    fun `overlapping changing calls keep each member withdrawn until its own call settles`() = runBlocking {
+        val fence = MembershipFence()
+        val aliceEntered = CompletableDeferred<Unit>()
+        val bobEntered = CompletableDeferred<Unit>()
+        val releaseAlice = CompletableDeferred<Unit>()
+        val releaseBob = CompletableDeferred<Unit>()
+
+        val aliceChange = async {
+            fence.changing(ROOM, listOf(alice.pubKey), settled = { listOf(bob.pubKey, me.pubKey) }) {
+                aliceEntered.complete(Unit)
+                releaseAlice.await()
+            }
+        }
+        aliceEntered.await()
+        val bobChange = async {
+            fence.changing(ROOM, listOf(bob.pubKey), settled = { listOf(me.pubKey) }) {
+                bobEntered.complete(Unit)
+                releaseBob.await()
+            }
+        }
+        bobEntered.await()
+
+        // Alice finishes and reports Bob as still present; Bob's own in-flight withdrawal must stay closed.
+        releaseAlice.complete(Unit)
+        aliceChange.await()
+        assertNull(fence.admit(ROOM, bob.pubKey) { true }, "Alice settling reopened Bob during Bob's own changing()")
+
+        releaseBob.complete(Unit)
+        bobChange.await()
+        assertNull(fence.admit(ROOM, bob.pubKey) { true })
+        assertEquals(true, fence.admit(ROOM, me.pubKey) { true })
+    }
+
+    @Test
+    fun `cancelling changing while waiting for running work does not permanently strand the withdrawal`() = runBlocking {
+        val fence = MembershipFence()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val inFlight = launch {
+            fence.admit(ROOM, alice.pubKey) {
+                entered.complete(Unit)
+                withContext(NonCancellable) { release.await() }
+            }
+        }
+        entered.await()
+
+        val changingJob = launch {
+            fence.changing(ROOM, listOf(alice.pubKey), settled = { null }) {
+                error("should never enter apply when cancelled waiting for stopping.join()")
+            }
+        }
+        delay(100)
+        changingJob.cancel()
+        release.complete(Unit)
+        withTimeout(5_000) {
+            changingJob.join()
+            inFlight.join()
+        }
+
+        // Because apply() never ran and settled() returned null, Alice must not be stranded withdrawn.
+        assertEquals(true, fence.admit(ROOM, alice.pubKey) { true })
+    }
+
+    @Test
+    fun `changing where apply enters and settled returns null keeps member withdrawn until membersAre`() = runBlocking {
+        val fence = MembershipFence()
+        fence.changing(ROOM, listOf(alice.pubKey), settled = { null }) {
+            // Apply ran, but post-commit group state could not be read back.
+        }
+        assertNull(fence.admit(ROOM, alice.pubKey) { true }, "unsettled withdrawal failed open")
+        assertEquals(true, fence.admit(ROOM, bob.pubKey) { true })
+
+        fence.membersAre(ROOM, listOf(alice.pubKey, bob.pubKey, me.pubKey))
+        assertEquals(true, fence.admit(ROOM, alice.pubKey) { true })
+    }
+
     private companion object {
         const val ROOM = "room"
     }

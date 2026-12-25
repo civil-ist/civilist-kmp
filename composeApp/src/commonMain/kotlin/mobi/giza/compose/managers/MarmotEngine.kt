@@ -1954,7 +1954,11 @@ class MarmotEngine(
     private suspend fun <T> fencingCommit(obligation: MarmotPublishObligation?, apply: suspend () -> T): T {
         if (obligation == null) return apply()
         val chatRoomId = runCatching { database.marmotRoutingDao().chatRoomIdFor(obligation.groupId) }.getOrNull() ?: return apply()
-        val leaving = GovernanceGate.commitMembershipDelta(obligation.priorState, obligation.outboundBytes)
+        val leaving = GovernanceGate.commitMembershipDeltaOrNull(obligation.priorState, obligation.outboundBytes)
+            ?: runCatching {
+                val group = groupFor(obligation.groupId) ?: MlsGroup.restore(obligation.priorState)
+                MarmotInboundManager.memberKeysOf(group, chatRoomId)
+            }.getOrNull().orEmpty()
         return mobi.giza.compose.nostr.media.MembershipFence.shared.changing(
             chatRoomId = chatRoomId,
             leaving = leaving,

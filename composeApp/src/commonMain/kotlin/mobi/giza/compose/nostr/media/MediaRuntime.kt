@@ -301,7 +301,7 @@ class MediaRuntime(
                 directory = directory,
                 attachments = attachments,
                 now = now,
-                stopTorrent = { engine.stopTorrent(it, deleteFiles = true) },
+                stopTorrent = { engine.stopTorrent(it, deleteFiles = true, preserveRetryProgress = true) },
             ).fetch(attachment, context)
     }
 

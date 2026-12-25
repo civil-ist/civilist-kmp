@@ -137,10 +137,10 @@ class NostrPeerSignalRelay(
     }
 
     /** Forgets [infoHashHex]'s rounds and who may talk about it: the torrent stopped. */
-    suspend fun forget(infoHashHex: String) = mutex.withLock {
+    suspend fun forget(infoHashHex: String, preserveProgress: Boolean = false) = mutex.withLock {
         roundStartedAt.remove(infoHashHex)
         roundOffers.remove(infoHashHex)
-        router.forget(infoHashHex)
+        router.forget(infoHashHex, preserveProgress = preserveProgress, now = now())
     }
 
     /**

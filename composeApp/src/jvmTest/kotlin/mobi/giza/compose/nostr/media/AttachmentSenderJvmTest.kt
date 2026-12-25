@@ -279,4 +279,38 @@ class AttachmentSenderJvmTest {
         sender(Seeder(), chat).send(room(), OutgoingFile(photo, "photo.bin", "application/octet-stream"), "  ", null, null, null)
         assertTrue(chat.captions.isEmpty(), "an empty caption went as a message of its own")
     }
+
+    @Test
+    fun `a JPEG within the raw limit that grows past it during sanitization is rejected without writing or seeding`() = runBlocking {
+        // Minimal Exif APP1 naming orientation=6 without the trailing 2 value padding bytes or
+        // 4-byte next-IFD pointer (30 bytes total). MediaSanitizer replaces it with the canonical
+        // 36-byte orientationOnlyExif segment (+6 bytes), pushing the file past AUTO_FETCH_MAX_BYTES.
+        val header = byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(), // SOI
+            0xFF.toByte(), 0xE1.toByte(), 0x00, 0x1C, // APP1, length 28
+            0x45, 0x78, 0x69, 0x66, 0x00, 0x00, // "Exif\0\0"
+            0x4D, 0x4D, 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08, // big-endian TIFF, IFD0 at 8
+            0x00, 0x01, // 1 entry
+            0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, // Orientation, SHORT, count 1
+            0x00, 0x06, // value = 6 (omits 2-byte pad + 4-byte next-IFD)
+            0xFF.toByte(), 0xDA.toByte(), // SOS
+        )
+        val rawSize = MediaLifetimes.AUTO_FETCH_MAX_BYTES.toInt() - 2
+        val jpeg = ByteArray(rawSize)
+        header.copyInto(jpeg)
+        val sanitized = MediaSanitizer.stripMetadata(jpeg, "image/jpeg")
+        assertTrue(sanitized.size.toLong() > MediaLifetimes.AUTO_FETCH_MAX_BYTES, "expected sanitization to grow JPEG past cap")
+
+        val seeder = Seeder()
+        val chat = Chat()
+        assertFailsWith<AttachmentSender.CannotSend> {
+            sender(seeder, chat).send(
+                room(), OutgoingFile(jpeg, "big.jpg", "image/jpeg"), "",
+                mediaSecret, policy(MediaLocators.WEBTORRENT_V1, MediaLocators.BLOSSOM_V1), null,
+            )
+        }
+        assertTrue(written.isEmpty(), "oversized file was written to disk")
+        assertTrue(seeder.seeded.isEmpty(), "oversized file was seeded")
+        assertTrue(chat.queued.isEmpty(), "oversized file was queued")
+    }
 }

@@ -184,4 +184,43 @@ class PeerSignalWrapsJvmTest {
         assertTrue(delivered.isEmpty, "profile A's signal reached profile B's engine")
         draining.cancel()
     }
+
+    @Test
+    fun `re-registering a torrent preserves the sender delay and peer rotation cursor`() {
+        val carol = NostrSignerInternal(KeyPair()).pubKey
+        val dave = NostrSignerInternal(KeyPair()).pubKey
+        val router = PeerSignalRouter(askOthersAfterSeconds = 20, othersPerRound = 1)
+        val members = listOf(alice.pubKey, bob.pubKey, carol, dave)
+
+        router.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = members, now = createdAt)
+        assertEquals(listOf(alice.pubKey), router.targetsFor(offer.infoHashHex, offerCount = 2, now = createdAt))
+        assertEquals(listOf(alice.pubKey, bob.pubKey), router.targetsFor(offer.infoHashHex, offerCount = 2, now = createdAt + 20))
+
+        // Retrying register() must not reset registeredAt back to createdAt+25 or rewind nextOther to bob.
+        router.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = members, now = createdAt + 25)
+        assertEquals(listOf(alice.pubKey, carol), router.targetsFor(offer.infoHashHex, offerCount = 2, now = createdAt + 25))
+    }
+
+    @Test
+    fun `forget with preserveProgress keeps retry state inactive until re-registered, and plain forget clears it`() {
+        val carol = NostrSignerInternal(KeyPair()).pubKey
+        val router = PeerSignalRouter(askOthersAfterSeconds = 20, othersPerRound = 1)
+        val members = listOf(alice.pubKey, bob.pubKey, carol)
+
+        router.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = members, now = createdAt)
+        assertEquals(listOf(alice.pubKey, bob.pubKey), router.targetsFor(offer.infoHashHex, offerCount = 2, now = createdAt + 20))
+
+        router.forget(offer.infoHashHex, preserveProgress = true, now = createdAt + 21)
+        assertFalse(router.mayTalkAbout(offer.infoHashHex, alice.pubKey))
+        assertEquals(emptyList(), router.targetsFor(offer.infoHashHex, offerCount = 2, now = createdAt + 25))
+
+        // Re-register restores elapsed delay and rotation cursor (carol comes next, not bob).
+        router.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = members, now = createdAt + 30)
+        assertEquals(listOf(alice.pubKey, carol), router.targetsFor(offer.infoHashHex, offerCount = 2, now = createdAt + 30))
+
+        // Plain forget drops saved progress completely.
+        router.forget(offer.infoHashHex, preserveProgress = false, now = createdAt + 31)
+        router.register(offer.infoHashHex, chatRoomId = "room", sender = alice.pubKey, members = members, now = createdAt + 40)
+        assertEquals(listOf(alice.pubKey), router.targetsFor(offer.infoHashHex, offerCount = 2, now = createdAt + 40))
+    }
 }

@@ -3160,4 +3160,135 @@ class GovernanceGateJvmTest {
             )
             assertEquals(setOf(offerId, "d2".repeat(32)), remainingPromoEvents.map { it.id }.toSet())
         }
+
+    @Test
+    fun `commitMembershipDeltaOrNull fails closed on undecryptable bytes and returns emptySet for non-commit`() = runBlocking {
+        val legacyRoomId = "88".repeat(32)
+        val created = MarmotGroupFactory.create(
+            creator = user,
+            roomId = legacyRoomId,
+            name = "legacy-delta",
+            description = null,
+            adminPublicKeys = listOf(userHex),
+            relays = listOf("wss://relay.example"),
+            profile = mobi.giza.compose.nostr.MarmotProfile.LEGACY,
+        )
+        val priorState = created.group.saveState()
+
+        // Corrupt framed bytes fail closed (null).
+        assertEquals(null, GovernanceGate.commitMembershipDeltaOrNull(priorState, byteArrayOf(0x01, 0x02, 0x03)))
+
+        // Valid encrypted non-commit application message returns emptySet (not null).
+        val appBytes = created.group.encrypt("hello".encodeToByteArray())
+        assertEquals(emptySet(), GovernanceGate.commitMembershipDeltaOrNull(priorState, appBytes))
+
+        // GroupEvent with an unmatching outer key fails closed (null).
+        val outerEncrypted = com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption.encrypt(
+            mlsMessageBytes = appBytes,
+            groupKey = created.group.exporterSecret(),
+        )
+        val groupEvent = NostrSignerSync(KeyPair()).sign<GroupEvent>(
+            GroupEvent.build(outerEncrypted, created.routingId, createdAt = 1_800_000_000L),
+        )
+        assertEquals(
+            emptySet(),
+            GovernanceGate.commitMembershipDeltaOrNull(priorState, groupEvent, listOf(created.group.exporterSecret())),
+        )
+        assertEquals(
+            null,
+            GovernanceGate.commitMembershipDeltaOrNull(priorState, groupEvent, listOf(ByteArray(32) { 0x42 })),
+        )
+    }
+
+    @Test
+    fun `legacy inbound commit fences removed member before processGroupMembershipChanges runs`() = runBlocking {
+        val legacyRoomId = "99".repeat(32)
+        val peer1 = KeyPair()
+        val peer2 = KeyPair()
+        MarmotStandIn.seedProfile(db, userHex, "us")
+        MarmotStandIn.seedProfile(db, peer1.pubKey.toHexKey(), "Peer1")
+        MarmotStandIn.seedProfile(db, peer2.pubKey.toHexKey(), "Peer2")
+        val created = MarmotGroupFactory.create(
+            creator = user,
+            roomId = legacyRoomId,
+            name = "legacy-fence",
+            description = null,
+            adminPublicKeys = listOf(userHex, peer1.pubKey.toHexKey()),
+            relays = listOf("wss://relay.example"),
+            profile = mobi.giza.compose.nostr.MarmotProfile.LEGACY,
+        )
+        val kp1 = CurrentProfileGroupFactory.createKeyPackage(com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal(peer1))
+        val kp2 = CurrentProfileGroupFactory.createKeyPackage(com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal(peer2))
+        val addPeer1 = created.group.addMember(kp1.keyPackage.toTlsBytes())
+        val peer1Group = com.vitorpamplona.mls.group.MlsGroup.processWelcome(
+            welcomeBytes = assertNotNull(addPeer1.welcomeBytes),
+            bundle = kp1,
+            policy = MarmotGroupPolicy,
+        )
+        val addPeer2 = created.group.addMember(kp2.keyPackage.toTlsBytes())
+        peer1Group.processFramedCommit(addPeer2.framedCommitBytes)
+
+        val storedStateHex = created.group.saveState().encodeTls().toHex()
+        assertNotNull(
+            chatRepository.getOrCreateChatRoom(
+                chatRoomId = legacyRoomId,
+                activeUserPublicKey = userHex,
+                relayHint = null,
+                defaultSubject = "legacy-fence",
+                description = null,
+                mlsGroupState = storedStateHex,
+            ),
+        )
+        chatRepository.recordMarmotRouting(chatRoomId = legacyRoomId, routingId = created.routingId)
+
+        // Peer1 removes peer2 in a legacy commit; deliver it via NostrDao.
+        val peer2Leaf = peer1Group.members().first { (_, leaf) ->
+            (leaf.credential as com.vitorpamplona.mls.tree.Credential.Basic).identity.toHexKey() == peer2.pubKey.toHexKey()
+        }.first
+        val exporterSecret = created.group.exporterSecret()
+        val commit = peer1Group.removeMember(peer2Leaf)
+        val outer = com.vitorpamplona.marmot.mip03GroupMessages.GroupEventEncryption.encrypt(
+            mlsMessageBytes = commit.framedCommitBytes,
+            groupKey = exporterSecret,
+        )
+        val groupEvent = NostrSignerSync(KeyPair()).sign<GroupEvent>(
+            GroupEvent.build(outer, created.routingId, createdAt = 1_800_000_100L),
+        )
+        var calledHook = false
+        var peer2AdmittedAtHook: Boolean? = null
+        MarmotInboundManager.beforeMembershipChangesForTest = { target ->
+            if (target == legacyRoomId) {
+                calledHook = true
+                peer2AdmittedAtHook = runBlocking {
+                    mobi.giza.compose.nostr.media.MembershipFence.shared.admit(legacyRoomId, peer2.pubKey.toHexKey()) { true }
+                }
+            }
+        }
+        try {
+            db.nostrDao().storeNostrEvent(
+                nostrEvent = mobi.giza.compose.database.model.NostrEvent(
+                    id = groupEvent.id,
+                    pubKey = groupEvent.pubKey,
+                    kind = groupEvent.kind,
+                    tags = groupEvent.tags,
+                    content = groupEvent.content,
+                    sig = groupEvent.sig,
+                    createdAt = kotlin.time.Instant.fromEpochSeconds(groupEvent.createdAt),
+                ),
+                relayURL = "wss://relay.example",
+                synchronizationRelayURLs = listOf("wss://relay.example"),
+                level = 0,
+                activeKeyPair = user,
+            )
+            assertTrue(calledHook, "expected beforeMembershipChangesForTest to run for legacy inbound commit")
+            assertEquals(
+                null,
+                peer2AdmittedAtHook,
+                "legacy inbound commit must fence removed member BEFORE processGroupMembershipChanges runs",
+            )
+        } finally {
+            MarmotInboundManager.beforeMembershipChangesForTest = null
+            mobi.giza.compose.nostr.media.MembershipFence.shared.membersAre(legacyRoomId, listOf(userHex, peer1.pubKey.toHexKey(), peer2.pubKey.toHexKey()))
+        }
+    }
 }

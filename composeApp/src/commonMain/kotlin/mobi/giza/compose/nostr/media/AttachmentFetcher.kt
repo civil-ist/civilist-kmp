@@ -149,12 +149,19 @@ class AttachmentFetcher(
         // URLs are a peer's to name, and libtorrent would fetch them past the checks (D5).
         var seeding = viaTorrent
         if (!viaTorrent && torrentAllowed) {
-            val rebuilt = Torrents.build(ciphertext, sha256(ciphertext))
-            if (rebuilt.infoHashHex == attachment.infoHash) {
-                writeFile("$directory/${rebuilt.name}", ciphertext)
-                seeder.seed(rebuilt.bytes, directory, emptyList())
-                startedSeeding()
-                seeding = true
+            try {
+                val rebuilt = Torrents.build(ciphertext, sha256(ciphertext))
+                if (rebuilt.infoHashHex == attachment.infoHash) {
+                    writeFile("$directory/${rebuilt.name}", ciphertext)
+                    seeder.seed(rebuilt.bytes, directory, emptyList())
+                    startedSeeding()
+                    seeding = true
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                // Optional reseeding failed; keep the verified downloaded file available without seeding.
+                seeding = false
             }
         }
         val recorded = attachments.markFetched(

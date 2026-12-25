@@ -1858,7 +1858,12 @@ abstract class NostrDao(
         // group, and the room's members read back from the group once it has: no signal goes to,
         // or comes from, someone in the moment between the engine removing them and this
         // device's rows saying so (docs/p2p-media-webtorrent.md, D4).
-        val leaving = if (bareCommit) GovernanceGate.commitMembershipDelta(priorState, groupEvent, priorOuterKeys) else emptySet()
+        val leaving = if (bareCommit) {
+            GovernanceGate.commitMembershipDeltaOrNull(priorState, groupEvent, priorOuterKeys)
+                ?: MarmotInboundManager.memberKeysOf(mlsGroup, chatRoomId)
+        } else {
+            emptySet()
+        }
         val groupEventResult = mobi.giza.compose.nostr.media.MembershipFence.shared.changing(
             chatRoomId = chatRoomId,
             leaving = leaving,
@@ -1948,13 +1953,28 @@ abstract class NostrDao(
                 upsertMarmotGroupEvent(groupEvent, chatRoomId, activeKeyPair)
                 // Before processing moves this very instance.
                 val priorAdmins = mlsGroup.currentAdminIdentities()
-                MarmotInboundManager.processGroupEvent(
-                    database = database,
-                    activeKeyPair = activeKeyPair,
-                    localChatRoom = localChatRoom,
-                    mlsGroup = mlsGroup,
-                    groupEvent = groupEvent
-                )?.let { groupEventResult ->
+                val priorState = mlsGroup.saveState()
+                val priorOuterKeys = listOf(mlsGroup.exporterSecret())
+                val bareCommit = GovernanceGate.isBareCommit(groupEvent, priorOuterKeys)
+                val leaving = if (bareCommit) {
+                    GovernanceGate.commitMembershipDeltaOrNull(priorState, groupEvent, priorOuterKeys)
+                        ?: MarmotInboundManager.memberKeysOf(mlsGroup, chatRoomId)
+                } else {
+                    emptySet()
+                }
+                mobi.giza.compose.nostr.media.MembershipFence.shared.changing(
+                    chatRoomId = chatRoomId,
+                    leaving = leaving,
+                    settled = { MarmotInboundManager.memberKeysOf(mlsGroup, chatRoomId) },
+                ) {
+                    MarmotInboundManager.processGroupEvent(
+                        database = database,
+                        activeKeyPair = activeKeyPair,
+                        localChatRoom = localChatRoom,
+                        mlsGroup = mlsGroup,
+                        groupEvent = groupEvent
+                    )
+                }?.let { groupEventResult ->
                     logger.d("groupEventResult: ${summarizeGroupEventResult(groupEventResult)}")
 
                     pending = fileGroupEventResult(

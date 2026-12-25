@@ -261,4 +261,58 @@ class AttachmentReceivingJvmTest {
         assertTrue(attachments.rows.isEmpty(), "the deleted attachment came back")
         assertEquals(listOf(record.infoHash), seeder.unseeded, "a torrent for a deleted attachment is still seeded")
     }
+
+    @Test
+    fun `a Blossom fallback stays available when optional reseeding throws`() = runBlocking {
+        val (record, ciphertext) = groupAttachment()
+        val attachments = Attachments(record)
+        val failingSeeder = object : TorrentSeeder {
+            override suspend fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>) = Unit
+            override suspend fun seed(torrentFile: ByteArray, directory: String, webSeeds: List<String>): String = error("seeder down")
+        }
+        val state = AttachmentFetcher(
+            seeder = failingSeeder,
+            fetchTorrent = { _, _, _ -> awaitCancellation() },
+            httpGet = { ciphertext },
+            readFile = { files[it] },
+            writeFile = { path, bytes -> files[path] = bytes },
+            directory = "/media",
+            attachments = attachments,
+            torrentTimeout = 100.milliseconds,
+            now = { sentAt },
+        ).fetch(record, context(AttachmentKeys.Group(listOf(secret))))
+
+        assertEquals(ChatAttachment.State.AVAILABLE, state)
+        val row = attachments.rows.single()
+        assertEquals(ChatAttachment.State.AVAILABLE, row.state)
+        assertNotNull(row.localPath)
+        assertNull(row.seedingEndsAt)
+        assertContentEquals(photo, files[row.localPath])
+    }
+
+    @Test
+    fun `a Blossom fallback stays available when writing the optional reseed ciphertext throws`() = runBlocking {
+        val (record, ciphertext) = groupAttachment()
+        val attachments = Attachments(record)
+        val state = AttachmentFetcher(
+            seeder = Seeder(),
+            fetchTorrent = { _, _, _ -> awaitCancellation() },
+            httpGet = { ciphertext },
+            readFile = { files[it] },
+            writeFile = { path, bytes ->
+                if (path == "/media/${record.ciphertextSha256}") error("disk full on reseed copy")
+                files[path] = bytes
+            },
+            directory = "/media",
+            attachments = attachments,
+            torrentTimeout = 100.milliseconds,
+            now = { sentAt },
+        ).fetch(record, context(AttachmentKeys.Group(listOf(secret))))
+
+        assertEquals(ChatAttachment.State.AVAILABLE, state)
+        val row = attachments.rows.single()
+        assertEquals(ChatAttachment.State.AVAILABLE, row.state)
+        assertNull(row.seedingEndsAt)
+        assertContentEquals(photo, files[row.localPath])
+    }
 }

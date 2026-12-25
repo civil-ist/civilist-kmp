@@ -98,11 +98,17 @@ class AttachmentSender(
         }
 
         val clean = MediaSanitizer.stripMetadata(file.bytes, file.mediaType)
+        if (!MediaLifetimes.fetchesAutomatically(clean.size.toLong())) {
+            throw CannotSend("this file is over the ${MediaLifetimes.AUTO_FETCH_MAX_BYTES / (1024 * 1024)} MiB limit after metadata removal")
+        }
         val hints = describeImage?.invoke(clean, file.mediaType)
         val encrypted = if (isGroup) {
             AttachmentCrypto.encryptForGroup(clean, mediaSecret!!, file.mediaType, file.filename)
         } else {
             AttachmentCrypto.encryptForNip17(clean, file.mediaType, file.filename)
+        }
+        if (encrypted.ciphertext.size.toLong() > MediaLifetimes.AUTO_FETCH_MAX_CIPHERTEXT_BYTES) {
+            throw CannotSend("this encrypted file exceeds the maximum transfer size")
         }
 
         val torrent = Torrents.build(encrypted.ciphertext, encrypted.ciphertextSha256)

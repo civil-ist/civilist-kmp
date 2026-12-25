@@ -105,7 +105,18 @@ class PeerSignalRouter(
         var nextOther = 0
     }
 
+    private data class RetryProgress(
+        val chatRoomId: String,
+        val sender: HexKey,
+        val registeredAt: Long,
+        val nextOther: Int,
+        val savedAt: Long,
+    )
+
     private val torrents = mutableMapOf<String, Torrent>()
+
+    /** Bounded retry progress preserved across timed-out fetch restarts so offline senders do not starve peers. */
+    private val retryProgress = LinkedHashMap<String, RetryProgress>()
 
     /** Who made each offer still waiting for its answer, and when. Bounded: by age, and by count. */
     private val offerSenders = LinkedHashMap<String, Pair<HexKey, Long>>()
@@ -114,16 +125,37 @@ class PeerSignalRouter(
      * Remembers that [infoHashHex] came from [sender] in [chatRoomId], with [members] (the sender
      * among them or not). Not thread-safe, like the rest of the router: [NostrPeerSignalRelay]
      * calls it under its lock, and nothing else holds a router.
+     *
+     * Re-registering the same torrent for the same `(chatRoomId, sender)` preserves its elapsed
+     * `registeredAt` timer and `nextOther` cursor so retries do not restart at the sender.
      */
     fun register(infoHashHex: String, chatRoomId: String, sender: HexKey, members: Collection<HexKey>, now: Long) {
-        torrents[infoHashHex] = Torrent(chatRoomId, sender, members.filter { it != sender }.distinct(), now)
+        val others = members.filter { it != sender }.distinct()
+        val active = torrents[infoHashHex]?.takeIf { it.chatRoomId == chatRoomId && it.sender == sender }
+        val saved = retryProgress.remove(infoHashHex)?.takeIf { it.chatRoomId == chatRoomId && it.sender == sender }
+        val registeredAt = active?.registeredAt ?: saved?.registeredAt ?: now
+        val nextOther = active?.nextOther ?: saved?.nextOther ?: 0
+        torrents[infoHashHex] = Torrent(chatRoomId, sender, others, registeredAt).also { it.nextOther = nextOther }
     }
 
     /** The chat [infoHashHex] was registered in, whose members as they are now decide who hears of it. */
     fun chatRoomOf(infoHashHex: String): String? = torrents[infoHashHex]?.chatRoomId
 
-    fun forget(infoHashHex: String) {
-        torrents.remove(infoHashHex)
+    fun forget(infoHashHex: String, preserveProgress: Boolean = false, now: Long? = null) {
+        val removed = torrents.remove(infoHashHex)
+        if (preserveProgress && removed != null) {
+            retryProgress.remove(infoHashHex)
+            retryProgress[infoHashHex] = RetryProgress(
+                chatRoomId = removed.chatRoomId,
+                sender = removed.sender,
+                registeredAt = removed.registeredAt,
+                nextOther = removed.nextOther,
+                savedAt = now ?: removed.registeredAt,
+            )
+            while (retryProgress.size > MAX_RETRY_PROGRESS) retryProgress.remove(retryProgress.keys.first())
+        } else {
+            retryProgress.remove(infoHashHex)
+        }
     }
 
     /**
@@ -172,10 +204,12 @@ class PeerSignalRouter(
         while (offerSenders.size > MAX_PENDING_OFFERS) offerSenders.remove(offerSenders.keys.first())
     }
 
-    /** Forgets offers older than their signal's lifetime. */
+    /** Forgets offers older than their signal's lifetime and stale saved retry progress. */
     fun prune(now: Long) {
         val cutoff = now - PeerSignals.LIFETIME_SECONDS
         offerSenders.entries.removeAll { it.value.second < cutoff }
+        val progressCutoff = now - RETRY_PROGRESS_TTL_SECONDS
+        retryProgress.entries.removeAll { it.value.savedAt < progressCutoff }
     }
 
     /** Who to send the answer to [offerIdHex] to; forgotten once asked, since an offer has one answer. */
@@ -187,5 +221,9 @@ class PeerSignalRouter(
 
         /** Offers waiting for an answer at once, from everyone: libtorrent makes a handful a round. */
         const val MAX_PENDING_OFFERS = 256
+
+        /** Bounded retry progress kept for timed-out fetches so offline senders do not starve other seeders. */
+        const val MAX_RETRY_PROGRESS = 256
+        const val RETRY_PROGRESS_TTL_SECONDS = 7L * 24 * 3600
     }
 }

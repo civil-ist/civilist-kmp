@@ -99,9 +99,9 @@ class MediaTransferEngine(
     override suspend fun unseed(infoHashHex: String) = stopTorrent(infoHashHex, deleteFiles = false)
 
     /** Stops [infoHashHex]; the ledger forgets it only once that worked. */
-    suspend fun stopTorrent(infoHashHex: String, deleteFiles: Boolean) {
+    suspend fun stopTorrent(infoHashHex: String, deleteFiles: Boolean, preserveRetryProgress: Boolean = false) {
         ledger.stopping(infoHashHex) { transport?.stop(infoHashHex, deleteFiles) }
-        relay.forget(infoHashHex)
+        relay.forget(infoHashHex, preserveProgress = preserveRetryProgress)
     }
 
     suspend fun status(): List<TorrentProgress> = transport?.status().orEmpty()
