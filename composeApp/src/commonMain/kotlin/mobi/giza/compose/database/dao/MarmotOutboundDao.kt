@@ -2081,7 +2081,7 @@ abstract class MarmotOutboundDao(
         // queue or a re-key can make later than it was written (docs/p2p-media-webtorrent.md, D9).
         if (pinnedEpoch != null) {
             val goesAt = groupEvent.expiration()?.let { Instant.fromEpochSeconds(it) }
-            database.chatAttachmentDao().getByMessage(marmotInnerEvent.id).filter { it.isOwn }.forEach { attachment ->
+            database.chatAttachmentDao().getByMessage(effectiveInnerEvent.id).filter { it.isOwn }.forEach { attachment ->
                 database.chatAttachmentDao().setMessageExpiry(
                     messageEventId = attachment.messageEventId,
                     position = attachment.position,

@@ -1957,7 +1957,8 @@ abstract class NostrDao(
                 // Before processing moves this very instance.
                 val priorAdmins = mlsGroup.currentAdminIdentities()
                 val priorState = mlsGroup.saveState()
-                val priorOuterKeys = listOf(mlsGroup.exporterSecret())
+                val priorOuterKeys = listOf(mlsGroup.exporterSecret()) +
+                    MarmotInboundManager.retainedExporterSecrets(mlsGroup.roomId())
                 val bareCommit = GovernanceGate.isBareCommit(groupEvent, priorOuterKeys)
                 val leaving = if (bareCommit) {
                     GovernanceGate.commitMembershipDeltaOrNull(priorState, groupEvent, priorOuterKeys)

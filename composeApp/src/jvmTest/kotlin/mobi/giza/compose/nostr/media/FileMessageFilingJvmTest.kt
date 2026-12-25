@@ -1,6 +1,8 @@
 package mobi.giza.compose.nostr.media
 
 import androidx.room3.Room
+import androidx.room3.useWriterConnection
+import com.vitorpamplona.marmot.foundation.appEvents.MarmotAppEvent
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
@@ -9,15 +11,21 @@ import com.vitorpamplona.quartz.nip17Dm.files.ChatMessageEncryptedFileHeaderEven
 import com.vitorpamplona.quartz.nip59Giftwrap.rumors.RumorAssembler
 import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import mobi.giza.compose.database.GizaDatabase
 import mobi.giza.compose.database.builder.getRoomDatabase
@@ -25,6 +33,8 @@ import mobi.giza.compose.database.model.ChatAttachment
 import mobi.giza.compose.database.model.NostrEvent
 import mobi.giza.compose.database.model.Profile
 import mobi.giza.compose.database.repository.DatabaseChatRepository
+import mobi.giza.compose.database.repository.DatabaseMarmotRepository
+import mobi.giza.compose.managers.MarmotStandIn
 
 /**
  * A NIP-17 file message (kind 15) is filed as a written one is: it can open a conversation, it
@@ -148,6 +158,104 @@ class FileMessageFilingJvmTest {
         // A DAO insert failure (FK violation for nonexistent room) propagates instead of silently dropping attachment rows.
         kotlin.test.assertFailsWith<Throwable> {
             db.nostrDao().recordGroupAttachments("nonexistent-room-id", groupEvent, epoch = 1)
+        }
+    }
+
+    @Test
+    fun `inbound NIP-17 file message rolls back atomically when attachment persistence fails`() = runBlocking<Unit> {
+        seedProfile(user)
+        seedProfile(alice)
+        val (wrap, _) = fileFromAlice(Clock.System.now().epochSeconds)
+
+        db.useWriterConnection { conn ->
+            conn.usePrepared(
+                "CREATE TRIGGER abort_chat_attachment_insert BEFORE INSERT ON ChatAttachment " +
+                    "BEGIN SELECT RAISE(ABORT, 'simulated attachment write failure'); END",
+            ) { it.step() }
+        }
+        try {
+            assertFailsWith<Throwable> {
+                db.nostrDao().storeNostrEvent(
+                    nostrEvent = wrap,
+                    relayURL = relay,
+                    synchronizationRelayURLs = listOf(relay),
+                    level = 0,
+                    activeKeyPair = userKeys,
+                )
+            }
+        } finally {
+            db.useWriterConnection { conn ->
+                conn.usePrepared("DROP TRIGGER IF EXISTS abort_chat_attachment_insert") { it.step() }
+            }
+        }
+
+        assertTrue(db.giftWrapPayloadDao().getByKinds(listOf(ChatMessageEncryptedFileHeaderEvent.KIND)).isEmpty())
+        assertNull(db.nostrEventDao().getNostrEventById(wrap.id))
+        val attachmentCount = db.useWriterConnection { conn ->
+            conn.usePrepared("SELECT COUNT(*) FROM ChatAttachment") { stmt ->
+                check(stmt.step())
+                stmt.getLong(0)
+            }
+        }
+        assertEquals(0L, attachmentCount)
+        val messageCount = db.useWriterConnection { conn ->
+            conn.usePrepared("SELECT COUNT(*) FROM ChatMessage") { stmt ->
+                check(stmt.step())
+                stmt.getLong(0)
+            }
+        }
+        assertEquals(0L, messageCount)
+    }
+
+    @Test
+    fun `inbound Marmot file message rolls back atomically when attachment persistence fails`() = runBlocking<Unit> {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val marmotRepo = DatabaseMarmotRepository(database = db, scope = scope)
+            val standIn = MarmotStandIn()
+            MarmotStandIn.seedProfile(db, user, "user")
+            MarmotStandIn.seedProfile(db, standIn.hex, "standin")
+
+            val routingId = standIn.createGroup("rollback-group")
+            val roomId = standIn.inviteApp(db, marmotRepo, userKeys, routingId)
+            val baselineCount = db.chatMessageDao().getChatMessagesByChatRoomId(roomId).size
+
+            val sent = AttachmentCrypto.encryptForGroup(
+                photo, ByteArray(32) { 5 }, "image/jpeg", "group-photo.jpg",
+            )
+            val imeta = sent.imetaTag(MediaLocators.forSending(ByteArray(20) { 0x0b }, null))
+            val rumor = RumorAssembler.assembleRumor<ChatEvent>(
+                pubKey = standIn.hex,
+                ev = EventTemplate(1_800_000_010L, ChatEvent.KIND, arrayOf(imeta), "photo caption"),
+            )
+            val groupEvent = standIn.outbound.buildGroupEventFromBytes(
+                routingId,
+                MarmotAppEvent.fromEvent(rumor).encodeToPayload(),
+            ).signedEvent
+
+            db.useWriterConnection { conn ->
+                conn.usePrepared(
+                    "CREATE TRIGGER abort_chat_attachment_insert BEFORE INSERT ON ChatAttachment " +
+                        "BEGIN SELECT RAISE(ABORT, 'simulated attachment write failure'); END",
+                ) { it.step() }
+            }
+            try {
+                assertFailsWith<Throwable> {
+                    MarmotStandIn.storeInApp(db, userKeys, groupEvent)
+                }
+            } finally {
+                db.useWriterConnection { conn ->
+                    conn.usePrepared("DROP TRIGGER IF EXISTS abort_chat_attachment_insert") { it.step() }
+                }
+            }
+
+            assertTrue(db.chatAttachmentDao().getByMessage(rumor.id.lowercase()).isEmpty())
+            assertNull(db.marmotInnerEventDao().getById(rumor.id))
+            val messagesAfter = db.chatMessageDao().getChatMessagesByChatRoomId(roomId)
+            assertEquals(baselineCount, messagesAfter.size)
+            assertTrue(messagesAfter.none { it.chatMessage.marmotInnerEventId == rumor.id })
+        } finally {
+            scope.cancel()
         }
     }
 }

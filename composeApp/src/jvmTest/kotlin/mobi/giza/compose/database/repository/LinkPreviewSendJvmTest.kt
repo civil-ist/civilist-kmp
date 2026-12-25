@@ -10,6 +10,7 @@ import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.crypto.EventHasher
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import com.vitorpamplona.quartz.nip17Dm.files.ChatMessageEncryptedFileHeaderEvent
 import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
 import com.vitorpamplona.quartz.nipC7Chats.ChatEvent
 import fr.acinq.bitcoin.ByteVector32
@@ -18,6 +19,7 @@ import fr.acinq.phoenix.utils.preferences.InternalPrefs
 import fr.acinq.phoenix.utils.preferences.UserPrefs
 import java.nio.file.Files
 import java.util.Collections
+import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -61,6 +63,7 @@ import mobi.giza.compose.database.LinkPreviewRevokedException
 import mobi.giza.compose.database.builder.getRoomDatabase
 import mobi.giza.compose.database.model.BroadcastNostrEventRequest
 import mobi.giza.compose.database.model.BroadcastStatus
+import mobi.giza.compose.database.model.ChatAttachment
 import mobi.giza.compose.database.model.ChatMessage
 import mobi.giza.compose.database.model.ChatRoom
 import mobi.giza.compose.database.model.GiftWrapPayload
@@ -88,6 +91,9 @@ import mobi.giza.compose.nostr.DisappearingMessages
 import mobi.giza.compose.nostr.LinkPreviews
 import mobi.giza.compose.nostr.MarmotDirectMessage
 import mobi.giza.compose.nostr.MarmotProfile
+import mobi.giza.compose.nostr.media.AttachmentCrypto
+import mobi.giza.compose.nostr.media.MediaLocators
+import mobi.giza.compose.nostr.media.Torrents
 import mobi.giza.compose.repository.CachingImportRepository
 import mobi.giza.compose.repository.RelayRepository
 import mobi.giza.compose.ui.view.model.SynchronizationViewModel
@@ -1926,6 +1932,168 @@ class LinkPreviewSendJvmTest {
         val mReactionRow = db.chatReactionDao().getByChatRoomId(marmotRoomId).single()
         assertEquals(newMReactionId.lowercase(), mReactionRow.eventId)
         assertEquals(newMIdA.lowercase(), mReactionRow.targetEventId)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun optOutRekeysQueuedRootAndDependentChatAttachments() = runBlocking {
+        val store = LinkPreviewSettingsStore(db)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val marmotRepo = DatabaseMarmotRepository(database = db, scope = scope)
+
+            val senderKeys = KeyPair()
+            val senderHex = senderKeys.pubKey.toHexKey()
+            val peerHex = KeyPair().pubKey.toHexKey()
+            MarmotStandIn.seedProfile(db, senderHex, "sender")
+            MarmotStandIn.seedProfile(db, peerHex, "peer")
+            store.setGenerate(senderHex, true)
+
+            val previewA = LinkPreviews.LinkPreview(
+                url = "https://example.com/root-file",
+                title = "Root File Preview",
+            )
+            val baseSec = 1_800_200_000L
+
+            // 1. NIP-17 queued root with link preview + queued kind-15 attachment reply.
+            val dmRoomId = "9c".repeat(32)
+            db.chatRoomDao().upsert(ChatRoom(id = dmRoomId, userPublicKey = senderHex, subject = null, description = null, mlsGroupState = null))
+            db.participantDao().upsert(listOf(Participant(participantPublicKey = peerHex, chatRoomId = dmRoomId, relayHint = "wss://relay.example")))
+            val dmLocal = db.chatRoomDao().findChatRoomById(dmRoomId)!!
+
+            repository.sendClockEpochSecondsForTest = { baseSec }
+            repository.sendChatMessage("Root https://example.com/root-file", dmLocal, replyToEventId = null, replyToMessageId = null, linkPreview = previewA)
+            val dmRootMsg = db.chatMessageDao().getChatMessagesByChatRoomId(dmRoomId).single().chatMessage
+            val dmRootId = assertNotNull(dmRootMsg.giftWrapPayloadId)
+
+            val nip17Bytes = Random(11).nextBytes(256)
+            val nip17Enc = AttachmentCrypto.encryptForNip17(nip17Bytes, "image/jpeg", "dm-reply.jpg")
+            val nip17Torrent = Torrents.build(nip17Enc.ciphertext, nip17Enc.ciphertextSha256)
+            val nip17Template = ChatMessageEncryptedFileHeaderEvent.build(
+                to = emptyList(),
+                url = nip17Torrent.magnetUri,
+                cipher = nip17Enc.nip17Cipher!!,
+                mimeType = "image/jpeg",
+                hash = nip17Enc.ciphertextSha256.toHexKey(),
+                originalHash = nip17Enc.plaintextSha256.toHexKey(),
+                magnetUri = nip17Torrent.magnetUri,
+                torrentInfoHash = nip17Torrent.infoHashHex,
+            )
+            repository.sendClockEpochSecondsForTest = { baseSec + 1 }
+            val dmFileReplyId = repository.sendAttachmentMessage(
+                text = nip17Torrent.magnetUri,
+                localChatRoom = dmLocal,
+                messageType = ChatMessageEncryptedFileHeaderEvent.KIND,
+                extraTags = nip17Template.tags,
+                attachments = listOf(
+                    ChatAttachment(
+                        messageEventId = "",
+                        position = 0,
+                        chatRoomId = dmRoomId,
+                        isOwn = true,
+                        scheme = ChatAttachment.Scheme.NIP17_AES_GCM,
+                        mediaType = "image/jpeg",
+                        filename = "dm-reply.jpg",
+                        plaintextSha256 = nip17Enc.plaintextSha256.toHexKey(),
+                        ciphertextSha256 = nip17Enc.ciphertextSha256.toHexKey(),
+                        nonceHex = nip17Enc.nonce.toHexKey(),
+                        infoHash = nip17Torrent.infoHashHex,
+                        state = ChatAttachment.State.AVAILABLE,
+                    ),
+                ),
+                replyToEventId = dmRootId,
+                replyToMessageId = dmRootMsg.id,
+            )
+            assertEquals(1, db.chatAttachmentDao().getByMessage(dmFileReplyId.lowercase()).size)
+
+            // 2. Marmot queued root carrying both preview + ChatAttachment, plus a queued Marmot attachment reply.
+            val standIn = MarmotStandIn()
+            val marmotRoomId = standIn.inviteApp(db, marmotRepo, senderKeys, standIn.createGroup("rekey-attachment-marmot"))
+            val marmotLocal = db.chatRoomDao().findChatRoomById(marmotRoomId)!!
+
+            repository.sendClockEpochSecondsForTest = { baseSec + 10 }
+            repository.sendChatMessage(
+                "Marmot root https://example.com/root-file",
+                marmotLocal,
+                messageType = ChatEvent.KIND,
+                directMessageRecipientPublicKey = null,
+                threadRootEventId = null,
+                replyToEventId = null,
+                replyToMessageId = null,
+                linkPreview = previewA,
+            )
+            val mRootMsg = db.chatMessageDao().getChatMessagesByChatRoomId(marmotRoomId).single { it.chatMessage.isUserMessage }.chatMessage
+            val mRootId = assertNotNull(mRootMsg.marmotInnerEventId)
+            val rootEnc = AttachmentCrypto.encryptForGroup(Random(12).nextBytes(256), ByteArray(32) { 1 }, "image/jpeg", "root.jpg")
+            db.chatAttachmentDao().upsert(
+                ChatAttachment(
+                    messageEventId = mRootId.lowercase(),
+                    position = 0,
+                    chatRoomId = marmotRoomId,
+                    isOwn = true,
+                    scheme = ChatAttachment.Scheme.ENCRYPTED_MEDIA_V2,
+                    mediaType = "image/jpeg",
+                    filename = "root.jpg",
+                    plaintextSha256 = rootEnc.plaintextSha256.toHexKey(),
+                    ciphertextSha256 = rootEnc.ciphertextSha256.toHexKey(),
+                    nonceHex = rootEnc.nonce.toHexKey(),
+                    epoch = 1L,
+                    infoHash = "c".repeat(40),
+                    state = ChatAttachment.State.AVAILABLE,
+                ),
+            )
+
+            val replyEnc = AttachmentCrypto.encryptForGroup(Random(13).nextBytes(256), ByteArray(32) { 2 }, "image/jpeg", "reply.jpg")
+            val replyImeta = replyEnc.imetaTag(MediaLocators.forSending(ByteArray(20) { 0x0d }, null))
+            repository.sendClockEpochSecondsForTest = { baseSec + 11 }
+            val mReplyId = repository.sendAttachmentMessage(
+                text = "Attachment reply",
+                localChatRoom = marmotLocal,
+                messageType = ChatEvent.KIND,
+                extraTags = arrayOf(replyImeta),
+                attachments = listOf(
+                    ChatAttachment(
+                        messageEventId = "",
+                        position = 0,
+                        chatRoomId = marmotRoomId,
+                        isOwn = true,
+                        scheme = ChatAttachment.Scheme.ENCRYPTED_MEDIA_V2,
+                        mediaType = "image/jpeg",
+                        filename = "reply.jpg",
+                        plaintextSha256 = replyEnc.plaintextSha256.toHexKey(),
+                        ciphertextSha256 = replyEnc.ciphertextSha256.toHexKey(),
+                        nonceHex = replyEnc.nonce.toHexKey(),
+                        epoch = 1L,
+                        infoHash = "d".repeat(40),
+                        state = ChatAttachment.State.AVAILABLE,
+                    ),
+                ),
+                replyToEventId = mRootId,
+                replyToMessageId = mRootMsg.id,
+                threadRootEventId = mRootId,
+            )
+
+            // Opt out: strips roots and transitively rekeys queued replies and their ChatAttachment rows.
+            store.setGenerate(senderHex, false)
+
+            val newDmFileReplyId = assertNotNull(store.lookupStrippedReplacementIdInTx(LinkPreviewSettingsStore.SCOPE_NIP17, senderHex, dmFileReplyId))
+            assertNotEquals(dmFileReplyId, newDmFileReplyId)
+            assertTrue(db.chatAttachmentDao().getByMessage(dmFileReplyId.lowercase()).isEmpty())
+            val rekeyedDmAttachment = db.chatAttachmentDao().getByMessage(newDmFileReplyId.lowercase()).single()
+            assertEquals("dm-reply.jpg", rekeyedDmAttachment.filename)
+            assertEquals(1, db.chatAttachmentDao().getByChatRoomId(dmRoomId).size)
+
+            val newMRootId = assertNotNull(store.lookupStrippedReplacementIdInTx(LinkPreviewSettingsStore.SCOPE_MARMOT, senderHex, mRootId))
+            val newMReplyId = assertNotNull(store.lookupStrippedReplacementIdInTx(LinkPreviewSettingsStore.SCOPE_MARMOT, senderHex, mReplyId))
+            assertNotEquals(mRootId, newMRootId)
+            assertNotEquals(mReplyId, newMReplyId)
+            assertTrue(db.chatAttachmentDao().getByMessage(mRootId.lowercase()).isEmpty())
+            assertTrue(db.chatAttachmentDao().getByMessage(mReplyId.lowercase()).isEmpty())
+            assertEquals("root.jpg", db.chatAttachmentDao().getByMessage(newMRootId.lowercase()).single().filename)
+            assertEquals("reply.jpg", db.chatAttachmentDao().getByMessage(newMReplyId.lowercase()).single().filename)
+            assertEquals(2, db.chatAttachmentDao().getByChatRoomId(marmotRoomId).size)
         } finally {
             scope.cancel()
         }
