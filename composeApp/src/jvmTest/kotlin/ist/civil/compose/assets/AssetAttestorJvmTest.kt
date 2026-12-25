@@ -7,6 +7,7 @@ import com.vitorpamplona.quartz.nip01Core.signers.NostrSigner
 import com.vitorpamplona.quartz.nip57Zaps.PrivateZapEvent
 import com.vitorpamplona.quartz.nip57Zaps.ZapRequestEvent
 import ist.civil.compose.database.CivilistProductDatabase
+import ist.civil.compose.database.ProductWriteFencedException
 import ist.civil.compose.database.builder.getProductRoomDatabase
 import ist.civil.compose.database.model.AssetAttestation
 import ist.civil.compose.database.repository.DatabaseAssetRepository
@@ -19,8 +20,12 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.datetime.LocalDate
 
 /** docs/asset-management.md, Phase 3: signing an asset, and every status it can be in. */
@@ -174,5 +179,41 @@ class AssetAttestorJvmTest {
             ),
         )
         assertEquals(AttestationStatus.SignatureDoesNotMatch, status(asset))
+    }
+
+    @Test
+    fun `in-flight sign paused across remote signer is fenced by concurrent forgetOwner`(): Unit = runBlocking {
+        val asset = saved()
+        val enteredSigner = CompletableDeferred<Unit>()
+        val releaseSigner = CompletableDeferred<Unit>()
+        val delegate = me.signer!!
+        val gatedSigner = object : NostrSigner(me.nostrPublicKey) {
+            override fun isWriteable() = true
+            override suspend fun <T : Event> sign(createdAt: Long, kind: Int, tags: Array<Array<String>>, content: String): T {
+                enteredSigner.complete(Unit)
+                releaseSigner.await()
+                return delegate.sign(createdAt, kind, tags, content)
+            }
+            override suspend fun nip04Encrypt(plaintext: String, toPublicKey: HexKey) = throw UnsupportedOperationException()
+            override suspend fun nip04Decrypt(ciphertext: String, fromPublicKey: HexKey) = throw UnsupportedOperationException()
+            override suspend fun nip44Encrypt(plaintext: String, toPublicKey: HexKey) = throw UnsupportedOperationException()
+            override suspend fun nip44Decrypt(ciphertext: String, fromPublicKey: HexKey) = throw UnsupportedOperationException()
+            override suspend fun decryptZapEvent(event: ZapRequestEvent): PrivateZapEvent = throw UnsupportedOperationException()
+            override suspend fun deriveKey(nonce: HexKey): HexKey = throw UnsupportedOperationException()
+            override suspend fun signPsbt(psbtHex: String): String = throw UnsupportedOperationException()
+            override fun hasForegroundSupport() = true
+        }
+        val gatedAttestor = AssetAttestor(db, MutableStateFlow(AssetTestSupport.remoteIdentity("attestor", gatedSigner)), clock)
+        val signJob = async(Dispatchers.Default) {
+            runCatching { gatedAttestor.sign(asset) }.exceptionOrNull()
+        }
+        withTimeout(5_000) { enteredSigner.await() }
+
+        db.forgetOwner(me.nostrPublicKey)
+        releaseSigner.complete(Unit)
+
+        assertTrue(signJob.await() is ProductWriteFencedException, "in-flight attestation sign must fail with ProductWriteFencedException")
+        assertEquals(emptyList(), db.assetDao().getAssets(me.nostrPublicKey))
+        assertEquals(emptyList(), db.assetDao().getAttestations(me.nostrPublicKey, asset.id))
     }
 }

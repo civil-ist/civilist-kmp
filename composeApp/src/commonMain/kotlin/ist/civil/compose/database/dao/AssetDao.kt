@@ -258,15 +258,18 @@ abstract class AssetDao {
     @Query("SELECT * FROM AssetAttestation WHERE ownerPubKey = :owner AND assetId = :assetId ORDER BY signedAt DESC")
     abstract fun observeAttestationsOf(owner: HexKey, assetId: String): Flow<List<AssetAttestation>>
 
+    @Query("SELECT ownerPubKey FROM Asset WHERE id = :assetId LIMIT 1")
+    abstract suspend fun findAssetOwner(assetId: String): HexKey?
+
     // Forgetting a profile
 
-    @Query("DELETE FROM Asset WHERE ownerPubKey = :owner")
+    @Query("DELETE FROM Asset WHERE LOWER(ownerPubKey) = LOWER(:owner)")
     abstract suspend fun deleteAllAssets(owner: HexKey): Int
 
-    @Query("DELETE FROM AssetCategory WHERE ownerPubKey = :owner")
+    @Query("DELETE FROM AssetCategory WHERE LOWER(ownerPubKey) = LOWER(:owner)")
     abstract suspend fun deleteAllCategories(owner: HexKey): Int
 
-    @Query("DELETE FROM AssetLabel WHERE ownerPubKey = :owner")
+    @Query("DELETE FROM AssetLabel WHERE LOWER(ownerPubKey) = LOWER(:owner)")
     abstract suspend fun deleteAllLabels(owner: HexKey): Int
 
     @Query("SELECT COUNT(*) FROM Asset WHERE ownerPubKey = :owner")

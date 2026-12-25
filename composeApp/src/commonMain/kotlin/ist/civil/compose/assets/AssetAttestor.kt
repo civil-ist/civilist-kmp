@@ -60,6 +60,7 @@ class AssetAttestor(
         val content = AssetContent.of(asset)
         val tags = tagsFor(asset.id)
         val dao = database.assetDao()
+        val writeToken = database.captureWriteToken(identity.nostrPublicKey)
         // Strictly after the asset's last signature, so "the newest" is never a tie. Two
         // signatures in one second -- a revaluation signed straight after the first -- would
         // otherwise share a created_at, and the older could be read as the current one.
@@ -83,7 +84,9 @@ class AssetAttestor(
             signedEventJson = event.toJson(),
             signedAt = Instant.fromEpochSeconds(createdAt),
         )
-        dao.insertAttestation(attestation)
+        database.withWriteTransaction(identity.nostrPublicKey, token = writeToken) {
+            dao.insertAttestation(attestation)
+        }
         return attestation
     }
 

@@ -9,10 +9,15 @@ import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import fr.acinq.phoenix.security.JvmKeyStore
 import ist.civil.compose.PlatformContext
+import ist.civil.compose.assets.AssetRecord
+import ist.civil.compose.assets.AssetTestSupport
+import ist.civil.compose.assets.Money
 import ist.civil.compose.database.builder.PlatformProductDatabaseBuilder
 import ist.civil.compose.database.builder.getProductRoomDatabase
 import ist.civil.compose.database.model.Asset
 import ist.civil.compose.database.model.AssetCategory
+import ist.civil.compose.database.repository.DatabaseAssetRepository
+import ist.civil.compose.identity.Identity
 import ist.civil.compose.security.DatabaseSecretKeyException
 import ist.civil.compose.security.DatabaseSecretKeySource
 import ist.civil.compose.security.DatabaseSecretKeyStore
@@ -28,7 +33,13 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okio.Path.Companion.toPath
 
 /**
@@ -412,6 +423,187 @@ class CivilistProductDatabaseJvmTest {
             assertFalse(bytes.containsAscii(rawCipherA))
         } finally {
             reopened.close()
+        }
+    }
+
+    @Test
+    fun `saveAsset paused after ready is fenced by concurrent forgetOwner and leaves no surviving row`(): Unit = runBlocking {
+        val appDir = newDir("civilist-product-fence-forget")
+        DesktopKeyStoreBootstrap.unlockDurably("product-db-passphrase".toCharArray(), appDir)
+        val identityA = AssetTestSupport.signingIdentity("fence/a")
+        val identityB = AssetTestSupport.signingIdentity("fence/b")
+        val ownerA = identityA.nostrPublicKey
+        val ownerB = identityB.nostrPublicKey
+        val idSeedA = "FENCE_FORGET_SEED_A"
+        val idRaceA = "FENCE_FORGET_RACE_A"
+        val now = Instant.fromEpochSeconds(1_797_811_200)
+
+        val db = openPersistent(appDir)
+        val active = MutableStateFlow<Identity?>(identityA)
+        val repo = DatabaseAssetRepository(db, active)
+        try {
+            db.assetDao().insertAsset(sampleAsset(idSeedA, ownerA, "Existing Asset A"))
+            db.assetDao().insertAsset(sampleAsset("KEPT_B", ownerB, "Existing Asset B"))
+
+            val reachedBeforeTx = CompletableDeferred<Unit>()
+            val releaseSave = CompletableDeferred<Unit>()
+            db.beforeWriteTransactionHookForTest = {
+                reachedBeforeTx.complete(Unit)
+                releaseSave.await()
+            }
+
+            val raceRecord = AssetRecord(
+                id = idRaceA,
+                ownerPubKey = ownerA,
+                name = "Late Racing Asset",
+                quantity = 1,
+                estimate = Money(123_400, "ZAR"),
+                createdAt = now,
+                updatedAt = now,
+            )
+            val saveJob = async(Dispatchers.Default) {
+                runCatching { repo.saveAsset(raceRecord, emptySet()) }.exceptionOrNull()
+            }
+            withTimeout(5_000) { reachedBeforeTx.await() }
+
+            db.beforeWriteTransactionHookForTest = null
+            db.forgetOwner(ownerA)
+            assertEquals(emptyList(), db.assetDao().getAssets(ownerA))
+            assertTrue(PendingProductErasureStore.loadPendingState(appDir.absolutePath.toPath()).isEmpty)
+
+            releaseSave.complete(Unit)
+            assertTrue(saveJob.await() is ProductWriteFencedException, "in-flight save must fail with ProductWriteFencedException")
+
+            assertEquals(emptyList(), db.assetDao().getAssets(ownerA))
+            assertEquals(1, db.assetDao().getAssets(ownerB).size)
+            val bytes = productDbBytes(appDir)
+            assertFalse(bytes.containsAscii(idSeedA))
+            assertFalse(bytes.containsAscii(idRaceA))
+        } finally {
+            db.beforeWriteTransactionHookForTest = null
+            db.close()
+        }
+
+        val reopened = openPersistent(appDir)
+        try {
+            assertEquals(emptyList(), reopened.assetDao().getAssets(ownerA))
+            assertEquals(1, reopened.assetDao().getAssets(ownerB).size)
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
+    fun `saveAsset paused after ready is fenced by concurrent wipeData and leaves no surviving row`(): Unit = runBlocking {
+        val appDir = newDir("civilist-product-fence-wipe")
+        DesktopKeyStoreBootstrap.unlockDurably("product-db-passphrase".toCharArray(), appDir)
+        val identityA = AssetTestSupport.signingIdentity("fence-wipe/a")
+        val identityB = AssetTestSupport.signingIdentity("fence-wipe/b")
+        val ownerA = identityA.nostrPublicKey
+        val ownerB = identityB.nostrPublicKey
+        val idRaceA = "FENCE_WIPE_RACE_A"
+        val now = Instant.fromEpochSeconds(1_797_811_200)
+
+        val db = openPersistent(appDir)
+        val repo = DatabaseAssetRepository(db, MutableStateFlow<Identity?>(identityA))
+        try {
+            db.assetDao().insertAsset(sampleAsset("SEED_A", ownerA, "Existing A"))
+            db.assetDao().insertAsset(sampleAsset("SEED_B", ownerB, "Existing B"))
+
+            val reachedBeforeTx = CompletableDeferred<Unit>()
+            val releaseSave = CompletableDeferred<Unit>()
+            db.beforeWriteTransactionHookForTest = {
+                reachedBeforeTx.complete(Unit)
+                releaseSave.await()
+            }
+
+            val raceRecord = AssetRecord(
+                id = idRaceA,
+                ownerPubKey = ownerA,
+                name = "Late Racing Wipe Asset",
+                quantity = 1,
+                estimate = Money(50_000, "ZAR"),
+                createdAt = now,
+                updatedAt = now,
+            )
+            val saveJob = async(Dispatchers.Default) {
+                runCatching { repo.saveAsset(raceRecord, emptySet()) }.exceptionOrNull()
+            }
+            withTimeout(5_000) { reachedBeforeTx.await() }
+
+            db.beforeWriteTransactionHookForTest = null
+            db.wipeData()
+            assertTrue(PendingProductErasureStore.loadPendingState(appDir.absolutePath.toPath()).isEmpty)
+
+            releaseSave.complete(Unit)
+            assertTrue(saveJob.await() is ProductWriteFencedException, "in-flight save must fail with ProductWriteFencedException")
+
+            assertEquals(emptyList(), db.assetDao().getAssets(ownerA))
+            assertEquals(emptyList(), db.assetDao().getAssets(ownerB))
+            val bytes = productDbBytes(appDir)
+            assertFalse(bytes.containsAscii(idRaceA))
+            assertFalse(bytes.containsAscii("SEED_A"))
+            assertFalse(bytes.containsAscii("SEED_B"))
+        } finally {
+            db.beforeWriteTransactionHookForTest = null
+            db.close()
+        }
+    }
+
+    @Test
+    fun `write inside active transaction is rolled back when prepareForgetOwner fires before commit`(): Unit = runBlocking {
+        val appDir = newDir("civilist-product-fence-commit")
+        DesktopKeyStoreBootstrap.unlockDurably("product-db-passphrase".toCharArray(), appDir)
+        val identityA = AssetTestSupport.signingIdentity("fence-commit/a")
+        val ownerA = identityA.nostrPublicKey
+        val now = Instant.fromEpochSeconds(1_797_811_200)
+
+        val db = openPersistent(appDir)
+        val repo = DatabaseAssetRepository(db, MutableStateFlow<Identity?>(identityA))
+        try {
+            db.beforeWriteCommitHookForTest = {
+                db.prepareForgetOwner(ownerA)
+            }
+            val record = AssetRecord(
+                id = "ROLLBACK_BEFORE_COMMIT",
+                ownerPubKey = ownerA,
+                name = "Should Roll Back",
+                quantity = 1,
+                createdAt = now,
+                updatedAt = now,
+            )
+            assertFailsWith<ProductWriteFencedException> {
+                repo.saveAsset(record, emptySet())
+            }
+            assertEquals(emptyList(), db.rawAssetDao().getAssets(ownerA))
+            assertTrue(ownerA.lowercase() in PendingProductErasureStore.loadPendingOwners(appDir.absolutePath.toPath()))
+        } finally {
+            db.beforeWriteCommitHookForTest = null
+            db.close()
+        }
+    }
+
+    @Test
+    fun `forgetOwner erases mixed-case ownerPubKey rows on warm path`(): Unit = runBlocking {
+        val appDir = newDir("civilist-product-mixed-case")
+        DesktopKeyStoreBootstrap.unlockDurably("product-db-passphrase".toCharArray(), appDir)
+        val ownerLower = KeyPair().pubKey.toHexKey().lowercase()
+        val ownerMixed = ownerLower.mapIndexed { idx, ch -> if (idx % 2 == 0) ch.uppercaseChar() else ch }.joinToString("")
+        val idMixed = "MIXED_CASE_OWNER_ASSET"
+
+        val db = openPersistent(appDir)
+        try {
+            db.assetDao().insertAsset(sampleAsset(idMixed, ownerMixed, "Mixed Case Asset"))
+            assertEquals(1, db.rawAssetDao().getAssets(ownerMixed).size)
+            val rawCipher = db.rawAssetDao().getAsset(ownerMixed, idMixed)!!.name
+
+            db.forgetOwner(ownerLower)
+            assertEquals(emptyList(), db.rawAssetDao().getAssets(ownerMixed))
+            val bytes = productDbBytes(appDir)
+            assertFalse(bytes.containsAscii(idMixed))
+            assertFalse(bytes.containsAscii(rawCipher))
+        } finally {
+            db.close()
         }
     }
 }

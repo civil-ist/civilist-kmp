@@ -109,9 +109,15 @@ internal class EncryptedAssetDao(
     override fun observeAsset(owner: HexKey, id: String): Flow<Asset?> =
         delegate.observeAsset(owner, id).map { a -> a?.let { AssetSecretCodec.decrypt(holder.requireCipher(), it) } }
 
-    override suspend fun insertAsset(asset: Asset) = delegate.insertAsset(AssetSecretCodec.encrypt(sealing(), asset))
+    override suspend fun insertAsset(asset: Asset) =
+        database.withWriteTransaction(asset.ownerPubKey) {
+            delegate.insertAsset(AssetSecretCodec.encrypt(holder.requireCipher(), asset))
+        }
 
-    override suspend fun upsertAsset(asset: Asset) = delegate.upsertAsset(AssetSecretCodec.encrypt(sealing(), asset))
+    override suspend fun upsertAsset(asset: Asset) =
+        database.withWriteTransaction(asset.ownerPubKey) {
+            delegate.upsertAsset(AssetSecretCodec.encrypt(holder.requireCipher(), asset))
+        }
 
     override suspend fun updateAssetOwned(
         id: String,
@@ -134,13 +140,14 @@ internal class EncryptedAssetDao(
         updatedAt: Instant,
     ): Int = error("EncryptedAssetDao routes writes through upsertAsset/insertAsset")
 
-    override suspend fun deleteAsset(owner: HexKey, id: String): Int = delegate.deleteAsset(owner, id)
+    override suspend fun deleteAsset(owner: HexKey, id: String): Int =
+        database.withWriteTransaction(owner) { delegate.deleteAsset(owner, id) }
 
     override suspend fun moveAsset(owner: HexKey, id: String, categoryId: String?, at: Instant): Int =
-        delegate.moveAsset(owner, id, categoryId, at)
+        database.withWriteTransaction(owner) { delegate.moveAsset(owner, id, categoryId, at) }
 
     override suspend fun reassignAssets(owner: HexKey, from: String, to: String?, at: Instant): Int =
-        delegate.reassignAssets(owner, from, to, at)
+        database.withWriteTransaction(owner) { delegate.reassignAssets(owner, from, to, at) }
 
     override fun observeCategories(owner: HexKey): Flow<List<AssetCategory>> =
         delegate.observeCategories(owner).map { list ->
@@ -157,10 +164,14 @@ internal class EncryptedAssetDao(
         delegate.getCategory(owner, id)?.let { AssetSecretCodec.decrypt(sealing(), it) }
 
     override suspend fun insertCategory(category: AssetCategory) =
-        delegate.insertCategory(AssetSecretCodec.encrypt(sealing(), category))
+        database.withWriteTransaction(category.ownerPubKey) {
+            delegate.insertCategory(AssetSecretCodec.encrypt(holder.requireCipher(), category))
+        }
 
     override suspend fun upsertCategory(category: AssetCategory) =
-        delegate.upsertCategory(AssetSecretCodec.encrypt(sealing(), category))
+        database.withWriteTransaction(category.ownerPubKey) {
+            delegate.upsertCategory(AssetSecretCodec.encrypt(holder.requireCipher(), category))
+        }
 
     override suspend fun updateCategoryOwned(
         id: String,
@@ -172,12 +183,13 @@ internal class EncryptedAssetDao(
     ): Int = error("EncryptedAssetDao routes writes through upsertCategory/insertCategory")
 
     override suspend fun moveCategory(owner: HexKey, id: String, parentId: String?, position: Int, at: Instant): Int =
-        delegate.moveCategory(owner, id, parentId, position, at)
+        database.withWriteTransaction(owner) { delegate.moveCategory(owner, id, parentId, position, at) }
 
     override suspend fun reparentChildren(owner: HexKey, from: String, to: String?, at: Instant): Int =
-        delegate.reparentChildren(owner, from, to, at)
+        database.withWriteTransaction(owner) { delegate.reparentChildren(owner, from, to, at) }
 
-    override suspend fun deleteCategory(owner: HexKey, id: String): Int = delegate.deleteCategory(owner, id)
+    override suspend fun deleteCategory(owner: HexKey, id: String): Int =
+        database.withWriteTransaction(owner) { delegate.deleteCategory(owner, id) }
 
     override fun observeLabels(owner: HexKey): Flow<List<AssetLabel>> =
         delegate.observeLabels(owner).map { list ->
@@ -190,9 +202,15 @@ internal class EncryptedAssetDao(
         return delegate.getLabels(owner).map { AssetSecretCodec.decrypt(cipher, it) }
     }
 
-    override suspend fun insertLabel(label: AssetLabel) = delegate.insertLabel(AssetSecretCodec.encrypt(sealing(), label))
+    override suspend fun insertLabel(label: AssetLabel) =
+        database.withWriteTransaction(label.ownerPubKey) {
+            delegate.insertLabel(AssetSecretCodec.encrypt(holder.requireCipher(), label))
+        }
 
-    override suspend fun upsertLabel(label: AssetLabel) = delegate.upsertLabel(AssetSecretCodec.encrypt(sealing(), label))
+    override suspend fun upsertLabel(label: AssetLabel) =
+        database.withWriteTransaction(label.ownerPubKey) {
+            delegate.upsertLabel(AssetSecretCodec.encrypt(holder.requireCipher(), label))
+        }
 
     override suspend fun updateLabelOwned(
         id: String,
@@ -200,12 +218,20 @@ internal class EncryptedAssetDao(
         name: String,
     ): Int = error("EncryptedAssetDao routes writes through upsertLabel/insertLabel")
 
-    override suspend fun deleteLabel(owner: HexKey, id: String): Int = delegate.deleteLabel(owner, id)
+    override suspend fun deleteLabel(owner: HexKey, id: String): Int =
+        database.withWriteTransaction(owner) { delegate.deleteLabel(owner, id) }
 
-    override suspend fun addLabel(relation: AssetLabelRelation) = delegate.addLabel(relation)
+    override suspend fun addLabel(relation: AssetLabelRelation) =
+        database.withWriteTransaction(owner = null) {
+            val assetOwner = delegate.findAssetOwner(relation.assetId)
+            if (assetOwner != null) {
+                database.assertOwnerNotFenced(assetOwner)
+            }
+            delegate.addLabel(relation)
+        }
 
     override suspend fun removeLabel(owner: HexKey, assetId: String, labelId: String): Int =
-        delegate.removeLabel(owner, assetId, labelId)
+        database.withWriteTransaction(owner) { delegate.removeLabel(owner, assetId, labelId) }
 
     override fun observeLabelRelations(owner: HexKey): Flow<List<AssetLabelRelation>> =
         delegate.observeLabelRelations(owner)
@@ -213,7 +239,9 @@ internal class EncryptedAssetDao(
     override suspend fun getLabelRelations(owner: HexKey): List<AssetLabelRelation> = delegate.getLabelRelations(owner)
 
     override suspend fun insertAttestation(attestation: AssetAttestation) =
-        delegate.insertAttestation(AssetSecretCodec.encrypt(sealing(), attestation))
+        database.withWriteTransaction(attestation.ownerPubKey) {
+            delegate.insertAttestation(AssetSecretCodec.encrypt(holder.requireCipher(), attestation))
+        }
 
     override fun observeAttestations(owner: HexKey): Flow<List<AssetAttestation>> =
         delegate.observeAttestations(owner).map { list ->
@@ -232,8 +260,13 @@ internal class EncryptedAssetDao(
             list.map { AssetSecretCodec.decrypt(cipher, it) }
         }
 
-    override suspend fun deleteAllAssets(owner: HexKey): Int = delegate.deleteAllAssets(owner)
-    override suspend fun deleteAllCategories(owner: HexKey): Int = delegate.deleteAllCategories(owner)
-    override suspend fun deleteAllLabels(owner: HexKey): Int = delegate.deleteAllLabels(owner)
+    override suspend fun findAssetOwner(assetId: String): HexKey? = delegate.findAssetOwner(assetId)
+
+    override suspend fun deleteAllAssets(owner: HexKey): Int =
+        database.withWriteTransaction(owner) { delegate.deleteAllAssets(owner) }
+    override suspend fun deleteAllCategories(owner: HexKey): Int =
+        database.withWriteTransaction(owner) { delegate.deleteAllCategories(owner) }
+    override suspend fun deleteAllLabels(owner: HexKey): Int =
+        database.withWriteTransaction(owner) { delegate.deleteAllLabels(owner) }
     override suspend fun countAssets(owner: HexKey): Int = delegate.countAssets(owner)
 }

@@ -20,7 +20,35 @@ import ist.civil.compose.database.model.AssetLabel
 import ist.civil.compose.database.model.AssetLabelRelation
 import ist.civil.compose.database.model.ProductMaintenanceState
 import ist.civil.compose.security.DatabaseSecretKeyException
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/**
+ * Thrown when an in-flight product database write is fenced by a concurrent or pending
+ * [CivilistProductDatabase.forgetOwner] or [CivilistProductDatabase.wipeData].
+ */
+class ProductWriteFencedException(message: String) : IllegalStateException(message)
+
+/**
+ * Snapshot of erasure epochs captured before a product database mutation runs. Passed to
+ * [CivilistProductDatabase.withWriteTransaction] so any erasure initiated before `COMMIT` aborts
+ * and rolls back the write.
+ */
+class WriteFenceToken internal constructor(
+    internal val owner: HexKey?,
+    internal val wipeEpoch: Long,
+    internal val ownerEpoch: Long,
+)
+
+internal class ActiveProductWriteFence(
+    val database: CivilistProductDatabase,
+    val token: WriteFenceToken,
+) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ActiveProductWriteFence>
+}
 
 /**
  * Room database dedicated to civil.ist-only product features (starting with the Asset Register).
@@ -65,6 +93,60 @@ abstract class CivilistProductDatabase : RoomDatabase() {
     /** A person's register of assets, sealed at rest (docs/asset-management.md). */
     fun assetDao(): AssetDao = encryptedAssetDao
 
+    internal var beforeWriteTransactionHookForTest: (suspend () -> Unit)? = null
+    internal var beforeWriteCommitHookForTest: (suspend () -> Unit)? = null
+
+    /** Captures a write-fence epoch token for [owner] (or any owner when `null`). */
+    fun captureWriteToken(owner: HexKey?): WriteFenceToken =
+        secretCipherHolder.captureWriteToken(owner)
+
+    internal fun assertOwnerNotFenced(owner: HexKey) =
+        secretCipherHolder.assertOwnerNotFenced(owner)
+
+    /**
+     * Executes [block] inside an immediate SQLite write transaction fenced against concurrent or
+     * pending [forgetOwner] / [wipeData] calls from entry through immediately before `COMMIT`.
+     *
+     * Reentrant calls on the same database reuse the outer transaction and validate that any nested
+     * owner matches (or is not fenced when the outer scope is owner-agnostic).
+     */
+    suspend fun <T> withWriteTransaction(
+        owner: HexKey?,
+        token: WriteFenceToken? = null,
+        block: suspend () -> T,
+    ): T {
+        val activeFence = coroutineContext[ActiveProductWriteFence]
+        if (activeFence != null && activeFence.database === this) {
+            secretCipherHolder.assertWriteAllowed(activeFence.token)
+            if (owner != null) {
+                val norm = owner.trim().lowercase()
+                if (activeFence.token.owner == null) {
+                    secretCipherHolder.assertOwnerNotFenced(norm)
+                } else if (activeFence.token.owner != norm) {
+                    throw ProductWriteFencedException("Nested product write owner mismatch")
+                }
+            }
+            return block()
+        }
+
+        val effectiveToken = token ?: secretCipherHolder.captureWriteToken(owner)
+        secretCipherHolder.assertWriteAllowed(effectiveToken)
+        secretCipherHolder.ensureReady(this)
+        secretCipherHolder.assertWriteAllowed(effectiveToken)
+        beforeWriteTransactionHookForTest?.invoke()
+        return useWriterConnection { transactor ->
+            transactor.immediateTransaction {
+                secretCipherHolder.assertWriteAllowed(effectiveToken)
+                val result = withContext(ActiveProductWriteFence(this@CivilistProductDatabase, effectiveToken)) {
+                    block()
+                }
+                beforeWriteCommitHookForTest?.invoke()
+                secretCipherHolder.assertWriteAllowed(effectiveToken)
+                result
+            }
+        }
+    }
+
     /**
      * Durably records intent to erase [owner]'s civil.ist product records before any credential,
      * preference, or auxiliary table deletion begins. Safe to call repeatedly.
@@ -90,23 +172,28 @@ abstract class CivilistProductDatabase : RoomDatabase() {
      */
     suspend fun forgetOwner(owner: HexKey) {
         secretCipherHolder.recordPendingOwnerErasure(owner)
-        secretCipherHolder.withMaintenanceLock {
-            // Trigger onOpen if not yet open; avoid looping back into servicePendingMaintenance()
-            // before our own delete transaction commits.
-            useReaderConnection { }
-            secretCipherHolder.requireCipher()
-            useWriterConnection { transactor ->
-                transactor.immediateTransaction {
-                    deleteOwnerInTx(transactor, owner)
-                    setPendingWalScrubInTx(transactor, pending = true)
+        secretCipherHolder.enterActiveOwnerErasure(owner)
+        try {
+            secretCipherHolder.withMaintenanceLock {
+                // Trigger onOpen if not yet open; avoid looping back into servicePendingMaintenance()
+                // before our own delete transaction commits.
+                useReaderConnection { }
+                secretCipherHolder.requireCipher()
+                useWriterConnection { transactor ->
+                    transactor.immediateTransaction {
+                        deleteOwnerInTx(transactor, owner)
+                        setPendingWalScrubInTx(transactor, pending = true)
+                    }
+                    verifyWalTruncateAndVacuumUnderWriterLock(transactor)
+                    transactor.immediateTransaction {
+                        setPendingWalScrubInTx(transactor, pending = false)
+                    }
                 }
-                verifyWalTruncateAndVacuumUnderWriterLock(transactor)
-                transactor.immediateTransaction {
-                    setPendingWalScrubInTx(transactor, pending = false)
-                }
+                secretCipherHolder.clearPendingState(clearWipeAll = false, owners = setOf(owner))
+                secretCipherHolder.pendingMaintenance = !secretCipherHolder.loadPendingState().isEmpty
             }
-            secretCipherHolder.clearPendingState(clearWipeAll = false, owners = setOf(owner))
-            secretCipherHolder.pendingMaintenance = !secretCipherHolder.loadPendingState().isEmpty
+        } finally {
+            secretCipherHolder.exitActiveOwnerErasure(owner)
         }
     }
 
@@ -116,22 +203,27 @@ abstract class CivilistProductDatabase : RoomDatabase() {
      */
     suspend fun wipeData() {
         secretCipherHolder.recordPendingWipeAll()
-        secretCipherHolder.withMaintenanceLock {
-            val pendingBefore = secretCipherHolder.loadPendingState()
-            useReaderConnection { }
-            secretCipherHolder.requireCipher()
-            useWriterConnection { transactor ->
-                transactor.immediateTransaction {
-                    deleteAllProductTablesInTx(transactor)
-                    setPendingWalScrubInTx(transactor, pending = true)
+        secretCipherHolder.enterActiveWipeAll()
+        try {
+            secretCipherHolder.withMaintenanceLock {
+                val pendingBefore = secretCipherHolder.loadPendingState()
+                useReaderConnection { }
+                secretCipherHolder.requireCipher()
+                useWriterConnection { transactor ->
+                    transactor.immediateTransaction {
+                        deleteAllProductTablesInTx(transactor)
+                        setPendingWalScrubInTx(transactor, pending = true)
+                    }
+                    verifyWalTruncateAndVacuumUnderWriterLock(transactor)
+                    transactor.immediateTransaction {
+                        setPendingWalScrubInTx(transactor, pending = false)
+                    }
                 }
-                verifyWalTruncateAndVacuumUnderWriterLock(transactor)
-                transactor.immediateTransaction {
-                    setPendingWalScrubInTx(transactor, pending = false)
-                }
+                secretCipherHolder.clearPendingState(clearWipeAll = true, owners = pendingBefore.owners)
+                secretCipherHolder.pendingMaintenance = !secretCipherHolder.loadPendingState().isEmpty
             }
-            secretCipherHolder.clearPendingState(clearWipeAll = true, owners = pendingBefore.owners)
-            secretCipherHolder.pendingMaintenance = !secretCipherHolder.loadPendingState().isEmpty
+        } finally {
+            secretCipherHolder.exitActiveWipeAll()
         }
     }
 
@@ -143,10 +235,15 @@ abstract class CivilistProductDatabase : RoomDatabase() {
 
         secretCipherHolder.withMaintenanceLock {
             val pending = secretCipherHolder.loadPendingState()
+            var skippedDueToActiveTx = false
             useWriterConnection { transactor ->
-                if (transactor.inTransaction()) return@useWriterConnection
+                if (transactor.inTransaction()) {
+                    skippedDueToActiveTx = true
+                    return@useWriterConnection
+                }
                 var needsScrub = readPendingWalScrub(transactor)
                 if (!pending.isEmpty) {
+                    secretCipherHolder.bumpEpochsForPendingMaintenance(pending.wipeAll, pending.owners)
                     transactor.immediateTransaction {
                         if (pending.wipeAll) {
                             deleteAllProductTablesInTx(transactor)
@@ -166,6 +263,7 @@ abstract class CivilistProductDatabase : RoomDatabase() {
                     }
                 }
             }
+            if (skippedDueToActiveTx) return@withMaintenanceLock
             if (!pending.isEmpty) {
                 secretCipherHolder.clearPendingState(clearWipeAll = pending.wipeAll, owners = pending.owners)
             }
@@ -199,12 +297,6 @@ abstract class CivilistProductDatabase : RoomDatabase() {
         raw.deleteAllAssets(owner)
         raw.deleteAllCategories(owner)
         raw.deleteAllLabels(owner)
-        if (!owner.equals(owner.lowercase(), ignoreCase = false)) {
-            val lower = owner.lowercase()
-            raw.deleteAllAssets(lower)
-            raw.deleteAllCategories(lower)
-            raw.deleteAllLabels(lower)
-        }
     }
 
     private suspend fun readPendingWalScrub(transactor: Transactor): Boolean {

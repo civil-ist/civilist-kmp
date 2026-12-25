@@ -6,7 +6,10 @@ import androidx.sqlite.execSQL
 import com.vitorpamplona.crypto.random.RandomInstance
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import fr.acinq.bitcoin.crypto.Digest
+import ist.civil.compose.database.ActiveProductWriteFence
 import ist.civil.compose.database.CivilistProductDatabase
+import ist.civil.compose.database.ProductWriteFencedException
+import ist.civil.compose.database.WriteFenceToken
 import ist.civil.compose.extensions.toHex
 import ist.civil.compose.security.DatabaseSecretCipher
 import ist.civil.compose.security.DatabaseSecretKeyException
@@ -15,20 +18,33 @@ import ist.civil.compose.security.PendingProductErasureStore
 import ist.civil.compose.security.ProductDatabaseSecretKeyStore
 import ist.civil.compose.security.withDatabaseKeyDirectoryLock
 import kotlin.concurrent.Volatile
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Coordinates DEK loading, fail-closed missing-key detection, durable pending owner erasure, and
- * verified WAL+VACUUM scrubbing for [CivilistProductDatabase] inside `RoomDatabase.Callback.onOpen`.
+ * Coordinates DEK loading, fail-closed missing-key detection, durable pending owner erasure,
+ * lock-free in-flight write fencing, and verified WAL+VACUUM scrubbing for
+ * [CivilistProductDatabase] inside `RoomDatabase.Callback.onOpen`.
  */
+@OptIn(ExperimentalAtomicApi::class)
 class ProductDatabaseSecretCipherHolder(
     internal val keySource: DatabaseSecretKeySource,
 ) {
+    private data class ErasureFenceState(
+        val wipeEpoch: Long = 0L,
+        val ownerEpochs: Map<HexKey, Long> = emptyMap(),
+        val activeWipeCount: Int = 0,
+        val activeOwners: Map<HexKey, Int> = emptyMap(),
+    )
+
     private val initMutex = Mutex()
     private val maintenanceMutex = Mutex()
     private val ephemeralPendingOwners = mutableSetOf<HexKey>()
     private var ephemeralPendingWipeAll: Boolean = false
+    private val fenceState = AtomicReference(ErasureFenceState())
 
     @Volatile
     private var cipher: DatabaseSecretCipher? = null
@@ -73,9 +89,24 @@ class ProductDatabaseSecretCipherHolder(
         }
     }
 
+    private inline fun updateFenceState(transform: (ErasureFenceState) -> ErasureFenceState): ErasureFenceState {
+        while (true) {
+            val current = fenceState.load()
+            val updated = transform(current)
+            if (fenceState.compareAndSet(current, updated)) {
+                return updated
+            }
+        }
+    }
+
     internal fun recordPendingOwnerErasure(owner: HexKey) {
         val normalized = owner.trim().lowercase()
         if (normalized.isEmpty()) return
+        // Advance the owner epoch before touching disk so in-flight writes are fenced immediately.
+        updateFenceState { state ->
+            val nextEpoch = (state.ownerEpochs[normalized] ?: 0L) + 1L
+            state.copy(ownerEpochs = state.ownerEpochs + (normalized to nextEpoch))
+        }
         when (keySource) {
             is DatabaseSecretKeySource.PlatformKeyStore ->
                 PendingProductErasureStore.recordPendingOwner(keySource.directory, normalized)
@@ -87,6 +118,10 @@ class ProductDatabaseSecretCipherHolder(
     }
 
     internal fun recordPendingWipeAll() {
+        // Advance the wipe epoch before touching disk so in-flight writes are fenced immediately.
+        updateFenceState { state ->
+            state.copy(wipeEpoch = state.wipeEpoch + 1L)
+        }
         when (keySource) {
             is DatabaseSecretKeySource.PlatformKeyStore ->
                 PendingProductErasureStore.recordPendingWipeAll(keySource.directory)
@@ -95,6 +130,122 @@ class ProductDatabaseSecretCipherHolder(
             -> ephemeralPendingWipeAll = true
         }
         pendingMaintenance = true
+    }
+
+    internal fun enterActiveOwnerErasure(owner: HexKey) {
+        val normalized = owner.trim().lowercase()
+        if (normalized.isEmpty()) return
+        updateFenceState { state ->
+            val count = (state.activeOwners[normalized] ?: 0) + 1
+            state.copy(activeOwners = state.activeOwners + (normalized to count))
+        }
+    }
+
+    internal fun exitActiveOwnerErasure(owner: HexKey) {
+        val normalized = owner.trim().lowercase()
+        if (normalized.isEmpty()) return
+        updateFenceState { state ->
+            val current = state.activeOwners[normalized] ?: return@updateFenceState state
+            val next = if (current <= 1) state.activeOwners - normalized else state.activeOwners + (normalized to (current - 1))
+            state.copy(activeOwners = next)
+        }
+    }
+
+    internal fun enterActiveWipeAll() {
+        updateFenceState { state ->
+            state.copy(activeWipeCount = state.activeWipeCount + 1)
+        }
+    }
+
+    internal fun exitActiveWipeAll() {
+        updateFenceState { state ->
+            state.copy(activeWipeCount = (state.activeWipeCount - 1).coerceAtLeast(0))
+        }
+    }
+
+    internal fun bumpEpochsForPendingMaintenance(wipeAll: Boolean, owners: Set<HexKey>) {
+        if (!wipeAll && owners.isEmpty()) return
+        val normalizedOwners = owners.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        updateFenceState { state ->
+            val nextWipe = if (wipeAll) state.wipeEpoch + 1L else state.wipeEpoch
+            val nextOwnerEpochs = if (normalizedOwners.isEmpty()) {
+                state.ownerEpochs
+            } else {
+                state.ownerEpochs.toMutableMap().apply {
+                    for (owner in normalizedOwners) {
+                        put(owner, (get(owner) ?: 0L) + 1L)
+                    }
+                }
+            }
+            state.copy(wipeEpoch = nextWipe, ownerEpochs = nextOwnerEpochs)
+        }
+    }
+
+    internal fun captureWriteToken(owner: HexKey?): WriteFenceToken {
+        val normOwner = owner?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val state = fenceState.load()
+        if (state.activeWipeCount > 0) {
+            throw ProductWriteFencedException("Product database wipe is in progress")
+        }
+        if (normOwner != null && (state.activeOwners[normOwner] ?: 0) > 0) {
+            throw ProductWriteFencedException("Owner erasure is in progress")
+        }
+        if (pendingMaintenance) {
+            val pending = loadPendingState()
+            if (pending.wipeAll) {
+                throw ProductWriteFencedException("Product database wipe is pending")
+            }
+            if (normOwner != null && normOwner in pending.owners) {
+                throw ProductWriteFencedException("Owner erasure is pending")
+            }
+        }
+        return WriteFenceToken(
+            owner = normOwner,
+            wipeEpoch = state.wipeEpoch,
+            ownerEpoch = normOwner?.let { state.ownerEpochs[it] ?: 0L } ?: 0L,
+        )
+    }
+
+    internal fun assertWriteAllowed(token: WriteFenceToken) {
+        val state = fenceState.load()
+        if (state.wipeEpoch != token.wipeEpoch || state.activeWipeCount > 0) {
+            throw ProductWriteFencedException("Product database wipe fenced in-flight write")
+        }
+        val normOwner = token.owner
+        if (normOwner != null) {
+            if ((state.ownerEpochs[normOwner] ?: 0L) != token.ownerEpoch || (state.activeOwners[normOwner] ?: 0) > 0) {
+                throw ProductWriteFencedException("Owner erasure fenced in-flight write")
+            }
+        }
+        if (pendingMaintenance) {
+            val pending = loadPendingState()
+            if (pending.wipeAll) {
+                throw ProductWriteFencedException("Pending product database wipe fenced in-flight write")
+            }
+            if (normOwner != null && normOwner in pending.owners) {
+                throw ProductWriteFencedException("Pending owner erasure fenced in-flight write")
+            }
+        }
+    }
+
+    internal fun assertOwnerNotFenced(owner: HexKey) {
+        val normOwner = owner.trim().lowercase()
+        val state = fenceState.load()
+        if (state.activeWipeCount > 0) {
+            throw ProductWriteFencedException("Product database wipe is in progress")
+        }
+        if (normOwner.isNotEmpty() && (state.activeOwners[normOwner] ?: 0) > 0) {
+            throw ProductWriteFencedException("Owner erasure is in progress")
+        }
+        if (pendingMaintenance) {
+            val pending = loadPendingState()
+            if (pending.wipeAll) {
+                throw ProductWriteFencedException("Product database wipe is pending")
+            }
+            if (normOwner.isNotEmpty() && normOwner in pending.owners) {
+                throw ProductWriteFencedException("Owner erasure is pending")
+            }
+        }
     }
 
     internal fun loadPendingState(): PendingProductErasureStore.PendingErasureState =
@@ -135,6 +286,11 @@ class ProductDatabaseSecretCipherHolder(
      * before a DAO read or write runs. Fast-paths to volatile reads once initialized and clean.
      */
     suspend fun ensureReady(database: CivilistProductDatabase): DatabaseSecretCipher {
+        val activeFence = coroutineContext[ActiveProductWriteFence]
+        if (activeFence != null && activeFence.database === database) {
+            assertWriteAllowed(activeFence.token)
+            return requireCipher()
+        }
         if (!initialized) {
             database.useReaderConnection { }
         }
@@ -148,6 +304,13 @@ class ProductDatabaseSecretCipherHolder(
         cipher ?: throw DatabaseSecretKeyException("Product database secret cipher is not initialized")
 
     fun destroy() {
+        updateFenceState { state ->
+            state.copy(
+                wipeEpoch = state.wipeEpoch + 1L,
+                activeWipeCount = 0,
+                activeOwners = emptyMap(),
+            )
+        }
         initialized = false
         pendingMaintenance = false
         loadedDekFingerprint = null
@@ -259,6 +422,7 @@ class ProductDatabaseSecretCipherHolder(
         val pending = loadPendingState()
         var needsScrub = readPendingWalScrub(connection)
         if (!pending.isEmpty) {
+            bumpEpochsForPendingMaintenance(pending.wipeAll, pending.owners)
             connection.execSQL("BEGIN IMMEDIATE")
             try {
                 if (pending.wipeAll) {

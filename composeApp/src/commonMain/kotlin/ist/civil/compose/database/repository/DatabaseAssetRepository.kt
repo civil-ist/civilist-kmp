@@ -1,7 +1,5 @@
 package ist.civil.compose.database.repository
 
-import androidx.room3.immediateTransaction
-import androidx.room3.useWriterConnection
 import com.vitorpamplona.quartz.nip01Core.core.HexKey
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.crypto.random.RandomInstance
@@ -43,10 +41,8 @@ class DatabaseAssetRepository(
         database.secretCipherHolder.ensureReady(database)
     }
 
-    private suspend fun <T> transaction(block: suspend () -> T): T {
-        ready()
-        return database.useWriterConnection { transactor -> transactor.immediateTransaction { block() } }
-    }
+    private suspend fun <T> transaction(owner: HexKey, block: suspend () -> T): T =
+        database.withWriteTransaction(owner, block = block)
 
     override fun newId(): String = RandomInstance.bytes(32).toHexKey()
 
@@ -96,7 +92,7 @@ class DatabaseAssetRepository(
     override suspend fun saveAsset(record: AssetRecord, labelIds: Set<String>) {
         val owner = owner()
         require(record.ownerPubKey == owner) { "an asset is saved into its owner's register only" }
-        transaction {
+        transaction(owner) {
             val existing = dao.getAsset(owner, record.id)
             val categoryId = record.categoryId?.takeIf { dao.getCategory(owner, it) != null }
             val entity = record.copy(categoryId = categoryId, createdAt = existing?.createdAt ?: record.createdAt).toEntity()
@@ -117,11 +113,14 @@ class DatabaseAssetRepository(
         (wanted - current).forEach { dao.addLabel(AssetLabelRelation(assetId, it)) }
     }
 
-    override suspend fun deleteAsset(assetId: String): Boolean = dao.deleteAsset(owner(), assetId) > 0
+    override suspend fun deleteAsset(assetId: String): Boolean {
+        val owner = owner()
+        return transaction(owner) { dao.deleteAsset(owner, assetId) > 0 }
+    }
 
     override suspend fun moveAsset(assetId: String, categoryId: String?): Boolean {
         val owner = owner()
-        return transaction {
+        return transaction(owner) {
             if (categoryId != null && dao.getCategory(owner, categoryId) == null) return@transaction false
             dao.moveAsset(owner, assetId, categoryId, clock.now()) > 0
         }
@@ -132,7 +131,7 @@ class DatabaseAssetRepository(
         val trimmed = name.trim()
         require(trimmed.isNotEmpty()) { "a category has a name" }
         val id = newId()
-        transaction {
+        transaction(owner) {
             val parent = parentId?.takeIf { dao.getCategory(owner, it) != null }
             val now = clock.now()
             dao.insertCategory(
@@ -154,7 +153,7 @@ class DatabaseAssetRepository(
         val owner = owner()
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return false
-        return transaction {
+        return transaction(owner) {
             val existing = dao.getCategory(owner, categoryId) ?: return@transaction false
             dao.upsertCategory(existing.copy(name = trimmed, updatedAt = clock.now()))
             true
@@ -163,7 +162,7 @@ class DatabaseAssetRepository(
 
     override suspend fun moveCategory(categoryId: String, newParent: String?): Boolean {
         val owner = owner()
-        return transaction {
+        return transaction(owner) {
             val tree = tree(owner)
             if (!tree.canMove(categoryId, newParent)) return@transaction false
             if (tree.parentOf(categoryId) == newParent) return@transaction true
@@ -173,7 +172,7 @@ class DatabaseAssetRepository(
 
     override suspend fun deleteCategory(categoryId: String): DeletePlan? {
         val owner = owner()
-        return transaction {
+        return transaction(owner) {
             val plan = tree(owner).deletePlan(categoryId) ?: return@transaction null
             val now = clock.now()
             dao.reassignAssets(owner, categoryId, plan.movesTo, now)
@@ -188,7 +187,9 @@ class DatabaseAssetRepository(
         val trimmed = name.trim()
         require(trimmed.isNotEmpty()) { "a label has a name" }
         val id = newId()
-        dao.insertLabel(AssetLabel(id = id, ownerPubKey = owner, name = trimmed, createdAt = clock.now()))
+        transaction(owner) {
+            dao.insertLabel(AssetLabel(id = id, ownerPubKey = owner, name = trimmed, createdAt = clock.now()))
+        }
         return id
     }
 
@@ -196,18 +197,21 @@ class DatabaseAssetRepository(
         val owner = owner()
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return false
-        return transaction {
+        return transaction(owner) {
             val existing = dao.getLabels(owner).firstOrNull { it.id == labelId } ?: return@transaction false
             dao.upsertLabel(existing.copy(name = trimmed))
             true
         }
     }
 
-    override suspend fun deleteLabel(labelId: String): Boolean = dao.deleteLabel(owner(), labelId) > 0
+    override suspend fun deleteLabel(labelId: String): Boolean {
+        val owner = owner()
+        return transaction(owner) { dao.deleteLabel(owner, labelId) > 0 }
+    }
 
     override suspend fun setLabels(assetId: String, labelIds: Set<String>) {
         val owner = owner()
-        transaction {
+        transaction(owner) {
             if (dao.getAsset(owner, assetId) == null) return@transaction
             replaceLabels(owner, assetId, labelIds)
         }
