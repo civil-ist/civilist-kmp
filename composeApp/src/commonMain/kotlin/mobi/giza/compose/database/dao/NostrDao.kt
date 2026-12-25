@@ -5,6 +5,7 @@ import mobi.giza.compose.managers.applicationSenderIdentity
 import mobi.giza.compose.managers.ConfederationFormation
 import androidx.room3.Dao
 import androidx.room3.Transaction
+import androidx.room3.withWriteTransaction
 import co.touchlab.kermit.Logger
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -1097,12 +1098,14 @@ abstract class NostrDao(
                                 // message itself. Without this the whole branch only
                                 // ever built rooms: the payload was decrypted, stored
                                 // and dropped, and the feed reads ChatMessage.
-                                persistInboundChatMessage(
-                                    decryptedGiftWrapPayload = decryptedGiftWrapPayload,
-                                    activeKeyPair = activeKeyPair,
-                                    wrapEventId = nostrEvent.id,
-                                )
-                                recordFileMessageAttachment(decryptedGiftWrapPayload)
+                                database.withWriteTransaction {
+                                    recordFileMessageAttachment(decryptedGiftWrapPayload)
+                                    persistInboundChatMessage(
+                                        decryptedGiftWrapPayload = decryptedGiftWrapPayload,
+                                        activeKeyPair = activeKeyPair,
+                                        wrapEventId = nostrEvent.id,
+                                    )
+                                }
 
                             } else if (decryptedGiftWrapPayload.kind == WelcomeEvent.KIND) {
 
@@ -2086,19 +2089,36 @@ abstract class NostrDao(
             senderIdentity = senderIdentity,
         )
 
-        val chatMessage = ChatMessage.fromGroupEventResult(
-            database = database,
-            activeKeyPair = activeKeyPair,
-            groupEvent = groupEvent,
-            groupEventResult = groupEventResult,
-            senderIdentity = senderIdentity,
-            signer = signer,
-            deferDirectMessage = pendingDirectMessage != null,
-        )
-        if (chatMessage != null) {
-            logger.d("chatMessage: id=${chatMessage.id} type=${chatMessage.messageType}")
-            persistMarmotChatMessage(chatMessage)
-            oweMarmotReceipt(chatMessage, activeKeyPair)
+        val applicationInnerEvent = (groupEventResult as? GroupEventResult.ApplicationMessage)
+            ?.let { mobi.giza.compose.extensions.parseEventQuietlyOrNull(it.innerEventJson) }
+        val applicationEpoch = (groupEventResult as? GroupEventResult.ApplicationMessage)?.epoch
+
+        // Record attachments, MarmotInnerEvent, ChatMessage, and receipt obligation atomically
+        // with attachments written first so neither auto-replay (whose sweep catches per-event
+        // exceptions) nor non-transactional manual reindex can commit a resolved message missing
+        // some or all of its attachment rows.
+        val chatMessage = database.withWriteTransaction {
+            if (applicationInnerEvent != null && applicationEpoch != null) {
+                recordGroupAttachments(
+                    localChatRoom.chatRoom.id,
+                    applicationInnerEvent,
+                    applicationEpoch,
+                    groupEvent.expiration()?.let { kotlin.time.Instant.fromEpochSeconds(it) },
+                )
+            }
+            ChatMessage.fromGroupEventResult(
+                database = database,
+                activeKeyPair = activeKeyPair,
+                groupEvent = groupEvent,
+                groupEventResult = groupEventResult,
+                senderIdentity = senderIdentity,
+                signer = signer,
+                deferDirectMessage = pendingDirectMessage != null,
+            )?.also { msg ->
+                logger.d("chatMessage: id=${msg.id} type=${msg.messageType}")
+                persistMarmotChatMessage(msg)
+                oweMarmotReceipt(msg, activeKeyPair)
+            }
         }
 
         // A member's message citing one of ours shows they have it (docs/delivery-receipts.md,
@@ -2138,12 +2158,8 @@ abstract class NostrDao(
         // every other event the group has signed.
         if (groupEventResult is GroupEventResult.ApplicationMessage) {
             var dispatchFailed = false
-            mobi.giza.compose.extensions.parseEventQuietlyOrNull(groupEventResult.innerEventJson)
+            applicationInnerEvent
                 ?.let { innerEvent ->
-                    recordGroupAttachments(
-                        localChatRoom.chatRoom.id, innerEvent, groupEventResult.epoch,
-                        groupEvent.expiration()?.let { kotlin.time.Instant.fromEpochSeconds(it) },
-                    )
                     try {
                         beforeProtocolDispatchForTest?.invoke(innerEvent)
                         dispatchProtocolInnerEvent(
