@@ -226,6 +226,10 @@ class DevicesViewModel(
         viewModelScope.launch { setKeepWhileInactive(slot, keepWhileInactive) }
     }
 
+    fun launchSetBringHistory(slot: HexKey, bringHistory: Boolean) {
+        viewModelScope.launch { setBringHistory(slot, bringHistory) }
+    }
+
     fun launchCompleteLocalUnlink() {
         viewModelScope.launch { completeLocalUnlink() }
     }
@@ -344,6 +348,15 @@ class DevicesViewModel(
     suspend fun setKeepWhileInactive(slot: HexKey, keepWhileInactive: Boolean): Boolean =
         runSingleFlight(requiresOperationalProfile = true) { ops ->
             val ok = ops.setKeepWhileInactive(slot, keepWhileInactive)
+            if (!ok) {
+                feedback.value = DeviceActionFeedback.ACTION_FAILED
+            }
+            ok
+        }
+
+    suspend fun setBringHistory(slot: HexKey, bringHistory: Boolean): Boolean =
+        runSingleFlight(requiresOperationalProfile = true) { ops ->
+            val ok = ops.setBringHistory(slot, bringHistory)
             if (!ok) {
                 feedback.value = DeviceActionFeedback.ACTION_FAILED
             }
