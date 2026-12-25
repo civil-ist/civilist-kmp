@@ -1953,12 +1953,23 @@ class MarmotEngine(
      */
     private suspend fun <T> fencingCommit(obligation: MarmotPublishObligation?, apply: suspend () -> T): T {
         if (obligation == null) return apply()
-        val chatRoomId = runCatching { database.marmotRoutingDao().chatRoomIdFor(obligation.groupId) }.getOrNull() ?: return apply()
+        val chatRoomId = database.marmotRoutingDao().chatRoomIdFor(obligation.groupId) ?: return apply()
         val leaving = GovernanceGate.commitMembershipDeltaOrNull(obligation.priorState, obligation.outboundBytes)
-            ?: runCatching {
-                val group = groupFor(obligation.groupId) ?: MlsGroup.restore(obligation.priorState)
-                MarmotInboundManager.memberKeysOf(group, chatRoomId)
-            }.getOrNull().orEmpty()
+            ?: run {
+                val fromGroup = runCatching {
+                    val group = groupFor(obligation.groupId) ?: MlsGroup.restore(obligation.priorState)
+                    MarmotInboundManager.memberKeysOf(group, chatRoomId)
+                }.getOrNull().orEmpty()
+                val fallback = if (fromGroup.isNotEmpty()) {
+                    fromGroup
+                } else {
+                    database.participantDao().findParticipantsByChatRoomId(chatRoomId).map { it.participantPublicKey }
+                }
+                check(fallback.isNotEmpty()) {
+                    "Refusing to apply commit ${obligation.obligationId.take(8)}… without membership delta or fallback roster for room ${chatRoomId.take(8)}…"
+                }
+                fallback
+            }
         return mobi.giza.compose.nostr.media.MembershipFence.shared.changing(
             chatRoomId = chatRoomId,
             leaving = leaving,

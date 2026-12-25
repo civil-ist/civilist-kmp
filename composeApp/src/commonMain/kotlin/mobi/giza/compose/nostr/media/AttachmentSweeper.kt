@@ -259,19 +259,23 @@ class AttachmentSweeper(
             if (attachments.countOthersByInfoHash(infoHash, id, position) == 0) stopTorrent?.invoke(infoHash)
         }
         // Each looked at and deleted with no writer holding it: one that commits a row naming the
-        // file in between would otherwise lose the file it just wrote.
-        directory?.let { dir ->
+        // file in between would otherwise lose the file it just wrote. A claimed path skips deletion
+        // and MUST throw so remove() keeps the attachment row and retries on the next sweep.
+        val ciphertextDone = directory?.let { dir ->
             MediaFileClaims.ifUnclaimed("$dir/${attachment.ciphertextSha256}") {
                 if (attachments.countOthersByCiphertext(attachment.ciphertextSha256, id, position) == 0) {
                     deleteFile("$dir/${attachment.ciphertextSha256}")
                 }
-            }
-        }
-        attachment.localPath?.let { path ->
+                true
+            } ?: false
+        } ?: true
+        val plaintextDone = attachment.localPath?.let { path ->
             MediaFileClaims.ifUnclaimed(path) {
                 if (attachments.countOthersByLocalPath(path, id, position) == 0) deleteFile(path)
-            }
-        }
+                true
+            } ?: false
+        } ?: true
+        check(ciphertextDone && plaintextDone) { "attachment files are currently claimed; retry later" }
     }
 
     /**

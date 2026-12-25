@@ -3479,8 +3479,9 @@ abstract class NostrDao(
     /**
      * The files a Marmot message carries, recorded to be fetched (docs/p2p-media-webtorrent.md,
      * Phase 6). Only rows: the fetching is the transfer engine's, outside this transaction. A
-     * message the sender's own device sent keeps the row it wrote, and a failure here never fails
-     * the message.
+     * message the sender's own device sent keeps the row it wrote. Malformed metadata never fails
+     * the message, while database persistence failures propagate so the enclosing transaction
+     * rolls back cleanly instead of committing a message without its attachment rows.
      */
     internal suspend fun recordGroupAttachments(
         chatRoomId: String,
@@ -3490,7 +3491,7 @@ abstract class NostrDao(
     ) {
         if (innerEvent.kind != com.vitorpamplona.quartz.nipC7Chats.ChatEvent.KIND) return
         if (innerEvent.tags.none { it.isNotEmpty() && it[0] == "imeta" }) return
-        try {
+        val records = try {
             mobi.giza.compose.nostr.media.AttachmentRecords.fromGroupMessage(
                 messageEventId = innerEvent.id.lowercase(),
                 chatRoomId = chatRoomId,
@@ -3498,23 +3499,26 @@ abstract class NostrDao(
                 epoch = epoch,
                 sentAt = kotlin.time.Instant.fromEpochSeconds(innerEvent.createdAt),
                 messageExpiresAt = messageExpiresAt,
-            ).forEach { database.chatAttachmentDao().insertIfAbsent(it) }
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            logger.w("Could not record the attachments of ${innerEvent.id.take(8)}…: ${e.message}")
+            logger.w("Could not parse the attachments of ${innerEvent.id.take(8)}…: ${e.message}")
+            return
         }
+        records.forEach { database.chatAttachmentDao().insertIfAbsent(it) }
     }
 
     /**
      * The file a NIP-17 kind-15 message carries, recorded to be fetched (Phase 6), once its room
      * has been filed with the message. A row for a room that does not exist would fail the
-     * transaction, so one that is somehow missing is skipped.
+     * transaction, so one that is somehow missing is skipped. Malformed metadata is skipped, while
+     * database persistence failures propagate so the enclosing transaction rolls back cleanly.
      */
     internal suspend fun recordFileMessageAttachment(payload: mobi.giza.compose.database.model.GiftWrapPayload) {
         if (payload.kind != com.vitorpamplona.quartz.nip17Dm.files.ChatMessageEncryptedFileHeaderEvent.KIND) return
-        try {
-            if (database.chatRoomDao().findChatRoomById(payload.chatRoomId) == null) return
+        if (database.chatRoomDao().findChatRoomById(payload.chatRoomId) == null) return
+        val record = try {
             mobi.giza.compose.nostr.media.AttachmentRecords.fromFileMessage(
                 messageEventId = payload.id,
                 chatRoomId = payload.chatRoomId,
@@ -3522,11 +3526,13 @@ abstract class NostrDao(
                 tags = payload.tags,
                 sentAt = payload.createdAt,
                 messageExpiresAt = payload.expiresAt,
-            )?.let { database.chatAttachmentDao().insertIfAbsent(it) }
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            logger.w("Could not record the attachment of ${payload.id.take(8)}…: ${e.message}")
+            logger.w("Could not parse the attachment of ${payload.id.take(8)}…: ${e.message}")
+            return
         }
+        record?.let { database.chatAttachmentDao().insertIfAbsent(it) }
     }
 }

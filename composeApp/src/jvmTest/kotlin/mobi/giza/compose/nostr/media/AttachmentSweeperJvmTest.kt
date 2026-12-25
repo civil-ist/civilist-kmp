@@ -360,6 +360,13 @@ class AttachmentSweeperJvmTest {
         MediaFileClaims.holding(listOf("/media/files/e")) { sweeper().sweep(now) }
 
         assertTrue("/media/files/e" !in deleted, "deleted a file a writer had claimed")
+        assertEquals(1, db.chatAttachmentDao().getByMessage(gone.messageEventId).size, "dropped attachment row while file remained claimed")
+        assertEquals(1, MediaFileClaims.holding(listOf("/media/files/e")) { sweeper().remove(listOf(gone), now).kept })
+
+        // Once the claim is released, the next sweep removes both the files and the row.
+        sweeper().sweep(now)
+        assertTrue("/media/files/e" in deleted)
+        assertTrue(db.chatAttachmentDao().getByMessage(gone.messageEventId).isEmpty())
     }
 
     @Test

@@ -112,4 +112,42 @@ class FileMessageFilingJvmTest {
         assertEquals("", line.content)
         assertEquals("magnet:?xt=urn:btih:" + "a".repeat(40), db.giftWrapPayloadDao().getById(id)!!.content, "the rumor lost its URL")
     }
+
+    @Test
+    fun `recordGroupAttachments propagates DAO write failures while skipping malformed imeta tags`() = runBlocking<Unit> {
+        seedProfile(user)
+        seedProfile(alice)
+        val room = assertNotNull(db.nostrNip17Dao().createNip17ChatRoom(user, listOf(alice)))
+        val sent = AttachmentCrypto.encryptForGroup(
+            byteArrayOf(1, 2, 3), ByteArray(32) { 7 }, "application/octet-stream", "test.bin",
+        )
+        val validImeta = sent.imetaTag(MediaLocators.forSending(ByteArray(20) { 0x0a }, null))
+        val groupEvent = com.vitorpamplona.quartz.nip01Core.core.Event(
+            id = "f".repeat(64),
+            pubKey = alice,
+            createdAt = 1_800_000_000L,
+            kind = com.vitorpamplona.quartz.nipC7Chats.ChatEvent.KIND,
+            tags = arrayOf(validImeta),
+            content = "",
+            sig = "",
+        )
+
+        // Malformed imeta tag in a real room is skipped without throwing.
+        val malformedEvent = com.vitorpamplona.quartz.nip01Core.core.Event(
+            id = "e".repeat(64),
+            pubKey = alice,
+            createdAt = 1_800_000_000L,
+            kind = com.vitorpamplona.quartz.nipC7Chats.ChatEvent.KIND,
+            tags = arrayOf(arrayOf("imeta", "url not-valid")),
+            content = "",
+            sig = "",
+        )
+        db.nostrDao().recordGroupAttachments(room.chatRoom.id, malformedEvent, epoch = 1)
+        kotlin.test.assertTrue(db.chatAttachmentDao().getByMessage(malformedEvent.id).isEmpty())
+
+        // A DAO insert failure (FK violation for nonexistent room) propagates instead of silently dropping attachment rows.
+        kotlin.test.assertFailsWith<Throwable> {
+            db.nostrDao().recordGroupAttachments("nonexistent-room-id", groupEvent, epoch = 1)
+        }
+    }
 }
